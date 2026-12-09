@@ -7062,6 +7062,16 @@ class StopStackScreen(ModalScreen[str]):
         )
 
 
+class _ResetWord(Input):
+    """The reset window's typed word: ? opens the keys page, as in every window
+    (AC166). The word to type, reset, never needs a ?."""
+
+    def check_consume_key(self, key: str, character: str | None) -> bool:
+        if key == "question_mark":
+            return False
+        return super().check_consume_key(key, character)
+
+
 class ResetStackScreen(ModalScreen[bool]):
     """Remove the stack's data (OMN-26620 AC163): only the exact typed word
     removes it; anything else, or Esc, keeps it."""
@@ -7073,7 +7083,13 @@ class ResetStackScreen(ModalScreen[bool]):
     ResetStackScreen #reset-hint { margin-top: 1; }
     ResetStackScreen #reset-word { margin-top: 1; }
     """
-    BINDINGS = [Binding("escape", "keep", show=False)]
+    BINDINGS = [
+        Binding("escape", "keep", show=False),
+        Binding("question_mark", "keys", priority=True, show=False),
+    ]
+
+    def action_keys(self) -> None:
+        self.app.push_screen(KeysScreen(page="docker"))
 
     def compose(self) -> ComposeResult:
         with Vertical(id="reset-box"):
@@ -7081,7 +7097,7 @@ class ResetStackScreen(ModalScreen[bool]):
             yield Static(
                 Text(_say("docker_reset_say"), style=_style("muted")), id="reset-hint"
             )
-            yield Input(id="reset-word")
+            yield _ResetWord(id="reset-word")
 
     def on_mount(self) -> None:
         self.query_one("#reset-box").border_title = _say("docker_reset_title")
