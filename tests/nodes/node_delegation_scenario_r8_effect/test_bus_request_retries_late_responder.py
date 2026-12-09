@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 """A tenant read the dev runtime answers late is sent again once its responders are back (OMN-24874).
 
-On h053 on 2026-12-09 every R8 and R9 tenant read was answered, but 17 of 44 savings reads took longer than 8 s and the
+On h053 on 2026-12-09 every R8 and R9 tenant read was answered, but 18 of 44 savings reads took longer than 8 s and the
 failed runs were the ones the runtime answered after the 60 s bound (60.6 s, 74 s, and 2867 s while its consumer was away).
 The read changes nothing, so one that timed out is repeated after the responders report back.
 """
