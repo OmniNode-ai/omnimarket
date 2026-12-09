@@ -16,7 +16,6 @@ from typing import Any
 import pytest
 import yaml
 
-from omnimarket.nodes.node_dod_verify.__main__ import rebind_criteria_main
 from omnimarket.nodes.node_dod_verify.models.model_ticket_criteria_read import (
     ModelTicketCriteriaRead,
 )
@@ -25,6 +24,9 @@ from omnimarket.nodes.node_dod_verify.services.criteria_drift import (
     extract_criteria_pins,
     rebind_command,
     rebind_contract,
+)
+from omnimarket.nodes.node_dod_verify.services.rebind_criteria_cli import (
+    rebind_criteria_main,
 )
 from tests.unit.nodes.node_dod_verify.omn_20858_ticket_reader import criteria_body
 
