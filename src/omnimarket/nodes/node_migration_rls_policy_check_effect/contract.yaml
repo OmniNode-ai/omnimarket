@@ -1,0 +1,39 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# Rule A of omnibase_infra's migration RLS policy atomicity check, run on this repository's own
+# node migrations before they are pushed (OMN-24286). The node reads the node migrations under the root it is
+# handed and judges them; runtime_migration_rls_policy_check.py maps violations to the exit code.
+name: node_migration_rls_policy_check_effect
+contract_version: {major: 1, minor: 0, patch: 0}
+lifecycle: experimental
+node_type: effect
+node_version: {major: 1, minor: 0, patch: 0}
+
+description: >
+  Refuses a node migration that turns row level security on for a relation without creating a
+  policy on that relation in the same file, and returns one line per violation.
+
+handler:
+  module: omnimarket.nodes.node_migration_rls_policy_check_effect.handlers.handler_migration_rls_policy_check
+  class: HandlerMigrationRlsPolicyCheck
+  input_model: omnimarket.nodes.node_migration_rls_policy_check_effect.models.model_migration_rls_policy_check_request.ModelMigrationRlsPolicyCheckRequest
+  output_model: omnimarket.nodes.node_migration_rls_policy_check_effect.models.model_migration_rls_policy_check_result.ModelMigrationRlsPolicyCheckResult
+
+descriptor:
+  node_archetype: effect
+  purity: impure
+  idempotent: true
+  side_effects: [filesystem-read]
+  runtime_profiles: []
+
+runtime_dispatch:
+  external_trigger: "The CI step and pre-commit hook 'node-migration-rls-policy' run runtime_migration_rls_policy_check, which reads the node migrations and invokes the handler."
+
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+
+metadata:
+  transport_type: local
+  description: "Pure compute node: node migration RLS policy presence check"
+  author: "OmniNode Platform Team"

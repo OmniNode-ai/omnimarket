@@ -1645,7 +1645,7 @@ repos:
         name: Migration base-table-before-view gate
         language: system
         entry: uv run python scripts/ci/check_migration_base_before_view.py
-        files: ^(src/omnimarket/nodes/.*/migrations/.*\.sql|scripts/ci/check_migration_base_before_view\.py)$
+        files: ^(src/omnimarket/nodes/.*/migrations/.*\.sql|src/omnimarket/nodes/node_migration_rls_policy_check_effect/.*\.py)$
         pass_filenames: false
         stages: [pre-commit]
 
@@ -1657,8 +1657,8 @@ repos:
       - id: node-migration-rls-policy
         name: Node migration RLS policy gate
         language: system
-        entry: uv run python -m omnimarket.validation.checker_node_migration_rls_policy
-        files: ^(src/omnimarket/nodes/.*/migrations/.*\.sql|src/omnimarket/validation/checker_node_migration_rls_policy\.py)$
+        entry: uv run python -m omnimarket.nodes.node_migration_rls_policy_check_effect.runtime_migration_rls_policy_check
+        files: ^(src/omnimarket/nodes/.*/migrations/.*\.sql|src/omnimarket.nodes.node_migration_rls_policy_check_effect.runtime_migration_rls_policy_check\.py)$
         pass_filenames: false
         stages: [pre-commit]
 

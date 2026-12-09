@@ -14,15 +14,20 @@ file before it is pushed.
 The scrub (comments and string literals blanked, dollar-quoted bodies kept) is
 the sibling's, so a policy named only in prose does not count.
 
-Exit codes: 0 = clean; 1 = at least one violation.
+The handler reads the migrations under the root it is handed; ``scrub`` and
+``violations_for`` are pure. The runtime module beside the contract maps
+violations to the exit code.
 """
 
 from __future__ import annotations
 
-import argparse
 import re
-import sys
 from pathlib import Path
+
+from omnimarket.nodes.node_migration_rls_policy_check_effect.models import (
+    ModelMigrationRlsPolicyCheckRequest,
+    ModelMigrationRlsPolicyCheckResult,
+)
 
 _NODES_GLOB = "src/omnimarket/nodes/*/migrations/*.sql"
 
@@ -161,25 +166,15 @@ def violations_for(path: Path, sql: str) -> list[str]:
     return found
 
 
-def check(root: Path) -> list[str]:
-    """Violations across every node migration under ``root``."""
-    found: list[str] = []
-    for path in sorted(root.glob(_NODES_GLOB)):
-        found.extend(violations_for(path.relative_to(root), path.read_text()))
-    return found
+class HandlerMigrationRlsPolicyCheck:
+    """Effect handler: read every node migration under the root, judge it by Rule A."""
 
-
-def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
-        "--root", type=Path, default=Path.cwd(), help="repository root to scan"
-    )
-    args = parser.parse_args(argv)
-    found = check(args.root)
-    for line in found:
-        sys.stdout.write(line + "\n")
-    return 1 if found else 0
-
-
-if __name__ == "__main__":
-    sys.exit(main())
+    def handle(
+        self, request: ModelMigrationRlsPolicyCheckRequest
+    ) -> ModelMigrationRlsPolicyCheckResult:
+        found: list[str] = []
+        for path in sorted(request.root.glob(_NODES_GLOB)):
+            found.extend(
+                violations_for(path.relative_to(request.root), path.read_text())
+            )
+        return ModelMigrationRlsPolicyCheckResult(violations=tuple(found))

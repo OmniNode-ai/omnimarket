@@ -8,10 +8,12 @@ from pathlib import Path
 
 import pytest
 
-from omnimarket.validation.checker_node_migration_rls_policy import (
+from omnimarket.nodes.node_migration_rls_policy_check_effect.handlers import (
+    violations_for,
+)
+from omnimarket.nodes.node_migration_rls_policy_check_effect.runtime_migration_rls_policy_check import (
     check,
     main,
-    violations_for,
 )
 
 _POLICY = (

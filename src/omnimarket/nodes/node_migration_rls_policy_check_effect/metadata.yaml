@@ -1,0 +1,23 @@
+name: node_migration_rls_policy_check_effect
+version: "1.0.0"
+description: "Node migration RLS policy presence check: a migration that turns row level security on must create a policy on that relation in the same file"
+omnibase_core_compat: ">=0.40.0,<1.0.0"
+entry_points:
+  onex.nodes:
+    node_migration_rls_policy_check_effect: "omnimarket.nodes.node_migration_rls_policy_check_effect"
+capabilities:
+  standalone: true
+  full_runtime: false
+  requires_network: false
+  requires_repo: true
+  requires_secrets: false
+  requires_docker: false
+  side_effect_class: filesystem_read
+dependencies:
+  - "omnibase_core>=0.40.0"
+authors: ["OmniNode Platform Team"]
+license: "MIT"
+tags: ["migration", "rls", "effect", "ci-gate"]
+pack: "data"
+display_name: "Migration RLS Policy Check"
+node_role: "effect"
