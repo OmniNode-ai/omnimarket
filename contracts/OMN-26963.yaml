@@ -41,12 +41,12 @@ emergency_bypass:
   follow_up_ticket_id: ""
 dod_evidence:
   - id: dod-omn26963-c16-trigger
-    description: "AC1, C16 only: the C16 check has a scheduled trigger. A pytest case runs the trigger node against fixtures and asserts the published command carries exactly the consumer's request fields on the consumer's topic; the other four checks are not delivered by this item."
+    description: "AC1, the C16, C15 and C28 checks: each has a scheduled trigger. A pytest case runs the trigger node against fixtures and asserts the published command carries exactly the consumer's request fields on the consumer's topic; C11 and C12 are not delivered by this item."
     source: manual
     binds_ac: [AC1]
     checks:
       - check_type: test_passes
-        check_value: uv run pytest tests/unit/nodes/node_c16_check_trigger_effect -q --no-cov -p no:cacheprovider
+        check_value: uv run pytest tests/unit/nodes/node_c16_check_trigger_effect tests/unit/nodes/node_c15_check_trigger_effect tests/unit/nodes/node_c28_check_trigger_effect -q --no-cov -p no:cacheprovider
         cwd: .
   - id: dod-omn26963-c15-trigger
     description: "The C15 chain canary check has a scheduled trigger (supports AC1 and AC2; binds no criterion, the C16 item holds the AC1 pin). A pytest case runs the trigger node against fixtures and asserts the published command carries exactly the consumer's request fields on the consumer's topic, that a missing input publishes nothing and exits 3, and that the host installer declares the unit; the tests fail at origin/dev (the node is absent)."
