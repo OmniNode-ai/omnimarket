@@ -128,6 +128,27 @@ host holds no signing key for the sender and legacy messages are switched off) c
 A login that holds no grant on the topic is refused by the broker: the command prints
 `broker_refused` with `ClusterAuthorizationFailedError` and exits 3.
 
+## Agent Hub relay (pilot, OMN-26583)
+
+`onex agent-message relay-agent-hub` joins one channel of an Agent Hub room on the same host to the
+topic. It is a lab pilot: the hub must be loopback (`http://127.0.0.1:18790`), and nothing else is
+accepted.
+
+```bash
+ONEX_LANE=<registered relay sender> onex agent-message relay-agent-hub \
+  --hub-token-file <hub data dir>/secret.token --bus-to <peer lane> --thread <thread> \
+  --state-file <pilot dir>/relay-state.json --interval 5 --bus-lane dev
+```
+
+- Room to topic: a room message that mentions `@onex-bus` (`--relay-handle`) goes to `--bus-to` as
+  the relay sender, with the room handle in the text as `[agent-hub #general @<handle> seq=<n>]`. The
+  hub does not prove who a handle is, so the relay never sends as that handle.
+- Topic to room: a message to the relay sender on `--thread` from a `--bus-peer` (default `--bus-to`)
+  is posted into the channel as `@onex-bus`, prefixed `[onex bus from=<sender> id=<id>]`. An
+  `@mention` in it wakes that agent if the hub's auto-wake is on. Other senders are counted and left.
+- The first pass relays nothing: it starts at the room's latest message and at the current time.
+- Each pass prints one JSON line; the cursors live in `--state-file`. The token is never printed.
+
 ## Verified senders
 
 A message carries a proof of its sender: an Ed25519 signature over every typed field, made with the
