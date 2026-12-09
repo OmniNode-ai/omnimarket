@@ -42,6 +42,7 @@ from omnimarket.nodes.node_delegate_skill_orchestrator.handlers.handler_delegate
 from omnimarket.nodes.node_model_setup_effect.handlers.handler_model_setup import (
     _LOCAL_URL_DEFAULTS,
 )
+from omnimarket.nodes.node_onex_setup_effect import cli_tui
 from omnimarket.nodes.node_onex_setup_effect.cli_tui import ModelTuiSelection
 from tests.unit.cli.test_local_failed_skip_omn26620 import _dispatch, _Effect
 from tests.unit.nodes.node_onex_setup_effect.dplus_support import (
@@ -102,6 +103,14 @@ def fake() -> Iterator[_Server]:
     finally:
         server.http.shutdown()
         server.http.server_close()
+
+
+@pytest.fixture(autouse=True)
+def _a_person_is_signed_in(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The app asks the stored sign-in before its first status read, and a missing
+    package version now asks for one (OMN-25070 amendment 8): this machine's own is
+    never read, so the page under test opens."""
+    monkeypatch.setattr(cli_tui, "signed_in_account", lambda: "person@example.test")
 
 
 @pytest.fixture

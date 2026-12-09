@@ -34,6 +34,7 @@ import stat
 from pathlib import Path
 from typing import Final
 
+import yaml
 from omnibase_core.enums.enum_config_overlay_key import EnumConfigOverlayKey
 from omnibase_core.enums.enum_config_overlay_source import EnumConfigOverlaySource
 from omnibase_core.errors.model_onex_error import ModelOnexError
@@ -44,6 +45,8 @@ from omnibase_core.models.config_overlay import (
 from omnibase_infra.cli.store_onex_home_files import StoreOnexHomeFiles
 from omnibase_infra.examples.config_overlays import read_runtime_lane_example
 from pydantic import BaseModel, ConfigDict, Field
+
+from omnimarket.handlers.cli_failure import shown_path
 
 __all__ = [
     "CONFIG_SOURCE_FIELD",
@@ -67,7 +70,21 @@ _DIRECTORY_MODE: Final[int] = 0o700
 
 
 class LocalRuntimeLaneError(RuntimeError):
-    """Raised when init cannot declare the lane without overwriting something."""
+    """Raised when init cannot declare the lane without overwriting something.
+
+    ``str(error)`` is one plain onex sentence (OMN-26620 amendment 25, AC168). ``word`` names
+    it in tui_design.yaml and ``values`` fills it in: only onex's own file, shown from the home
+    folder. What was observed (a digest, a file mode, another program's text, the other
+    source's name) is in ``detail``, for ~/.onex/logs/onex.log and never for the screen.
+    """
+
+    def __init__(self, word: str, *, detail: str = "", **values: object) -> None:
+        from omnimarket.handlers.cli_failure import say
+
+        super().__init__(say(word, **values))
+        self.word = word
+        self.detail = detail
+        self.values = values
 
 
 class ModelLocalRuntimeLane(BaseModel):
@@ -107,9 +124,12 @@ def _select_local_home(home: Path) -> None:
     files = StoreOnexHomeFiles(home / ".onex")
     try:
         document = files.load_config(must_exist=False)
-    except ModelOnexError as exc:
+    except (ModelOnexError, yaml.YAMLError, OSError, ValueError) as exc:
+        # A YAML parser error and an unreadable file used to end as a traceback.
         raise LocalRuntimeLaneError(
-            f"cannot read {files.config_path}: {exc.message}"
+            "lane_config_unreadable",
+            detail=f"cannot read {files.config_path}: {exc!r}",
+            file=shown_path(files.config_path),
         ) from exc
     wanted = EnumConfigOverlaySource.LOCAL_HOME.value
     current = document.get(CONFIG_SOURCE_FIELD)
@@ -117,10 +137,12 @@ def _select_local_home(home: Path) -> None:
         return
     if current is not None:
         raise LocalRuntimeLaneError(
-            f"{files.config_path} already selects the overlay source "
-            f"{current!r} ({CONFIG_SOURCE_FIELD}). A deployment reads exactly one "
-            f"source, so init will not switch it to {wanted!r}. Remove that line "
-            "if this install should read its overlay documents from local-home."
+            "lane_config_source_taken",
+            detail=(
+                f"{files.config_path} already selects the overlay source "
+                f"{current!r} ({CONFIG_SOURCE_FIELD}); init would switch it to {wanted!r}."
+            ),
+            file=shown_path(files.config_path),
         )
     files.write_config({**document, CONFIG_SOURCE_FIELD: wanted})
 
@@ -157,16 +179,20 @@ def declare_local_runtime_lane(*, home: Path | None = None) -> ModelLocalRuntime
         existing = path.read_bytes()
         if existing != raw:
             raise LocalRuntimeLaneError(
-                f"{path} already declares this machine's runtime lane with "
-                f"different content (sha256 {hashlib.sha256(existing).hexdigest()}, "
-                f"the shipped example is {digest}). init does not overwrite a "
-                "declaration; edit or remove that file yourself."
+                "lane_file_differs",
+                detail=(
+                    f"{path} already declares this machine's runtime lane with "
+                    f"different content (sha256 {hashlib.sha256(existing).hexdigest()}, "
+                    f"the shipped example is {digest})."
+                ),
+                file=shown_path(path),
             )
         mode = stat.S_IMODE(path.stat().st_mode)
         if mode & 0o077:
             raise LocalRuntimeLaneError(
-                f"{path} is mode {mode:04o}; the runtime reads only an owner-only "
-                f"file. Fix with: chmod 600 {path}"
+                "lane_file_readable_by_others",
+                detail=f"{path} is mode {mode:04o}; the runtime reads only an owner-only file.",
+                file=shown_path(path),
             )
     _select_local_home(home_dir)
     if not path.exists():

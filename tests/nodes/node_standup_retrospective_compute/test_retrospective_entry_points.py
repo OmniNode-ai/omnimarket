@@ -14,7 +14,6 @@ from __future__ import annotations
 import asyncio
 import json
 import subprocess
-import sys
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from pathlib import Path
@@ -41,6 +40,7 @@ from omnimarket.nodes.node_standup_retrospective_compute.protocols import (
     ProtocolStandupRetrospectiveBus,
 )
 from tests.node_overlay_support import install_node_overlay
+from tests.onex_cli import ONEX_ARGV
 
 pytestmark = pytest.mark.unit
 
@@ -113,10 +113,9 @@ def test_node_run_envelope_on_a_friday_fixture(
     """The run envelope (``onex node``, the contract's handler built by the runtime) returns the section on a Friday and none on a Thursday."""
     payload = tmp_path / "input.json"
     payload.write_text(json.dumps({"until": until, "entries": json.dumps(RETRO)}))
-    runtime = Path(sys.executable).parent / "onex"
     done = subprocess.run(
         [
-            str(runtime),
+            *ONEX_ARGV,
             "node",
             "node_standup_retrospective_compute",
             "--input",

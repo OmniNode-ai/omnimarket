@@ -17,4 +17,16 @@ class GitHubTransportError(Exception):
     """
 
 
-__all__ = ["GitHubTransportError"]
+class GitHubNotFoundError(GitHubTransportError):
+    """GitHub answered HTTP 404: the read's subject does not exist (OMN-27042).
+
+    A subclass, so a caller that treats every failed read alike still catches it; the
+    gateway handler turns it into a typed ``not_found`` result instead of a fault.
+    """
+
+    def __init__(self, message: str, *, http_status: int = 404) -> None:
+        super().__init__(message)
+        self.http_status = http_status
+
+
+__all__ = ["GitHubNotFoundError", "GitHubTransportError"]
