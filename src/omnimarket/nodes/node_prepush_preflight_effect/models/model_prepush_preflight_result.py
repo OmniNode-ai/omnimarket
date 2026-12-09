@@ -24,6 +24,8 @@ class ModelPrepushPreflightResult(BaseModel):
     range_to: str | None = None
     refusals: tuple[ModelPrepushRefusal, ...] = ()
     error_tail: str = ""
+    # The largest resident set any process of the pre-push run reached (the peak of its heaviest hook).
+    peak_rss_bytes: int | None = None
 
     @property
     def report(self) -> dict[str, Any]:
@@ -34,12 +36,15 @@ class ModelPrepushPreflightResult(BaseModel):
                 "status": self.status,
                 "range_from": self.range_from,
                 "range_to": self.range_to,
+                "peak_rss_bytes": self.peak_rss_bytes,
             }
         }
         if not self.refusals:
             return summary
         tail = "\n".join(
-            f"pre-push {r.hook_id} (exit {r.exit_code}): {r.finding}"
+            f"pre-push {r.hook_id} memory (peak {(r.peak_rss_bytes or 0) / 1024**2:.0f} MiB, exit {r.exit_code}): {r.finding}"
+            if r.kind == "memory"
+            else f"pre-push {r.hook_id} (exit {r.exit_code}): {r.finding}"
             for r in self.refusals
         )
         return {

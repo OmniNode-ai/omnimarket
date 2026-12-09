@@ -436,17 +436,27 @@ class PostgresWorkLedgerQueryReader:
     def read_rows(
         self, *, since: datetime | None, until: datetime
     ) -> tuple[ModelWorkLedgerRowRecord, ...]:
+        """The window's rows. The SQL order is only a stable base; the handler puts them
+        in the ordering contract's order (``ledger_seq`` and ``legacy_ordinal`` ride along)."""
+        columns = "row_id, row_ts, row_type, row_lane, raw_row, source, projected_at, ledger_seq, legacy_ordinal"
         if since is None:
             rows = self._query(
-                "SELECT row_id, row_ts, row_type, row_lane, raw_row, source, projected_at FROM {relation} WHERE row_ts <= %s ORDER BY row_ts, projected_at, row_id",
+                f"SELECT {columns} FROM {{relation}} WHERE row_ts <= %s ORDER BY row_ts, projected_at, row_id",
                 (until,),
             )
         else:
             rows = self._query(
-                "SELECT row_id, row_ts, row_type, row_lane, raw_row, source, projected_at FROM {relation} WHERE row_ts >= %s AND row_ts <= %s ORDER BY row_ts, projected_at, row_id",
+                f"SELECT {columns} FROM {{relation}} WHERE row_ts >= %s AND row_ts <= %s ORDER BY row_ts, projected_at, row_id",
                 (since, until),
             )
-        return self._records(rows)
+        return tuple(
+            record.model_copy(update={"ledger_seq": seq, "legacy_ordinal": ordinal})
+            for record, (seq, ordinal) in zip(
+                self._records([row[:7] for row in rows]),
+                [(row[7], row[8]) for row in rows],
+                strict=True,
+            )
+        )
 
     def read_rows_matching(
         self,
@@ -671,6 +681,30 @@ class PostgresWorkLedgerQueryReader:
             watermark=watermark,
             has_more=len(entries) > query.limit,
         )
+
+    def read_rulings_since(self, *, lane: str, since: datetime | None) -> Any:
+        """The direct ruling lookup of a lane (OMN-18645): indexed reads, never a window parse."""
+        from omnimarket.nodes.node_work_ledger_query_effect.handlers import (
+            work_ledger_ruling_lookup as rulings,
+        )
+
+        names = rulings.required_names(
+            self._source.relation, self._source.latest_relation
+        )
+        return rulings.postgres_rulings_since(
+            self._query, names, lane=lane, since=since
+        )
+
+    def read_ruling_at(self, *, at: datetime, lane: str | None) -> Any:
+        """The RULING rows at one key (OMN-18645), by the rows table's row_ts index."""
+        from omnimarket.nodes.node_work_ledger_query_effect.handlers import (
+            work_ledger_ruling_lookup as rulings,
+        )
+
+        names = rulings.required_names(
+            self._source.relation, self._source.latest_relation
+        )
+        return rulings.postgres_ruling_at(self._query, names, at=at, lane=lane)
 
     @staticmethod
     def _entity(row: dict[str, Any]) -> ModelWorkLedgerStateEntity:

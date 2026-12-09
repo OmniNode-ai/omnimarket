@@ -1,0 +1,55 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# OMN-19609, plan L12: the rollback path of the accepted-row topic. A pure mapping from
+# accepted-row events to the old per-type row topics' events; the publish step stays with
+# the emit path. Invoked in-process by the republish command, so no topic is subscribed or
+# published here (the topic graph sees an externally triggered ingress root).
+name: node_work_ledger_republish_compute
+lifecycle: experimental
+node_type: COMPUTE_GENERIC
+contract_version: {major: 0, minor: 1, patch: 0}
+node_version: "0.1.0"
+description: Pure mapping of accepted-row events to the old per-type row topics.
+input_model:
+  name: ModelWorkLedgerRepublishRequest
+  module: omnimarket.models.work_ledger_republish
+output_model:
+  name: ModelWorkLedgerRepublishPlan
+  module: omnimarket.models.work_ledger_republish
+handler:
+  module: omnimarket.nodes.node_work_ledger_republish_compute.handlers.handler_work_ledger_republish
+  class: HandlerWorkLedgerRepublish
+  input_model: omnimarket.models.work_ledger_republish.ModelWorkLedgerRepublishRequest
+  output_model: omnimarket.models.work_ledger_republish.ModelWorkLedgerRepublishPlan
+handler_routing:
+  routing_strategy: operation_match
+  default_handler: omnimarket.nodes.node_work_ledger_republish_compute.handlers.handler_work_ledger_republish:HandlerWorkLedgerRepublish
+  handlers:
+    - operation: map_accepted_rows_to_old_topics
+      handler:
+        name: HandlerWorkLedgerRepublish
+        module: omnimarket.nodes.node_work_ledger_republish_compute.handlers.handler_work_ledger_republish
+descriptor:
+  runtime_profiles: []
+  node_archetype: compute
+  purity: pure
+  idempotent: true
+  timeout_ms: 5000
+runtime_dispatch:
+  addressable: false
+  invocation_mode: local
+  reason: Run by hand from the command line for a rollback; no bus topic reaches it.
+  external_trigger: the republish command, with the accepted-row events piped in
+  # The republish command is run by hand for a rollback; it never runs on a timer.
+  on_demand:
+    command: uv run onex run-node node_work_ledger_republish_compute --input <request.json>, which maps the accepted-row events of the request to the events of their old per-type row topics
+    owner: OmniNode Platform Team
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+metadata:
+  transport_type: local
+  description: Mapping invoked in-process by the republish command
+  author: OmniNode Team
+  created: "2026-12-07"
+  related_tickets: [OMN-19609]

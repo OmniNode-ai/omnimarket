@@ -283,3 +283,24 @@ def test_the_0_4_332_bump_left_no_release_changelog() -> None:
     version = tuple(int(x) for x in _pyproject_version().split("."))
     assert version >= (0, 4, 332)
     assert not (ROOT / "CHANGELOG.md").exists()
+
+
+def test_the_0_4_341_bump_left_no_release_changelog() -> None:
+    """The 0.4.341 bump removes the CHANGELOG.md the 0.4.340 cut added."""
+    version = tuple(int(x) for x in _pyproject_version().split("."))
+    assert version >= (0, 4, 341)
+    assert not (ROOT / "CHANGELOG.md").exists()
+
+
+def test_the_0_4_342_bump_left_no_release_changelog() -> None:
+    """The 0.4.342 bump removes the CHANGELOG.md the 0.4.341 cut added."""
+    version = tuple(int(x) for x in _pyproject_version().split("."))
+    assert version >= (0, 4, 342)
+    assert not (ROOT / "CHANGELOG.md").exists()
+
+
+def test_the_0_4_343_bump_left_no_release_changelog() -> None:
+    """The 0.4.343 bump removes the CHANGELOG.md the 0.4.342 cut added."""
+    version = tuple(int(x) for x in _pyproject_version().split("."))
+    assert version >= (0, 4, 343)
+    assert not (ROOT / "CHANGELOG.md").exists()

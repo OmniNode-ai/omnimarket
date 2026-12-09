@@ -6,6 +6,13 @@ summary: "The judge contract declares its terminal event and publish topic as on
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn26422-ac1-accepted-20261208t0945z:
+      - label: AC1
+        criterion_hash: cf43fb073719b92d0fcb78965a0ea3c5b796d32a932d27e582df7bf5989dd9f1
+        proposed_by: lane=dod-closeout-bind-2026-12-08T0945Z-c3
+        accepted_by: lane=dod-closeout-accept-2026-12-08T0945Z-c3
 requirements:
   - id: "req-judge-terminal-event-off-the-judged-topic"
     statement: "The judge's render, check, score and events results no longer reach the judged topic the eval-results projection refuses them on. The criteria below are transcribed from the ticket body; each id is the label its binding item claims through binds_ac."
@@ -55,6 +62,7 @@ dod_evidence:
     checks:
       - check_type: "command"
         check_value: "gh api \"repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_delegation_acceptance_judge_compute/contract.yaml?ref=$(git rev-parse HEAD)\" --jq .content | base64 -d | grep -cF 'terminal_event: onex.evt.omnimarket.delegation-acceptance-judge-completed.v1'"
+        cwd: "."
   - id: "dod-omn26422-integration-proof"
     description: "The judge topic tests and the contract gate tests run on a lab host at the pushed head; hosted CI cannot reach the lab, so only the local Done gate runs this unbound check"
     source: "manual"
@@ -63,3 +71,11 @@ dod_evidence:
       - check_type: "command"
         check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-26422 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_delegation_acceptance_judge_compute tests/gates tests/golden_chains/delegation_acceptance_judge -q"
         cwd: "."
+  - id: "dod-omn26422-ac1-accepted-20261208t0945z"
+    description: "AC1: the judge contract's terminal_event is onex.evt.omnimarket.delegation-acceptance-judge-completed.v1, not the judged topic and none of the topics the judge subscribes to; the judged topic is declared by the publish effect node and not by the judge. Fails at the parent of omnimarket#6579, where the judge contract's terminal_event is the judged topic."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_delegation_acceptance_judge_compute/test_judge_terminal_topic.py -q --no-cov -k judge_terminal_topic"
+        cwd: "."
+    binds_ac: ["AC1"]

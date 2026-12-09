@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import stat
 import sys
 import time
 from importlib import metadata
@@ -18,6 +19,7 @@ from pathlib import Path
 from typing import Literal
 
 from omnimarket.handlers.delegation_hook_switch import delegation_switch_enabled
+from omnimarket.handlers.onex_launcher import onex_argv
 from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_command import (
     HandlerSetupCommand,
 )
@@ -33,6 +35,9 @@ from omnimarket.nodes.node_onex_setup_effect.models.model_setup_observation impo
 from omnimarket.nodes.node_onex_setup_effect.models.model_setup_plan import (
     ModelSetupPlan,
 )
+from omnimarket.nodes.node_onex_setup_effect.protocols.protocol_setup_step import (
+    SetupStepRefusedError,
+)
 from omnimarket.nodes.node_onex_setup_effect.setup_file_read import (
     _read,  # not handler_setup_environment: it imports the inference stack
 )
@@ -43,6 +48,7 @@ from omnimarket.nodes.node_onex_setup_effect.setup_legacy_hooks import (
     observe_legacy_hooks,
     read_claude_settings,
     record_installed_hooks,
+    remove_legacy_hook_rows,
 )
 
 #: The hook assets could not be read at all (no broken-file evidence); the delegation
@@ -72,6 +78,24 @@ SWITCH_OVERRIDE_FIX = (
 )
 
 
+#: The installed onex plugin package is older than this onex: its delegation
+#: installer does not know --developer-hooks (omninode-claude 0.28.0 exits 2
+#: with "unknown argument: --developer-hooks", operator report 2026-12-06).
+PLUGIN_OUT_OF_DATE_FIX = (
+    "Your onex plugin is out of date. Run onex update, then turn delegation on again."
+)
+_UNKNOWN_DEVELOPER_OPTION = "unknown argument: --developer-hooks"
+#: The installer's exit code for an argument it does not know.
+_USAGE_EXIT = 2
+
+
+class PluginOutOfDateError(SetupStepRefusedError):
+    """The installed onex plugin cannot do what this onex asks of it."""
+
+    def __init__(self) -> None:
+        super().__init__(PLUGIN_OUT_OF_DATE_FIX)
+
+
 def _settings_problem(step: str, error: ClaudeSettingsError) -> ModelSetupObservation:
     return ModelSetupObservation(
         step=step,
@@ -86,6 +110,45 @@ def _not_in_this_version(step: str) -> ModelSetupObservation:
     )
 
 
+# Installer diagnostics may include settings, paths or credentials. Only these
+# complete, static sentences are suitable for display to the operator.
+_INSTALLER_REFUSALS = (
+    "Delegation belongs to another Claude profile; uninstall that profile before changing it.",
+)
+
+
+def _say(key: str) -> str:
+    """A customer sentence from ``tui_design.yaml`` under ``messages``."""
+    from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import (
+        tui_design,
+    )
+
+    return str(getattr(tui_design().messages, key))
+
+
+_LEGACY_PLUGIN = "onex-delegation@onex-delegation-local"
+#: Ways Claude Code is signed in without an account file.
+_SIGN_IN_VARIABLES = (
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_AUTH_TOKEN",
+    "CLAUDE_CODE_OAUTH_TOKEN",
+)
+#: Switches that name a cloud sign-in only when they are true: 0 or false
+#: leaves Claude Code signed out.
+_SIGN_IN_SWITCHES = (
+    "CLAUDE_CODE_USE_BEDROCK",
+    "CLAUDE_CODE_USE_VERTEX",
+    "CLAUDE_CODE_USE_FOUNDRY",
+)
+_TRUE_WORDS = frozenset({"1", "true", "yes", "on"})
+#: The exact line the customer plugin's hooks.json runs (OMN-26620 option A).
+#: A line that only mentions the command is not the hook.
+_CUSTOMER_HOOK = (
+    "out=$(ONEX_CLI_SHOW_ALL_COMMANDS=1 onex delegation-hook 2>/dev/null)"
+    " && printf '%s' \"$out\" || true"
+)
+
+
 class HandlerSetupClaude:
     """Observe or reconcile the selected plugin profile and delegation hook rows."""
 
@@ -94,7 +157,7 @@ class HandlerSetupClaude:
         manifest_path: Path, preserve_history: bool = False
     ) -> str:
         """Remove exact installer-owned registrations, optionally retaining history."""
-        manifest = json.loads(manifest_path.read_text())
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
         pause = preserve_history
         backup = manifest.get("settings_backup")
         settings = manifest.get("claude_settings")
@@ -105,13 +168,17 @@ class HandlerSetupClaude:
         if not settings_path.exists():
             if backup and Path(backup).exists():
                 settings_path.parent.mkdir(parents=True, exist_ok=True)
-                settings_path.write_text(Path(backup).read_text())
+                settings_path.write_text(
+                    Path(backup).read_text(encoding="utf-8"), encoding="utf-8"
+                )
                 return f"restored missing {settings} from {backup}"
             return ""
-        current = json.loads(settings_path.read_text())
+        current = json.loads(settings_path.read_text(encoding="utf-8"))
         hook_cfg = {}
         if hooks_config and Path(hooks_config).exists():
-            hook_cfg = json.loads(Path(hooks_config).read_text()).get("hooks", {})
+            hook_cfg = json.loads(Path(hooks_config).read_text(encoding="utf-8")).get(
+                "hooks", {}
+            )
         delegation_commands = {
             hook.get("command")
             for groups in hook_cfg.values()
@@ -191,10 +258,11 @@ class HandlerSetupClaude:
             step=self.name,
             status="unavailable",
             evidence={"claude_code": "not_installed"},
-            fix="Claude Code is not installed. Install it yourself (claude.com/claude-code), then repeat this component setup.",
+            fix=_say("claude_not_installed"),
         )
 
     def _run(self, argv: tuple[str, ...], *, network: bool = False) -> str:
+        installer = self.name == "claude-hooks" and argv[0] == "/bin/bash"
         result = None
         for attempt in range(3 if network else 1):
             result = self._commands.handle(
@@ -202,11 +270,22 @@ class HandlerSetupClaude:
                     argv=argv,
                     cwd=Path.home(),
                     environment=self._environment,
-                    timeout_seconds=180 if network else 10,
+                    timeout_seconds=180 if network or installer else 10,
                 )
             )
             if result.returncode == 0:
                 return result.stdout
+            if installer:
+                lines = result.stderr.splitlines() + result.stdout.splitlines()
+                for refusal in _INSTALLER_REFUSALS:
+                    if refusal in lines:
+                        raise SetupStepRefusedError(refusal)
+                if (
+                    result.returncode == _USAGE_EXIT
+                    and "--developer-hooks" in argv
+                    and _UNKNOWN_DEVELOPER_OPTION in result.stderr
+                ):
+                    raise PluginOutOfDateError
             if network and attempt < 2:
                 time.sleep(5)
         raise RuntimeError(
@@ -225,7 +304,7 @@ class HandlerSetupClaude:
         ):
             raise ValueError("Unsupported Claude plugin registry")
         selected: dict[str, list[dict[str, object]]] = {}
-        for name in ("onex@omninode-tools", "onex@omninode-tools-dev"):
+        for name in ("onex@omninode-tools", "onex@omninode-tools-dev", _LEGACY_PLUGIN):
             entries = data["plugins"].get(name, [])
             if not isinstance(entries, list) or any(
                 not isinstance(entry, dict) for entry in entries
@@ -245,32 +324,308 @@ class HandlerSetupClaude:
         """
         return bool(self._registrations().get("onex@omninode-tools-dev"))
 
+    def skill_state(self, developer: bool, *, read_only: bool = False) -> str:
+        """Read the effective user plugin from Claude Code, including manual edits.
+
+        ``read_only`` reads the files Claude Code keeps instead of running it:
+        every run of ``claude`` writes to the user's home (OMN-26620 AC58).
+        """
+        wanted = "onex@omninode-tools-dev" if developer else "onex@omninode-tools"
+        if read_only:
+            return self._recorded_plugin_state(wanted)
+        return self._plugin_state(wanted)
+
+    def _settings(self) -> dict[str, object]:
+        raw = _read(self._claude / "settings.json")
+        data = json.loads(raw) if raw is not None else {}
+        if not isinstance(data, dict):
+            raise ValueError("Unreadable Claude Code settings")
+        return data
+
+    def _recorded_plugin_state(self, wanted: str) -> str:
+        """A registered plugin is on only when the user settings say so."""
+        if not self._registrations().get(wanted):
+            return "not_installed"
+        enabled = self._settings().get("enabledPlugins", {})
+        if not isinstance(enabled, dict) or not isinstance(
+            enabled.get(wanted, False), bool
+        ):
+            raise ValueError("Unreadable user plugin state")
+        return "enabled" if enabled.get(wanted, False) else "disabled"
+
+    def _recorded_sign_in(self) -> bool:
+        """Whether Claude Code has an account or key on record; no value is kept."""
+        if any(os.environ.get(name) for name in _SIGN_IN_VARIABLES):
+            return True
+        if any(
+            os.environ.get(name, "").strip().lower() in _TRUE_WORDS
+            for name in _SIGN_IN_SWITCHES
+        ):
+            return True
+        inside = "CLAUDE_CONFIG_DIR" in os.environ or (
+            "CLAUDE_CONFIG_DIR" in self._environment
+        )
+        account = (self._claude if inside else Path.home()) / ".claude.json"
+        for path, keys in (
+            (account, ("oauthAccount", "primaryApiKey")),
+            (self._claude / ".credentials.json", ("claudeAiOauth",)),
+        ):
+            raw = _read(path)
+            data = json.loads(raw) if raw is not None else {}
+            if isinstance(data, dict) and any(data.get(key) for key in keys):
+                return True
+        return bool(self._settings().get("apiKeyHelper"))
+
+    def _plugin_state(self, wanted: str) -> str:
+        rows = json.loads(self._run((str(self._binary), "plugin", "list", "--json")))
+        if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
+            raise ValueError("Unreadable Claude Code plugin list")
+        flags = [
+            row.get("enabled")
+            for row in rows
+            if row.get("id") == wanted and row.get("scope") == "user"
+        ]
+        if not flags:
+            return "not_installed"
+        if len(flags) != 1 or not isinstance(flags[0], bool):
+            raise ValueError("Unreadable user plugin state")
+        return "enabled" if flags[0] else "disabled"
+
+    def customer_version_differs(self) -> bool:
+        """Whether the installed customer plugin is not the one this build ships.
+
+        False when either version cannot be read: nothing is then known to differ.
+        """
+        try:
+            rows = self._registrations().get("onex@omninode-tools", [])
+            location = rows[0].get("installPath") if len(rows) == 1 else None
+            if not isinstance(location, str):
+                return False
+            marketplace = self._customer_marketplace()
+            listed = _json_object(marketplace / ".claude-plugin/marketplace.json")
+            plugins = listed.get("plugins")
+            (source,) = (
+                str(entry["source"])
+                for entry in (plugins if isinstance(plugins, list) else [])
+                if entry.get("name") == "onex"
+            )
+            shipped = _json_object(marketplace / source / ".claude-plugin/plugin.json")
+            installed = _json_object(Path(location) / ".claude-plugin/plugin.json")
+        except (
+            OSError,
+            RuntimeError,
+            ValueError,
+            KeyError,
+            TypeError,
+            AttributeError,
+            ImportError,
+        ):
+            return False
+        versions = (installed.get("version"), shipped.get("version"))
+        return all(versions) and versions[0] != versions[1]
+
+    def outdated_delegation(self) -> bool:
+        """Delegation is on, but through an older setup that ``on`` would repair.
+
+        Reads Claude Code's files only. A developer registration is never touched.
+        """
+        try:
+            installed = self._registrations()
+            if installed.get("onex@omninode-tools-dev"):
+                return False
+            enabled = self._settings().get("enabledPlugins", {})
+            if not isinstance(enabled, dict) or not any(
+                installed.get(name) and enabled.get(name) is True
+                for name in ("onex@omninode-tools", _LEGACY_PLUGIN)
+            ):
+                return False
+        except (OSError, ValueError):
+            return False
+        return bool(installed.get(_LEGACY_PLUGIN)) or self.customer_version_differs()
+
+    def remove_legacy_delegation(self) -> bool:
+        """Migrate this Claude profile once; its delegation store remains in place."""
+        if not self._registrations().get(_LEGACY_PLUGIN):
+            return remove_legacy_hook_rows(self._claude)
+        # Validate the settings before asking Claude to retire a working hook.
+        read_claude_settings(self._claude)
+        before = self._plugin_state(_LEGACY_PLUGIN)
+        if before == "not_installed":
+            raise ValueError("The legacy plugin list disagrees with the user registry")
+        command = (str(self._binary), "plugin")
+        target = (_LEGACY_PLUGIN, "--scope", "user")
+        try:
+            self._run((*command, "uninstall", *target, "--keep-data"))
+            if self._registrations().get(_LEGACY_PLUGIN):
+                raise ValueError("The legacy delegation plugin is still registered")
+            # Uninstall can rewrite settings. Filter the current document atomically.
+            remove_legacy_hook_rows(self._claude)
+        except Exception:
+            if not self._registrations().get(_LEGACY_PLUGIN):
+                self._run((*command, "install", *target), network=True)
+            if self._plugin_state(_LEGACY_PLUGIN) != before:
+                verb = "enable" if before == "enabled" else "disable"
+                self._run((*command, verb, *target))
+            raise
+        return True
+
+    def undo_customer_install(self) -> None:
+        if self._registrations().get("onex@omninode-tools"):
+            self._run(
+                (
+                    str(self._binary),
+                    "plugin",
+                    "uninstall",
+                    "onex@omninode-tools",
+                    "--scope",
+                    "user",
+                    "--keep-data",
+                )
+            )
+
+    def customer_registration(self) -> dict[str, object]:
+        (entry,) = self._registrations()["onex@omninode-tools"]
+        return entry
+
+    def restore_customer_registration(self, previous: dict[str, object]) -> None:
+        """Claude retains versioned caches but has no downgrade command."""
+        if self.customer_registration() == previous:
+            return
+        location = previous.get("installPath")
+        if (
+            not isinstance(location, str)
+            or not (Path(location) / ".claude-plugin/plugin.json").is_file()
+        ):
+            raise ValueError("The previous customer plugin is no longer cached")
+        from omnimarket.nodes.node_onex_setup_effect.setup_shell_profiles import _atomic
+
+        path = self._claude / "plugins/installed_plugins.json"
+        raw = _read(path)
+        if raw is None:
+            raise ValueError("Missing Claude plugin registry")
+        registry = json.loads(raw)
+        entries = registry["plugins"]["onex@omninode-tools"]
+        (index,) = (i for i, row in enumerate(entries) if row.get("scope") == "user")
+        entries[index] = previous
+        # Keep every other plugin and scope from the latest registry.
+        _atomic(
+            path,
+            (json.dumps(registry, indent=2) + "\n").encode(),
+            stat.S_IMODE(path.stat().st_mode),
+        )
+        cache = self._claude / "plugins/cache/omninode-tools/onex"
+        if Path(location).resolve().parent == cache.resolve():
+            (Path(location) / ".orphaned_at").unlink(missing_ok=True)
+
+    def update_customer_plugin(self) -> None:
+        """Refresh from this onex installation's packaged local marketplace."""
+        marketplace = self._customer_marketplace()
+        self._run(
+            (str(self._binary), "plugin", "marketplace", "add", str(marketplace)),
+            network=True,
+        )
+        self._run(
+            (
+                str(self._binary),
+                "plugin",
+                "update",
+                "onex@omninode-tools",
+                "--scope",
+                "user",
+            ),
+            network=True,
+        )
+
+    def enable_customer_plugin(self) -> None:
+        self._change_customer_plugin(True)
+
+    def disable_customer_plugin(self) -> None:
+        self._change_customer_plugin(False)
+
+    def _change_customer_plugin(self, enabled: bool) -> None:
+        if self.developer_registered():
+            raise ValueError("The developer plugin is managed separately")
+        verb = "enable" if enabled else "disable"
+        plugin = "onex@omninode-tools"
+        response = self._commands.handle(
+            ModelSetupCommandRequest(
+                argv=(
+                    str(self._binary),
+                    "plugin",
+                    verb,
+                    plugin,
+                    "--scope",
+                    "user",
+                    "--json",
+                ),
+                cwd=Path.home(),
+                environment=self._environment,
+                timeout_seconds=10,
+            )
+        )
+        receipt = json.loads(response.stdout)
+        if (
+            not isinstance(receipt, dict)
+            or receipt.get("command") != verb
+            or receipt.get("scope") != "user"
+        ):
+            raise ValueError("Unexpected Claude Code plugin receipt")
+        if response.returncode == 0:
+            accepted = (
+                receipt.get("outcome") == "ok" and receipt.get("pluginId") == plugin
+            )
+        else:
+            # Installing may already enable the plugin. Claude returns exit 1 and
+            # a typed receipt for this no-op. Verify its effective state below.
+            accepted = (
+                response.returncode == 1
+                and receipt.get("outcome") == "failed"
+                and receipt.get("plugin") == plugin
+                and receipt.get("failureCode") == "already_in_goal_state"
+                and receipt.get("alreadyInGoalState") is True
+            )
+        if not accepted:
+            raise ValueError("Claude Code refused the plugin change")
+        if self.skill_state(False) != ("enabled" if enabled else "disabled"):
+            raise ValueError("Claude Code did not apply the plugin change")
+
     def set_enabled(self, enabled: bool) -> None:
-        """Toggle the single registered ONEX user profile through Claude's owner."""
+        """Toggle the single registered ONEX user profile through Claude's owner.
+
+        The legacy delegation plugin is never a profile: it is never enabled and
+        never blocks the customer plugin (``remove_legacy_delegation`` retires
+        it). Switching off still pauses it, so off means off.
+        """
         installed = self._registrations()
+        legacy = bool(installed.pop(_LEGACY_PLUGIN, []))
         names = [name for name, rows in installed.items() if rows]
         if len(names) > 1 or any(len(rows) > 1 for rows in installed.values()):
             raise ValueError(
                 "Resolve conflicting Claude plugin registrations before changing their state"
             )
-        if not names:
-            if enabled:
-                raise ValueError(
-                    "Run onex setup to install the selected Claude plugin first"
-                )
-            return
-        self._run(
-            (
-                str(self._binary),
-                "plugin",
-                "enable" if enabled else "disable",
-                names[0],
-                "--scope",
-                "user",
+        if not names and enabled:
+            raise ValueError(
+                "Run onex setup to install the selected Claude plugin first"
             )
-        )
+        for name in (*names, *((_LEGACY_PLUGIN,) if legacy and not enabled else ())):
+            self._run(
+                (
+                    str(self._binary),
+                    "plugin",
+                    "enable" if enabled else "disable",
+                    name,
+                    "--scope",
+                    "user",
+                )
+            )
 
-    def observe(self, plan: ModelSetupPlan) -> ModelSetupObservation:
+    def observe(
+        self,
+        plan: ModelSetupPlan,
+        *,
+        delegation: bool = False,
+        read_only: bool = False,
+    ) -> ModelSetupObservation:
         try:
             if self.name == "claude-hooks":
                 try:
@@ -281,7 +636,14 @@ class HandlerSetupClaude:
                     return _settings_problem(self.name, error)
                 except DelegationNotInThisVersionError:
                     return _not_in_this_version(self.name)
-                except (OSError, ValueError, RuntimeError):
+                except (
+                    OSError,
+                    ValueError,
+                    RuntimeError,
+                    ImportError,
+                    AttributeError,
+                    TypeError,
+                ):
                     return ModelSetupObservation(
                         step=self.name,
                         status="action_required",
@@ -324,31 +686,35 @@ class HandlerSetupClaude:
             # OMN-23413: signing in is the user's step, so it is reported before
             # the plugin that setup adds itself; the /delegation tab then says
             # "not signed in" before a Save rather than after it.
-            auth = self._commands.handle(
-                ModelSetupCommandRequest(
-                    argv=(str(self._binary), "auth", "status", "--json"),
-                    timeout_seconds=10,
-                    environment=self._environment,
+            if read_only:
+                signed_in = self._recorded_sign_in()
+            else:
+                auth = self._commands.handle(
+                    ModelSetupCommandRequest(
+                        argv=(str(self._binary), "auth", "status", "--json"),
+                        timeout_seconds=10,
+                        environment=self._environment,
+                    )
                 )
-            )
-            status = json.loads(auth.stdout)
-            if not isinstance(status, dict) or status.get("loggedIn") is not True:
+                status = json.loads(auth.stdout)
+                signed_in = isinstance(status, dict) and status.get("loggedIn") is True
+            if not signed_in:
                 return ModelSetupObservation(
                     step=self.name,
                     status="action_required",
                     evidence={"claude_code": "signed_out"},
-                    fix="Sign in to Claude Code yourself, then repeat onex setup --action repair. Existing login settings were preserved.",
+                    fix=_say("claude_signed_out"),
                 )
             installed = self._registrations()
             customer, developer = (
                 installed.get("onex@omninode-tools", []),
                 installed.get("onex@omninode-tools-dev", []),
             )
-            if customer and developer:
+            if customer and developer and not (delegation and plan.developer):
                 return ModelSetupObservation(
                     step=self.name,
                     status="action_required",
-                    fix="Both customer and developer ONEX plugins are registered. Remove the unwanted profile before retrying; unrelated plugins are preserved.",
+                    fix=_say("claude_plugins_both"),
                 )
             wanted = (
                 "onex@omninode-tools-dev" if plan.developer else "onex@omninode-tools"
@@ -358,7 +724,7 @@ class HandlerSetupClaude:
                 return ModelSetupObservation(
                     step=self.name,
                     status="action_required",
-                    fix="Resolve duplicate user registrations of the selected ONEX plugin.",
+                    fix=_say("claude_plugin_twice"),
                 )
             if not rows:
                 return ModelSetupObservation(
@@ -382,21 +748,24 @@ class HandlerSetupClaude:
                 return ModelSetupObservation(
                     step=self.name,
                     status="unavailable",
-                    fix="Repair the stale ONEX plugin manifest through its marketplace installer.",
+                    fix=_say("claude_plugin_stale"),
+                )
+            evidence = {
+                "plugin": wanted,
+                "version": str(manifest.get("version", "unknown")),
+            }
+            if delegation and not plan.developer:
+                evidence["customer_hook"] = (
+                    "installed" if _customer_prompt_hook(Path(location)) else "missing"
                 )
             return ModelSetupObservation(
-                step=self.name,
-                status="success",
-                evidence={
-                    "plugin": wanted,
-                    "version": str(manifest.get("version", "unknown")),
-                },
+                step=self.name, status="success", evidence=evidence
             )
         except (OSError, ValueError, RuntimeError):
             return ModelSetupObservation(
                 step=self.name,
                 status="failure",
-                fix="The Claude installation or plugin registry could not be verified. Preserve its settings and repair the reported component.",
+                fix=_say("claude_plugins_unreadable"),
             )
 
     def _known_developer_marketplace(self) -> bool:
@@ -479,7 +848,9 @@ class HandlerSetupClaude:
             raise ValueError(HOOK_ASSETS_UNREADABLE_FIX)
         return Path(value)
 
-    def remove_delegation_hooks(self, *, preserve_history: bool = False) -> None:
+    def remove_delegation_hooks(
+        self, *, preserve_history: bool = False, developer_hooks: bool = False
+    ) -> None:
         """Remove owned delegation; OFF retains pending context, uninstall does not."""
         root = Path.home() / ".omninode" / "delegation"
         config = root / "hooks-delegation.json"
@@ -494,7 +865,9 @@ class HandlerSetupClaude:
             if registered or (root / "plugin").exists():
                 raise ValueError("Installed delegation ownership config is missing")
             return
-        manifest = json.loads((root / "rollback-manifest.json").read_text())
+        manifest = json.loads(
+            (root / "rollback-manifest.json").read_text(encoding="utf-8")
+        )
         if (
             not _same_path(manifest.get("claude_settings"), settings)
             or not _same_path(manifest.get("installed_hook_config"), config)
@@ -519,6 +892,7 @@ class HandlerSetupClaude:
                     "/bin/bash",
                     str(installer),
                     "--apply",
+                    *(("--developer-hooks",) if developer_hooks else ()),
                     "--skip-pip",
                     "--python",
                     sys.executable,
@@ -531,6 +905,7 @@ class HandlerSetupClaude:
                 "/bin/bash",
                 str(installer),
                 "--pause" if preserve_history else "--uninstall",
+                *(("--developer-hooks",) if developer_hooks else ()),
                 "--python",
                 sys.executable,
             )
@@ -551,7 +926,14 @@ class HandlerSetupClaude:
                 return _settings_problem(self.name, error)
             except DelegationNotInThisVersionError:
                 return _not_in_this_version(self.name)
-            except (OSError, ValueError, RuntimeError):
+            except (
+                OSError,
+                ValueError,
+                RuntimeError,
+                ImportError,
+                AttributeError,
+                TypeError,
+            ):
                 return ModelSetupObservation(
                     step=self.name,
                     status="action_required",
@@ -569,6 +951,7 @@ class HandlerSetupClaude:
                         "/bin/bash",
                         str(installer),
                         "--apply",
+                        *(("--developer-hooks",) if plan.developer else ()),
                         "--skip-pip",
                         "--python",
                         sys.executable,
@@ -582,7 +965,7 @@ class HandlerSetupClaude:
                 return None
             self._run(
                 (
-                    str(Path(sys.executable).parent / "onex"),
+                    *onex_argv(),
                     "hooks",
                     "enable",
                     "POST_SKILL_DELEGATION_ENFORCER",
@@ -643,6 +1026,30 @@ class HandlerSetupClaude:
             wanted = "onex@omninode-tools"
         self._run((str(self._binary), "plugin", "install", wanted), network=True)
         return None
+
+
+def _json_object(path: Path) -> dict[str, object]:
+    raw = _read(path)
+    data = json.loads(raw) if raw is not None else None
+    if not isinstance(data, dict):
+        raise ValueError("Unreadable plugin manifest")
+    return data
+
+
+def _customer_prompt_hook(plugin: Path) -> bool:
+    """Check the cache Claude will load runs the prompt hook of the installed onex."""
+    try:
+        raw = _read(plugin / "hooks/hooks.json")
+        manifest = json.loads(raw) if raw else None
+        if not isinstance(manifest, dict):
+            return False
+        return any(
+            hook.get("type") == "command" and hook.get("command") == _CUSTOMER_HOOK
+            for group in hook_rows(manifest).get("UserPromptSubmit", [])
+            for hook in group.get("hooks") or []
+        )
+    except (OSError, ValueError):
+        return False
 
 
 def _same_path(recorded: object, actual: Path) -> bool:
