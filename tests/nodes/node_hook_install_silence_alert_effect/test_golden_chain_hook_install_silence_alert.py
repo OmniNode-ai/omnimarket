@@ -7,19 +7,20 @@ from __future__ import annotations
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 
+from omnimarket.models.hook_install_emission import (
+    ModelHookInstallObservedEvent,
+    ModelHookInstallRequiredKind,
+)
+from omnimarket.models.hook_install_emission.model_hook_install_emission import (
+    Tool,
+)
 from omnimarket.models.lab_alarm_delivery import (
     EnumDeliveryCondition,
     EnumDeliveryOutcome,
     ModelLabAlarmDeliveryRequest,
     ModelLabAlarmDeliveryResult,
 )
-from omnimarket.nodes.node_hook_install_emission_compute.models import (
-    ModelHookInstallObservedEvent,
-    ModelHookInstallRequiredKind,
-)
-from omnimarket.nodes.node_hook_install_emission_compute.models.model_hook_install_emission import (
-    Tool,
-)
+from omnimarket.models.work_progress_ledger import ModelLedgerRow
 from omnimarket.nodes.node_hook_install_silence_alert_effect.handlers import (
     HandlerHookInstallSilenceAlert,
 )
@@ -35,7 +36,6 @@ from omnimarket.nodes.node_hook_install_silence_alert_effect.models import (
 from omnimarket.nodes.node_hook_install_silence_alert_effect.protocols import (
     ProtocolHookInstallEventsReader,
 )
-from omnimarket.nodes.node_work_progress_alert_effect.models import ModelLedgerRow
 
 NOW = datetime(2026, 11, 25, 12, 0, tzinfo=UTC)
 KINDS = (

@@ -9,11 +9,11 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, PositiveInt
 
-from omnimarket.nodes.node_hook_install_emission_compute.models import (
+from omnimarket.models.hook_install_emission import (
     ModelHookInstallAlert,
     ModelHookInstallRequiredKind,
 )
-from omnimarket.nodes.node_hook_install_emission_compute.models.model_hook_install_emission import (
+from omnimarket.models.hook_install_emission.model_hook_install_emission import (
     Tool,
 )
 

@@ -13,7 +13,7 @@ from __future__ import annotations
 from collections import Counter
 from datetime import timedelta
 
-from ..models import (
+from omnimarket.models.hook_install_emission import (
     ModelHookInstallAlert,
     ModelHookInstallDeclared,
     ModelHookInstallEmissionRequest,

@@ -114,3 +114,10 @@ dod_evidence:
       reason: "The live ticket OMN-26658 carries AC1 to AC5 only, so DoD4 is no longer on it; dod-omn26658-projection-actor-roundtrip still runs its own checks. The silent-install alert is now bound to AC4 by dod-omn26658-silent-install-alert-ac4."
       retired_by: "q-auto6880-0526n"
       retired_at: "2026-12-04T06:10:00Z"
+- id: dod-omn26658-contract-shape-gates
+  description: Runs the contract shape gates the alert effect node failed in CI - handler_routing is declared for a heartbeat subscriber, and no node imports another node's models (the hook install and ledger row models are shared).
+  source: manual
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/validation/test_canary_score_reducer_handler_routing.py tests/test_no_cross_node_reach_in.py tests/unit/scripts/test_application_relation_inventory.py -q --no-cov
+    cwd: .
