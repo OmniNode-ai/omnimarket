@@ -98,6 +98,14 @@ dod_evidence:
       - check_type: test_passes
         check_value: >-
           uv run pytest tests/unit/delegation -q --no-cov -k 'harness_delegation_is_routed_by_the_contract or harness_process_runner_reads_the_result_record'
+  - id: dod-omn26219-deploy-source-probe
+    description: "Hosted deploy check: the delegate skill handler at the pull request head carries the harness_overlay argument that routes a harness pin ahead of the injected port. The grep finds no match, and the check fails, when the change is absent from the head."
+    source: manual
+    checks:
+      - check_type: command
+        check_value: >-
+          bash -c 'gh api "repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_delegate_skill_orchestrator/handlers/handler_delegate_skill.py?ref=$(git rev-parse HEAD)" --jq .content | base64 -d | grep -q "harness_overlay"'
+        cwd: .
   - id: dod-omn26219-integration-proof
     description: "Local Done gate only, so it binds no criterion here: on a lab host the focused harness handler tests run at the pushed head through onex lab-work, the placement the lanes use for a run beyond one file. The live criteria AC4 to AC6 are read from dev after the merged revision runs."
     source: manual
@@ -105,7 +113,7 @@ dod_evidence:
     checks:
       - check_type: command
         check_value: >-
-          onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26219 --kind test -- uv run --frozen pytest tests/unit/delegation -q --no-cov -k omn26219
+          uv run onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26219 --kind test -- uv run --frozen pytest tests/unit/delegation -q --no-cov -k omn26219
         cwd: .
   - id: dod-omn26219-claude-harness-subscription-tests
     description: "The Claude harness handler runs claude -p on the subscription in a clean temporary directory at the effort of its model family, refuses an API key or auth token in the environment by variable name without launching, and returns the model the harness reported it ran. The tests fail on the base commit, where the backend has no effort, the receipt has no model and an API key passes through."
