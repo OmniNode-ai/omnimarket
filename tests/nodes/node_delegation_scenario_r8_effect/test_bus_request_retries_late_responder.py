@@ -31,6 +31,9 @@ from omnimarket.nodes.node_delegation_scenario_r8_effect.handlers.adapter_r8_bus
     READ_RETRIES,
     build_bus_request,
 )
+from omnimarket.nodes.node_delegation_scenario_r8_effect.handlers.adapter_r8_lane import (
+    ModelTenantReadAnswer,
+)
 from omnimarket.nodes.node_delegation_scenario_r8_effect.handlers.handler_scenario_r8 import (
     CONTRACT_PATH,
     load_lane_settings,
@@ -78,7 +81,7 @@ async def _fake_open_bus(bus_opts: dict[str, object]) -> AsyncIterator[object]:
 
 def _request(
     monkeypatch: pytest.MonkeyPatch, late: int, present: list[bool]
-) -> tuple[object, list[float]]:
+) -> tuple[ModelTenantReadAnswer, list[float]]:
     _LateCaller.late = late
     _LateCaller.seen = []
     monkeypatch.setattr(adapter_r8_bus_request, "_open_bus", _fake_open_bus)
@@ -106,8 +109,8 @@ def test_a_read_answered_late_is_sent_again_under_a_new_correlation_id(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     answer, _ = _request(monkeypatch, late=1, present=[True])
-    assert answer.completed  # type: ignore[attr-defined]
-    assert answer.body == {"total": 1}  # type: ignore[attr-defined]
+    assert answer.completed
+    assert answer.body == {"total": 1}
     assert len(set(_LateCaller.seen)) == 2
 
 
@@ -115,7 +118,7 @@ def test_the_repeat_waits_for_the_responders_to_be_back(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     answer, slept = _request(monkeypatch, late=1, present=[False, False, True])
-    assert answer.completed  # type: ignore[attr-defined]
+    assert answer.completed
     assert len(slept) == 2
 
 
@@ -124,6 +127,6 @@ def test_a_responder_that_never_answers_still_ends_in_a_named_failure(
 ) -> None:
     """The negative control: the retries are bounded and the final reason is the timeout's."""
     answer, _ = _request(monkeypatch, late=99, present=[])
-    assert not answer.completed  # type: ignore[attr-defined]
-    assert "no tenant read terminal: TimeoutError" in answer.reason  # type: ignore[attr-defined]
+    assert not answer.completed
+    assert "no tenant read terminal: TimeoutError" in answer.reason
     assert len(_LateCaller.seen) == 1 + READ_RETRIES
