@@ -91,29 +91,34 @@ async def test_the_dashboard_key_says_how_it_went(
 
         await pilot.press("s")
         the_app.app_focus = False  # the user looks elsewhere while it runs
-        await pilot.pause(1.5)
+        word = "Failed" if fail else "Done"
+        deadline = asyncio.get_running_loop().time() + 12.0
+        while asyncio.get_running_loop().time() < deadline:
+            await pilot.pause(0.1)
+            if _toasts(the_app) and f"]777;notify;onex;{word}: " in "".join(written):
+                break
         await sup.settle(pilot, 20)
 
         said = _toasts(the_app)
         assert ("✓" in said) is not fail, said
         assert said, "no toast"
         out = "".join(written)
-        word = "Failed" if fail else "Done"
         assert f"]777;notify;onex;{word}: Dashboard start" in out, repr(out)
 
 
 async def _chip_within(
     the_app: OnexTui, pilot: Pilot[int], seconds: float = 6.0
 ) -> list[str]:
-    """The chip once it is drawn, however loaded the runner is (a fixed pause
-    read the screen before a starved timer had fired, OMN-19998)."""
+    """The chip once it is drawn with its text, however loaded the runner is (a
+    fixed pause read the screen before a starved timer had fired, and the chip is
+    mounted a frame before its text, OMN-19998)."""
     deadline = asyncio.get_running_loop().time() + seconds
     while True:
         await pilot.pause(0.1)
         chips = [
             sup.text_in(the_app, chip) for chip in the_app.screen.query("#job-chip")
         ]
-        if chips or asyncio.get_running_loop().time() >= deadline:
+        if (chips and all(chips)) or asyncio.get_running_loop().time() >= deadline:
             return chips
 
 
