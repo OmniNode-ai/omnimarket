@@ -280,3 +280,11 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/unit/work_ledger_bus/test_row_events_include_accepted_row.py tests/unit/work_ledger_bus/test_database_only_flip.py -q --no-cov -n 0 -p no:randomly
     cwd: .
+- id: dod-omn26316-lane-report-bus-relay
+  description: 'The lane report relay is a request event in and a result event out with no ssh copy and no file: the request carries the report, the result carries a content-addressed document id and the text, a projection fed by result events serves the document by id, and a report published on host A is attached on host B with no shared file. It binds none of the four acceptance criteria of the ticket (they concern the dev runtime /health); it is the inventory item R1 change filed under this ticket by operator ruling 2026-12-09T22:06:48Z.'
+  source: manual
+  binds_ac: []
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_lane_report_relay_effect tests/nodes/test_remote_lane_nodes_present.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
