@@ -327,6 +327,8 @@ not_routing_resolution_sites:
     reason: finds the lease overlay file to read which lease kinds exist, their key patterns, admitted callers and ttl bounds; it chooses no backend, model, tier or provider
   - site: "src/omnimarket/nodes/node_hook_cloud_send_effect/adapters/adapter_settings_source.py:find_node_overlay(overlay_id)"
     reason: finds the hook cloud capture overlay file the machine's hook sender bootstraps from, to read the route (off, direct, via-lab), the cloud dev door address, the token reference, the topic and the batch size; it chooses no backend, model, tier or provider
+  - site: "src/omnimarket/nodes/node_cause_ticket_unresolved_effect/handler.py:find_node_overlay('lane_dispatch')"
+    reason: finds the lane_dispatch overlay file to read its standing_tickets map (the open ticket a merge sweep diagnose lane runs under when no pull request or session names one); it chooses no backend, model, tier or provider
 not_routing_configs:
   - path: src/omnimarket/configs/model_catalog.yaml
     reason: what the onex TUI's model table shows (the models.dev catalogue address and cache, provider id map, capability columns, context fields, and how long a local server's answer is remembered); it displays models and chooses no backend, model, tier or provider (OMN-23413)
