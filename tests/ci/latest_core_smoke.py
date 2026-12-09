@@ -73,9 +73,43 @@ def _importer_location(error: BaseException) -> str:
     return "-"
 
 
-def _try_import(node: str, module: str, failures: list[SmokeFailure]) -> bool:
+def _sibling_dir(error: ModuleNotFoundError) -> str | None:
+    """Directory of the module that raised ``error`` when it holds a sibling file named by the error.
+
+    A host-script module imports a neighbouring file by its bare name because the host
+    directory is on ``sys.path`` where it runs. A bare name with no such file beside the
+    importer is a genuine missing module and returns None.
+    """
+    if not error.name or "." in error.name:
+        return None
+    for frame in reversed(traceback.extract_tb(error.__traceback__)):
+        if frame.filename.startswith("<") or "site-packages" in frame.filename:
+            continue
+        here = os.path.dirname(os.path.abspath(frame.filename))
+        if os.path.isfile(os.path.join(here, f"{error.name}.py")):
+            return here
+        return None
+    return None
+
+
+def _import_module(module: str) -> None:
     try:
         importlib.import_module(module)
+    except ModuleNotFoundError as error:
+        sibling = _sibling_dir(error)
+        if sibling is None:
+            raise
+        sys.modules.pop(module, None)
+        sys.path.insert(0, sibling)
+        try:
+            importlib.import_module(module)
+        finally:
+            sys.path.remove(sibling)
+
+
+def _try_import(node: str, module: str, failures: list[SmokeFailure]) -> bool:
+    try:
+        _import_module(module)
     except Exception as error:
         failures.append(
             SmokeFailure(

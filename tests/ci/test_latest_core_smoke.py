@@ -237,3 +237,30 @@ def test_pinned_core_missing_a_module_fails_the_smoke(tmp_path: Path) -> None:
     (models / "lane_work.py").write_text("class ModelLaneWork: ...\n")
     good = run()
     assert good.returncode == 0, good.stdout + good.stderr
+
+
+def _run_smoke_package(package: str) -> subprocess.CompletedProcess[str]:
+    env = {"PATH": os.environ.get("PATH", ""), "PYTHONPATH": str(FIXTURES)}
+    return subprocess.run(
+        [sys.executable, str(SMOKE), "--module", package],
+        capture_output=True,
+        text=True,
+        env=env,
+        check=False,
+        timeout=60,
+    )
+
+
+def test_bare_sibling_import_of_a_host_script_module_resolves() -> None:
+    """A module that imports its own sibling file by bare name (host dir on sys.path) imports clean."""
+    result = _run_smoke_package("node_host_sibling")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "failed=0" in result.stdout
+
+
+def test_bare_import_with_no_sibling_file_still_fails() -> None:
+    """Negative control: a bare import that names no sibling file is still a named failure."""
+    result = _run_smoke_package("node_host_missing")
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "symbol=no_such_sibling_anywhere" in result.stdout
+    assert "module=node_host_missing.compose" in result.stdout
