@@ -272,3 +272,11 @@ dod_evidence:
     reason: 'OMN-26316 carries no AC8 on the ticket now (AC1 to AC4 remain); the criterion was deleted from the ticket, so this item proves a criterion the ticket no longer has.'
     retired_by: claude-code-q-close26316-1256
     retired_at: '2026-11-30T15:45:00Z'
+- id: dod-omn26316-accepted-row-journal
+  description: 'The ledger serve journals each accepted row on the accepted-row topic as well as the typed row event, with the sequence the serve gave: the new test reads the events for a row and fails at the merge base, which journals no accepted-row event, and the database-only flip test keeps its expectations on the typed events. It binds none of the four acceptance criteria of the ticket: it unfreezes the work ledger projection that reads the accepted-row topic only (OMN-25630).'
+  source: manual
+  binds_ac: []
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/unit/work_ledger_bus/test_row_events_include_accepted_row.py tests/unit/work_ledger_bus/test_database_only_flip.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
