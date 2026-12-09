@@ -1001,9 +1001,9 @@ def sign_in_required() -> bool:
     """Whether this install asks for a sign-in; the sign-in node decides."""
     try:
         return bool(_lazy(_SIGN_IN).sign_in_required())
-    except Exception:  # no sign-in node, so no sign-in to ask for
+    except Exception:  # the rule cannot be read: ask for a sign-in, never skip it
         _LOG.warning("the sign-in rule could not be read", exc_info=True)
-        return False
+        return True
 
 
 def signed_in_name() -> str | None:
