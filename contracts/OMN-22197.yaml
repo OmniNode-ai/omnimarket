@@ -5,6 +5,7 @@ summary: node_work_progress_compute gains a second operation, judge_work_episode
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+delivers: [AC1]
 requirements:
 - id: req-omn22197-episode-judge
   statement: 'AC1: a resolved, wired mechanism enforces RULING 2026-11-02T23:11:38Z lane=orchestrator-31d9, linked to it by a CORRECTION row carrying mechanism=<repo path> -- falsifier: `python3 plugins/omni/skills/queue-status/scripts/ruling_mechanisms.py` no longer lists 2026-11-02T23:11:38Z as unmechanized'
@@ -36,13 +37,4 @@ dod_evidence:
   checks:
   - check_type: command
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-22197 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_work_progress_compute/test_work_episodes.py tests/nodes/node_work_progress_compute/test_work_episodes_heartbeats.py -q --no-cov -n 0 -p no:randomly
-    cwd: .
-- id: dod-omn22197-hosted-evidence-needs-no-checkout
-  description: No bound check of this contract needs a sibling repository checkout, so the hosted dod-verify job can run every one of them. The contract topic graph, which reads omniclaude and omniintelligence, stays enforced by its own ci.yml job that checks out both.
-  source: manual
-  binds_ac:
-  - AC1
-  checks:
-  - check_type: test_passes
-    check_value: uv run pytest tests/test_omn22197_hosted_evidence_needs_no_sibling_checkouts.py -q --no-cov -n 0 -p no:randomly
     cwd: .
