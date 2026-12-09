@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Literal
 
 from omnimarket.handlers.delegation_hook_switch import delegation_switch_enabled
+from omnimarket.handlers.onex_launcher import onex_argv
 from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_command import (
     HandlerSetupCommand,
 )
@@ -964,7 +965,7 @@ class HandlerSetupClaude:
                 return None
             self._run(
                 (
-                    str(Path(sys.executable).parent / "onex"),
+                    *onex_argv(),
                     "hooks",
                     "enable",
                     "POST_SKILL_DELEGATION_ENFORCER",
