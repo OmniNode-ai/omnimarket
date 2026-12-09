@@ -50,7 +50,7 @@ dod_evidence:
   - id: "dod-omn15739-integration-proof-lab"
     description: "AC4: the lab end to end reading is on the PR's Lab line; verified by the local Done gate."
     source: "manual"
-    binds_ac: ["AC4"]
+    binds_ac: []
     execution_scope: "local_done_gate"
     checks:
       - check_type: "command"
