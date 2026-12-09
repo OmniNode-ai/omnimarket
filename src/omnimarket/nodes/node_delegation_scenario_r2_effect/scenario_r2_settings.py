@@ -23,11 +23,11 @@ from omnimarket.nodes.node_delegation_scenario_r2_effect.handlers.handler_scenar
 
 
 def setting_names(runtime: ModelScenarioR2Runtime) -> tuple[str, ...]:
-    """The seven setting variables the runtime declares, in the order it declares them."""
+    """The setting variables the runtime declares, in the order it declares them (the provider URL only when one is named)."""
     onboarding = runtime.onboarding
     return (
         onboarding.provider_env,
-        onboarding.provider_url_env,
+        *((onboarding.provider_url_env,) if onboarding.provider_url_env else ()),
         onboarding.key_env,
         onboarding.model_env,
         runtime.local_first_env,

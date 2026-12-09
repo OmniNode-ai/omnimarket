@@ -108,3 +108,12 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/ci/test_nightly_full_suite_shard_budget.py tests/nodes/node_test_selector_miss_collect_effect/test_miss_collect.py -q --no-cov -n 0 -p no:randomly
     cwd: .
+- id: dod-omn26270-nightly-shards-green
+  description: 'The full suite runs green on the shard split this change makes the nightly: the four shards that failed on the first run of this branch (Tests Split 1, 2, 16 and 20 of 20) each failed for its own cause, and each cause is fixed with a test that fails before and passes after. The workflow comment no longer names the attribution record the schedule test keeps out of the nightly workflow; the MCP server no longer binds HandlerMcpToolCallDispatch in handler_routing, whose constructor the boot resolver cannot fill; the dashboard fit reads By model only once it is mounted; and the local model server a test starts no longer prints a BrokenPipeError into a later test''s captured stderr.'
+  source: manual
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/ci/test_nightly_record_schedule.py tests/test_handler_routing_boot_resolvable.py tests/unit/nodes/node_onex_setup_effect/test_fast_keys.py tests/unit/cli/test_local_recheck_omn26620.py tests/unit/cli/test_omn17099_register_tenant_key.py -q --no-cov -n 0 -p no:randomly
+    cwd: .

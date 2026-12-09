@@ -78,7 +78,7 @@ jobs:
     runs-on: ubuntu-24.04
     # Measured on runs 59 to 70: at ten shards nine of ten jobs were cancelled at
     # the 30m17s budget and the tenth passed at 29m17s, so a night never
-    # completed and no attribution record was published. Twenty shards halve the
+    # completed and no nightly record was published. Twenty shards halve the
     # per-shard work (about 15m); the budget holds 3x that, with count-balancing
     # slack when no durations cache exists.
     timeout-minutes: 45

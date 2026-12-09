@@ -13,6 +13,7 @@ import asyncio
 
 import pytest
 from textual import events
+from textual.css.query import NoMatches
 
 from omnimarket.nodes.node_onex_setup_effect.cli_tui import (
     DashboardScreen,
@@ -83,3 +84,47 @@ async def test_esc_and_a_command_typed_right_after_enter() -> None:
     assert isinstance(
         await _run("/dashboard\r\x1b/delegation\r", DelegationScreen), DelegationScreen
     )
+
+
+@pytest.mark.parametrize("short", [False, True])
+async def test_fit_week_before_by_model_is_mounted(short: bool) -> None:
+    """K2 on a loaded runner: a layout pass reached the dashboard after the
+    board and the 7-day panel had mounted and before By model had; the
+    fit read `#by-model` unguarded and raised NoMatches (Tests (Split 16/20),
+    2026-12-09). A panel not yet mounted is a pass with nothing to fit."""
+    app = OnexTui(
+        root=_root,
+        runner=_Runner([], by_command=_selected_rows(connection=False)),
+        load_status=_status,
+    )
+    async with app.run_test(size=(120, 36)) as pilot:
+        for _ in range(6):
+            await pilot.pause()
+        _burst(app, "/dashboard\r")
+        for _ in range(100):
+            await pilot.pause(0.01)
+            if isinstance(app.screen, DashboardScreen):
+                break
+        screen = app.screen
+        assert isinstance(screen, DashboardScreen)
+        for _ in range(20):
+            await pilot.pause(0.01)
+        screen.set_class(short, "-short")
+        real_query, real_query_one = screen.query, screen.query_one
+
+        def query(selector: str | None = None) -> object:
+            return real_query("#not-mounted" if selector == "#by-model" else selector)
+
+        def query_one(selector: str, *args: object) -> object:
+            if selector == "#by-model":
+                raise NoMatches(f"No nodes match {selector!r}")
+            return real_query_one(selector, *args)  # type: ignore[call-overload]
+
+        # Board and week panel mounted, By model not yet: the state the layout
+        # pass met on the loaded runner.
+        screen.query = query  # type: ignore[method-assign,assignment]
+        screen.query_one = query_one  # type: ignore[method-assign,assignment]
+        try:
+            screen._fit_week()
+        finally:
+            del screen.query, screen.query_one

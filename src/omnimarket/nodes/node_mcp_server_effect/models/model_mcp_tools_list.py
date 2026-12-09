@@ -22,6 +22,14 @@ class EnumMcpRegistrationState(StrEnum):
     ACK_TIMED_OUT = "ack_timed_out"
 
 
+class EnumMcpAccessClass(StrEnum):
+    """What an invocation may do; an unreported class is treated as a write."""
+
+    READ = "read"
+    WRITE = "write"
+    DESTRUCTIVE = "destructive"
+
+
 class ModelMcpToolEntry(BaseModel):
     """One exposed operation, the fields of a contract ``mcp.tools`` entry.
 
@@ -39,6 +47,7 @@ class ModelMcpToolEntry(BaseModel):
     command_topic: str
     completed_topic: str
     failed_topic: str
+    access_class: EnumMcpAccessClass = EnumMcpAccessClass.WRITE
 
 
 class ModelMcpRegistryRow(BaseModel):
@@ -95,6 +104,7 @@ class ModelMcpToolListing(BaseModel):
     command_topic: str
     completed_topic: str
     failed_topic: str
+    access_class: EnumMcpAccessClass = EnumMcpAccessClass.WRITE
 
 
 class ModelMcpToolsListResult(BaseModel):
