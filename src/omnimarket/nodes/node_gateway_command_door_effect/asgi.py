@@ -19,6 +19,9 @@ import yaml
 
 from omnimarket.handlers.node_overlay_reader import NodeOverlayNotFoundError
 from omnimarket.nodes.node_gateway_batch_ingest_effect.claims_jwks import LabJwksClaims
+from omnimarket.nodes.node_gateway_batch_ingest_effect.models.model_batch_ingest import (
+    ModelTenantBinding,
+)
 from omnimarket.nodes.node_gateway_batch_ingest_effect.protocols.protocol_tenant_bindings import (
     ProtocolTenantBindings,
 )
@@ -55,7 +58,7 @@ class OverlayBindings:
     def __init__(self, overlay: ModelCommandDoorOverlay) -> None:
         self._by_id = {t.tenant_id: t for t in overlay.tenants}
 
-    def binding_for(self, tenant_id: str) -> Any:
+    def binding_for(self, tenant_id: str) -> ModelTenantBinding | None:
         return self._by_id.get(tenant_id)
 
 
@@ -224,7 +227,7 @@ def create_app(
     return CommandDoorApp(
         overlay=loaded,
         claims=claims or LabJwksClaims(loaded.claims),
-        bindings=bindings or OverlayBindings(loaded),
+        bindings=bindings if bindings is not None else OverlayBindings(loaded),
         path_prefix=prefix,
         mount_max_body_bytes=ceiling,
     )
