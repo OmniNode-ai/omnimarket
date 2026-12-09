@@ -235,6 +235,29 @@ def test_automation_liveness_relations_are_owned_and_source_created() -> None:
         ]
 
 
+def test_ledger_line_citation_is_owned_and_source_created() -> None:
+    generator = _load_generator()
+    citations = [
+        row
+        for row in generator.build_inventory()["relations"]
+        if row["name"] == "ledger_line_citation" and row["kind"] == "table"
+    ]
+
+    assert len(citations) == 1
+    citation = citations[0]
+    assert citation["classification_status"] == "classified"
+    assert citation["target_schema"] == "omninode_internal"
+    assert citation["authoritative_sources"] == [
+        "src/omnimarket/nodes/node_projection_work_ledger/migrations/"
+        "0007_work_ledger_history_import.sql"
+    ]
+    assert citation["contract_sources"] == [
+        "scripts/application-relation-ownership.yaml"
+    ]
+    assert citation["writers"] == [generator.SERVICE_OWNER]
+    assert "PRIMARY KEY (ledger_id, file_key, generation, line_no)" in citation["keys"]
+
+
 def test_node_db_table_census_requires_exact_typed_locations() -> None:
     generator = _load_generator()
 
@@ -707,8 +730,8 @@ def test_retained_live_census_gap_fails_closed() -> None:
     # +1 for OMN-25103's floor_integration_pass, the held-pass marker, declared and created in the same PR = 142.
     # +4 for OMN-26635's overlay_store_revision, _write, _provenance and _audit, declared and created in the same PR = 146.
     # +1 for OMN-26708's lane_work_workflow, declared and created by node_projection_lane_work = 147.
-    # +3 for OMN-23776's hand-edit alarm tables, declared and created in the same PR = 150.
-    assert census["source_created_tables"] == 150
+    # +1 for OMN-21947's ledger_line_citation migration = 148; +3 for OMN-23776's hand-edit alarm tables, declared and created in the same PR = 151.
+    assert census["source_created_tables"] == 151
     # 63 as of OMN-15631 (rebased onto OMN-16316/OMN-16293): 59 as of
     # OMN-16146, +2 for OMN-16293's two omnibase_infra#2818 catalog
     # declarations (savings_injection_signals, savings_validator_catch_signals)
@@ -908,10 +931,11 @@ def test_retained_live_census_gap_fails_closed() -> None:
     # +1 for OMN-25103's floor_integration_pass, declared with its CREATE in the same change = 155.
     # +4 for OMN-26635's overlay_store_revision, _write, _provenance and _audit = 159.
     # +1 for OMN-26708's lane_work_workflow, declared with its CREATE in the same change = 160.
-    # +1 for OMN-24528's work_state_panel_state (ownership declared before the
-    # omnibase_infra migration 118 that creates it) and +3 for OMN-23776's
-    # hand-edit alarm tables = 164.
-    assert census["source_declared_tables"] == 164
+    # +1 for OMN-24528's work_state_panel_state: ownership is declared before the
+    # omnibase_infra migration 118 that creates it = 161; +1 for OMN-21947's
+    # ledger_line_citation service ownership = 162; +3 for OMN-23776's
+    # hand-edit alarm tables = 165.
+    assert census["source_declared_tables"] == 165
     # 27 as of OMN-15631. This figure is arithmetic, not an observation:
     # the generator computes max(0, 86 - source_created_tables), so each
     # newly source-created table (tenant_inference_credentials, then

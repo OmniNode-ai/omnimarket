@@ -48,6 +48,10 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 PACKAGE_DIR = REPO_ROOT / "packages" / "omninode-onex"
 PYPROJECT = PACKAGE_DIR / "pyproject.toml"
 CUSTOMER_LAUNCHERS = {"onex"}
+# OMN-25070 amendment 8: onex starts at the omnimarket launcher, which checks the
+# sign-in and then runs omnibase_core's cli.
+ONEX_LAUNCHER_TARGET = "omnimarket.nodes.node_onex_sign_in_effect.launcher:main"
+CORE_CLI_TARGET = "omnibase_core.cli.cli_commands:cli"
 # Every first-party distribution a customer install contains, so a later
 # release of any of them cannot change what a customer gets.
 PINNED_DISTRIBUTIONS = {
@@ -89,18 +93,19 @@ def test_package_declares_exactly_the_customer_launchers() -> None:
 
 
 @pytest.mark.unit
-def test_launchers_load_the_cli_from_the_installed_omnibase_core() -> None:
+def test_the_launcher_checks_the_sign_in_before_the_installed_omnibase_core_cli() -> (
+    None
+):
     scripts = _project()["scripts"]
     assert isinstance(scripts, dict)
     for name in CUSTOMER_LAUNCHERS:
+        assert scripts[name] == ONEX_LAUNCHER_TARGET, name
         entry = importlib.metadata.EntryPoint(name, scripts[name], "console_scripts")
-        assert entry.module.split(".")[0] == "omnibase_core", name
+        assert entry.module.split(".")[0] == "omnimarket", name
         assert callable(entry.load()), name
-    # omnibase-core 0.47.85 on declares neither launcher. An earlier core that
-    # still does must name the same target, or the two installs would disagree.
-    for name, declared in _core_launcher_targets().items():
-        if name in CUSTOMER_LAUNCHERS:
-            assert scripts[name] == declared, name
+    assert importlib.metadata.EntryPoint(
+        "onex", CORE_CLI_TARGET, "console_scripts"
+    ).load()
 
 
 @pytest.mark.unit
@@ -391,7 +396,7 @@ def test_retargeted_run_by_lane_script_is_caught(tmp_path: Path) -> None:
 @pytest.mark.unit
 def test_run_by_lane_script_in_customer_package_is_caught(tmp_path: Path) -> None:
     name, target = next(iter(RUN_BY_LANE_LITERAL.items()))
-    old = 'onex = "omnibase_core.cli.cli_commands:cli"\n'
+    old = f'onex = "{ONEX_LAUNCHER_TARGET}"\n'
     scratch = _scratch_pyproject(
         tmp_path, PYPROJECT, old, old + f'{name} = "{target}"\n'
     )
@@ -403,7 +408,7 @@ def test_run_by_lane_script_in_customer_package_is_caught(tmp_path: Path) -> Non
 def test_a_leaked_omni_agent_launcher_is_caught(tmp_path: Path) -> None:
     # Negative control (OMN-25070 ruling 2026-11-25): the customer install
     # exposes only onex, so a re-added omni-agent must fail the launcher check.
-    old = 'onex = "omnibase_core.cli.cli_commands:cli"\n'
+    old = f'onex = "{ONEX_LAUNCHER_TARGET}"\n'
     scratch = _scratch_pyproject(
         tmp_path,
         PYPROJECT,
