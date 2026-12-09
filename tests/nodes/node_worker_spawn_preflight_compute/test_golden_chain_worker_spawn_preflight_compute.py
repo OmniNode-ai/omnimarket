@@ -25,6 +25,7 @@ pytestmark = pytest.mark.unit
 
 NODE_DIR = Path(node_package.__file__).parent
 COMMAND_TOPIC = "onex.cmd.omnimarket.worker-spawn-preflight-requested.v1"
+TERMINAL_TOPIC = "onex.evt.omnimarket.worker-spawn-preflight-completed.v1"
 
 
 def test_contract_declares_topics_models_handler_and_entry_point() -> None:
@@ -60,3 +61,14 @@ async def test_error_chain_over_the_bus_fails_without_a_result(tmp_path: Path) -
     (tmp_path / "bad.json").write_text(json.dumps({"environment": 5}))
     assert await refused.run_async() is EnumWorkflowResult.FAILED
     assert refused.handler_result is None
+
+
+def test_contract_declares_its_outputs_terminal_event_trigger_and_lifecycle() -> None:
+    """The contract names every output state, its terminal event, who triggers it, and that it is not yet wired."""
+    contract = dict(yaml.safe_load((NODE_DIR / "contract.yaml").read_text()))
+    assert set(contract["outputs"]) == {"admitted", "refusals", "message"}
+    assert contract["terminal_event"] == TERMINAL_TOPIC
+    on_demand = contract["runtime_dispatch"]["on_demand"]
+    assert on_demand["command"]
+    assert on_demand["owner"]
+    assert contract["lifecycle"] == "experimental"
