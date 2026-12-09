@@ -105,7 +105,7 @@ dod_evidence:
   - AC2
   checks:
   - check_type: test_passes
-    check_value: uv run pytest tests/nodes/node_host_installer_registry_units/test_overlay_tick_source_no_faulthandler.py -q --no-cov -n 0 -p no:randomly -p no:cacheprovider
+    check_value: uv run pytest tests/nodes/node_host_installer_registry_units/test_overlay_tick_source_no_faulthandler.py --confcutdir=tests/nodes/node_host_installer_registry_units -q --no-cov -n 0 -p no:randomly -p no:cacheprovider
     cwd: .
 - id: dod-overlay-tick-real-tree-ac4
   description: The hosted test compares every timer file in the source tree with the existing disarm coverage and rejects a planted timer file without coverage. The ledger inventory and producer are read separately.
