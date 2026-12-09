@@ -411,8 +411,8 @@ async def test_save_checks_claude_code_again() -> None:
 
 _SIGN_IN = "Claude Code is not signed in. Run claude and sign in, then run onex delegation on again."
 _SETUP_FIX = (
-    "Sign in to Claude Code yourself, then repeat onex setup --action repair. "
-    "Existing login settings were preserved."
+    "Sign in to Claude Code yourself, then run onex delegation on again. "
+    "Your login settings were not changed."
 )
 _REFUSED = (
     "Delegation is disabled, but its hook removal was refused. Preserve any "
@@ -459,7 +459,9 @@ def _failed(status: str, fix: str, hooks: dict[str, object]) -> str:
                 _SIGN_IN,
                 {"status": "action_required", "fix": _REFUSED},
             ),
-            _REFUSED,
+            # Amended 2026-12-06 (OMN-26620, operator: plain plugin words): a fix naming a hook
+            # is said in the plain sentence.
+            "onex could not turn off the onex plugin in Claude Code.",
         ),
     ],
     ids=["on-signed-out", "off-removal-refused"],

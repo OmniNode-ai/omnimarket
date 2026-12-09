@@ -1,0 +1,100 @@
+{
+ "src/omnimarket/cli/cli_cloud.py": [],
+ "src/omnimarket/cli/cli_local.py": [
+  "'--overlay configures foreground serving; omit it for lifecycle commands.'",
+  "'this install has never minted a tenant identity. Run `onex local init` once. No identity will be invented for it.'"
+ ],
+ "src/omnimarket/cli/cli_metering.py": [
+  "'--day cannot be combined with --window today'",
+  "'--include-fixtures is refused: stored metering rows count real runs only, and this command reads stored rows without folding.'"
+ ],
+ "src/omnimarket/cli/cli_secret.py": [
+  "\"--tenant is required unless this machine is signed in to a gateway (run 'onex cloud login'); nothing was stored.\"",
+  "\"--url names a local model's server; other providers take no URL\"",
+  "\"the review gateway needs this machine's lab host: pass --host or set ONEX_LAB_RUN_HOSTS to the lab host table.\"",
+  "'--key is for a Local Model: onex models add local'",
+  "'--tenant is required; nothing was stored.'",
+  "'--tenant must not be empty; nothing was revoked.'",
+  "'--tenant must not be empty; nothing was stored.'",
+  "'--url is for a local model server: onex models add local --url <base url> --model <name>'",
+  "'a model is named twice. Nothing was stored.'",
+  "'no model is set up. Add one with: onex models add <provider>'",
+  "'no value was given; nothing was stored.'",
+  "'no value was read from stdin; nothing was stored.'",
+  "'the privacy overlay must be a YAML mapping with a non-empty cloud_review_refused_repositories list of non-empty strings.'",
+  "'the privacy overlay must be a readable YAML mapping.'",
+  "'the provider catalogue offers no anthropic api_native backend.'",
+  "'the two entries did not match; nothing was stored. Run the command again.'",
+  "f\"--host {declared!r} is not a host in the lab host table ({', '.join(names)}); nothing was stored.\"",
+  "f\"that does not look like a {slug} key: a {slug} key starts with {prefix!r}. Nothing was stored. Copy the whole key from the provider's key page and run the command again.\"",
+  "f'--host {declared!r} cannot be checked: there is no lab host table on this machine (set {_LAB_HOSTS_ENV}); nothing was stored.'",
+  "f'no value was entered for {secret_ref}; nothing was stored.'",
+  "f'no value was supplied for {secret_ref}. Pipe the value in, or run this on a terminal to be prompted for it. The value is never read from a command-line argument.'",
+  "f'no {label} key was entered; nothing was stored.'",
+  "f'that looks like a key for {_MODEL_LABELS.get(looks, looks)}, not {label}. Nothing was stored.'",
+  "f'{secret_ref} already has a stored value. Pass --force to replace it. Refusing by default so a re-run of a setup script cannot silently swap a working credential for a stale one.'"
+ ],
+ "src/omnimarket/cli/market.py": [],
+ "src/omnimarket/handlers/settings/settings_cli.py": [
+  "f'{param.opts[0]} cannot be used with `settings {ctx.invoked_subcommand}`'",
+  "say('settings_bootstrap_unnamed')",
+  "say('settings_intake_missing', binding=missing)",
+  "say('settings_no_value', key=key, overlay=overlay)",
+  "say('settings_overlay_file_shape', overlay=setting.overlay_id)",
+  "say('settings_unknown_key', key=key, overlay=overlay)",
+  "say('settings_value_not_mapping', key=setting.key)"
+ ],
+ "src/omnimarket/nodes/node_model_setup_effect/cli_model_group.py": [],
+ "src/omnimarket/nodes/node_onex_setup_effect/cli.py": [
+  "'--endpoint-auth is for --provider local.'",
+  "'--native-messages requires a named --connection.'",
+  "'--workspace is missing. Pass --workspace DIR or export OMNIBASE_PATH=DIR.'",
+  "'Cloud setup is unavailable. Choose --path local or --path docker.'",
+  "'Inline --path cannot override --plan.'",
+  "'One named connection addresses one server. Use a plan for multiple connections.'",
+  "'Run --preflight-only separately from a setup action, component plan, or developer selection.'",
+  "'Supply both --compose-file and --topology-file.'",
+  "'The saved setup state is invalid. Preserve it and review it before retrying.'",
+  "f'This key looks like {hint}, but {provider} was selected. Select the matching provider or enter its key. Nothing was stored.'"
+ ],
+ "src/omnimarket/nodes/node_onex_setup_effect/cli_configuration.py": [],
+ "src/omnimarket/nodes/node_onex_setup_effect/cli_dashboard.py": [
+  "'--correlation-id must not be blank'",
+  "'No browser could be opened here. The local dashboard opens only on the machine it runs on.'",
+  "'The local dashboard could not be read. Stop it and start it again.'",
+  "'The local dashboard is not running. Start it first.'",
+  "f'No browser could be opened here. Open {url} yourself.'",
+  "f'onex cannot read {config}.'"
+ ],
+ "src/omnimarket/nodes/node_onex_setup_effect/cli_delegation.py": [
+  "_design_message('routing_log_unreadable')"
+ ],
+ "src/omnimarket/nodes/node_onex_setup_effect/cli_plugins.py": [
+  "say('plugins_builtin_uninstall', plugin=name)",
+  "say('plugins_no_capability')",
+  "say('plugins_package_name')",
+  "say('plugins_package_shared', siblings=', '.join(siblings))",
+  "say('plugins_removal_failed')",
+  "say('plugins_selection_invalid')",
+  "say('plugins_unknown', plugin=name)"
+ ],
+ "src/omnimarket/nodes/node_onex_setup_effect/cli_stack.py": [],
+ "src/omnimarket/nodes/node_onex_setup_effect/cli_tui.py": [],
+ "src/omnimarket/nodes/node_onex_setup_effect/cli_workflow.py": [
+  "\"--model is missing. Name the selected provider's ordered models.\"",
+  "'--provider is missing. Name the provider for these model selections.'",
+  "'A selected provider needs a credential on hidden input or stdin. Nothing was installed.'",
+  "'Invalid or conflicting setup selections. Use a bounded secret-free JSON plan with supported components; inline flags cannot override --plan.'",
+  "'Multiple provider keys require hidden terminal prompts or preconfigured canonical store references.'",
+  "'Review the setup destination, selected models and unknown/API billing costs, then repeat with --yes.'",
+  "'Setup adapters are not integrated yet for: ' + ', '.join(sorted(unsupported)) + '. Nothing was installed.'",
+  "f'--url is missing for --provider {provider}.'",
+  "f'{owners[slot]} and {name} would share the {slot} credential slot, which holds one key. Run setup again and give the server you are adding a new named connection with --connection NEW_NAME, a name no saved connection uses (it becomes the default route), or choose a provider that does not use this slot.'"
+ ],
+ "src/omnimarket/nodes/node_onex_sign_in_effect/cli.py": [
+  "'sign-in cancelled; nothing was stored.'",
+  "f'the chosen environment {chosen!r} is not available; onex can sign in to: {_named(environments)}. Run onex settings --environment {default}.'",
+  "f'{new_environment} is not available yet; onex can sign in to: {_named(environments)}.'"
+ ],
+ "src/omnimarket/nodes/node_onex_update_effect/cli.py": []
+}

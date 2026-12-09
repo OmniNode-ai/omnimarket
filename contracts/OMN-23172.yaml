@@ -11,6 +11,8 @@ requirements:
   acceptance:
   - id: AC6
     statement: 'AC6: the R2 hourly unit on the dev host renders with ONEX_SKILL_OVERLAY_ROOTS set, and the next scheduled R2 run passes without ONEX_CORE_041 -- falsifier: the rendered unit''s Environment lines and the R2 scenario ledger row after the fix is installed'
+  - id: AC7
+    statement: 'AC7: a dead local gateway-ladder backend turns the chain-routed delegation checks red with its address named even when the fallback tier served, a live ladder passes, and each run record names the serving backend -- falsifier: uv run pytest tests/nodes/node_delegation_check_probe_effect/test_ladder_backend_liveness.py'
 evidence_requirements:
 - kind: tests
   description: The pool chain tests and scenario R2's golden and error chain tests pass at the pushed head. At origin/dev the pool chain tests fail (the pool seam does not exist).
@@ -124,4 +126,22 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_delegation_scenario_r2_effect/test_subprocess_overlay_roots.py -q --no-cov -n 0 -p no:randomly -k project_environment_bin
+    cwd: .
+- id: dod-omn23172-ladder-liveness
+  description: 'A dead local gateway-ladder backend turns the chain-routed delegation checks red with the address named even when the fallback tier served, and a live ladder passes.'
+  source: manual
+  binds_ac:
+  - AC7
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_delegation_check_probe_effect/test_ladder_backend_liveness.py -q --no-cov -n 0 -p no:randomly -k "known_good or known_bad or every_local"
+    cwd: .
+- id: dod-omn23172-ladder-served-by
+  description: 'Each delegation-check run record names the backend (provider:model) that served the request.'
+  source: manual
+  binds_ac:
+  - AC7
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_delegation_check_probe_effect/test_ladder_backend_liveness.py -q --no-cov -n 0 -p no:randomly -k served
     cwd: .

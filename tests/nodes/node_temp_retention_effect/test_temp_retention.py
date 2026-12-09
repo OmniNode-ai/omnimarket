@@ -502,6 +502,84 @@ def test_a_missing_root_is_reported_not_created(tmp_path: Path) -> None:
     assert "not a directory" in report.refused[0]
 
 
+def run_cli_with_result(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    result: ModelRetentionPass,
+) -> int:
+    """Run the ``run`` verb with the handler answering ``result``; return its exit status."""
+
+    class FixedHandler:
+        def handle(self, request: object) -> ModelRetentionPass:
+            return result
+
+    monkeypatch.setattr(runtime_temp_retention, "HandlerTempRetention", FixedHandler)
+    overlay = tmp_path / "overlay.json"
+    overlay.write_text(
+        ModelTempRetentionOverlay(hosts=(host(tmp_path),)).model_dump_json()
+    )
+    code = runtime_temp_retention.main(
+        ["run", "--host", "pool-a", "--overlay", str(overlay), "--budget-seconds", "0"]
+    )
+    assert ModelRetentionPass.model_validate_json(capsys.readouterr().out) == result
+    return code
+
+
+def test_a_refused_only_result_exits_zero(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    result = ModelRetentionPass(
+        host="pool-a",
+        dry_run=False,
+        refused=("/tmp/pytest-of-jonah: not a directory, so nothing was read",),
+    )
+    assert run_cli_with_result(tmp_path, monkeypatch, capsys, result) == 0
+
+
+def test_a_result_with_an_error_still_exits_one(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    result = ModelRetentionPass(
+        host="pool-a",
+        dry_run=False,
+        refused=("/tmp/pytest-of-jonah: not a directory, so nothing was read",),
+        errors=("/tmp/x/entry: PermissionError",),
+    )
+    assert run_cli_with_result(tmp_path, monkeypatch, capsys, result) == 1
+
+
+def test_a_missing_root_run_exits_zero_and_reports_the_skip(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    overlay = tmp_path / "overlay.json"
+    overlay.write_text(
+        ModelTempRetentionOverlay(hosts=(host(tmp_path),)).model_dump_json()
+    )
+    monkeypatch.setattr(
+        runtime_temp_retention,
+        "HandlerTempRetention",
+        partial(
+            handler_temp_retention.HandlerTempRetention,
+            now=lambda: NOW,
+            references=nothing_held,
+        ),
+    )
+    code = runtime_temp_retention.main(
+        ["run", "--host", "pool-a", "--overlay", str(overlay), "--budget-seconds", "0"]
+    )
+    report = ModelRetentionPass.model_validate_json(capsys.readouterr().out)
+    assert code == 0
+    assert "not a directory" in report.refused[0]
+    assert not report.errors
+
+
 def fill_store(store: Path, mib: int) -> None:
     version = store / "v11"
     (version / "files" / "ab").mkdir(parents=True)
@@ -877,3 +955,46 @@ def test_an_unreadable_kernel_lock_table_refuses_the_process_read(
     monkeypatch.setattr(Path, "read_text", refuse_locks)
     refused = read_process_references() is None
     assert refused
+
+
+def test_temp_retention_refused_non_directory_store_root_is_reported(
+    tmp_path: Path,
+) -> None:
+    runs = tmp_path / "runs"
+    runs.mkdir()
+    (runs / ".tmp").write_text("a file, not a directory")
+    report = go(host(tmp_path))
+    assert len(report.refused) == 1
+    assert "not a directory" in report.refused[0]
+    assert (runs / ".tmp").read_text() == "a file, not a directory"
+    assert not report.errors
+
+
+def test_temp_retention_refused_non_directory_does_not_fail_the_unit(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    runs = tmp_path / "runs"
+    runs.mkdir()
+    (runs / ".tmp").write_text("a file, not a directory")
+    h = host(tmp_path).model_copy(update={"store_ceilings": ()})
+    overlay = tmp_path / "overlay.json"
+    overlay.write_text(ModelTempRetentionOverlay(hosts=(h,)).model_dump_json())
+    monkeypatch.setattr(
+        runtime_temp_retention,
+        "HandlerTempRetention",
+        partial(
+            handler_temp_retention.HandlerTempRetention,
+            now=lambda: NOW,
+            references=nothing_held,
+        ),
+    )
+    argv = ["run", "--host", h.name, "--overlay", str(overlay), "--dry-run"]
+    assert runtime_temp_retention.main(argv) == 0
+    captured = capsys.readouterr()
+    report = ModelRetentionPass.model_validate_json(captured.out)
+    assert len(report.refused) == 1
+    assert not report.errors
+    assert "REFUSED:" in captured.err
+    assert "not a directory" in captured.err
