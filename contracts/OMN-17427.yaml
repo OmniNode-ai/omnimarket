@@ -28,6 +28,11 @@ requirements:
   - id: "req-ab-runner-branches"
     statement: |-
       The delegation A/B runner handler's default HTTP adapter, model boundary and contract-output branches are pinned by tests.
+  - id: "req-hook-ledger-every-tenant-by-pattern"
+    statement: "The hook ledger writer covers every tenant's hook topics by one pattern subscription, and a scope that is not all tenants is refused, so a new tenant needs no contract edit."
+    acceptance:
+      - id: "AC1742797"
+        statement: "AC1742797: the hook ledger contract declares every tenant and no slug list, the consumer subscribes by pattern and passes no topic list, and a scope that is not all tenants is refused -- falsifier: tests/unit/nodes/node_projection_hook_ledger/test_hook_ledger_all_tenants_omn17427.py fails at the merge base, where the contract lists tenant slugs and the consumer passes an explicit topic list"
   - id: "req-hostile-clone-timeout"
     statement: |-
       The hostile reviewer's three sibling clone steps give each fetch attempt a budget at or above the measured fetch floor.
@@ -5361,6 +5366,14 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: "env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/test_uv_lock_security_floors_omn17427.py -q --no-cov -p no:randomly --refuse-skips"
+        cwd: .
+  - id: "dod-omn17427-hook-ledger-all-tenants"
+    description: "The hook ledger writer subscribes by pattern to every tenant's hook topics. The all-tenants cases fail at the merge base, where the contract lists tenant slugs."
+    source: manual
+    binds_ac: ["AC1742797"]
+    checks:
+      - check_type: test_passes
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/unit/nodes/node_projection_hook_ledger/test_hook_ledger_all_tenants_omn17427.py -q --no-cov -p no:randomly --refuse-skips"
         cwd: .
   - id: "dod-omn17427-wiring-batch-publish-only"
     description: "AC1742790: the batch smoke check tolerates a batch of only publish-only contracts. Measured on the one-contract tail batch: outcome skipped for 'No event_bus.subscribe_topics declared in contract' and total_wired 0, which the merge base's bare assertion fails."
