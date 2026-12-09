@@ -16,10 +16,12 @@ only headers added to the sender's own, after them and in that order.
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from importlib.resources import files
 from typing import Any
 
 import httpx
 import pytest
+import yaml
 from omnibase_core.models.contracts.model_ingest_contract import compute_event_id
 from omnibase_core.models.event_bus.model_event_headers import ModelEventHeaders
 
@@ -30,6 +32,9 @@ from omnimarket.nodes.node_gateway_batch_ingest_effect.asgi import (
 from omnimarket.nodes.node_gateway_batch_ingest_effect.claims_jwks import LabJwksClaims
 from omnimarket.nodes.node_gateway_batch_ingest_effect.kafka_publisher import (
     KafkaConfirmingPublisher,
+)
+from omnimarket.nodes.node_runtime_bus_forward_effect.overlay import (
+    ModelRuntimeBusForwardOverlay,
 )
 from omnimarket.nodes.node_runtime_bus_forward_effect.protocols import (
     PublisherRefusedError,
@@ -109,6 +114,38 @@ def test_the_recorded_event_shape_is_ten_headers_none_of_them_the_identity_heade
     assert len(headers) == 10
     assert "message-id" not in headers
     assert "message_id" in headers
+
+
+def shipped_https_example() -> ModelRuntimeBusForwardOverlay:
+    """The HTTPS block of the sender's shipped example overlay (commented there beside the Kafka block), uncommented."""
+    text = (
+        files("omnimarket.nodes")
+        .joinpath("node_runtime_bus_forward_effect", "overlay.example.yaml")
+        .read_text(encoding="utf-8")
+    )
+    block = text.split("# HTTPS example.", maxsplit=1)[1].split("\n", maxsplit=1)[1]
+    lines = [line[2:] if line.startswith("# ") else line for line in block.splitlines()]
+    return ModelRuntimeBusForwardOverlay.model_validate(
+        yaml.safe_load("\n".join(lines))
+    )
+
+
+def test_the_shipped_sender_example_overlay_admits_a_recorded_event_through_the_real_door() -> (
+    None
+):
+    """Red at the merge base, where the example allowed 6 headers of 32 characters against a recorded 10 of up to 51."""
+    app, fake = make_app(make_overlay(**door_limits(16)))
+    example = shipped_https_example()
+    assert example.event_bus.type == "https"
+    sender = publisher(
+        example,
+        url=f"https://door.example.invalid{PREFIX}",
+        token=mint(),
+        transport_factory=lambda: httpx.ASGITransport(app=app),
+    )
+    sender.publish(TOPIC_A, None, VALUE, recorded_headers())
+    assert sender.flush(30.0) == 0, sender.failure_detail()
+    assert len(fake.calls) == 1
 
 
 def test_a_recorded_event_goes_from_the_real_sender_through_the_real_door_with_the_shared_event_id() -> (
