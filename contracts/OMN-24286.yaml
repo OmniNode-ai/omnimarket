@@ -105,3 +105,10 @@ dod_evidence:
   checks:
   - check_type: command
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-24286 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_experiment_result_record_compute/test_record.py tests/test_golden_chain_projection_experiment_result.py tests/unit/nodes/node_projection_experiment_result/test_seam_record_to_projection.py --no-cov -p no:randomly
+- id: dod-omn24286-delegation-scroll-test-polls
+  description: 'The compact-delegation scroll test polls for the scroll offset instead of reading it once after a fixed settle, so a loaded runner no longer fails Tests (Split 17/20); the test file passes at the pushed head.'
+  source: manual
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_delegation_ac76_omn26620.py -q -n 0 -p no:randomly
+    cwd: .
