@@ -61,12 +61,16 @@ class HandlerGatewayBatchIngest:
         self, request: ModelBatchIngestRequest
     ) -> ModelBatchIngestResponse | None:
         claims = request.claims
+        if not slug_is_valid(claims.tenant_slug):
+            return _refusal(403, "tenant-binding-mismatch")
         binding = self._bindings.binding_for(claims.tenant_id)
-        if (
-            binding is None
-            or not slug_is_valid(claims.tenant_slug)
-            or binding.tenant_slug != claims.tenant_slug
-        ):
+        if binding is None:
+            # A tenant the registry does not hold is the one the verified token names (as the hosted API takes its
+            # tenant from the token); it may not take a slug the registry holds for another tenant.
+            if self._bindings.holder_of_slug(claims.tenant_slug) is not None:
+                return _refusal(403, "tenant-binding-mismatch")
+            return None
+        if binding.tenant_slug != claims.tenant_slug:
             return _refusal(403, "tenant-binding-mismatch")
         if binding.status == "retired":
             return _refusal(403, "tenant-retired")
