@@ -4,8 +4,7 @@ contract_version:
   major: 1
   minor: 0
   patch: 0
-runtime_profiles:
-- main
+runtime_profiles: []
 node_type: compute
 node_version:
   major: 1
@@ -26,14 +25,14 @@ handler_routing:
 handler:
   module: omnimarket.nodes.node_installed_wheel_import_check_compute.handlers.handler_installed_wheel_import_check
   class: HandlerInstalledWheelImportCheck
-  input_model: omnimarket.models.installed_wheel_import_check.model_installed_wheel_import_check_input.ModelInstalledWheelImportCheckInput
+  input_model: omnimarket.models.installed_wheel_import_check.ModelInstalledWheelImportCheckInput
+  output_model: omnimarket.models.installed_wheel_import_check.ModelInstalledWheelImportCheckResult
 descriptor:
   node_archetype: compute
   purity: pure
   idempotent: true
   timeout_ms: 30000
-  runtime_profiles:
-  - main
+  runtime_profiles: []
 inputs:
   wheel_modules:
     type: tuple
@@ -71,7 +70,12 @@ event_bus:
   subscribe_topics: []
   publish_topics: []
 runtime_dispatch:
+  addressable: false
+  invocation_mode: local
+  reason: Called in process by the paired effect node inside the CI job that checks the built wheel; no bus topic reaches it.
   external_trigger: the paired effect node hands it the gathered facts inside the CI job that checks the built wheel
   on_demand:
     command: uv run onex node node_installed_wheel_import_check_compute --input <facts.json> --output result
     owner: OmniNode Platform Team
+metadata:
+  transport_type: local

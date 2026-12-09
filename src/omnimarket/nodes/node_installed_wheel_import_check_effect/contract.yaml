@@ -22,14 +22,13 @@ descriptor:
   purity: side_effecting
   idempotent: true
   timeout_ms: 900000
-  runtime_profiles:
-  - effects
-runtime_profiles:
-- effects
+  runtime_profiles: []
+runtime_profiles: []
 handler:
   module: omnimarket.nodes.node_installed_wheel_import_check_effect.handlers.handler_installed_wheel_import_gather
   class: HandlerInstalledWheelImportGather
   input_model: omnimarket.nodes.node_installed_wheel_import_check_effect.models.ModelInstalledWheelImportGatherRequest
+  output_model: omnimarket.models.installed_wheel_import_check.ModelInstalledWheelImportCheckInput
 
 handler_routing:
   routing_strategy: operation_match
@@ -56,7 +55,13 @@ event_bus:
   publish_topics: []
 
 runtime_dispatch:
+  addressable: false
+  invocation_mode: local
+  reason: Run as a CI entrypoint after the wheel is built; no bus topic reaches it.
   external_trigger: the installed-wheel-imports job of ci.yml and the reusable workflow call it after the wheel is built
   on_demand:
     command: python -m omnimarket.nodes.node_installed_wheel_import_check_effect.runtime_installed_wheel_import_check --root <repo> --wheel <wheel> --venv-python <clean-venv-python>
     owner: OmniNode Platform Team
+
+metadata:
+  transport_type: local
