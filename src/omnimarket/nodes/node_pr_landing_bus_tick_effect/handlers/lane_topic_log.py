@@ -3,7 +3,8 @@
 """The bus tick's topic log on the overlay's declared bus lane (OMN-19998).
 
 The broker and the client transport resolve from the lane declaration under the workspace root, as
-every lane client's do, or a plaintext lab broker the overlay names in place of a lane for a proof.
+every lane client's do, or from the client transport bound for a broker the overlay names in place of
+a lane for a proof.
 The read assigns the topic's partitions and seeks to the last records of each: it joins no consumer
 group and commits nothing, so a pass leaves nothing on the broker and no group coordinator is asked
 (the observe unit's per-host group stalled on exactly that). The append waits for every in-sync
@@ -46,10 +47,15 @@ class LaneTopicLog:
 
     def _client_options(self) -> dict[str, Any]:
         if not self._lane:
-            return {
-                "bootstrap_servers": self._bootstrap,
-                "security_protocol": "PLAINTEXT",
-            }
+            # a broker named in place of a lane (a proof): the client transport bound for that
+            # address answers, else the standard runtime Kafka environment
+            from omnibase_infra.event_bus.kafka_auth import (
+                build_aiokafka_auth_kwargs_for,
+            )
+
+            auth = dict(build_aiokafka_auth_kwargs_for(str(self._bootstrap)))
+            auth.setdefault("security_protocol", "PLAINTEXT")
+            return {"bootstrap_servers": self._bootstrap, **auth}
         # Imported here: the in-memory backend must not need a Kafka client.
         from omnibase_infra.cli.delegate_lane_credentials import resolve_lane_binding
 
