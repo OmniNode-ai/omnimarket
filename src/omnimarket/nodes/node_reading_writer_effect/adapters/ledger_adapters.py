@@ -285,34 +285,39 @@ class CommandLedgerRowSource:
             answer = json.loads(done.stdout)
         except json.JSONDecodeError:
             return ModelLedgerRead(error="read-answer-not-json")
-        if (
-            not isinstance(answer, dict)
-            or answer.get("status", "ok") != "ok"
-            or answer.get("error")
-        ):
-            return ModelLedgerRead(error="read-answer-error")
-        raw_rows = answer.get("rows")
-        if not isinstance(raw_rows, list):
-            return ModelLedgerRead(error="read-answer-without-rows")
-        matched = answer.get("matched")
-        if answer.get("next_cursor") or (
-            isinstance(matched, int) and matched > len(raw_rows)
-        ):
-            return ModelLedgerRead(error="read-answer-truncated")
-        rows: list[ModelLedgerEvidenceRow] = []
-        for item in raw_rows:
-            if not isinstance(item, dict):
-                return ModelLedgerRead(error="read-answer-malformed-row")
-            text = item.get("raw_row")
-            projected = item.get("projected_at")
-            if not isinstance(text, str):
-                return ModelLedgerRead(error="read-answer-malformed-row")
-            row = evidence_row_from_text(
-                text, _parse_time(projected) if isinstance(projected, str) else None
-            )
-            if row is not None and _matches(row, query):
-                rows.append(row)
-        return ModelLedgerRead(rows=tuple(rows))
+        return read_from_answer(answer, query)
+
+
+def read_from_answer(answer: object, query: ModelLedgerQuery) -> ModelLedgerRead:
+    """The rows of one typed ledger answer, or the named error. Shared by every transport that gets the answer JSON."""
+    if (
+        not isinstance(answer, dict)
+        or answer.get("status", "ok") != "ok"
+        or answer.get("error")
+    ):
+        return ModelLedgerRead(error="read-answer-error")
+    raw_rows = answer.get("rows")
+    if not isinstance(raw_rows, list):
+        return ModelLedgerRead(error="read-answer-without-rows")
+    matched = answer.get("matched")
+    if answer.get("next_cursor") or (
+        isinstance(matched, int) and matched > len(raw_rows)
+    ):
+        return ModelLedgerRead(error="read-answer-truncated")
+    rows: list[ModelLedgerEvidenceRow] = []
+    for item in raw_rows:
+        if not isinstance(item, dict):
+            return ModelLedgerRead(error="read-answer-malformed-row")
+        text = item.get("raw_row")
+        projected = item.get("projected_at")
+        if not isinstance(text, str):
+            return ModelLedgerRead(error="read-answer-malformed-row")
+        row = evidence_row_from_text(
+            text, _parse_time(projected) if isinstance(projected, str) else None
+        )
+        if row is not None and _matches(row, query):
+            rows.append(row)
+    return ModelLedgerRead(rows=tuple(rows))
 
 
 _READ_REFUSED = re.compile(r"Work-ledger read refused \(([A-Za-z_][A-Za-z0-9_]*)\)")
