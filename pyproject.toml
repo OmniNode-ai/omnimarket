@@ -1707,6 +1707,7 @@ node_work_state_projection_compute = "omnimarket.nodes.node_work_state_projectio
 node_work_state_projection_effect = "omnimarket.nodes.node_work_state_projection_effect"
 node_work_state_projection_scheduled_effect = "omnimarket.nodes.node_work_state_projection_scheduled_effect"
 node_worker_memory_admission_compute = "omnimarket.nodes.node_worker_memory_admission_compute"
+node_worker_spawn_preflight_compute = "omnimarket.nodes.node_worker_spawn_preflight_compute"
 node_worker_stall_recovery = "omnimarket.nodes.node_worker_stall_recovery"
 node_workflow_baseline_compare_compute = "omnimarket.nodes.node_workflow_baseline_compare_compute"
 node_workflow_comparison_compute = "omnimarket.nodes.node_workflow_comparison_compute"
