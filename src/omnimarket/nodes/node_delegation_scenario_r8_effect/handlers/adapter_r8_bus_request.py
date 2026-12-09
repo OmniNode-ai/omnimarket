@@ -39,6 +39,20 @@ from omnimarket.nodes.node_delegation_scenario_r8_effect.handlers.adapter_r8_lan
 )
 
 
+def no_terminal_detail(exc: BaseException, timeout_s: float) -> str:
+    """The cause a request that got no terminal reports: a bare timeout says it timed out and after how long.
+
+    A bare ``TimeoutError`` has an empty message, so the class name alone read like a transport fault. A timeout with
+    its own message keeps that message; any other exception keeps its message or its class name.
+    """
+    message = str(exc)
+    if message:
+        return message
+    if isinstance(exc, (TimeoutError, InfraTimeoutError)):
+        return f"timed out after {timeout_s:g} s waiting for a terminal ({type(exc).__name__})"
+    return type(exc).__name__
+
+
 def load_node_topics(package: str) -> ModelScmTopics:
     """The tenant node's dispatch topics, read from its contract like the ticket CLI reads its own."""
     contract = yaml.safe_load(
@@ -156,7 +170,7 @@ def build_bus_request(
         ) as exc:
             return ModelTenantReadAnswer(
                 completed=False,
-                reason=f"no tenant read terminal: {str(exc) or type(exc).__name__}",
+                reason=f"no tenant read terminal: {no_terminal_detail(exc, timeout_s)}",
             )
         payload = terminal.payload
         if terminal.failed:

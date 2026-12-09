@@ -142,3 +142,15 @@ def test_golden_an_exception_with_a_message_keeps_its_message(
         _corpus_reason(monkeypatch, TimeoutError("bus closed"))
         == "no terminal: bus closed"
     )
+
+
+def test_error_chain_a_bare_timeout_names_the_wait_budget_in_both_reasons(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A row that reads only the class name cannot be told from a dead consumer; the reason says it timed out, and for how long."""
+    tenant = _tenant_read_reason(monkeypatch, TimeoutError())
+    corpus = _corpus_reason(monkeypatch, TimeoutError())
+    assert "timed out after 1 s" in tenant
+    assert "timed out after 1 s" in corpus
+    assert "TimeoutError" in tenant
+    assert "TimeoutError" in corpus
