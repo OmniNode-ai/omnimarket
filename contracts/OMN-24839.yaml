@@ -5,6 +5,20 @@ summary: 'The overlay store refresh tick no longer arms the interpreter''s trace
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+delivers:
+- AC2
+context:
+  ac_binding_provenance:
+    dod-overlay-tick-watchdog-ac1:
+    - label: AC1
+      criterion_hash: 7944a4b55b7dd92b886586854d1788ffa03950639493ebd2111074cd31270360
+      proposed_by: lane=dod-closeout-bind-2026-12-06T0345Z-c2
+      accepted_by: lane=dod-closeout-accept-2026-12-06T0345Z-c2
+    dod-overlay-unit-run-timeout-ac3:
+    - label: AC3
+      criterion_hash: b0f804ab9ff693a9396219db2f34e6061e7cc9914d18cab8a5abece0531f9aaa
+      proposed_by: lane=dod-closeout-bind-2026-12-06T0345Z-c2
+      accepted_by: lane=dod-closeout-accept-2026-12-06T0345Z-c2
 requirements:
 - id: req-overlay-tick-watchdog
   statement: A tick whose work blocks past the deadline exits within the deadline plus a few seconds, and the tick no longer arms the interpreter's traceback timer with exit=True.
@@ -83,6 +97,15 @@ dod_evidence:
       src/omnimarket/nodes/node_delegation_check_probe_effect/runtime_delegation_check_probe_tick.py
       src/omnimarket/nodes/node_job_log_filler_effect/runtime_job_log_filler_tick.py
       src/omnimarket/nodes/node_overlay_store_load_effect/runtime_overlay_store_load_tick.py
+    cwd: .
+- id: dod-overlay-tick-no-faulthandler-exit-ac2
+  description: A test reads the tick source as text, with no omnimarket import, and refuses any faulthandler import or dump_traceback_later name. It fails at the fix's parent, where the tick armed it, and passes at the fix.
+  source: manual
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_host_installer_registry_units/test_overlay_tick_source_no_faulthandler.py --confcutdir=tests/nodes/node_host_installer_registry_units -q --no-cov -n 0 -p no:randomly -p no:cacheprovider
     cwd: .
 - id: dod-overlay-tick-real-tree-ac4
   description: The hosted test compares every timer file in the source tree with the existing disarm coverage and rejects a planted timer file without coverage. The ledger inventory and producer are read separately.
