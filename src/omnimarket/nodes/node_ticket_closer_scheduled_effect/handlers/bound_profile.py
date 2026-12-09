@@ -46,6 +46,10 @@ from omnimarket.nodes.node_ticket_closer_scheduled_effect.handlers.ticket_done_w
 from omnimarket.nodes.node_ticket_closer_scheduled_effect.handlers.ticket_reader import (
     BusTicketReader,
 )
+from omnimarket.nodes.node_ticket_closer_scheduled_effect.handlers.watcher_candidate_source import (
+    UnionCandidateSource,
+    WatcherMergedCandidateSource,
+)
 from omnimarket.nodes.node_ticket_closer_scheduled_effect.handlers.watcher_merge_index import (
     WatcherMergeIndex,
 )
@@ -105,17 +109,29 @@ def bound_closer_parts(
         timeout_s=schedule.ticket_timeout_seconds,
         workspace_config_root=schedule.workspace_config_root,
     )
-    source = ContractCandidateSource(
-        contracts=WatcherMergeIndex(
-            watcher_state_path(root, environ), scope, now_clock
-        ),
-        merges=GitCloneMergeReader(root, scope),
-        tickets=BusTicketReader(call, schedule.lane),
+    state_path = watcher_state_path(root, environ)
+    merges = GitCloneMergeReader(root, scope)
+    tickets = BusTicketReader(call, schedule.lane)
+    receipts = build_runtime_receipts(environ)
+    contract_source = ContractCandidateSource(
+        contracts=WatcherMergeIndex(state_path, scope, now_clock),
+        merges=merges,
+        tickets=tickets,
         open_prs=GatewayOpenPullRequests(HandlerGatewayReadClient(), scope),
         eligible_states=frozenset(scope.eligible_states),
         scan_limit=schedule.scan_limit,
-        receipts=build_runtime_receipts(environ),
+        receipts=receipts,
     )
+    # The second source (OMN-25856): merged changes the watcher recorded, whose ticket is not Done or Canceled.
+    watcher_source = WatcherMergedCandidateSource(
+        state_path=state_path,
+        scope=scope,
+        clock=now_clock,
+        tickets=tickets,
+        merges=merges,
+        receipts=receipts,
+    )
+    source = UnionCandidateSource(contract_source, watcher_source)
     verifier = DodVerifyReader()
     writer = BusTicketDoneWriter(call)
     return CloserParts(source=source, verifier=verifier, writer=writer)
