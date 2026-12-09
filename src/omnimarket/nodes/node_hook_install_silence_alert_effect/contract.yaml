@@ -45,13 +45,17 @@ broker_acl_grants:
     grants:
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.platform.node-heartbeat.v1, operation: READ}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.platform.node-heartbeat.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.hook-install-silence-checked.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.hook-install-silence-checked.v1, operation: DESCRIBE}
 overlay:
   node: node_hook_install_silence_alert_effect
   roots_env: ONEX_SKILL_OVERLAY_ROOTS
+terminal_event: onex.evt.omnimarket.hook-install-silence-checked.v1
 event_bus:
   subscribe_topics:
     - onex.evt.platform.node-heartbeat.v1
-  publish_topics: []
+  publish_topics:
+    - onex.evt.omnimarket.hook-install-silence-checked.v1
 metadata:
   ticket: OMN-26658
   transport_type: database
