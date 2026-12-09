@@ -128,5 +128,5 @@ def test_a_responder_that_never_answers_still_ends_in_a_named_failure(
     """The negative control: the retries are bounded and the final reason is the timeout's."""
     answer, _ = _request(monkeypatch, late=99, present=[])
     assert not answer.completed
-    assert "no tenant read terminal: TimeoutError" in answer.reason
+    assert "no tenant read terminal: timed out after" in answer.reason
     assert len(_LateCaller.seen) == 1 + READ_RETRIES
