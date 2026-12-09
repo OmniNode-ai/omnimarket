@@ -9,6 +9,7 @@ case.
 
 from __future__ import annotations
 
+import asyncio
 import json
 from collections.abc import Awaitable, Callable, Sequence
 from typing import cast
@@ -281,12 +282,19 @@ async def test_a_slow_action_shows_a_spinner_and_a_job_chip(
         await sup.start(pilot)
         await sup.command(pilot, "model")
         assert not the_app.screen.query("#job-chip")
-        cast(sup.Backend, the_app._runner).delay = 1.5
+        cast(sup.Backend, the_app._runner).delay = 5.0
 
+        loop = asyncio.get_running_loop()
+        pressed = loop.time()
         await pilot.press("t")
         await pilot.pause(0.1)
-        assert not the_app.screen.query("#job-chip"), "shown before 400 ms"
-        await pilot.pause(0.7)
+        early = bool(the_app.screen.query("#job-chip"))
+        # A starved runner may return from the pause after 400 ms: only a chip
+        # drawn before the threshold has passed breaks the rule.
+        assert not early or loop.time() - pressed >= 0.4, "shown before 400 ms"
+        assert await sup.until(
+            pilot, lambda: bool(the_app.screen.query("#job-chip"))
+        ), "no job chip while the action runs"
 
         chip = sup.one(the_app, "#job-chip")
         hint = sup.one(the_app, "#hint")
@@ -300,8 +308,9 @@ async def test_a_slow_action_shows_a_spinner_and_a_job_chip(
         )
         assert any(f in note for f in frames), note
 
-        await pilot.pause(4.0)
-        assert not the_app.screen.query("#job-chip")
+        assert await sup.until(
+            pilot, lambda: not the_app.screen.query("#job-chip"), seconds=12.0
+        ), "the chip outlived the action"
 
 
 async def test_docker_shows_its_steps(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -107,3 +107,10 @@ dod_evidence:
     checks:
       - check_type: "command"
         check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-omn18925 --kind test -- uv run --frozen pytest tests/nodes/node_delegation_scenario_r8_effect/test_bus_request_empty_exception_reason.py tests/nodes/node_delegation_scenario_r9_effect/test_seam_r8_adapter.py -q --no-cov -m unit -p no:randomly"
+  - id: "dod-omn18925-slow-action-chip-test-waits-for-chip"
+    description: "The slow-action chip test in the setup TUI waits for the job chip and for its removal against a 5 s stubbed action instead of reading the screen after a fixed pause, so a starved runner no longer fails it; Tests (Split 19/20) failed on it at head 490a1f180d."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/nodes/node_onex_setup_effect/test_action_feedback_omn26620.py -q --no-cov -n 0 -p no:randomly -k test_a_slow_action_shows_a_spinner_and_a_job_chip"
+        cwd: "${OMNI_HOME}/omnimarket"
