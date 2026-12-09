@@ -43,8 +43,7 @@ db_io:
   ordering_key: projected_at
 event_bus:
   subscribe_topics:
-    - onex.evt.omnimarket.work-ledger-terminal.v1
-    - onex.evt.omnimarket.work-ledger-terminal.v2
+    - onex.evt.omnimarket.work-ledger-row-accepted.v1
   publish_topics:
     - onex.snapshot.projection.done-items.v1  # onex-topic-allow: projection snapshot topics use onex.snapshot.* prefix by convention
   dlq_topics:
@@ -81,10 +80,8 @@ projection_api:
 broker_acl_grants:
   - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
     grants:
-      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.work-ledger-terminal.v1, operation: READ}
-      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.work-ledger-terminal.v1, operation: DESCRIBE}
-      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.work-ledger-terminal.v2, operation: READ}
-      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.work-ledger-terminal.v2, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.work-ledger-row-accepted.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.work-ledger-row-accepted.v1, operation: DESCRIBE}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.snapshot.projection.done-items.v1, operation: WRITE}  # onex-topic-allow: projection snapshot topics use onex.snapshot.* prefix by convention
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.snapshot.projection.done-items.v1, operation: DESCRIBE}  # onex-topic-allow: projection snapshot topics use onex.snapshot.* prefix by convention
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.dlq.omnimarket.projection-done-items-malformed.v1, operation: WRITE}
