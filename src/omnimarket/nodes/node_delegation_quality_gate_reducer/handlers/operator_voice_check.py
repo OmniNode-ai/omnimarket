@@ -34,6 +34,7 @@ from functools import lru_cache
 from omnimarket.handlers.handler_packaged_contract_loader import (
     load_packaged_contract_section,
 )
+from omnimarket.inference.task_class_authority import resolve_quality_rule
 from omnimarket.nodes.node_delegation_quality_gate_reducer.models.model_operator_voice import (
     ModelOperatorVoiceFinding,
     ModelOperatorVoicePolicy,
@@ -134,16 +135,43 @@ def operator_voice_check_name() -> str:
     return resolve_operator_voice_policy().check_name
 
 
+@lru_cache(maxsize=1)
+def _own_directive_sentence_patterns() -> tuple[str, ...]:
+    """One punctuation-tolerant pattern per sentence of this check's own directive.
+
+    The request states the check's ``model_directive`` to the model ("Do not
+    approve, consent to, authorize or tell anyone to go ahead ..."). A draft
+    that quotes it back grants nothing: the words are the product's, sent in
+    the request. Measured 2026-12-08 on the C29 customer path (OMN-17427): a
+    document answer that ended with ``The input states: "Do not approve, ...
+    tell anyone to go ahead or proceed unless ..."`` was vetoed on both
+    attempts and the customer's task came back unanswered.
+    """
+    rule = resolve_quality_rule(operator_voice_check_name())
+    if rule is None or not rule.model_directive:
+        return ()
+    sentences = re.split(r"(?<=[.!?])\s+", rule.model_directive.strip())
+    # Words only, joined by any run of non-word characters: a quote that adds
+    # or drops a comma, or reflows a line, is still the directive.
+    return tuple(
+        r"\W+".join(re.escape(word) for word in words)
+        for words in (re.findall(r"[\w']+", sentence) for sentence in sentences)
+        if words
+    )
+
+
 def check_operator_voice(
     content: str, grounding_source: str | None
 ) -> tuple[str | None, bool]:
     """Run the check for the gate: ``(failure_reason_or_None, evaluated)``.
 
     Each grant the draft makes that the source does not hold is named with its
-    group and the phrase the draft used. Pure: no model is called.
+    group and the phrase the draft used. A sentence of the check's own
+    directive quoted back by the draft is not read as a grant. Pure: no model
+    is called.
     """
     verdict = evaluate_operator_voice(
-        draft=content,
+        draft=_without_spans(content, _own_directive_sentence_patterns()),
         source=grounding_source,
         policy=resolve_operator_voice_policy(),
     )

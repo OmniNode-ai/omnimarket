@@ -8,6 +8,8 @@ from omnimarket.nodes.node_ruling_register_effect.models.model_ruling_register_e
     EnumRouteKind,
     ModelRulingReadEvent,
     ModelRulingRoute,
+    ModelRulingRouteBase,
+    ModelRulingTickRoute,
 )
 
 __all__ = [
@@ -16,4 +18,6 @@ __all__ = [
     "EnumRouteKind",
     "ModelRulingReadEvent",
     "ModelRulingRoute",
+    "ModelRulingRouteBase",
+    "ModelRulingTickRoute",
 ]

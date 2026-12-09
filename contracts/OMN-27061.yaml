@@ -1,0 +1,41 @@
+schema_version: 1.0.0
+ticket_id: OMN-27061
+title: "The slow-task and slow-dashboard chip tests poll for the job chip instead of reading the screen after a fixed pause"
+summary: "The slow-task and slow-dashboard chip tests in test_feedback_review_omn26620.py poll for the job chip (up to 6 s) against a 5 s stubbed task and poll for the chip to go after the task, so a loaded runner no longer fails them on a fixed pause."
+delivers: [AC1, AC2]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn27061-chip-tests-poll
+    statement: The chip tests poll for the chip and for its removal against a 5 s stubbed task instead of reading the screen after a fixed pause.
+    acceptance:
+      - id: AC1
+        statement: "AC1: the slow-task and slow-dashboard chip tests poll for the job chip (up to 6 s) against a 5 s stubbed task and poll for the chip to go after the task, and pass ten runs in a row on a lab host -- falsifier: uv run --frozen pytest tests/unit/nodes/node_onex_setup_effect/test_feedback_review_omn26620.py -q --no-cov -n 0 -p no:randomly --count 10"
+      - id: AC2
+        statement: "AC2: at the merge base the same test file fails at least once in ten runs on the stubbed slow task -- falsifier: the same pytest command at the merge base"
+evidence_requirements:
+  - kind: tests
+    description: The chip test file passes at the pushed head.
+    command: uv run --frozen pytest tests/unit/nodes/node_onex_setup_effect/test_feedback_review_omn26620.py -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn27061-chip-tests-poll-for-chip
+    description: "AC1: the slow-task and slow-dashboard chip tests poll for the job chip and for its removal against a 5 s stubbed task; the test file passes at the pushed head (the ten-run repeat is read on a lab host and carried on the PR's Lab line)."
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_onex_setup_effect/test_feedback_review_omn26620.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn27061-chip-tests-fail-at-base
+    description: "AC2: the same test file, which fails at the merge base on the fixed 0.8 s pause against the stubbed slow task, passes at the pushed head; the base-side failure is read on a lab host and carried on the PR's Lab line."
+    source: manual
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_onex_setup_effect/test_feedback_review_omn26620.py -q --no-cov -n 0 -p no:randomly -k "slow"
+        cwd: .
