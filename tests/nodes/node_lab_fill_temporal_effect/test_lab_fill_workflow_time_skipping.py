@@ -221,6 +221,7 @@ def test_the_scheduled_plan_carries_the_lab_fill_tick_environment() -> None:
         task_queue=QUEUE,
         python=sys.executable,
         registry_root="/omni",
+        overlay_roots="/ov",
     )
     assert plan.step_env["OMNIBASE_PATH"] == "/omni"
     assert plan.step_env["ONEX_STATE_DIR"] == "/omni/.onex_state"
