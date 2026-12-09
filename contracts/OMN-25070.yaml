@@ -322,25 +322,26 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest -q --no-cov tests/unit/local_deployment/test_store_read_recovers_hot_journal_omn25070.py
         cwd: ${OMNI_HOME}/omnimarket
-  - id: dod-omn25070-onex-003-pins-latest-releases
-    description: omninode-onex 0.0.3 pins the latest omnibase-core (0.47.90), omnibase-infra (0.38.96),
-      omnibase-spi (0.23.16), omninode-memory (0.18.18), omninode-claude (0.28.1) and omnimarket (0.4.340, the first
-      release with omnimarket#7450) with ==, and the package
-      test names each pin and the 0.0.3 version; it replaces the 0.0.2 item (omnimarket==0.4.335) and keeps its store-read test. Fails at the merge base, where onex is 0.0.2 with the older pins.
+  - id: dod-omn25070-onex-004-pins-latest-releases
+    description: omninode-onex 0.0.4 pins the latest omnibase-core (0.47.91), omnibase-infra (0.38.98),
+      omnibase-spi (0.23.16), omninode-memory (0.18.19), omninode-claude (0.28.1) and omnimarket (0.4.344, the release
+      cut after omnimarket#7504 and omnimarket#7536) with ==, and the package test names each pin and the 0.0.4
+      version; it replaces the 0.0.3 item (omnimarket==0.4.340) and keeps its store-read test. Fails at the merge base,
+      where onex is 0.0.3 with the older pins.
     source: manual
     binds_ac: [AC2]
     checks:
       - check_type: command
-        check_value: grep -qF '"omnibase-infra==0.38.96"' packages/omninode-onex/pyproject.toml
+        check_value: grep -qF '"omnibase-infra==0.38.98"' packages/omninode-onex/pyproject.toml
         cwd: ${OMNI_HOME}/omnimarket
       - check_type: command
-        check_value: grep -qE '^version = "0\.0\.3"$' packages/omninode-onex/pyproject.toml
+        check_value: grep -qE '^version = "0\.0\.4"$' packages/omninode-onex/pyproject.toml
         cwd: ${OMNI_HOME}/omnimarket
       - check_type: command
-        check_value: grep -qF '"omnimarket==0.4.340"' packages/omninode-onex/pyproject.toml
+        check_value: grep -qF '"omnimarket==0.4.344"' packages/omninode-onex/pyproject.toml
         cwd: ${OMNI_HOME}/omnimarket
       - check_type: test_passes
-        check_value: uv run --frozen pytest -q --no-cov tests/ci/test_omninode_onex_package_omn25070.py -k "every_dependency_is_pinned_exactly or carries_the_onex_003_code or carries_the_store_read_fix"
+        check_value: uv run --frozen pytest -q --no-cov tests/ci/test_omninode_onex_package_omn25070.py -k "every_dependency_is_pinned_exactly or carries_the_onex_004_code or carries_the_store_read_fix"
         cwd: ${OMNI_HOME}/omnimarket
   - id: dod-omn25070-c17-install-without-onex-named
     description: The scheduled C17 check reads an install line that exits 0 but links no onex as one named cause on the install
