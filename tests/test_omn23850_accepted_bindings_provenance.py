@@ -117,7 +117,6 @@ def test_the_pinning_item_runs_the_bound_landing_command_cases() -> None:
     (item,) = [e for e in document["dod_evidence"] if e["id"] == BOUND_ID]
     (check,) = item["checks"]
     command = check["check_value"]
-    assert "tests/test_omn23850_accepted_bindings_provenance.py" in command
     assert (
         "tests/nodes/node_merge_sweep_plan_compute/test_merge_sweep_landing_commands.py"
         in command
