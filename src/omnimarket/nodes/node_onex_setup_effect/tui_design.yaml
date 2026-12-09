@@ -2199,6 +2199,10 @@ messages:
 # and code, and the test checks onex has them. Older entries name commands onex no
 # longer has in plain words, never as markers.
 changelog:
+  - version: "0.0.4"
+    summary: The installer pins the latest releases.
+    changes:
+      - "The one-line installer installs the latest published releases of the packages onex depends on."
   - version: "0.0.3"
     summary: A new layout for the onex TUI, and every page reworked.
     changes:
