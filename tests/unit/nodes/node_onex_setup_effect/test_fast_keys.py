@@ -9,10 +9,11 @@ separate keystrokes with no pause between them).
 
 from __future__ import annotations
 
+import asyncio
+
 import pytest
 from textual import events
 
-from omnimarket.nodes.node_onex_setup_effect import cli_tui
 from omnimarket.nodes.node_onex_setup_effect.cli_tui import (
     DashboardScreen,
     DelegationScreen,
@@ -41,13 +42,7 @@ def _burst(app: OnexTui, keys: str) -> None:
         app.post_message(events.Key(_NAMED.get(char, char), char))
 
 
-async def _run(keys: str, expect: type, monkeypatch: pytest.MonkeyPatch) -> object:
-    # The product lets held keys through after one second so a command that
-    # never answers cannot swallow them. A loaded CI runner opens a page later
-    # than that (twelve copies of this file at once: the page opened after the
-    # hold lapsed and the keys landed on the main screen), so the test holds
-    # the keys until the page is on screen, which is what it is asserting.
-    monkeypatch.setattr(cli_tui, "_HOLD_SECONDS", 30.0)
+async def _run(keys: str, want: type) -> object:
     app = OnexTui(
         root=_root,
         runner=_Runner([], by_command=_selected_rows(connection=False)),
@@ -58,33 +53,33 @@ async def _run(keys: str, expect: type, monkeypatch: pytest.MonkeyPatch) -> obje
             await pilot.pause()
         _burst(app, keys)
         # A loaded runner opens screens later than a fixed count of pauses
-        # allows: wait until the screen has held still for 12 pauses in a row.
-        # The wait also does not end before the screen asked for is up, so a
-        # page that opens slowly is waited for; the assert then names it.
+        # allows (Tests (Split 13/20) read the main screen before the second
+        # screen of K2 had opened): wait, up to twenty seconds of wall time,
+        # until the screen the keys lead to is up, then until it has held still
+        # for 12 pauses in a row. A swallowed command never opens it.
+        loop = asyncio.get_running_loop()
+        started = loop.time()
+        while not isinstance(app.screen, want) and loop.time() - started < 20.0:
+            await pilot.pause(0.01)
         held, seen = 0, app.screen
-        for _ in range(2000):
+        for _ in range(400):
             await pilot.pause(0.01)
             if app.screen is seen:
                 held += 1
-                if held >= 12 and isinstance(app.screen, expect):
+                if held >= 12:
                     break
             else:
                 held, seen = 0, app.screen
         return app.screen
 
 
-async def test_tabs_typed_right_after_enter_move_between_tabs(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+async def test_tabs_typed_right_after_enter_move_between_tabs() -> None:
     """K1."""
-    assert isinstance(
-        await _run("/model\r\t\t", DashboardScreen, monkeypatch), DashboardScreen
-    )
+    assert isinstance(await _run("/model\r\t\t", DashboardScreen), DashboardScreen)
 
 
-async def test_esc_and_a_command_typed_right_after_enter(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+async def test_esc_and_a_command_typed_right_after_enter() -> None:
     """K2."""
-    screen = await _run("/dashboard\r\x1b/delegation\r", DelegationScreen, monkeypatch)
-    assert isinstance(screen, DelegationScreen)
+    assert isinstance(
+        await _run("/dashboard\r\x1b/delegation\r", DelegationScreen), DelegationScreen
+    )

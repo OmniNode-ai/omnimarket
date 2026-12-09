@@ -1,0 +1,66 @@
+---
+schema_version: "1.0.0"
+ticket_id: OMN-26844
+title: The MCP server dispatches an admitted tools/call onto the bus and returns the node's typed reply
+summary: node_mcp_server_effect dispatches an admitted tools/call through a swappable bus client and returns the owning node's typed reply
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+delivers: [AC1, AC2, AC3, AC4]
+requirements:
+  - id: req-omn26844-bus-dispatch
+    statement: "An admitted tools/call is published on the owning node's command topic with the server's correlation id and a deadline, and ends in exactly one result: the typed reply, the node's failure text, or a timeout."
+    acceptance:
+      - id: AC1
+        statement: "AC1: with an in-memory bus and a fake node answering on the completed topic tools/call returns the typed output in structured_content, a failed-topic reply returns is_error with the node's text, and no reply within timeout_seconds returns \"MCP tool timed out\" with a late reply dropped -- falsifier: uv run pytest tests/nodes/node_mcp_server_effect -q reads is_error on the success path, success on the failed reply, or the late reply reaches a later call"
+      - id: AC2
+        statement: "AC2: the published command envelope carries the server's correlation id and a deadline of now plus timeout_seconds, and a timed-out write or destructive call answers \"MCP tool timed out, outcome unknown\" while a read gets the plain text -- falsifier: the envelope lacks either, or the texts differ"
+      - id: AC3
+        statement: "AC3: admission is re-read from the registry on every call, a withdrawn row is refused on its next call, and a re-registered row with a changed topic gets a new route while the old one finishes its in-flight calls -- falsifier: a test reaches the old route, drops an in-flight call, or leaves two routes accepting new calls"
+      - id: AC4
+        statement: "AC4: the node imports no bus implementation and the string \"not wired\" no longer exists in it -- falsifier: the import test finds event_bus_kafka or event_bus_inmemory, or grep -rn \"not wired\" src/omnimarket/nodes/node_mcp_server_effect prints a line"
+evidence_requirements:
+  - kind: "ci"
+    description: "CI passes on merge PR"
+    command: "gh pr checks"
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn26844-dispatch-reply-timeout"
+    description: "The dispatch handler returns the typed output, the failed reply's text, and the timeout text with a late reply dropped"
+    source: "manual"
+    binds_ac: [AC1]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_mcp_server_effect/test_handler_mcp_tool_call_dispatch_omn26844.py -q -p no:cacheprovider -k 'completed_reply or failed_reply or late_reply or mount_hooks'"
+  - id: "dod-omn26844-envelope-deadline-access-class"
+    description: "The published envelope carries the correlation id and a deadline; a timed-out write or destructive call says the outcome is unknown, a read does not"
+    source: "manual"
+    binds_ac: [AC2]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_mcp_server_effect/test_handler_mcp_tool_call_dispatch_omn26844.py -q -p no:cacheprovider -k 'envelope_carries or timeout_text or set_the_servers_context'"
+  - id: "dod-omn26844-admission-and-routes"
+    description: "Admission is re-read on every call; a withdrawn row is refused; a changed topic gets a new route and the old route closes after its in-flight calls"
+    source: "manual"
+    binds_ac: [AC3]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_mcp_server_effect/test_handler_mcp_tool_call_dispatch_omn26844.py -q -p no:cacheprovider -k 'admission_is_read_again or changed_topic'"
+  - id: "dod-omn26844-no-bus-implementation"
+    description: "The node's handlers, models and ports import no bus implementation and the node holds no unwired-state string"
+    source: "manual"
+    binds_ac: [AC4]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_mcp_server_effect/test_handler_mcp_tool_call_dispatch_omn26844.py -q -p no:cacheprovider -k imports_no_bus_implementation"
+  - id: "dod-omn26844-dispatch-integration-proof"
+    description: "Local Done gate only, so it binds no criterion here: the MCP node tests run on a lab host at the pushed sha (host, sha and exit code in the pull request comment)"
+    source: "manual"
+    execution_scope: local_done_gate
+    checks:
+      - check_type: "command"
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26844 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_mcp_server_effect -q --no-cov'
+        cwd: "."
