@@ -83,7 +83,7 @@ def _sibling_dir(error: ModuleNotFoundError) -> str | None:
     if not error.name or "." in error.name:
         return None
     for frame in reversed(traceback.extract_tb(error.__traceback__)):
-        if frame.filename.startswith("<") or "site-packages" in frame.filename:
+        if frame.filename.startswith("<"):
             continue
         here = os.path.dirname(os.path.abspath(frame.filename))
         if os.path.isfile(os.path.join(here, f"{error.name}.py")):
