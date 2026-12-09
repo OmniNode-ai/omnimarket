@@ -319,3 +319,45 @@ def test_history_import_command_refuses_a_database_that_is_not_loopback(
 
     assert code == 2
     assert "loopback" in capsys.readouterr().err
+
+
+@pytest.mark.integration
+def test_history_import_resumes_by_chunk_and_matches_the_file_by_count_and_hash(
+    database: tuple[str, str], tmp_path: Path
+) -> None:
+    dsn, schema = database
+    _sim, plan = _plan(tmp_path)
+    start = plan.rows[3].row_ts
+    stop = plan.rows[-3].row_ts
+    part = importer.slice_plan(plan, start, stop)
+    assert 0 < len(part.rows) < len(plan.rows)
+
+    async def stop_midway(conn: Any) -> Any:
+        # the first two windows only: a run that was stopped after two commits
+        head = part.model_copy(update={"rows": part.rows[:6], "citations": ()})
+        return await importer.apply_history_import(
+            conn, head, schema=schema, commit_every=3
+        )
+
+    async def resume(conn: Any) -> Any:
+        return await importer.apply_history_import(
+            conn, part, schema=schema, commit_every=3, check_parity=True
+        )
+
+    first = _run(dsn, stop_midway)
+    second = _run(dsn, resume)
+    third = _run(dsn, resume)
+
+    assert first.chunks == 2
+    assert first.inserted_rows == 6
+    assert second.inserted_rows == len(part.rows) - 6  # carried on, nothing rewritten
+    assert third.inserted_rows == 0
+    for report in (second, third):
+        assert report.parity is not None
+        assert report.parity.exact
+        assert (
+            report.parity.file.count == report.parity.database.count == len(part.rows)
+        )
+        assert report.parity.file.sha256 == report.parity.database.sha256
+    assert second.parity is not None
+    assert second.parity.file == importer.file_parity_digest(part)

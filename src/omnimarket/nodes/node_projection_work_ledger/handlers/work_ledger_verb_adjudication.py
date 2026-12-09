@@ -30,7 +30,7 @@ force, so it is a difference of neither source; it is listed under its own headi
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from datetime import UTC, datetime, timedelta
 
 from omnimarket.nodes.node_projection_work_ledger.models.model_work_ledger_history import (
@@ -224,9 +224,99 @@ def adjudicate_answers(
     )
 
 
+def adjudicate_from_runs(
+    run: Callable[[tuple[str, ...], str], str], window: ModelDiffWindow
+) -> Sequence[ModelVerbAdjudication]:
+    """Read ``holds`` and ``open-claims`` from both sources through ``run`` and adjudicate.
+
+    ``run(args, source)`` is the verb reader of the L1 receipt (``source`` is ``file`` or ``db``).
+    A failed read raises, so a difference is never reported for an answer that was not read.
+    """
+    return adjudicate_answers(
+        (run(("holds",), "file"), run(("holds",), "db")),
+        (run(("open-claims",), "file"), run(("open-claims",), "db")),
+        window,
+    )
+
+
+def adjudicate_main(argv: list[str] | None = None) -> int:
+    """Print the adjudication of ``holds`` and ``open-claims``, file against database.
+
+    Exit 0 when both verbs agree after the stale rule, 1 when items differ, 2 on a refused read.
+    """
+    import argparse
+    import sys
+    from pathlib import Path
+    from tempfile import TemporaryDirectory
+
+    from omnimarket.nodes.node_projection_work_ledger.handlers.work_ledger_history_files import (
+        read_ledger_history,
+    )
+    from omnimarket.nodes.node_projection_work_ledger.parity_verbs import (
+        VerbReadError,
+        split_command,
+        subprocess_verb_run,
+    )
+
+    parser = argparse.ArgumentParser(
+        prog="work_ledger_verb_adjudication", description=__doc__
+    )
+    parser.add_argument("--ledger", type=Path, required=True)
+    parser.add_argument("--archive-dir", type=Path)
+    parser.add_argument(
+        "--verb-command", required=True, help="the ledger reader, e.g. 'onex-ledger'"
+    )
+    parser.add_argument(
+        "--db-first-row-ts", required=True, help="the database's min(row_ts), ISO 8601"
+    )
+    parser.add_argument("--as-of", help="ISO 8601 (default: now)")
+    parser.add_argument("--timeout", type=float, default=600.0)
+    args = parser.parse_args(argv)
+    try:
+        history = read_ledger_history(
+            args.ledger, args.archive_dir or args.ledger.parent / "archive"
+        )
+        first = min(
+            datetime.strptime(row.raw_row[:20], "%Y-%m-%dT%H:%M:%SZ").replace(
+                tzinfo=UTC
+            )
+            for row in history.rows
+        )
+        window = ModelDiffWindow(
+            file_first_stamp=first,
+            file_reads_archives=True,
+            db_first_row_ts=datetime.fromisoformat(
+                args.db_first_row_ts.replace("Z", "+00:00")
+            ),
+            as_of=datetime.fromisoformat(args.as_of.replace("Z", "+00:00"))
+            if args.as_of
+            else datetime.now(UTC),
+        )
+        with TemporaryDirectory(prefix="verb-adjudication-") as detail:
+            run = subprocess_verb_run(
+                split_command(args.verb_command),
+                ledger=args.ledger,
+                detail_dir=Path(detail),
+                timeout=args.timeout,
+            )
+            results = adjudicate_from_runs(run, window)
+    except (OSError, ValueError, VerbReadError) as exc:
+        sys.stderr.write(f"work_ledger_verb_adjudication: error: {exc!r}\n")
+        return 2
+    for result in results:
+        sys.stdout.write("\n".join(render_adjudication(result)) + "\n")
+    return 0 if all(r.agrees for r in results) else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(adjudicate_main())
+
+
 __all__ = [
     "STALE_HOLD_AGE",
     "adjudicate_answers",
+    "adjudicate_from_runs",
+    "adjudicate_main",
     "adjudicate_verb",
     "classify_difference",
     "is_stale",
