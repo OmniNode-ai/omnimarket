@@ -287,7 +287,7 @@ def _save_relay_state(path: Path, state: ModelAgentHubRelayState) -> None:
 @agent_message_group.command("relay-agent-hub")
 @click.option(
     "--hub-url",
-    default="http://127.0.0.1:18790",
+    default="http://127.0.0.1:18790",  # url-authority-ok: loopback-only Agent Hub on this host, never a remote endpoint
     show_default=True,
     help="The Agent Hub on this host; loopback only.",
 )
