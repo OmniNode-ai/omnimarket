@@ -20,6 +20,11 @@ requirements:
         statement: The platform accepts a typed local contract with a private MCP tool, resolves its declared dependencies and starts quietly. Every source test has an explicit disposition.
       - id: AC3
         statement: The canonical-handler-shape-ratchet and check-binding-conformance hooks select Python handlers for the native APR start, finish, store and form nodes.
+  - id: req-apr-review-models
+    statement: Native APR review inputs preserve valid ratings and reject invalid scores and skip values.
+    acceptance:
+      - id: AC4
+        statement: The review models round-trip valid submissions and reject out-of-range, non-integer, and boolean ratings and non-boolean skip values.
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -58,7 +63,7 @@ dod_evidence:
           tests/agent_performance_review/test_preflight.py::test_contract_loading
           tests/agent_performance_review/test_preflight.py::test_quiet_startup
           tests/agent_performance_review/test_preflight.py::test_dependency_resolution
-          tests/agent_performance_review/test_port_manifest.py::test_manifest_inventory
+          tests/agent_performance_review/test_wiring.py::test_both_host_skills_match_the_shared_contracts
           tests/agent_performance_review/test_preflight.py::test_apr_handlers_are_covered_by_repository_hooks
           -m unit --refuse-skips -q
         cwd: "."
@@ -73,4 +78,19 @@ dod_evidence:
           --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-25636 --kind test --
           uv run --frozen pytest tests/agent_performance_review/test_end_to_end.py
           tests/agent_performance_review/test_egress.py -m unit --refuse-skips -q
+        cwd: "."
+  - id: dod-native-review-models
+    source: manual
+    description: Validate APR submission, rating, and skip models with valid and invalid inputs.
+    binds_ac: [AC4]
+    checks:
+      - check_type: test_passes
+        check_value: >-
+          uv run --frozen pytest
+          tests/models/agent_performance_review/test_models.py::test_valid_human_submission_preserves_all_four_ratings
+          tests/models/agent_performance_review/test_models.py::test_invalid_score_is_refused_for_each_row
+          tests/models/agent_performance_review/test_models.py::test_ratings_reject_boolean
+          tests/models/agent_performance_review/test_models.py::test_skip_accepts_exact_true
+          tests/models/agent_performance_review/test_models.py::test_skip_rejects_numeric_true
+          -m unit --refuse-skips -q
         cwd: "."

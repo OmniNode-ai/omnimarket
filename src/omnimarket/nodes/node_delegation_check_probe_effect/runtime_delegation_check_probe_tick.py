@@ -392,6 +392,7 @@ def main(
                 DevTenantCredential(secret_name=gateway_row.secret_name),
                 overlay.responder_timeout_s,
                 submit_timeout_s=overlay.submit_timeout_s,
+                status_timeout_s=overlay.status_timeout_s,
             )
             if gateway_row.chain_tenant_slug is not None:
                 chain_gateway = HttpGatewayCaller(
@@ -399,6 +400,7 @@ def main(
                     DevTenantCredential(secret_name=gateway_row.chain_secret_name),
                     overlay.responder_timeout_s,
                     submit_timeout_s=overlay.submit_timeout_s,
+                    status_timeout_s=overlay.status_timeout_s,
                     tenant_slug=gateway_row.chain_tenant_slug,
                 )
         except NodeOverlayNotFoundError:

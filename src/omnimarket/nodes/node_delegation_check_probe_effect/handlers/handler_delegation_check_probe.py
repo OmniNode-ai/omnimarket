@@ -46,12 +46,14 @@ from omnimarket.nodes.node_delegation_check_probe_effect.handlers.grade_delegati
     grade_c17,
     grade_chain_tier_order,
     grade_fall_through,
+    grade_ladder_backends,
 )
 from omnimarket.nodes.node_delegation_check_probe_effect.models.model_delegation_check_probe import (
     CAUSE_PRODUCT,
     CheckId,
     EnumCheckVerdict,
     ModelChainSource,
+    ModelCheckClause,
     ModelCheckPrecondition,
     ModelDelegationCheckReading,
     ModelDelegationCheckRequest,
@@ -163,6 +165,7 @@ class HandlerDelegationCheckProbe:
             )
         client = self._gateway
         chain_tier: str | None = None
+        ladder: tuple[ModelCheckClause, ...] = ()
         own_key_provider: str | None = None
         if request.check_id in CHAIN_ROUTED_CHECKS:
             if self._responders is None:
@@ -170,7 +173,9 @@ class HandlerDelegationCheckProbe:
                     "responders_row",
                     "the settings store serves no delegation_check_responders row, so the tier the chain picks is unknown",
                 )
-            chain_tier = resolve_chain(self._responders, self._reader.read).tier
+            resolution = resolve_chain(self._responders, self._reader.read)
+            chain_tier = resolution.tier
+            ladder = grade_ladder_backends(resolution.attempts)
             if self._chain_gateway is not None:
                 client = self._chain_gateway
         elif request.check_id in OWN_KEY_CHECKS:
@@ -181,7 +186,7 @@ class HandlerDelegationCheckProbe:
                     "the delegation_check_gateway row names no chosen_provider, so which provider the tenant's own key must reach is unknown",
                 )
         try:
-            return run_gateway_check(
+            reading = run_gateway_check(
                 request.check_id,
                 client,
                 self._gateway_settings,
@@ -190,6 +195,11 @@ class HandlerDelegationCheckProbe:
                 chain_tier=chain_tier,
                 own_key_provider=own_key_provider,
             )
+            if ladder and reading.not_measured is None:
+                reading = reading.model_copy(
+                    update={"clauses": (*reading.clauses, *ladder)}
+                )
+            return reading
         except CollectorAbsentError as exc:
             # The row was read; the run keeps the address and the tenant beside the credential that is absent.
             return ModelDelegationCheckReading(
@@ -493,6 +503,7 @@ class HandlerDelegationCheckProbe:
             versions=reading.versions,
             gateway_url=reading.endpoint,
             tenant_slug=reading.tenant_slug,
+            served_by=reading.served_by,
             chain_source=self._chain_source,
             error=error
             or (

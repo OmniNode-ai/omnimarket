@@ -140,3 +140,11 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/nodes/node_dod_verify/test_omn26725_skipped_item_names_its_cause.py tests/nodes/node_local_done_gate_receipt_store_effect/test_omn26725_store_is_never_silent.py -q -n 0 --no-cov -p no:cacheprovider"
         cwd: "."
+  - id: "dod-omn26725-unreadable-dir-is-not-a-clone"
+    description: "The contract lookup treats a directory it may not enter (the runtime's /root, found by scanning the parent of OMNI_HOME=/app) as holding no clone instead of raising PermissionError, so the closer's dod_verify dispatcher verifies a ticket; both cases fail on origin/dev with PermissionError on <dir>/.git."
+    source: "manual"
+    binds_ac: ["AC1", "AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/nodes/node_dod_verify/test_omn26725_unreadable_sibling_dir.py tests/unit/nodes/node_dod_verify/test_omn26878_sibling_contract_lookup.py -q -n 0 --no-cov -p no:cacheprovider"
+        cwd: "."
