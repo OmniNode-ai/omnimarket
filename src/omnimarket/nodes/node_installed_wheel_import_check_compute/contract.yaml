@@ -1,0 +1,68 @@
+name: node_installed_wheel_import_check_compute
+contract_version:
+  major: 1
+  minor: 0
+  patch: 0
+runtime_profiles:
+- main
+node_type: compute
+node_version:
+  major: 1
+  minor: 0
+  patch: 0
+description: Pure decision of the installed-wheel import check (OMN-27052). Given the
+  wheel's module list, the clean-venv import outcomes, the shipped source text and the
+  declared dependencies, it fails a module that did not import from a clean venv holding
+  only the wheel, and a module-level import of a bare name that is not standard library,
+  not a shipped package and not a declared dependency.
+handler_routing:
+  routing_strategy: operation_match
+  handlers:
+  - operation: installed_wheel_import_check
+    handler:
+      name: HandlerInstalledWheelImportCheck
+      module: omnimarket.nodes.node_installed_wheel_import_check_compute.handlers.handler_installed_wheel_import_check
+handler:
+  module: omnimarket.nodes.node_installed_wheel_import_check_compute.handlers.handler_installed_wheel_import_check
+  class: HandlerInstalledWheelImportCheck
+  input_model: omnimarket.models.installed_wheel_import_check.model_installed_wheel_import_check_input.ModelInstalledWheelImportCheckInput
+descriptor:
+  node_archetype: compute
+  purity: pure
+  idempotent: true
+  timeout_ms: 30000
+  runtime_profiles:
+  - main
+inputs:
+  wheel_modules:
+    type: tuple
+    required: true
+    description: Every dotted module name the built wheel ships.
+  import_failures:
+    type: tuple
+    required: false
+    description: Modules whose import from the clean venv failed or came from outside site-packages.
+  sources:
+    type: tuple
+    required: false
+    description: Shipped source files the lint reads.
+  shipped_packages:
+    type: tuple
+    required: true
+    description: Top-level import names the wheel ships.
+  declared_distributions:
+    type: tuple
+    required: true
+    description: Normalised names of the declared dependencies, extras included.
+  resolved_import_names:
+    type: tuple
+    required: false
+    description: Import names the clean venv resolves for the declared dependencies and their hard dependencies.
+  stdlib_modules:
+    type: tuple
+    required: true
+    description: The interpreter's standard library module names.
+outputs:
+  result:
+    type: object
+    description: omnimarket.models.installed_wheel_import_check.ModelInstalledWheelImportCheckResult

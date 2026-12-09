@@ -83,6 +83,12 @@
           ]
         },
         {
+          "name": "Installed Wheel Imports",
+          "note": [
+            "installed-wheel-imports (OMN-27052) — needs occ-preflight, if: always(); no skip path"
+          ]
+        },
+        {
           "name": "Customer Clean-Install Delegate Gate",
           "note": [
             "customer-clean-install (OMN-16200) — needs occ-preflight, if: always()"

@@ -1,0 +1,70 @@
+---
+schema_version: "1.0.0"
+ticket_id: "OMN-27052"
+title: "Every registry repository imports every module of its built wheel from a clean venv in a required CI check"
+summary: "Two nodes (a pure compute decision and an effect boundary) build the check: the effect reads the built wheel, the shipped source and a clean-venv import probe, the compute refuses a module that does not import from the installed wheel and a module-level import of an undeclared bare name. ci.yml carries the strict Installed Wheel Imports job and a reusable workflow lets every other registry repository call it."
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn27052-wheel-imports"
+    statement: |-
+      A module that resolves only from the source tree or a host script directory turns a required job red on the pull request that adds it, not after release.
+    acceptance:
+      - id: "AC1"
+        statement: |-
+          AC1: the omnibase_infra#6597 shape (a packaged module importing a bare sibling module) is refused by the lint and by the clean-venv import -- falsifier: uv run pytest tests/ci/test_installed_wheel_import_check_omn27052.py -k 6597
+      - id: "AC2"
+        statement: |-
+          AC2: stdlib, shipped, declared, guarded and function-scoped imports pass -- falsifier: uv run pytest tests/ci/test_installed_wheel_import_check_omn27052.py -k imports_pass
+      - id: "AC3"
+        statement: |-
+          AC3: ci.yml carries the strict Installed Wheel Imports job with a REQUIRED manifest row, and the reusable workflow is callable -- falsifier: uv run pytest tests/ci/test_installed_wheel_import_check_omn27052.py -k "declares or reusable"
+evidence_requirements:
+  - kind: "tests"
+    description: "The check's unit tests and the workflow shape tests."
+    command: "uv run pytest tests/ci/test_installed_wheel_import_check_omn27052.py -q --no-cov"
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn27052-ac1-refused"
+    description: "The sibling import is refused by lint and by the import probe."
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/ci/test_installed_wheel_import_check_omn27052.py -k 6597 -q --no-cov"
+        cwd: "."
+  - id: "dod-omn27052-ac2-clean-imports-pass"
+    description: "Allowed import shapes pass."
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/ci/test_installed_wheel_import_check_omn27052.py -k imports_pass -q --no-cov"
+        cwd: "."
+  - id: "dod-omn27052-ac3-wired"
+    description: "The job, the strict rule, the manifest row and the reusable workflow exist."
+    source: "manual"
+    binds_ac: ["AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/ci/test_installed_wheel_import_check_omn27052.py -k 'declares or reusable' -q --no-cov"
+        cwd: "."
+  - id: "dod-omn27052-integration-proof"
+    description: >-
+      Run the check's tests on a lab host at the pushed revision. This local completion proof carries no hosted AC bindings.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: >-
+          env PYTHONDONTWRITEBYTECODE=1 onex lab-work run
+          --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)"
+          --lane dod-integration-proof-27052 --kind test --
+          env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest
+          tests/ci/test_installed_wheel_import_check_omn27052.py
+          -q -n 0 --no-cov --refuse-skips
+        cwd: "."
