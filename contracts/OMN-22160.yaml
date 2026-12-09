@@ -6,6 +6,7 @@ title: "T18d Port the 49 private onex-api routes into the private node package w
 summary: >-
   The first two private routes of T18d, ported as runtime nodes on the /v1 gateway: GET /v1/whoami and POST /v1/auth/provision.
   The remaining private routes and the T18b fixture replay of these two are separate changes.
+delivers: ["AC2"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
