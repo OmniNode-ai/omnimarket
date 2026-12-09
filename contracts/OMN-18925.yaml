@@ -3,7 +3,7 @@ schema_version: "1.0.0"
 ticket_id: "OMN-18925"
 title: "A delegation whose provider returns nothing is an unscored typed failure"
 summary: "Hand-authored OCC companion for OmniNode-ai/omnimarket#3444."
-delivers: ["AC1", "AC2"]
+delivers: ["AC1", "AC2", "AC3"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -22,6 +22,13 @@ requirements:
       - id: "AC2"
         statement: |-
           AC2: a response that does not satisfy the declared response contract ends as a failed schema-rejected unusable terminal with quality_passed false, and the lint job plus a pre-commit hook run that check and fail if either is removed -- falsifier: uv run pytest tests/unit/delegation/test_schema_invalid_terminal_never_passes_omn18925.py tests/ci/test_schema_invalid_terminal_gate_wiring_omn18925.py -q -p no:randomly --no-cov fails at the merge base
+  - id: "req-bare-timeout-named"
+    statement: |-
+      A scenario bus request that times out with no message names the timeout and its duration.
+    acceptance:
+      - id: "AC3"
+        statement: |-
+          AC3: a scenario bus request that gets no terminal and raises a bare timeout reports that it timed out and after how many seconds, in both the R8 tenant read and the R9 corpus request -- falsifier: uv run pytest tests/nodes/node_delegation_scenario_r8_effect/test_bus_request_empty_exception_reason.py -q -p no:randomly --no-cov fails at the merge base
 evidence_requirements:
   - kind: "tests"
     description: "The blank-provider-output regression file passes at the PR head."
@@ -88,6 +95,7 @@ dod_evidence:
   - id: "dod-omn18925-r9-bare-timeout-named"
     description: "A scenario bus request that gets no terminal and raises a bare timeout reports that it timed out and after how many seconds, in both the R8 tenant read and the R9 corpus request."
     source: "manual"
+    binds_ac: ["AC3"]
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/nodes/node_delegation_scenario_r8_effect/test_bus_request_empty_exception_reason.py -q -p no:randomly --no-cov"
