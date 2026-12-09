@@ -212,7 +212,7 @@ async def test_docker_missing_says_so(
     async with made.run_test(size=(80, 24)) as pilot:
         await start(pilot)
         await command(pilot, "docker")
-        await until(pilot, lambda: "Docker isn't running." in screen_text(made))
+        await until(pilot, lambda: "Docker isn't running." in screen_text(made), seconds=10.0)
         rows = screen_lines(made)
         y = next(
             (y for y, row in enumerate(rows) if "Docker isn't running." in row), None
@@ -226,7 +226,7 @@ async def test_docker_missing_says_so(
         assert "Open Docker Desktop, or get it at docker.com, then press s." in body
         assert reason not in screen_text(made)
         await pilot.press("s")
-        await until(pilot, lambda: ("stack", "start", "--json") in backend.calls)
+        await until(pilot, lambda: ("stack", "start", "--json") in backend.calls, seconds=10.0)
         await settle(pilot, 16)
         assert "Docker isn't running." in screen_text(made)
     # The key ran `onex stack start`, and nothing started a stack (a worker's

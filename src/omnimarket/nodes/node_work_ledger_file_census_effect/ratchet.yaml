@@ -86,14 +86,10 @@ files:
     benchmarks/delegation_ladder/results/responses/cloud/R2-03.json: 1
     src/omnimarket/handlers/ledger_row_grammar.py: 1
     src/omnimarket/nodes/node_compaction_cost_compute/data/recovery_call_patterns.yaml: 2
-    src/omnimarket/nodes/node_friction_rollup_compute/tests/fixtures/recorded_day_unit_output.json: 3
     src/omnimarket/nodes/node_host_installer_registry_units/contract.yaml: 5
     src/omnimarket/nodes/node_host_installer_registry_units/handlers/handler_registry_units.py: 2
     src/omnimarket/nodes/node_host_reading_effect/overlay.example.yaml: 4
-    src/omnimarket/nodes/node_process_health_effect/contract.yaml: 1
-    src/omnimarket/nodes/node_process_health_effect/tests/test_runtime_process_health.py: 4
     src/omnimarket/nodes/node_retention_cleanup/contract.yaml: 1
-    src/omnimarket/nodes/node_retention_cleanup/handlers/handler_file_retention.py: 1
     src/omnimarket/nodes/node_session_resume_compute/handlers/dangling.py: 1
     src/omnimarket/nodes/node_work_ledger_copy_effect/overlay.example.yaml: 2
     src/omnimarket/nodes/node_work_ledger_file_census_effect/overlay.example.yaml: 3
@@ -177,5 +173,5 @@ ratchet:
   omniclaude: 45
   omnidash: 0
   omniintelligence: 0
-  omnimarket: 86
+  omnimarket: 82
   omnimemory: 0

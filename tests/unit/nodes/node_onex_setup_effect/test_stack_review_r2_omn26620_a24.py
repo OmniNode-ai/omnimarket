@@ -466,7 +466,7 @@ async def test_f6_each_docker_key_runs_the_compose_arguments_of_its_cli_command(
     async with made.run_test(size=(140, 40)) as pilot:
         await start(pilot)
         await command(pilot, "docker")
-        await until(pilot, lambda: bool(backend.calls))
+        await until(pilot, lambda: bool(backend.calls), seconds=10.0)
         await settle(pilot, 12)
         docker.calls.clear()
         if name in ("start",):
@@ -486,6 +486,6 @@ async def test_f6_each_docker_key_runs_the_compose_arguments_of_its_cli_command(
             await pilot.press("enter")
         else:
             await pilot.press("r")
-        await until(pilot, lambda: bool(_verbs(docker, name)), tries=120)
+        await until(pilot, lambda: bool(_verbs(docker, name)), seconds=6.0)
         await settle(pilot, 12)
     assert _verbs(docker, name) == from_cli

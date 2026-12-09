@@ -23,6 +23,8 @@ class ModelLaneDispatchOverlay(BaseModel):
     event_bus: Literal["inmemory", "kafka"]
     kafka_bootstrap: str | None
     bus_lane: str | None
+    # {merge-sweep-<kind>: OMN-<n>}: the open, non-umbrella ticket a lane kind with no cited ticket is planned under.
+    standing_tickets: dict[str, str] = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def transport_binding(self) -> Self:

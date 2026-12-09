@@ -16,6 +16,7 @@ job chip ``#job-chip``.
 
 from __future__ import annotations
 
+import asyncio
 import inspect
 import json
 import threading
@@ -384,12 +385,21 @@ async def settle(pilot: Pilot[int], times: int = 8) -> None:
         await pilot.pause()
 
 
-async def until(pilot: Pilot[int], done: Callable[[], bool], tries: int = 200) -> None:
-    """Let the app run until ``done()`` (work in a thread takes real time, not pauses)."""
-    for _ in range(tries):
-        if done():
-            return
+async def until(
+    pilot: Pilot[int], reached: Callable[[], bool], seconds: float = 6.0
+) -> bool:
+    """Pause until ``reached()`` holds or ``seconds`` pass; True when it held.
+
+    A fixed pause reads the screen before a starved timer has fired on a loaded
+    runner; this reads it when the thing the test waits for has happened.
+    """
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + seconds
+    while not reached():
+        if loop.time() >= deadline:
+            return False
         await pilot.pause(0.05)
+    return True
 
 
 async def start(pilot: Pilot[int], theme: str = "onex-dark") -> None:
