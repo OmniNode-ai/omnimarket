@@ -65,11 +65,29 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_host_retention_effect/test_host_retention_uv_size_bound.py -q --no-cov -n 0 -p no:randomly -k 'finite or outlives or answers'
     cwd: .
+- id: dod-omn25931-real-run-archive-root-error
+  description: A real retention run with an archive class and no archive root keeps the over-age entries and carries one per-class error naming the count and bytes kept; with an archive root it archives and carries none; a failing uv_cache class and the unarchived class both appear in the pass errors.
+  source: manual
+  binds_ac:
+  - AC3
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_host_retention_effect/test_host_retention_archive_root_error.py tests/nodes/node_host_retention_effect/test_host_retention_archive.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn25931-ac5
+  description: 'AC3 (the hygiene unit acts or fails loudly): the real-run test passes at the head; at the merge base the real run appends no error, so it fails.'
+  source: manual
+  binds_ac:
+  - AC3
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_host_retention_effect/test_host_retention_archive.py -q --no-cov -n 0 -p no:randomly -k fails_loudly
+    cwd: .
 - id: dod-omn25931-integration-proof
   description: The pushed head ran the lane path share and failure alarm router tests on a lab host through the lab work runner and exited 0. Hosted CI cannot reach the lab, so only the local Done gate runs this unbound check.
   source: manual
   execution_scope: local_done_gate
   checks:
   - check_type: command
-    check_value: 'onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-25931 -- uv run --frozen pytest tests/nodes/node_host_lane_path_share_compute tests/nodes/node_failure_alarm_router_effect tests/nodes/node_host_retention_effect/test_host_retention_uv_size_bound.py -q --no-cov'
+    check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-25931 -- uv run --frozen pytest tests/nodes/node_host_lane_path_share_compute tests/nodes/node_failure_alarm_router_effect tests/nodes/node_host_retention_effect/test_host_retention_uv_size_bound.py tests/nodes/node_host_retention_effect/test_host_retention_archive_root_error.py -q --no-cov'
     cwd: .

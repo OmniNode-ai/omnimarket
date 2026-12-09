@@ -1,16 +1,40 @@
 schema_version: 1.0.0
 ticket_id: OMN-24874
 title: A tenant overlay run is priced from the declared model price, and the revision running on h053 and the dev runtime carries the fix
-summary: "The R8 organic control runs on the dev probe tenant's own key, so its route is the tenant overlay and its tier name is tenant_overlay. The routing registry declares no such tier, so the workflow terminal and the projection both re-priced the run through resolve_tier_cost as no_cost_model and stored cost_usd 0.0, while the catalogue declares a price for glm-5.3-flash on that endpoint. The terminal now prices a tier with no registry cost model from the declared per-1M price for the endpoint and model (booked metered), and the projection keeps a priced terminal cost instead of overwriting it with the zero re-measurement; a model no table prices stays unpriced. Own-key spend is not the platform's: resolve_tier_cost returns None for the tenant_overlay tier for every caller, so the two ceiling budget readers read it as not budgeted and skip it, and the measurement reads it as no cost model before the declared price applies. The alarm that reads the R8 and R9 last-run records is not in this change, it is omnimarket#6353 and its own contract. This contract declares AC1 only, the one criterion a hosted check can fail at the merge base: the live readings of AC2, AC3 and AC5 (the R9 record, the running revision, the CLEAN verdict rows) are local_done_gate items that stay unbound, because the hosted gate refuses a bound local_done_gate item and no hosted test can go red with R9 red or the fix undeployed."
+summary: "The R8 organic control runs on the dev probe tenant's own key, so its route is the tenant overlay and its tier name is tenant_overlay. The routing registry declares no such tier, so the workflow terminal and the projection both re-priced the run through resolve_tier_cost as no_cost_model and stored cost_usd 0.0, while the catalogue declares a price for glm-5.3-flash on that endpoint. The terminal now prices a tier with no registry cost model from the declared per-1M price for the endpoint and model (booked metered), and the projection keeps a priced terminal cost instead of overwriting it with the zero re-measurement; a model no table prices stays unpriced. Own-key spend is not the platform's: resolve_tier_cost returns None for the tenant_overlay tier for every caller, so the two ceiling budget readers read it as not budgeted and skip it, and the measurement reads it as no cost model before the declared price applies. The alarm that reads the R8 and R9 last-run records is not in this change, it is omnimarket#6353 and its own contract. This contract declares AC1 to AC5, the five criteria the live ticket carries (the contract was accepted against AC1 alone and the ticket later gained AC2 to AC5). AC1 and AC2 ride hosted tests that fail at the merge base (the cost tests and the responder-wait tests). AC3, AC4 and AC5 are readings of a deployment, an alarm run and the ledger: they are pinned at their live hash by dod-omn24874-ac3-ac4-ac5-pinned, which is not proof, and their readings stay local_done_gate items that are unbound, because the hosted gate refuses a bound local_done_gate item and no hosted test can go red with the fix undeployed."
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn24874-scenarios-wait-for-responders:
+      - label: AC2
+        criterion_hash: 765ce5a9ceac995956db181f3ce19ef3d37fec1d42b5b2fb0c8b474700c127ea
+        proposed_by: lane=q-gp4-1050c
+    dod-omn24874-ac3-ac4-ac5-pinned:
+      - label: AC3
+        criterion_hash: 8b63864798a2fdafeb9f0dae815ea9101cd0dfe98fce468229d7a83f58222857
+        proposed_by: lane=q-gp4-1050c
+      - label: AC4
+        criterion_hash: a37f9328f5876e5b88f44e3d32317d5c4e770238ae108c2f7bb458fc6a9363f4
+        proposed_by: lane=q-gp4-1050c
+      - label: AC5
+        criterion_hash: 5400c9d6d60dd8c33847d1a81767ba88ae663a212365449f8ac5ea46184b3d31
+        proposed_by: lane=q-gp4-1050c
 requirements:
 - id: req-omn24874-priced
   statement: A run on a customer's own key is stored with the declared model price.
   acceptance:
   - id: AC1
     statement: 'AC1: the newest r8 run on h053 reads 13 of 13 checks passed with a real provider cost above zero, read from its own job record -- falsifier: journalctl --user -u onex-delegation-scenario-r8 on h053 for the newest run shows fewer than 13 passed checks or a cost_usd of 0.0'
+  - id: AC2
+    statement: 'AC2: the newest r9 run on h053 reads passed, read from its own job record -- falsifier: the newest r9 scenario row on h053 reads success false, or `systemctl --user show onex-delegation-scenario-r9` reports a non-zero exit status'
+  - id: AC3
+    statement: 'AC3: each fix is merged and the revision running on h053 and on the dev runtime is a dev-merge tag that contains it -- falsifier: `git merge-base --is-ancestor <fix sha> <running dev-merge tag>` exits 1, or the revision read on h053 lacks the fix sha'
+  - id: AC4
+    statement: 'AC4: a scheduled check writes an alarm row when either run fails, and it was run once -- falsifier: a run of the check over a forced r8 or r9 failure leaves no STATUS row with alarm= naming r8 or r9 on the ledger'
+  - id: AC5
+    statement: 'AC5: every fix pull request has a STATUS row verdict=CLEAN from a Fable review at its head -- falsifier: `grep -F ''verdict=CLEAN'' $ONEX_LEDGER_PATH | grep -F ''<head sha prefix>''` finds no row for a fix head'
 evidence_requirements:
 - kind: tests
   description: The tenant overlay pricing tests, the ceiling budget reader tests, the existing cost path tests and the registry unit tests.
@@ -171,4 +195,34 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/test_omn24874_contract_checks.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn24874-empty-exception-reason
+  description: The R8 tenant read and R9 corpus bus request render the no-terminal reason from str(exc) or the exception class name, so a TimeoutError with no message names TimeoutError instead of leaving the reason empty. Fails at the merge base, where the reason ends with an empty string. It binds AC1 because the run record the AC1 reading is taken from carries that reason on a failed run.
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_delegation_scenario_r8_effect/test_bus_request_empty_exception_reason.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn24874-scenarios-wait-for-responders
+  description: The scheduled R8 and R9 runs wait, after the dev runtime answers /ready, until every node they send to (the tenant savings read, the tenant delegations read and, for R9, the delegate skill command) has a runtime consumer on its command topic, and run anyway when the budget ends so a responder that never returns still records a failure. The probe reads the broker's consumer groups through the opened bus and counts evidence it could not read as present. Fails at the merge base, where the wait never consults a responder and the savings read with an empty consumer group (h053 R9, 2026-12-08T09:28Z, no tenant read terminal) starts the run. It binds AC1 because the R8 reading is taken from a run that has to start with its responders present, and AC2 because the R9 scheduled run waits on the same probe for the savings read node and the delegate skill orchestrator before it starts; the R9 reading itself stays the unbound local_done_gate item dod-omn24874-ac2-r9-live.
+  source: manual
+  binds_ac:
+  - AC1
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_delegation_scenario_r8_effect/test_dev_readiness.py tests/nodes/node_delegation_scenario_r8_effect/test_responder_presence.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn24874-ac3-ac4-ac5-pinned
+  description: AC3, AC4 and AC5 are readings of a deployment, an alarm run and the ledger, taken by the unbound local_done_gate items dod-omn24874-ac3-running-revision, dod-omn24874-ac4-alarm-ledger-row and dod-omn24874-ac5-clean-verdict-row, which a hosted run cannot execute and the hosted gate refuses to see bound. This item pins the three live criteria at their live hash so the criteria-drift check sees every live criterion bound; it is not proof that any of them holds. The cost fix is omnimarket#6335 (merged) and the alarm is omnimarket#6353 (merged); the live readings stay open until the dev runtime and h053 run a dev-merge tag that holds them and the CLEAN rows exist. The hosted shape test fails when a live criterion has no pin at its hash or a pinned criterion has no local reading named for it.
+  source: manual
+  binds_ac:
+  - AC3
+  - AC4
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/ci/test_omn24874_ac_bindings.py -q --no-cov -n 0 -p no:randomly
     cwd: .

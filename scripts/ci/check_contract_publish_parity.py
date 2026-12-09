@@ -39,6 +39,7 @@ import importlib.util
 import re
 import sys
 from pathlib import Path
+from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -80,18 +81,16 @@ def scan_publish_parity(root: Path) -> list[ModelPublishParityFinding]:
         raw = load_yaml_text(contract_path.read_text(encoding="utf-8"))
         if not isinstance(raw, dict):
             continue
-        event_bus = raw.get("event_bus") or {}
-        if not isinstance(event_bus, dict):
-            continue
-        declared = event_bus.get("publish_topics") or []
-        if not isinstance(declared, list):
-            continue
+        declared = _listed(raw.get("event_bus"), "publish_topics")
         node_dir = contract_path.parent
         source = _node_source(node_dir)
         exempt = {str(raw.get("terminal_event"))} | _routed_result_topics(raw, source)
+        exempt |= _listed(raw, "provisioning_only_publish_topics") & _listed(
+            raw, "externally_consumed_topics"
+        )  # OMN-24070: listed only for boot provisioning, consumed outside the node
         if _FAILURE_CAUSE_EVIDENCE.search(source):
             exempt |= _failure_terminals(raw)
-        candidates = sorted({str(topic) for topic in declared} - exempt)
+        candidates = sorted(declared - exempt)
         if candidates and not _PUBLISH_EVIDENCE.search(source):
             findings.append(
                 ModelPublishParityFinding(
@@ -102,14 +101,15 @@ def scan_publish_parity(root: Path) -> list[ModelPublishParityFinding]:
     return findings
 
 
+def _listed(raw: Any, key: str) -> set[str]:
+    value = raw.get(key) if isinstance(raw, dict) else None
+    return {str(t) for t in value} if isinstance(value, list) else set()
+
+
 def _failure_terminals(raw: dict[str, object]) -> set[str]:
-    runtime_dispatch = raw.get("runtime_dispatch")
-    if not isinstance(runtime_dispatch, dict):
-        return set()
-    terminal_events = runtime_dispatch.get("terminal_events")
-    if not isinstance(terminal_events, dict):
-        return set()
-    failure = terminal_events.get("failure")
+    dispatch = raw.get("runtime_dispatch")
+    events = dispatch.get("terminal_events") if isinstance(dispatch, dict) else None
+    failure = events.get("failure") if isinstance(events, dict) else None
     return {failure} if isinstance(failure, str) and failure else set()
 
 

@@ -33,7 +33,8 @@ pytestmark = pytest.mark.unit
 
 def _line(text: str, needle: str) -> str:
     for line in text.splitlines():
-        if needle in line:
+        # The page's subtitle names Claude Code too (review R1).
+        if needle in line and "hand tasks" not in line:
             return line
     raise AssertionError(f"no line holds {needle!r}:\n{text}")
 
@@ -48,12 +49,12 @@ async def _text(size: tuple[int, int], **kwargs: object) -> str:
 @pytest.mark.parametrize("size", sup.SIZES)
 async def test_the_toggle_shows_the_state(size: tuple[int, int]) -> None:
     """D1."""
-    on = _line(await _text(size), "Claude Code")  # its switch is on its line
+    on = _line(await _text(size), "\u2588\u2588\u2588\u2588")  # the switch's knob
     assert "ON" in on, on
     assert "OFF" not in on, on
     off = _line(
         await _text(size, delegation="off", hooks={"prompt_hook": "missing"}),
-        "Claude Code",
+        "\u2588\u2588\u2588\u2588",
     )
     assert "OFF" in off, off
 
@@ -61,9 +62,20 @@ async def test_the_toggle_shows_the_state(size: tuple[int, int]) -> None:
 @pytest.mark.parametrize("size", sup.SIZES)
 async def test_one_line_explanation(size: tuple[int, int]) -> None:
     """D2."""
-    text = await _text(size)
-    assert "Your agents. Your models. Your choice." in text
-    for old in ("Delegation runs through one hook", "Claude Code is the fallback"):
+    # AC76 wraps the explanation at the compact width.
+    app = sup.app()
+    async with app.run_test(size=size) as pilot:
+        await sup.open_tab(pilot, app, "delegation")
+        text = sup.screen_text(app)
+        about = " ".join(str(app.screen.query_one("#hooks-title").render()).split())
+    # Amended 2026-12-06 (OMN-26620, operator: plain plugin words)
+    assert about == "Claude Code sends tasks to your models through the onex plugin."
+    for old in (
+        "Delegation runs through one hook",
+        "Claude Code is the fallback",
+        "Planning and review stay in Claude.",
+        "Small, clear tasks",
+    ):
         assert old not in text, (old, text)
 
 
@@ -80,7 +92,7 @@ async def test_one_toggle_and_no_save(size: tuple[int, int]) -> None:
         text = sup.screen_text(app)
     assert len(switches) == len(set(switches)) == 1, switches
     assert claude == "claude_code", claude
-    assert buttons == ["dcancel"], buttons
+    assert buttons == [], buttons  # review R9: Esc closes, no Close button
     assert saves == [], saves
     for old in ("Turn on", "Turn off", "ctrl+s", "press Save"):
         assert old not in text, (old, text)
@@ -89,12 +101,16 @@ async def test_one_toggle_and_no_save(size: tuple[int, int]) -> None:
 @pytest.mark.parametrize("size", sup.SIZES)
 async def test_hook_line_only_when_something_is_wrong(size: tuple[int, int]) -> None:
     """D4."""
+    # Amended 2026-12-06 (OMN-26620, operator: plain plugin words): the line is the onex plugin's.
     on = await _text(size)
-    assert "Hook" not in on, on
+    assert "! not installed" not in on, on
     off = await _text(size, delegation="off", hooks={"prompt_hook": "missing"})
-    assert "Hook" not in off, off
-    broken = _line(await _text(size, hooks={"prompt_hook": "missing"}), "Hook")
-    assert "! not installed" in broken, broken
+    assert "! not installed" not in off, off
+    broken = _line(
+        await _text(size, hooks={"prompt_hook": "missing"}), "! not installed"
+    )
+    assert "onex plugin" in broken, broken
+    assert "Hook" not in broken, broken
 
 
 @pytest.mark.parametrize("how", ["space", "click"])
@@ -142,5 +158,10 @@ async def test_no_raw_error_on_screen_when_saving_fails(
         await pilot.press("space")  # switches at once (D6)
         await sup.settle(pilot, 25)
         text = sup.screen_text(app)
+        note = str(app.screen.query_one("#dnote").render())
     sup.assert_no_raw(text, tmp_path)
-    assert "Could not change delegation. Run /doctor." in text, text
+    # AC66 gives a plain next action in the warning.
+    # Amended 2026-12-06 (OMN-26620, operator report and screen review R1: one plain sentence, the switch agrees) (R1-03)
+    assert "onex could not turn off the onex plugin in Claude Code." in " ".join(
+        note.split()
+    ), note

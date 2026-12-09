@@ -32,7 +32,13 @@ class _Said:
         self._claude_fix = ""  # as DelegationScreen.__init__ sets it
         self._enabled, self.reading, self._busy = True, reading, False
         self._hooks = {} if hook is None else {"prompt_hook": hook}
-        self._selection = type("S", (), {"entries": entries})()
+        # AC86 reads the saved status for each model.
+        self._selection = cli_tui.ModelTuiSelection(
+            entries=tuple(
+                sup.entry(name, context=None, price_in="0", price_out="0")
+                for name in entries
+            )
+        )
         self.notes: list[str] = []
 
     def any_on(self) -> bool:
@@ -41,6 +47,7 @@ class _Said:
     def _boxes(self) -> dict[str, bool]:
         return {"prompt_hook": False}
 
+    # AC100 removed the separate mixed-state repair from this switch.
     def _hook_problem(self, key: str) -> bool:
         return cli_tui.DelegationScreen._hook_problem(self, key)  # same rule
 
@@ -60,13 +67,15 @@ def test_f1_while_the_models_are_read_none_is_not_said() -> None:
 def test_f1_control_once_read_none_is_said() -> None:
     said = _Said("installed", False, [])
     cli_tui.DelegationScreen._flip_claude(said)
-    assert said.notes == [tui_design().delegation.no_models]
+    # Amended 2026-12-06 (OMN-26620, operator report and screen review R1: one plain sentence, the switch agrees) (R1-05)
+    assert said.notes == [tui_design().words["delegation_add_model_first"]]
 
 
 @pytest.mark.parametrize(
     ("hook", "reading", "found"),
     [
-        ("installed", False, "claude_connected"),
+        # A read, installed hook needs no line: the panel says enabled.
+        ("installed", False, None),
         (None, False, "claude_state_unread"),
         ("unknown", False, "claude_state_unread"),
         (None, True, None),
@@ -89,7 +98,10 @@ async def test_f3_an_error_line_sends_no_control_character(bad: str) -> None:
         await app._delegate("hi")
         await sup.settle(pilot)
         copied = "\n".join(block.plain for block in pane.blocks)
-    assert "broke" in copied
+    # Amended 2026-12-06 (OMN-26620 Amendment 23, item 1): the CLI's own text no
+    # longer reaches the screen; the plain sentence does, with no control
+    # character (AC113).
+    assert "The task did not run" in copied
     assert bad not in copied
 
 
@@ -115,7 +127,8 @@ def test_f4_a_sign_in_node_that_cannot_load_does_not_crash(
 
     monkeypatch.undo()
     monkeypatch.setattr(cli_tui, "_lazy", broken)
-    assert cli_tui.sign_in_required() is False
+    # Amendment 8: a rule that cannot be read asks for a sign-in, never skips it.
+    assert cli_tui.sign_in_required() is True
 
 
 @pytest.mark.parametrize("sub", ["get", "list", "set", "seed"])

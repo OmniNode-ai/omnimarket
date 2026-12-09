@@ -99,6 +99,9 @@ concurrency:
   group: linear-demotion-guard-${{ github.ref }}
   cancel-in-progress: false
 
+env:
+  UV_VERSION: "0.8.3"
+
 jobs:
   assert-no-demoting-automation:
     name: No git automation may demote a Done ticket
@@ -111,6 +114,7 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86  # v5
         with:
+          version: ${{ env.UV_VERSION }}
           enable-cache: true
 
       - name: Set up Python

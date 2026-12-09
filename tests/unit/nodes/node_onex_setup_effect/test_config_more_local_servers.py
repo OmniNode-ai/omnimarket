@@ -3,14 +3,12 @@
 """/config adds any number of local model servers, not only the first.
 
 Failure modes:
-  L1  with one local server set up, Local Model has left Available, so a second
-      server cannot be added, or its row says it is not set up.
+  L1  with one local server set up, Local Model is listed twice (AC69).
   L2  picking it there offers the first server's address, or opens the first
       server's models, so the second address is never asked for.
   L3  the second address is not what the models are read from.
-  L4  Test or Remove on the add row acts on the server already set up.
-  L5  a hosted provider with a key comes back into Available (control).
-  L6  Enter on your own server, under Configured, no longer opens it (control).
+  L5  a hosted provider with a key comes back as one to add (control).
+  L6  Enter on your own server's row no longer opens it (control).
 """
 
 from __future__ import annotations
@@ -85,43 +83,46 @@ def _app() -> tuple[OnexTui, _Runner]:
 async def _available(pilot: Any, app: OnexTui) -> ProvidersScreen:
     screen = await _config(pilot, app)
     for _ in range(200):
-        if screen.view == "configured" and _rows(screen) == ["local"]:
+        if "local" in _rows(screen) and "add:local" in _rows(screen):
             break
         await pilot.pause(0.05)
-    assert _rows(screen) == ["local"]
+    assert "local" in _rows(screen)
     _table(screen).focus()
-    await pilot.press("right")
     await _settle(pilot, 3)
-    assert screen.view == "available"
     return screen
 
 
-async def _on_local(pilot: Any, app: OnexTui) -> ProvidersScreen:
+async def _on(pilot: Any, app: OnexTui, row: str) -> ProvidersScreen:
     screen = await _available(pilot, app)
     table = _table(screen)
-    table.move_cursor(row=table.get_row_index("local"))
+    table.move_cursor(row=table.get_row_index(row))
     await _settle(pilot)
     return screen
 
 
-async def test_local_model_stays_available_and_says_another_can_be_added() -> None:
-    """L1."""
+async def test_local_model_is_listed_once_with_its_status() -> None:
+    """L1. AC69: Local Model is listed once, with no row to add another."""
     app, _ = _app()
     async with app.run_test(size=(140, 40)) as pilot:
         screen = await _available(pilot, app)
-        assert "local" in _rows(screen)
-        assert _cells(screen, "local")[1] == "add another server"
-        assert _cells(screen, "anthropic")[1] == "not set up"
-        await pilot.press("left")
-        await _settle(pilot, 3)
-        assert "not tested yet" in _cells(screen, "local")[1]
+        assert "add:local" not in _rows(screen)
+        assert _rows(screen).count("local") == 1
+        assert "not tested" in _cells(screen, "local")[2]
+        assert _cells(screen, "anthropic")[1:] == ["", ""]
 
 
 async def test_a_second_server_is_asked_for_and_read_at_its_own_address() -> None:
-    """L2 and L3."""
+    """L2 and L3. AC69 and AC71: offered from Local Model's model window."""
     app, runner = _app()
     async with app.run_test(size=(140, 40)) as pilot:
-        await _on_local(pilot, app)
+        # AC71 puts another server at the end of the existing provider's model window.
+        await _on(pilot, app, "local")
+        await pilot.press("enter")
+        await _wait(pilot)
+        rows = app.screen.query_one("#mt-rows")
+        assert list(rows.rows)[-1].value == "another-server"
+        rows.move_cursor(row=rows.row_count - 1)
+        rows.focus()
         await pilot.press("enter")
         await _settle(pilot)
         assert isinstance(app.screen, KeyScreen)
@@ -139,20 +140,7 @@ async def test_a_second_server_is_asked_for_and_read_at_its_own_address() -> Non
             for c in runner.calls
             if c[:2] == ("models", "discover")
         }
-        assert read == {_TWO}
-
-
-async def test_test_and_remove_do_nothing_on_the_add_row() -> None:
-    """L4."""
-    app, runner = _app()
-    async with app.run_test(size=(140, 40)) as pilot:
-        screen = await _on_local(pilot, app)
-        before = list(runner.calls)
-        for key in ("x", "t"):
-            await pilot.press(key)
-            await _settle(pilot)
-            assert app.screen is screen
-        assert runner.calls == before
+        assert read == {_ONE, _TWO}
 
 
 async def test_control_a_hosted_provider_set_up_is_still_not_offered_again() -> None:
@@ -161,20 +149,14 @@ async def test_control_a_hosted_provider_set_up_is_still_not_offered_again() -> 
     async with app.run_test(size=(140, 40)) as pilot:
         screen = await _config(pilot, app)
         assert "openrouter" in _rows(screen)
-        _table(screen).focus()
-        await pilot.press("right")
-        await _settle(pilot, 3)
-        assert "openrouter" not in _rows(screen)
+        assert "add:openrouter" not in _rows(screen)
 
 
-async def test_control_your_own_server_still_opens_from_configured() -> None:
+async def test_control_your_own_server_still_opens_from_your_row() -> None:
     """L6."""
     app, _ = _app()
     async with app.run_test(size=(140, 40)) as pilot:
-        screen = await _on_local(pilot, app)
-        await pilot.press("left")
-        await _settle(pilot, 3)
-        assert screen.view == "configured"
+        await _on(pilot, app, "local")
         await pilot.press("enter")
         await _settle(pilot)
         assert isinstance(app.screen, SetupScreen)
