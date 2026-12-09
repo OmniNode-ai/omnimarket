@@ -53,3 +53,9 @@ dod_evidence:
       - check_type: "command"
         check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-25728-supersede --kind test -- uv run --frozen pytest tests/nodes/node_dev_tag_pin_mover_compute/test_pin_supersede_omn25728.py -q --no-cov -n 0 -p no:randomly'
         cwd: "."
+  - id: "dod-fast-keys-hold-under-load"
+    description: "The keys-after-Enter replay test holds its keys until the page is on screen, so a loaded CI runner no longer lands them on the main screen (Tests Split 10/20 failure)"
+    source: "generated"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_onex_setup_effect/test_fast_keys.py -q"
