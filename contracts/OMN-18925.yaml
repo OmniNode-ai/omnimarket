@@ -114,3 +114,10 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/unit/nodes/node_onex_setup_effect/test_action_feedback_omn26620.py -q --no-cov -n 0 -p no:randomly -k test_a_slow_action_shows_a_spinner_and_a_job_chip"
         cwd: "${OMNI_HOME}/omnimarket"
+  - id: "dod-omn18925-fast-keys-settle-waits-wall-time"
+    description: "The fast-keys setup TUI test waits until the screen has held still for half a second of wall time instead of 12 pauses of 10 ms, so a starved runner no longer reads the screen before the second screen of K2 opens; Tests (Split 13/20) failed on test_esc_and_a_command_typed_right_after_enter at head e16e826a3e."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/nodes/node_onex_setup_effect/test_fast_keys.py -q --no-cov -n 0 -p no:randomly"
+        cwd: "${OMNI_HOME}/omnimarket"

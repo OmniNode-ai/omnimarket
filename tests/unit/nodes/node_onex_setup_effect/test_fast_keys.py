@@ -9,6 +9,8 @@ separate keystrokes with no pause between them).
 
 from __future__ import annotations
 
+import asyncio
+
 import pytest
 from textual import events
 
@@ -51,16 +53,19 @@ async def _run(keys: str) -> object:
             await pilot.pause()
         _burst(app, keys)
         # A loaded runner opens screens later than a fixed count of pauses
-        # allows: wait until the screen has held still for 12 pauses in a row.
-        held, seen = 0, app.screen
-        for _ in range(400):
+        # allows (12 pauses of 10 ms read the screen before the second screen
+        # of K2 had opened): wait until the screen has held still for half a
+        # second of wall time, and give up after twenty.
+        loop = asyncio.get_running_loop()
+        started = loop.time()
+        seen, since = app.screen, started
+        while loop.time() - started < 20.0:
             await pilot.pause(0.01)
-            if app.screen is seen:
-                held += 1
-                if held >= 12:
-                    break
-            else:
-                held, seen = 0, app.screen
+            now = loop.time()
+            if app.screen is not seen:
+                seen, since = app.screen, now
+            elif now - since >= 0.5:
+                break
         return app.screen
 
 
