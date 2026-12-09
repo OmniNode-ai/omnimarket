@@ -73,6 +73,7 @@ dod_evidence:
   - id: dod-omn27010-hook-send-tick-hard-deadline
     description: "The hook cloud-send tick measures its drain deadline from launch: a tick already past its hard deadline starts no cycle and leaves the spool whole, so a slow start never outruns the wrapper's 280 s kill."
     source: manual
+    binds_ac: [AC1]
     checks:
       - check_type: test_passes
         check_value: uv run pytest tests/unit/nodes/node_hook_cloud_send_effect/test_handler_hook_cloud_send.py -q --no-cov -k a_tick_past_its_hard_deadline_starts_no_cycle
