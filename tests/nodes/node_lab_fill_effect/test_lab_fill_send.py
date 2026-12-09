@@ -299,3 +299,48 @@ def test_an_already_built_report_with_failing_falsifiers_does_not_stop_the_lane(
     )
     result = _sender(FakeRunner(), FakeMerged(built=built)).handle(_request(tmp_path))
     assert result.detached is True
+
+
+@pytest.mark.parametrize(
+    "term",
+    [
+        "launchctl bootstrap gui/501",
+        "a launchd agent",
+        "the com.x.plist file",
+        "installed=h200:abc",
+        "the operator Mac",
+    ],
+)
+def test_mac_bound_brief_is_refused_with_the_split_instruction(
+    tmp_path: Path, term: str
+) -> None:
+    runner = FakeRunner()
+    result = _sender(runner).handle(
+        _request(tmp_path, title=f"install the unit with {term}", host="h053")
+    )
+    assert (result.detached, result.skipped) == (False, "mac-bound")
+    assert "code half to lab" in result.detail
+    assert "orchestrator workflow lane" in result.detail
+    assert runner.calls == []
+
+
+def test_mac_bound_gate_names_the_terms_it_found() -> None:
+    gate = HandlerLabFillSendGate().handle(
+        ModelLabFillSendGateRequest(
+            ticket="OMN-9",
+            kind="ticket",
+            brief="TASK: run launchctl kickstart",
+            host="h053",
+        )
+    )
+    assert gate.verdict is EnumLabFillSendVerdict.MAC_BOUND
+    assert gate.mac_terms == ("launchctl",)
+
+
+def test_mac_bound_gate_leaves_a_plain_brief_alone() -> None:
+    gate = HandlerLabFillSendGate().handle(
+        ModelLabFillSendGateRequest(
+            ticket="OMN-9", kind="ticket", brief="TASK: fix the parser", host="h053"
+        )
+    )
+    assert gate.verdict is EnumLabFillSendVerdict.SEND

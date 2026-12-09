@@ -18,10 +18,10 @@ customer_paths:
 - metering
 baseline: .onex_ratchets/direct_model_call_baseline.yaml
 counts:
-  files: 45
+  files: 47
   real_direct_call: 9
-  declared_route: 23
-  mention: 13
+  declared_route: 24
+  mention: 14
 rows:
 - path: src/omnimarket/cli/cli_ab_compare_suite.py
   class: real_direct_call
@@ -53,6 +53,10 @@ rows:
   class: mention
   kind: log_parse
   note: Recognises a served request's POST path in a model server access log.
+- path: src/omnimarket/handlers/model_failure_words.py
+  class: mention
+  kind: message_text
+  note: Strips the chat route suffix from a model endpoint when wording a failure message; it sends no request.
 - path: src/omnimarket/handlers/openai_compatible_endpoint.py
   class: declared_route
   sends_via: src/omnimarket/nodes/node_llm_delegation_call_effect
@@ -214,6 +218,10 @@ rows:
   class: mention
   kind: field_description
   note: A comment says the base URL excludes the chat path.
+- path: src/omnimarket/nodes/node_onex_setup_effect/cli_tui.py
+  class: declared_route
+  sends_via: 'none: looks up a stored test result by the connection URL plus the chat route'
+  note: Builds the chat URL only as a key to find the earlier test proof of a connection's model; the test itself is sent elsewhere.
 - path: src/omnimarket/nodes/node_onex_setup_effect/handlers/handler_setup_environment.py
   class: declared_route
   sends_via: 'none: compares route strings only'

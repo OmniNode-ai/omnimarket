@@ -266,7 +266,10 @@ class TestRefusals:
             metering_command, ["--db", str(tmp_path / "absent.sqlite")]
         )
         assert result.exit_code != 0
-        assert "no local delegation evidence database" in result.output
+        assert (
+            "onex has no delegation records yet, so there is nothing to report. "
+            "Run onex delegate once to create them, then try again."
+        ) in result.output
 
     def test_an_unresolvable_baseline_prints_no_savings_figure(self, db: Path) -> None:
         output = _run(db, "--baseline", "no-such-model-in-the-manifest")
