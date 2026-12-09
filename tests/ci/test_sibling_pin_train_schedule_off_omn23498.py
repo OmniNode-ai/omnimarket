@@ -6,6 +6,11 @@ RULING 2026-11-09T21:54:25Z lane=orchestrator-31d9 (OMN-18594): downstream pins
 move only when the downstream needs something new; the nightly schedule is
 gone and the train runs by hand dispatch that can print its plan without
 publishing.
+
+RULING 2026-12-02T12:26:10Z lane=orchestrator-31d9-swarm (OMN-25728) amends it:
+each producer's dev-merge-tag run may send one repository_dispatch of type
+producer-dev-tag. Nothing else may start the train: no schedule, push or
+pull_request trigger, and no other dispatch type.
 """
 
 from __future__ import annotations
@@ -32,8 +37,12 @@ def train_workflow_violations(doc: dict) -> list[str]:
     triggers = doc.get(True) or doc.get("on") or {}
     if "schedule" in triggers:
         violations.append("still runs on a schedule")
-    if set(triggers) != {"workflow_dispatch"}:
-        violations.append("has a trigger other than workflow_dispatch")
+    if set(triggers) != {"workflow_dispatch", "repository_dispatch"}:
+        violations.append(
+            "has a trigger other than workflow_dispatch and repository_dispatch"
+        )
+    if (triggers.get("repository_dispatch") or {}).get("types") != ["producer-dev-tag"]:
+        violations.append("repository_dispatch is not limited to producer-dev-tag")
     if not (triggers.get("workflow_dispatch") or {}).get("inputs", {}).get("dry_run"):
         violations.append("has no workflow_dispatch dry_run input")
     return violations
@@ -47,6 +56,24 @@ def test_train_workflow_flags_a_restored_schedule() -> None:
     doc = copy.deepcopy(_load(WORKFLOW))
     doc[True]["schedule"] = [{"cron": "41 6 * * *"}]
     assert "still runs on a schedule" in train_workflow_violations(doc)
+
+
+@pytest.mark.parametrize("trigger", ["push", "pull_request"])
+def test_train_workflow_flags_an_extra_trigger(trigger: str) -> None:
+    doc = copy.deepcopy(_load(WORKFLOW))
+    doc[True][trigger] = {}
+    assert (
+        "has a trigger other than workflow_dispatch and repository_dispatch"
+        in train_workflow_violations(doc)
+    )
+
+
+def test_train_workflow_flags_an_extra_dispatch_type() -> None:
+    doc = copy.deepcopy(_load(WORKFLOW))
+    doc[True]["repository_dispatch"]["types"] = ["producer-dev-tag", "other"]
+    assert "repository_dispatch is not limited to producer-dev-tag" in (
+        train_workflow_violations(doc)
+    )
 
 
 def test_train_workflow_flags_a_missing_dry_run_input() -> None:
