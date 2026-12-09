@@ -31,7 +31,8 @@ node_version:
 description: >
   Refuse a lane launch whose named PR is not open at the expected head or is queued or
   merged, whose ticket or plan task a merged PR already did, or whose target another
-  lane's live CLAIM holds. A failed, missing or stale read refuses and names the read.
+  lane's live CLAIM holds, whose brief names a precondition (a lane's newest terminal or a
+  ledger ruling row) that is unmet, or that delivers criteria the live ticket does not carry. A failed, missing or stale read refuses and names the read.
   In report_only mode a refusal is recorded as one would-refuse record and never blocks.
 input_model:
   name: "ModelLaunchValidityRequest"
@@ -111,9 +112,13 @@ config:
       queued: pr-queued
       merged: pr-merged
     done_states: [Done, Canceled, Duplicate]
+    precondition_ok_outcomes: [done, handed-off]
     reads:
       - {read: pr, target_field: pr}
       - {read: ticket, target_field: ticket}
       - {read: plan_task, target_field: plan_task}
       - {read: owner, target_field: lane}
+      - {read: precondition_lane, target_field: precondition_lane}
+      - {read: precondition_ruling, target_field: precondition_ruling}
+      - {read: ticket_criteria, target_field: delivers}
     replay_window_days: 4
