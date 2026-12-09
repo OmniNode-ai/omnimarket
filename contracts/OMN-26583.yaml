@@ -6,6 +6,8 @@ is_seam_ticket: false
 interface_change: true
 interfaces_touched:
 - public_api
+delivers:
+- AC4
 requirements:
 - id: req-omn26583-client
   statement: Any agent platform can send and read agent messages through a command line and an MCP server that call the agent message node.
@@ -16,6 +18,8 @@ requirements:
     statement: 'AC2: the MCP server lists a send tool and a read tool and each calls the same node as the command line -- falsifier: uv run pytest -m unit on the MCP tool listing fails when either tool is missing'
   - id: AC3
     statement: 'AC3: a Claude lane and a Codex session on a lab host exchange one message through the topic on dev -- falsifier: the end-to-end run on the lab (pytest -m integration through lab-run) exits non-zero when either side receives nothing'
+  - id: AC4
+    statement: 'AC4: the Agent Hub relay moves a room message that mentions the relay handle to the agent message topic and a message from a named peer into the room, relays nothing on the first pass, and refuses a hub that is not on a loopback address -- falsifier: uv run pytest tests/cli/test_agent_hub_relay.py -m unit fails when any of these is removed'
 evidence_requirements:
 - kind: tests
   description: The agent message client command and MCP tests pass at the pushed head.
@@ -99,6 +103,8 @@ dod_evidence:
           time.sleep(float(os.environ.get("PROOF_POLL_SECONDS", "3")))
       sys.exit(1)'
 - id: dod-omn26583-agent-hub-relay
+  binds_ac:
+  - AC4
   description: 'The Agent Hub relay moves a room message that mentions the relay handle to the agent message topic as the one registered sender, posts a topic message from a named peer into the room, leaves other senders in the topic, relays nothing on the first pass, and refuses a hub that is not on a loopback address.'
   source: manual
   checks:
