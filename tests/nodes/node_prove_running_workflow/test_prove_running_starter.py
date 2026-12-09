@@ -148,7 +148,9 @@ def test_not_running_lines_unread_sha_is_skipped_with_reason() -> None:
     assert out.lines_read == len(out.changes) + len(out.unresolved) == 4
 
 
-async def test_not_running_lines_start_one_workflow_each_and_never_twice() -> None:
+async def test_not_running_lines_start_one_workflow_each_and_never_twice_while_open() -> (
+    None
+):
     pytest.importorskip("temporalio")
     from temporalio.testing import WorkflowEnvironment
 
@@ -179,7 +181,9 @@ async def test_not_running_lines_start_one_workflow_each_and_never_twice() -> No
         third = await start_changes(
             env.client, out.changes, contract_config(), "starter-test"
         )
-        assert {s["start"] for s in third} == {"refused-already-proven"}
+        # A terminated run is not a proof: the change is started again (a completed one is refused, see the workflow tests).
+        assert {s["start"] for s in third} == {"accepted-or-joined"}
+        assert all(t["run_id"] not in {f["run_id"] for f in first} for t in third)
     finally:
         await env.shutdown()
 
