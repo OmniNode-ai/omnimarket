@@ -280,3 +280,11 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/unit/work_ledger_bus/test_row_events_include_accepted_row.py tests/unit/work_ledger_bus/test_database_only_flip.py -q --no-cov -n 0 -p no:randomly
     cwd: .
+- id: dod-omn26316-session-record-bus-read
+  description: 'A session reader on a host with no session directory sees the lanes (from lane_work_workflow rows) and the session settings (from the overlay store record session_env.<lane>); a present directory still wins and a missing record still refuses. It binds none of the four acceptance criteria of the ticket: it is the session-files slice of the move onto the event bus.'
+  source: manual
+  binds_ac: []
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/test_omn26316_session_record_bus.py tests/test_omn22468_session_files_port.py -q --no-cov -p no:randomly
+    cwd: .
