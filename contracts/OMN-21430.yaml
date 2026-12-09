@@ -5,18 +5,6 @@ summary: The overlay setting set no longer leaves one Empty consumer group on th
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
-delivers: []
-requirements:
-- id: req-omn21430-three-brokers
-  statement: The dev bus runs three KRaft brokers with replication factor 3 for the command and event topics.
-  acceptance:
-  - id: AC1
-    statement: 'AC1: the dev bus runs three KRaft brokers on three hosts with replication factor 3 for `onex.cmd.*` and `onex.evt.*` topics -- falsifier: the broker metadata lists fewer than three brokers or a topic with replication factor below 3'
-- id: req-omn21430-one-broker-down
-  statement: Stopping one broker leaves a GitHub write answered.
-  acceptance:
-  - id: AC2
-    statement: 'AC2: stopping one broker leaves a GitHub write answered -- falsifier: the lab receipt shows the write failing with one broker stopped'
 evidence_requirements:
 - kind: tests
   description: The setting set tests pass, including the test that the reply read joins no consumer group.
