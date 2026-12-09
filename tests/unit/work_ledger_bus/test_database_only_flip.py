@@ -246,7 +246,10 @@ def test_the_row_events_match_the_file_judges_emit() -> None:
     rows = f"{STATUS} | req=00000000-0000-4000-8000-000000000002\n  a continuation\n"
     events = events_for_rows(rows, first_seq=594930, source="work-ledger-serve")
 
-    assert len(events) == 1
+    assert [e.event_type for e in events] == [
+        "work.ledger.status",
+        "work.ledger.row_accepted",
+    ]
     event = events[0]
     body = json.loads(event.payload_json)
     raw = rows.strip()
