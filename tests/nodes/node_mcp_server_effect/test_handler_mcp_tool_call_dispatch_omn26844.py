@@ -321,3 +321,12 @@ async def test_mount_hooks_dispatch_a_call_through_the_bus_client() -> None:
     result = await hooks.dispatch(principal, "echo", {"value": "x"})
     assert result.structured_content == {"echoed": "x"}
     assert bus.published[0][2]["tenant_id"] == str(TENANT)
+
+
+async def test_handler_built_with_no_arguments_refuses_by_name_without_a_bus_client() -> (
+    None
+):
+    """The boot resolver builds the handler from injectable params alone (no bus client)."""
+    result = await HandlerMcpToolCallDispatch().handle(_request())
+    assert result.is_error
+    assert result.text == "MCP bus client unavailable"

@@ -56,6 +56,12 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/nodes/node_mcp_server_effect/test_handler_mcp_tool_call_dispatch_omn26844.py -q -p no:cacheprovider -k imports_no_bus_implementation"
+  - id: "dod-omn26844-boot-resolvable-dispatch-handler"
+    description: "The dispatch handler constructs from injectable params alone, so its handler_routing entry no longer quarantines at boot, and a handler built without a bus client refuses by name"
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/test_handler_routing_boot_resolvable.py tests/nodes/node_mcp_server_effect/test_handler_mcp_tool_call_dispatch_omn26844.py -q -p no:cacheprovider -k 'boot_resolvable or built_with_no_arguments'"
   - id: "dod-omn26844-dispatch-integration-proof"
     description: "Local Done gate only, so it binds no criterion here: the MCP node tests run on a lab host at the pushed sha (host, sha and exit code in the pull request comment)"
     source: "manual"

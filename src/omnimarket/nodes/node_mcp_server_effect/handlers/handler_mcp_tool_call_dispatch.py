@@ -52,6 +52,7 @@ SOURCE_TOOL = "node_mcp_server_effect"
 TEXT_TIMED_OUT = "MCP tool timed out"
 TEXT_TIMED_OUT_UNKNOWN = "MCP tool timed out, outcome unknown"
 TEXT_INVALID_ARGUMENTS = "Invalid MCP tool arguments"
+TEXT_NO_BUS_CLIENT = "MCP bus client unavailable"
 
 
 @dataclass
@@ -96,11 +97,16 @@ class HandlerMcpToolCallDispatch:
 
     def __init__(
         self,
-        admission: HandlerMcpToolCallAdmission,
-        bus: ProtocolMcpBusClient,
+        admission: HandlerMcpToolCallAdmission | None = None,
+        bus: ProtocolMcpBusClient | None = None,
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
-        self._admission = admission
+        # Every parameter has a default so the boot resolver can construct the handler from
+        # injectable params alone; a handler built without a bus client refuses by name on
+        # its first call instead of quarantining at boot.
+        self._admission = (
+            admission if admission is not None else HandlerMcpToolCallAdmission()
+        )
         self._bus = bus
         self._now = now
         self._current: dict[str, _Route] = {}
@@ -110,6 +116,9 @@ class HandlerMcpToolCallDispatch:
     async def handle(
         self, request: ModelMcpToolDispatchRequest
     ) -> ModelMcpToolDispatchResult:
+        bus = self._bus
+        if bus is None:
+            return _error(TEXT_NO_BUS_CLIENT)
         try:
             listing = self._admission.handle(
                 ModelMcpToolCallRequest(
@@ -156,10 +165,10 @@ class HandlerMcpToolCallDispatch:
         )
 
         future: asyncio.Future[_Reply] = asyncio.get_running_loop().create_future()
-        route = await self._route_for(listing)
+        route = await self._route_for(listing, bus)
         route.pending[correlation_id] = future
         try:
-            await self._bus.publish(
+            await bus.publish(
                 listing.command_topic,
                 str(correlation_id).encode(),
                 envelope.model_dump_json().encode(),
@@ -193,7 +202,9 @@ class HandlerMcpToolCallDispatch:
             structured_content=result.model_dump(mode="json"),
         )
 
-    async def _route_for(self, listing: ModelMcpToolListing) -> _Route:
+    async def _route_for(
+        self, listing: ModelMcpToolListing, bus: ProtocolMcpBusClient
+    ) -> _Route:
         async with self._lock:
             current = self._current.get(listing.tool_name)
             if current is not None and current.key == _topics(listing):
@@ -203,10 +214,10 @@ class HandlerMcpToolCallDispatch:
             route = _Route(key=_topics(listing))
             _, completed, failed = route.key
             route.unsubscribes.append(
-                await self._bus.subscribe(completed, self._receiver(route, True))
+                await bus.subscribe(completed, self._receiver(route, True))
             )
             route.unsubscribes.append(
-                await self._bus.subscribe(failed, self._receiver(route, False))
+                await bus.subscribe(failed, self._receiver(route, False))
             )
             self._current[listing.tool_name] = route
             return route
