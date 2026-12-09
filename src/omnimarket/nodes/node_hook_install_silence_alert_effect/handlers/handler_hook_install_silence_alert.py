@@ -15,17 +15,18 @@ from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
+from omnimarket.models.hook_install_emission import (
+    ModelHookInstallDeclared,
+    ModelHookInstallEmissionRequest,
+)
 from omnimarket.models.lab_alarm_delivery import (
     EnumDeliveryCondition,
     ModelLabAlarm,
     ModelLabAlarmDeliveryRequest,
 )
+from omnimarket.models.work_progress_ledger import ModelLedgerRow
 from omnimarket.nodes.node_hook_install_emission_compute.handlers import (
     HandlerHookInstallEmission,
-)
-from omnimarket.nodes.node_hook_install_emission_compute.models import (
-    ModelHookInstallDeclared,
-    ModelHookInstallEmissionRequest,
 )
 from omnimarket.nodes.node_hook_install_silence_alert_effect.handlers.postgres_events_reader import (
     DSN_ENV,
@@ -58,7 +59,6 @@ from omnimarket.nodes.node_work_progress_alert_effect.handlers.ledger_row_reader
 from omnimarket.nodes.node_work_progress_alert_effect.handlers.protocol_ledger_row_reader import (
     ProtocolLedgerRowReader,
 )
-from omnimarket.nodes.node_work_progress_alert_effect.models import ModelLedgerRow
 
 logger = logging.getLogger(__name__)
 CONDITION = "hook_install_silent"

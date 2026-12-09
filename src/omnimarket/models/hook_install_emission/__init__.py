@@ -1,8 +1,8 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""Models of the hook install emission node (OMN-26658)."""
+"""Shared models of the hook install emission judge and its alert effect (OMN-26658)."""
 
-from .model_hook_install_emission import (
+from omnimarket.models.hook_install_emission.model_hook_install_emission import (
     ModelHookInstallAlert,
     ModelHookInstallDeclared,
     ModelHookInstallEmissionRequest,

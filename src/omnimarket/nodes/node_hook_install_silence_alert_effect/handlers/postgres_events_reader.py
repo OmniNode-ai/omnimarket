@@ -8,7 +8,7 @@ from collections.abc import Sequence
 from datetime import datetime
 from typing import Any
 
-from omnimarket.nodes.node_hook_install_emission_compute.models import (
+from omnimarket.models.hook_install_emission import (
     ModelHookInstallObservedEvent,
 )
 

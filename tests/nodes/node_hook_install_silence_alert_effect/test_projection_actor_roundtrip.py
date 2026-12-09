@@ -14,17 +14,17 @@ from uuid import uuid4
 
 import pytest
 
-from omnimarket.nodes.node_hook_install_emission_compute.handlers import (
-    HandlerHookInstallEmission,
-)
-from omnimarket.nodes.node_hook_install_emission_compute.models import (
+from omnimarket.models.hook_install_emission import (
     ModelHookInstallDeclared,
     ModelHookInstallEmissionRequest,
     ModelHookInstallRequiredKind,
 )
-from omnimarket.nodes.node_hook_install_emission_compute.models.model_hook_install_emission import (
+from omnimarket.models.hook_install_emission.model_hook_install_emission import (
     Actor,
     Tool,
+)
+from omnimarket.nodes.node_hook_install_emission_compute.handlers import (
+    HandlerHookInstallEmission,
 )
 from omnimarket.nodes.node_hook_install_silence_alert_effect.handlers import (
     postgres_events_reader as reader_module,
