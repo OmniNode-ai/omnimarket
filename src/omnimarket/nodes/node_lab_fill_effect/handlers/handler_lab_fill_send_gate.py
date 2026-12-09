@@ -31,7 +31,7 @@ def brief_needs_hosts(
 
 MAC_BOUND_SPLIT = (
     "split the work: code half to lab, and hand the Mac step "
-    "(launchctl, plist, installed=h200, the operator Mac) to the orchestrator workflow lane"
+    "(launchctl, plist, the installed host, the operator Mac) to the orchestrator workflow lane"
 )
 
 
