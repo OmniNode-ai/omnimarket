@@ -41,12 +41,14 @@ def main(argv: list[str] | None = None) -> int:
     )
     result = HandlerInstalledWheelImportCheck().handle(facts)
     for finding in result.findings:
+        level = "error" if finding.blocking else "warning"
         sys.stdout.write(
-            f"::error::[{finding.rule}] {finding.location}: {finding.message}\n"
+            f"::{level}::[{finding.rule}] {finding.location}: {finding.message}\n"
         )
+    blocking = sum(1 for f in result.findings if f.blocking)
     sys.stdout.write(
         f"installed-wheel imports: {result.modules_checked} modules, "
-        f"{len(result.findings)} findings\n"
+        f"{blocking} blocking findings, {len(result.findings) - blocking} warnings\n"
     )
     return 0 if result.passed else _FAILED
 

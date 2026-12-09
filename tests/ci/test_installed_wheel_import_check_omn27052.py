@@ -76,6 +76,21 @@ def test_the_6597_failure_is_refused_by_the_wheel_import() -> None:
     assert _rules(_facts(failures=(failure,))) == [RULE_WHEEL_IMPORT]
 
 
+def test_a_module_that_refuses_at_import_for_a_config_reason_is_reported_not_failed() -> (
+    None
+):
+    """An ASGI launcher that needs CORS_ORIGINS raises at import by design."""
+    failure = ModelImportFailure(
+        module="demo.launcher",
+        error_type="ProtocolConfigurationError",
+        message="CORS_ORIGINS must be configured",
+        packaging_error=False,
+    )
+    result = HandlerInstalledWheelImportCheck().handle(_facts(failures=(failure,)))
+    assert [f.rule for f in result.findings] == [RULE_WHEEL_IMPORT]
+    assert result.passed
+
+
 def test_a_module_imported_from_outside_site_packages_is_refused() -> None:
     failure = ModelImportFailure(
         module="demo.mod",

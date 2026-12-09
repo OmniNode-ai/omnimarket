@@ -52,7 +52,8 @@ for module in modules:
     except BaseException as exc:
         failures.append({"module": module, "error_type": type(exc).__name__,
                          "message": str(exc)[:500],
-                         "missing_name": getattr(exc, "name", None) or ""})
+                         "missing_name": getattr(exc, "name", None) or "",
+                         "packaging_error": isinstance(exc, (ImportError, SyntaxError, NameError, AttributeError))})
         continue
     origin = getattr(imported, "__file__", None)
     if origin is not None and "site-packages" not in Path(origin).parts:

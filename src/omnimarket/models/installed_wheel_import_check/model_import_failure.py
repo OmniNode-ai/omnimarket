@@ -16,6 +16,14 @@ class ModelImportFailure(BaseModel):
         default="",
         description="For ModuleNotFoundError, the module the import could not find.",
     )
+    packaging_error: bool = Field(
+        default=True,
+        description=(
+            "True when the exception is the kind a packaging defect raises (ImportError, SyntaxError, "
+            "NameError, AttributeError); False for a module that refuses at import for another reason, "
+            "such as a launcher that needs an environment variable."
+        ),
+    )
     origin: str = Field(
         default="",
         description="File the module was imported from when it imported, empty on a failure.",

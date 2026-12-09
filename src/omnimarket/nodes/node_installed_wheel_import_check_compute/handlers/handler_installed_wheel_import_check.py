@@ -13,7 +13,10 @@ inside the package: it resolved from the source tree and from the host script
 directory, and failed from the wheel):
 
 * ``wheel-import``: a module the wheel ships did not import from a clean venv that
-  holds only the wheel, run outside the checkout.
+  holds only the wheel, run outside the checkout. Only the exceptions a packaging defect
+  raises block (``ImportError``, ``SyntaxError``, ``NameError``, ``AttributeError``); a
+  module that refuses at import for another reason, such as an ASGI launcher that
+  needs an environment variable, is reported and does not fail the check.
 * ``bare-import``: a module-level import of a bare name that is not standard
   library, not a package the wheel ships and not a declared dependency (or a hard
   dependency of one). Imports under ``TYPE_CHECKING``, inside a function and in a
@@ -167,7 +170,10 @@ class HandlerInstalledWheelImportCheck:
                 detail = f"{failure.error_type}: {failure.message}"
             findings.append(
                 ModelWheelImportFinding(
-                    rule=RULE_WHEEL_IMPORT, location=failure.module, message=detail
+                    rule=RULE_WHEEL_IMPORT,
+                    location=failure.module,
+                    message=detail,
+                    blocking=failure.packaging_error,
                 )
             )
         return findings

@@ -10,6 +10,10 @@ class ModelWheelImportFinding(BaseModel):
     rule: str = Field(description="wheel-import, bare-import or zero-scan.")
     location: str = Field(description="Module name, or repo-relative path and line.")
     message: str
+    blocking: bool = Field(
+        default=True,
+        description="A non-blocking finding is reported and does not fail the check.",
+    )
 
 
 class ModelInstalledWheelImportCheckResult(BaseModel):
@@ -19,4 +23,4 @@ class ModelInstalledWheelImportCheckResult(BaseModel):
 
     @property
     def passed(self) -> bool:
-        return not self.findings
+        return not any(f.blocking for f in self.findings)
