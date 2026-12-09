@@ -3,6 +3,7 @@ ticket_id: OMN-26583
 title: A command-line and an MCP client let any agent platform send and read agent messages, proven between a Claude lane and a Codex session
 summary: The node_agent_message_client_effect node provides onex agent-message send and read and a stdio MCP server with a send tool and a read tool, both calling the same two handlers; a Claude lane and a Codex session exchange a message through the topic on dev.
 is_seam_ticket: false
+delivers: [AC1]
 interface_change: true
 interfaces_touched:
 - public_api
@@ -115,6 +116,15 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/cli/test_agent_hub_relay.py -k "boundary_tag or untagged" -q -m unit -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn26583-hub-relay-sends-as-registered-sender
+  binds_ac:
+  - AC1
+  description: 'AC1: the Agent Hub relay sends a room message to the agent message topic through the same send handler as the command line, as the one registered sender; the relay tests fail when that send path is removed.'
+  source: manual
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/cli/test_agent_hub_relay.py -q -m unit -n 0 --no-cov -p no:cacheprovider
     cwd: .
 - id: dod-omn26583-criteria-reaccept
   description: "Retires the bindings of criteria the live ticket no longer carries; the check is the one of dod-omn26583-ac1"
