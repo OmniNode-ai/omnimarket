@@ -329,4 +329,4 @@ async def test_handler_built_with_no_arguments_refuses_by_name_without_a_bus_cli
     """The boot resolver builds the handler from injectable params alone (no bus client)."""
     result = await HandlerMcpToolCallDispatch().handle(_request())
     assert result.is_error
-    assert result.text == "MCP bus client unavailable"
+    assert result.text == "MCP tool dispatch was built without a bus client"
