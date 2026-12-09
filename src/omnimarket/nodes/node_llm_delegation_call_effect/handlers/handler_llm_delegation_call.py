@@ -125,6 +125,10 @@ from omnimarket.nodes.node_llm_delegation_call_effect.handlers import (
     anthropic_messages,
     transport,
 )
+from omnimarket.nodes.node_llm_delegation_call_effect.handlers.read_only_file_tools import (
+    ReadOnlyFileTools,
+    run_tool_loop,
+)
 from omnimarket.nodes.node_llm_delegation_call_effect.handlers.review_cost_recorder import (
     TOPIC_REVIEW_CALL_COST_RECORDED,
     attempt_counter,
@@ -1290,17 +1294,28 @@ class HandlerLlmDelegationCall:
                 )
             )
             request_left_at = time.monotonic()
+
             # OMN-12815/OMN-13159: the transport posts the COMPLETE endpoint URL
             # VERBATIM — no append, no construction — using curl on the macOS LAN
             # profile and httpx elsewhere.
             # OMN-13170: thread the contract-resolved per-backend timeout so large
             # generations are not capped by a hardcoded transport default.
-            response = transport.post_chat_completion(
-                endpoint_url=endpoint_url,
-                payload=payload,
-                timeout_seconds=request.timeout_seconds,
-                extra_headers=outbound_headers,
-            )
+            def _post(body: dict[str, Any]) -> transport.ModelTransportResponse:
+                return transport.post_chat_completion(
+                    endpoint_url=endpoint_url,
+                    payload=body,
+                    timeout_seconds=request.timeout_seconds,
+                    extra_headers=outbound_headers,
+                )
+
+            file_tool_calls: tuple[dict[str, Any], ...] = ()
+            if request.file_tools_root and not native:
+                # OMN-19998: read-only file tools, one loop, recorded on the result.
+                response, file_tool_calls = run_tool_loop(
+                    _post, payload, ReadOnlyFileTools(Path(request.file_tools_root))
+                )
+            else:
+                response = _post(payload)
             latency_ms = response.latency_ms
             response_json: dict[str, Any] = response.json_body
         except (asyncio.CancelledError, KeyboardInterrupt):
@@ -1668,6 +1683,7 @@ class HandlerLlmDelegationCall:
             provider_generation_id=provider_generation_id,
             finish_reason=finish_reason,
             http_status=200,
+            file_tool_calls=file_tool_calls,
         )
 
         observation, _ = self._observe_quota(

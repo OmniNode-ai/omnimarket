@@ -19,6 +19,7 @@ from packaging.utils import (
 )
 from pydantic import ValidationError
 
+from omnimarket.handlers.cli_failure import fail, say
 from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_plugin_lifecycle import (
     HandlerSetupPluginLifecycle,
 )
@@ -30,27 +31,47 @@ from omnimarket.nodes.node_onex_setup_effect.models.model_setup_plugin import (
 )
 
 
+def _command() -> str:
+    """The command being run, as the log names it: ``onex plugins enable``."""
+    context = click.get_current_context(silent=True)
+    path = context.command_path if context else "plugins"
+    return path if path.startswith("onex") else f"onex {path}"
+
+
 def _registry() -> HandlerSetupPlugins:
     try:
         registry = HandlerSetupPlugins()
         registry.manifests()
         return registry
-    except Exception:
-        raise click.ClickException(
-            "Plugin manifests or configuration are invalid; inspect the installed package and setup_plugins configuration."
-        ) from None
+    except Exception as error:
+        fail(
+            "plugins_registry_invalid",
+            command=_command(),
+            detail=f"{type(error).__name__}: {error}",
+        )
 
 
 def _transition(name: str, action: str, json_output: bool) -> None:
+    registry = _registry()
     try:
-        result = HandlerSetupPluginLifecycle(registry=_registry()).handle(
+        registry.plugin(name)
+    except ValueError:
+        raise click.ClickException(say("plugins_unknown", plugin=name)) from None
+    try:
+        result = HandlerSetupPluginLifecycle(registry=registry).handle(
             ModelSetupPluginAction(plugin=name, action=action)
         )
     except ValidationError:
-        raise click.ClickException("Invalid plugin lifecycle selection.") from None
+        raise click.ClickException(say("plugins_selection_invalid")) from None
     except (OSError, ValueError) as error:
-        # Registry and callback failures contain only controlled diagnostics.
-        raise click.ClickException(str(error)) from None
+        # The refusal's own text (a path, an errno, a plugin's diagnostic) is for support only.
+        fail(
+            "plugins_change_refused",
+            command=_command(),
+            detail=f"{type(error).__name__}: {error}",
+            plugin=name,
+            state="on" if action == "enable" else "off",
+        )
     click.echo(
         result.model_dump_json()
         if json_output
@@ -75,11 +96,22 @@ class _PluginCommands(click.Group):
             return None
         group = click.Group(name=name)
         for command_name, reference in plugin.commands.items():
-            module, attribute = reference.split(":")
-            command = getattr(import_module(module), attribute)
+            try:
+                module, attribute = reference.split(":")
+                command = getattr(import_module(module), attribute)
+            except Exception as error:
+                fail(
+                    "plugins_command_invalid",
+                    command=_command(),
+                    detail=f"{type(error).__name__}: {error} (reference: {reference})",
+                    plugin=name,
+                )
             if not isinstance(command, click.Command):
-                raise click.ClickException(
-                    f"Invalid command contribution: {name}/{command_name}"
+                fail(
+                    "plugins_command_invalid",
+                    command=_command(),
+                    detail=f"{name}/{command_name} is not a click command",
+                    plugin=name,
                 )
             group.add_command(command, command_name)
         return group
@@ -122,8 +154,8 @@ def plugin_info(name: str) -> None:
     registry = _registry()
     try:
         plugin = registry.plugin(name)
-    except ValueError as error:
-        raise click.ClickException(str(error)) from None
+    except ValueError:
+        raise click.ClickException(say("plugins_unknown", plugin=name)) from None
     click.echo(plugin.model_dump_json(indent=2))
 
 
@@ -155,9 +187,7 @@ def _install(
             else Requirement(package).name
         )
     except (InvalidRequirement, InvalidWheelFilename):
-        raise click.ClickException(
-            "Name a Python capability package or wheel; source checkouts and other host plugin formats use their own installers."
-        ) from None
+        raise click.ClickException(say("plugins_package_name")) from None
 
     ctx.invoke(
         cli_install,
@@ -177,9 +207,7 @@ def _install(
             if canonicalize_name(owner) == canonicalize_name(package_name)
         ]
         if not owned:
-            raise click.ClickException(
-                "The installed package declares no onex.setup capability. It was installed, but no onex plugin was enabled; inspect it with onex plugins list."
-            )
+            raise click.ClickException(say("plugins_no_capability"))
         click.echo(
             "Plugin registry validated. Review onex plugins list and enable the desired capability."
         )
@@ -220,9 +248,7 @@ def uninstall_plugin(ctx: click.Context, name: str, yes: bool) -> None:
     registry = _registry()
     package = registry.packages.get(name)
     if package is None or package.lower().replace("_", "-") == "omnimarket":
-        raise click.ClickException(
-            "Built-in capabilities cannot be uninstalled separately; use disable."
-        )
+        raise click.ClickException(say("plugins_builtin_uninstall", plugin=name))
     siblings = [
         p.id
         for p in registry.manifests()
@@ -230,9 +256,7 @@ def uninstall_plugin(ctx: click.Context, name: str, yes: bool) -> None:
     ]
     if siblings:
         raise click.ClickException(
-            "The package also owns plugins: "
-            + ", ".join(siblings)
-            + ". Remove the package deliberately with onex plugins uninstall after disabling its capabilities."
+            say("plugins_package_shared", siblings=", ".join(siblings))
         )
     if not yes and not click.confirm(
         f"Disable {name} and uninstall {package}?", default=False
@@ -245,9 +269,7 @@ def uninstall_plugin(ctx: click.Context, name: str, yes: bool) -> None:
         distribution(package)
     except PackageNotFoundError:
         return
-    raise click.ClickException(
-        "Package removal failed; plugin remains disabled. Inspect the package installer output."
-    )
+    raise click.ClickException(say("plugins_removal_failed"))
 
 
 plugins_group.add_command(

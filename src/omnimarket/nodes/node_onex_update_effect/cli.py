@@ -15,10 +15,12 @@ import sys
 import click
 from omnibase_core.errors.model_onex_error import ModelOnexError
 
+from omnimarket.handlers.cli_failure import fail, log_detail
 from omnimarket.models.onex_update import EnumOnexUpdateStatus, ModelOnexUpdateRequest
 from omnimarket.nodes.node_onex_update_effect.handlers.handler_onex_update import (
     DOCS_URL,
     HandlerOnexUpdate,
+    OnexUpdateRefusedError,
 )
 from omnimarket.nodes.node_onex_update_effect.models.model_onex_update import (
     EnumOnexDashboardAfterUpdate,
@@ -99,41 +101,48 @@ def update_command(
     )
     try:
         plan = handler.plan(request)
-    except ModelOnexError as error:
-        raise click.ClickException(error.message) from error
-    if plan.status is EnumOnexUpdateStatus.CURRENT:
-        click.echo(f"Version {plan.installed} already installed")
-        if not check:
-            _repair_delegation(handler)
-        return
-    click.echo(f"Installed version: onex {plan.installed}.")
-    if plan.status is EnumOnexUpdateStatus.AHEAD:
-        click.echo(
-            f"onex {plan.installed} is newer than {plan.target}; nothing was changed."
-        )
-        return
-    if check:
-        click.echo(f"Latest version:    onex {plan.target}.")
+        if plan.status is EnumOnexUpdateStatus.CURRENT:
+            click.echo(f"Version {plan.installed} already installed")
+            if not check:
+                _repair_delegation(handler)
+            return
+        click.echo(f"Installed version: onex {plan.installed}.")
+        if plan.status is EnumOnexUpdateStatus.AHEAD:
+            click.echo(
+                f"onex {plan.installed} is newer than {plan.target}; nothing was changed."
+            )
+            return
+        if check:
+            click.echo(f"Latest version:    onex {plan.target}.")
+            click.echo("")
+            click.echo("Run onex update to update.")
+            return
         click.echo("")
-        click.echo("Run onex update to update.")
-        return
-    click.echo("")
-    if (
-        not yes
-        and _a_person_is_there()
-        and not click.confirm(
-            f"Update to onex {plan.target}?", default=True, prompt_suffix=" "
-        )
-    ):
-        click.echo("Nothing was changed.")
-        return
+        if (
+            not yes
+            and _a_person_is_there()
+            and not click.confirm(
+                f"Update to onex {plan.target}?", default=True, prompt_suffix=" "
+            )
+        ):
+            click.echo("Nothing was changed.")
+            return
+    except OnexUpdateRefusedError as error:
+        log_detail("onex update", error.detail)
+        raise click.ClickException(error.message) from error
+    except ModelOnexError as error:
+        fail("cli_failed_try_doctor", command="onex update", detail=error.message)
     click.echo(f"Updating onex to version: {plan.target}")
     bar = ProgressBar()
     try:
         result = handler.apply(request, plan, progress=bar)
+    except OnexUpdateRefusedError as error:
+        bar.end(finished=False)
+        log_detail("onex update", error.detail)
+        raise click.ClickException(error.message) from error
     except ModelOnexError as error:
         bar.end(finished=False)
-        raise click.ClickException(error.message) from error
+        fail("cli_failed_try_doctor", command="onex update", detail=error.message)
     bar.end(finished=True)
     click.echo("")
     click.echo(f"Updated to onex {plan.target}. Your settings and login stay.")

@@ -197,6 +197,10 @@ class ProtocolContainerRestartReader(Protocol):
         """The container's restart count and status, or raise ContainerUnreadableError."""
         ...
 
+    def crash_line(self, container: str, timeout: float) -> str:
+        """The last crash line in the container's logs (a fault, abort or assert), or an empty string when none is found."""
+        ...
+
 
 class ProtocolAlarmDelivery(Protocol):
     def handle(

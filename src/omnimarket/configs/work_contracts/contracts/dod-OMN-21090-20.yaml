@@ -32,7 +32,7 @@ acceptance:
     - '{answer}'
     environment:
       path: uv.lock
-      sha256: 79d155af341855fa72bfb3be830f4df9a59ca2af894758aa7263477d0434e00d
+      sha256: 80e4d67fd63d566300771bd9ee649b11181fdb2aa3bf9ee9e871a7e15b47a9b3
     expected_exit: 0
     ticket: OMN-21090
     evidence_id: dod-omn21090-ac4-sampled-exemplar-revocation

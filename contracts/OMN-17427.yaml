@@ -28,6 +28,11 @@ requirements:
   - id: "req-ab-runner-branches"
     statement: |-
       The delegation A/B runner handler's default HTTP adapter, model boundary and contract-output branches are pinned by tests.
+  - id: "req-door-tenant-from-caller-token"
+    statement: "The batch ingest door takes the tenant from the caller's own verified token, so a fresh sign-up publishes on its own topic with no hand-written tenant row, and an unregistered tenant cannot take a slug a registered tenant holds."
+    acceptance:
+      - id: "AC1742798"
+        statement: "AC1742798: the batch ingest overlay loads with no tenant registry, a signed-up tenant with no registry row publishes on its own topic, the issuer verifier names the tenant from the caller's own token and refuses an untrusted one -- falsifier: tests/nodes/node_gateway_batch_ingest_effect/test_signup_tenant_from_token.py fails at the merge base, where the door reads the tenant from the overlay registry"
   - id: "req-hostile-clone-timeout"
     statement: |-
       The hostile reviewer's three sibling clone steps give each fetch attempt a budget at or above the measured fetch floor.
@@ -408,6 +413,16 @@ requirements:
     statement: "A bounded auto-wiring batch that holds only contracts the runtime never dispatches wires nothing and is not reported as a smoke failure."
   - id: "req-command-wrapped-pytest-binds-its-file"
     statement: "A dod_evidence check whose check_type is command and whose command runs uv run pytest over an existing repo test file binds that file, so evidence that has to prepare its own environment first is not read as unbound and does not red every open pull request of the repository."
+  - id: "req-own-key-answer-not-vetoed-for-copying-the-request"
+    statement: "A delegated answer that repeats the request's own operator-voice directive or acceptance rule is not vetoed for the copy: a quoted or reflowed copy of the directive is not read as a grant, a trailing echo of the acceptance requirements is cut from the answer, and a draft's own go-ahead is still vetoed."
+    acceptance:
+      - id: "AC1742795"
+        statement: "AC1742795: an own-key answer that quotes or reflows the request's operator-voice directive, or ends with an echo of its acceptance requirements, is kept (the echo is cut) while a draft's own go-ahead is still vetoed -- falsifier: tests/unit/delegation/test_operator_voice_gate.py and tests/unit/delegation/test_deliverable_extraction_directive_echo_omn17427.py fail at the merge base, where the copied directive is read as the answer's own grant"
+  - id: "req-window-replay-terminal-friction-rows"
+    statement: "The L11 window replay's bounded state holds the FRICTION rows a TERMINAL names for its lane, so a TERMINAL whose lane friction row is on the ledger is not listed as a difference between the file and the database."
+    acceptance:
+      - id: "AC1742796"
+        statement: "AC1742796: the 14-day guard replay does not list a TERMINAL whose lane's FRICTION row is on the ledger as a difference -- falsifier: tests/unit/nodes/node_work_ledger_reducer_compute/test_window_replay.py fails at the merge base, where the replay's bounded state drops the FRICTION row and lists the TERMINAL"
 evidence_requirements:
   - kind: "tests"
     description: "AC71: token-pool unit and contract-handler golden-chain tests use temporary stores and fake tokens."
@@ -5372,4 +5387,28 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: "env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/ci/test_repo_evidence_caller_workflow.py::test_contract_binds_accepts_a_command_that_wraps_uv_run_pytest tests/ci/test_repo_evidence_caller_workflow.py::test_contract_binds_still_refuses_a_command_with_no_pytest_run tests/ci/test_repo_evidence_caller_workflow.py::test_contract_binds_refuses_a_wrapped_pytest_naming_a_missing_path -q --no-cov -p no:randomly --refuse-skips"
+        cwd: .
+  - id: "dod-omn17427-own-key-not-vetoed-for-copy"
+    description: "A delegated answer that copies the request's operator-voice directive or trailing acceptance requirements is no longer vetoed for the copy, while a draft's own go-ahead still is. The directive-echo cases fail at the merge base."
+    source: manual
+    binds_ac: ["AC1742795"]
+    checks:
+      - check_type: test_passes
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/unit/delegation/test_operator_voice_gate.py tests/unit/delegation/test_deliverable_extraction_directive_echo_omn17427.py -q --no-cov -p no:randomly --refuse-skips"
+        cwd: .
+  - id: "dod-omn17427-window-replay-terminal-friction"
+    description: "The window replay holds a TERMINAL's lane FRICTION rows, so a TERMINAL whose FRICTION row is on the ledger is no longer listed as a difference. The friction case fails at the merge base."
+    source: manual
+    binds_ac: ["AC1742796"]
+    checks:
+      - check_type: test_passes
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/unit/nodes/node_work_ledger_reducer_compute/test_window_replay.py -q --no-cov -p no:randomly --refuse-skips"
+        cwd: .
+  - id: "dod-omn17427-door-tenant-from-token"
+    description: "The batch ingest door takes the tenant from the caller's own token. The signup cases fail at the merge base, where the door needs a tenant row in the overlay."
+    source: manual
+    binds_ac: ["AC1742798"]
+    checks:
+      - check_type: test_passes
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/nodes/node_gateway_batch_ingest_effect/test_signup_tenant_from_token.py -q --no-cov -p no:randomly --refuse-skips"
         cwd: .

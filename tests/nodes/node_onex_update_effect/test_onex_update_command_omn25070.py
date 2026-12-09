@@ -401,7 +401,11 @@ def test_a_failed_install_says_what_is_still_installed(machine: Machine) -> None
 
 @pytest.mark.parametrize(
     ("fault", "said"),
-    [("uv.noop", f"still {OLD}"), ("command.broken", "onex models cannot load")],
+    # Amended 2026-12-08 (OMN-26620 amendment 25, AC167): the broken command's own words are in the log.
+    [
+        ("uv.noop", f"still {OLD}"),
+        ("command.broken", "one of its commands cannot start"),
+    ],
 )
 def test_an_install_that_did_not_work_is_not_reported_as_done(
     machine: Machine, fault: str, said: str
@@ -550,13 +554,16 @@ def test_a_proxy_onex_cannot_use_is_said_plainly(
     assert result.exit_code == 1, result.output
     assert isinstance(result.exception, SystemExit), repr(result.exception)
     assert "SOCKS proxy" in result.output
-    assert "Nothing was changed" in result.output
+    assert "nothing was changed" in result.output.lower()
     assert "socksio" not in result.output
     assert machine.log("uv.log") == []
 
 
-def _way_back(output: str) -> list[str]:
-    line = " ".join(output.split()).split("Go back with: ", 1)[1]
+def _way_back(machine: Machine) -> list[str]:
+    # Amended 2026-12-08 (OMN-26620 amendment 25, AC167): the way back names the person's tool
+    # folders, so it is kept in ~/.onex/logs/onex.log and no longer shown.
+    log = (machine.home / ".onex" / "logs" / "onex.log").read_text(encoding="utf-8")
+    line = " ".join(log.split()).split("Go back with: ", 1)[1]
     return shlex.split(line)
 
 
@@ -564,7 +571,7 @@ def test_the_way_back_names_the_uv_that_was_used(machine: Machine) -> None:
     (machine.state / "command.broken").write_text("")
     result = machine.run()
     assert result.exit_code == 1, result.output
-    words = _way_back(result.output)
+    words = _way_back(machine)
     uv = words.index(str(machine.path / "uv"))
     assert words[uv + 1 : uv + 3] == ["tool", "install"]
 
@@ -588,7 +595,7 @@ def test_the_way_back_can_be_pasted_as_it_is(
     (machine.state / "command.broken").write_text("")
     result = machine.run()
     assert result.exit_code == 1, result.output
-    words = _way_back(result.output)
+    words = _way_back(machine)
     assert words[:3] == [
         f"UV_TOOL_BIN_DIR={launchers}",
         f"UV_TOOL_DIR={machine.env.parent}",
