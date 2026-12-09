@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from enum import StrEnum
 
+from omnibase_core.enums.enum_mcp_tool_access_class import EnumMcpToolAccessClass
 from pydantic import BaseModel, ConfigDict, Field
 
 
@@ -39,6 +40,10 @@ class ModelMcpToolEntry(BaseModel):
     command_topic: str
     completed_topic: str
     failed_topic: str
+    access_class: EnumMcpToolAccessClass | None = Field(
+        default=None,
+        description="Lenient on decode: a legacy entry carries none and is never listed.",
+    )
 
 
 class ModelMcpRegistryRow(BaseModel):
@@ -50,6 +55,37 @@ class ModelMcpRegistryRow(BaseModel):
     state: EnumMcpRegistrationState
     expose: bool = False
     tools: tuple[ModelMcpToolEntry, ...] = ()
+    withdrawn: bool = Field(
+        default=False, description="Withdrawn by its announcer's roster commit."
+    )
+    generation: int | None = Field(
+        default=None, ge=1, description="Announcer generation stamped on the row."
+    )
+    committed_generation: int = Field(
+        default=0, ge=0, description="The announcer's highest committed generation."
+    )
+    sealed_roster: frozenset[str] = Field(
+        default_factory=frozenset,
+        description="Node names of the announcer's committed roster.",
+    )
+
+    @property
+    def is_current(self) -> bool:
+        """The full listing predicate: ACTIVE, not withdrawn, mcp-enabled, committed, sealed.
+
+        An unstamped row counts as committed only before its announcer's first commit;
+        a stamped row of an announcer with nothing committed is staged, not current.
+        """
+        if self.withdrawn or self.state is not EnumMcpRegistrationState.ACTIVE:
+            return False
+        if not self.expose:
+            return False
+        if self.committed_generation == 0:
+            return self.generation is None
+        return (
+            self.generation == self.committed_generation
+            and self.node_name in self.sealed_roster
+        )
 
 
 class ModelMcpOverlay(BaseModel):
@@ -61,11 +97,14 @@ class ModelMcpOverlay(BaseModel):
 
 
 class ModelMcpGrant(BaseModel):
-    """The tools one caller's credential names; it narrows the overlay, never widens it."""
+    """The tools one caller's credential names; it narrows the overlay, never widens it.
+
+    No grant (a credential with ``tool_names`` unset) lists the read tools only."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     tool_names: frozenset[str] = Field(default_factory=frozenset)
+    # A write or destructive tool is listed and admitted only when this names it.
 
 
 class ModelMcpToolsListRequest(BaseModel):
@@ -73,7 +112,7 @@ class ModelMcpToolsListRequest(BaseModel):
 
     grant: ModelMcpGrant | None = Field(
         default=None,
-        description="The caller's grant; absent, the overlay alone decides (no per-caller narrowing).",
+        description="The caller's grant; absent, the caller sees the read tools the overlay allows.",
     )
     overlay: ModelMcpOverlay | None = Field(
         default=None,
