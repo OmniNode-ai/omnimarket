@@ -41,7 +41,32 @@ def _core_clone() -> Path | None:
     home = os.environ.get("OMNI_HOME")
     candidates = [Path(home) / "omnibase_core"] if home else []
     candidates.append(_ROOT.parent / "omnibase_core")
-    return next((p for p in candidates if (p / ".git").exists()), None)
+    return next((p for p in candidates if _is_full_clone_of_main(p)), None)
+
+
+def _is_full_clone_of_main(path: Path) -> bool:
+    """A sibling clone counts only when it is complete and carries origin/main.
+
+    CI clones ../omnibase_core with --depth=1 at a release tag: its history
+    holds one commit, so every older pin would read as not on main.
+    """
+    if not (path / ".git").exists():
+        return False
+    shallow = subprocess.run(
+        ["git", "-C", str(path), "rev-parse", "--is-shallow-repository"],
+        capture_output=True,
+        check=False,
+        env=scrub_git_location_env(os.environ),
+    )
+    if shallow.returncode != 0 or shallow.stdout.strip() != b"false":
+        return False
+    main = subprocess.run(
+        ["git", "-C", str(path), "rev-parse", "--verify", "--quiet", "origin/main"],
+        capture_output=True,
+        check=False,
+        env=scrub_git_location_env(os.environ),
+    )
+    return main.returncode == 0
 
 
 def test_pin_scan_finds_the_canonical_inference_pin() -> None:
