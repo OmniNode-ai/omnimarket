@@ -48,7 +48,6 @@ dod_evidence:
   - id: "dod-omn15739-integration-proof-lab"
     description: "The lab end to end reading (h201 door, h105 poller, lab Qwen receipt) is on the PR's Lab line; verified by the local Done gate."
     source: "manual"
-    binds_ac: []
     execution_scope: "local_done_gate"
     checks:
       - check_type: "command"
@@ -57,7 +56,6 @@ dod_evidence:
   - id: "dod-omn15739-deploy-gate-reads-the-change"
     description: "The merged head carries the poller the door's runtime side runs."
     source: "manual"
-    binds_ac: ["AC3"]
     checks:
       - check_type: "command"
         check_value: "grep -c 'class RuntimePoller' src/omnimarket/nodes/node_gateway_command_door_effect/runtime_poller.py"
