@@ -18,6 +18,9 @@ concurrency:
   group: release-${{ github.repository }}-${{ github.ref_name }}
   cancel-in-progress: false
 
+env:
+  UV_VERSION: "0.8.3"
+
 jobs:
   release:
     runs-on: ubuntu-latest
@@ -65,6 +68,7 @@ jobs:
 
       - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78  # v7
         with:
+          version: ${{ env.UV_VERSION }}
           python-version: '3.12'
 
       # OMN-17427: a release must not carry a node the infra runtime cannot

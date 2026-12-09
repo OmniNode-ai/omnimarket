@@ -60,8 +60,9 @@ def evict_oldest(
     refs: ProcessReferences | None,
     ports: HostRetentionPorts,
     out: _Pass,
-) -> None:
-    """Evict whole entries of the rule's buckets oldest-first until ``bytes_needed`` of entry bytes are gone.
+    taken: set[str] | None = None,
+) -> int:
+    """Evict whole entries of the rule's buckets oldest-first until ``bytes_needed`` of entry bytes are gone; return the bytes freed.
 
     ``buckets`` is the contract's evictable folders. An entry is kept (never removed) when, in a folder whose contract row says
     keep_linked, it is linked into a virtual environment, changed within keep_days, named by a live process, or a symlink or not a folder. A dry run lists the entries
@@ -71,10 +72,11 @@ def evict_oldest(
     removal fails is recorded with its errno and path and the next entry is tried.
     """
     if bytes_needed <= 0:
-        return
+        return 0
     if refs is None:
         out.errors.append("process references unreadable; the uv cache pass is skipped")
-        return
+        return 0
+    taken = taken if taken is not None else set()
     cutoff = now - rule.keep_days * _DAY
     seen: dict[str, set[str]] = {}
     freed = 0
@@ -82,7 +84,7 @@ def evict_oldest(
     remaining_buckets = len(rule.buckets)
     for bucket in rule.buckets:
         if freed >= bytes_needed:
-            return
+            return freed
         bucket_dir = str(Path(cache.path) / bucket)
         keep_linked = buckets[bucket].keep_linked
         marker_suffix = buckets[bucket].marker_suffix
@@ -97,8 +99,10 @@ def evict_oldest(
                 bucket_dir, buckets[bucket].depth, budget, marker_suffix
             ):
                 if freed >= bytes_needed:
-                    return
+                    return freed
                 path = f"{bucket_dir}/{entry.name}"
+                if path in taken:  # a pass before this one already took it
+                    continue
                 reason: str | None = None
                 if entry.special:
                     reason = "special_file"
@@ -127,10 +131,12 @@ def evict_oldest(
                         out.os_error(CLASS_NAME, path, exc)
                         continue
                     out.done(CLASS_NAME, entry.bytes, path)
+                taken.add(path)
                 freed += entry.bytes
         except OSError as exc:
             # An unreadable tree or this bucket's spent budget: record errno and path, keep what was freed, go on to the next bucket.
             out.os_error(CLASS_NAME, bucket_dir, exc)
+    return freed
 
 
 def evict_over_cap(
@@ -187,7 +193,8 @@ def evict_for_free_disk(
 ) -> None:
     """Free the disk the cache sits on to ``target_free_gib`` by evicting entries untouched for keep_days, oldest first."""
     wanted = int(rule.target_free_gib * _GIB) - free_bytes
-    evict_oldest(
+    taken: set[str] = set()
+    freed = evict_oldest(
         cache,
         rule,
         bytes_needed=wanted,
@@ -203,4 +210,28 @@ def evict_for_free_disk(
         refs=refs,
         ports=ports,
         out=out,
+        taken=taken,
+    )
+    if rule.urgent_keep_days is None or freed >= wanted:
+        return
+    # The keep_days pass left the disk under the target: take the entries older than urgent_keep_days, with the same keep guards.
+    evict_oldest(
+        cache,
+        rule.model_copy(update={"keep_days": rule.urgent_keep_days}),
+        bytes_needed=wanted - freed,
+        dry_reason=(
+            f"dry run: free disk {free_bytes} bytes is under min_free_gib {rule.min_free_gib}; "
+            f"urgent_keep_days {rule.urgent_keep_days}"
+        ),
+        real_reason=(
+            f"free disk {free_bytes} bytes is under min_free_gib {rule.min_free_gib} "
+            f"after the keep_days pass; urgent_keep_days {rule.urgent_keep_days}"
+        ),
+        now=now,
+        dry_run=dry_run,
+        buckets=buckets,
+        refs=refs,
+        ports=ports,
+        out=out,
+        taken=taken,
     )

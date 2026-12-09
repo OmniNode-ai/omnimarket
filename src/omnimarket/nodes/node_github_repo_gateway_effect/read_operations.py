@@ -49,7 +49,10 @@ from omnimarket.github_landing.model_github_http_exchange import (
     ModelGithubHttpRequest,
     ModelGithubHttpResponse,
 )
-from omnimarket.models.github_landing.model_transport_error import GitHubTransportError
+from omnimarket.models.github_landing.model_transport_error import (
+    GitHubNotFoundError,
+    GitHubTransportError,
+)
 from omnimarket.models.model_github_gateway_io import (
     DEFAULT_ARTIFACT_MAX_BYTES,
     DEFAULT_LOG_TAIL_BYTES,
@@ -289,7 +292,8 @@ def _checked(
 ) -> dict[str, object]:
     """The response body of a 2xx answer; any other status raises."""
     if not 200 <= response.status < 300:
-        raise GitHubTransportError(
+        error = GitHubNotFoundError if response.status == 404 else GitHubTransportError
+        raise error(
             f"GitHub {request.method} {request.path} answered HTTP "
             f"{response.status}: {response.message()}"
         )
@@ -492,7 +496,8 @@ def _check_log(
     log_request: ModelGithubHttpRequest, response: ModelGithubBytesResponse
 ) -> None:
     if not 200 <= response.status < 300:
-        raise GitHubTransportError(
+        error = GitHubNotFoundError if response.status == 404 else GitHubTransportError
+        raise error(
             f"GitHub GET {log_request.path} answered HTTP {response.status}: "
             f"{response.content.decode('utf-8', errors='replace')}"
         )

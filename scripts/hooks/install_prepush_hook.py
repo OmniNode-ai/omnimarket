@@ -15,15 +15,19 @@ import subprocess
 import sys
 from pathlib import Path
 
+from omnimarket.nodes.node_prepush_snapshot_prune_effect import cache_root, prune_cache
+
 HOOK_NAME = "pre-push"
 LEGACY_HOOK_RELATIVE_PATH = Path("scripts/hooks/prepush_smart_tests.sh")
 BOOTSTRAP_MARKER = "OMN-17461 worktree-aware immutable pre-push bootstrap"
 ADAPTER_NAME = "prepush_snapshot_adapter.py"
-ADAPTER_SHA256 = hashlib.sha256(
-    Path(__file__).with_name(ADAPTER_NAME).read_bytes()
-).hexdigest()
-_CACHE_ENV = "PREPUSH_SNAPSHOT_CACHE_ROOT"
-
+# Every adapter this installer has shipped opens with this docstring line, so it
+# names an earlier install by its own marker and not by exact bytes (OMN-27006).
+ADAPTER_MARKER = (
+    "Mechanical helper installed beside the shared immutable pre-push hook."
+)
+ADAPTER_SOURCE = Path(__file__).with_name(ADAPTER_NAME)
+ADAPTER_SHA256 = hashlib.sha256(ADAPTER_SOURCE.read_bytes()).hexdigest()
 BOOTSTRAP = """#!/usr/bin/env bash
 # SPDX-FileCopyrightText: 2025 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
@@ -176,13 +180,9 @@ def _atomic_write(path: Path, content: bytes, mode: int) -> None:
     os.replace(temporary, path)
 
 
-def _adapter_source() -> Path:
-    return Path(__file__).with_name(ADAPTER_NAME)
-
-
 def _replaceable_adapter(path: Path) -> bool:
     return not path.exists() or (
-        not path.is_symlink() and path.read_bytes() == _adapter_source().read_bytes()
+        not path.is_symlink() and ADAPTER_MARKER in path.read_text(errors="replace")
     )
 
 
@@ -197,7 +197,7 @@ def install(*, cwd: Path) -> Path:
             f"refusing to replace unknown snapshot adapter {adapter_path}"
         )
     path.parent.mkdir(parents=True, exist_ok=True)
-    _atomic_write(adapter_path, _adapter_source().read_bytes(), 0o755)
+    _atomic_write(adapter_path, ADAPTER_SOURCE.read_bytes(), 0o755)
     _atomic_write(path, BOOTSTRAP.encode(), 0o755)
     return path
 
@@ -208,7 +208,7 @@ def check_installation(*, cwd: Path) -> tuple[bool, str]:
     adapter_path = path.with_name(ADAPTER_NAME)
     try:
         text = path.read_text(encoding="utf-8")
-        adapter_matches = adapter_path.read_bytes() == _adapter_source().read_bytes()
+        adapter_matches = adapter_path.read_bytes() == ADAPTER_SOURCE.read_bytes()
     except OSError as exc:
         return False, str(exc)
     return (
@@ -218,12 +218,6 @@ def check_installation(*, cwd: Path) -> tuple[bool, str]:
         and bool(adapter_path.stat().st_mode & stat.S_IXUSR),
         str(path),
     )
-
-
-def _cache_root() -> Path:
-    return Path(
-        os.environ.get(_CACHE_ENV, Path.home() / ".cache/onex/prepush-snapshots")
-    ).expanduser()
 
 
 def _lock_hash(path: Path) -> str:
@@ -313,7 +307,7 @@ def _manifest_data(*, tree: Path, local_sha: str, venv: Path) -> dict[str, str]:
 def prepare(*, cwd: Path, local_sha: str) -> Path:
     root = Path(_git(["rev-parse", "--show-toplevel"], cwd)).resolve()
     _git(["cat-file", "-e", f"{local_sha}^{{commit}}"], root)
-    entry = _cache_root() / local_sha
+    entry = cache_root() / local_sha
     tree, venv, manifest = entry / "tree", entry / "venv", entry / "manifest.json"
     if manifest.exists():
         try:
@@ -367,6 +361,7 @@ def prepare(*, cwd: Path, local_sha: str) -> Path:
             + "\n",
             encoding="utf-8",
         )
+        prune_cache(cache_root=entry.parent, keep_entry=entry, root=root)
         return entry
     except Exception:
         subprocess.run(

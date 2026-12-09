@@ -44,6 +44,7 @@ from omnimarket.handlers.rules_unit_roots import (
     pinned_plugin_cache_version,
     under_worktrees,
 )
+from omnimarket.handlers.venv_build_aside import fingerprint, refresh_aside
 from omnimarket.models.overlay_keys import ModelLabHostsTable
 from omnimarket.nodes.node_host_installer_registry_units.handlers.dev_host_unit import (
     Applier,
@@ -575,7 +576,15 @@ class HandlerRegistryUnits:
     def environment(
         self, request: ModelRegistryUnitsRequest, unit: dict[str, Any]
     ) -> dict[str, str]:
-        declared = dict(unit.get("environment") or {})
+        declared: dict[str, Any] = {}
+        donor = unit.get("environment_from")
+        if donor is not None:
+            if donor not in self.units:
+                raise ValueError(
+                    f"{request.unit} takes its environment from {donor!r}, which is not a declared unit"
+                )
+            declared.update(self.units[donor].get("environment") or {})
+        declared.update(unit.get("environment") or {})
         values = {"home": request.home, "registry_root": request.registry_root}
         if request.workspace_config_root:
             values["workspace_config_root"] = request.workspace_config_root
@@ -664,6 +673,12 @@ class HandlerRegistryUnits:
             if pinned:
                 raise UnitRootPinnedError(request.unit, pinned)
         if request.mode == "install":
+            for name in unit.get("directory_environment_inputs") or []:
+                value = filled.get(str(name), "")
+                if value and not Path(value).is_dir():
+                    raise ValueError(
+                        f"{name} {value!r} is not an existing directory: create the folder or leave the input unset"
+                    )
             for name in unit.get("required_environment_inputs") or []:
                 if not filled.get(str(name)):
                     raise ValueError(
@@ -713,8 +728,13 @@ class HandlerRegistryUnits:
         uv: str,
         python: str,
         project: Path,
+        canonical: bool = False,
     ) -> subprocess.CompletedProcess[str]:
         """Run ``<module> <probe_argv>`` with the environment the rendered unit carries (OMN-23514 child).
+
+        On the canonical clone, whose live ``.venv`` other processes import from, an existing environment is read as it
+        stands (``--no-sync``): a sync here is an in-place, non-atomic write that races those readers (OMN-19998), and
+        the clone's environment is changed only by its declared reconcile path. An absent environment is still built.
 
         The check is what the unit will do at its first tick, so the rendered environment, the request's path overrides
         included, is applied over the installing shell's: an overlay root that only the request names is then present.
@@ -723,24 +743,43 @@ class HandlerRegistryUnits:
         rendered = [
             f"{name}={value}" for name, value in self.environment(request, unit).items()
         ]
-        return self.run(
-            [
-                "env",
-                *rendered,
-                uv,
-                "run",
-                "--frozen",
-                "--python",
-                python,
-                "--project",
-                str(project),
-                "python",
-                "-m",
-                str(unit["module"]),
-                *self.tick_arguments(request, unit),
-                *self.probe_argv(unit),
-            ]
-        )
+        # OMN-19998: ``uv run`` syncs <project>/.venv in place, and a process importing mid-sync fails with
+        # ModuleNotFoundError. A project with a lock gets its environment built beside the live one and swapped in; the
+        # probe then runs against it without syncing.
+        managed = fingerprint(project, python) is not None
+        if managed:
+            failed = refresh_aside(self.run, uv, python, project)
+            if failed is not None:
+                return failed
+        live = canonical and (project / ".venv" / "bin" / "python").exists()
+
+        def check(argv: list[str]) -> subprocess.CompletedProcess[str]:
+            return self.run(
+                [
+                    "env",
+                    *rendered,
+                    uv,
+                    "run",
+                    "--frozen",
+                    *(["--no-sync"] if managed or live else []),
+                    "--python",
+                    python,
+                    "--project",
+                    str(project),
+                    "python",
+                    "-m",
+                    str(unit["module"]),
+                    *self.tick_arguments(request, unit),
+                    *argv,
+                ]
+            )
+
+        probe = check(self.probe_argv(unit))
+        pass_argv = unit.get("proof_pass_argv")
+        if probe.returncode or not pass_argv:
+            return probe
+        # The unit's install proof is also one pass that must exit 0: a unit whose inputs do not exist on this host is not loaded.
+        return check(list(pass_argv))
 
     def config_target(
         self, request: ModelRegistryUnitsRequest, unit: dict[str, Any]
@@ -1071,7 +1110,7 @@ class HandlerRegistryUnits:
                 config=config,
                 config_path=str(config_path or ""),
             )
-        proof = self.start_check(request, unit, uv, python, project)
+        proof = self.start_check(request, unit, uv, python, project, canonical)
         if proof.returncode:
             raise ValueError(
                 f"{unit['module']} does not start from {project} (start check: {' '.join([*self.tick_arguments(request, unit), *self.probe_argv(unit)])}); {label} was not loaded:\n{proof.stdout}{proof.stderr}"
@@ -1186,6 +1225,48 @@ class HandlerRegistryUnits:
             )
         return f"EnvironmentFile=-{self.systemd_value(path)}"
 
+    def store_reader(
+        self, request: ModelRegistryUnitsRequest, unit: dict[str, Any]
+    ) -> str:
+        """The words that start the unit's program through the host store reader, else an empty string (OMN-27054).
+
+        A unit declaring ``store_environment`` takes the names it asks for from store keys under the host prefix and
+        starts its program only when every name answers; it carries no value and no environment file, so one that
+        declares both is refused. The prefix is the request's ``host_name`` upper-cased, and an install naming none is
+        refused rather than guessed.
+        """
+        store = unit.get("store_environment")
+        if not store:
+            return ""
+        if unit.get("environment_file"):
+            raise ValueError(
+                f"{unit['label']} declares store_environment and an environment_file; the store names replace the file"
+            )
+        prefix = re.sub(r"[^A-Z0-9]+", "_", request.host_name.upper()).strip("_")
+        if not prefix:
+            raise ValueError(
+                f"{unit['label']} reads its settings from store keys under the host prefix: the request names no host_name"
+            )
+        words = [
+            str(store["interpreter"]),
+            str(store["reader"]).replace("{registry_root}", request.registry_root),
+            f"{request.home}/{store['identity_file']}",
+            "--folder",
+            str(store["folder"]),
+            "--timeout-seconds",
+            str(store["timeout_s"]),
+            *(
+                f"{name}={str(key).replace('{host_prefix}', prefix)}"
+                for name, key in store["names"].items()
+            ),
+            "--",
+        ]
+        if any(
+            not NAME.fullmatch(w.split("=")[0]) for w in words[7:-1]
+        ) or PLACEHOLDER.search(" ".join(words)):
+            raise ValueError(f"{unit['label']} store_environment names are malformed")
+        return " ".join(f'"{self.systemd_value(w)}"' for w in words) + " "
+
     def kill_mode(self, unit: dict[str, Any]) -> str:
         """The KillMode line of a systemd unit that declares one, else nothing.
 
@@ -1202,6 +1283,23 @@ class HandlerRegistryUnits:
                 f"{unit['label']} declares kill_mode {declared!r}; it must be one of: mixed, process"
             )
         return f"\nKillMode={declared}"
+
+    @staticmethod
+    def cpu_quota(unit: dict[str, Any]) -> str:
+        """The CPUQuota line of a systemd unit that declares ``cpu_quota_percent``, else nothing.
+
+        The percent of one CPU the unit's whole cgroup may use (800 is eight cores); the value is the unit's own
+        declared setting, never written by the renderer. A value that is not a positive integer is refused rather than
+        written as a line systemd would reject.
+        """
+        declared = unit.get("cpu_quota_percent")
+        if declared is None:
+            return ""
+        if isinstance(declared, bool) or not isinstance(declared, int) or declared < 1:
+            raise ValueError(
+                f"{unit['label']} declares cpu_quota_percent {declared!r}; it must be a positive integer"
+            )
+        return f"\nCPUQuota={declared}%"
 
     @staticmethod
     def service_type(unit: dict[str, Any]) -> str:
@@ -1274,7 +1372,10 @@ class HandlerRegistryUnits:
         service = service.replace(
             "__ENVIRONMENT_FILE__", self.environment_file(request, unit)
         )
-        service = service.replace("__KILL_MODE__", self.kill_mode(unit))
+        service = service.replace("__STORE_READER__", self.store_reader(request, unit))
+        service = service.replace(
+            "__KILL_MODE__", self.kill_mode(unit) + self.cpu_quota(unit)
+        )
         service = service.replace("__SERVICE_TYPE__", self.service_type_lines(unit))
         service = service.replace(
             "__TICK_SYNC_ARGS__", '"--no-sync"' if unit.get("tick_no_sync") else ""
@@ -1381,7 +1482,7 @@ class HandlerRegistryUnits:
                 config=config,
                 config_path=str(config_path or ""),
             )
-        proof = self.start_check(request, unit, uv, python, project)
+        proof = self.start_check(request, unit, uv, python, project, canonical)
         if proof.returncode:
             raise ValueError(
                 f"{unit['module']} does not start from {project} (start check: {' '.join([*self.tick_arguments(request, unit), *self.probe_argv(unit)])}); {label} was not loaded:\n{proof.stdout}{proof.stderr}"

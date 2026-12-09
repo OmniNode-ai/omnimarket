@@ -29,6 +29,11 @@ requirements:
   acceptance:
   - id: AC7
     statement: 'AC7: a scan that spends its budget reads the uv cache as unread with the reason and keeps the walks it made, the next run walks only the other entries, a docker command that times out is run once per reading and not once per class, and the declared budget plus the two docker reads is inside the start timeout -- falsifier: uv run pytest tests/nodes/node_lab_disk_watermark_effect/test_vanishing_entry_omn26097.py -q --no-cov -k ''budget or walked or kept or declared_scan_budget or docker_command'''
+- id: req-omn26097-retention-archive-budget
+  statement: The host retention unit takes an optional archive folder and refuses an install whose folder is not a directory, and a lane_results pass shares its one time budget among the age classes of the row so the last class is not starved.
+  acceptance:
+  - id: AC8
+    statement: 'AC8: the host retention units declare ONEX_RETENTION_ARCHIVE_ROOT as an optional input, an install refuses a root that is not a directory, and a lane_results pass whose first age class spends its share still removes from the last age class -- falsifier: uv run pytest tests/nodes/node_host_installer_registry_units/test_host_retention_archive_root_input.py tests/nodes/node_host_retention_effect/test_host_retention_age_class_budget_share.py -q --no-cov'
 evidence_requirements:
 - kind: tests
   description: The pytest temp root and pass budget tests pass at the pushed head.
@@ -91,3 +96,12 @@ dod_evidence:
   checks:
   - check_type: command
     check_value: bash -o pipefail -c 'ssh h201 "journalctl --user -u onex-disk-watermark.service -n 80 -o cat | grep scan_skipped | tail -1" | python3 -c "import json,sys; d=json.loads(sys.stdin.read()); assert d[\"scan_skipped\"] is not None and d[\"level\"] in (\"ok\", \"warn\")"'
+- id: dod-omn26097-ac8
+  description: 'AC8: the archive root input tests and the per-age-class budget share tests pass.'
+  source: manual
+  binds_ac:
+  - AC8
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_host_installer_registry_units/test_host_retention_archive_root_input.py tests/nodes/node_host_retention_effect/test_host_retention_age_class_budget_share.py -q -p no:randomly --no-cov
+    cwd: .

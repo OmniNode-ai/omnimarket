@@ -83,12 +83,14 @@ async def test_a_running_task_shows_progress_and_the_key_cancels_it(key: str) ->
         await pilot.pause(1.2)
         assert _commands(runner) == [("delegate", "hi", "--json")]
         # The live line says it (OMN-23413); the status bar no longer repeats it.
-        assert "esc to cancel" in str(app.query_one("#activity").render())
+        # Amended 2026-12-06 (key audit 2, review): esc cancel, as everywhere.
+        assert "esc cancel" in str(app.query_one("#activity").render())
         await pilot.press(key)
         await pilot.pause()
         assert runner.cancelled == 1
         assert "cancelled after" in _log(app)
-        assert "esc cancels" not in _status_text(app)
+        # Amended 2026-12-06 (review R2-5): today's words, so this can fail.
+        assert "esc cancel" not in _status_text(app)
         assert app.is_running
 
 
