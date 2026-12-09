@@ -6,6 +6,16 @@ is_seam_ticket: false
 interface_change: true
 interfaces_touched: [events, public_api]
 requirements:
+  - id: req-omn19998-host-reconcile-abbreviated-hash
+    statement: A surface whose observed version differs from its target only in how far git abbreviated the +g hash is at target; a different hash, a hash shorter than 7 characters or a different release part is still not at target.
+    acceptance:
+      - id: AC1
+        statement: 'AC1: the prefix-hash movement cases pass and the different-hash, short-hash and different-release cases still read DID_NOT_MOVE -- falsifier: uv run --frozen pytest tests/test_host_reconcile_compute.py -q --no-cov -n 0 -p no:randomly -k versions_match_abbreviated_hash'
+  - id: req-omn19998-tui-debug-drawer
+    statement: The onex setup screen shows a running delegation's steps, the status line and the receipt attempts in a debug drawer opened by F2 or /debug.
+    acceptance:
+      - id: AC1
+        statement: 'AC1: a headless Pilot run with a stubbed delegation shows the drawer open on F2 and on /debug with the step line, the status line carrying the step and seconds, and the receipt attempts listed after the run -- falsifier: uv run --frozen pytest tests/unit/nodes/node_onex_setup_effect/test_onex_tui_debug_drawer.py -q --no-cov -n 0 -p no:randomly'
   - id: req-omn19998-smoke-pinned-core
     statement: The Latest Core Smoke installs the omnibase-core this change pins and still fails when that core breaks a node.
   - id: req-omn19998-floor-current-gate
@@ -162,6 +172,17 @@ requirements:
     statement: The Claude pool rotation tick retries a dropped or slow ssh connection to the marks source instead of ending exit 3.
   - id: req-omn19998-lab-host-row-lane-env
     statement: A lab host row may declare lane_env, the variables set in the environment of a lane that runs on the host, so the overlay that declares them loads.
+  - id: req-omn19998-venv-built-aside
+    statement: The installer's start check rebuilds a project's venv beside the live one and swaps it in, so no reader sees a half-written package.
+    acceptance:
+      - id: AC1
+        statement: 'AC1: the start check builds the venv in a sibling directory and swaps it in with one exchange, a failed sync leaves the live venv untouched and an unchanged lock is not rebuilt -- falsifier: uv run --frozen pytest tests/handlers/test_venv_build_aside_omn19998.py tests/nodes/node_host_installer_registry_units/test_start_check_builds_environment_aside_omn19998.py -q --no-cov -n 0 -p no:randomly'
+  - id: req-omn19998-install-start-check-never-syncs-canonical-venv
+    statement: The registry unit installer's start check reads the canonical clone's live venv as it stands instead of syncing it, so an install no longer rewrites omnibase_core under the landing controller's goal-rule loader.
+  - id: req-omn19998-read-only-file-tools
+    statement: The delegated model on the in-process delegate path and the setup screen is offered read-only list_dir and read_file tools rooted at the folder onex runs from, so a request to read a file in that folder is answered from the file.
+  - id: req-omn19998-scheduled-templates-never-sync-canonical-venv
+    statement: The retention launchd and systemd templates run uv with --no-sync against the canonical clone, so a daily retention tick no longer rewrites omnibase_core under the landing controller's goal-rule loader.
 evidence_requirements:
   - kind: tests
     description: The apply creates the externally consumed publish topics of a contract, including the tenant key revoke completed topic.
@@ -202,6 +223,12 @@ evidence_requirements:
   - kind: tests
     description: The lab host row model accepts lane_env, defaults it to empty and refuses a name that is not an environment variable name.
     command: uv run --frozen pytest tests/unit/lab_work/test_lab_host_row_lane_env.py -q --no-cov -n 0 -p no:randomly
+  - kind: tests
+    description: The delegation call effect handler runs with a faked chat transport; a read_file call returns the file text and is recorded on the result, paths out of the root, binary and oversize files and calls past the limit are refused, no root sends no tools, and a refused tools field is retried in text.
+    command: uv run --frozen pytest tests/test_omn19998_read_only_file_tools.py -q --no-cov -n 0 -p no:randomly
+  - kind: tests
+    description: The aside build and swap run against a reader loop and a failing sync, and the installer start check calls uv sync only into a sibling directory.
+    command: uv run --frozen pytest tests/handlers/test_venv_build_aside_omn19998.py tests/nodes/node_host_installer_registry_units/test_start_check_builds_environment_aside_omn19998.py -q --no-cov -n 0 -p no:randomly
 emergency_bypass:
   enabled: false
   justification: ''
@@ -1182,6 +1209,38 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/unit/lab_work/test_lab_host_row_lane_env.py -q --no-cov -n 0 -p no:randomly
         cwd: .
+  - id: dod-omn19998-venv-built-aside
+    description: The installer start check builds the project venv in a sibling directory with uv sync and swaps it in with one exchange, then probes with --no-sync; a reader loop never sees the module missing, a failed sync leaves the live venv untouched, an unchanged lock is not rebuilt. At the base the new tests fail (no aside builder; the start check runs uv run --frozen, which syncs in place).
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/handlers/test_venv_build_aside_omn19998.py tests/nodes/node_host_installer_registry_units/test_start_check_builds_environment_aside_omn19998.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn19998-host-reconcile-abbreviated-hash
+    description: The host reconcile compute handler decides ALREADY_AT_TARGET for two versions of one release whose +g hashes are prefixes of each other (shorter at least 7 characters, either order) and DID_NOT_MOVE for a different hash, a hash under 7 characters or a different release. At the base the handler compares with plain inequality and the new test fails. This scoped proof asserts AC1 only and does not assert the landing controller criteria.
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/test_host_reconcile_compute.py -q --no-cov -n 0 -p no:randomly -k versions_match_abbreviated_hash
+        cwd: .
+  - id: dod-omn19998-stall-alert-attaches-without-channel
+    description: The stall alert consumer contract no longer requires the Slack channel secret, so a lane with no channel still attaches it; with no channel the decision is recorded undelivered naming the secret. At the base the secret is required and the attachment test fails.
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/test_omn19998_stall_alert_attaches_without_channel.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn19998-read-only-file-tools
+    description: Drives the delegation call effect handler with a faked chat transport. A read_file call on README.md returns its text and is recorded on the result; absolute, dot-dot and symlink paths out of the root, binary and oversize files and calls past the limit are refused; with no root no tools are sent; a 400 on the tools field is retried without tools and answers in text. The no-tools-sent case is the known bad control. This scoped proof does not assert the controller criteria AC1 to AC3, which this PR does not deliver.
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/test_omn19998_read_only_file_tools.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
   - id: dod-omn-19998-criteria-drift-retirement
     description: Retires the claims of the 34 labels (AC4 to AC17 and AC132 to AC151) that the live OMN-19998 ticket no longer carries; each retired item still runs its own tests as a regression guard, and this item carries one check of its own.
     source: manual
@@ -1844,3 +1903,28 @@ dod_evidence:
         reason: The live ticket OMN-19998 carries AC1 to AC3 only, so AC151 was deleted from it; this contract still bound it. dod-omn19998-lab-host-row-lane-env still runs its own tests.
         retired_by: q-5wdriftbatch-1330c
         retired_at: "2026-12-06T14:00:00Z"
+  - id: dod-omn19998-tui-debug-drawer
+    description: A headless Pilot run of the onex TUI with a stubbed delegation shows the drawer open on F2 and on /debug with the step line, the status line carrying the step and seconds, and the receipt attempts listed after the run. Before the change the drawer does not exist and the file fails with NoMatches on #drawer. This scoped proof does not assert the controller criteria.
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_onex_setup_effect/test_onex_tui_debug_drawer.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+
+  - id: dod-omn19998-install-start-check-no-canonical-sync
+    description: The registry unit install start check adds --no-sync for a canonical project whose .venv exists. With the change disabled the first test fails; the no-venv and project-override controls pass either way. The lab line on the pull request carries the host and sha. This scoped proof does not assert the controller timer criteria or the identity of the live writer.
+    source: manual
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_host_installer_registry_units/test_start_check_never_syncs_canonical_venv.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn19998-scheduled-templates-no-canonical-sync
+    description: The retention plist and service templates run uv with --no-sync. With the template change reverted the three template cases fail; the positive control and the detector control pass either way. The lab line on the pull request carries the host and sha. This scoped proof does not assert the controller timer criteria or the identity of the live writer.
+    source: manual
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/test_scheduled_templates_never_sync_canonical_venv.py -q --no-cov -n 0 -p no:randomly
+        cwd: .

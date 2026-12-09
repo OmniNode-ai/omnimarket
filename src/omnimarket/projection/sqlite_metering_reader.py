@@ -44,6 +44,9 @@ from datetime import datetime
 from pathlib import Path
 
 from omnimarket.handlers.adapter_sqlite_existing_read import connect_existing_for_read
+from omnimarket.handlers.metering_records_unavailable import (
+    MeteringRecordsUnavailableError,
+)
 from omnimarket.nodes.node_metering_summary_compute.models.model_metering_record_row import (
     METERING_CALLS_PRESENT,
     METERING_CAUSE_COLUMN,
@@ -75,16 +78,6 @@ _FIXTURE = "fixture"
 _EXPERIMENT = "experiment"
 
 
-class MeteringRecordsUnavailableError(RuntimeError):
-    """The local evidence database could not be read.
-
-    Raised rather than returning an empty list, because "no delegation has ever
-    run here" and "the evidence store is unreadable" are different answers and
-    a metering readout that conflates them reports a confident zero for a
-    broken install.
-    """
-
-
 def default_metering_db_path() -> Path:
     """The canonical local delegation evidence database.
 
@@ -102,14 +95,16 @@ def _to_record(row: sqlite3.Row) -> ModelMeteringRecord | None:
 def _iter_rows(db_path: Path) -> Iterator[sqlite3.Row]:
     if not db_path.exists():
         raise MeteringRecordsUnavailableError(
-            f"no local delegation evidence database at {db_path}"
+            "metering_store_missing",
+            detail=f"no local delegation evidence database at {db_path}",
         )
     # Query-only: a readout must not be able to damage the evidence (OMN-25070).
     try:
         conn = connect_existing_for_read(db_path)
     except sqlite3.Error as exc:
         raise MeteringRecordsUnavailableError(
-            f"cannot open the local delegation evidence database at {db_path}: {exc}"
+            "metering_store_unreadable",
+            detail=f"cannot open the local delegation evidence database at {db_path}: {exc}",
         ) from exc
     try:
         conn.row_factory = sqlite3.Row
@@ -129,7 +124,8 @@ def _iter_rows(db_path: Path) -> Iterator[sqlite3.Row]:
             cursor = conn.execute(select)
         except sqlite3.Error as exc:
             raise MeteringRecordsUnavailableError(
-                f"cannot read delegation_events from {db_path}: {exc}"
+                "metering_store_unreadable",
+                detail=f"cannot read delegation_events from {db_path}: {exc}",
             ) from exc
         yield from cursor
     finally:
