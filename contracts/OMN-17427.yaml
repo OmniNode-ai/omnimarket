@@ -30,6 +30,11 @@ requirements:
       The delegation A/B runner handler's default HTTP adapter, model boundary and contract-output branches are pinned by tests.
   - id: "req-hook-ledger-every-tenant-by-pattern"
     statement: "The hook ledger writer covers every tenant's hook topics by one pattern subscription, and a scope that is not all tenants is refused, so a new tenant needs no contract edit."
+  - id: "req-door-tenant-from-caller-token"
+    statement: "The batch ingest door takes the tenant from the caller's own verified token, so a fresh sign-up publishes on its own topic with no hand-written tenant row, and an unregistered tenant cannot take a slug a registered tenant holds."
+    acceptance:
+      - id: "AC1742798"
+        statement: "AC1742798: the batch ingest overlay loads with no tenant registry, a signed-up tenant with no registry row publishes on its own topic, the issuer verifier names the tenant from the caller's own token and refuses an untrusted one -- falsifier: tests/nodes/node_gateway_batch_ingest_effect/test_signup_tenant_from_token.py fails at the merge base, where the door reads the tenant from the overlay registry"
   - id: "req-hostile-clone-timeout"
     statement: |-
       The hostile reviewer's three sibling clone steps give each fetch attempt a budget at or above the measured fetch floor.
@@ -5435,3 +5440,11 @@ dod_evidence:
         reason: "The live ticket no longer carries AC1742796 and nothing on it replaces it; the item stays and still runs."
         retired_by: "reacceptfix-0450"
         retired_at: "2026-12-09T05:10:18Z"
+  - id: "dod-omn17427-door-tenant-from-token"
+    description: "The batch ingest door takes the tenant from the caller's own token. The signup cases fail at the merge base, where the door needs a tenant row in the overlay."
+    source: manual
+    binds_ac: ["AC1742798"]
+    checks:
+      - check_type: test_passes
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/nodes/node_gateway_batch_ingest_effect/test_signup_tenant_from_token.py -q --no-cov -p no:randomly --refuse-skips"
+        cwd: .

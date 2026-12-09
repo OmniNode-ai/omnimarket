@@ -2,6 +2,7 @@ schema_version: 1.0.0
 ticket_id: OMN-23277
 title: Move the lab-fill send step (brief render, check, launch) to omnimarket and delete laneTask from lab-fill.js
 summary: node_lab_fill_effect gains the send_lab_fill_lane operation (brief render, send gate, brief check, launch) and a send gate inside its launch handler. The gate skips a ticket whose implementation pull request has merged and routes it to the closer (node_dod_closeout_sweep_compute) instead of sending a lane, and never sends a brief whose facts need h200 to a host that does not reach h200. The deletion of laneTask from the internal repository's lab-fill.js waits on the live fill caller switching to the node.
+delivers: [AC4]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -21,6 +22,11 @@ requirements:
     acceptance:
       - id: AC3
         statement: 'AC3: the moved step never sends a brief whose facts need h200 to a host that cannot reach h200 -- falsifier: uv run pytest tests -q -k h200_bound in omnimarket, failing with the host check removed'
+  - id: req-omn23277-mac-bound
+    statement: A lab-hosted brief that needs the operator Mac is not sent to a lab lane.
+    acceptance:
+      - id: AC4
+        statement: 'AC4: the send step never sends a lab-hosted brief that names launchctl, launchd, a plist, installed=h200 or the operator Mac, and returns skipped=mac-bound with the split instruction -- falsifier: uv run pytest tests -q -k mac_bound in omnimarket, failing with the mac-bound check removed'
 evidence_requirements:
   - kind: tests
     description: The send tests and the lab-fill effect suites run at the pushed head.
@@ -56,6 +62,15 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run pytest tests/nodes/node_lab_fill_effect/test_lab_fill_send.py -k h200_bound -q --no-cov --tb=line
+        cwd: .
+  - id: dod-omn23277-mac-bound
+    description: A lab-hosted brief naming launchctl, launchd, a plist, installed=h200 or the operator Mac is not sent; the send result is skipped=mac-bound and its detail carries the split instruction (code half to lab, Mac step to the orchestrator workflow lane). The test fails with the mac-bound check removed.
+    source: manual
+    binds_ac:
+      - AC4
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_lab_fill_effect/test_lab_fill_send.py -k mac_bound -q --no-cov --tb=line
         cwd: .
   - id: dod-omn23277-send-node-integration-proof
     description: The pushed head ran the lab-fill effect node tests, the send tests included, on a lab host through the lab work runner and exited 0. Hosted CI cannot reach the lab, so only the local Done gate runs this check.
