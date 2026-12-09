@@ -22,6 +22,7 @@ from omnimarket.inference.local_byok_credential_adapter import (
 from omnimarket.nodes.node_model_setup_effect.handlers.handler_model_setup import (
     HandlerModelSetup,
     ModelSetupRefusedError,
+    nothing_changed,
 )
 from omnimarket.nodes.node_model_setup_effect.models.model_model_setup_request import (
     ModelModelSetupRequest,
@@ -33,9 +34,10 @@ def edit_model_list(
 ) -> None:
     """Run one list edit and say the resulting order, or the refusal."""
     try:
-        result = handler.handle(request)
+        with model_keys.model_membership_lock():
+            result = handler.handle(request)
     except ModelSetupRefusedError as refusal:
-        raise click.ClickException(f"{refusal}. Nothing was changed.") from None
+        raise click.ClickException(nothing_changed(refusal)) from None
     label = MODEL_LABELS[cast(str, request.provider)]
     click.echo(f"Your {label} models, first tried first: {', '.join(result.models)}")
 

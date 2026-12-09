@@ -63,6 +63,7 @@ from omnimarket.models.model_delegation_scenario_settings import (
 )
 from omnimarket.nodes.node_delegation_scenario_r8_effect.handlers.adapter_r8_bus_request import (
     build_bus_request,
+    build_responder_probe,
 )
 from omnimarket.nodes.node_delegation_scenario_r8_effect.handlers.adapter_r8_lane import (
     BusLane,
@@ -168,6 +169,7 @@ class HandlerScenarioR8(ReadinessScenarioBase):
         clock: Clock = lambda: datetime.now(UTC),
         inputs_path: Path | None = None,
         check_dev_ready: bool = False,
+        responders_present: Callable[[], bool] | None = None,
         sleep: Callable[[float], None] = time.sleep,
         monotonic: Callable[[], float] = time.monotonic,
     ) -> None:
@@ -183,6 +185,7 @@ class HandlerScenarioR8(ReadinessScenarioBase):
             trigger=trigger,
             clock=clock,
             check_dev_ready=check_dev_ready,
+            responders_present=responders_present,
         )
         self._inputs_path = inputs_path or NODE_DIR / runtime.inputs_relpath
         self._lane_factory = lane_factory
@@ -443,6 +446,18 @@ def build_runner(
             settings, environment, load_tenant_read_overlay(NODE_NAME, environment)
         )
 
+    tenant_read = load_tenant_read_overlay(NODE_NAME, environment)
+    responders_present = (
+        build_responder_probe(
+            tenant_read,
+            nodes=(settings.bus.savings_node, settings.bus.delegations_node),
+            workspace_env=settings.bus.workspace_env,
+            environment=environment,
+        )
+        if check_dev_ready and tenant_read is not None and settings.bus is not None
+        else None
+    )
+
     return HandlerScenarioR8(
         runtime,
         home=home,
@@ -459,4 +474,5 @@ def build_runner(
         lane_factory=lane_factory,
         trigger=trigger,
         check_dev_ready=check_dev_ready,
+        responders_present=responders_present,
     )

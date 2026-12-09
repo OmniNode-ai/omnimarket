@@ -156,6 +156,8 @@ class ModelSurfaceObservation(_Frozen):
     guides_lead_with_local: bool = False
     install_rc: int | None = None
     install_interpreter_matches: bool = False
+    # False when the install line exited 0 but linked no ``onex`` into the tool bin directory: nothing was installed to read.
+    install_linked_onex: bool = True
     help_answers: bool = False
     parameter_findings: tuple[str, ...] = ()
     parameter_controls_caught: bool = False
@@ -212,12 +214,17 @@ class ModelDelegationCheckReading(_Frozen):
     window: int | None = None
     # NOT_MEASURED: the task never reached a local responder that answered.
     not_measured: str | None = None
-    # NOT_MEASURED by the gateway (a timeout or refusal on a request to it) names ``gateway``; absent, a lab model.
-    not_measured_cause: Literal["lab-model", "gateway"] = "lab-model"
+    # NOT_MEASURED by the gateway (a timeout or refusal on a request to it) names ``gateway``; a timeout of the workflow status
+    # poll names ``gateway-status-timeout``; absent, a lab model.
+    not_measured_cause: Literal["lab-model", "gateway", "gateway-status-timeout"] = (
+        "lab-model"
+    )
     versions: dict[str, str] = Field(default_factory=dict)
     # A gateway-graded check names the gateway address it talked to and the tenant it acted as (OMN-26642).
     endpoint: str | None = None
     tenant_slug: str | None = None
+    # The backend the gateway's receipt says served the request (``<provider>:<model>``), so the fallback share is readable.
+    served_by: str | None = None
 
     def verdict(self) -> EnumCheckVerdict:
         if any(not p.present for p in self.preconditions):
@@ -245,7 +252,9 @@ class ModelDelegationCheckResult(_Frozen):
     status: Literal["completed", "errored"]
     conclusion: Literal["success", "failure"]
     verdict: EnumCheckVerdict
-    cause_class: Literal["product", "lab-model", "gateway"] | None = None
+    cause_class: (
+        Literal["product", "lab-model", "gateway", "gateway-status-timeout"] | None
+    ) = None
     clauses: tuple[ModelCheckClause, ...] = ()
     preconditions: tuple[ModelCheckPrecondition, ...] = ()
     chain: tuple[ModelResponderAttempt, ...] = ()
@@ -261,6 +270,7 @@ class ModelDelegationCheckResult(_Frozen):
     # The gateway address and test tenant of a gateway-graded check; the runner is always this node, never a workflow.
     gateway_url: str | None = None
     tenant_slug: str | None = None
+    served_by: str | None = None
     runner: str = "omnimarket-node"
     # Where the chain this check resolved was declared; None when no responders row was served at all.
     chain_source: ModelChainSource | None = None

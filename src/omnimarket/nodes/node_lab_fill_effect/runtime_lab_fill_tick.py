@@ -15,6 +15,10 @@ exit before any lane is launched; no input is ever replaced by an older file.
 A refusal for an input that is absent, stale or unreadable writes ``MISSING <source> age=<seconds|absent|unknown> bound=<seconds|unknown>`` first,
 naming the source, then the REFUSED line (OMN-26376).
 
+A refused pass also writes the refusing source and the reason into ``last-run.json`` with ``consecutive_refused``, the count of
+refused passes in a row; the third in a row opens the host alarm (``alarm-open.json`` beside it, loud ALARM line on stderr), and
+a pass that runs closes it.
+
 Exit 0: the tick ran (what it placed is read from its own line). Exit 69: an input was unavailable, nothing
 was launched. Exit 78: an overlay could not be loaded. Exit 2 or 3: the tick or select entry's own code.
 """
@@ -100,6 +104,8 @@ _EXIT_INPUT_UNAVAILABLE = 69
 _EXIT_OVERLAY = 78
 _EXIT_SELECT_FAILED = 3
 _STEP = "run_lab_fill_unit"
+ALARM_FILE = "alarm-open.json"
+ALARM_AFTER_REFUSED = 3
 
 
 class _RefusedError(Exception):
@@ -311,10 +317,16 @@ def run_once(
     clock: Callable[[], datetime],
     selector: HandlerLabFillSelect | None = None,
     ticker: HandlerLabFillTick | None = None,
+    plan_only: bool = False,
     stdout: TextIO,
     stderr: TextIO,
+    refusals: list[_RefusedError] | None = None,
 ) -> int:
-    """One pass: the exit code. The tick runs only when every input was read."""
+    """One pass: the exit code. The tick runs only when every input was read.
+
+    ``plan_only`` (the plan step of the Temporal lab fill workflow) prints the tick request as one JSON line and
+    launches nothing; the tick entry runs it from stdin as the launch step.
+    """
     now = clock()
     try:
         hosts = _hosts_from_snapshot(overlay, clock)
@@ -324,6 +336,8 @@ def run_once(
             overlay, _candidates(rows), environ, now, selector, stderr
         )
     except _RefusedError as refusal:
+        if refusals is not None:
+            refusals.append(refusal)
         if refusal.missing:
             stderr.write(refusal.missing + "\n")
         stderr.write(
@@ -343,6 +357,9 @@ def run_once(
         f"lab-fill unit: step={_STEP} hosts={len(hosts)} held={len(holds)}"
         f" free={sum(host.free for host in hosts)} work: {_work_line(reads)}\n"
     )
+    if plan_only:
+        stdout.write(request.model_dump_json() + "\n")
+        return 0
     if ticker is None:
         live = LiveWorkRows(rows)
         ticker = HandlerLabFillTick(
@@ -367,6 +384,11 @@ def _parser() -> argparse.ArgumentParser:
         help="Start check: exit 0 and print one status line without loading an overlay, reading the bus or writing a file",
     )
     parser.add_argument(
+        "--plan",
+        action="store_true",
+        help="Plan step only: print the tick request as one JSON line and launch nothing (the tick entry runs it)",
+    )
+    parser.add_argument(
         "--omni-home",
         help="The registry root the installer's unit passes (accepted; the overlay names every path)",
     )
@@ -377,17 +399,75 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _write_heartbeat(state_dir: str | None, code: int, now: datetime) -> None:
-    """Leave last-run.json beside the unit's other state so the install's heartbeat check reads the last pass."""
+def _source_of(refusal: _RefusedError) -> str:
+    """The input that refused: a work source by its own name, every other refusal by its reason."""
+    return refusal.reason.removeprefix("work-source:")
+
+
+def _previous_streak(state_dir: Path) -> int:
+    """Refused passes in a row at the last heartbeat; an absent or unreadable heartbeat starts at none."""
+    try:
+        streak = json.loads((state_dir / EVIDENCE_FILE).read_text("utf-8"))[
+            "consecutive_refused"
+        ]
+    except (OSError, ValueError, KeyError, TypeError):
+        return 0
+    return streak if isinstance(streak, int) and streak > 0 else 0
+
+
+def _write_heartbeat(
+    state_dir: str | None,
+    code: int,
+    now: datetime,
+    refusal: _RefusedError | None = None,
+    stderr: TextIO | None = None,
+) -> None:
+    """Leave last-run.json beside the unit's other state so the install's heartbeat check reads the last pass.
+
+    A refused pass names its source and reason and counts the refusals in a row; the third opens the host alarm, a pass that ran closes it.
+    """
     if not state_dir:
         return
-    Path(state_dir).mkdir(parents=True, exist_ok=True)
-    evidence = {
-        "status": "ran" if code == 0 else "refused-or-failed",
+    directory = Path(state_dir)
+    directory.mkdir(parents=True, exist_ok=True)
+    stamp = now.strftime("%Y-%m-%dT%H:%M:%SZ")
+    streak = _previous_streak(directory) + 1 if refusal is not None else 0
+    evidence: dict[str, object] = {
+        "status": "ran"
+        if code == 0
+        else "refused"
+        if refusal is not None
+        else "refused-or-failed",
         "exit_code": code,
-        "written_at": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "written_at": stamp,
+        "consecutive_refused": streak,
     }
-    write_atomic(Path(state_dir) / EVIDENCE_FILE, json.dumps(evidence, indent=2) + "\n")
+    if refusal is not None:
+        evidence["source"] = _source_of(refusal)
+        evidence["reason"] = refusal.detail or refusal.reason
+    write_atomic(directory / EVIDENCE_FILE, json.dumps(evidence, indent=2) + "\n")
+    alarm = directory / ALARM_FILE
+    if refusal is not None and streak >= ALARM_AFTER_REFUSED:
+        write_atomic(
+            alarm,
+            json.dumps(
+                {
+                    "opened_at": stamp,
+                    "source": evidence["source"],
+                    "reason": evidence["reason"],
+                    "consecutive_refused": streak,
+                },
+                indent=2,
+            )
+            + "\n",
+        )
+        if stderr is not None:
+            stderr.write(
+                f"lab-fill unit: step={_STEP} ALARM {streak} refused passes in a row"
+                f" source={evidence['source']} reason={evidence['reason']}\n"
+            )
+    elif code == 0 and alarm.exists():
+        alarm.unlink()
 
 
 def main(
@@ -408,6 +488,7 @@ def main(
         out.write(json.dumps({"status": PROBE_STATUS}, sort_keys=True) + "\n")
         return 0
     env = os.environ if environ is None else environ
+    refused: list[_RefusedError] = []
     try:
         overlay = load_structured_overlay(
             OVERLAY_ID, ModelLabFillTickOverlay, env, file_env=OVERLAY_FILE_ENV
@@ -417,6 +498,7 @@ def main(
             f"lab-fill unit: step={_STEP} REFUSED reason=overlay detail={_overlay_detail(exc)}\n"
         )
         code = _EXIT_OVERLAY
+        refused.append(_RefusedError("overlay", _overlay_detail(exc), _EXIT_OVERLAY))
     else:
         code = run_once(
             overlay,
@@ -424,10 +506,14 @@ def main(
             clock=clock,
             selector=selector,
             ticker=ticker,
+            plan_only=args.plan,
             stdout=out,
             stderr=err,
+            refusals=refused,
         )
-    _write_heartbeat(args.state_dir, code, clock())
+    _write_heartbeat(
+        args.state_dir, code, clock(), refused[0] if refused else None, err
+    )
     return code
 
 

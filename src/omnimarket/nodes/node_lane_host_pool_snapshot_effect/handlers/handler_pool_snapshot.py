@@ -25,6 +25,9 @@ from omnimarket.models.model_host_capacity_advertisement import (
     ModelHostCapacityAdvertisement,
 )
 from omnimarket.models.overlay_keys import ModelLabHostRow
+from omnimarket.nodes.node_lab_work_unit_effect.protocols.local_host_reader import (
+    draining_until_from_tools,
+)
 from omnimarket.nodes.node_lane_host_pool_snapshot_effect.handlers.pool_snapshot_ports import (
     InMemoryHostAccountsSource,
     InMemoryHostAdvertisementSource,
@@ -32,6 +35,9 @@ from omnimarket.nodes.node_lane_host_pool_snapshot_effect.handlers.pool_snapshot
     InMemoryPoolSnapshotPublisher,
     InMemoryPoolSnapshotStore,
     InMemoryRunningLanesSource,
+)
+from omnimarket.nodes.node_lane_host_pool_snapshot_effect.handlers.pool_snapshot_refusals import (
+    ACCOUNTS_UNREAD_PREFIX,
 )
 from omnimarket.nodes.node_lane_host_pool_snapshot_effect.handlers.snapshot_errors import (
     PoolSnapshotSourceError,
@@ -120,8 +126,12 @@ def build_pool_snapshot(
             refusal = f"advertisement-stale: {int(_age_seconds(ad, read_at))}s > {overlay.advertisement_max_age_seconds}s"
         elif ad.capacity_refusal:
             refusal = f"capacity: {ad.capacity_refusal}"
+        elif (
+            until := draining_until_from_tools(ad.tools)
+        ) is not None and read_at < until:
+            refusal = f"draining: until {until.strftime('%Y-%m-%dT%H:%M:%SZ')}"
         elif acc and acc.unread_reason:
-            refusal = f"accounts-unread: {acc.unread_reason}"
+            refusal = f"{ACCOUNTS_UNREAD_PREFIX}: {acc.unread_reason}"
             accounts_unread = True
         elif not accounts_usable:
             refusal = "no-usable-account"
@@ -179,7 +189,7 @@ def build_pool_snapshot(
                 lane_admission_refusal=refusal,
                 codex_refusal=None,
                 # The shared reading model holds an integer: an unread host publishes 0 here and the marker is its
-                # ``accounts-unread:`` admission refusal, which every reader already treats as no lane on this host.
+                # unread-accounts admission refusal, which every reader already treats as no lane on this host.
                 lane_slots=free_slots or 0,
                 lane_cap=declared_slots,
                 placed=running_lanes,

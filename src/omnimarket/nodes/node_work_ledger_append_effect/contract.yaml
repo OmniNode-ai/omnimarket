@@ -151,6 +151,10 @@ relay_requires:
   validator_owner: omnibase_core
   enforcement: before calling the append runner, using the same rule as wrapper admission
 runtime_dispatch:
+  external_trigger: The ledger host runs onex work-ledger serve, which reads the writer topics and appends each command; nothing on a shared runtime starts this node.
+  on_demand:
+    command: onex work-ledger serve, which builds the append handler in process and answers each writer command on the receipt topic
+    owner: OmniNode Platform Team
   # UNATTRIBUTED legacy topic: serve answers parsed requests with a refusal.
   command_topic: "onex.cmd.omnimarket.work-ledger-append-requested.v1"
   terminal_events:

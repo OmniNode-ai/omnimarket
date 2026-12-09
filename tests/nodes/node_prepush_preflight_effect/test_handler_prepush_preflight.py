@@ -246,3 +246,53 @@ def test_the_landing_branch_is_origin_head_when_the_request_names_no_base(
     )
     assert result.status == "refused"
     assert result.range_from == git(repo, "rev-parse", "main")
+
+
+def test_a_hook_killed_by_the_memory_cap_is_reported_as_memory_with_its_id(
+    tmp_path: Path,
+) -> None:
+    repo = make_repo(tmp_path, pre_push_hook("mypy-type-check", "sh -c 'kill -9 $$'"))
+    commit_change(repo)
+    result = evaluate(repo)
+    assert result.status == "refused"
+    assert [r.kind for r in result.refusals] == ["memory"]
+    assert result.refusals[0].hook_id == "mypy-type-check"
+    assert result.refusals[0].peak_rss_bytes is not None
+    assert result.refusals[0].peak_rss_bytes > 0
+    tail = result.report["error_tail"]
+    assert tail.startswith("pre-push mypy-type-check memory (peak ")
+    assert "MiB" in tail
+
+
+def test_a_failing_hook_whose_peak_reaches_the_cap_is_memory(tmp_path: Path) -> None:
+    hog = "python3 -c 'b = bytearray(120 * 1024 * 1024); b[::4096] = bytes(len(b[::4096])); raise SystemExit(1)'"
+    repo = make_repo(tmp_path, pre_push_hook("hog", hog))
+    commit_change(repo)
+    result = HandlerPrepushPreflight().handle(
+        ModelPrepushPreflightRequest(
+            worktree=str(repo), base_ref="main", memory_cap_bytes=100 * 1024 * 1024
+        )
+    )
+    assert [r.kind for r in result.refusals] == ["memory"]
+    assert (result.refusals[0].peak_rss_bytes or 0) >= 100 * 1024 * 1024
+
+
+def test_a_failing_hook_under_the_cap_is_a_finding_with_its_peak_recorded(
+    tmp_path: Path,
+) -> None:
+    repo = make_repo(
+        tmp_path, pre_push_hook("boundary", "sh -c 'echo new edge >&2; exit 1'")
+    )
+    commit_change(repo)
+    result = evaluate(repo)
+    assert [r.kind for r in result.refusals] == ["finding"]
+    assert result.refusals[0].peak_rss_bytes
+
+
+def test_a_clean_range_reports_the_measured_peak(tmp_path: Path) -> None:
+    repo = make_repo(tmp_path, pre_push_hook("fine", "true"))
+    commit_change(repo)
+    result = evaluate(repo)
+    assert result.status == "ok"
+    assert result.peak_rss_bytes
+    assert result.report["prepush"]["peak_rss_bytes"] == result.peak_rss_bytes
