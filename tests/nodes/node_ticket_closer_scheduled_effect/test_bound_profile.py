@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -86,9 +87,6 @@ def contract_schedule() -> ModelTicketCloserScheduleOverlay:
 def make_clone_root(tmp_path: Path) -> Path:
     scope = load_scope_overlay(PACKAGED_OVERLAY)
     (tmp_path / scope.pr_repositories[0].name / ".git").mkdir(parents=True)
-    state = tmp_path / ".claude_scratch" / "pr-watcher" / "state.json"
-    state.parent.mkdir(parents=True)
-    state.write_text("{}", encoding="utf-8")
     return tmp_path
 
 
@@ -100,13 +98,48 @@ def test_bound_profile_golden_builds_the_real_adapters(
         "omnimarket.nodes.node_ticket_closer_scheduled_effect.handlers.bound_profile.load_scope_overlay",
         lambda: load_scope_overlay(PACKAGED_OVERLAY),
     )
-    parts = bound_closer_parts(
-        contract_schedule(), {"TEST_HOME": str(tmp_path)}, clock=lambda: T0
-    )
+    parts = bound_closer_parts(contract_schedule(), {"TEST_HOME": str(tmp_path)})
     assert isinstance(parts, CloserParts)
     assert isinstance(parts.source, ContractCandidateSource)
     assert isinstance(parts.verifier, DodVerifyReader)
     assert isinstance(parts.writer, BusTicketDoneWriter)
+
+
+def test_bound_profile_merged_after_lane_end_candidate_comes_from_watcher_merges(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A ticket named only by a watcher merge is offered, whatever lane text says (OMN-26878)."""
+    make_clone_root(tmp_path)
+    scope = load_scope_overlay(PACKAGED_OVERLAY)
+    state = tmp_path / ".claude_scratch" / "pr-watcher" / "state.json"
+    state.parent.mkdir(parents=True, exist_ok=True)
+    state.write_text(
+        json.dumps(
+            {
+                "schema": scope.watcher_state_schema,
+                "repos": {},
+                "prs": {},
+                "last_tick": "2026-11-13T11:59:00Z",
+                "last_full_resync": "2026-11-13T11:30:00Z",
+                "merges": {
+                    "r#1": {
+                        "title": "OMN-26811: merged after its lane ended",
+                        "merged_at": "2026-11-12T10:00:00Z",
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        "omnimarket.nodes.node_ticket_closer_scheduled_effect.handlers.bound_profile.load_scope_overlay",
+        lambda: scope,
+    )
+    parts = bound_closer_parts(
+        contract_schedule(), {"TEST_HOME": str(tmp_path)}, clock=lambda: T0
+    )
+    assert isinstance(parts.source, ContractCandidateSource)
+    assert parts.source._contracts.contract_ids() == frozenset({"OMN-26811"})
 
 
 @pytest.mark.parametrize(
@@ -137,7 +170,7 @@ def test_bound_profile_refuses_naming_the_missing_thing(
         lambda: load_scope_overlay(PACKAGED_OVERLAY),
     )
     with pytest.raises(BoundProfileRefusedError) as excinfo:
-        bound_closer_parts(sched, environ, clock=lambda: T0)
+        bound_closer_parts(sched, environ)
     assert fragment in str(excinfo.value)
 
 
@@ -154,9 +187,7 @@ def test_bound_profile_refuses_when_scope_overlay_cannot_load(
         _raise,
     )
     with pytest.raises(BoundProfileRefusedError) as excinfo:
-        bound_closer_parts(
-            contract_schedule(), {"TEST_HOME": str(tmp_path)}, clock=lambda: T0
-        )
+        bound_closer_parts(contract_schedule(), {"TEST_HOME": str(tmp_path)})
     assert "scope overlay could not be loaded" in str(excinfo.value)
 
 
@@ -256,7 +287,7 @@ async def test_the_bound_parts_are_built_once_and_reused(
 
     built: list[int] = []
 
-    def fake(schedule: Any, environ: Any, clock: Any) -> CloserParts:
+    def fake(schedule: Any, environ: Any) -> CloserParts:
         built.append(1)
         return CloserParts(
             source=_EmptySource(),
@@ -287,9 +318,7 @@ def test_seam_the_bound_profile_builds_from_the_scope_overlay_the_node_ships(
         "omnimarket.nodes.node_ticket_closer_scheduled_effect.handlers.bound_profile.load_scope_overlay",
         lambda: shipped,
     )
-    parts = bound_closer_parts(
-        contract_schedule(), {"TEST_HOME": str(tmp_path)}, clock=lambda: T0
-    )
+    parts = bound_closer_parts(contract_schedule(), {"TEST_HOME": str(tmp_path)})
     assert isinstance(parts.source, ContractCandidateSource)
 
 
@@ -315,28 +344,8 @@ def test_bound_profile_refuses_when_no_scope_repository_is_cloned(
         lambda: load_scope_overlay(PACKAGED_OVERLAY),
     )
     with pytest.raises(BoundProfileRefusedError) as excinfo:
-        bound_closer_parts(
-            contract_schedule(), {"TEST_HOME": str(tmp_path)}, clock=lambda: T0
-        )
+        bound_closer_parts(contract_schedule(), {"TEST_HOME": str(tmp_path)})
     assert "no clone of any scope repository" in str(excinfo.value)
-
-
-def test_bound_profile_refuses_when_the_watcher_state_file_is_absent(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    make_clone_root(tmp_path)
-    (tmp_path / ".claude_scratch" / "pr-watcher" / "state.json").unlink()
-    monkeypatch.setattr(
-        "omnimarket.nodes.node_ticket_closer_scheduled_effect.handlers.bound_profile.load_scope_overlay",
-        lambda: load_scope_overlay(PACKAGED_OVERLAY),
-    )
-    with pytest.raises(BoundProfileRefusedError) as excinfo:
-        bound_closer_parts(
-            contract_schedule(), {"TEST_HOME": str(tmp_path)}, clock=lambda: T0
-        )
-    assert "the PR watcher state file is absent at its declared path" in str(
-        excinfo.value
-    )
 
 
 def test_status_line_counts_every_outcome_kind() -> None:
@@ -361,3 +370,15 @@ def test_status_line_counts_every_outcome_kind() -> None:
         == "STATUS ticket-closer candidates_read=true examined=4 flipped=1 "
         "held=1 verify_not_run=1 write_refused=1 unread=none"
     )
+
+
+def test_the_overlay_workspace_config_root_is_an_optional_declared_key() -> None:
+    base = yaml.safe_load(FIXTURE.read_text(encoding="utf-8"))
+    assert (
+        ModelTicketCloserScheduleOverlay.model_validate(base).workspace_config_root
+        is None
+    )
+    declared = ModelTicketCloserScheduleOverlay.model_validate(
+        {**base, "workspace_config_root": "/etc/onex/workspace-config"}
+    )
+    assert declared.workspace_config_root == "/etc/onex/workspace-config"

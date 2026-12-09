@@ -12,9 +12,17 @@ from __future__ import annotations
 
 import json
 import textwrap
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
+from omnibase_core.enums.enum_health_status_value import EnumHealthStatusValue
+
+from omnimarket.models.model_catalog_entry import ModelCatalogEntry
+from omnimarket.nodes.node_onex_setup_effect.cli_config_page import (
+    GivenModel,
+    provider_state,
+)
+from omnimarket.nodes.node_onex_setup_effect.cli_shell import say
 from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import (
     ModelTuiDoctorPage,
     tui_design,
@@ -128,20 +136,101 @@ def _reason(message: Any) -> str:
     return head.strip() if found else text
 
 
-def _sentence(message: Any, status: str, *, has_fix: bool = False) -> str:
+def _sentence(message: Any, status: str) -> str:
     """What the row says: a known code, start or setting first, then the
     message itself when it is safe, and never nothing for a row that needs
-    attention and names no fix (verify pass 2026-11-26)."""
+    attention (verify pass 2026-11-26)."""
     message = _reason(message)
     said = (
         _coded(message)
         or _started(message)
+        or _skipped(message)
         or _missing(message)
         or _safe_sentence(message, status)
     )
-    if not said and not has_fix and status in ("unhealthy", "degraded"):
+    if not said and status in ("unhealthy", "degraded"):
         return _g("fallback")
     return said
+
+
+def _skipped(message: Any) -> str | None:
+    """ "Skipped: no Kafka address set" said as "No Kafka address set.": the
+    row's mark already says skipped (A23 f3, item 5)."""
+    text = "" if message is None else str(message).strip()
+    marker = _g("skipped_marker")
+    if not text.startswith(marker):
+        return None
+    rest = text[len(marker) :].strip().rstrip(".")
+    if not rest:
+        return None
+    return f"{rest[0].upper()}{rest[1:]}."
+
+
+def _own_fix(message: Any) -> str:
+    """The check's own fix, when it is plain words a person can follow: no
+    path, address, quote, pipe or option (A23 item 25)."""
+    text = "" if message is None else str(message).strip()
+    _, found, fix = text.partition(f" {_g('fix_marker')}")
+    fix = fix.strip().rstrip(".")
+    unsafe = ("/", "\\", "`", "|", "<", "--", "_")
+    if not found or not fix or any(mark in fix for mark in unsafe):
+        return ""
+    return fix
+
+
+#: One row of the page: its status, name, sentence and fix.
+_Row = tuple[str, str, str, str]
+
+
+def provider_rows(
+    models: Sequence[ModelCatalogEntry], label: Callable[[str], str] | None = None
+) -> list[_Row]:
+    """One row per provider, from its models' last tests, with the fix (A23
+    item 25): a refused key is changed on Providers, a model that failed or is
+    not tested is tested on Models."""
+    groups: dict[str, list[GivenModel]] = {}
+    labels: dict[str, str] = {}
+    for entry in models:
+        labels.setdefault(entry.provider, entry.provider_label or entry.provider)
+        groups.setdefault(entry.provider, []).append(
+            GivenModel(entry.model_id, entry.status, entry.status_reason)
+        )
+    rows: list[_Row] = []
+    for provider, given in groups.items():
+        said, role = provider_state(given, say)
+        name = label(provider) if label else labels[provider]
+        if role == "success":
+            rows.append((EnumHealthStatusValue.HEALTHY.value, name, said, ""))
+            continue
+        refused = said == say("config_key_refused")
+        fix = _g("provider_fix_key" if refused else "provider_fix_test")
+        rows.append((EnumHealthStatusValue.UNHEALTHY.value, name, said, fix))
+    return rows
+
+
+def _plain_name(raw: str) -> str:
+    """A check's name in one style: a first capital, the rest lower case except
+    acronyms and product names ("Local model", "Python", "OpenRouter"); a
+    name the page lists is said as listed ("Sign-in")."""
+    known = _table("names")
+    if raw in known:
+        return known[raw]
+    text = raw
+    if text == text.lower() and any(mark in text for mark in "-_"):
+        text = text.replace("-", " ").replace("_", " ")
+    words = [
+        word.lower() if at and word[:1].isupper() and word[1:].islower() else word
+        for at, word in enumerate(text.split(" "))
+    ]
+    said = " ".join(words)
+    return said[:1].upper() + said[1:]
+
+
+def _rank(status: str) -> int:
+    """0 for a row that needs attention, 1 skipped, 2 passed."""
+    if status in ("unhealthy", "degraded"):
+        return 0
+    return 2 if status == "healthy" else 1
 
 
 def _mark_for(status: str) -> str:
@@ -160,8 +249,15 @@ def render_doctor_page(
     text: str | None = None,
     width: int = 140,
     raw: Any = None,
+    models: Sequence[ModelCatalogEntry] | None = None,
+    label: Callable[[str], str] | None = None,
 ) -> list[str]:
-    """Return the /doctor page as a list of text lines."""
+    """Return the /doctor page as a list of text lines.
+
+    ``models`` are the models set up, when read: each provider gets a row, and
+    the checks that wait for a model are left out while there is none. The
+    checks delegation does not need are listed apart and not counted (A23
+    item 25, AC137)."""
     report = _coerce(payload if payload is not None else text)
     from .plain_messages import plain_message
 
@@ -170,42 +266,63 @@ def render_doctor_page(
         sentence = plain_message(raw, what="read your setup", next_step="Run /doctor.")
         return [f"{title}  {sentence}"]
 
-    try:
-        total = int(report.get("total", len(report.get("checks", []))))
-    except (TypeError, ValueError):
-        total = len(report.get("checks", []))
-    try:
-        passed = int(report.get("passed", 0))
-    except (TypeError, ValueError):
-        passed = 0
-    try:
-        failed = int(report.get("failed", 0))
-    except (TypeError, ValueError):
-        failed = 0
-
-    template = _g("summary_all_good" if failed == 0 and total else "summary_attention")
-    summary = template.format(passed=passed, total=total, problems=failed)
-
-    # Pad title and summary apart like the mockup.
-    gap = max(1, width - len(title) - len(summary))
-    lines: list[str] = [title + (" " * gap) + summary]
-
     fix_prefix = _g("fix_prefix").rstrip()
     fixes = _table("fixes")
-
-    rows: list[tuple[str, str, str, str]] = []
+    optional = set(_page().optional)
+    waiting = (
+        set(_page().wait_for_model) if models is not None and not models else set()
+    )
+    needed: list[_Row] = []
+    apart: list[_Row] = []
     for check in report.get("checks", []) or []:
         if not isinstance(check, Mapping):
             continue
         status = str(check.get("status", "")).lower()
         raw_name = str(check.get("name", "")).strip()
+        if raw_name in waiting:
+            continue
         name = raw_name
         if "_" in name:  # a raw identifier becomes plain words
             name = name.replace("_", " ").capitalize()
-        # Only a fix this page can name: /config cannot start Docker.
-        fix = fixes.get(raw_name, "") if status != "healthy" else ""
-        sentence = _sentence(check.get("message"), status, has_fix=bool(fix))
-        rows.append((_mark_for(status), name, sentence, fix))
+        # A fix this page can name (/config cannot start Docker), else the
+        # check's own plain one; a problem always has one (AC137).
+        fix = ""
+        if status != "healthy":
+            fix = fixes.get(raw_name, "") or _own_fix(check.get("message"))
+            if not fix and status in ("unhealthy", "degraded"):
+                fix = _g("fix_unknown")
+        sentence = _sentence(check.get("message"), status)
+        (apart if raw_name in optional else needed).append(
+            (status, name, sentence, fix)
+        )
+    if models:
+        needed.extend(provider_rows(models, label))
+    # What needs attention first, then what was skipped, then what passed, so
+    # the first screen holds the problems (A23 f3, item 1).
+    needed.sort(key=lambda row: _rank(row[0]))
+
+    attention = sum(status in ("unhealthy", "degraded") for status, *_ in needed)
+    passed = sum(status == "healthy" for status, *_ in needed)
+    skipped = len(needed) - attention - passed
+    key = "summary_all_good"
+    if attention:
+        key = "summary_attention_one" if attention == 1 else "summary_attention"
+    summary = _g(key).format(
+        problems=attention,
+        passed=passed,
+        skipped_note=_g("summary_skipped").format(skipped=skipped) if skipped else "",
+        total=len(needed),
+    )
+
+    # Pad title and summary apart like the mockup.
+    gap = max(1, width - len(title) - len(summary))
+    lines: list[str] = [title + (" " * gap) + summary]
+
+    rows = [
+        (_mark_for(status), _plain_name(name), sentence, fix)
+        for status, name, sentence, fix in [*needed, *apart]
+    ]
+    optional_from = len(needed)
 
     # One column each for the mark, the name and the sentence.
     mark_width = max((len(mark) for mark, _, _, _ in rows), default=0)
@@ -214,9 +331,11 @@ def render_doctor_page(
     # the marks (verify pass 2026-11-26, 80 columns).
     indent = mark_width + 2 + name_width + 2
     room = width - indent
-    for mark, name, sentence, fix in rows:
+    for at, (mark, name, sentence, fix) in enumerate(rows):
+        if at == optional_from:
+            lines.extend(["", _g("heading_optional")])
         # A no-break space keeps "fix: /config" in one piece when it wraps.
-        fix_said = f"{fix_prefix}\u00a0{fix}" if fix else ""
+        fix_said = f"{fix_prefix}\u00a0{fix.rstrip('.')}." if fix else ""
         said = "  ".join(part for part in (sentence, fix_said) if part)
         head = f"{mark:<{mark_width}}  {name:<{name_width}}  "
         if len(head) + len(said) <= width or room < 20:

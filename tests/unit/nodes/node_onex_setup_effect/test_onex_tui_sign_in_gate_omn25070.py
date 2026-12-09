@@ -401,10 +401,12 @@ async def test_g15_the_pointer_is_on_the_choice_enter_takes(disk: _Disk) -> None
     app = _app(_Onex(disk))
     async with app.run_test() as pilot:
         await pilot.pause(0.3)
-        assert _rows(app, "#gate-choices") == ["> Login", "  Exit"]
+        # AC25 (D+) replaced the AC20 marker: the tinted row is the highlight.
+        assert _rows(app, "#gate-choices") == ["  Sign in", "  Quit"]
+        assert app.screen.query_one("#gate-choices", OptionList).highlighted == 0
         await pilot.press("down")
         await pilot.pause(0.2)
-        assert _rows(app, "#gate-choices") == ["  Login", "> Exit"]
+        assert app.screen.query_one("#gate-choices", OptionList).highlighted == 1
 
 
 async def test_g15_the_signed_in_box_points_the_same_way(disk: _Disk) -> None:
@@ -414,7 +416,9 @@ async def test_g15_the_signed_in_box_points_the_same_way(disk: _Disk) -> None:
         await pilot.pause(0.4)
         await app._shortcut("login")
         await pilot.pause(0.3)
-        assert _rows(app, "#si-choices") == ["> Sign in again", "  Close"]
+        # AC25 (D+) replaced the AC20 marker.
+        assert _rows(app, "#si-choices") == ["  Sign in again", "  Close"]
+        assert app.screen.query_one("#si-choices", OptionList).highlighted == 0
 
 
 # G18 a failure hides its reason; G19 a sign-out elsewhere is not noticed;
@@ -441,7 +445,7 @@ async def test_g18_a_failure_gives_a_next_step_without_raw_output(disk: _Disk) -
         await pilot.pause()
         said = _said(app)
         assert "the code [b]expired[/b]." not in said
-        assert "Choose Login to try again" in said
+        assert "Choose Sign in to try again" in said
         assert "Traceback" not in said
         box = app.screen.query_one("#gate-choices")
         assert box.display
@@ -705,7 +709,8 @@ async def test_a1_a_sign_out_never_says_delegating(
         assert says in line
         # A sign-in waits minutes and can be cancelled; a sign-out takes a moment
         # and reads like a test with a timer (operator 2026-12-01).
-        assert ("esc to cancel" in line) is (command == "login")
+        # Amended 2026-12-06 (key audit 2, review): esc cancel, as everywhere.
+        assert ("esc cancel" in line) is (command == "login")
         assert (re.search(r"\d+s", line) is not None) is (command == "login")
         for word in ("Delegating", "Your task", "best model"):
             assert word not in line
@@ -771,8 +776,9 @@ _VERSIONS = [
     ("0.0.2", True),
     ("0.0.1.post1", False),
     ("0.0.1", False),
-    ("not a version", False),
-    (None, False),
+    # A version that cannot be read asks for a sign-in: the rule fails closed (amendment 8).
+    ("not a version", True),
+    (None, True),
 ]
 
 
@@ -822,7 +828,7 @@ def test_b3_the_release_dashboards_local_open_requires_sign_in(
         cli_dashboard._open_local(False)
 
 
-@pytest.mark.parametrize("version", [None, "0.0.1.post1"])
+@pytest.mark.parametrize("version", ["0.0.1.post1"])
 async def test_b4_a_sign_out_without_the_beta_asks_nothing(
     disk: _Disk, monkeypatch: pytest.MonkeyPatch, version: str | None
 ) -> None:
@@ -842,7 +848,7 @@ async def test_b4_a_sign_out_without_the_beta_asks_nothing(
 async def test_b3_signed_out_without_the_beta_the_dashboard_tab_opens(
     disk: _Disk, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _installed(monkeypatch, None)
+    _installed(monkeypatch, "0.0.1.post1")
     app = _app(_Onex(disk))
     async with app.run_test(size=(140, 44)) as pilot:
         await app.workers.wait_for_complete()

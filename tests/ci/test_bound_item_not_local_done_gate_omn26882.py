@@ -21,7 +21,7 @@ CONTRACTS = sorted(
     (Path(__file__).resolve().parents[2] / "contracts").glob("OMN-*.yaml")
 )
 SCOPE_TOKEN = "local_done_gate"
-DOD_BLOCK = re.compile(r"(?ms)^dod_evidence:\s*\n(.*?)(?=^\S|\Z)")
+DOD_BLOCK = re.compile(r"(?ms)^dod_evidence:\s*\n(.*?)(?=^[^\s-]|\Z)")
 
 
 def _scoped_bound_items(path: Path) -> list[str]:
@@ -64,3 +64,13 @@ def test_the_scan_catches_a_bound_item_scoped_to_the_local_gate(
     ok.write_text("dod_evidence:\n  - id: y\n    binds_ac: AC1\n", encoding="utf-8")
     assert _scoped_bound_items(bad) == ["x"]
     assert _scoped_bound_items(ok) == []
+
+
+def test_the_scan_reads_items_written_at_column_zero(tmp_path: Path) -> None:
+    bad = tmp_path / "OMN-3.yaml"
+    bad.write_text(
+        "dod_evidence:\n- id: z\n  execution_scope: local_done_gate\n"
+        "  binds_ac:\n  - AC3\nemergency_bypass:\n  enabled: false\n",
+        encoding="utf-8",
+    )
+    assert _scoped_bound_items(bad) == ["z"]

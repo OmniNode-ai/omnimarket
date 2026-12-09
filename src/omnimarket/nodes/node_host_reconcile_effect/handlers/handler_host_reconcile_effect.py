@@ -1051,11 +1051,39 @@ class _ReconcilePass:
             return str(moved), f"{shadow} does not resolve to {wrapper} after linking"
         return str(moved), ""
 
+    def absent_shadow_fact(self, shadow: Path, wrapper: Path) -> ModelPathShadowFact:
+        """Create the wrapper link in repair mode when ``~/.local/bin/onex`` is absent (OMN-26890).
+
+        omnibase_core 0.47.85 removed the venv console script and nothing recreated the
+        link, so the bare name resolved to no onex at all. Check mode only reports it.
+        """
+        link_error = ""
+        if self.request.mode == "repair":
+            try:
+                shadow.parent.mkdir(parents=True, exist_ok=True)
+                shadow.symlink_to(wrapper)
+            except OSError as exc:
+                link_error = str(exc)
+        linked = shadow.is_symlink() and shadow.resolve() == wrapper.resolve()
+        return ModelPathShadowFact(
+            shadow=str(shadow),
+            wrapper=str(wrapper),
+            wrapper_resolved=str(wrapper.resolve()),
+            is_symlink=shadow.is_symlink(),
+            resolved=str(shadow.resolve()) if shadow.is_symlink() else "",
+            points_to_wrapper=linked,
+            is_absent=True,
+            created=linked and self.request.mode == "repair",
+            link_error=link_error,
+        )
+
     def guards(self) -> None:
         home = self.env.get("HOME")
         if home:
             shadow, wrapper = Path(home) / ".local/bin/onex", self.scripts / "onex"
-            if shadow.exists() or shadow.is_symlink():
+            if not (shadow.exists() or shadow.is_symlink()) and wrapper.is_file():
+                self.facts.append(self.absent_shadow_fact(shadow, wrapper))
+            elif shadow.exists() or shadow.is_symlink():
                 is_symlink = shadow.is_symlink()
                 # The old guard resolves paths only for a symlink. A regular
                 # shadow must still be reported even if the wrapper cannot resolve.

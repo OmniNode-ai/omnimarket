@@ -243,6 +243,8 @@ def executable_hits(
 ) -> tuple[ModelCensusHit, ...]:
     if is_skipped(path, overlay) or not is_code(path, text, overlay):
         return ()
+    if any(re.search(p, path) for p in overlay.quotation_paths):
+        return ()
     bare, cited = _patterns(overlay)
     writers = [re.compile(marker) for marker in overlay.writer_markers]
     hits: list[ModelCensusHit] = []
