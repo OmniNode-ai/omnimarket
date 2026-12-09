@@ -5,7 +5,6 @@ name: node_work_ledger_graph_query_effect
 contract_version: {major: 1, minor: 0, patch: 0}
 node_type: effect
 node_version: {major: 1, minor: 0, patch: 0}
-runtime_profiles: [main]
 description: >
   Answers five typed queries over a work ledger graph given inline or as a
   JSON file (the file read is the effect): open_prs_no_live_owner (open PRs

@@ -56,3 +56,10 @@ dod_evidence:
   - check_type: command
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-25483 --kind test -- uv run pytest tests/test_golden_chain_node_work_ledger_graph_query_effect.py tests/unit/nodes/node_work_ledger_graph_compute tests/unit/nodes/node_work_ledger_graph_query_effect -q --no-cov -n 0 -p no:randomly
     cwd: .
+- id: dod-omn25483-no-runtime-profile-shadow
+  description: The query effect contract declares its runtime profile only under descriptor, so no top-level runtime_profiles shadows it (red at the prior head, green after).
+  source: manual
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/validation/test_no_toplevel_runtime_profiles_shadow.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
