@@ -17,6 +17,9 @@ Failure modes:
 from __future__ import annotations
 
 import json
+import socket
+import struct
+import sys
 import threading
 import time
 from collections.abc import Iterator
@@ -89,7 +92,13 @@ class _Server:
             def log_message(self, *_args: object) -> None:
                 return
 
-        self.http = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        class Quiet(ThreadingHTTPServer):
+            def handle_error(self, request: Any, client_address: Any) -> None:
+                """A client that timed out and left is the point of a slow server."""
+                if not isinstance(sys.exc_info()[1], ConnectionError):
+                    super().handle_error(request, client_address)
+
+        self.http = Quiet(("127.0.0.1", 0), Handler)
         self.base = f"http://127.0.0.1:{self.http.server_address[1]}"
 
 
@@ -374,3 +383,20 @@ def test_the_app_rechecks_with_the_routers_own_check(
     _declare(state, "http://127.0.0.1:9", failed_at=_NOW)
     assert app().recheck_local() == ()
     assert asked == [True]
+
+
+def test_a_client_that_hung_up_leaves_nothing_on_stderr(
+    fake: _Server, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A slow reply to a client that left must not print into a later test.
+
+    The handler thread outlives the test that started it; its traceback went to
+    whatever stderr the next test held, and a CLI test read it as output.
+    """
+    fake.delay = 0.3
+    host, port = fake.http.server_address[:2]
+    with socket.create_connection((str(host), port)) as client:
+        client.sendall(b"GET /v1/models HTTP/1.1\r\nHost: x\r\n\r\n")
+        client.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+    time.sleep(0.8)
+    assert capfd.readouterr().err == ""

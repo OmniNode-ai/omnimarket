@@ -364,6 +364,8 @@ class JobLogCacheTransport:
                     clock=self.clock,
                 )
                 response = transport.send_bytes_window_sync(request, window=window)
+                if response.status == 404:
+                    self._refuse_run_id(transport)
                 if response.status != 200 or response.over_limit:
                     error = (
                         GitHubNotFoundError
@@ -394,6 +396,23 @@ class JobLogCacheTransport:
             return meta
         finally:
             temporary.unlink(missing_ok=True)
+
+    def _refuse_run_id(self, transport: GitHubReadTransportProtocol) -> None:
+        """Name the jobs when a 404 job id is really a workflow run id of this repo."""
+        run_id = self.request.job_id
+        listing = transport.send_sync(
+            ModelGithubHttpRequest(
+                method="GET",
+                path=(
+                    f"/repos/{self.request.repo}/actions/runs/{run_id}/jobs"
+                    "?filter=all&per_page=100&page=1"
+                ),
+            )
+        )
+        jobs = (listing.body or {}).get("jobs") if listing.status == 200 else None
+        if isinstance(jobs, list) and jobs:
+            ids = ", ".join(str(job["id"]) for job in jobs if "id" in job)
+            raise GitHubTransportError(f"this is a run id; its jobs are: {ids}")
 
     def send_sync(self, request: ModelGithubHttpRequest) -> ModelGithubHttpResponse:
         # Step selection needs the job's completed step timestamps as well as bytes.

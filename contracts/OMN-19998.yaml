@@ -173,6 +173,8 @@ requirements:
     statement: The Claude pool rotation tick retries a dropped or slow ssh connection to the marks source instead of ending exit 3.
   - id: req-omn19998-lab-host-row-lane-env
     statement: A lab host row may declare lane_env, the variables set in the environment of a lane that runs on the host, so the overlay that declares them loads.
+  - id: req-omn19998-job-log-run-id
+    statement: A job-log read that gets a 404 on an id that is a run id of the repo names the run's job ids.
   - id: req-omn19998-venv-built-aside
     statement: The installer's start check rebuilds a project's venv beside the live one and swaps it in, so no reader sees a half-written package.
     acceptance:
@@ -1209,6 +1211,14 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/unit/lab_work/test_lab_host_row_lane_env.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn19998-job-log-run-id
+    description: 'A gateway job-log read that gets a 404 on an id that is a run id of the repo fails with "this is a run id; its jobs are: <ids>" (run 46802802764 style input); a 404 on an id that is no run id keeps "job log not cached: HTTP 404". At the merge base the new tests fail; with the change they pass. This scoped proof does not assert the live dev gateway. This change delivers none of the three live criteria AC1 to AC3 of the umbrella ticket; they are delivered by the landing controller work already merged.'
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_github_repo_gateway_effect/test_job_log_run_id_404.py tests/nodes/node_github_repo_gateway_effect/test_job_log_fill_on_miss.py -q --no-cov -n 0 -p no:randomly
         cwd: .
   - id: dod-omn19998-venv-built-aside
     description: The installer start check builds the project venv in a sibling directory with uv sync and swaps it in with one exchange, then probes with --no-sync; a reader loop never sees the module missing, a failed sync leaves the live venv untouched, an unchanged lock is not rebuilt. At the base the new tests fail (no aside builder; the start check runs uv run --frozen, which syncs in place).

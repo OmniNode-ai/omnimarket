@@ -33,8 +33,10 @@ from omnimarket.nodes.node_github_repo_gateway_effect.handlers import (
 )
 from tests.nodes.node_github_repo_gateway_effect.recorded_transport import (
     BytesExchange,
+    JsonExchange,
     RecordedGatewayTransport,
     get,
+    json_response,
 )
 
 pytestmark = pytest.mark.unit
@@ -188,7 +190,16 @@ def test_job_log_fill_of_a_missing_log_is_a_typed_not_found_and_caches_nothing(
 ):
     _cache_at(tmp_path, monkeypatch)
     transport = RecordedGatewayTransport(
-        [BytesExchange(get(PATH), 404, b"Not Found", 64 * 1024 * 1024, "window")]
+        [
+            BytesExchange(get(PATH), 404, b"Not Found", 64 * 1024 * 1024, "window"),
+            # OMN-19998: a 404 is checked against the run ids of the repo; this is none.
+            JsonExchange(
+                get(
+                    f"/repos/{REPO}/actions/runs/{JOB}/jobs?filter=all&per_page=100&page=1"
+                ),
+                json_response({"message": "Not Found"}, status=404),
+            ),
+        ]
     )
     _wire_gateway(monkeypatch, transport)
     output = asyncio.run(
