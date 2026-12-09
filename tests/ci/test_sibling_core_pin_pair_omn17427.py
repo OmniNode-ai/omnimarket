@@ -84,6 +84,7 @@ INFRA_CORE_TAGS: tuple[tuple[str, str], ...] = (
     ("5e0a666bc857", "dev-20261129034636-6b3bad5d9476"),
     ("306a044050b5", "dev-20261129034636-6b3bad5d9476"),
     ("e216c16caf18", "dev-20261206152635-2c741fd4bdc5"),
+    ("f7938542dda8", "dev-20261208172827-e5ce777be567"),
 )
 
 _GIT_SOURCE = re.compile(
