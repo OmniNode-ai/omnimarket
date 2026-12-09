@@ -288,3 +288,11 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/test_omn26316_session_record_bus.py tests/test_omn22468_session_files_port.py -q --no-cov -p no:randomly
     cwd: .
+- id: dod-omn26316-goal-scope-store-only
+  description: 'The goal ticket rule read with the settings store injected answers from the store alone: a store holding the record answers, a store with no record refuses naming the settings store and the overlay id, an unreadable store refuses naming both, and the overlay file root and the plugin clone copy are never read. It binds none of the four acceptance criteria of the ticket.'
+  source: manual
+  binds_ac: []
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest src/omnimarket/nodes/node_goal_scope_admission_compute/tests/test_goal_scope_store_only.py src/omnimarket/nodes/node_goal_scope_admission_compute/tests/test_goal_scope_overlay_settings_store.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
