@@ -8,6 +8,7 @@ from datetime import timedelta
 from pathlib import Path
 
 import pytest
+import yaml
 from click.testing import CliRunner
 
 from omnimarket.nodes.node_agent_message_client_effect.adapter_agent_hub_room import (
@@ -213,3 +214,30 @@ def test_command_refuses_a_remote_hub_with_exit_2(tmp_path: Path) -> None:
     assert result.exit_code == 2
     assert "loopback" in result.output
     assert not (tmp_path / "state.json").exists()
+
+
+_RELAY_MODULE = (
+    "omnimarket.nodes.node_agent_message_client_effect.handlers.handler_agent_hub_relay"
+)
+
+
+def test_contract_binds_the_relay_without_routing_it_at_boot() -> None:
+    """The relay is bound by its in-process entrypoint, never by a routed operation.
+
+    The relay's room and runtime are not boot-injectable, so a handler_routing entry would
+    quarantine it at runtime boot; the contract still binds it so the file shape gate holds.
+    """
+    import omnimarket.nodes.node_agent_message_client_effect as node_pkg
+
+    contract = yaml.safe_load(
+        (Path(node_pkg.__file__).parent / "contract.yaml").read_text()
+    )
+    routed = [
+        entry["handler"]["module"]
+        for entry in contract["handler_routing"]["handlers"] or []
+    ]
+    assert _RELAY_MODULE not in routed
+    assert contract["in_process_entrypoint"]["handler"]["module"] == _RELAY_MODULE
+    assert (
+        contract["in_process_entrypoint"]["handler"]["name"] == "HandlerAgentHubRelay"
+    )

@@ -111,3 +111,12 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/cli/test_agent_hub_relay.py -q -m unit -n 0 --no-cov -p no:cacheprovider
     cwd: .
+- id: dod-omn26583-relay-contract-binding
+  binds_ac:
+  - AC4
+  description: 'The Agent Hub relay handler is bound by the node contract through in_process_entrypoint and is not a routed operation, so every handler_routing target stays boot-resolvable; the relay adapter keeps its one loopback HTTP call marked for the imperative contract guard.'
+  source: manual
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/test_handler_routing_boot_resolvable.py tests/cli/test_agent_hub_relay.py -q -m unit -n 0 --no-cov -p no:cacheprovider
+    cwd: .
