@@ -4,6 +4,10 @@ title: The merge sweep's plan turns each red change's remedy into a landing comm
 summary: node_merge_sweep_plan_compute returns landing_commands beside its lanes. Each is a ModelPrLandingGithubRequest in dry_run mode with a once-per-head idempotency key and a reason; cancelled-latest plans rerun_runs, draft-era and stale-base-sql plan one update_branch per base, workflow-scope-arm and green-unarmed chain heads plan arm_auto_merge or enqueue, in-progress and real plan none. A plan request asking for enforce is refused. The reading models gain head, base, node id, queue and issued-command facts that OMN-21070 fills from live state; fixtures supply them now.
 is_seam_ticket: true
 interface_change: true
+delivers:
+  - AC1
+  - AC2
+  - AC3
 interfaces_touched:
   - public_api
   - topics
