@@ -53,6 +53,10 @@ handler_routing:
   routing_strategy: operation_match
   default_handler: omnimarket.nodes.node_agent_message_client_effect.handlers.handler_agent_message_read:HandlerAgentMessageRead
   handlers:
+    - operation: send_agent_message
+      handler:
+        name: HandlerAgentMessageSend
+        module: omnimarket.nodes.node_agent_message_client_effect.handlers.handler_agent_message_send
     - operation: relay_agent_hub
       handler:
         name: HandlerAgentHubRelay
