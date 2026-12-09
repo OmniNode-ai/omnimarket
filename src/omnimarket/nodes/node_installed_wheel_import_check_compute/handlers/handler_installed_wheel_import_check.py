@@ -115,11 +115,11 @@ class _ModuleLevelImports(ast.NodeVisitor):
             for handler in node.handlers
         )
         self._guarded += int(guarded)
-        for child in node.body:
-            self.visit(child)
+        for statement in node.body:
+            self.visit(statement)
         self._guarded -= int(guarded)
-        for child in (*node.handlers, *node.orelse, *node.finalbody):
-            self.visit(child)
+        for other in (*node.handlers, *node.orelse, *node.finalbody):
+            self.visit(other)
 
     def visit_Import(self, node: ast.Import) -> None:
         if not self._guarded:

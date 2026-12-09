@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Final
 
 from omnimarket.models.installed_wheel_import_check import (
-    ModelImportFailure,
+    ModelImportProbeOutcome,
     ModelInstalledWheelImportCheckInput,
     ModelSourceModule,
 )
@@ -122,18 +122,18 @@ class HandlerInstalledWheelImportGather:
         shipped = sorted({m.split(".")[0] for m in modules})
         return ModelInstalledWheelImportCheckInput(
             wheel_modules=tuple(modules),
-            import_failures=tuple(ModelImportFailure(**f) for f in probe["failures"]),
+            import_failures=probe.failures,
             sources=tuple(self._sources(root, shipped)),
             shipped_packages=tuple(shipped),
             declared_distributions=tuple(declared),
-            resolved_import_names=tuple(probe["resolved_import_names"]),
+            resolved_import_names=probe.resolved_import_names,
             stdlib_modules=tuple(sorted(sys.stdlib_module_names)),
         )
 
     @staticmethod
     def _probe(
         venv_python: str, modules: list[str], dist: str
-    ) -> dict[str, list[dict[str, str]] | list[str]]:
+    ) -> ModelImportProbeOutcome:
         with tempfile.TemporaryDirectory() as empty:
             done = subprocess.run(
                 [venv_python, "-I", "-c", _PROBE, json.dumps(modules), dist],
@@ -147,7 +147,9 @@ class HandlerInstalledWheelImportGather:
             raise RuntimeError(
                 f"the import probe exited {done.returncode} in the clean venv: {done.stderr[-2000:]}"
             )
-        return json.loads(done.stdout.strip().splitlines()[-1])
+        return ModelImportProbeOutcome.model_validate_json(
+            done.stdout.strip().splitlines()[-1]
+        )
 
     @staticmethod
     def _sources(root: Path, shipped: list[str]) -> list[ModelSourceModule]:
