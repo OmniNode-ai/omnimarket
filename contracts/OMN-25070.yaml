@@ -130,7 +130,7 @@ context:
         criterion_hash: 60b59d8ce7c13df5e834038feeb0f44bf20ba2e3f2a05b765e4273e0289d2a1d
         proposed_by: claude-c986ee6c
       - label: AC28
-        criterion_hash: a2cf64efea94d13e1c08c4074e370e75bb1323805f0fc6868646749bfc7eeb5b
+        criterion_hash: 11c692b4b0c2b4ddc2272f814fb631ad7a8dcd555d365b97f06f52f4dae6b538
         proposed_by: claude-c986ee6c
       - label: AC29
         criterion_hash: e26f26f7e5e68af1ec227b9e8f4896d1f1878e8753c9ae33b6fdab4f22cb8396

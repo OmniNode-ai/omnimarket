@@ -12,7 +12,7 @@ own item. No criterion line is edited.
 Amended 2026-12-08 (OMN-25070 amendment 6): the ticket now also carries AC25 to AC35.
 AC25 and AC27 to AC33 are delivered on this branch and pinned by hash in the record of
 dod-omn25070-installer-opencode, quoted below as the live ticket has them. AC26 (the
-dev.omninode.ai half needs omniweb deployed), AC34 (onex uninstall is not registered yet)
+dev.omninode.ai half needs the website deployed), AC34 (onex uninstall is not registered yet)
 and AC35 (the recording) are pinned in the change that finishes each, so they are left
 out of this fixture until then.
 """
@@ -91,7 +91,7 @@ INSTALLER = {
     "AC28": (
         "AC28: The installer has no onex version written in it: it installs the latest "
         "omninode-onex on the package index unless --version <version> is given, so an onex "
-        "release needs no [dev.omninode.ai](<http://dev.omninode.ai>) or omninode_infra "
+        "release needs no [dev.omninode.ai](<http://dev.omninode.ai>) or deployment repository "
         "change. -- falsifier: uv run pytest tests/e2e/test_setup_packaged_journey.py -q -k "
         "installer_follows_index_latest (new), where a local index publishes a newer test "
         "version and the unchanged script installs it, and --version installs the older one"
