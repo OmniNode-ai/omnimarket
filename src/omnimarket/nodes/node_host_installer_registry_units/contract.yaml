@@ -1154,6 +1154,76 @@ units:
       ONEX_WORKSPACE_CONFIG_ROOT: "{workspace_config_root}"
     evidence_file: .local/state/omni/c16-receipt-identity-check/last-run.json
     state_directory: .onex_state/c16-receipt-identity-check
+  # The C15 chain canary check cadence (node_c15_check_trigger_effect, OMN-26963), every 3600 s on a Linux lab host: a systemd user
+  # service and timer. One tick publishes one command on onex.cmd.platform.chain-canary-check.v1; omnibase_infra's
+  # node_chain_canary_check_effect runs the canary and publishes its verdict on onex.evt.platform.chain-canary-checked.v1. The gateway
+  # URL, tenant and the optional broker, DSN variable names and budgets are read from the unit's environment file, placed on the host by
+  # its operator and never by this contract; a tick missing one required input publishes nothing and exits 3. The 60 s run limit is
+  # the node contract's timeout_ms (the tick only publishes) and is under the 3600 s interval. The probe runs the module's start check.
+  c15-chain-canary-check-systemd:
+    platform: systemd
+    kind: registry_module_tick
+    label: onex-c15-chain-canary-check
+    template: templates/onex-registry-module-tick.service.tmpl
+    timer_template: templates/onex-registry-module-tick.timer.tmpl
+    schedule:
+      start_interval: 3600
+      run_timeout_s: 60
+      run_at_load: false
+      description: every 3600 s
+    registry_project: omnimarket
+    tick_no_sync: true
+    probe_argv: ["--probe"]
+    interpreter_candidates:
+      - /usr/bin/python3.12
+      - /usr/bin/python3.13
+      - /usr/local/bin/python3.13
+    module: omnimarket.nodes.node_c15_check_trigger_effect.runtime_c15_check_trigger_tick
+    entry_file: src/omnimarket/nodes/node_c15_check_trigger_effect/runtime_c15_check_trigger_tick.py
+    project_path_override:
+      request_field: project_path
+      requires: clean git checkout that carries entry_file
+    environment_file: .config/onex/c15-chain-canary-check.env
+    environment:
+      OMNIBASE_PATH: "{registry_root}"
+      ONEX_WORKSPACE_CONFIG_ROOT: "{workspace_config_root}"
+    evidence_file: .local/state/omni/c15-chain-canary-check/last-run.json
+    state_directory: .onex_state/c15-chain-canary-check
+  # The C28 consumer flow check cadence (node_c28_check_trigger_effect, OMN-26963), every 1800 s on a Linux lab host: a systemd user
+  # service and timer. One tick publishes one command on onex.cmd.platform.c28-consumer-flow-check.v1; omnibase_infra's
+  # node_c28_consumer_flow_effect reads the lane and publishes its verdict on onex.evt.platform.c28-consumer-flow-checked.v1. The
+  # compose project and runtime URL are read from the unit's environment file, placed on the host by its operator and never by this
+  # contract; a tick missing one publishes nothing and exits 3. The 60 s run limit is the node contract's timeout_ms (the tick only
+  # publishes) and is under the 1800 s interval. The probe runs the module's start check.
+  c28-consumer-flow-check-systemd:
+    platform: systemd
+    kind: registry_module_tick
+    label: onex-c28-consumer-flow-check
+    template: templates/onex-registry-module-tick.service.tmpl
+    timer_template: templates/onex-registry-module-tick.timer.tmpl
+    schedule:
+      start_interval: 1800
+      run_timeout_s: 60
+      run_at_load: false
+      description: every 1800 s
+    registry_project: omnimarket
+    tick_no_sync: true
+    probe_argv: ["--probe"]
+    interpreter_candidates:
+      - /usr/bin/python3.12
+      - /usr/bin/python3.13
+      - /usr/local/bin/python3.13
+    module: omnimarket.nodes.node_c28_check_trigger_effect.runtime_c28_check_trigger_tick
+    entry_file: src/omnimarket/nodes/node_c28_check_trigger_effect/runtime_c28_check_trigger_tick.py
+    project_path_override:
+      request_field: project_path
+      requires: clean git checkout that carries entry_file
+    environment_file: .config/onex/c28-consumer-flow-check.env
+    environment:
+      OMNIBASE_PATH: "{registry_root}"
+      ONEX_WORKSPACE_CONFIG_ROOT: "{workspace_config_root}"
+    evidence_file: .local/state/omni/c28-consumer-flow-check/last-run.json
+    state_directory: .onex_state/c28-consumer-flow-check
   # The C31 local dashboard parity probe (node_c31_local_dashboard_parity_probe_effect, OMN-19966), once a day on a Linux lab host:
   # a systemd user service and timer. One run seeds a measured fixture delegation in a scratch HOME, starts the real `onex dashboard`
   # there, reads the served Runs exposure and Overview's savings figure with the session bearer token and compares them with
@@ -1233,9 +1303,23 @@ units:
     # (the dev OpenRouter tier's own read). The dev runtime resolves that reference through the resolver config it mounts
     # (/app/data/delegation/secret_resolver.yaml) and the lane's Infisical login; the unit carries the same two by
     # declaration: the dev lane's resolver config (unit_settings/delegation-check-probe-secret-resolver.dev.yaml, names and
-    # folders only) and the host's own machine identity file, which holds the INFISICAL_* login. Measured on h051
-    # (q-fallthru-133000): with neither, the reference resolved to nothing.
-    environment_file: .omnibase/.env
+    # folders only) and the INFISICAL_* login. Measured on h051 (q-fallthru-133000): with neither, the reference resolved
+    # to nothing. OMN-27054 (operator rulings 2026-12-08T13:10:12Z and 13:15:15Z): the login is no longer loaded from the
+    # host env file by an EnvironmentFile line. The unit starts through the host store reader, which signs in with the
+    # host's bootstrap identity file, reads the five names from these store keys under the host prefix (the request's
+    # host_name, upper-cased) and hands them to the program; the program starts only when every name answers.
+    store_environment:
+      reader: "{registry_root}/omnibase_infra/src/omnibase_infra/nodes/node_setup_local_provision_effect/runtime_host_store_env.py"
+      interpreter: /usr/bin/python3
+      identity_file: .omnibase/.env
+      folder: /shared/env
+      timeout_s: 10
+      names:
+        INFISICAL_ADDR: "{host_prefix}_DELEGATION_CHECK_PROBE_INFISICAL_ADDR"
+        INFISICAL_PROJECT_ID: "{host_prefix}_DELEGATION_CHECK_PROBE_INFISICAL_PROJECT_ID"
+        INFISICAL_ENVIRONMENT_SLUG: "{host_prefix}_DELEGATION_CHECK_PROBE_INFISICAL_ENVIRONMENT_SLUG"
+        INFISICAL_CLIENT_ID: "{host_prefix}_DELEGATION_CHECK_PROBE_INFISICAL_CLIENT_ID"
+        INFISICAL_CLIENT_SECRET: "{host_prefix}_DELEGATION_CHECK_PROBE_INFISICAL_CLIENT_SECRET"
     # OMN-26043: the settings store reader keeps the probe's two settings rows (delegation_check_responders and
     # delegation_check_gateway) in its snapshot directory, which has the layout of a root of node settings. It is appended
     # as the last root, so every root declared above still answers first. With it absent the probe found neither row (measured on h051).
