@@ -12094,6 +12094,7 @@
         "node_session_context_sources_effect",
         "node_work_ledger_append_effect",
         "node_work_ledger_emit_effect",
+        "node_work_ledger_graph_query_effect",
         "node_work_ledger_query_effect",
         "node_work_ledger_seq_gap_effect",
         "node_work_ledger_snapshot_compute",

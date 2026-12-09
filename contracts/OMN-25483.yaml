@@ -2,6 +2,7 @@ schema_version: 1.0.0
 ticket_id: OMN-25483
 title: The work ledger is graphed from its own typed columns and five typed queries answer ownership, review, red-check, ruling and seen-running questions without an agent reading rows
 summary: A compute node derives a graph from work ledger rows by their own key=value cells with no model call. The query effect serves structural queries and two lab-local similarity queries over cited, tagged ledger rows.
+delivers: [AC1, AC2]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
