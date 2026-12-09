@@ -62,6 +62,11 @@ DRIVER = textwrap.dedent(
     from textual.command import CommandPalette
 
     import click
+    from omnimarket.nodes.node_onex_setup_effect import cli_tui
+
+    # Every onex command needs a sign-in (OMN-25070 amendment 8): the child has an
+    # empty HOME, so say who is signed in, or the sign-in screen eats the keys.
+    cli_tui.signed_in_account = lambda: "a@b.test"
 
     @click.group()
     def _root(): pass
@@ -147,7 +152,9 @@ def test_a_hangup_or_terminate_stops_the_running_task(
     process = run()
     # The task is running: its heartbeat is ticking.
     before = _ticks(tmp_path)
-    time.sleep(0.4)
+    ran_by = time.monotonic() + 15
+    while _ticks(tmp_path) <= before and time.monotonic() < ran_by:
+        time.sleep(0.1)
     assert _ticks(tmp_path) > before, "the stand-in task never ran"
     process.send_signal(sent)
     try:
