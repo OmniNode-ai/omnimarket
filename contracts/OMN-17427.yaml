@@ -418,6 +418,11 @@ requirements:
     acceptance:
       - id: "AC1742795"
         statement: "AC1742795: an own-key answer that quotes or reflows the request's operator-voice directive, or ends with an echo of its acceptance requirements, is kept (the echo is cut) while a draft's own go-ahead is still vetoed -- falsifier: tests/unit/delegation/test_operator_voice_gate.py and tests/unit/delegation/test_deliverable_extraction_directive_echo_omn17427.py fail at the merge base, where the copied directive is read as the answer's own grant"
+  - id: "req-window-replay-terminal-friction-rows"
+    statement: "The L11 window replay's bounded state holds the FRICTION rows a TERMINAL names for its lane, so a TERMINAL whose lane friction row is on the ledger is not listed as a difference between the file and the database."
+    acceptance:
+      - id: "AC1742796"
+        statement: "AC1742796: the 14-day guard replay does not list a TERMINAL whose lane's FRICTION row is on the ledger as a difference -- falsifier: tests/unit/nodes/node_work_ledger_reducer_compute/test_window_replay.py fails at the merge base, where the replay's bounded state drops the FRICTION row and lists the TERMINAL"
 evidence_requirements:
   - kind: "tests"
     description: "AC71: token-pool unit and contract-handler golden-chain tests use temporary stores and fake tokens."
@@ -5390,6 +5395,14 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: "env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/unit/delegation/test_operator_voice_gate.py tests/unit/delegation/test_deliverable_extraction_directive_echo_omn17427.py -q --no-cov -p no:randomly --refuse-skips"
+        cwd: .
+  - id: "dod-omn17427-window-replay-terminal-friction"
+    description: "The window replay holds a TERMINAL's lane FRICTION rows, so a TERMINAL whose FRICTION row is on the ledger is no longer listed as a difference. The friction case fails at the merge base."
+    source: manual
+    binds_ac: ["AC1742796"]
+    checks:
+      - check_type: test_passes
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/unit/nodes/node_work_ledger_reducer_compute/test_window_replay.py -q --no-cov -p no:randomly --refuse-skips"
         cwd: .
   - id: "dod-omn17427-door-tenant-from-token"
     description: "The batch ingest door takes the tenant from the caller's own token. The signup cases fail at the merge base, where the door needs a tenant row in the overlay."
