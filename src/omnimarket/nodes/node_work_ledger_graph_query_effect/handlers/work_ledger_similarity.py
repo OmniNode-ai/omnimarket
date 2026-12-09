@@ -69,7 +69,7 @@ class _EmbeddingResponse(BaseModel):
 
 
 def _local_base_url() -> str:
-    raw_url = os.environ.get("LLM_EMBEDDING_URL", "")  # url-authority-ok: OMN-25483 lab runtime binding declared in contract config  # fmt: skip
+    raw_url = os.environ.get("LLM_EMBEDDING_URL", "")
     try:
         url = urlsplit(raw_url)
         address = ip_address(url.hostname or "")
