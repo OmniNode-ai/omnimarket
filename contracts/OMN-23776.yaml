@@ -100,3 +100,10 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/unit/nodes/node_ticket_hand_edit_alarm_effect/test_golden_chain_ticket_hand_edit_alarm.py -q --no-cov -n 0 -p no:randomly
     cwd: .
+- id: dod-omn23776-infra-pin-carries-migrations
+  description: the omnibase-infra pin names the dev tag that vendors the node's migrations 0001 and 0002 byte-identical (omnibase_infra#6579), the node's 0001 copy equals that vendored file, and the pin pair and the work contracts' lock digests agree with the relocked uv.lock
+  source: manual
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/ci/test_sibling_core_pin_pair_omn17427.py tests/ci/test_infra_pin_aa87c2dd6abe_work_contracts_omn23865.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
