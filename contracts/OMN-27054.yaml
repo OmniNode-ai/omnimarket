@@ -42,7 +42,6 @@ dod_evidence:
       pull request carries the installed= and observed= readback.
     source: "manual"
     execution_scope: "local_done_gate"
-    binds_ac: []
     checks:
       - check_type: "command"
         check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-27054 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_host_installer_registry_units/test_delegation_check_probe_host_store_omn27054.py -q --no-cov"
