@@ -24,11 +24,6 @@ requirements:
   - id: AC4
     statement: 'AC4: a test that enumerates `contracts/` with glob, a test whose only contract reference is in an imported helper, and a reader named only in `data_reader_overrides` are each selected when a contract
       changes -- falsifier: a fixture of each; remove the reader index, the helper closure or the override and the test must fail'
-- id: req-omn26270-nightly-shard-budget
-  statement: The nightly full suite runs on 20 shards with a 45 minute job budget and publishes its attribution record after the collector.
-  acceptance:
-  - id: AC5
-    statement: 'AC5: the nightly workflow splits into 20 shards with a 45 minute job limit, the policy shard count matches, and the attribution publish follows the collector -- falsifier: `uv run pytest tests/ci/test_nightly_full_suite_shard_budget.py -q --no-cov -n 0` fails at 30 minutes or 10 shards'
 evidence_requirements:
 - kind: tests
   description: The data-only selection tests and the existing selector tests pass at the pushed head.
@@ -118,3 +113,23 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/ci/test_nightly_record_schedule.py tests/test_handler_routing_boot_resolvable.py tests/unit/nodes/node_onex_setup_effect/test_fast_keys.py tests/unit/cli/test_local_recheck_omn26620.py tests/unit/cli/test_omn17099_register_tenant_key.py -q --no-cov -n 0 -p no:randomly
     cwd: .
+- id: dod-omn26270-criteria-reaccept
+  description: "Retires the bindings of criteria the live ticket no longer carries; the check is the one of dod-omn26270-ac1"
+  source: manual
+  checks:
+    - check_type: "test_passes"
+      check_value: "uv run --frozen pytest tests/nodes/node_test_selection_selector_compute/test_data_only_selection.py -q --no-cov -n 0 -p no:randomly -k \"five_merges or libyaml_loader\""
+      cwd: "."
+  supersedes_ac_binding:
+    - item: "dod-omn26270-nightly-shard-budget"
+      label: "AC5"
+      reason_kind: "no_longer_applicable"
+      reason: "The live ticket no longer carries AC5 and nothing on it replaces it; the item stays and still runs."
+      retired_by: "q-reaccept6821-0105c"
+      retired_at: "2026-12-09T23:06:13Z"
+    - item: "dod-omn26270-nightly-shards-green"
+      label: "AC5"
+      reason_kind: "no_longer_applicable"
+      reason: "The live ticket no longer carries AC5 and nothing on it replaces it; the item stays and still runs."
+      retired_by: "q-reaccept6821-0105c"
+      retired_at: "2026-12-09T23:06:13Z"
