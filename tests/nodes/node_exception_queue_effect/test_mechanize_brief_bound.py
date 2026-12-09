@@ -130,6 +130,8 @@ def test_the_emit_handler_bounds_the_history_it_passes_to_mechanize(
                 repo="repo-a",
             ),
             now="2026-12-03T19:00:00Z",
+            epic="OMN-9000",
+            ticket_minter=lambda _title, _description, _parent: "OMN-9001",
         )
     )
     assert result.status == "appended"

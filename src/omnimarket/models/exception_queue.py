@@ -13,6 +13,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from omnimarket.models.stop_gate import ModelStopEvent, ModelStopRecord
 
 
@@ -42,6 +44,10 @@ class ModelExceptionEmitRequest:
     role: str = ""  # the writer's role; a row of a stop-registry class opens a stop only from the contract's opener
     idempotency_key: str = ""  # persists across resolution, unlike class/key coalescing
     ticket_text: str = ""  # the text of the ticket the mechanize lane runs under; its Class line sets --priority-class
+    epic: str = ""  # the class's owning epic; a mechanize start mints its child ticket under it (OMN-19854)
+    ticket_minter: Callable[[str, str, str], str] | None = (
+        None  # (title, description, parent epic) -> child ticket id, through the create-ticket bus route
+    )
 
 
 @dataclass(frozen=True)

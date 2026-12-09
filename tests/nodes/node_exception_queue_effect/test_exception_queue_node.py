@@ -54,7 +54,13 @@ def fake_runner(tmp_path: Path, code: int = 0) -> tuple[Path, Path]:
 def emit(tmp_path, r, runner=None, now="2026-10-19T00:30:00Z"):
     return create_handler_exception_emit().handle(
         models.ModelExceptionEmitRequest(
-            tmp_path / "q", r, now, runner, "orchestrator-bb1a"
+            tmp_path / "q",
+            r,
+            now,
+            runner,
+            "orchestrator-bb1a",
+            epic="OMN-9000",
+            ticket_minter=lambda _title, _description, _parent: "OMN-9001",
         )
     )
 
@@ -116,7 +122,9 @@ def test_the_second_occurrence_of_a_class_dispatches_one_mechanize_lane_through_
     assert len(argv) == 1
     assert argv[0][:2] == ["run", "--detach"]
     assert argv[0][argv[0].index("--lane") + 1] == "mechanize-lab-fill-backlog-empty"
-    assert argv[0][argv[0].index("--ticket") + 1] == "OMN-17427"
+    assert (
+        argv[0][argv[0].index("--ticket") + 1] == "OMN-9001"
+    )  # the class's child ticket, never the umbrella
     assert argv[0][argv[0].index("--parent") + 1] == "orchestrator-bb1a"
     brief = Path(argv[0][argv[0].index("--brief") + 1]).read_text()
     for needed in (
@@ -144,6 +152,8 @@ def _mechanize_argv(tmp_path, ticket_text: str | None) -> list[str]:
         "2026-10-19T00:30:00Z",
         runner,
         "orchestrator-bb1a",
+        epic="OMN-9000",
+        ticket_minter=lambda _title, _description, _parent: "OMN-9001",
         **({} if ticket_text is None else {"ticket_text": ticket_text}),
     )
     emit_handler = create_handler_exception_emit()
@@ -155,6 +165,8 @@ def _mechanize_argv(tmp_path, ticket_text: str | None) -> list[str]:
             "2026-10-19T00:40:00Z",
             runner,
             "orchestrator-bb1a",
+            epic="OMN-9000",
+            ticket_minter=lambda _title, _description, _parent: "OMN-9001",
             **({} if ticket_text is None else {"ticket_text": ticket_text}),
         )
     )
@@ -182,7 +194,13 @@ def test_the_cli_reads_the_class_from_the_ticket_text_file(tmp_path):
     runner, seen = fake_runner(tmp_path)
     text = tmp_path / "ticket.txt"
     text.write_text("Title: x\nClass: factory-unblock\n")
-    cli = create_handler_exception_cli()
+    cli = create_handler_exception_cli(
+        ticket_minter=lambda _title, _description, _parent: "OMN-9001"
+    )
+    (tmp_path / "q").mkdir(exist_ok=True)
+    (tmp_path / "q" / handler.EPICS_FILE).write_text(
+        '{"lab-fill-backlog-empty": "OMN-9000"}'
+    )
     env_before = os.environ.get("ONEX_EXCEPTION_RUNNER")
     os.environ["ONEX_EXCEPTION_RUNNER"] = str(runner)
     try:
@@ -318,7 +336,11 @@ def test_the_cli_handler_emits_lists_and_resolves_through_the_node(
 ):
     runner, _seen = fake_runner(tmp_path)
     monkeypatch.setenv("ONEX_EXCEPTION_RUNNER", str(runner))
-    cli = create_handler_exception_cli()
+    cli = create_handler_exception_cli(
+        ticket_minter=lambda _title, _description, _parent: "OMN-9001"
+    )
+    (tmp_path / "q").mkdir(exist_ok=True)
+    (tmp_path / "q" / handler.EPICS_FILE).write_text('{"stale-clone": "OMN-9000"}')
     common = [
         "--state-dir",
         str(tmp_path / "q"),

@@ -23,7 +23,7 @@ import re
 import subprocess
 import sys
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import asdict
 from datetime import UTC, datetime
@@ -69,6 +69,7 @@ if TYPE_CHECKING:
 
 QUEUE_FILE = "exception-queue.jsonl"
 MECHANIZE_FILE = "exception-queue.mechanize.json"
+EPICS_FILE = "exception-queue.epics.json"
 TICKET = "OMN-17427"
 AUDIENCES = ("operator", "orchestrator")
 # The remote-lane runner is the file ONEX_EXCEPTION_RUNNER names; with none set the queue starts no dispatch.
@@ -147,13 +148,14 @@ def _brief(
     lane: str,
     rows: list[dict[str, Any]],
     model: str,
+    ticket: str = TICKET,
 ) -> Path:
     cls = request.row.cls
     repo = next((r["repo"] for r in reversed(rows) if r.get("repo")), "")
     lines = [
-        f"# Lane {lane}: mechanize exception class {cls} ({TICKET})",
+        f"# Lane {lane}: mechanize exception class {cls} ({ticket})",
         f"ROUTE: model={model} effort=high",
-        f"Parent: {request.parent or 'orchestrator'}. Ticket: {TICKET}. "
+        f"Parent: {request.parent or 'orchestrator'}. Ticket: {ticket}. "
         f"Repo: {repo or 'the class names it'}.",
         *([f"Opens PR in: {repo}"] if repo else []),
         'Authority: Operator 2026-10-18 ~22:30Z: "need to make the process as mechanical as possible, '
@@ -232,14 +234,67 @@ def _bounded_rows(
     ]
 
 
+def _class_epics(state_dir: Path) -> dict[str, str]:
+    """Class -> owning epic, from the queue's state dir; an unreadable file names none."""
+    path = state_dir / EPICS_FILE
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    except (OSError, ValueError):
+        return {}
+    return {str(k): str(v) for k, v in raw.items()} if isinstance(raw, dict) else {}
+
+
+def _class_ticket(
+    request: ModelExceptionEmitRequest, previous: dict[str, Any]
+) -> tuple[str, str]:
+    """The child ticket a class's mechanize start runs under: recorded, carried by the row, or minted once.
+
+    The umbrella is never returned: the remote-lane runner and the lane-brief check refuse it (OMN-19854).
+    Returns (ticket, "") or ("", why it has none).
+    """
+    for known in (previous.get("ticket", ""), request.row.ticket):
+        if known and known != TICKET:
+            return str(known), ""
+    epic = request.epic or _class_epics(request.state_dir).get(request.row.cls, "")
+    if request.ticket_minter is None or not epic:
+        return "", "no-class-ticket: no minter or owning epic"
+    cls = request.row.cls
+    try:
+        minted = request.ticket_minter(
+            f"Mechanize exception class {cls}",
+            f"Second occurrence of exception class {cls} in the exception queue ({TICKET}); "
+            "build a detector, an actor and a friction replay scenario for it.",
+            epic,
+        )
+    except Exception as exc:  # a refused mint is recorded, never raised into the emit
+        return "", f"no-class-ticket: {type(exc).__name__}"
+    if not minted or minted == TICKET:
+        return "", "no-class-ticket: mint returned no child"
+    return minted, ""
+
+
 def _mechanize(request: ModelExceptionEmitRequest, rows: list[dict[str, Any]]) -> str:
     records = _mechanize_records(request.state_dir)
     previous = records.get(request.row.cls, {})
     if previous.get("sent"):
         return f"already:{previous['lane']}"
     lane = "mechanize-" + request.row.cls[:48].rstrip("-")
+    ticket, why = _class_ticket(request, previous)
+    if not ticket and request.runner is None:
+        why = "no-runner"
+    if not ticket:
+        records[request.row.cls] = {
+            "lane": lane,
+            "at": request.now,
+            "sent": False,
+            "detail": why,
+        }
+        (request.state_dir / MECHANIZE_FILE).write_text(
+            json.dumps(records) + "\n", encoding="utf-8"
+        )
+        return f"unsent:{why}"
     model = require_lane_model(lane_kind="mechanize")
-    brief = _brief(request, lane, rows, model)
+    brief = _brief(request, lane, rows, model, ticket)
     repo = next((row["repo"] for row in reversed(rows) if row.get("repo")), "")
     sent, detail = False, "no-runner"
     if request.runner is not None:
@@ -256,7 +311,7 @@ def _mechanize(request: ModelExceptionEmitRequest, rows: list[dict[str, Any]]) -
             "--lane",
             lane,
             "--ticket",
-            TICKET,
+            ticket,
             "--model",
             model,
             "--effort",
@@ -294,6 +349,7 @@ def _mechanize(request: ModelExceptionEmitRequest, rows: list[dict[str, Any]]) -
         "at": request.now,
         "sent": sent,
         "detail": detail,
+        "ticket": ticket,
     }
     (request.state_dir / MECHANIZE_FILE).write_text(
         json.dumps(records) + "\n", encoding="utf-8"
@@ -745,6 +801,7 @@ class HandlerExceptionCli:
         emit: HandlerExceptionEmit | None = None,
         queue: HandlerExceptionQueue | None = None,
         resolve: HandlerExceptionResolve | None = None,
+        ticket_minter: Callable[[str, str, str], str] | None = None,
     ) -> None:
         from .container.container_exception_queue_effect import (
             create_handler_exception_emit,
@@ -753,6 +810,7 @@ class HandlerExceptionCli:
         )
 
         self._emit = emit if emit is not None else create_handler_exception_emit()
+        self._ticket_minter = ticket_minter
         self._queue = queue if queue is not None else create_handler_exception_queue()
         self._resolve = (
             resolve if resolve is not None else create_handler_exception_resolve()
@@ -824,6 +882,11 @@ class HandlerExceptionCli:
                 return ModelExceptionCliResult(
                     2, f"EXCEPTION-QUEUE refused: --ticket-text-file: {exc}"
                 )
+            minter = self._ticket_minter
+            if minter is None and runner is not None:
+                from .handlers.handler_class_ticket_mint import HandlerClassTicketMint
+
+                minter = HandlerClassTicketMint()
             result = self._emit.handle(
                 ModelExceptionEmitRequest(
                     where,
@@ -833,6 +896,7 @@ class HandlerExceptionCli:
                     args.parent,
                     args.role,
                     ticket_text=ticket_text,
+                    ticket_minter=minter,
                 )
             )
             detail = f" | {result.detail}" if result.detail else ""

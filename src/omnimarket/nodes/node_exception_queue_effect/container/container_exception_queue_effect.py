@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import os
+from collections.abc import Callable
 
 from omnimarket.handlers.adapter_work_ledger_rows_reader import (
     SubprocessLedgerRowsReader,
@@ -85,11 +86,13 @@ def create_handler_exception_cli(
     emit: HandlerExceptionEmit | None = None,
     queue: HandlerExceptionQueue | None = None,
     resolve: HandlerExceptionResolve | None = None,
+    ticket_minter: Callable[[str, str, str], str] | None = None,
 ) -> HandlerExceptionCli:
     return HandlerExceptionCli(
         emit=emit if emit is not None else create_handler_exception_emit(),
         queue=queue if queue is not None else create_handler_exception_queue(),
         resolve=resolve if resolve is not None else create_handler_exception_resolve(),
+        ticket_minter=ticket_minter,
     )
 
 
