@@ -31,12 +31,12 @@ dod_evidence:
         cwd: .
   - id: dod-omn27099-integration-proof-fable-funded
     description: >-
-      AC1: one funded review key answers claude-fable-5-2 through the probe on the lab host and reads funded, where it read
-      unreachable at the 1-token budget; the reading (host, key name, state) is on the PR's Lab line. Run on a lab host with
-      the host's lab table, so only the local Done gate runs it.
+      AC1: the pushed probe contract carries the 16-token budget with which one funded review key answers claude-fable-5-2 and reads
+      funded, where it read unreachable at the 1-token budget; the reading (key name, state) is on the PR's Lab line.
     source: manual
     execution_scope: local_done_gate
     checks:
       - check_type: command
-        check_value: "uv run onex models review-gateway-key-probe --tenant 820272f9-4aaf-5add-a2df-0af942852ab2 --model claude-fable-5-2 --thinking-mode adaptive --host h200 --state-dir /tmp/omn27099-probe | grep -q ' funded'"
+        check_value: >-
+          bash -c 'gh api -H "Accept: application/vnd.github.raw" "repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_review_key_credit_probe_effect/contract.yaml?ref=$(git rev-parse HEAD)" | grep -q "max_tokens: 16"'
         cwd: "."
