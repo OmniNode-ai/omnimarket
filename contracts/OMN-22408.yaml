@@ -7,6 +7,20 @@ summary: 'The throughput tick decision node kept a "dispatch:<lane> ended no-hos
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn22408-ac1-later-terminal:
+    - label: AC1
+      criterion_hash: c36490ce6a69530315b24f118d0c245facbfce01ceb3bf17e5995377d594afd8
+      proposed_by: lane=dod-closeout-bind-2026-12-09T0545Z-c1
+      accepted_by: lane=dod-closeout-accept-2026-12-09T0545Z-c1
+      accepted_at: '2026-12-09T06:20:08Z'
+    dod-omn22408-ac2-still-missing:
+    - label: AC2
+      criterion_hash: c778b8d170ab0ddbc176507710fa27a259d74adb1e263a585514b94f21bf47e8
+      proposed_by: lane=dod-closeout-bind-2026-12-09T0545Z-c1
+      accepted_by: lane=dod-closeout-accept-2026-12-09T0545Z-c1
+      accepted_at: '2026-12-09T06:20:08Z'
 requirements:
 - id: req-omn22408-later-terminal-supersedes
   statement: A no-host receipt is superseded by a later receipt of its brief, ticket or lane lineage that ran, whatever terminal status it ended with.
