@@ -120,7 +120,10 @@ class HandlerInstalledWheelImportGather:
         declared = sorted(
             {n for r in requirements if (n := _requirement_name(r)) is not None}
         )
-        probe = self._probe(request.venv_python, modules, project["name"])
+        # Packaged test modules import the repo-root ``tests``/``scripts`` packages, which
+        # no wheel ships; they are not runtime code, so the probe skips them.
+        probe_modules = [m for m in modules if "tests" not in m.split(".")]
+        probe = self._probe(request.venv_python, probe_modules, project["name"])
         shipped = sorted({m.split(".")[0] for m in modules})
         return ModelInstalledWheelImportCheckInput(
             wheel_modules=tuple(modules),

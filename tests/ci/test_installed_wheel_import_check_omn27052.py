@@ -289,3 +289,23 @@ def test_a_wheel_with_thousands_of_modules_does_not_overflow_the_probe(
     )
     assert len(facts.wheel_modules) > 6000
     assert len(facts.import_failures) >= 6000
+
+
+def test_packaged_test_modules_are_not_probed(tmp_path: Path) -> None:
+    """A packaged test module imports the repo-root ``tests`` package no wheel ships."""
+    (tmp_path / "pyproject.toml").write_text(
+        '[project]\nname = "pydantic"\nversion = "0"\ndependencies = []\n',
+        encoding="utf-8",
+    )
+    wheel = tmp_path / "pydantic-0-py3-none-any.whl"
+    with zipfile.ZipFile(wheel, "w") as archive:
+        archive.writestr("pydantic/__init__.py", "")
+        archive.writestr("pydantic/tests/__init__.py", "")
+        archive.writestr("pydantic/tests/test_x.py", "from tests.helper import y\n")
+    facts = HandlerInstalledWheelImportGather().handle(
+        ModelInstalledWheelImportGatherRequest(
+            root=str(tmp_path), wheel=str(wheel), venv_python=sys.executable
+        )
+    )
+    assert "pydantic.tests.test_x" in facts.wheel_modules
+    assert not [f for f in facts.import_failures if ".tests." in f.module]
