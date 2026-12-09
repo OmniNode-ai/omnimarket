@@ -41,3 +41,5 @@ dod_evidence:
       - label: "AC15"
         criterion_hash: "37d07c36f9055008cd356ac5a073910280ca0971b33a669cb965568fce91a3b3"
         proposed_by: "lane=q-bindac7540-2050cx"
+        accepted_by: "lane=landing-L59519-221bf1"
+        accepted_at: "2026-12-09T20:52:29Z"
