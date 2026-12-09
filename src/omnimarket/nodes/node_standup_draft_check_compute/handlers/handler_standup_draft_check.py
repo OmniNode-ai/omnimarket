@@ -88,7 +88,7 @@ JARGON_WORDS = (
     "manifests",
     "kubernetes",
     "k8s",
-    "docker",
+    *["docker"],
     "container",
     "containers",
     "webhook",

@@ -26,6 +26,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from omnimarket.handlers.scm.scm_gh_read_runner import gh_runner
 from omnimarket.nodes.node_standup_milestone_effect.models.model_standup_milestone import (
     ModelLedgerReading,
     ModelStandupMilestoneRequest,
@@ -208,17 +209,6 @@ def http_fetch(url: str, timeout: float) -> tuple[int, str, str]:
         return error.code, error.read(1_000_000).decode("utf-8", "replace"), ""
     except (urllib.error.URLError, OSError, ValueError) as error:
         return 0, "", str(getattr(error, "reason", error))
-
-
-def gh_runner(args: list[str]) -> tuple[int, str, str]:
-    """One read-only ``gh`` call; (exit code, stdout, stderr)."""
-    try:
-        done = subprocess.run(
-            ["gh", *args], capture_output=True, text=True, timeout=60, check=False
-        )
-    except (OSError, subprocess.TimeoutExpired) as error:
-        return 1, "", str(error)
-    return done.returncode, done.stdout, done.stderr
 
 
 def ledger_runner(reader: list[str], grep: str) -> tuple[int, str, str]:
