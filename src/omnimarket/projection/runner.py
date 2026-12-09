@@ -9,7 +9,6 @@ import http.server
 import json
 import logging
 import os
-import re
 import signal
 import sys
 import threading
@@ -32,6 +31,9 @@ from pydantic import (
 )
 
 from omnimarket.config.settings import Settings
+from omnimarket.handlers.projection_consumer_builder import (
+    build_projection_consumer,
+)
 from omnimarket.handlers.projection_dlq_source import build_envelope_with_source
 from omnimarket.handlers.runtime_delivery_host import KeptPools
 from omnimarket.models.model_message_meta import MessageMeta as MessageMeta
@@ -48,8 +50,6 @@ from omnimarket.projection.snapshot_publisher import (
 )
 from omnimarket.topic_namespace import (
     apply_topic_namespace,
-    apply_topic_namespace_all,
-    resolve_topic_namespace,
     strip_topic_namespace,
 )
 
@@ -958,60 +958,6 @@ class BaseProjectionRunner(ABC):
     def stats(self) -> ProjectionStats:
         return self._stats
 
-    @property
-    def topic_pattern(self) -> str | None:
-        """Anchored regex of CANONICAL topics to subscribe to, or ``None``.
-
-        OMN-17427. ``None`` (the default) means the explicit :attr:`topics`
-        list. A runner whose topic set is open-ended -- one tenant-prefixed
-        wire topic per tenant, with tenants arriving at any time -- returns a
-        pattern instead and the consumer subscribes by pattern, so a new
-        tenant's topic is picked up at the next metadata refresh without a
-        contract change or a redeploy. :attr:`topics` is still what logs and
-        stats name; with a pattern it is the canonical classes the pattern
-        ranges over.
-        """
-        return None
-
-    def _new_consumer(self, brokers: str) -> AIOKafkaConsumer:
-        """Build the (not yet started) consumer for :attr:`topics` or the pattern."""
-        # Lazy import (OMN-15800 AC6): see the note in _ensure_producer().
-        from omnibase_infra.event_bus.kafka_auth import (
-            build_aiokafka_auth_kwargs_from_env,
-        )
-
-        pattern = self.topic_pattern
-        consumer = AIOKafkaConsumer(
-            # PHYSICAL names. ``self.topics`` stays CANONICAL because it is the
-            # contract-declared list every log line, handler lookup and
-            # watermark is expressed in (OMN-18891).
-            *([] if pattern else apply_topic_namespace_all(self.topics)),
-            bootstrap_servers=brokers,
-            group_id=self._group_id,
-            client_id=self._client_id,
-            auto_offset_reset="earliest",
-            # OMN-13350 (fail-loud): auto-commit was the data-loss mechanism.
-            # The offset is committed explicitly ONLY after a row is
-            # successfully projected (or the message is a genuine non-event);
-            # a projection error propagates and leaves the offset uncommitted
-            # so the message is re-read, never silently skipped.
-            enable_auto_commit=False,
-            value_deserializer=None,
-            # OMN-15816: the managed Kafka listener is
-            # SASL_SSL/AWS_MSK_IAM-only -- a client built without these kwargs
-            # defaults to PLAINTEXT and the broker closes the connection.
-            **build_aiokafka_auth_kwargs_from_env(),
-        )
-        if pattern:
-            prefix = resolve_topic_namespace()
-            physical = (
-                f"^{re.escape(prefix)}{pattern.removeprefix('^')}"
-                if prefix
-                else pattern
-            )
-            consumer.subscribe(pattern=physical)
-        return consumer
-
     async def run(self) -> None:
         """Main entry point -- connect to DB and Kafka, consume events."""
         from omnimarket.projection.error_classification import ProjectionSchemaError
@@ -1036,7 +982,14 @@ class BaseProjectionRunner(ABC):
 
         while attempts < MAX_RETRY_ATTEMPTS and not self._shutdown_requested:
             try:
-                self._consumer = self._new_consumer(brokers)
+                self._consumer = build_projection_consumer(
+                    AIOKafkaConsumer,
+                    self.topics,
+                    getattr(self, "topic_pattern", None),
+                    bootstrap_servers=brokers,
+                    group_id=self._group_id,
+                    client_id=self._client_id,
+                )
                 await self._consumer.start()
                 self._running = True
                 logger.info(

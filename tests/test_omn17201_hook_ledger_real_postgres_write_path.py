@@ -34,6 +34,7 @@ import asyncio
 import contextlib
 import json
 import os
+import re
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote_plus
@@ -373,6 +374,8 @@ async def test_real_postgres_keeps_two_tenants_hook_events_on_separate_rows() ->
 
         for tenant in ("beta-gateway-canary-79afa7263852", "beta-second-tenant"):
             wire_topic = resolve_physical_topic(_CANONICAL, tenant_slug=tenant)
+            # OMN-17427: the pattern subscription delivers this tenant's topic.
+            assert re.fullmatch(runner.topic_pattern, wire_topic), wire_topic
             meta = MessageMeta(partition=0, offset=1, fallback_id="", topic=wire_topic)
             projected = await runner.project_event(
                 wire_topic,

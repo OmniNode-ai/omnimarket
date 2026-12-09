@@ -24,10 +24,10 @@ from typing import Any
 import pytest
 import yaml
 
+from omnimarket.handlers.projection_consumer_builder import build_projection_consumer
 from omnimarket.nodes.node_projection_hook_ledger.handlers.handler_hook_ledger_projection import (
     HandlerHookLedgerProjection,
 )
-from omnimarket.projection.runner import BaseProjectionRunner
 
 CONTRACT_PATH = (
     Path(__file__).resolve().parents[4]
@@ -50,7 +50,7 @@ CANARY_SLUG = "beta-gateway-canary-79afa7263852"
 
 def _runner() -> HandlerHookLedgerProjection:
     runner = HandlerHookLedgerProjection.__new__(HandlerHookLedgerProjection)
-    runner._load_contract()  # type: ignore[attr-defined]
+    runner._load_contract()
     return runner
 
 
@@ -77,7 +77,7 @@ def test_a_scope_that_is_not_all_tenants_is_refused(
     path.write_text(yaml.safe_dump(contract))
     runner = HandlerHookLedgerProjection.__new__(HandlerHookLedgerProjection)
     with pytest.raises(ValueError, match="all_tenants"):
-        runner._load_contract(path)  # type: ignore[attr-defined]
+        runner._load_contract(path)
 
 
 @pytest.mark.unit
@@ -131,9 +131,37 @@ def test_an_empty_class_list_is_refused_rather_than_matching_nothing() -> None:
         HandlerHookLedgerProjection.build_wire_topic_pattern([])
 
 
+class _FakeConsumer:
+    """Records what the builder hands the bus client (the aiokafka seam)."""
+
+    def __init__(self, *topics: str, **kwargs: Any) -> None:
+        self.topics = topics
+        self.kwargs = kwargs
+        self.subscribed: dict[str, Any] | None = None
+
+    def subscribe(self, *, pattern: str) -> None:
+        self.subscribed = {"pattern": pattern}
+
+
+def _build(pattern: str | None, topics: list[str]) -> _FakeConsumer:
+    return build_projection_consumer(
+        _FakeConsumer,
+        topics,
+        pattern,
+        bootstrap_servers="broker:9092",
+        group_id="g",
+        client_id="c",
+    )
+
+
 @pytest.mark.unit
-def test_base_runner_default_is_the_explicit_topic_list() -> None:
-    assert BaseProjectionRunner.topic_pattern.fget(object()) is None  # type: ignore[attr-defined]
+def test_no_pattern_keeps_the_explicit_topic_list(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("KAFKA_TOPIC_NAMESPACE", raising=False)
+    consumer = _build(None, ["onex.evt.a.v1"])
+    assert consumer.topics == ("onex.evt.a.v1",)
+    assert consumer.subscribed is None
 
 
 @pytest.mark.unit
@@ -141,23 +169,10 @@ def test_consumer_subscribes_by_pattern_and_passes_no_topic_list(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The bus-client seam: aiokafka's own ``subscribe(pattern=...)`` is used."""
-    from omnimarket.projection import runner as runner_mod
-
-    built: dict[str, Any] = {}
-
-    class _FakeConsumer:
-        def __init__(self, *topics: str, **kwargs: Any) -> None:
-            built["topics"] = topics
-            built["subscribed"] = None
-
-        def subscribe(self, **kwargs: Any) -> None:
-            built["subscribed"] = kwargs
-
-    monkeypatch.setattr(runner_mod, "AIOKafkaConsumer", _FakeConsumer)
     monkeypatch.delenv("KAFKA_TOPIC_NAMESPACE", raising=False)
     runner = _runner()
-    runner._group_id = "g"  # type: ignore[attr-defined]
-    runner._client_id = "c"  # type: ignore[attr-defined]
-    runner._new_consumer("broker:9092")  # type: ignore[attr-defined]
-    assert built["topics"] == ()
-    assert built["subscribed"] == {"pattern": runner.topic_pattern}
+    consumer = _build(runner.topic_pattern, runner.topics)
+    assert consumer.topics == ()
+    assert consumer.subscribed == {"pattern": runner.topic_pattern}
+    assert consumer.kwargs["group_id"] == "g"
+    assert consumer.kwargs["enable_auto_commit"] is False
