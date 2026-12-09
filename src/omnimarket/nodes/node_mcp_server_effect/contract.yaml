@@ -91,9 +91,12 @@ handler_routing:
       handler:
         name: HandlerMcpToolCallAdmission
         module: omnimarket.nodes.node_mcp_server_effect.handlers.handler_mcp_tool_call_admission
-    # HandlerMcpToolCallDispatch is not bound here: it constructs with the admission handler and a bus
-    # client, which the boot resolver cannot supply, so http_app builds it. A binding would quarantine
-    # it at boot (tests/test_handler_routing_boot_resolvable.py).
+    # http_app builds HandlerMcpToolCallDispatch with its admission and bus client; it also
+    # constructs with no argument (the boot resolver needs that) and refuses a call without a bus.
+    - operation: dispatch_tool_call
+      handler:
+        name: HandlerMcpToolCallDispatch
+        module: omnimarket.nodes.node_mcp_server_effect.handlers.handler_mcp_tool_call_dispatch
     - operation: read_registrations
       handler:
         name: HandlerMcpRegistryProjectionRows
