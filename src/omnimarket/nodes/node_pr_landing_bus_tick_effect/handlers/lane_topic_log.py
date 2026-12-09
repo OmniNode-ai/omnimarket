@@ -101,10 +101,10 @@ class LaneTopicLog:
             security_protocol=options.pop("security_protocol"),
             **options,
         )
-        await consumer.start()
         found: list[ModelTopicLogRecord] = []
         truncated: set[int] = set()
         try:
+            await consumer.start()
             partitions = sorted(consumer.assignment(), key=lambda tp: tp.partition)
             if not partitions:
                 return (
@@ -154,8 +154,8 @@ class LaneTopicLog:
             security_protocol=options.pop("security_protocol"),
             **options,
         )
-        await producer.start()
         try:
+            await producer.start()
             await producer.send_and_wait(
                 apply_topic_namespace(topic), value, key=key.encode("utf-8")
             )
