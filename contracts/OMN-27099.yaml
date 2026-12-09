@@ -29,3 +29,14 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run pytest tests/unit/nodes/node_claude_review_gateway_effect/test_review_key_credit_probe_omn24658.py -q --no-cov -n 0 -k budget
         cwd: .
+  - id: dod-omn27099-integration-proof-fable-funded
+    description: >-
+      AC1: one funded review key answers claude-fable-5-2 through the probe on the lab host and reads funded, where it read
+      unreachable at the 1-token budget; the reading (host, key name, state) is on the PR's Lab line. Run on a lab host with
+      the host's lab table, so only the local Done gate runs it.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: "onex models review-gateway-key-probe --tenant 820272f9-4aaf-5add-a2df-0af942852ab2 --model claude-fable-5-2 --thinking-mode adaptive --host h200 --state-dir /tmp/omn27099-probe | grep -q ' funded'"
+        cwd: "."
