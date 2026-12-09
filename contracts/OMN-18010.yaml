@@ -138,7 +138,7 @@ dod_evidence:
           assert pin["path"] == "uv.lock"
           lock = tomllib.loads((root / "uv.lock").read_text())
           version = next(p["version"] for p in lock["package"] if p["name"] == "omnimarket")
-          assert tuple(int(x) for x in version.split(".")) >= (0, 4, 342), "deployed lockfile predates the post-release re-lock"
+          assert tuple(int(x) for x in version.split(".")) >= (0, 4, 343), "deployed lockfile predates the post-release re-lock"
           assert pin["sha256"] == pin_digest(root / "uv.lock"), "deployed work-contract lockfile pin mismatch"
           print("work-contract source-artifact deploy probe: PASS")
           PY
