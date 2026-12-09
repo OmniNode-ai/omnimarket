@@ -73,13 +73,25 @@ class HandlerAgentHubRelay:
 
     def __init__(
         self,
-        room: ProtocolAgentHubRoom,
-        runtime: AgentMessageRuntime,
+        room: ProtocolAgentHubRoom | None = None,
+        runtime: AgentMessageRuntime | None = None,
         clock: Callable[[], datetime] = _utc_now,
     ) -> None:
-        self._room = room
-        self._runtime = runtime
+        self._room_or_none = room
+        self._runtime_or_none = runtime
         self._clock = clock
+
+    @property
+    def _room(self) -> ProtocolAgentHubRoom:
+        if self._room_or_none is None:
+            raise RuntimeError("HandlerAgentHubRelay was built without a room")
+        return self._room_or_none
+
+    @property
+    def _runtime(self) -> AgentMessageRuntime:
+        if self._runtime_or_none is None:
+            raise RuntimeError("HandlerAgentHubRelay was built without a runtime")
+        return self._runtime_or_none
 
     def _checked(self, config: ModelAgentHubRelayConfig) -> ModelAgentHubRelayConfig:
         sender = config.bus_sender.strip() or caller_identity(self._runtime.environ)
