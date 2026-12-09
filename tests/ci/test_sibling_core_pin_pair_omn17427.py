@@ -85,6 +85,7 @@ INFRA_CORE_TAGS: tuple[tuple[str, str], ...] = (
     ("306a044050b5", "dev-20261129034636-6b3bad5d9476"),
     ("e216c16caf18", "dev-20261206152635-2c741fd4bdc5"),
     ("f7938542dda8", "dev-20261208172827-e5ce777be567"),
+    ("0f9a35bea049", "dev-20261208172827-e5ce777be567"),
 )
 
 _GIT_SOURCE = re.compile(
@@ -154,8 +155,8 @@ def test_the_core_pin_is_the_one_the_infra_pin_names() -> None:
 
 
 def test_omnimarket_pins_the_newest_recorded_infra_and_core_pair() -> None:
-    """The lock moves with the newest recorded row: infra f7938542dda8 and core e5ce777be567."""
+    """The lock moves with the newest recorded row: infra 0f9a35bea049 and core e5ce777be567."""
     infra_tag, infra_sha = _locked_dev_tag("omnibase-infra")
     core_tag, _ = _locked_dev_tag("omnibase-core")
     assert (infra_sha[:12], core_tag) == INFRA_CORE_TAGS[-1]
-    assert infra_tag == "dev-20261209055024-f7938542dda8"
+    assert infra_tag == "dev-20261209124653-0f9a35bea049"
