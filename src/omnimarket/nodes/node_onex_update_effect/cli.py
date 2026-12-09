@@ -15,10 +15,11 @@ import sys
 import click
 from omnibase_core.errors.model_onex_error import ModelOnexError
 
-from omnimarket.handlers.cli_failure import fail, log_detail
+from omnimarket.handlers.cli_failure import fail, log_detail, say
 from omnimarket.models.onex_update import EnumOnexUpdateStatus, ModelOnexUpdateRequest
 from omnimarket.nodes.node_onex_update_effect.handlers.handler_onex_update import (
     DOCS_URL,
+    LOG_NAME,
     HandlerOnexUpdate,
     OnexUpdateRefusedError,
 )
@@ -139,7 +140,9 @@ def update_command(
     except OnexUpdateRefusedError as error:
         bar.end(finished=False)
         log_detail("onex update", error.detail)
-        raise click.ClickException(error.message) from error
+        # uv's own lines are in install.log, so the failure points there (AC30, AC32).
+        details = say("update_details_log", log=LOG_NAME)
+        raise click.ClickException(f"{error.message}\n{details}") from error
     except ModelOnexError as error:
         bar.end(finished=False)
         fail("cli_failed_try_doctor", command="onex update", detail=error.message)

@@ -154,8 +154,8 @@ def test_the_core_pin_is_the_one_the_infra_pin_names() -> None:
 
 
 def test_omnimarket_pins_the_newest_recorded_infra_and_core_pair() -> None:
-    """The lock moves with the newest recorded row: infra e216c16caf18 and core 2c741fd4bdc5."""
+    """The lock moves with the newest recorded row: infra f7938542dda8 and core e5ce777be567."""
     infra_tag, infra_sha = _locked_dev_tag("omnibase-infra")
     core_tag, _ = _locked_dev_tag("omnibase-core")
     assert (infra_sha[:12], core_tag) == INFRA_CORE_TAGS[-1]
-    assert infra_tag == "dev-20261206180148-e216c16caf18"
+    assert infra_tag == "dev-20261209055024-f7938542dda8"

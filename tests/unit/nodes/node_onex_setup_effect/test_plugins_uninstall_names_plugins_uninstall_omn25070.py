@@ -28,7 +28,7 @@ def test_shared_package_message_names_plugins_uninstall_not_onex_uninstall(
     monkeypatch.setattr(cli_plugins, "_registry", lambda: registry)
     result = CliRunner().invoke(cli_plugins.plugins_group, ["uninstall", "alpha"])
     assert result.exit_code == 1, result.output
-    assert "The package also owns plugins: beta." in result.output
+    assert "That package also owns the plugins beta." in result.output
     assert "onex plugins uninstall" in result.output
     assert "with onex uninstall" not in result.output
 
@@ -39,3 +39,13 @@ def test_no_plugin_message_sends_people_to_onex_uninstall() -> None:
 
     source = Path(cli_plugins.__file__).read_text()
     assert "with onex uninstall" not in source
+    # The sentences live in the words file since OMN-26620 amendment 25.
+    from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import (
+        tui_design,
+    )
+
+    words = tui_design().words
+    plugin_words = {k: v for k, v in words.items() if k.startswith("plugins_")}
+    assert plugin_words, "no plugins_ sentences were read"
+    for name, text in plugin_words.items():
+        assert "with onex uninstall" not in str(text), name

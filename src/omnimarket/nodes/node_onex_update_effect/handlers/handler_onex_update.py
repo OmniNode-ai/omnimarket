@@ -109,9 +109,9 @@ def tool_requirements(env: Path, refusal: str) -> list[dict[str, object]]:
         requirements = list(receipt["tool"]["requirements"])
         names = {canonicalize_name(item["name"]) for item in requirements}
     except (OSError, tomllib.TOMLDecodeError, KeyError, TypeError) as error:
-        raise OnexUpdateRefusedError(refusal) from error
+        raise ModelOnexError(refusal) from error
     if PACKAGE not in names:
-        raise OnexUpdateRefusedError(refusal)
+        raise ModelOnexError(refusal)
     return requirements
 
 
@@ -249,7 +249,6 @@ class HandlerOnexUpdate:
         report(85)
         now = self._installed_versions().get(PACKAGE)
         if returncode != 0:
-            details = say("update_details_log", log=LOG_NAME)
             if now:
                 raise OnexUpdateRefusedError(
                     say(
@@ -258,13 +257,9 @@ class HandlerOnexUpdate:
                         now=now,
                         line=INSTALL_LINE,
                     )
-                    + "\n"
-                    + details
                 )
             raise OnexUpdateRefusedError(
                 say("update_install_failed_gone", target=plan.target, line=INSTALL_LINE)
-                + "\n"
-                + details
             )
         if now != plan.target:
             raise OnexUpdateRefusedError(
@@ -320,13 +315,17 @@ class HandlerOnexUpdate:
                     )
             stream.write(f"Running: {shlex.join(command)}\n")
             stream.flush()
-            running = subprocess.Popen(
-                command,
-                stdin=subprocess.DEVNULL,
-                stdout=stream,
-                stderr=subprocess.STDOUT,
-                env=env,
-            )
+            try:
+                running = subprocess.Popen(
+                    command,
+                    stdin=subprocess.DEVNULL,
+                    stdout=stream,
+                    stderr=subprocess.STDOUT,
+                    env=env,
+                )
+            except OSError as error:
+                stream.write(f"uv could not start: {type(error).__name__}: {error}\n")
+                return 127
             percent, last = 5, time.monotonic()
             while running.poll() is None:
                 time.sleep(0.2)
@@ -388,7 +387,10 @@ class HandlerOnexUpdate:
 
     def _requirements(self) -> list[dict[str, object]]:
         """What uv records this tool environment was installed from."""
-        return tool_requirements(self._env, self._not_ours())
+        try:
+            return tool_requirements(self._env, self._not_ours())
+        except ModelOnexError as error:
+            raise OnexUpdateRefusedError(self._not_ours()) from error
 
     def _added_requirements(self) -> list[str]:
         """Packages a person added to the tool, which a reinstall must carry."""
