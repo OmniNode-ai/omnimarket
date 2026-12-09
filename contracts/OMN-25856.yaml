@@ -2,6 +2,7 @@ schema_version: 1.0.0
 ticket_id: OMN-25856
 title: A timed-out DoD verify command check kills its whole process tree
 summary: The evidence collector runs each command check in its own process group and kills the group when the check times out, so a check's uv and pytest children no longer outlive it inside the runtime container.
+delivers: [AC4]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -392,6 +393,8 @@ dod_evidence:
 - id: dod-omn25856-closer-by-pr-decision
   description: A merged pull request that names the ticket closes it, an epic or a ticket with another open pull request stays open, and acceptance criteria are a report, never a gate. The tests fail on a decision that gates on criteria.
   source: manual
+  binds_ac:
+  - AC4
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_dod_closeout_sweep_compute/test_closer_by_pr_dod_closeout_sweep_compute.py -q --no-cov -n 0 -p no:randomly
