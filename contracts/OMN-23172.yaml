@@ -164,3 +164,10 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_delegation_scenario_r2_effect/test_served_pins.py tests/nodes/node_delegation_scenario_r2_effect/test_local_settings_overlay.py -q --no-cov -n 0 -p no:randomly
     cwd: .
+- id: dod-omn23172-latest-core-smoke-pins
+  description: 'The infra, core and omnimemory pins move together to the tags that carry omnibase_infra#6610, so the Latest Core Smoke imports the gateway store compose wrapper; the recorded pair, the lock and the memory pin agree, and the pair that the old infra tag names is still refused beside the new core.'
+  source: manual
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/ci/test_sibling_core_pin_pair_omn17427.py tests/ci/test_omnimemory_pin_83d95419_omn26781.py tests/ci/test_infra_pin_aa87c2dd6abe_work_contracts_omn23865.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
