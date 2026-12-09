@@ -1,4 +1,5 @@
 name: node_installed_wheel_import_check_compute
+lifecycle: experimental
 contract_version:
   major: 1
   minor: 0
@@ -66,3 +67,11 @@ outputs:
   result:
     type: object
     description: omnimarket.models.installed_wheel_import_check.ModelInstalledWheelImportCheckResult
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+runtime_dispatch:
+  external_trigger: the paired effect node hands it the gathered facts inside the CI job that checks the built wheel
+  on_demand:
+    command: uv run onex node node_installed_wheel_import_check_compute --input <facts.json> --output result
+    owner: OmniNode Platform Team

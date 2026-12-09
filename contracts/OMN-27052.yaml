@@ -68,3 +68,10 @@ dod_evidence:
           tests/ci/test_installed_wheel_import_check_omn27052.py
           -q -n 0 --no-cov --refuse-skips
         cwd: "."
+  - id: "dod-omn27052-node-gates-green"
+    description: "Both nodes declare an on-demand trigger and no topics, and pass the trigger declaration, node drift and state coverage checks."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/ci/test_installed_wheel_import_check_gates_omn27052.py -q --no-cov"
+        cwd: "."

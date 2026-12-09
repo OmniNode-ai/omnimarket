@@ -212,9 +212,9 @@ def test_both_nodes_declare_their_shape_and_no_topics() -> None:
         ).read_text(encoding="utf-8")
     )
     assert compute["descriptor"]["purity"] == "pure"
-    assert "event_bus" not in compute
+    assert compute["event_bus"] == {"subscribe_topics": [], "publish_topics": []}
     assert effect["descriptor"]["purity"] == "side_effecting"
-    assert "event_bus" not in effect
+    assert effect["event_bus"] == {"subscribe_topics": [], "publish_topics": []}
 
 
 REPO = Path(__file__).resolve().parents[2]

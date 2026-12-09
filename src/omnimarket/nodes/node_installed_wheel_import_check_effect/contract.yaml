@@ -2,6 +2,7 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
 name: node_installed_wheel_import_check_effect
+lifecycle: experimental
 contract_name: node_installed_wheel_import_check_effect
 node_name: node_installed_wheel_import_check_effect
 node_type: EFFECT_GENERIC
@@ -49,3 +50,13 @@ output_model:
   name: ModelInstalledWheelImportCheckInput
   module: omnimarket.models.installed_wheel_import_check
   description: Explicit facts for the paired compute node.
+
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+
+runtime_dispatch:
+  external_trigger: the installed-wheel-imports job of ci.yml and the reusable workflow call it after the wheel is built
+  on_demand:
+    command: python -m omnimarket.nodes.node_installed_wheel_import_check_effect.runtime_installed_wheel_import_check --root <repo> --wheel <wheel> --venv-python <clean-venv-python>
+    owner: OmniNode Platform Team
