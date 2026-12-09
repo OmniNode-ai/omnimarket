@@ -13,8 +13,8 @@ import sys
 import click
 from omnibase_core.errors.model_onex_error import ModelOnexError
 
+from omnimarket.models.install_address import INSTALL_LINE
 from omnimarket.nodes.node_onex_uninstall_effect.handlers.handler_onex_uninstall import (
-    INSTALL_LINE,
     HandlerOnexUninstall,
 )
 from omnimarket.nodes.node_onex_uninstall_effect.models.model_onex_uninstall import (
