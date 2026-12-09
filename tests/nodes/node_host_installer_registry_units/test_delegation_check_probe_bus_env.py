@@ -99,6 +99,7 @@ def test_the_rendered_service_carries_the_bus_environment(tmp_path: Path) -> Non
             expected_revision=revision,
             path_overrides={},
             workspace_config_root=str(tmp_path / "config-root"),
+            host_name="h201",
             marketplace_root=str(tmp_path / "market"),
         )
     )
@@ -124,6 +125,7 @@ def test_another_units_render_is_unchanged(tmp_path: Path) -> None:
             expected_revision=revision,
             path_overrides={},
             workspace_config_root=str(tmp_path / "config-root"),
+            host_name="h201",
         )
     )
     assert result.status == "success", result.stderr
@@ -160,6 +162,7 @@ def test_the_rendered_service_names_the_snapshot_root_last(
             expected_revision=revision,
             path_overrides={},
             workspace_config_root=str(tmp_path / "config-root"),
+            host_name="h201",
             marketplace_root=str(tmp_path / "market"),
         )
     )

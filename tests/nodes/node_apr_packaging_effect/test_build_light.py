@@ -22,7 +22,9 @@ from omnimarket.nodes.node_apr_packaging_effect.handlers.handler_build_light imp
     stage,
 )
 from omnimarket.nodes.node_apr_packaging_effect.handlers.handler_check_wheels import (
+    SELECTED_SHARED_FILES,
     release_requirements,
+    selected_source_path,
     verify_wheels,
 )
 
@@ -33,9 +35,48 @@ ONEX_TARGET = "omnibase_core.cli.cli_commands:cli"
 NODE_TARGETS = {name: f"omnimarket.nodes.{name}:build_handler" for name in NODES}
 CLI_TARGETS = {
     "performance-review": "omnimarket.nodes.node_agent_performance_review_form_effect.cli:performance_review_group",
-    "mcp-stdio": "omnimarket.nodes.node_mcp_stdio_serve_effect.cli:mcp_stdio_group",
+    "mcp-server": "omnimarket.nodes.node_mcp_server_effect.runtime_local_mcp:mcp_server_group",
 }
 FORM_NODE = "node_agent_performance_review_form_effect"
+
+
+def test_source_selector_excludes_unrelated_and_hidden_files() -> None:
+    assert selected_source_path(
+        "omnimarket/models/agent_performance_review/model_review.py"
+    )
+    assert selected_source_path(
+        "omnimarket/nodes/node_mcp_server_effect/runtime_local_mcp.py"
+    )
+    assert not selected_source_path("omnimarket/nodes/node_unrelated/runtime.py")
+    assert not selected_source_path(
+        "omnimarket/models/agent_performance_review/.secret"
+    )
+    assert not selected_source_path(
+        "omnimarket/models/agent_performance_review/__pycache__/cache.pyc"
+    )
+
+
+def test_source_candidate_refuses_different_base_version(tmp_path: Path) -> None:
+    (tmp_path / "pyproject.toml").write_text('[project]\nversion = "0.4.333"\n')
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "omnimarket.nodes.node_apr_packaging_effect.runtime_build_source_candidate",
+            "--source",
+            str(tmp_path),
+            "--out",
+            str(tmp_path / "out"),
+            "--version",
+            "0.4.332+local.trial",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode != 0
+    assert "source project base version" in result.stderr
+    assert not (tmp_path / "out").exists()
 
 
 def _entry_points(groups: dict[str, dict[str, str]]) -> bytes:
@@ -101,10 +142,24 @@ def _reference_files() -> dict[str, bytes]:
     form = f"omnimarket/nodes/{FORM_NODE}/"
     files[form + "page/index.html"] = b"<html>synthetic form</html>"
     files[form + "page/styles.css"] = b"body { color: black; }"
-    files[form + "overlay.example.yaml"] = b"form: {}\n"
     files[form + "cli.py"] = b"def performance_review_group(): ...\n"
-    mcp = "omnimarket/nodes/node_mcp_stdio_serve_effect/"
-    files[mcp + "cli.py"] = b"def mcp_stdio_group(): ...\n"
+    files["omnimarket/nodes/node_mcp_server_effect/runtime_local_mcp.py"] = (
+        b"def mcp_server_group(): pass\n"
+    )
+    files["omnimarket/nodes/node_mcp_server_effect/local_profiles.yaml"] = (
+        b"profiles: {}\n"
+    )
+    files["omnimarket/models/agent_performance_review/secret_patterns.yaml"] = (
+        b"patterns: []\n"
+    )
+    files["omnimarket/adapters/codex/skills/agent-performance-review/SKILL.md"] = (
+        b"codex"
+    )
+    files["omnimarket/adapters/claude_code/agent-performance-review_SKILL.md"] = (
+        b"claude"
+    )
+    for path in SELECTED_SHARED_FILES:
+        files.setdefault(path, b"# required shared fixture\n")
     return files
 
 
@@ -120,7 +175,7 @@ def test_non_core_dependency_pinning_preserves_builder_behavior() -> None:
     assert release_requirements(
         ("utility @ file:///wheelhouse/utility.whl", "library[plugin]>=1"),
         ("utility==1.2", "library==2"),
-    ) == ["utility==1.2", "library[plugin]>=1"]
+    ) == ["utility==1.2", "library[plugin]==2"]
 
 
 class BuildLightTests(unittest.TestCase):
@@ -137,14 +192,22 @@ class BuildLightTests(unittest.TestCase):
         self.temp.cleanup()
 
     def _write_inputs(
-        self, *, pin: str = MARKET_VERSION, market_core: str = "omnibase-core>=1.0"
+        self,
+        *,
+        pin: str = MARKET_VERSION,
+        market_core: str = "omnibase-core>=1.0",
+        market_help: dict[str, str] | None = None,
     ) -> None:
         _wheel(
             self.market_path,
             name="omnimarket",
             version=MARKET_VERSION,
             requires=(market_core, "packaging>=23; extra == 'dev'"),
-            entries={"onex.nodes": NODE_TARGETS, "onex.cli": CLI_TARGETS},
+            entries={
+                "onex.nodes": NODE_TARGETS,
+                "onex.cli": CLI_TARGETS,
+                **({"onex.cli.help": market_help} if market_help is not None else {}),
+            },
             files=self.market_files,
         )
         _wheel(
@@ -194,6 +257,32 @@ class BuildLightTests(unittest.TestCase):
             == "omnimarket.nodes.node_agent_performance_review_form_effect.cli:performance_review_group"
         )
         assert (destination / "LICENSE").is_file()
+
+    def test_preserves_only_selected_help_entries_when_present(self) -> None:
+        self._write_inputs(
+            market_help={
+                "mcp-server": "Serve local MCP.",
+                "performance-review": "Manage reviews.",
+                "unrelated": "Other command.",
+            }
+        )
+        destination = self.root / "staged"
+        self._stage(destination)
+        entries = tomllib.loads((destination / "pyproject.toml").read_text())[
+            "project"
+        ]["entry-points"]
+        assert entries["onex.cli.help"] == {
+            "mcp-server": "Serve local MCP.",
+            "performance-review": "Manage reviews.",
+        }
+
+    def test_old_market_without_help_group_remains_supported(self) -> None:
+        destination = self.root / "staged"
+        self._stage(destination)
+        entries = tomllib.loads((destination / "pyproject.toml").read_text())[
+            "project"
+        ]["entry-points"]
+        assert "onex.cli.help" not in entries
 
     def test_stages_customer_core_pin_with_market_extras(self) -> None:
         self._write_inputs(market_core="omnibase-core[cli]>=1.0")
@@ -251,6 +340,79 @@ class BuildLightTests(unittest.TestCase):
         assert result["node_entry_point_count"] == len(NODES)
         assert result["cli_entry_point_count"] == len(COMMANDS)
         assert result["slim_size"] < result["full_size"]
+
+
+@pytest.mark.parametrize("with_help", [False, True])
+def test_source_candidate_carries_selected_help_only_when_present(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, with_help: bool
+) -> None:
+    from click.testing import CliRunner
+
+    from omnimarket.nodes.node_apr_packaging_effect import (
+        runtime_build_source_candidate,
+    )
+
+    source = tmp_path / "source"
+    source.mkdir()
+    for name, content in _reference_files().items():
+        target = source / "src" / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(content)
+    (source / "LICENSE").write_text("synthetic")
+    lines = [
+        "[project]",
+        'version = "0.4.333"',
+        'requires-python = ">=3.12"',
+        'dependencies = ["omnibase-core>=0"]',
+        '[project.entry-points."onex.nodes"]',
+        *(f'{name} = "{target}"' for name, target in NODE_TARGETS.items()),
+        '[project.entry-points."onex.cli"]',
+        *(f'{name} = "{target}"' for name, target in CLI_TARGETS.items()),
+    ]
+    if with_help:
+        lines.extend(
+            [
+                '[project.entry-points."onex.cli.help"]',
+                'mcp-server = "Serve local MCP."',
+                'performance-review = "Manage reviews."',
+                'unrelated = "Other command."',
+            ]
+        )
+    (source / "pyproject.toml").write_text("\n".join(lines) + "\n")
+    pins = (
+        "omnibase-core",
+        "omnibase-infra",
+        "omnibase-spi",
+        "omninode-memory",
+        "mcp",
+        "psutil",
+    )
+    (source / "uv.lock").write_text(
+        "\n".join(f'[[package]]\nname = "{name}"\nversion = "1.2.3"' for name in pins)
+    )
+    out = tmp_path / "output"
+
+    def fake_build(_args, *, cwd, check):
+        assert check
+        assert Path(cwd) == out / "stage"
+        (out / "dist" / "synthetic.whl").write_bytes(b"synthetic")
+
+    monkeypatch.setattr(runtime_build_source_candidate.subprocess, "run", fake_build)
+    result = CliRunner().invoke(
+        runtime_build_source_candidate.main,
+        ["--source", str(source), "--out", str(out), "--version", "0.4.333+local.test"],
+    )
+    assert result.exit_code == 0, repr(result.exception)
+    entries = tomllib.loads((out / "stage/pyproject.toml").read_text())["project"][
+        "entry-points"
+    ]
+    if with_help:
+        assert entries["onex.cli.help"] == {
+            "mcp-server": "Serve local MCP.",
+            "performance-review": "Manage reviews.",
+        }
+    else:
+        assert "onex.cli.help" not in entries
 
 
 if __name__ == "__main__":

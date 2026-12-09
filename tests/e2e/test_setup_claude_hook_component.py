@@ -20,6 +20,7 @@ from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_claude impor
 from omnimarket.nodes.node_onex_setup_effect.models.model_setup_plan import (
     ModelSetupPlan,
 )
+from tests.onex_cli import ONEX_ARGV
 
 pytestmark = pytest.mark.e2e
 
@@ -41,11 +42,10 @@ def test_hook_component_verifies_the_effective_mask_and_preserves_settings(
     monkeypatch.setenv("OMNIBASE_ENV_FILE", str(home / ".omnibase" / ".env"))
     monkeypatch.delenv("ONEX_HOOKS_MASK", raising=False)
     monkeypatch.delenv("ONEX_CONFIG_PATH", raising=False)
-    binary = str(Path(sys.executable).parent / "onex")
 
     def run(*args: str) -> None:
         result = subprocess.run(
-            [binary, *args],
+            [*ONEX_ARGV, *args],
             cwd=tmp_path,
             env=dict(os.environ),
             capture_output=True,

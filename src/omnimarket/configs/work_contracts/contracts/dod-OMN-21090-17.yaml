@@ -32,7 +32,7 @@ acceptance:
     - '{answer}'
     environment:
       path: uv.lock
-      sha256: 50ce111ed08326d8780a76516bf242cc9dca6d1f05c538959f3502187dd710cd
+      sha256: 473acc8a55137299ae379b72dec1c6ed2524d67fb135c5409d00c98f532a5eef
     expected_exit: 0
     ticket: OMN-21090
     evidence_id: dod-omn21090-ac3-measurement-canonical-node

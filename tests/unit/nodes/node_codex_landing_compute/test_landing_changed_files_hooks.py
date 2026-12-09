@@ -5,7 +5,6 @@
 import json
 import os
 import subprocess
-import sys
 from pathlib import Path
 
 import pytest
@@ -17,6 +16,7 @@ from omnimarket.nodes.node_codex_landing_compute import (
     ModelCodexLandingResult,
     NodeCodexLandingCompute,
 )
+from tests.onex_cli import ONEX_ARGV
 
 pytestmark = pytest.mark.unit
 
@@ -98,7 +98,7 @@ def test_packaged_node_dispatch_accepts_nested_hook_inputs(tmp_path):
 
     done = subprocess.run(
         [
-            str(Path(sys.executable).with_name("onex")),
+            *ONEX_ARGV,
             "node",
             "node_codex_landing_compute",
             "--input",
