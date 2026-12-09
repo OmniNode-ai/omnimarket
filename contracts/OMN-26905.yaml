@@ -2,6 +2,7 @@ schema_version: 1.0.0
 ticket_id: OMN-26905
 title: Delegation routing picks Qwen4-35B-A3B on the PC for real local tasks
 summary: First rung of OMN-26905 - the lab host row accepts extra serving ports beside model_port, so a host can declare :8112 beside :8111. The routing overlay rung that delivers AC1 to AC4 follows in a later change, which carries those bindings; this contract declares AC1 for the prerequisite item to bind and finishes none of AC1 to AC4.
+delivers: [AC1]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
