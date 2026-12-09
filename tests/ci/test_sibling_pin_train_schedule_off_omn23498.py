@@ -32,8 +32,17 @@ def train_workflow_violations(doc: dict) -> list[str]:
     triggers = doc.get(True) or doc.get("on") or {}
     if "schedule" in triggers:
         violations.append("still runs on a schedule")
-    if set(triggers) != {"workflow_dispatch"}:
+    # RULING 2026-12-02T12:26:10Z (OMN-25728) amends the hand-dispatch rule: the
+    # producer-dev-tag repository_dispatch is the one other allowed trigger.
+    if "workflow_dispatch" not in triggers or not set(triggers) <= {
+        "workflow_dispatch",
+        "repository_dispatch",
+    }:
         violations.append("has a trigger other than workflow_dispatch")
+    if "repository_dispatch" in triggers and (
+        triggers["repository_dispatch"] or {}
+    ).get("types") != ["producer-dev-tag"]:
+        violations.append("repository_dispatch is not limited to producer-dev-tag")
     if not (triggers.get("workflow_dispatch") or {}).get("inputs", {}).get("dry_run"):
         violations.append("has no workflow_dispatch dry_run input")
     return violations
