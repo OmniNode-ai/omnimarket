@@ -30,9 +30,10 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Literal
 
-from pydantic import SecretStr, ValidationError
+from pydantic import SecretStr
 
-from omnimarket.handlers import model_key_add
+from omnimarket.handlers import cli_failure
+from omnimarket.handlers import model_key_pending_event as pending_event
 from omnimarket.handlers import openai_compatible_endpoint as endpoints
 from omnimarket.handlers.model_check_progress import while_checking
 from omnimarket.handlers.model_key_words import key_check_refusal, model_not_chosen_line
@@ -83,7 +84,6 @@ from omnimarket.nodes.node_projection_tenant_credentials.handlers.handler_tenant
 )
 from omnimarket.projection.credential_publisher import (
     ModelCredentialRegisteredEvent,
-    ModelCredentialRevokedEvent,
 )
 from omnimarket.projection.sqlite_database import SqliteDatabaseAdapter
 
@@ -155,7 +155,10 @@ def _refuse_plan_not_permitted(provider: str, plan: str) -> None:
     try:
         require_byok_plan_permitted(provider, plan)
     except ByokPlanNotPermittedError as refusal:
-        raise ModelKeyRefusedError(f"{refusal} Nothing was stored.") from refusal
+        cli_failure.log_detail("onex secret", str(refusal))
+        raise ModelKeyRefusedError(
+            cli_failure.say("model_key_plan_barred", reason=refusal.message)
+        ) from None
 
 
 def resolve_plan(
@@ -352,10 +355,6 @@ def model_chosen_by(
 #: delete finds no value and emits no revoke. Each line is one event, and an
 #: event carries a fingerprint prefix and a set time, never a value.
 PENDING_CREDENTIAL_EVENTS_NAME = "credential-events.pending.jsonl"
-_REGISTERED = "registered"
-_REVOKED = "revoked"
-_REGISTERED_IDS = ("tenant_id", "provider", "name", "api_key_ref")
-_REVOKED_IDS = ("tenant_id", "api_key_ref")
 
 
 def _pending_events_path(db_path: Path) -> Path:
@@ -403,7 +402,7 @@ def _apply_events(lines: list[dict[str, Any]], db_path: Path) -> None:
     """Apply ``{"kind", "payload"}`` records in order. Both folds are idempotent."""
     db = SqliteDatabaseAdapter(db_path)
     for line in lines:
-        if line["kind"] == _REGISTERED:
+        if line["kind"] == pending_event.REGISTERED:
             apply_credential_registered(line["payload"], db)
         else:
             apply_credential_revoked(line["payload"], db)
@@ -423,51 +422,32 @@ def _write_pending(path: Path, lines: list[dict[str, Any]]) -> None:
 def _read_pending(path: Path) -> list[dict[str, Any]]:
     """The pending records, or a refusal naming the file. Never drops a line."""
     refused = ModelKeyRefusedError(
-        f"{path} holds Credentials-page updates that could not be read; nothing "
-        "was applied or dropped. Inspect the file, and remove it only if the "
-        "page already shows what it should."
+        cli_failure.say(
+            "model_key_pending_unreadable", file=cli_failure.shown_path(path)
+        )
     )
     lines: list[dict[str, Any]] = []
     try:
         # A decode error is a ValueError, so a file that is not UTF-8 is refused too.
         text = path.read_text(encoding="utf-8")
-    except (OSError, ValueError):
+    except (OSError, ValueError) as error:
+        cli_failure.log_detail("onex secret", f"{type(error).__name__}: {error}")
         raise refused from None
     for raw in text.splitlines():
         if not raw.strip():
             continue
         try:
             record = json.loads(raw)
-        except ValueError:
+        except ValueError as error:
+            cli_failure.log_detail("onex secret", f"{type(error).__name__}: {error}")
             raise refused from None
-        if not _whole_event(record):
+        if not pending_event.whole_event(record):
+            cli_failure.log_detail(
+                "onex secret", "a pending record is not a whole event"
+            )
             raise refused
         lines.append(record)
     return lines
-
-
-def _whole_event(record: object) -> bool:
-    """True for a ``{"kind", "payload"}`` record whose payload is a whole event.
-
-    Every record is checked before any is applied, so a damaged line refuses the
-    file instead of being folded as a no-op (the folds return quietly on a
-    missing id) and then dropped with the rest.
-    """
-    if not isinstance(record, dict) or set(record) != {"kind", "payload"}:
-        return False
-    model: type[ModelCredentialRegisteredEvent | ModelCredentialRevokedEvent]
-    required: tuple[str, ...]
-    if record["kind"] == _REGISTERED:
-        model, required = ModelCredentialRegisteredEvent, _REGISTERED_IDS
-    elif record["kind"] == _REVOKED:
-        model, required = ModelCredentialRevokedEvent, _REVOKED_IDS
-    else:
-        return False
-    try:
-        event = model.model_validate(record["payload"])
-    except ValidationError:
-        return False
-    return all(str(getattr(event, field)).strip() for field in required)
 
 
 def drain_pending_credential_events(db_path: Path) -> None:
@@ -487,11 +467,13 @@ def drain_pending_credential_events(db_path: Path) -> None:
         try:
             _apply_events(lines, db_path)
         except sqlite3.Error as error:
+            cli_failure.log_detail(
+                "onex secret", f"{type(error).__name__}: {error} ({path})"
+            )
             raise ModelKeyRefusedError(
-                f"the Credentials page still has updates waiting in {path} and "
-                f"they could not be applied ({type(error).__name__}: {error}); "
-                "they are kept. Run 'onex secret list' again once the store is "
-                "readable."
+                cli_failure.say(
+                    "model_key_pending_not_applied", file=cli_failure.shown_path(path)
+                )
             ) from None
         path.unlink()
 
@@ -511,9 +493,9 @@ def fold_credential_events(result: ModelLocalSecretResult, db_path: Path) -> Non
         return
     lines: list[dict[str, Any]] = [
         {
-            "kind": _REGISTERED
+            "kind": pending_event.REGISTERED
             if isinstance(event, ModelCredentialRegisteredEvent)
-            else _REVOKED,
+            else pending_event.REVOKED,
             "payload": event.model_dump(mode="json"),
         }
         for event in result.events
@@ -523,22 +505,29 @@ def fold_credential_events(result: ModelLocalSecretResult, db_path: Path) -> Non
         _apply_events(lines, db_path)
     except sqlite3.Error as error:
         path = _pending_events_path(db_path)
-        cause = f"{type(error).__name__}: {error}"
+        cli_failure.log_detail("onex secret", f"{type(error).__name__}: {error}")
+        shown = cli_failure.shown_path(path)
         try:
             with _pending_lock(db_path):
                 earlier = _read_pending(path) if path.exists() else []
                 _write_pending(path, earlier + lines)
-        except (OSError, ModelKeyRefusedError):
+        except (OSError, ModelKeyRefusedError) as second:
+            cli_failure.log_detail("onex secret", f"{type(second).__name__}: {second}")
             raise ModelKeyRefusedError(
-                f"{result.secret_ref} is {done}, but the Credentials page was not "
-                f"updated ({cause}), and the update could not be saved to {path} "
-                "either. The page may show this key wrongly until it is set or "
-                "deleted again."
+                cli_failure.say(
+                    "model_key_page_not_updated_lost",
+                    ref=result.secret_ref,
+                    done=done,
+                    file=shown,
+                )
             ) from None
         raise ModelKeyRefusedError(
-            f"{result.secret_ref} is {done}, but the Credentials page was not "
-            f"updated ({cause}). The update is saved in {path}; run "
-            "'onex secret list' to apply it."
+            cli_failure.say(
+                "model_key_page_not_updated_saved",
+                ref=result.secret_ref,
+                done=done,
+                file=shown,
+            )
         ) from None
 
 
@@ -722,6 +711,9 @@ def add_key(
     drain_pending_credential_events(LocalByokCredentialStore().db_path)
     if len(set(models)) != len(models):
         raise ModelKeyRefusedError("a model is named twice. Nothing was stored.")
+    # model_key_add imports this module, so it is imported here, not at the top.
+    from omnimarket.handlers import model_key_add
+
     return model_key_add.store_and_test_key(provider, key, models, url, ask_model, echo)
 
 

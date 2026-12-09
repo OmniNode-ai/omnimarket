@@ -12,6 +12,7 @@ from the overlay. Publishing (push, PR, handoff) refuses in a dry run.
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import time
@@ -27,6 +28,7 @@ from .base import (
     ArtifactKey,
     ModelNoInput,
     MorningTool,
+    MorningToolFactMissingError,
     MorningToolRefusalError,
     Result,
     _command,
@@ -37,7 +39,7 @@ from .base import (
     _worktree_ready,
     _writable,
 )
-from .context import ModelMorningToolContext
+from .context import START_BUDGET_ENV, ModelMorningToolContext
 from .local_reads import ModelTicketInput, TicketId
 
 #: Line caps of the format contract, per artifact (reported, and refused past them).
@@ -614,13 +616,19 @@ def closeout_scope_verify(ctx: ModelMorningToolContext, _: BaseModel) -> Result:
 
 
 def _whole(
-    ctx: ModelMorningToolContext, name: str, args: list[str], *, timeout: int
+    ctx: ModelMorningToolContext,
+    name: str,
+    args: list[str],
+    *,
+    timeout: int,
+    env: dict[str, str] | None = None,
 ) -> subprocess.CompletedProcess[str]:
     """Run an overlay program and keep its whole stdout (a reader whose output is the data)."""
     try:
         return subprocess.run(
             [*ctx.command(name), *args],
             cwd=ctx.root,
+            env=env,
             capture_output=True,
             text=True,
             timeout=timeout,
@@ -751,6 +759,14 @@ def dod_verify(ctx: ModelMorningToolContext, params: BaseModel) -> Result:
             f"{p.ticket} has no merged PR in the watcher record or the integration branches' "
             "history, so it is not CLOSABLE; hold it"
         )
+    start_budget = ctx.facts.get(START_BUDGET_ENV, "").strip()
+    if not start_budget:
+        raise MorningToolFactMissingError(
+            START_BUDGET_ENV,
+            "the hosted verifier refuses with DISPATCH_BUDGET_NOT_DECLARED without it, "
+            "so it was not run; hold the CLOSABLE tickets with the reason "
+            "'start budget not declared'",
+        )
     budget = ctx.state() / f"dod-verify-{ctx.phase_label}.count"
     used = int(budget.read_text()) if budget.is_file() else 0
     if used >= DOD_VERIFY_BUDGET:
@@ -764,6 +780,7 @@ def dod_verify(ctx: ModelMorningToolContext, params: BaseModel) -> Result:
         "dod_verify_command",
         [p.ticket, "--execution-audience", "hosted"],
         timeout=900,
+        env={**os.environ, START_BUDGET_ENV: start_budget},
     )
     receipt = next(
         (line for line in reversed(done.stdout.splitlines()) if line.startswith("{")),

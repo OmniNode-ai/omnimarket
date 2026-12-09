@@ -1,0 +1,49 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_prepush_snapshot_prune_effect
+lifecycle: experimental
+node_type: EFFECT_GENERIC
+contract_version: {major: 1, minor: 0, patch: 0}
+node_version: {major: 1, minor: 0, patch: 0}
+description: >
+  Keep the newest entries of the pre-push snapshot cache and remove the older ones,
+  never the entry just prepared, then prune the dangling git worktree records of the
+  clone. Each prepared entry is about 1.1G, and an unbounded cache filled a lab host
+  root disk (OMN-24613).
+descriptor:
+  node_archetype: effect
+  purity: effectful
+  idempotent: true
+  timeout_ms: 60000
+  runtime_profiles: []
+handler:
+  module: omnimarket.nodes.node_prepush_snapshot_prune_effect.handlers.handler_prepush_snapshot_prune
+  class: HandlerPrepushSnapshotPrune
+  input_model: omnimarket.nodes.node_prepush_snapshot_prune_effect.models.model_prepush_snapshot_prune_request.ModelPrepushSnapshotPruneRequest
+  output_model: omnimarket.nodes.node_prepush_snapshot_prune_effect.models.model_prepush_snapshot_prune_result.ModelPrepushSnapshotPruneResult
+handler_routing:
+  routing_strategy: operation_match
+  handlers:
+    - operation: prune_prepush_snapshot_cache
+      handler:
+        name: HandlerPrepushSnapshotPrune
+        module: omnimarket.nodes.node_prepush_snapshot_prune_effect.handlers.handler_prepush_snapshot_prune
+      event_model: omnimarket.nodes.node_prepush_snapshot_prune_effect.models.model_prepush_snapshot_prune_request.ModelPrepushSnapshotPruneRequest
+input_model:
+  name: ModelPrepushSnapshotPruneRequest
+  module: omnimarket.nodes.node_prepush_snapshot_prune_effect.models.model_prepush_snapshot_prune_request
+output_model:
+  name: ModelPrepushSnapshotPruneResult
+  module: omnimarket.nodes.node_prepush_snapshot_prune_effect.models.model_prepush_snapshot_prune_result
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+runtime_dispatch:
+  external_trigger: the pre-push snapshot installer calls it after a successful prepare
+  # The installer script calls the prune after a successful prepare; a person or a lane can run the same prune from a request file.
+  on_demand:
+    command: uv run onex node node_prepush_snapshot_prune_effect --input <request.json> --output receipt
+    owner: OmniNode Platform Team
+metadata:
+  ticket: OMN-24613
+  transport_type: local

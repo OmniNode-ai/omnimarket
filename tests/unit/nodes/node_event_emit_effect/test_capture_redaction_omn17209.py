@@ -684,7 +684,7 @@ def test_a_benign_container_under_a_verbatim_field_still_crosses_verbatim() -> N
 # couple its governed/allowlist widening to this already-tested transform.
 
 #: OMN-19513, operator RULING 2026-10-15T04:24:42Z: this topic carries captured
-#: content raw. The emit registry routes it with ``passthrough``. OMN-24302,
+#: content raw. The emit registry routes it with ``passthrough``. OMN-27005,
 #: operator RULING 2026-12-06T22:19:23Z: the sibling full-content topic
 #: (content-captured.v1) is raw too, with no redaction step; its contract entry
 #: only bounds the producer (topic and chunk size).

@@ -13,10 +13,13 @@ setting and how to supply it. There is no packaged fallback value.
 
 from __future__ import annotations
 
+import asyncio
 import os
 import socket
 from collections.abc import Mapping
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import yaml
 from pydantic import BaseModel, ValidationError
@@ -25,6 +28,10 @@ from omnimarket.models.overlay_roots import ModelOverlayRootsRequest
 from omnimarket.nodes.node_overlay_roots_resolve_effect.handlers.handler_overlay_roots_resolve import (
     HandlerOverlayRootsResolve,
 )
+
+if TYPE_CHECKING:
+    # Type-only: a runtime import pulls in omnibase_core, which the budget node must import without.
+    from omnibase_spi.protocols.storage import ProtocolOverlayStore
 
 OVERLAY_ROOTS_ENV = "ONEX_SKILL_OVERLAY_ROOTS"
 OVERLAY_FILE_NAME = "overlay.yaml"
@@ -140,6 +147,43 @@ def load_node_overlay(
     return {key: value.strip() for key, value in raw.items()}
 
 
+def _read_store_record(
+    store: ProtocolOverlayStore, overlay_id: str
+) -> Mapping[str, object] | None:
+    """The store's current record of ``overlay_id`` from sync code, in or out of a running event loop."""
+    coroutine = store.read_current(overlay_id)
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return asyncio.run(coroutine)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        return pool.submit(asyncio.run, coroutine).result()
+
+
+def _document_from_store(store: ProtocolOverlayStore, overlay_id: str) -> object | None:
+    """The injected store's document for ``overlay_id``, or ``None`` when the store holds no record of it.
+
+    A store that does not answer, or holds a record with no document, refuses: it never reads as absent, so a
+    reader behind a store that is there never falls back to a file.
+    """
+    try:
+        record = _read_store_record(store, overlay_id)
+    except (
+        Exception
+    ) as exc:  # any backend failure is one fact: the store did not answer
+        raise NodeOverlayError(
+            f"{overlay_id}: the settings store did not answer ({type(exc).__name__})"
+        ) from None
+    if record is None:
+        return None
+    document = record.get("document")
+    if not isinstance(document, dict):
+        raise NodeOverlayError(
+            f"{overlay_id}: the settings store's record holds no document"
+        )
+    return document
+
+
 def load_structured_overlay[ModelT: BaseModel](
     overlay_id: str,
     model: type[ModelT],
@@ -148,8 +192,13 @@ def load_structured_overlay[ModelT: BaseModel](
     explicit: object | None = None,
     file_env: str | None = None,
     missing_message: str | None = None,
+    store: ProtocolOverlayStore | None = None,
 ) -> ModelT:
-    """Validate an explicit document, a pinned file, or the first overlay, in order.
+    """Validate an explicit document, the injected store's document, a pinned file, or the first overlay, in order.
+
+    ``store`` is the injected settings store (OMN-24052). When given, it is read after an explicit document and
+    before any file: a store that holds the overlay wins, a store that holds no record of it leaves the files as
+    the bootstrap fallback, and a store that does not answer refuses without trying a file.
 
     ``file_env`` names an environment variable containing a YAML file path. An
     unset or blank variable defers to ``<root>/<overlay_id>/overlay.yaml`` under
@@ -166,6 +215,12 @@ def load_structured_overlay[ModelT: BaseModel](
     if explicit is not None:
         raw = explicit
         source = f"explicit overlay {overlay_id}"
+    elif (
+        store is not None
+        and (stored := _document_from_store(store, overlay_id)) is not None
+    ):
+        raw = stored
+        source = f"settings store overlay {overlay_id}"
     else:
         env = os.environ if environ is None else environ
         pinned = env.get(file_env, "").strip() if file_env else ""
