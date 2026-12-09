@@ -2,14 +2,16 @@ schema_version: 1.0.0
 ticket_id: OMN-27062
 title: "The settings store accepts the batch ingest tenant registry and the C15 and C28 probe values as declared settings"
 summary: "node_overlay_setting_set_effect declares the batch ingest door's tenants list and the C15 and C28 probe values, with document models, so the dashboard owner's dev tenant binding can be written through the settings store write path. The binding write and the token are operational steps outside this change and stay unbound."
-delivers: []
+delivers: [AC5]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
 requirements:
   - id: req-omn27062-declared-settings
     statement: The setting set contract declares node_gateway_batch_ingest_effect tenants and the C15 and C28 probe keys, each validated against a document model, and still refuses any other key.
-    acceptance: []
+    acceptance:
+      - id: AC5
+        statement: 'AC5: the setting set contract declares the batch ingest tenants key and the C15 and C28 probe keys, accepts a valid value for each, and refuses an invalid or undeclared one with nothing written -- falsifier: uv run --frozen pytest tests/unit/nodes/node_overlay_setting_set/test_setting_set_probe_and_ingest_tenants.py -q --no-cov -n 0'
 evidence_requirements:
   - kind: tests
     description: The declared-settings test file passes at the pushed head.
@@ -22,6 +24,8 @@ dod_evidence:
   - id: dod-omn27062-declared-settings-accepted
     description: "The contract declares the batch ingest tenants key and the four probe keys; a valid value is stored and an invalid or undeclared one is refused with nothing written."
     source: manual
+    binds_ac:
+      - AC5
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/unit/nodes/node_overlay_setting_set/test_setting_set_probe_and_ingest_tenants.py -q --no-cov -n 0
