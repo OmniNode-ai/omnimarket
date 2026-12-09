@@ -179,12 +179,13 @@ def sign_in_required() -> bool:
     """Whether this install opens the sign-in screen used by onex-latest.
 
     The beta and 0.0.2 onward use that screen. Older stable installs keep their
-    existing startup behavior.
+    existing startup behavior. A version that cannot be read asks for a sign-in:
+    the rule fails closed (OMN-25070 amendment 8).
     """
     try:
         version = Version(metadata.version(_ONEX_PACKAGE))
     except (metadata.PackageNotFoundError, InvalidVersion):
-        return False
+        return True
     return version.is_prerelease or version.release >= _FIRST_GATED_RELEASE
 
 
