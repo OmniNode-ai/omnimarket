@@ -23,6 +23,11 @@ requirements:
   - id: AC4
     statement: 'AC4: a test that enumerates `contracts/` with glob, a test whose only contract reference is in an imported helper, and a reader named only in `data_reader_overrides` are each selected when a contract
       changes -- falsifier: a fixture of each; remove the reader index, the helper closure or the override and the test must fail'
+- id: req-omn26270-nightly-shard-budget
+  statement: The nightly full suite runs on 20 shards with a 45 minute job budget and publishes its attribution record after the collector.
+  acceptance:
+  - id: AC5
+    statement: 'AC5: the nightly workflow splits into 20 shards with a 45 minute job limit, the policy shard count matches, and the attribution publish follows the collector -- falsifier: `uv run pytest tests/ci/test_nightly_full_suite_shard_budget.py -q --no-cov -n 0` fails at 30 minutes or 10 shards'
 evidence_requirements:
 - kind: tests
   description: The data-only selection tests and the existing selector tests pass at the pushed head.
@@ -97,6 +102,8 @@ dod_evidence:
 - id: dod-omn26270-nightly-shard-budget
   description: 'The nightly full suite completes: at ten shards nine of ten shard jobs were cancelled at the 30 minute job budget (runs 59 to 70). The split is 20 and the budget 45 minutes, the policy shard count matches, no later run cancels a running nightly, and the collector is followed by the attribution record publish.'
   source: manual
+  binds_ac:
+  - AC5
   checks:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/ci/test_nightly_full_suite_shard_budget.py tests/nodes/node_test_selector_miss_collect_effect/test_miss_collect.py -q --no-cov -n 0 -p no:randomly
