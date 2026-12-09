@@ -3,14 +3,21 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import yaml
+
+from omnimarket.models.agent_performance_review.model_agent_performance_review_requests import (
+    ModelAgentPerformanceReviewFinishRequest,
+    ModelAgentPerformanceReviewStartRequest,
+)
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 PLUGIN_ROOT = REPO_ROOT / "plugins" / "onex"
 EXPECTED_CODEX_SKILLS = {
     "adversarial-pipeline",
+    "agent-performance-review",
     "aislop-sweep",
     "bus-audit",
     "dep-cascade-dedup",
@@ -68,6 +75,16 @@ def test_codex_skills_have_required_frontmatter() -> None:
         assert "description" in data
 
 
+def _assert_apr_mcp_dispatch(text: str) -> None:
+    assert "`start_task`" in text
+    assert "`finish_task`" in text
+    assert "configured OmniNode MCP server" in text
+    assert "run_codex_runtime_request.py" not in text
+    start, finish = re.findall(r"```json\s*(.*?)\s*```", text, flags=re.DOTALL)
+    ModelAgentPerformanceReviewStartRequest.model_validate_json(start)
+    ModelAgentPerformanceReviewFinishRequest.model_validate_json(finish)
+
+
 def test_codex_shims_remain_dispatch_only() -> None:
     forbidden = (
         "gh pr list",
@@ -79,6 +96,11 @@ def test_codex_shims_remain_dispatch_only() -> None:
 
     for path in (PLUGIN_ROOT / "skills").glob("*/SKILL.md"):
         text = path.read_text()
+        for needle in forbidden:
+            assert needle not in text
+        if path.parent.name == "agent-performance-review":
+            _assert_apr_mcp_dispatch(text)
+            continue
         assert "Backing node:" in text
         assert "uv run python scripts/run_codex_runtime_request.py" in text
         assert "--target-runtime-address" in text
@@ -153,8 +175,6 @@ def test_codex_shims_remain_dispatch_only() -> None:
             raise AssertionError(f"unexpected skill path: {path}")
         assert ".venv/bin/python -m omnimarket.nodes." not in text
         assert ".venv/bin/onex run-node" not in text
-        for needle in forbidden:
-            assert needle not in text
 
 
 def test_source_codex_skill_examples_use_json_input_contract() -> None:
@@ -167,6 +187,9 @@ def test_source_codex_skill_examples_use_json_input_contract() -> None:
 
     for path in source_skill_paths:
         text = path.read_text()
+        if path.parent.name == "agent-performance-review":
+            _assert_apr_mcp_dispatch(text)
+            continue
         assert "uv run python scripts/run_codex_runtime_request.py" in text
         assert "--target-runtime-address" in text
         assert "ONEX_TARGET_RUNTIME_ADDRESS" in text

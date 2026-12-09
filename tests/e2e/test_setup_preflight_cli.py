@@ -21,6 +21,7 @@ import pytest
 from omnimarket.nodes.node_onex_setup_effect.models.model_setup_observation import (
     ModelSetupObservation,
 )
+from tests.onex_cli import ONEX_ARGV
 
 pytestmark = pytest.mark.e2e
 
@@ -44,7 +45,7 @@ def test_actual_preflight_is_readonly_and_never_prompts(
     (home / ".zshrc").write_text("# user profile sentinel\n")
     before = _snapshot(tmp_path)
     argv = [
-        str(Path(sys.executable).parent / "onex"),
+        *ONEX_ARGV,
         "setup",
         "--preflight-only",
         "--no-interactive",
@@ -124,7 +125,7 @@ def test_windows_without_unix_locks_reports_wsl_remedy(
         import platform
         import shutil
         import sys
-        from importlib.metadata import entry_points
+        from omnibase_core.cli.cli_commands import cli
         from unittest.mock import patch
 
         def unreadable_disk(path):
@@ -135,9 +136,7 @@ def test_windows_without_unix_locks_reports_wsl_remedy(
             patch.object(platform, "system", return_value="Windows"),
             patch.object(shutil, "disk_usage", unreadable_disk),
         ):
-            entry_points(group="console_scripts", name="onex")["onex"].load()(
-                prog_name="onex"
-            )
+            cli(prog_name="onex")
         """
     )
     result = subprocess.run(

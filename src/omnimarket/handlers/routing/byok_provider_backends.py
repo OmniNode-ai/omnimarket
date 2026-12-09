@@ -738,7 +738,9 @@ def _catalog_list_rows(
                 "backend_id": listed.backend_id,
                 "endpoint_url": listed.endpoint_url,
                 "models_url": listed.models_url,
-                "key_page": listed.doc,
+                # OMN-26620 Amendment 23, item 16: the page the provider's docs
+                # name for making a key, else its docs link.
+                "key_page": listed.key_page or listed.doc,
             }
         )
         windows = row_dict.get("limit_model", {}).get("windows", [])

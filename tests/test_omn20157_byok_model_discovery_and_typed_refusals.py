@@ -282,7 +282,9 @@ def test_discovery_unpreferred_list_is_no_match() -> None:
         (429, "check your plan and billing details", Failure.RATE_LIMITED),
         (404, "", Failure.PROVIDER_MODEL_NOT_FOUND),
         (401, "", Failure.PROVIDER_AUTH_FAILED),
-        (403, "", Failure.PROVIDER_AUTH_FAILED),
+        # Amended 2026-12-06 (OMN-26620 Amendment 23, item 5): a bare 403 names
+        # no invalid key, so it is the account that refused, not a bad key.
+        (403, "", Failure.PROVIDER_ACCOUNT_REFUSED),
         (
             400,
             "API key not valid. Please pass a valid API key.",
@@ -305,9 +307,10 @@ def test_refusal_preserves_sentence_and_scrubs_google_key_shape() -> None:
         provider_text=json.dumps(_error(402, f"{BILLING_SENTENCE} Key {KEY}")),
         model_id=NEW,
     )
-    assert BILLING_SENTENCE in message
+    # Amended 2026-12-06 (OMN-26620 Amendment 23, operator ruling 2026-12-06): onex shows only its own plain line.
+    assert BILLING_SENTENCE not in message
     assert "PROVIDER_BILLING" in message
-    assert "[redacted]" in message
+    assert KEY not in message
     _safe(message)
 
 
@@ -351,8 +354,11 @@ class FakeProvider:
                 if status == 404
                 else BILLING_SENTENCE
                 if status == 402
+                # Amended 2026-12-06 (OMN-26620 Amendment 23, item 5): a 403 is
+                # a bad key only when its text says so, so the fake provider's
+                # 403 now carries the same documented bad-key sentence as a 401.
                 else "Incorrect API key provided."
-                if status == 401
+                if status in (401, 403)
                 else "Service temporarily unavailable"
             )
             body = _error(status, sentence)
@@ -426,7 +432,8 @@ def test_customer_second_404_is_terminal_with_provider_sentence(
     result = effect.HandlerLlmDelegationCall().handle(_request())
     assert not result.success
     assert result.failure_class is Failure.PROVIDER_MODEL_NOT_FOUND
-    assert MODEL_SENTENCE in result.error_message
+    # Amended 2026-12-06 (OMN-26620 Amendment 23, operator ruling 2026-12-06): onex shows only its own plain line.
+    assert MODEL_SENTENCE not in result.error_message
     assert "PROVIDER_MODEL_NOT_FOUND" in result.error_message
     assert provider.calls == [(_row().endpoint_url, OLD), (_row().endpoint_url, NEW)]
     assert len(get.calls) == 1
@@ -440,7 +447,8 @@ def test_customer_billing_is_one_post_with_verbatim_sentence(
     result = effect.HandlerLlmDelegationCall().handle(_request())
     assert not result.success
     assert result.failure_class is Failure.PROVIDER_BILLING
-    assert BILLING_SENTENCE in result.error_message
+    # Amended 2026-12-06 (OMN-26620 Amendment 23, operator ruling 2026-12-06): onex shows only its own plain line.
+    assert BILLING_SENTENCE not in result.error_message
     assert "PROVIDER_BILLING" in result.error_message
     assert len(provider.calls) == 1
     assert get.calls == []
@@ -537,13 +545,15 @@ async def test_local_dispatch_terminalises_customer_route_without_house_fallback
     assert response.escalation_count == 0
     if failure is Failure.PROVIDER_BILLING:
         assert elapsed < 5
-        assert BILLING_SENTENCE in (response.error_message or "")
+        # Amended 2026-12-06 (OMN-26620 Amendment 23, operator ruling 2026-12-06): onex shows only its own plain line.
+        assert BILLING_SENTENCE not in (response.error_message or "")
         assert "PROVIDER_BILLING" in (response.error_message or "")
         assert get.calls == []
     elif failure is Failure.PROVIDER_MODEL_NOT_FOUND:
         assert len(get.calls) == 1
         assert [model for _, model in provider.calls] == [old, new]
-        assert MODEL_SENTENCE in (response.error_message or "")
+        # Amended 2026-12-06 (OMN-26620 Amendment 23, operator ruling 2026-12-06): onex shows only its own plain line.
+        assert MODEL_SENTENCE not in (response.error_message or "")
     _safe(response.model_dump())
 
 
@@ -663,7 +673,8 @@ def test_bus_billing_raises_typed_refusal_and_text_classifier_agrees(
             credential_source=bus_effect.EnumCredentialSource.CUSTOMER_KEY,
         )
     assert raised.value.failure_class is Failure.PROVIDER_BILLING
-    assert BILLING_SENTENCE in str(raised.value)
+    # Amended 2026-12-06 (OMN-26620 Amendment 23, operator ruling 2026-12-06): onex shows only its own plain line.
+    assert BILLING_SENTENCE not in str(raised.value)
     assert _inference_error_failure_class(str(raised.value)) is Failure.PROVIDER_BILLING
     assert len(provider.calls) == 1
     assert get.calls == []
@@ -675,7 +686,8 @@ def test_bus_billing_public_response_preserves_typed_marker(
 ) -> None:
     provider, _ = _bind_bus(monkeypatch, [402])
     result = bus_effect.HandlerInferenceIntent().handle(_intent())
-    assert BILLING_SENTENCE in result.error_message
+    # Amended 2026-12-06 (OMN-26620 Amendment 23, operator ruling 2026-12-06): onex shows only its own plain line.
+    assert BILLING_SENTENCE not in result.error_message
     assert (
         _inference_error_failure_class(result.error_message) is Failure.PROVIDER_BILLING
     )
@@ -696,7 +708,8 @@ def test_bus_customer_404_re_aims_only_once(
         assert result.content
         assert result.model_used == NEW
     else:
-        assert MODEL_SENTENCE in result.error_message
+        # Amended 2026-12-06 (OMN-26620 Amendment 23, operator ruling 2026-12-06): onex shows only its own plain line.
+        assert MODEL_SENTENCE not in result.error_message
         assert (
             _inference_error_failure_class(result.error_message)
             is Failure.PROVIDER_MODEL_NOT_FOUND
@@ -738,9 +751,11 @@ def test_cli_discovery_decides_before_storage(
     assert calls == ["gemini"]
     if billing:
         assert command.exit_code != 0
-        assert BILLING_SENTENCE in command.output
-        assert "PROVIDER_BILLING" in command.output
-        assert "Nothing was stored." in command.output
+        # Amended 2026-12-06 (OMN-26620 Amendment 23, item 1): a refused account is one
+        # plain line by the provider's label; no typed code and no provider text.
+        assert BILLING_SENTENCE not in command.output
+        assert "Google Gemini says this account has no credit." in command.output
+        assert "Nothing was saved." in command.output
         assert (
             asyncio.run(credentials.LocalByokCredentialStore(db_path).list_keys()) == []
         )
@@ -793,7 +808,8 @@ async def test_hosted_discovery_model_rides_event_or_refuses_before_any_write(
                 event_bus=bus,
                 model_discoverer=discoverer,
             )
-        assert BILLING_SENTENCE in str(raised.value)
+        # Amended 2026-12-06 (OMN-26620 Amendment 23, operator ruling 2026-12-06): onex shows only its own plain line.
+        assert BILLING_SENTENCE not in str(raised.value)
         assert "PROVIDER_BILLING" in str(raised.value)
         store.set_secret.assert_not_awaited()
         bus.publish_envelope.assert_not_awaited()

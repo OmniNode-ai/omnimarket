@@ -65,3 +65,19 @@ dod_evidence:
       - check_type: command
         check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26934 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_dod_verify/test_omn_26934_delivered_by.py tests/unit/nodes/node_dod_verify/test_durable_evidence_gate.py -q --no-cov
         cwd: .
+  - id: dod-omn26934-verifier-tag-carries-delivered-by
+    description: "The Repo Evidence Gate caller names an omnimarket dev-merge tag cut after omnimarket#7374 merged (2026-12-05T19:25Z) as its verifier-tag, so the hosted gate's verifier holds the delivered_by rule; the stamp test fails on the caller as it stood (dev-20261101000200-949993edf3b7)."
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/ci/test_repo_evidence_verifier_tag_delivered_by_omn26934.py -q -n 0 --no-cov -p no:cacheprovider
+        cwd: .
+  - id: dod-omn26934-reusable-declares-start-budget
+    description: "The Repo Evidence Gate caller pins the omnibase_core receipt-gate reusable at a dev-merge tag cut at or after omnibase_core#2403, which declares DOD_VERIFY_START_BUDGET_S for the verifier; the verifier-tag that holds the delivered_by rule refuses to start without it (DISPATCH_BUDGET_NOT_DECLARED, seen on this head's repo-evidence / dod-verify). The stamp test fails on the pin as it stood (dev-20261122081426-c5dc44467b01)."
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/ci/test_repo_evidence_verifier_tag_delivered_by_omn26934.py -k reusable_pin -q -n 0 --no-cov -p no:cacheprovider
+        cwd: .

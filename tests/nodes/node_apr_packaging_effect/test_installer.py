@@ -352,7 +352,7 @@ class SlimInstallerIntegrationTests(unittest.TestCase):
             timeout=30,
         )
         assert loaded.returncode == 0, loaded.stderr
-        assert loaded.stdout.splitlines() == ["mcp-stdio", "performance-review"]
+        assert loaded.stdout.splitlines() == ["mcp-server", "performance-review"]
         assert not (case_root / "home/.local").exists()
 
     def test_rendered_installer_preserves_preexisting_onex(self) -> None:

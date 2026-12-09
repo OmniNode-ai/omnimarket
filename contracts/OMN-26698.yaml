@@ -161,3 +161,63 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/unit/nodes/node_lane_work_orchestrator/test_worker_start.py -k 'launch or unset or settings' -q --no-cov -n 0 -p no:randomly"
         cwd: "${OMNI_HOME}/omnimarket"
+  - id: "dod-omn26698-ac1-children-done"
+    description: >-
+      The epic closes only when its nine child tickets are Done with their pull requests merged. This local completion
+      check runs at the epic's Done gate and not on this pull request, which finishes none of the epic's criteria. It binds no criterion here.
+    source: "manual"
+    execution_scope: local_done_gate
+    checks:
+      - check_type: "command"
+        check_value: >-
+          uv run --frozen --no-editable python -c "raise SystemExit('AC1 open: the nine child tickets are not all Done; the epic closer replaces this check with the children listing')"
+        cwd: "."
+  - id: "dod-omn26698-ac2-catalogue-replay"
+    description: >-
+      The eight catalogue fixtures reach their expected state and action with no skipped case. The replay test file is
+      already on the base branch and is not added by this pull request, so a hosted check bound to it would also pass at the
+      merge base. This local completion check runs the replay at the epic's Done gate and binds no criterion here.
+    source: "manual"
+    execution_scope: local_done_gate
+    checks:
+      - check_type: "command"
+        check_value: >-
+          uv run --frozen --no-editable pytest tests/unit/nodes/node_lane_work_reducer/test_catalogue_replay.py -m unit -rs -q --no-cov -n 0 -p no:randomly
+        cwd: "."
+  - id: "dod-omn26698-start-worker-host-defaults-sketch"
+    description: >-
+      The start_worker host paths: pool_snapshot_path is a declared default in the overlay example, the settings sketch
+      names each key with its default and where the real value lives, a start with the declared defaults and the store-only
+      values is not refused, and a start with a host path removed is refused naming it. The tests are new on this pull request
+      and fail at the merge base, where the settings sketch and the declared default do not exist.
+    source: "manual"
+    binds_ac: ["AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_lane_work_orchestrator/test_worker_start.py -k 'sketch or declared_defaults or host_path_removed' -q --no-cov -n 0 -p no:randomly"
+        cwd: "${OMNI_HOME}/omnimarket"
+  - id: "dod-omn26698-start-node-path-flags"
+    description: >-
+      The remote lane start node's path flags (overlay, ledger, pool snapshot, brief) take environment references, so the
+      lane work orchestrator's start_worker argv can name the host path defaults it declares; a name the host does not set
+      stays as written. The node declares the on-demand command the start_worker step runs. The test file is new on this
+      pull request.
+    source: "manual"
+    binds_ac: ["AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest src/omnimarket/nodes/node_remote_lane_start_orchestrator/tests/test_remote_lane_start_path_flags.py -q --no-cov -n 0 -p no:randomly"
+        cwd: "${OMNI_HOME}/omnimarket"
+  - id: "dod-omn26698-ac1-ac2-pinned"
+    description: >-
+      AC1 and AC2 are criteria of the epic that this change does not deliver. AC2 (the eight catalogue fixtures replayed) is
+      delivered by omnimarket#6942, merged, whose replay test file is already on the base branch; AC1 (all nine child tickets
+      Done) is delivered by the nine child changes and read at the epic's Done gate. This item pins both so the criteria-drift
+      check sees every live criterion bound; the installed contract schema has no delivered_by field, so the delivery is named
+      here. The hosted test file fails at the merge base on the overlay example's pool_snapshot_path default, which this change adds and which is not overlaid onto the base.
+    source: "manual"
+    binds_ac: ["AC1", "AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_lane_work_orchestrator/test_contract_open_criteria_omn26698.py -q --no-cov -n 0 -p no:randomly"
+        cwd: "${OMNI_HOME}/omnimarket"
