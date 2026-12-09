@@ -1,0 +1,31 @@
+schema_version: 1.0.0
+ticket_id: OMN-27099
+title: "The review key probe reads a funded key as funded when it probes claude-fable-5-2"
+summary: "The probe's one-token budget made claude-fable-5-2 answer HTTP 200 with an empty content array, which the call effect reads as a failed call, so five funded keys read unreachable; the budget now leaves room for a reply."
+delivers: [AC1]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn27099-probe-budget-fits-fable
+    statement: The probe's declared token budget is at least 8, the least measured to return content on claude-fable-5-2.
+    acceptance:
+      - id: AC1
+        statement: "AC1: the node contract's probe budget is read by the probe and is at least 8 -- falsifier: uv run pytest tests/unit/nodes/node_claude_review_gateway_effect/test_review_key_credit_probe_omn24658.py -q --no-cov -n 0 -k 'budget'"
+evidence_requirements:
+  - kind: tests
+    description: The probe budget tests pass at the pushed head.
+    command: uv run pytest tests/unit/nodes/node_claude_review_gateway_effect/test_review_key_credit_probe_omn24658.py -q --no-cov -n 0 -k budget
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn27099-probe-budget-fits-fable
+    description: "AC1: the probe budget is declared in the node contract and is at least 8."
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/unit/nodes/node_claude_review_gateway_effect/test_review_key_credit_probe_omn24658.py -q --no-cov -n 0 -k budget
+        cwd: .
