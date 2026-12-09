@@ -57,9 +57,13 @@ def mount_ceiling() -> tuple[str, int]:
 class OverlayBindings(ProtocolTenantBindings):
     def __init__(self, overlay: ModelCommandDoorOverlay) -> None:
         self._by_id = {t.tenant_id: t for t in overlay.tenants}
+        self._by_slug = {t.tenant_slug: t for t in overlay.tenants}
 
     def binding_for(self, tenant_id: str) -> ModelTenantBinding | None:
         return self._by_id.get(tenant_id)
+
+    def holder_of_slug(self, tenant_slug: str) -> ModelTenantBinding | None:
+        return self._by_slug.get(tenant_slug)
 
 
 async def _respond(send: _Send, response: ModelDoorResponse) -> None:
