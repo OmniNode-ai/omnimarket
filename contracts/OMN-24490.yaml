@@ -57,6 +57,8 @@ dod_evidence:
 - id: dod-omn24490-ac4
   description: The step's stderr carries one READER line per day read, each ending file_read=no (the test below); the live reading on a lab host, with its exit code, is recorded in the Lab comment.
   source: manual
+  binds_ac:
+  - AC4
   checks:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_factory_floor_effect/test_ledger_window_from_projection.py -q --no-cov -n 0 -p no:randomly -k summary_line_to_stderr
