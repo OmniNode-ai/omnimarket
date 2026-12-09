@@ -1384,3 +1384,119 @@ def test_the_ledger_append_command_is_the_configured_writer(tmp_path: Path) -> N
     ]
     seam = {support.APPEND_TOOL_ENV: "fake_writer.py"}
     assert support.append_argv(ledger, "row", seam)[1:2] == ["fake_writer.py"]
+
+
+# OMN-19998: a lab-run job started `onex setup`'s stack from its own run directory and ended
+# without a down. The run directory was removed, the stack kept one of the pre-PR pool slot's
+# fixed ports, the pool read that lab host busy for 29 hours, and every landing lab proof fell to
+# another slot and came back inconclusive. The reaper alarmed "unleased" every pass and removed
+# nothing. A stack whose every compose file lies in one lab-run run directory that is gone belongs
+# to a finished job, so its ownership is proved and it is removed.
+RUN_ID = "lw-5857fa4783754156"
+
+
+def orphan_files(root: Path, run_id: str = RUN_ID) -> str:
+    runs = root / "lab-run" / "runs"
+    runs.mkdir(parents=True, exist_ok=True)
+    return str(runs / run_id / "src/stack/compose.yaml")
+
+
+class OrphanEnv:
+    """The subject Env with an unleased stack; its fake down needs no lease record."""
+
+    def __init__(self, env: Env, files: str) -> None:
+        self.env = env
+        env.store.path(PROJECT, "json").unlink()
+        env.config[PROJECT] = files
+
+    def run(self, argv: Sequence[str]) -> Completed:
+        argv = list(argv)
+        if argv[:3] == ["docker", "compose", "-p"] and argv[-1] == "down":
+            self.env.calls.append(argv)
+            self.env.projects.pop(argv[3])
+            return Completed(0, "", "")
+        return self.env.run(argv)
+
+    def reap(self, **overrides: Any) -> ModelLabStackReaperResult:
+        return HandlerLabStackReaper(self.run).handle(self.env.request(**overrides))
+
+
+def test_stack_of_a_removed_lab_run_directory_is_removed(
+    env: Env, tmp_path: Path
+) -> None:
+    subject = OrphanEnv(env, orphan_files(tmp_path / "scratch"))
+    result = subject.reap()
+    assert result.projects[0].decision == "removed", result
+    assert RUN_ID in result.projects[0].reason
+    assert env.downs == [["docker", "compose", "-p", PROJECT, "down"]]
+    assert PROJECT not in env.projects
+    assert result.alarms == ()
+
+
+def test_stack_of_a_removed_lab_run_directory_is_only_reported_in_a_dry_run(
+    env: Env, tmp_path: Path
+) -> None:
+    subject = OrphanEnv(env, orphan_files(tmp_path / "scratch"))
+    result = subject.reap(execute=False)
+    assert result.projects[0].decision == "would-remove", result
+    assert env.downs == []
+    assert PROJECT in env.projects
+
+
+def test_stack_of_a_live_lab_run_directory_stays_unleased(
+    env: Env, tmp_path: Path
+) -> None:
+    files = orphan_files(tmp_path / "scratch")
+    Path(files).parent.mkdir(parents=True)
+    result = OrphanEnv(env, files).reap()
+    assert result.projects[0].decision == "unleased", result
+    assert env.downs == []
+    assert PROJECT in env.projects
+
+
+@pytest.mark.parametrize(
+    "files",
+    [
+        "{orphan},/srv/stack/compose.yaml",
+        "{orphan},{other}",
+        "/srv/stack/compose.yaml",
+        "",
+    ],
+)
+def test_stack_not_wholly_in_one_removed_run_directory_stays_unleased(
+    env: Env, tmp_path: Path, files: str
+) -> None:
+    root = tmp_path / "scratch"
+    files = files.format(
+        orphan=orphan_files(root), other=orphan_files(root, "lw-0123456789abcdef")
+    )
+    result = OrphanEnv(env, files).reap()
+    assert result.projects[0].decision == "unleased", result
+    assert env.downs == []
+
+
+def test_stack_of_a_removed_run_directory_under_an_unreadable_root_stays_unleased(
+    env: Env, tmp_path: Path
+) -> None:
+    # No runs root to read: absence of the run directory proves nothing.
+    files = str(tmp_path / "missing" / "lab-run" / "runs" / RUN_ID / "compose.yaml")
+    result = OrphanEnv(env, files).reap()
+    assert result.projects[0].decision == "unleased", result
+    assert env.downs == []
+
+
+def test_protected_stack_of_a_removed_run_directory_is_never_removed(
+    env: Env, tmp_path: Path
+) -> None:
+    env.projects[PROJECT] = ["lab-verify-runner"]
+    result = OrphanEnv(env, orphan_files(tmp_path / "scratch")).reap()
+    assert result.projects[0].decision == "refused-protected", result
+    assert env.downs == []
+
+
+def test_orphaned_run_directory_reads_one_missing_run_directory(tmp_path: Path) -> None:
+    files = [orphan_files(tmp_path), orphan_files(tmp_path).replace("src/", "x/")]
+    assert support.orphaned_run_directory(files) == str(
+        tmp_path / "lab-run" / "runs" / RUN_ID
+    )
+    assert support.orphaned_run_directory([]) == ""
