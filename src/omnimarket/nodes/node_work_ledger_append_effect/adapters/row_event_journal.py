@@ -34,6 +34,8 @@ logger = logging.getLogger(__name__)
 
 LEDGER_ID = "rolling-work-ledger"
 SOURCE = "work-ledger-serve"
+ACCEPTED_ROW_EVENT_TYPE = "work.ledger.row_accepted"
+ACCEPTED_ROW_SOURCE = "live"
 APPENDER_ENV = "ONEX_LEDGER_EMIT_APPENDER"
 REGISTRY_ENV = "OMNI_HOME"
 JOURNAL_DIR_ENV = "ONEX_HOOK_EMIT_JOURNAL_DIR"
@@ -68,7 +70,7 @@ def _split_rows(rows: str) -> list[str]:
 def events_for_rows(
     rows: str, *, first_seq: int, source: str = SOURCE
 ) -> list[RowEvent]:
-    """One event per canonical row, numbered from ``first_seq`` in order; other rows make none."""
+    """A typed event and an accepted-row event per canonical row, numbered from ``first_seq`` in order; other rows make none."""
     events: list[RowEvent] = []
     seq = first_seq
     for raw in _split_rows(rows):
@@ -95,6 +97,22 @@ def events_for_rows(
                 event_type=f"work.ledger.{row_type.lower().replace('-', '_')}",
                 row_id=row_id,
                 payload_json=json.dumps(body, sort_keys=True),
+            )
+        )
+        # OMN-26316: the projection, the render node and the inbox spool read the accepted-row topic only
+        # (OMN-25630), so each accepted row is journalled there once as well, with the sequence the serve gave.
+        accepted_body: dict[str, str | int] = {
+            "ledger_id": LEDGER_ID,
+            "row_id": row_id,
+            "raw_row": raw,
+            "source": ACCEPTED_ROW_SOURCE,
+            "ledger_seq": row_seq,
+        }
+        events.append(
+            RowEvent(
+                event_type=ACCEPTED_ROW_EVENT_TYPE,
+                row_id=row_id,
+                payload_json=json.dumps(accepted_body, sort_keys=True),
             )
         )
     return events
