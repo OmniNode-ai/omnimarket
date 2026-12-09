@@ -82,7 +82,6 @@ runtime:
   # a log or a row: it is read from the variable and written to the command's stdin.
   onboarding:
     provider_env: ONEX_SCENARIO_R2_PROVIDER
-    provider_url_env: ONEX_SCENARIO_R2_PROVIDER_URL
     key_env: ONEX_SCENARIO_R2_KEY
     model_env: ONEX_SCENARIO_R2_PROVIDER_MODEL
   # The first and second local model: `<base url>|<model id>` each. dead_url is a base URL that must not answer.
@@ -105,7 +104,7 @@ schedule:
   unit_name: onex-delegation-scenario-r2
   state_directory: .onex_state/delegation-scenario-r2
   timeout_seconds: 900
-  unit_environment: [ONEX_LEDGER_BUS_APPEND_COMMAND, ONEX_HOST_NAME, ONEX_WORKSPACE_CONFIG_ROOT, ONEX_BUS_EMIT_COMMAND, ONEX_SKILL_OVERLAY_ROOTS, ONEX_SCENARIO_R2_DEAD_URL, ONEX_SCENARIO_R2_PROVIDER, ONEX_SCENARIO_R2_PROVIDER_URL, ONEX_SCENARIO_R2_PROVIDER_MODEL, ONEX_SCENARIO_R2_LOCAL_FIRST, ONEX_SCENARIO_R2_LOCAL_SECOND]
+  unit_environment: [ONEX_LEDGER_BUS_APPEND_COMMAND, ONEX_HOST_NAME, ONEX_WORKSPACE_CONFIG_ROOT, ONEX_BUS_EMIT_COMMAND, ONEX_SKILL_OVERLAY_ROOTS, ONEX_SCENARIO_R2_DEAD_URL, ONEX_SCENARIO_R2_PROVIDER, ONEX_SCENARIO_R2_PROVIDER_MODEL, ONEX_SCENARIO_R2_LOCAL_FIRST, ONEX_SCENARIO_R2_LOCAL_SECOND]
   # The key variable is loaded from this file under the home directory when it exists; it never sits in the unit.
   environment_file: .config/onex/scenario-r2.env
   cadence:
