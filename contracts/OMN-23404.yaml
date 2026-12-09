@@ -69,6 +69,8 @@ dod_evidence:
   - label: AC2
     criterion_hash: 95320cfe35efee12f8aca39e4bfae1aed32e691e608a48036cdc64b6aaae42fd
     proposed_by: lane=landing-L58762
+    accepted_by: lane=landing-L58786
+    accepted_at: '2026-12-09T00:30:00Z'
   checks:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/test_omn23404_core_pins_reachable_from_main.py -q --no-cov -m "not kafka"
