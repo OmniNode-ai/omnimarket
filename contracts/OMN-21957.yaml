@@ -2,6 +2,11 @@ schema_version: 1.0.0
 ticket_id: OMN-21957
 title: The runner checks at launch that a lane's target is still valid, as a contract-driven compute node, report-only first with its would-refuse count
 summary: node_launch_validity_compute decides at launch whether the named PR is open at the expected head and not queued or merged, whether the ticket or plan task is done by a merged PR and whether a live CLAIM owns the target; report-only first.
+delivers:
+- AC2
+- AC3
+- AC4
+- AC5
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -81,6 +86,17 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_launch_validity_compute/test_launch_validity.py tests/nodes/node_launch_validity_compute/test_launch_validity_replay.py -k "precondition or ac_not_in_ticket or ac_in_ticket or recorded_retro or launch_validity_replay" -q --no-cov
+    cwd: .
+- id: dod-omn21957-delivers-scope
+  description: "The change delivers AC2 to AC5 only; AC1 (the ledger report) and AC6 (the remote-lane runner call) stay unbound for sibling changes. The contract lists the delivered labels and the focused launch validity read-failure and parity cases pass."
+  source: manual
+  binds_ac:
+  - AC2
+  - AC3
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_launch_validity_compute/test_launch_validity.py -k launch_validity_read_failure -q --no-cov
     cwd: .
 - id: dod-omn21957-integration-proof
   description: "The pushed head ran the launch validity node on a lab host over the recorded launch fixture and exited 0 with its would-refuse count line. Hosted CI cannot reach the lab, so only the local Done gate runs this unbound check."
