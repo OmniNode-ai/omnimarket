@@ -1668,7 +1668,67 @@ class HandlerRegistryUnits:
             out += f"installed revision {recorded.get('revision')} of {recorded.get('project')}\n"
         except (OSError, ValueError):
             out += f"no install record at {record}\n"
+        text, differs = self.plist_lines(request, unit, record)
+        out += text
+        if differs:
+            failed = 1
         return self.result(request, failed, out=out)
+
+    def plist_lines(
+        self, request: ModelRegistryUnitsRequest, unit: dict[str, Any], record: Path
+    ) -> tuple[str, bool]:
+        """Compare the installed plist's first executable and environment with the plist the installer renders now.
+
+        A missing plist file fails. The project the render names is the request's override, else the one the install
+        record names, else the canonical clone. A render that cannot be made reads NOT COMPARED and does not fail.
+        """
+        label = str(unit["label"])
+        path = Path(request.home) / "Library/LaunchAgents" / f"{label}.plist"
+        try:
+            installed = plistlib.loads(path.read_bytes())
+        except FileNotFoundError:
+            return (
+                f"PLIST MISSING {path}\n{label} NOT RUNNING: no plist at {path}\n",
+                True,
+            )
+        except (OSError, ValueError, plistlib.InvalidFileException) as exc:
+            return f"PLIST DIFFERS FROM RENDER {path}\n  unreadable: {exc}\n", True
+        project = self.project_for(request, unit)[0]
+        if not request.project_path:
+            try:
+                recorded = json.loads(record.read_text(encoding="utf-8")).get("project")
+            except (OSError, ValueError):
+                recorded = None
+            if recorded:
+                project = Path(str(recorded))
+        try:
+            uv = shutil.which("uv")
+            if uv is None:
+                raise ValueError("uv is not on PATH")
+            rendered = plistlib.loads(
+                self.render(
+                    request, unit, project, uv, self.interpreter_for(unit)
+                ).encode("utf-8")
+            )
+        except (OSError, ValueError) as exc:
+            return f"PLIST NOT COMPARED {path}: {exc}\n", False
+        lines: list[str] = []
+        have = (installed.get("ProgramArguments") or [""])[0]
+        want = (rendered.get("ProgramArguments") or [""])[0]
+        if have != want:
+            lines.append(f"  installed first executable: {have}\n")
+            lines.append(f"  rendered first executable: {want}\n")
+        have_env = installed.get("EnvironmentVariables") or {}
+        want_env = rendered.get("EnvironmentVariables") or {}
+        for name in sorted(set(have_env) | set(want_env)):
+            if have_env.get(name) != want_env.get(name):
+                lines.append(
+                    f"  env {name}: installed={have_env.get(name, '<absent>')} "
+                    f"rendered={want_env.get(name, '<absent>')}\n"
+                )
+        if not lines:
+            return f"PLIST IN SYNC {path}\n", False
+        return f"PLIST DIFFERS FROM RENDER {path}\n" + "".join(lines), True
 
     @staticmethod
     def result(

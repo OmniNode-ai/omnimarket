@@ -103,3 +103,10 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_host_installer_registry_units/test_publisher_ledger_environment.py -q --no-cov --tb=line
     cwd: .
+- id: dod-omn26376-plist-drift-status
+  description: 'The status of a launchd registry unit compares the installed plist first executable and environment with the plist the installer renders today, and fails on a missing plist file, a differing first executable or a differing environment value.'
+  source: manual
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_host_installer_registry_units/test_plist_drift_status_omn26376.py -q --no-cov --tb=line
+    cwd: .
