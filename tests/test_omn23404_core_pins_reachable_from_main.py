@@ -34,6 +34,9 @@ def core_pins(root: Path) -> dict[str, set[str]]:
     return pins
 
 
+_CORE_URL = "https://github.com/OmniNode-ai/omnibase_core.git"
+
+
 def _core_clone() -> Path | None:
     home = os.environ.get("OMNI_HOME")
     candidates = [Path(home) / "omnibase_core"] if home else []
@@ -48,10 +51,35 @@ def test_pin_scan_finds_the_canonical_inference_pin() -> None:
     assert ".github/workflows/canonical-inference-gate.yml" in pinned_files, pins
 
 
-def test_every_core_pin_is_an_ancestor_of_core_origin_main() -> None:
+def test_every_core_pin_is_an_ancestor_of_core_origin_main(tmp_path: Path) -> None:
     clone = _core_clone()
     if clone is None:
-        pytest.skip("no omnibase_core clone beside this checkout")
+        # A runner without a sibling clone reads core main itself; a skip here
+        # would let the merge-base control pass.
+        clone = tmp_path / "omnibase_core"
+        cloned = subprocess.run(
+            [
+                "git",
+                "clone",
+                "--quiet",
+                "--bare",
+                "--filter=blob:none",
+                "--single-branch",
+                "--branch",
+                "main",
+                _CORE_URL,
+                str(clone),
+            ],
+            capture_output=True,
+            check=False,
+            env=scrub_git_location_env(os.environ),
+        )
+        assert cloned.returncode == 0, cloned.stderr.decode()
+        subprocess.run(
+            ["git", "-C", str(clone), "update-ref", "refs/remotes/origin/main", "HEAD"],
+            check=True,
+            env=scrub_git_location_env(os.environ),
+        )
     stale: list[str] = []
     for sha, files in sorted(core_pins(_ROOT).items()):
         done = subprocess.run(
