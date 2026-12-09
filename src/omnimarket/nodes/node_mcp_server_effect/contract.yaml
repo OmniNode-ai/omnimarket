@@ -91,8 +91,12 @@ handler_routing:
       handler:
         name: HandlerMcpToolCallAdmission
         module: omnimarket.nodes.node_mcp_server_effect.handlers.handler_mcp_tool_call_admission
-    # HandlerMcpToolCallDispatch is built by http_app with its admission and bus client; the boot
-    # resolver cannot construct it, so it is not a handler_routing entry.
+    # http_app builds HandlerMcpToolCallDispatch with its admission and bus client; it also
+    # constructs with no argument (the boot resolver needs that) and refuses a call without a bus.
+    - operation: dispatch_tool_call
+      handler:
+        name: HandlerMcpToolCallDispatch
+        module: omnimarket.nodes.node_mcp_server_effect.handlers.handler_mcp_tool_call_dispatch
     - operation: read_registrations
       handler:
         name: HandlerMcpRegistryProjectionRows
