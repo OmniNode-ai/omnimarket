@@ -25,6 +25,7 @@ from datetime import UTC, datetime
 from omnimarket.nodes.node_agent_message_client_effect.models.model_agent_hub_relay import (
     ModelAgentHubRelayConfig,
     ModelAgentHubRelayReport,
+    ModelAgentHubRelayRequest,
     ModelAgentHubRelayState,
     ModelAgentHubRoomMessage,
 )
@@ -107,6 +108,9 @@ class HandlerAgentHubRelay:
                 "bus_peers": peers,
             }
         )
+
+    def handle(self, request: ModelAgentHubRelayRequest) -> ModelAgentHubRelayReport:
+        return self.relay_once(request.config, request.state)
 
     def relay_once(
         self, config: ModelAgentHubRelayConfig, state: ModelAgentHubRelayState

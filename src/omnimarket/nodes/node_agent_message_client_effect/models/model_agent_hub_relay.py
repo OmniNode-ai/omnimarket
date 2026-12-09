@@ -93,3 +93,12 @@ __all__: list[str] = [
     "ModelAgentHubRoomMessage",
     "ModelAgentHubRoomPage",
 ]
+
+
+class ModelAgentHubRelayRequest(BaseModel):
+    """One relay pass: the config and the cursors the previous pass left."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    config: ModelAgentHubRelayConfig
+    state: ModelAgentHubRelayState = Field(default_factory=ModelAgentHubRelayState)
