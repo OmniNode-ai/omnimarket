@@ -53,3 +53,10 @@ dod_evidence:
       - check_type: "command"
         check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-25728-supersede --kind test -- uv run --frozen pytest tests/nodes/node_dev_tag_pin_mover_compute/test_pin_supersede_omn25728.py -q --no-cov -n 0 -p no:randomly'
         cwd: "."
+  - id: "dod-omn25728-fast-keys-wait-for-screen"
+    description: "The fast-keys tests wait for the screen the keys lead to instead of reading a screen that held still for 12 pauses, so Tests Split 10 stops failing on a loaded runner (test_esc_and_a_command_typed_right_after_enter failed in 1 of 4 runs on a loaded lab host before the change, in 0 of 6 after)"
+    source: "generated"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/nodes/node_onex_setup_effect/test_fast_keys.py -q --no-cov -n 0 -p no:randomly"

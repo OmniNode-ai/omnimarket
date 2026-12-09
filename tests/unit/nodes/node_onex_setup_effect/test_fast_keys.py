@@ -9,6 +9,8 @@ separate keystrokes with no pause between them).
 
 from __future__ import annotations
 
+import asyncio
+
 import pytest
 from textual import events
 
@@ -40,7 +42,7 @@ def _burst(app: OnexTui, keys: str) -> None:
         app.post_message(events.Key(_NAMED.get(char, char), char))
 
 
-async def _run(keys: str) -> object:
+async def _run(keys: str, want: type) -> object:
     app = OnexTui(
         root=_root,
         runner=_Runner([], by_command=_selected_rows(connection=False)),
@@ -50,8 +52,15 @@ async def _run(keys: str) -> object:
         for _ in range(6):
             await pilot.pause()
         _burst(app, keys)
-        # A loaded runner opens screens later than a fixed count of pauses
-        # allows: wait until the screen has held still for 12 pauses in a row.
+        # A loaded runner opens screens later than any count of pauses allows
+        # (a screen "held still" for 12 pauses was read before the next screen
+        # opened): wait for the screen the keys lead to, then let it settle so
+        # a later screen that swallows it would still show.
+        deadline = asyncio.get_running_loop().time() + 20.0
+        while not isinstance(app.screen, want):
+            if asyncio.get_running_loop().time() >= deadline:
+                return app.screen
+            await pilot.pause(0.05)
         held, seen = 0, app.screen
         for _ in range(400):
             await pilot.pause(0.01)
@@ -66,9 +75,11 @@ async def _run(keys: str) -> object:
 
 async def test_tabs_typed_right_after_enter_move_between_tabs() -> None:
     """K1."""
-    assert isinstance(await _run("/model\r\t\t"), DashboardScreen)
+    assert isinstance(await _run("/model\r\t\t", DashboardScreen), DashboardScreen)
 
 
 async def test_esc_and_a_command_typed_right_after_enter() -> None:
     """K2."""
-    assert isinstance(await _run("/dashboard\r\x1b/delegation\r"), DelegationScreen)
+    assert isinstance(
+        await _run("/dashboard\r\x1b/delegation\r", DelegationScreen), DelegationScreen
+    )
