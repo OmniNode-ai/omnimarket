@@ -47,9 +47,14 @@ if len(_APPLIED) != 1 or len(_ACCEPTED_ROW) != 1 or len(_PUBLISH) != 2:
 
 TOPIC_PROJECTION_APPLIED = _APPLIED[0]
 TOPIC_ACCEPTED_ROW = _ACCEPTED_ROW[0]
-if ALL_SUBSCRIBE_TOPICS != (TOPIC_ACCEPTED_ROW,):
+# OMN-26316: the accepted-row topic, alone or with the 22 rollback topics re-subscribed.
+if ALL_SUBSCRIBE_TOPICS not in (
+    (TOPIC_ACCEPTED_ROW,),
+    (TOPIC_ACCEPTED_ROW, *ROLLBACK_ROW_TOPICS),
+):
     raise ValueError(
-        f"node_projection_work_ledger subscribes to the accepted-row topic alone, found {ALL_SUBSCRIBE_TOPICS}"
+        "node_projection_work_ledger subscribes to the accepted-row topic, alone or with the 22 "
+        f"rollback topics, found {ALL_SUBSCRIBE_TOPICS}"
     )
 
 __all__: list[str] = [

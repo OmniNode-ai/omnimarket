@@ -69,6 +69,32 @@ event_bus:
   # published until L15 and are written back by the republish command (rollback block below).
   subscribe_topics:
     - onex.evt.omnimarket.work-ledger-row-accepted.v1
+    # OMN-26316: the rollback re-subscription. No live producer writes the accepted-row topic for a row the
+    # file-mode serve accepts (its rows reach the bus only on the old row topics), so the projection folds
+    # them again (the 22 it read before OMN-25630) until a live accepted-row producer is proven on dev.
+    # Same rows, same row_id: the fold dedups.
+    - onex.evt.omnimarket.work-ledger-claim.v1
+    - onex.evt.omnimarket.work-ledger-status.v1
+    - onex.evt.omnimarket.work-ledger-terminal.v1
+    - onex.evt.omnimarket.work-ledger-hold.v1
+    - onex.evt.omnimarket.work-ledger-release.v1
+    - onex.evt.omnimarket.work-ledger-msg.v1
+    - onex.evt.omnimarket.work-ledger-ack.v1
+    - onex.evt.omnimarket.work-ledger-ruling.v1
+    - onex.evt.omnimarket.work-ledger-operator-consent.v1
+    - onex.evt.omnimarket.work-ledger-friction.v1
+    - onex.evt.omnimarket.work-ledger-correction.v1
+    - onex.evt.omnimarket.work-ledger-claim.v2
+    - onex.evt.omnimarket.work-ledger-status.v2
+    - onex.evt.omnimarket.work-ledger-terminal.v2
+    - onex.evt.omnimarket.work-ledger-hold.v2
+    - onex.evt.omnimarket.work-ledger-release.v2
+    - onex.evt.omnimarket.work-ledger-msg.v2
+    - onex.evt.omnimarket.work-ledger-ack.v2
+    - onex.evt.omnimarket.work-ledger-ruling.v2
+    - onex.evt.omnimarket.work-ledger-operator-consent.v2
+    - onex.evt.omnimarket.work-ledger-friction.v2
+    - onex.evt.omnimarket.work-ledger-correction.v2
   publish_topics:
     - onex.evt.omnimarket.projection-work-ledger-applied.v1
     # OMN-22915, L12: every row the judge accepted, once, with its sequence; retention -1 below.
@@ -252,3 +278,48 @@ broker_acl_grants:
     grants:
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.work-ledger-row-accepted.v1, operation: READ}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.work-ledger-row-accepted.v1, operation: DESCRIBE}
+      # OMN-26316: the rollback re-subscription reads the 22 old row topics again.
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.work-ledger-claim.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.work-ledger-claim.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.work-ledger-status.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.work-ledger-status.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.work-ledger-terminal.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.work-ledger-terminal.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.work-ledger-hold.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.work-ledger-hold.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.work-ledger-release.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.work-ledger-release.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.work-ledger-msg.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.work-ledger-msg.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.work-ledger-ack.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.work-ledger-ack.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.work-ledger-ruling.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.work-ledger-ruling.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.work-ledger-operator-consent.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.work-ledger-operator-consent.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.work-ledger-friction.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.work-ledger-friction.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.work-ledger-correction.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.work-ledger-correction.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.work-ledger-claim.v2, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.work-ledger-claim.v2, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.work-ledger-status.v2, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.work-ledger-status.v2, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.work-ledger-terminal.v2, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.work-ledger-terminal.v2, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.work-ledger-hold.v2, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.work-ledger-hold.v2, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.work-ledger-release.v2, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.work-ledger-release.v2, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.work-ledger-msg.v2, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.work-ledger-msg.v2, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.work-ledger-ack.v2, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.work-ledger-ack.v2, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.work-ledger-ruling.v2, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.work-ledger-ruling.v2, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.work-ledger-operator-consent.v2, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.work-ledger-operator-consent.v2, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.work-ledger-friction.v2, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.work-ledger-friction.v2, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.work-ledger-correction.v2, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.work-ledger-correction.v2, operation: DESCRIBE}
