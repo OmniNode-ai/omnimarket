@@ -15,7 +15,8 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
-from collections.abc import Mapping
+import time
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime, timedelta
 
 from omnibase_infra.runtime.models.model_runtime_tick import ModelRuntimeTick
@@ -24,6 +25,7 @@ from omnimarket.handlers.node_overlay_reader import (
     NodeOverlayNotFoundError,
     load_structured_overlay,
 )
+from omnimarket.handlers.runtime_dispatch_budget import RUNTIME_DISPATCH_BUDGET_SECONDS
 from omnimarket.handlers.scheduled_overlay_refusal import ScheduledOverlayRefusalLatch
 from omnimarket.models.dod_closeout_sweep import (
     EnumCloseoutAction,
@@ -107,8 +109,12 @@ class HandlerTicketCloserScheduled:
         verifier: ProtocolCloserVerifier | None = None,
         writer: ProtocolTicketDoneWriter | None = None,
         environ: Mapping[str, str] | None = None,
+        run_budget_seconds: float = RUNTIME_DISPATCH_BUDGET_SECONDS,
+        monotonic: Callable[[], float] = time.monotonic,
     ) -> None:
         self._schedule = schedule
+        self._run_budget = run_budget_seconds
+        self._monotonic = monotonic
         self._source: ProtocolCloserCandidateSource = source or UnreadCloserCandidates()
         self._verifier: ProtocolCloserVerifier = verifier or UnboundCloserVerifier()
         self._writer: ProtocolTicketDoneWriter = writer or RefusingDoneWriter()
@@ -184,6 +190,7 @@ class HandlerTicketCloserScheduled:
         schedule: ModelTicketCloserScheduleOverlay,
         now: datetime,
     ) -> ModelTicketCloserResult | None:
+        started_at = self._monotonic()
         source, verifier, writer = self._source, self._verifier, self._writer
         if (
             not self._injected
@@ -191,9 +198,7 @@ class HandlerTicketCloserScheduled:
         ):
             try:
                 if self._bound is None:
-                    self._bound = bound_closer_parts(
-                        schedule, self._env(), lambda: datetime.now(UTC)
-                    )
+                    self._bound = bound_closer_parts(schedule, self._env())
             except BoundProfileRefusedError as exc:
                 self._last_run = now
                 unread_reason = f"bound profile refused: {exc}"
@@ -221,6 +226,7 @@ class HandlerTicketCloserScheduled:
         candidates = source.candidates(now, schedule.max_candidates_per_run)
         self._last_run = now
         self._refusals.recovered()
+        unread_repositories = tuple(getattr(source, "unread_repositories", ()))
         failed_reads = getattr(source, "ticket_read_failed", 0)
         if failed_reads:
             _LOG.warning("ticket-closer ticket_read_failed=%s", failed_reads)
@@ -239,16 +245,49 @@ class HandlerTicketCloserScheduled:
                 flipped=0,
                 outcomes=(),
                 unread_reason=unread_reason,
+                unread_repositories=unread_repositories,
                 status_line=closer_status_line(
                     candidates_read=False,
                     outcomes=(),
                     unread_reason=unread_reason,
+                    unread_repositories=unread_repositories,
                 ),
             )
             _LOG.info("%s", result.status_line)
             return result
         outcomes: list[ModelCloserTicketOutcome] = []
-        for candidate in candidates[: schedule.max_candidates_per_run]:
+        batch = candidates[: schedule.max_candidates_per_run]
+        deferred = 0
+        # A candidate costs up to two bus calls (verify, then the done write), each bounded by the ticket timeout. The
+        # runtime abandons a tick dispatch at its deadline, so two budgets end a run between candidates (OMN-26316):
+        # the overlay's optional run_budget_seconds defers the rest once spent (the next run reads them again), and the
+        # runtime dispatch budget starts no candidate whose worst case would end past it (read as not run this run).
+        worst_case = 2 * (schedule.ticket_timeout_seconds or 0)
+        for index, candidate in enumerate(batch):
+            elapsed = self._monotonic() - started_at
+            if (
+                schedule.run_budget_seconds is not None
+                and elapsed >= schedule.run_budget_seconds
+            ):
+                deferred = len(batch) - index
+                _LOG.warning(
+                    "ticket-closer run budget %ss spent, deferred=%s",
+                    schedule.run_budget_seconds,
+                    deferred,
+                )
+                break
+            if elapsed + worst_case > self._run_budget:
+                outcomes.append(
+                    ModelCloserTicketOutcome(
+                        ticket_id=candidate.ticket_id,
+                        action=EnumCloserAction.VERIFY_NOT_RUN,
+                        reason=(
+                            f"not started: {elapsed:.0f}s into the run, a verify and write of up to "
+                            f"{worst_case}s would end past the {self._run_budget:g}s runtime dispatch budget"
+                        ),
+                    )
+                )
+                continue
             try:
                 reading = verifier.verify(
                     candidate.ticket_id, schedule.execution_audience
@@ -347,10 +386,14 @@ class HandlerTicketCloserScheduled:
                 if outcome.action is EnumCloserAction.FLIPPED_DONE
             ),
             outcomes=tuple(outcomes),
+            deferred=deferred,
+            unread_repositories=unread_repositories,
             status_line=closer_status_line(
                 candidates_read=True,
                 outcomes=outcomes,
                 unread_reason="",
+                deferred=deferred,
+                unread_repositories=unread_repositories,
             ),
         )
         _LOG.info("%s", result.status_line)

@@ -285,6 +285,8 @@ class DodVerifyCall:
         self, ticket_id: str, cwd: Path
     ) -> tuple[int, dict[str, object] | None, str]:
         env = dict(os.environ)
+        # The hosted verifier refuses without the overlay's DOD_VERIFY_START_BUDGET_S
+        # (no default); this copy of the runtime's environment carries it to the child.
         if self.extra_pythonpath:
             env["PYTHONPATH"] = self.extra_pythonpath
         proc = subprocess.run(
@@ -320,13 +322,23 @@ class DodVerifyCall:
     def run(
         self, ticket_id: str
     ) -> tuple[str | None, str | None, tuple[ModelCheckResult, ...]]:
-        rc, state, err = self._run(ticket_id, self.home_root)
+        try:
+            rc, state, err = self._run(ticket_id, self.home_root)
+        except subprocess.TimeoutExpired:
+            return None, f"dod_verify timed out after {self.timeout_seconds}s", ()
         if state is None:
             return None, (err or f"dod_verify exited {rc} with no result")[:300], ()
         repo = str(state.get("contract_repository") or "")
         clone = self.home_root / repo.split("/")[-1] if repo else None
         if clone is not None and clone.is_dir():
-            _rc2, state2, _ = self._run(ticket_id, clone)
+            try:
+                _rc2, state2, _ = self._run(ticket_id, clone)
+            except subprocess.TimeoutExpired:
+                return (
+                    None,
+                    f"dod_verify timed out after {self.timeout_seconds}s in {clone.name}",
+                    (),
+                )
             if state2 is not None:
                 state = state2
         return map_dod_checks(state)

@@ -1,0 +1,37 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+---
+schema_version: "1.0.0"
+ticket_id: "OMN-21261"
+title: "Before each onex CLI release, its install and onex setup are proven against the release candidate"
+summary: "The packaged onex setup proof runs with ONEX_E2E_REQUIRE_COMPLETE=1, so a skipped proof fails the run instead of passing it."
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+- id: req-omn21261-packaged-setup-proof
+  statement: "Each onex CLI release candidate is proven by the packaged onex setup end-to-end suite run with complete evidence required."
+  acceptance:
+  - id: AC4
+    statement: 'AC4 (was OMN-23413 AC10): the complete onex setup flow is run at the packaged command users get, for a fresh install and for an existing installation, by automated checks, and leaves a repeatable artifact with installed versions and pins, step outcomes, redacted logs, the delegation receipt and run id, dashboard evidence and Claude Code plugin and hook verification; Falsifier: node_release_candidate_verify_effect refuses the candidate, or ONEX_E2E_REQUIRE_COMPLETE=1 on the OMN-23413 close-evidence suite fails or emits no artifact for fresh install, rerun, failure and resume, and upgrade.'
+evidence_requirements:
+- kind: tests
+  description: The run's own switches reach the tests under the suite conftest.
+  command: uv run pytest tests/unit/test_omn26620_run_switches_reach_tests.py -q --no-cov -n 0 -p no:cacheprovider
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+- id: dod-omn21261-run-switches-reach-packaged-e2e
+  description: 'The run''s own switches (ONEX_E2E_*, ONEX_TEST_* and ONEX_COMBINED_HOOK_SOURCE) reach the tests
+    under the suite conftest, so a release proof that sets ONEX_E2E_REQUIRE_COMPLETE=1 fails on a skip instead of
+    passing; host bindings (ONEX_, OMNIBASE_, DELEGATION_, BIFROST_) are still stripped.'
+  source: manual
+  execution_scope: hosted_and_local
+  binds_ac:
+  - AC4
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/test_omn26620_run_switches_reach_tests.py::test_run_switches_are_kept_and_host_bindings_are_still_stripped tests/unit/test_omn26620_run_switches_reach_tests.py::test_a_test_under_the_suite_conftest_sees_the_run_switches -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .

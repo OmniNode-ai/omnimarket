@@ -44,6 +44,9 @@ descriptor:
   timeout_ms: 300000
 runtime_dispatch:
   subscribe_topic: "onex.evt.omnimarket.repo-merged.v1"
+  # The declared-clone refresh runs from the host installer registry's declared-clone-refresh unit, one tick per interval.
+  host_unit:
+    unit: declared-clone-refresh
   terminal_events:
     success: "onex.evt.omnimarket.canonical-clone-refreshed.v1"
     declared_refreshed: "onex.evt.omnimarket.declared-clone-refreshed.v1"

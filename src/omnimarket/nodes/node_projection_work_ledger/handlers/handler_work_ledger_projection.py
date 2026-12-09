@@ -54,6 +54,10 @@ from omnimarket.handlers.work_ledger_fold import (
 )
 from omnimarket.handlers.work_ledger_latest_fold import latest_entries_for_row
 from omnimarket.models.model_projection_request import ModelProjectionRequest
+from omnimarket.models.model_work_ledger_accepted_row import (
+    EnumAcceptedRowSource,
+    ModelAcceptedRowEvent,
+)
 from omnimarket.models.model_work_ledger_fold_request import (
     ModelWorkLedgerFoldRequest,
 )
@@ -67,6 +71,7 @@ from omnimarket.models.work_ledger_query.model_work_ledger_latest import (
 from omnimarket.nodes.node_projection_work_ledger.contract_topics import (
     ALL_SUBSCRIBE_TOPICS,
     SUBSCRIBE_TOPICS,
+    TOPIC_ACCEPTED_ROW,
     TYPED_SUBSCRIBE_TOPICS,
 )
 from omnimarket.nodes.node_projection_work_ledger.handlers.handler_work_ledger_write_guard import (
@@ -153,6 +158,7 @@ _MOVE_PROVISIONAL = f"""
 """
 
 _ADVISORY_LOCK = "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))"
+ADVISORY_LOCK = _ADVISORY_LOCK
 
 _OPEN_ENTITY = f"""
     INSERT INTO {STATE_TABLE}
@@ -299,6 +305,85 @@ def latest_args(entry: ModelWorkLedgerLatestEntry, now: datetime) -> tuple[Any, 
         entry.to,
         now,
     )
+
+
+async def persist_folded_row(
+    conn: asyncpg.Connection,
+    result: ModelWorkLedgerFoldResult,
+    *,
+    latest_row_types: frozenset[str],
+    now: datetime,
+    needs_seq: bool = False,
+    stats: dict[str, int] | None = None,
+) -> int:
+    """Write one folded row, its state ops and its latest entries; the caller holds the transaction
+    and the ledger's advisory lock. Returns rows written, 0 when the sequence is held by another row.
+
+    The projection writer and the serve's database writer (OMN-19609) persist through this one path.
+    ``needs_seq`` marks a live row with no ledger_seq: it takes a provisional number after the ledger's
+    tip (OMN-24634). ``stats`` collects ``moved`` and ``newly_assigned`` for the caller's counters."""
+    row = result.row
+    provisional = False
+    if needs_seq:
+        held = await conn.fetchval(_HELD_SEQ, row.row_id)
+        if held is None:
+            held = await conn.fetchval(_NEXT_SEQ, row.ledger_id)
+            if stats is not None:
+                stats["newly_assigned"] = 1
+        row = row.model_copy(update={"ledger_seq": int(held)})
+        provisional = True
+    if row.ledger_seq is not None:
+        holder = await conn.fetchval(
+            _SEQ_HOLDER, row.ledger_id, row.ledger_seq, row.row_id
+        )
+        if holder is not None:
+            if not provisional and await conn.fetchval(_HOLDER_IS_PROVISIONAL, holder):
+                # The judge's number outranks the projection's provisional one: the projection moves its
+                # own rows (this one and the provisional rows after it, in order) above the tip and the
+                # judge's row takes its number.
+                moved_rows = await conn.fetch(
+                    _MOVE_PROVISIONAL, row.ledger_id, row.ledger_seq
+                )
+                # The row being written may itself be among them: it is written with the judge's number.
+                if stats is not None:
+                    stats["moved"] += sum(
+                        1
+                        for moved_row in moved_rows
+                        if moved_row["row_id"] != row.row_id
+                    )
+            else:
+                await conn.execute(
+                    _INSERT_SEQ_CONFLICT,
+                    row.row_id,
+                    row.ledger_id,
+                    row.ledger_seq,
+                    holder,
+                    row.raw_row,
+                    row.source,
+                    SEQ_CONFLICT_REASON,
+                )
+                return 0
+    await conn.execute(
+        _INSERT_ROW,
+        row.row_id,
+        row.ledger_id,
+        row.row_ts,
+        row.row_type,
+        row.row_lane,
+        json.dumps(list(row.tickets)),
+        row.raw_row,
+        row.source,
+        now,
+        row.ledger_seq,
+        provisional,
+    )
+    for op in result.ops:
+        sql, args = _op_args(op, now)
+        await conn.execute(sql, *args)
+    # The latest-state table is derived from the row; the count stays the log row plus its state ops.
+    for entry in latest_entries_for_row(row, latest_row_types):
+        await conn.execute(_UPSERT_LATEST, *latest_args(entry, now))
+    return 1 + len(result.ops)
 
 
 class WorkLedgerProjectionWriter(BaseProjectionRunner):
@@ -450,11 +535,48 @@ class WorkLedgerProjectionWriter(BaseProjectionRunner):
     ) -> int:
         """Fold, then write the log record and each state op. Returns rows written."""
         self._refuse_real_dsn_under_test()
+        if topic == TOPIC_ACCEPTED_ROW:
+            return await self._project_accepted(data)
         if topic in TYPED_SUBSCRIBE_TOPICS:
             return await self._project_typed(topic, data)
         if topic not in SUBSCRIBE_TOPICS:
             raise WorkLedgerFoldError(f"unsubscribed topic {topic!r}")
         request = ModelWorkLedgerFoldRequest.model_validate(data)
+        return await self._project_fold_request(request, data)
+
+    async def _project_accepted(self, data: dict[str, Any]) -> int:
+        """One row off the accepted-row topic (OMN-25630, L12): the only topic the projection subscribes to.
+
+        A row first emitted typed is written through the typed path with its core record; every other row is
+        folded from its raw text, exactly as the old v1 topics were. A live row with no ``ledger_seq`` was never
+        judged and is refused to the poison dead-letter topic; a bootstrap row keeps its sequence null.
+        """
+        event = ModelAcceptedRowEvent.model_validate(strip_runner_injected_keys(data))
+        if event.ledger_id != self._config.ledger_id:
+            raise WorkLedgerFoldError("configured ledger_id mismatch")
+        if event.source is EnumAcceptedRowSource.LIVE and event.ledger_seq is None:
+            raise UnsequencedLiveRowError(
+                f"unsequenced-live-row: a live accepted row requires a ledger_seq; row_id {event.row_id}"
+            )
+        if event.row_id != work_ledger_row_id(event.raw_row):
+            raise WorkLedgerFoldError("accepted row_id is not the hash of its raw_row")
+        if event.typed is not None:
+            if event.typed.row_id != event.row_id:
+                raise WorkLedgerFoldError(
+                    "accepted row_id differs from its typed row_id"
+                )
+            return await self._project_typed_inbound(event.typed)
+        request = ModelWorkLedgerFoldRequest(
+            raw_row=event.raw_row,
+            ledger_id=event.ledger_id,
+            source=event.source.value,
+            ledger_seq=event.ledger_seq,
+        )
+        return await self._project_fold_request(request, {})
+
+    async def _project_fold_request(
+        self, request: ModelWorkLedgerFoldRequest, data: dict[str, Any]
+    ) -> int:
         if request.ledger_id != self._config.ledger_id:
             raise WorkLedgerFoldError("configured ledger_id mismatch")
         result = fold_row(request)
@@ -483,79 +605,25 @@ class WorkLedgerProjectionWriter(BaseProjectionRunner):
                 "legacy event_id must match canonical UUID5 or exact historical source hash"
             )
         now = datetime.now(UTC)
-        row = result.row
-        provisional = False
-        newly_assigned = False
-        moved = 0
+        stats: dict[str, int] = {"moved": 0, "newly_assigned": 0}
         async with self._db.pool.acquire() as conn, conn.transaction():
             await conn.execute(_ADVISORY_LOCK, f"work-ledger:{request.ledger_id}")
-            if needs_seq:
-                held = await conn.fetchval(_HELD_SEQ, row.row_id)
-                if held is None:
-                    held = await conn.fetchval(_NEXT_SEQ, row.ledger_id)
-                    newly_assigned = True
-                row = row.model_copy(update={"ledger_seq": int(held)})
-                provisional = True
-            if row.ledger_seq is not None:
-                holder = await conn.fetchval(
-                    _SEQ_HOLDER, row.ledger_id, row.ledger_seq, row.row_id
-                )
-                if holder is not None:
-                    if not provisional and await conn.fetchval(
-                        _HOLDER_IS_PROVISIONAL, holder
-                    ):
-                        # The judge's number outranks the projection's provisional one: the projection
-                        # moves its own rows (this one and the provisional rows after it, in order) above
-                        # the tip and the judge's row takes its number.
-                        moved_rows = await conn.fetch(
-                            _MOVE_PROVISIONAL, row.ledger_id, row.ledger_seq
-                        )
-                        # The row being written may itself be among them (its own provisional copy sat at or
-                        # above the stated number): it is written with the judge's number, not moved.
-                        moved += sum(
-                            1
-                            for moved_row in moved_rows
-                            if moved_row["row_id"] != row.row_id
-                        )
-                    else:
-                        await conn.execute(
-                            _INSERT_SEQ_CONFLICT,
-                            row.row_id,
-                            row.ledger_id,
-                            row.ledger_seq,
-                            holder,
-                            row.raw_row,
-                            row.source,
-                            SEQ_CONFLICT_REASON,
-                        )
-                        return 0
-            await conn.execute(
-                _INSERT_ROW,
-                row.row_id,
-                row.ledger_id,
-                row.row_ts,
-                row.row_type,
-                row.row_lane,
-                json.dumps(list(row.tickets)),
-                row.raw_row,
-                row.source,
-                now,
-                row.ledger_seq,
-                provisional,
+            written = await persist_folded_row(
+                conn,
+                result,
+                latest_row_types=self._config.latest_row_types,
+                now=now,
+                needs_seq=needs_seq,
+                stats=stats,
             )
-            for op in result.ops:
-                sql, args = _op_args(op, now)
-                await conn.execute(sql, *args)
-            # The latest-state table is derived from the row; the count stays the log row plus its state ops.
-            for entry in latest_entries_for_row(row, self._config.latest_row_types):
-                await conn.execute(_UPSERT_LATEST, *latest_args(entry, now))
         # Counted after the transaction committed: a failed write leaves no count behind.
-        self.provisional_rows_moved += moved
-        if provisional and newly_assigned:
-            self.unsequenced_live_rows_sequenced += 1
-        elif provisional:
-            self.unsequenced_live_rows_redelivered += 1
-        return 1 + len(result.ops)
+        if written:
+            self.provisional_rows_moved += stats["moved"]
+            if needs_seq and stats["newly_assigned"]:
+                self.unsequenced_live_rows_sequenced += 1
+            elif needs_seq:
+                self.unsequenced_live_rows_redelivered += 1
+        return written
 
     def _validated_rows(
         self, rows: list[dict[str, Any]]
@@ -600,11 +668,17 @@ class WorkLedgerProjectionWriter(BaseProjectionRunner):
         inbound = ModelWorkLedgerProjectionInbound.model_validate(
             strip_runner_injected_keys(data)
         )
-        if inbound.ledger_id != self._config.ledger_id:
-            raise WorkLedgerFoldError("configured ledger_id mismatch")
         row_type = EnumLedgerRowType(ROW_TYPE_BY_KIND[inbound.event.kind])
         if topic != row_type.typed_topic:
             raise WorkLedgerFoldError("typed work-ledger topic/type mismatch")
+        return await self._project_typed_inbound(inbound)
+
+    async def _project_typed_inbound(
+        self, inbound: ModelWorkLedgerProjectionInbound
+    ) -> int:
+        if inbound.ledger_id != self._config.ledger_id:
+            raise WorkLedgerFoldError("configured ledger_id mismatch")
+        row_type = EnumLedgerRowType(ROW_TYPE_BY_KIND[inbound.event.kind])
         async with self._db.pool.acquire() as conn, conn.transaction():
             # All writers for this configured ledger see a serial canonical set.
             await conn.execute(_ADVISORY_LOCK, f"work-ledger:{inbound.ledger_id}")
@@ -669,7 +743,9 @@ class WorkLedgerProjectionWriter(BaseProjectionRunner):
 
 
 __all__: list[str] = [
+    "ADVISORY_LOCK",
     "HandlerProjectionWorkLedger",
     "UnsequencedLiveRowError",
     "WorkLedgerProjectionWriter",
+    "persist_folded_row",
 ]
