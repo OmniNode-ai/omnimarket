@@ -14,9 +14,9 @@ import contextlib
 import os
 import signal
 import subprocess
-import sys
 from collections.abc import Callable
-from pathlib import Path
+
+from omnimarket.handlers.onex_launcher import onex_argv
 
 #: The onex runs in flight. A hangup or terminate ends them with the TUI
 #: (OMN-26620 AC121): each run is its own session, so nothing else would.
@@ -60,7 +60,7 @@ class HandlerOnexCommand:
     """Runs the installed `onex` beside this interpreter, as a user would."""
 
     def __init__(self) -> None:
-        self._onex = str(Path(sys.executable).parent / "onex")
+        self._onex = onex_argv()
 
     async def stream(
         self,
@@ -69,7 +69,7 @@ class HandlerOnexCommand:
         stdin: str | None = None,
     ) -> int:
         process = await asyncio.create_subprocess_exec(
-            self._onex,
+            *self._onex,
             *argv,
             stdin=asyncio.subprocess.DEVNULL
             if stdin is None
@@ -100,7 +100,7 @@ class HandlerOnexCommand:
         self, argv: tuple[str, ...], stdin: str | None = None
     ) -> tuple[int, str, str]:
         process = await asyncio.create_subprocess_exec(
-            self._onex,
+            *self._onex,
             *argv,
             stdin=asyncio.subprocess.DEVNULL
             if stdin is None
@@ -126,5 +126,49 @@ class HandlerOnexCommand:
             err.decode(errors="replace"),
         )
 
+    async def capture_live(
+        self,
+        argv: tuple[str, ...],
+        emit: Callable[[str], None],
+        stdin: str | None = None,
+    ) -> tuple[int, str, str]:
+        """Like ``capture``, but each stderr line is heard as the command writes it."""
+        process = await asyncio.create_subprocess_exec(
+            *self._onex,
+            *argv,
+            stdin=asyncio.subprocess.DEVNULL
+            if stdin is None
+            else asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+            start_new_session=True,
+            env=_env(),
+        )
+        assert process.stdout is not None
+        assert process.stderr is not None
+        err_lines: list[str] = []
+
+        async def _read_err() -> None:
+            assert process.stderr is not None
+            async for raw in process.stderr:
+                line = raw.decode(errors="replace").rstrip("\n")
+                err_lines.append(line)
+                emit(line)
+
+        try:
+            if stdin is not None and process.stdin is not None:
+                process.stdin.write(stdin.encode())
+                await process.stdin.drain()
+                process.stdin.close()
+            out_raw, _ = await asyncio.gather(process.stdout.read(), _read_err())
+        except asyncio.CancelledError:
+            _stop(process)
+            raise
+        return (
+            await process.wait(),
+            out_raw.decode(errors="replace"),
+            "\n".join(err_lines),
+        )
+
     def in_terminal(self, argv: tuple[str, ...]) -> int:
-        return subprocess.run([self._onex, *argv], check=False, env=_env()).returncode
+        return subprocess.run([*self._onex, *argv], check=False, env=_env()).returncode
