@@ -70,3 +70,10 @@ dod_evidence:
   - check_type: command
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-23696 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_delegation_scenario_r7_effect tests/nodes/node_host_installer_registry_units/test_scenario_r7_unit.py -q --no-cov -n 0 -p no:randomly
     cwd: .
+- id: dod-omn23696-routing-row-refused
+  description: The settings store refuses a delegation_routing local_endpoints row that adds a backend without timeout_ms or max_tokens, with nothing written, so the incomplete local-omnipc2-chat row cannot be stored again; a complete added row is stored.
+  source: manual
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/unit/nodes/node_overlay_setting_set/test_setting_set_delegation_routing_local_endpoints.py -q --no-cov -n 0 -p no:randomly
+    cwd: .

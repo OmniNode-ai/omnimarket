@@ -22,6 +22,7 @@ import uuid
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any, Protocol
 
 from pydantic import BaseModel, JsonValue, ValidationError
@@ -53,6 +54,11 @@ from omnimarket.nodes.node_overlay_setting_set_effect.models.model_settable_sett
 )
 
 _MODEL_PACKAGE = "omnimarket."
+
+
+_COMMITTED_CONTRACT = (
+    Path(__file__).resolve().parents[3] / "configs" / "bifrost_delegation.yaml"
+)
 
 
 class OverlaySettingSetRefusedError(NodeOverlayError):
@@ -285,7 +291,7 @@ class HandlerOverlaySettingSet:
             set_paths = (path,)
         model = _document_model(spec)
         try:
-            model.model_validate(document)
+            validated = model.model_validate(document)
         except ValidationError as exc:
             fields = sorted(
                 {".".join(str(part) for part in err["loc"]) for err in exc.errors()}
@@ -294,6 +300,9 @@ class HandlerOverlaySettingSet:
                 f"{request.overlay_id}: {model.__name__} refuses the document with {request.key} set; "
                 f"fields {fields}; nothing was written"
             ) from None
+        _refuse_rows_the_routing_loader_refuses(
+            request.overlay_id, request.key, validated
+        )
         set_at = max(now, live_loaded_at + timedelta(milliseconds=1))
         digest = document_digest(document)
         operator_paths = tuple(sorted({*live_operator_paths, *set_paths}))
@@ -359,3 +368,47 @@ __all__ = [
     "SettingWriteConflictError",
     "load_settable_settings",
 ]
+
+
+def _refuse_rows_the_routing_loader_refuses(
+    overlay_id: str, key: str, validated: BaseModel
+) -> None:
+    """Refuse a ``delegation_routing`` ``local_endpoints`` row the routing loader would refuse (OMN-23696).
+
+    A row naming a backend the committed routing contract does not declare ADDS a backend, and the loader refuses it
+    (``OverlayBackendIncompleteError``, before the first rung) unless it states ``timeout_ms``, ``max_tokens`` and the
+    other required fields. The set runs the loader's own validator over the document, so such a row is refused with
+    nothing written instead of landing in the store and turning delegation red at the next load.
+    """
+    if (overlay_id, key) != ("delegation_routing", "local_endpoints"):
+        return
+    # Imported here: the loader imports routing modules that import this package's models.
+    import yaml
+
+    from omnimarket.adapters.llm.bifrost.config_loader_bifrost_delegation import (
+        OverlayBackendIncompleteError,
+        validate_overlay_added_backends,
+    )
+    from omnimarket.handlers.routing.local_endpoint_bindings import (
+        LOCAL_ENDPOINTS_OVERLAY_SOURCE,
+    )
+
+    rows_of = getattr(validated, "local_endpoint_backend_rows", None)
+    rows = rows_of() if callable(rows_of) else []
+    committed = yaml.safe_load(_COMMITTED_CONTRACT.read_text(encoding="utf-8"))[
+        "backends"
+    ]
+    contract_ids = {str(b.get("backend_id")) for b in committed}
+    for row in rows:
+        if row["backend_id"] not in contract_ids:
+            # An added contract row states these keys even when null (OMN-17099), as the loader defaults them.
+            row.setdefault("secret_ref", None)
+            row.setdefault("endpoint_url", None)
+    try:
+        validate_overlay_added_backends(
+            committed, rows, overlay_source=LOCAL_ENDPOINTS_OVERLAY_SOURCE
+        )
+    except OverlayBackendIncompleteError as exc:
+        raise SettingValueInvalidError(
+            f"{overlay_id}: {key} holds a backend the routing loader refuses ({exc}); nothing was written"
+        ) from None

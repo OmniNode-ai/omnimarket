@@ -50,6 +50,9 @@ def backend(backend_id: str, url: str, model: str = "model-a") -> dict[str, Json
         "tier": "local",
         "endpoint_url": url,
         "model_name": model,
+        # An added backend states these, or the routing loader refuses it (OMN-23696).
+        "timeout_ms": 300000,
+        "max_tokens": 16384,
     }
 
 

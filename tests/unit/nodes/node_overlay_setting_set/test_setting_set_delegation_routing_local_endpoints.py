@@ -113,3 +113,38 @@ async def test_an_invalid_local_endpoints_value_is_refused_and_nothing_is_writte
     with pytest.raises(SettingValueInvalidError):
         await handler.handle(request(value))
     assert bus.published == []
+
+
+def _added_row(**stated: JsonValue) -> dict[str, JsonValue]:
+    """A row for a backend the committed contract does not declare (an ADDED backend)."""
+    row: dict[str, JsonValue] = {
+        **_row("local-added-chat"),
+        "max_tokens": 16384,
+        "timeout_ms": 300000,
+        "secret_ref": None,
+    }
+    row.update(stated)
+    return {key: value for key, value in row.items() if value != "<absent>"}
+
+
+async def test_an_added_local_row_that_states_timeout_ms_is_stored() -> None:
+    handler, bus, _ = build({OVERLAY_ID: routing_record()})
+    value: JsonValue = {"backends": [_added_row()]}
+    await handler.handle(request(value))
+    assert bus.published != []
+
+
+@pytest.mark.parametrize("missing", ["timeout_ms", "max_tokens"])
+async def test_an_added_local_row_without_a_loader_required_field_is_refused(
+    missing: str,
+) -> None:
+    """The routing loader refuses an added row lacking these (OverlayBackendIncompleteError) before the first rung.
+
+    The store refuses the same row at the set, so it never reaches the loader.
+    """
+    handler, bus, _ = build({OVERLAY_ID: routing_record()})
+    with pytest.raises(SettingValueInvalidError):
+        await handler.handle(
+            request({"backends": [_added_row(**{missing: "<absent>"})]})
+        )
+    assert bus.published == []
