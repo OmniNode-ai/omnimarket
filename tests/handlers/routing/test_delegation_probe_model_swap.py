@@ -183,11 +183,22 @@ def fixture_catalog() -> dict[str, ModelResponderReading]:
     }
 
 
+def chain_declaring(local_endpoint: str) -> tuple[ModelDelegationCheckResponder, ...]:
+    """The ladder with exactly one local backend declared.
+
+    A declared local backend that does not answer is red by design (the ladder liveness clause), so a test that wants one
+    endpoint to be the chosen one declares only that endpoint rather than leaving a dead one in the ladder.
+    """
+    return tuple(r for r in CHAIN if r.tier != "local" or r.base_url == local_endpoint)
+
+
 def probe(
-    reader: LiveCatalogReader, machine: InMemoryCustomerMachine
+    reader: LiveCatalogReader,
+    machine: InMemoryCustomerMachine,
+    responders: tuple[ModelDelegationCheckResponder, ...] = CHAIN,
 ) -> HandlerDelegationCheckProbe:
     return HandlerDelegationCheckProbe(
-        responders=CHAIN,
+        responders=responders,
         reader=reader,
         machine=machine,
         publisher=InMemoryCheckPublisher(),
@@ -222,14 +233,13 @@ def test_delegation_probe_model_swap_leaves_every_probe_green(
     """Swap the model behind one local endpoint; the probe still grades PASS on that model's own catalog values."""
     catalog = fixture_catalog()
     reader = LiveCatalogReader(catalog)
-    # The other endpoint goes down so the swapped endpoint is the one the chain must choose.
-    other = ENDPOINT_B if endpoint == ENDPOINT_A else ENDPOINT_A
-    reader.serving.pop(other)
+    # The swapped endpoint is the only local backend the ladder declares, so it is the one the chain must choose.
+    responders = chain_declaring(endpoint)
     spec = SWAPS[swap]
     swapped = served_swap(endpoint, spec)
     reader.serving[endpoint] = swapped
     machine = machine_for(endpoint, swapped.served_model or "")
-    result = run(probe(reader, machine), check)
+    result = run(probe(reader, machine, responders), check)
 
     assert result.verdict is EnumCheckVerdict.PASS, [
         (c.name, c.detail) for c in result.clauses if not c.ok
@@ -252,12 +262,12 @@ def test_delegation_probe_model_swap_between_two_checks_is_read_each_time(
 ) -> None:
     """The window is read when the check runs: the same handler, the model swapped between two runs, two readings."""
     reader = LiveCatalogReader(fixture_catalog())
-    reader.serving.pop(ENDPOINT_B)
-    handler = probe(reader, machine_for(ENDPOINT_A, "model-before-swap-a"))
+    responders = chain_declaring(ENDPOINT_A)
+    handler = probe(reader, machine_for(ENDPOINT_A, "model-before-swap-a"), responders)
     first = run(handler, check)
     assert first.window == 65536
     reader.serving[ENDPOINT_A] = served_swap(ENDPOINT_A, SWAPS["llamacpp-mid"])
-    handler = probe(reader, machine_for(ENDPOINT_A, "model-llamacpp-mid"))
+    handler = probe(reader, machine_for(ENDPOINT_A, "model-llamacpp-mid"), responders)
     second = run(handler, check)
     assert (second.served_model, second.window) == ("model-llamacpp-mid", 131072)
     assert second.verdict is EnumCheckVerdict.PASS
@@ -318,7 +328,12 @@ def test_delegation_probe_model_swap_recorded_listing_of_the_second_gpu_host(
     )
     listed = body["data"][0]
     reader = LiveCatalogReader({ENDPOINT_B: reading})
-    result = run(probe(reader, machine_for(ENDPOINT_B, listed["id"])), check)
+    result = run(
+        probe(
+            reader, machine_for(ENDPOINT_B, listed["id"]), chain_declaring(ENDPOINT_B)
+        ),
+        check,
+    )
     assert result.verdict is EnumCheckVerdict.PASS
     assert result.served_model == listed["id"]
     assert result.window == listed["meta"]["n_ctx"]
