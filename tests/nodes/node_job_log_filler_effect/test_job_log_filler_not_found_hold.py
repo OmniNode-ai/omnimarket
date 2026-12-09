@@ -261,17 +261,12 @@ def test_the_in_process_reader_maps_the_typed_not_found_result(
     """The gateway's typed ``not_found`` result is the signal; no failure text is read."""
     from omnimarket.github_landing.model_github_http_exchange import (
         ModelGithubBytesResponse,
-        ModelGithubHttpResponse,
     )
     from omnimarket.nodes.node_job_log_filler_effect.handlers.adapter_job_log_readers import (
         InMemoryJobLogReader,
     )
 
     class Gone:
-        def send_sync(self, request: object) -> ModelGithubHttpResponse:
-            # OMN-19998: a 404 is checked against the run ids of the repo; this is none.
-            return ModelGithubHttpResponse(status=404, headers={}, body={})
-
         def send_bytes_window_sync(self, request: object, *, window: object):
             return ModelGithubBytesResponse(
                 status=404,

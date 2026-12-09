@@ -12,10 +12,8 @@ from omnimarket.nodes.node_job_log_filler_effect.models.model_job_log_filler imp
 )
 from tests.nodes.node_github_repo_gateway_effect.recorded_transport import (
     BytesExchange,
-    JsonExchange,
     RecordedGatewayTransport,
     get,
-    json_response,
 )
 
 OWNER = "OmniNode-ai"
@@ -162,16 +160,6 @@ def transport_for(
         exchanges.append(
             BytesExchange(get(log_path(job)), status, body, 64 * 1024 * 1024, "window")
         )
-        if status == 404:
-            # OMN-19998: a 404 is checked against the run ids of the repo; this is none.
-            exchanges.append(
-                JsonExchange(
-                    get(
-                        f"/repos/{REPO}/actions/runs/{job}/jobs?filter=all&per_page=100&page=1"
-                    ),
-                    json_response({"message": "Not Found"}, status=404),
-                )
-            )
     return RecordedGatewayTransport(exchanges)
 
 
