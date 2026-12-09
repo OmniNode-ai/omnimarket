@@ -215,6 +215,16 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_delegation_scenario_r8_effect/test_dev_readiness.py tests/nodes/node_delegation_scenario_r8_effect/test_responder_presence.py -q --no-cov -n 0 -p no:randomly
     cwd: .
+- id: dod-omn24874-read-retried-late-responder
+  description: A tenant read with no terminal inside its 60 s bound is sent again (twice at most, under a new correlation id) once the responder probe reads the runtime's consumers back, and a consumer group that is rebalancing reads as not present instead of unreadable. On h053 on 2026-12-09 all 44 savings read commands were answered, but the R8 and R9 failures at 12:27Z, 13:27Z, 16:01Z, 17:01Z and 17:28Z were reads the dev runtime answered after the bound (60.6 s, 74 s, 2867 s), so the scenario recorded a timeout for a read that later completed. Fails at the merge base, where a late answer is never retried and a rebalancing group counts as present. It binds AC1 and AC2 because both readings come from runs that fail on this timeout.
+  source: manual
+  binds_ac:
+  - AC1
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_delegation_scenario_r8_effect/test_bus_request_retries_late_responder.py tests/nodes/node_delegation_scenario_r8_effect/test_responder_presence.py tests/unit/handlers/scm/test_scm_consumer_diagnostics.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
 - id: dod-omn24874-ac3-ac4-ac5-pinned
   description: AC3, AC4 and AC5 are readings of a deployment, an alarm run and the ledger, taken by the unbound local_done_gate items dod-omn24874-ac3-running-revision, dod-omn24874-ac4-alarm-ledger-row and dod-omn24874-ac5-clean-verdict-row, which a hosted run cannot execute and the hosted gate refuses to see bound. This item pins the three live criteria at their live hash so the criteria-drift check sees every live criterion bound; it is not proof that any of them holds. The cost fix is omnimarket#6335 (merged) and the alarm is omnimarket#6353 (merged); the live readings stay open until the dev runtime and h053 run a dev-merge tag that holds them and the CLEAN rows exist. The hosted shape test fails when a live criterion has no pin at its hash or a pinned criterion has no local reading named for it.
   source: manual

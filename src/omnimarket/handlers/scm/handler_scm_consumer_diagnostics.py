@@ -77,7 +77,15 @@ def read_consumer_evidence(
                 if state in {"EMPTY", "DEAD"}:
                     continue
                 if state != "STABLE":
-                    raise RuntimeError("group assignment is not stable")
+                    # A runtime that is joining or leaving answers nothing until the group settles (a joining member
+                    # waits out the session of one that left without leaving the group): evidence, not a failed read.
+                    return ModelScmConsumerEvidence(
+                        reason="consumer_group_rebalancing",
+                        command_topic=command_topic,
+                        physical_topic=physical_topic,
+                        consumer_groups=groups,
+                        detail=state,
+                    )
                 count += sum(
                     any(
                         p.topic == physical_topic for p in m.assignment.topic_partitions
