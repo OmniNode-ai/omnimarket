@@ -45,13 +45,23 @@ class HeldDodOutcomeJoin:
         self._tenant_guc = tenant_guc
         self._join = join
         self._held: dict[tuple[str, str], tuple[tuple[object, ...], list[Row]]] = {}
+        self._held_verdicts: tuple[tuple[object, ...], list[Row]] | None = None
 
-    def _read_verdicts(self, verdict_conn: Any) -> list[Row]:
+    def _read_verdicts(
+        self, verdict_conn: Any, verdict_revision: tuple[object, ...]
+    ) -> list[Row]:
+        """The verdict table does not depend on the key, so one read at a revision serves every
+        (task type, tenant): a moved revision reads it once, not once per key."""
+        held = self._held_verdicts
+        if held is not None and held[0] == verdict_revision:
+            return held[1]
         extras = importlib.import_module("psycopg2.extras")
 
         with verdict_conn.cursor(cursor_factory=extras.RealDictCursor) as cur:
             cur.execute(self._verdict_sql)
-            return [dict(row) for row in cur.fetchall()]
+            verdicts = [dict(row) for row in cur.fetchall()]
+        self._held_verdicts = (verdict_revision, verdicts)
+        return verdicts
 
     def read(self, *, task_type: str, tenant_id: str) -> list[Row]:
         extras = importlib.import_module("psycopg2.extras")
@@ -68,6 +78,7 @@ class HeldDodOutcomeJoin:
         )
         if not probe.get("rev_count"):
             self._held.pop(key, None)
+            self._held_verdicts = None
             return []
 
         conn = self._get_conn(self._delegation_dsn)
@@ -89,7 +100,7 @@ class HeldDodOutcomeJoin:
                 if held is not None and held[0] == revision:
                     conn.commit()
                     return [dict(row) for row in held[1]]
-                verdicts = self._read_verdicts(verdict_conn)
+                verdicts = self._read_verdicts(verdict_conn, verdict_revision)
                 run_ids = sorted(
                     {
                         str(v["delegation_correlation_id"]).strip().lower()

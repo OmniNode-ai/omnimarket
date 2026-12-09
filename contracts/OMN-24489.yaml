@@ -73,6 +73,15 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/unit/nodes/node_host_drain_effect tests/unit/nodes/node_remote_lane_compute -q --no-cov -n 0 -p no:randomly
     cwd: .
+- id: dod-omn24489-topics-declared
+  description: "The host drain contract declares the topic its command is read from and the topics it publishes, so dev runtime topic provisioning creates them, names the producer of the command, and grants the runtime login write on its terminal events. Each named test is new in this change, so the check fails on the merge base."
+  source: manual
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/unit/nodes/node_host_drain_effect/test_contract_topics.py::test_consumed_topic_is_declared_in_subscribe_topics tests/unit/nodes/node_host_drain_effect/test_contract_topics.py::test_published_topics_are_declared_in_publish_topics tests/unit/nodes/node_host_drain_effect/test_contract_topics.py::test_failed_topic_literal_is_published_and_granted tests/unit/nodes/node_host_drain_effect/test_contract_topics.py::test_command_topic_names_its_producer -q --no-cov -n 0 -p no:randomly
+    cwd: .
 - id: dod-omn24489-integration-proof
   description: Run the drain, placement and fallback tests on a lab host at the pushed head. Hosted CI cannot reach the lab hosts, so only the local Done gate runs this unbound check.
   source: manual
@@ -80,4 +89,13 @@ dod_evidence:
   checks:
   - check_type: command
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-24489 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_host_drain_effect tests/unit/nodes/node_remote_lane_compute tests/unit/nodes/node_lab_fill_effect/test_fallback_host_draining.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn24489-hostcap-settable
+  description: "A lab host's lane cap is a declared setting of the lab_hosts overlay (hosts.{name}.cap): set on that host's row only, refused with nothing written outside 0 to the host's cores or for a host the table does not hold."
+  source: manual
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/unit/nodes/node_overlay_setting_set/test_setting_set_lab_hosts_cap.py -q --no-cov -n 0 -p no:randomly
     cwd: .

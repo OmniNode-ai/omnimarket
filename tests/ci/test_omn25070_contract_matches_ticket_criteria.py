@@ -60,10 +60,49 @@ OTHER = {
     "AC5": "AC5: every service command survives script cleanup",
     "AC14": "AC14: the generated relation inventory matches its generator",
 }
+# AC36 to AC41, as the live ticket carries them (amendment 8, read 2026-12-08).
+SIGN_IN_ITEM = "dod-omn25070-a8-sign-in-every-command"
+SIGN_IN = {
+    "AC36": (
+        "AC36: with nobody signed in, every customer command not on the allow list exits "
+        'non-zero with "Sign in first: run onex login." and nothing else runs; the test walks'
+        " the installed command tree rather than a fixed list, and one case registers a new "
+        "dummy command in the group and shows it is refused -- falsifier: pytest over the "
+        "installed launcher, red on today's code (69 commands run)"
+    ),
+    "AC37": (
+        "AC37: with nobody signed in, every command on the allow list runs as it does today "
+        "-- falsifier: the same pytest, one case per allowed path, plus a case that onex "
+        "plugins install is refused while onex plugins uninstall runs"
+    ),
+    "AC38": (
+        "AC38: with a stored test sign-in, every command that AC36 refuses runs past the "
+        "check (it may still fail for its own reason, such as no provider set) -- falsifier: "
+        "the same pytest with a fixture session in a temp HOME"
+    ),
+    "AC39": (
+        "AC39: when the package metadata is missing or the stored sign-in is unreadable or "
+        "expired, commands refuse with the AC36 sentence, and the TUI shows its sign-in "
+        "screen -- falsifier: pytest cases for missing metadata, a corrupt session file and "
+        "an expired session, red today"
+    ),
+    "AC40": (
+        "AC40: onex secret register-tenant-key with an OpenRouter key and no --model, with "
+        "stdin not a terminal, refuses before any network call -- falsifier: pytest with the "
+        "gateway client mocked to fail if called, red today"
+    ),
+    "AC41": (
+        "AC41: the customer wheel built from the branch, installed with uv tool install into "
+        'an empty HOME, refuses onex delegate "task" signed out and runs it past the check '
+        "after a test sign-in; the transcript is kept as the run's artifact -- falsifier: the"
+        " Docker full-setup run of amendment 7, extended by these two commands"
+    ),
+}
 TICKET_BODY = (
     "## Acceptance criteria\n\n"
     + f"- [ ] {AC1}\n"
     + "".join(f"- [ ] {text}\n" for text in OTHER.values())
+    + "".join(f"- [ ] {text}\n" for text in SIGN_IN.values())
     + f"- [ ] {AC6}\n\n## Amendments\n\n* {AC7}\n"
 )
 
@@ -140,3 +179,22 @@ def test_seeded_control_dropping_a_retirement_is_read_as_drift() -> None:
         if item["id"] == NEW_ITEM:
             item["supersedes_ac_binding"] = item["supersedes_ac_binding"][1:]
     assert any("deleted" in line for line in _drift(contract))
+
+
+def test_sign_in_criteria_are_pinned_to_their_live_text() -> None:
+    item = next(i for i in _items(_contract()) if i["id"] == SIGN_IN_ITEM)
+    records = {r["label"]: r["criterion_hash"] for r in item["ac_bindings"]}
+    assert records == {label: criterion_hash(text) for label, text in SIGN_IN.items()}
+    assert sorted(item["binds_ac"]) == sorted(SIGN_IN)
+
+
+def test_seeded_control_an_edited_sign_in_criterion_is_read_as_drift() -> None:
+    contract = _contract()
+    pins = extract_criteria_pins(contract, _items(contract))
+    assert pins is not None
+    drift, _ = compare_criteria(
+        pins,
+        "OMN-25070",
+        TICKET_BODY.replace("AC36: with nobody", "AC36: with somebody"),
+    )
+    assert any("AC36" in d.summary() for d in drift)

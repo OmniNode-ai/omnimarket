@@ -60,6 +60,7 @@ REQUIRED_TEXTS = (
 #: RULING 2026-10-21T22:32:15Z). A tool whose name is absent refuses when it is called.
 OPTIONAL_VALUES = (
     "DELEGATION_ACCOUNTING_PATH",
+    "DOD_VERIFY_START_BUDGET_S",
     "LINEAR_TEAM_ID",
     "PLANS_DIR",
     "PLAN_LIFECYCLE_PATH",

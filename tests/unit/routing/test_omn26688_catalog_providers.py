@@ -200,7 +200,15 @@ def test_onex_models_add_takes_a_catalogue_provider(
         assert provider in customer_provider_catalogue()
         route = resolve_byok_provider_backend(provider)
         assert route is not None, provider
-        assert route.models_url == f"{catalog_row.api}/models", provider
+        # Amended 2026-12-06 (OMN-26620 Amendment 23, item 15): OpenCode's declared
+        # row reads its list at the documented URL, not "<api>/models".
+        documented = {
+            "opencode": "https://opencode.ai/inference/v1/models",
+            "opencode-go": "https://opencode.ai/inference/go/v1/models",
+        }
+        assert route.models_url == documented.get(
+            provider, f"{catalog_row.api}/models"
+        ), provider
         assert route.endpoint_url == f"{catalog_row.api}/chat/completions", provider
         assert asyncio.run(store.get_secret(f"llm.{provider}.api_key")) == key
 
