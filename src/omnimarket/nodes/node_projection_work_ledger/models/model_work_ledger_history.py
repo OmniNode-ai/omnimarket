@@ -101,6 +101,42 @@ class ModelLedgerSeqFingerprint(BaseModel):
     total_rows: int
 
 
+class ModelParityDigest(BaseModel):
+    """Row count and one sha256 over ``ordinal TAB row_id TAB raw_row`` lines in file order."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    count: int = Field(..., ge=0)
+    sha256: str
+
+
+class ModelFileParity(BaseModel):
+    """The file's rows against the database's, by count, by hash and by named difference."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    file: ModelParityDigest
+    database: ModelParityDigest
+    missing: tuple[str, ...] = Field(
+        default=(), description="row_ids the file has and the database lacks."
+    )
+    text_differs: tuple[str, ...] = Field(
+        default=(), description="row_ids whose stored raw_row is not the file's text."
+    )
+    ordinal_differs: tuple[str, ...] = Field(
+        default=(), description="row_ids whose stored legacy_ordinal is not the file's."
+    )
+
+    @property
+    def exact(self) -> bool:
+        return (
+            not self.missing
+            and not self.text_differs
+            and not self.ordinal_differs
+            and self.file == self.database
+        )
+
+
 class ModelHistoryImportReport(BaseModel):
     """The outcome of one ``apply``: counts and the before/after fingerprint."""
 
@@ -113,6 +149,10 @@ class ModelHistoryImportReport(BaseModel):
     citations_inserted: int
     before: ModelLedgerSeqFingerprint
     after: ModelLedgerSeqFingerprint
+    chunks: int = Field(
+        default=1, ge=1, description="Transactions the apply committed."
+    )
+    parity: ModelFileParity | None = None
 
     @property
     def ledger_seq_unchanged(self) -> bool:
@@ -216,10 +256,12 @@ __all__: list[str] = [
     "ModelCitationResolution",
     "ModelClassifiedDiff",
     "ModelDiffWindow",
+    "ModelFileParity",
     "ModelHistoryImportPlan",
     "ModelHistoryImportReport",
     "ModelHistoryRow",
     "ModelLedgerSeqFingerprint",
+    "ModelParityDigest",
     "ModelStaleHoldEntry",
     "ModelVerbAdjudication",
     "ModelVerbItem",
