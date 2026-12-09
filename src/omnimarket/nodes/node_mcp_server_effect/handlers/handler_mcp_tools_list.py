@@ -5,8 +5,11 @@
 from __future__ import annotations
 
 from omnimarket.handlers.container.container_overlay_dependencies import (
-    packaged_contract_value,
     packaged_factory,
+)
+from omnimarket.nodes.node_mcp_server_effect.handlers.overlay_source_store import (
+    ProtocolAllowListSource,
+    StoreAllowListSource,
 )
 from omnimarket.nodes.node_mcp_server_effect.models.model_mcp_tools_list import (
     EnumMcpRegistrationState,
@@ -31,11 +34,19 @@ class HandlerMcpToolsList:
     The runtime hands the handler no argument. The registry reader is the contract's
     declared ``registry`` dependency, built by the factory ``config.registry_factory``
     names; a caller may inject its own reader. The overlay of a request that carries none
-    is the contract's bootstrap overlay (``config.overlay``). A request that carries the
-    caller's grant narrows the list to the tools the grant names; the list is per caller.
+    is read from the settings store on every call (OMN-26846), over the contract's
+    ``settings`` default; a store that cannot be read refuses ``settings_unreadable``. A request
+    that carries an overlay replaces it. A request that carries the caller's grant narrows the list to the tools the grant names; the list is per caller.
     """
 
-    def __init__(self, registry: ProtocolMcpRegistryReader | None = None) -> None:
+    def __init__(
+        self,
+        registry: ProtocolMcpRegistryReader | None = None,
+        allow_list: ProtocolAllowListSource | None = None,
+    ) -> None:
+        self._allow_list: ProtocolAllowListSource = (
+            allow_list if allow_list is not None else StoreAllowListSource()
+        )
         self._registry: ProtocolMcpRegistryReader = (
             registry
             if registry is not None
@@ -55,9 +66,7 @@ class HandlerMcpToolsList:
         allowed = (
             request.overlay.allowed_tools
             if request.overlay is not None
-            else frozenset(
-                packaged_contract_value(PACKAGE, "config", "overlay", "allowed_tools")
-            )
+            else self._allow_list.read()
         )
         listed: dict[str, ModelMcpToolListing] = {}
         for row in rows:

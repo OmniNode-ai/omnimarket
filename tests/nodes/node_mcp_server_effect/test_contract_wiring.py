@@ -25,6 +25,9 @@ from omnimarket.handlers.container.container_overlay_dependencies import (
 from omnimarket.nodes.node_mcp_server_effect.handlers.handler_mcp_tools_list import (
     HandlerMcpToolsList,
 )
+from omnimarket.nodes.node_mcp_server_effect.handlers.overlay_source_store import (
+    StoreAllowListSource,
+)
 from omnimarket.nodes.node_mcp_server_effect.models.model_mcp_tools_list import (
     EnumMcpRegistrationState,
     ModelMcpRegistryRow,
@@ -93,20 +96,33 @@ def test_unconfigured_projection_source_is_a_named_refusal_not_a_crash() -> None
     assert raised.value.refusal is EnumMcpServerRefusal.REGISTRY_UNREADABLE
 
 
-def test_bootstrap_overlay_names_the_delegate_tool() -> None:
-    # RED at origin/dev: the overlay allow list was empty, so every call answered no tool.
-    allowed = packaged_contract_value(PACKAGE, "config", "overlay", "allowed_tools")
+class _EmptyStore:
+    async def read_current(self, overlay_id: str) -> None:
+        return None
+
+
+def _no_store_value() -> StoreAllowListSource:
+    return StoreAllowListSource(lambda: _EmptyStore())  # type: ignore[arg-type, return-value]
+
+
+def test_settings_default_names_the_delegate_tool_and_no_bootstrap_overlay() -> None:
+    allowed = packaged_contract_value(PACKAGE, "settings", "allowed_tools", "default")
     assert allowed == ["delegate"]
+    assert "overlay" not in packaged_contract_value(PACKAGE, "config")
 
 
-def test_request_without_overlay_uses_the_bootstrap_overlay() -> None:
+def test_request_without_overlay_uses_the_settings_default_when_the_store_holds_none() -> (
+    None
+):
     row = ModelMcpRegistryRow(
         node_name="node_delegate_skill_orchestrator",
         state=EnumMcpRegistrationState.ACTIVE,
         expose=True,
         tools=(_tool("delegate"), _tool("other")),
     )
-    result = HandlerMcpToolsList(_Reader([row])).handle(ModelMcpToolsListRequest())
+    result = HandlerMcpToolsList(_Reader([row]), _no_store_value()).handle(
+        ModelMcpToolsListRequest()
+    )
     assert [t.tool_name for t in result.tools] == ["delegate"]
 
 

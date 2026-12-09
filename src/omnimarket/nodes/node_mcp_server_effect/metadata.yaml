@@ -22,6 +22,7 @@ dependencies:
 - asyncpg>=0.30.0
 - mcp
 - omnibase-infra>=0.38.3
+- omnibase-spi
 - starlette
 authors:
 - OmniNode Platform Team

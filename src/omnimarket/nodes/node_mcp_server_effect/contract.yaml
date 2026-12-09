@@ -9,8 +9,8 @@ node_version: {major: 1, minor: 0, patch: 0}
 description: >
   The one MCP server node (OMN-15920). HandlerMcpToolsList lists tools from the
   registry: a node is a tool when its contract says mcp.expose true, its
-  registration is ACTIVE and the overlay allow list names the tool (default
-  deny). The code names no tool. A registry that cannot be read, and a
+  registration is ACTIVE and the allow list names the tool (default
+  deny; the allow list is the settings store's, else the contract's settings default). The code names no tool. A registry that cannot be read, and a
   duplicate tool name, are named refusals. HandlerMcpRegistryProjectionRows
   reads the registry projections and refuses by name an infra that carries no
   tools list. HandlerMcpToolCallAdmission admits a call on the same rule
@@ -56,11 +56,14 @@ config:
     allowed_hosts_env: "ONEX_MCP_ALLOWED_HOSTS"
     allowed_origins_env: "ONEX_MCP_ALLOWED_ORIGINS"
     credentials_env: "ONEX_MCP_CREDENTIALS"
-  # Bootstrap overlay: the tools the server lists until a settings store carries the allow list.
-  # `delegate` is the first tool of the one-MCP-server plan; the node that owns it declares it
-  # in its own contract's mcp block. A request that carries an overlay replaces this one.
-  overlay:
-    allowed_tools:
+# The settings this node reads from the settings store (OMN-26846), read on every listing and every
+# admission so a change reaches the next call with no restart. `overlay_id` is the store's overlay
+# document; `allowed_tools` is its key. `default` applies only when the store answers and holds no
+# value; a store that cannot be read refuses by name (settings_unreadable), it never falls to the default.
+settings:
+  overlay_id: node_mcp_server_effect
+  allowed_tools:
+    default:
       - delegate
 
 # The ASGI app the runtime serves on its HTTP port (OMN-26781). Without this block the runtime

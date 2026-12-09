@@ -22,6 +22,9 @@ from omnibase_infra.runtime.auto_wiring.discovery import discover_contracts_from
 from starlette.datastructures import Headers
 
 from omnimarket.nodes.node_mcp_server_effect.handlers import http_app
+from omnimarket.nodes.node_mcp_server_effect.handlers.overlay_source_store import (
+    StoreAllowListSource,
+)
 from omnimarket.nodes.node_mcp_server_effect.models.model_mcp_tools_list import (
     EnumMcpRegistrationState,
     ModelMcpRegistryRow,
@@ -99,6 +102,14 @@ class _Reader:
         )
 
 
+class _EmptyStore:
+    async def read_current(self, overlay_id: str) -> None:
+        return None
+
+
+# The store answers and holds no allow list: the contract's settings default applies.
+DEFAULT_ALLOW_LIST = StoreAllowListSource(lambda: _EmptyStore())  # type: ignore[arg-type, return-value]
+
 KEY = "fixture-key"
 AGENT = uuid4()
 TENANT = uuid4()
@@ -118,7 +129,11 @@ def _credentials(tool_names: list[str] | None = None) -> str:
 
 
 async def test_authenticate_resolves_a_known_bearer_to_its_principal() -> None:
-    hooks = http_app.build_hooks(_Reader(), http_app.load_credentials(_credentials()))
+    hooks = http_app.build_hooks(
+        _Reader(),
+        http_app.load_credentials(_credentials()),
+        allow_list=DEFAULT_ALLOW_LIST,
+    )
     principal = await hooks.authenticate(Headers({"authorization": f"Bearer {KEY}"}))
     assert principal is not None
     assert (principal.credential_id, principal.tenant_id, principal.agent_id) == (
@@ -132,7 +147,11 @@ async def test_authenticate_resolves_a_known_bearer_to_its_principal() -> None:
 async def test_authenticate_refuses_an_unknown_or_missing_credential(
     header: str,
 ) -> None:
-    hooks = http_app.build_hooks(_Reader(), http_app.load_credentials(_credentials()))
+    hooks = http_app.build_hooks(
+        _Reader(),
+        http_app.load_credentials(_credentials()),
+        allow_list=DEFAULT_ALLOW_LIST,
+    )
     assert await hooks.authenticate(Headers({"authorization": header})) is None
 
 
@@ -142,7 +161,11 @@ def test_no_credentials_configured_refuses_every_caller() -> None:
 
 
 async def test_list_tools_returns_only_exposed_active_allowed_tools() -> None:
-    hooks = http_app.build_hooks(_Reader(), http_app.load_credentials(_credentials()))
+    hooks = http_app.build_hooks(
+        _Reader(),
+        http_app.load_credentials(_credentials()),
+        allow_list=DEFAULT_ALLOW_LIST,
+    )
     principal = await hooks.authenticate(Headers({"authorization": f"Bearer {KEY}"}))
     assert principal is not None
     names = [tool.tool_name for tool in hooks.list_listings(principal)]
@@ -151,7 +174,9 @@ async def test_list_tools_returns_only_exposed_active_allowed_tools() -> None:
 
 async def test_grant_narrows_the_list_per_credential() -> None:
     hooks = http_app.build_hooks(
-        _Reader(), http_app.load_credentials(_credentials(tool_names=["other"]))
+        _Reader(),
+        http_app.load_credentials(_credentials(tool_names=["other"])),
+        allow_list=DEFAULT_ALLOW_LIST,
     )
     principal = await hooks.authenticate(Headers({"authorization": f"Bearer {KEY}"}))
     assert principal is not None

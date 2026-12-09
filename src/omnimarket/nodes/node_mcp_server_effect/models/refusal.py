@@ -12,6 +12,7 @@ class EnumMcpServerRefusal(StrEnum):
     DUPLICATE_TOOL_NAME = "duplicate_tool_name"
     INFRA_TOOLS_LIST_ABSENT = "infra_tools_list_absent"
     TOOL_NOT_LISTED = "tool_not_listed"
+    SETTINGS_UNREADABLE = "settings_unreadable"
 
 
 class McpServerRefusalError(Exception):

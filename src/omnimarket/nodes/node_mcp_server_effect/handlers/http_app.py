@@ -43,6 +43,9 @@ from omnimarket.nodes.node_mcp_server_effect.handlers.handler_mcp_tool_call_admi
 from omnimarket.nodes.node_mcp_server_effect.handlers.handler_mcp_tools_list import (
     HandlerMcpToolsList,
 )
+from omnimarket.nodes.node_mcp_server_effect.handlers.overlay_source_store import (
+    ProtocolAllowListSource,
+)
 from omnimarket.nodes.node_mcp_server_effect.models.model_mcp_tools_list import (
     ModelMcpGrant,
     ModelMcpOverlay,
@@ -102,9 +105,13 @@ def build_hooks(
     reader: Any,
     credentials: Sequence[ModelMcpCredential],
     overlay: ModelMcpOverlay | None = None,
+    allow_list: ProtocolAllowListSource | None = None,
 ) -> McpMountHooks:
-    """Build the hooks; ``reader`` is the node's ``ProtocolMcpRegistryReader``."""
-    tools_list = HandlerMcpToolsList(reader)
+    """Build the hooks; ``reader`` is the node's ``ProtocolMcpRegistryReader``.
+
+    ``allow_list`` is where the allow list is read when ``overlay`` carries none; the default is the settings store.
+    """
+    tools_list = HandlerMcpToolsList(reader, allow_list)
     admission = HandlerMcpToolCallAdmission(tools_list)
     by_credential = {c.credential_id: c for c in credentials}
 
@@ -156,6 +163,7 @@ def build_mounted_app(
     reader: Any | None = None,
     dispatcher: Any | None = None,
     overlay: ModelMcpOverlay | None = None,
+    allow_list: ProtocolAllowListSource | None = None,
 ) -> ASGIApp:
     """Build the transport app off the runtime event loop."""
     from mcp import types as mcp_types
@@ -184,7 +192,10 @@ def build_mounted_app(
         else packaged_factory(PACKAGE, "config", "registry_factory")()
     )
     hooks = build_hooks(
-        registry, load_credentials(env.get(mount["credentials_env"])), overlay
+        registry,
+        load_credentials(env.get(mount["credentials_env"])),
+        overlay,
+        allow_list,
     )
 
     async def authenticate(headers: Headers) -> Any:
@@ -262,6 +273,7 @@ def create_mounted_app(
     reader: Any | None = None,
     dispatcher: Any | None = None,
     overlay: ModelMcpOverlay | None = None,
+    allow_list: ProtocolAllowListSource | None = None,
 ) -> ASGIApp:
     """The runtime's no-argument factory: an ASGI app that builds the real one lazily.
 
@@ -280,6 +292,7 @@ def create_mounted_app(
                 reader=reader,
                 dispatcher=dispatcher,
                 overlay=overlay,
+                allow_list=allow_list,
             )
         await built(scope, receive, send)
 
