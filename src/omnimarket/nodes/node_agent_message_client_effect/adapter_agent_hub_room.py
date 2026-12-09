@@ -66,7 +66,9 @@ class AgentHubRoomHttp:
                 "Content-Type": "application/json",
             },
         )
-        with urllib.request.urlopen(request, timeout=_TIMEOUT_S) as response:
+        with urllib.request.urlopen(  # no-contract-check: loopback-only hub seam
+            request, timeout=_TIMEOUT_S
+        ) as response:
             return json.load(response)
 
     def read_after(self, channel: str, since_seq: int | None) -> ModelAgentHubRoomPage:

@@ -111,3 +111,12 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/cli/test_agent_hub_relay.py -q -m unit -n 0 --no-cov -p no:cacheprovider
     cwd: .
+- id: dod-omn26583-hub-seam-guard-tag
+  binds_ac:
+  - AC4
+  description: 'The loopback Agent Hub adapter marks its one urllib.request.urlopen call with the Imperative Contract Guard per-line boundary tag, so the guard reports no live freestanding violation for it; the test fails on an untagged call.'
+  source: manual
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/cli/test_agent_hub_relay.py -k "boundary_tag or untagged" -q -m unit -n 0 --no-cov -p no:cacheprovider
+    cwd: .

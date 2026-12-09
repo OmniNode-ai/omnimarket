@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 from click.testing import CliRunner
 
+from omnimarket.nodes.node_agent_message_client_effect import adapter_agent_hub_room
 from omnimarket.nodes.node_agent_message_client_effect.adapter_agent_hub_room import (
     loopback_base_url,
 )
@@ -213,3 +214,23 @@ def test_command_refuses_a_remote_hub_with_exit_2(tmp_path: Path) -> None:
     assert result.exit_code == 2
     assert "loopback" in result.output
     assert not (tmp_path / "state.json").exists()
+
+
+def _urlopen_lines_without_boundary_tag(source: str) -> list[int]:
+    """Lines calling urlopen whose own line lacks the guard's per-line boundary tag."""
+    return [
+        number
+        for number, line in enumerate(source.splitlines(), start=1)
+        if "urllib.request.urlopen(" in line and "# no-contract-check:" not in line
+    ]
+
+
+def test_hub_urlopen_carries_the_imperative_guard_boundary_tag() -> None:
+    adapter = Path(adapter_agent_hub_room.__file__).read_text(encoding="utf-8")
+    assert "urllib.request.urlopen(" in adapter
+    assert _urlopen_lines_without_boundary_tag(adapter) == []
+
+
+def test_untagged_urlopen_is_reported() -> None:
+    untagged = "with urllib.request.urlopen(request, timeout=1) as r:\n    pass\n"
+    assert _urlopen_lines_without_boundary_tag(untagged) == [1]
