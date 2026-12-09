@@ -264,7 +264,7 @@ repos:
   # shared baseline at omnibase_core/src/omnibase_core/validation/baselines/canonical_inference_baseline.json;
   # baseline is burn-down only. Suppression: # canonical-inference-ok: <reason>
   - repo: https://github.com/OmniNode-ai/omnibase_core
-    rev: 940d2f2ab44d2f455a607926674b90ecbc9b74ba # pragma: allowlist secret
+    rev: 6b3bad5d94763853c17b93c155378ca310fe4f55 # pragma: allowlist secret
     hooks:
       - id: check-canonical-inference
         require_serial: true
