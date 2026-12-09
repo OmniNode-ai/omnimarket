@@ -151,14 +151,8 @@ class CommandDoorApp:
         def one(name: str) -> str:
             return str(query.get(name, [""])[0])
 
-        if method == "GET" and route == "/pull":
-            try:
-                wait = float(one("wait") or 0)
-            except ValueError:
-                return _error(422, "wait-invalid")
-            return await self._handler.pull(claims, one("runtime_id"), wait)
         if method == "GET":
-            return await self._handler.get_result(claims, one("command_id"))
+            return await self._get_routes()[route](claims, one)
         body = await self._read_body(receive)
         if body is None:
             return _error(413, "body-too-large")
@@ -166,9 +160,26 @@ class CommandDoorApp:
             document = json.loads(body)
         except ValueError:
             return _error(400, "json-invalid")
-        if route == "/send":
-            return await self._handler.send(claims, document)
-        return await self._handler.post_result(claims, document)
+        post_routes = {
+            "/send": self._handler.send,
+            "/result": self._handler.post_result,
+        }
+        return await post_routes[route](claims, document)
+
+    def _get_routes(
+        self,
+    ) -> dict[str, Callable[[Any, Any], Awaitable[ModelDoorResponse]]]:
+        async def pull(claims: Any, one: Any) -> ModelDoorResponse:
+            try:
+                wait = float(one("wait") or 0)
+            except ValueError:
+                return _error(422, "wait-invalid")
+            return await self._handler.pull(claims, one("runtime_id"), wait)
+
+        async def result(claims: Any, one: Any) -> ModelDoorResponse:
+            return await self._handler.get_result(claims, one("command_id"))
+
+        return {"/pull": pull, "/result": result}
 
     async def _read_body(self, receive: _Receive) -> bytes | None:
         body = bytearray()
