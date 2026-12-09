@@ -776,8 +776,9 @@ _VERSIONS = [
     ("0.0.2", True),
     ("0.0.1.post1", False),
     ("0.0.1", False),
-    ("not a version", False),
-    (None, False),
+    # A version that cannot be read asks for a sign-in: the rule fails closed (amendment 8).
+    ("not a version", True),
+    (None, True),
 ]
 
 
@@ -827,7 +828,7 @@ def test_b3_the_release_dashboards_local_open_requires_sign_in(
         cli_dashboard._open_local(False)
 
 
-@pytest.mark.parametrize("version", [None, "0.0.1.post1"])
+@pytest.mark.parametrize("version", ["0.0.1.post1"])
 async def test_b4_a_sign_out_without_the_beta_asks_nothing(
     disk: _Disk, monkeypatch: pytest.MonkeyPatch, version: str | None
 ) -> None:
@@ -847,7 +848,7 @@ async def test_b4_a_sign_out_without_the_beta_asks_nothing(
 async def test_b3_signed_out_without_the_beta_the_dashboard_tab_opens(
     disk: _Disk, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _installed(monkeypatch, None)
+    _installed(monkeypatch, "0.0.1.post1")
     app = _app(_Onex(disk))
     async with app.run_test(size=(140, 44)) as pilot:
         await app.workers.wait_for_complete()
