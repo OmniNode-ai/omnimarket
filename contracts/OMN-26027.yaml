@@ -60,3 +60,11 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run pytest tests/nodes/node_worker_spawn_preflight_compute -q -k worker_spawn_preflight
         cwd: .
+  - id: dod-omn26027-ac3-trigger-and-lifecycle-declared
+    description: The preflight node declares its on-demand command and experimental lifecycle, so the trigger declaration, node drift and state coverage checks pass over it.
+    source: manual
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/unit/contracts/test_worker_spawn_preflight_declares_on_demand_trigger_omn26027.py tests/nodes/node_worker_spawn_preflight_compute -q
+        cwd: .

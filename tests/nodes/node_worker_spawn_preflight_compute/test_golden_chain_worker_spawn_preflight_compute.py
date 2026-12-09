@@ -25,6 +25,7 @@ pytestmark = pytest.mark.unit
 
 NODE_DIR = Path(node_package.__file__).parent
 COMMAND_TOPIC = "onex.cmd.omnimarket.worker-spawn-preflight-requested.v1"
+TERMINAL_TOPIC = "onex.evt.omnimarket.worker-spawn-preflight-completed.v1"
 
 
 def test_contract_declares_topics_models_handler_and_entry_point() -> None:
@@ -60,3 +61,29 @@ async def test_error_chain_over_the_bus_fails_without_a_result(tmp_path: Path) -
     (tmp_path / "bad.json").write_text(json.dumps({"environment": 5}))
     assert await refused.run_async() is EnumWorkflowResult.FAILED
     assert refused.handler_result is None
+
+
+def test_contract_terminal_event_and_declared_outputs_match_the_result_model() -> None:
+    contract = dict(yaml.safe_load((NODE_DIR / "contract.yaml").read_text()))
+    assert contract["terminal_event"] == TERMINAL_TOPIC
+    assert set(contract["outputs"]) == set(ModelWorkerSpawnPreflightResult.model_fields)
+
+
+def test_a_refused_result_carries_the_message_naming_the_variable() -> None:
+    result = ModelWorkerSpawnPreflightResult(
+        admitted=False,
+        refusals=(),
+        message="worker spawn refused, no process started: X is unset or empty [X]",
+    )
+    assert (
+        result.message
+        == "worker spawn refused, no process started: X is unset or empty [X]"
+    )
+
+
+def test_contract_without_bus_topics_is_marked_experimental_for_the_liveness_gate() -> (
+    None
+):
+    contract = dict(yaml.safe_load((NODE_DIR / "contract.yaml").read_text()))
+    assert "event_bus" not in contract
+    assert contract["lifecycle"] == "experimental"

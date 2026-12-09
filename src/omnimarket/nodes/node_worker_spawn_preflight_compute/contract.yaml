@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: MIT
 name: node_worker_spawn_preflight_compute
 node_type: compute
+lifecycle: experimental
 runtime_profiles: [main]
 contract_version: {major: 1, minor: 0, patch: 0}
 node_version: "1.0.0"
@@ -43,6 +44,10 @@ outputs:
 terminal_event: onex.evt.omnimarket.worker-spawn-preflight-completed.v1
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.worker-spawn-preflight-requested.v1
+  # A spawner calls the preflight before it starts a worker; a person or a lane can run the same judgement from a request file.
+  on_demand:
+    command: uv run onex node node_worker_spawn_preflight_compute --input <request.json> --output receipt
+    owner: OmniNode Platform Team
 # Compute path: run by `onex node` and called through spawn_if_admitted; no bus producer or consumer today.
 metadata:
   transport_type: inmemory
