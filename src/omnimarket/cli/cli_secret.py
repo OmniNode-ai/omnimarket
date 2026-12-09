@@ -52,7 +52,7 @@ from omnimarket.handlers import cli_failure
 from omnimarket.handlers import handler_model_keys as model_keys
 from omnimarket.handlers import model_provider_labels as provider_labels
 from omnimarket.handlers.declared_bus_lane import register_on_lane
-from omnimarket.handlers.model_default_listing import listed_default_model
+from omnimarket.handlers.model_default_listing import key_models, listed_default_model
 from omnimarket.handlers.models_add_flow import (
     add_hosted_key,
     add_local_model,
@@ -462,7 +462,7 @@ def register_tenant_key(
                     value,
                     provider=provider,
                     name=name,
-                    model_option=model_option,
+                    model_option=key_models(provider, plan, model_option, _ask_model),
                     tenant=tenant,
                     plan=plan,
                     expected_version=expected_version,
@@ -481,7 +481,7 @@ def register_tenant_key(
             provider=provider,
             key_value=SecretStr(value),
             plan=plan,
-            models=list(model_option) if model_option else None,
+            models=list(key_models(provider, plan, model_option, _ask_model)) or None,
             base_url=base_url,
             connection_id=connection_id,
             expected_version=expected_version,

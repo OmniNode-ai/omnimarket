@@ -63,6 +63,11 @@ from omnimarket.models.dod_closeout_sweep import (
     ModelDodCloseoutDecisionRequest,
     ModelRunSummary,
 )
+from omnimarket.nodes.node_dod_closeout_sweep_compute.handlers.closer_by_pr_dry_run import (
+    dry_run,
+    facts_from_rows,
+    recent_subjects,
+)
 from omnimarket.nodes.node_dod_closeout_sweep_compute.handlers.closer_completion_rules import (
     zero_flip_reading,
     zero_flip_row,
@@ -169,6 +174,34 @@ def run_prs(args: argparse.Namespace) -> int:
     return 0
 
 
+def run_by_pr_dry_run(args: argparse.Namespace) -> int:
+    """The `by-pr-dry-run` command: what the last N days of merges would close. Read only."""
+    home = registry_root_from_environment()
+    if not home:
+        sys.stderr.write("closeout-scope: REFUSED: OMNI_HOME is not set\n")
+        return 2
+    try:
+        overlay = load_scope_overlay(args.overlay)
+        subjects, unread = recent_subjects(Path(home), overlay, args.days)
+        state, why = wait_for_watcher_state(
+            watcher_state_path(Path(home)), overlay, wait_s=args.wait_s
+        )
+        if state is None:
+            raise ScopeInputUnreadableError(why)
+        result = dry_run(
+            subjects,
+            state,
+            overlay,
+            facts_from_rows(json.loads(read_text_file(args.facts))),
+        )
+    except (ScopeInputUnreadableError, OSError, ValueError) as exc:
+        sys.stderr.write(f"closeout-scope: REFUSED: {exc}\n")
+        return 2
+    result["unread_repositories"] = unread
+    sys.stdout.write(json.dumps(result) + "\n")
+    return 0
+
+
 def run_zero_flip(args: argparse.Namespace) -> int:
     """The `zero-flip` command (OMN-20718): read the run summary, print the typed reading.
 
@@ -243,6 +276,18 @@ def main(argv: list[str] | None = None) -> int:
     prs.add_argument("--wait-s", type=int, default=60)
     prs.add_argument("--deadline", type=datetime.fromisoformat)
     prs.add_argument("--overlay", type=Path)
+    by_pr = sub.add_parser(
+        "by-pr-dry-run", help="what the last N days of merged PRs would close"
+    )
+    by_pr.add_argument("--days", type=int, default=7)
+    by_pr.add_argument(
+        "--facts",
+        type=Path,
+        required=True,
+        help="JSON {id: {state, child_count, issue_class}} read from Linear",
+    )
+    by_pr.add_argument("--wait-s", type=int, default=60)
+    by_pr.add_argument("--overlay", type=Path)
     zero = sub.add_parser(
         "zero-flip",
         help="the typed reading and alarm row of a run that closed no ticket",
@@ -257,6 +302,8 @@ def main(argv: list[str] | None = None) -> int:
         if not STAMP_PATTERN.match(args.stamp):
             parser.error("--stamp must be a zero-padded ledger stamp")
         return run_zero_flip(args)
+    if args.mode == "by-pr-dry-run":
+        return run_by_pr_dry_run(args)
     if args.mode == "read-bundle":
         return run_read_bundle(args)
     if args.mode == "prs":
