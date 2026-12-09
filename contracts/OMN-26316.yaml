@@ -280,3 +280,11 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/unit/work_ledger_bus/test_row_events_include_accepted_row.py tests/unit/work_ledger_bus/test_database_only_flip.py -q --no-cov -n 0 -p no:randomly
     cwd: .
+- id: dod-omn26316-required-contexts-projection
+  description: 'The required-contexts projection and its read node: the branch-protection audit event carries each audited branch contexts and its time, the projection folds them newest-audit-wins, a host with no required-contexts file gets the contexts from the projection, an unknown repository is refused by name, and the factory floor reads them from the projection source in place of the shipped file. It binds none of the four acceptance criteria of the ticket (the runtime /health ones): it is the required-contexts cache item of the bus move ruled 2026-12-09T22:06:48Z.'
+  source: manual
+  binds_ac: []
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_projection_required_contexts tests/nodes/node_required_contexts_read_compute tests/nodes/node_branch_protection_audit_effect/test_branch_protection_audit_required_contexts.py tests/nodes/node_factory_floor_effect/test_line_board_facts.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
