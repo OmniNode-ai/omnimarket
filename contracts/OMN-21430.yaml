@@ -1,0 +1,35 @@
+schema_version: 1.0.0
+ticket_id: OMN-21430
+title: The broker beyond one instance
+summary: The overlay setting set no longer leaves one Empty consumer group on the broker for each write's reply read; it reads the store's reply with a group-less subscription. The broker topology criteria of the ticket are not delivered by this change.
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+delivers: []
+requirements:
+- id: req-omn21430-three-brokers
+  statement: The dev bus runs three KRaft brokers with replication factor 3 for the command and event topics.
+  acceptance:
+  - id: AC1
+    statement: 'AC1: the dev bus runs three KRaft brokers on three hosts with replication factor 3 for `onex.cmd.*` and `onex.evt.*` topics -- falsifier: the broker metadata lists fewer than three brokers or a topic with replication factor below 3'
+- id: req-omn21430-one-broker-down
+  statement: Stopping one broker leaves a GitHub write answered.
+  acceptance:
+  - id: AC2
+    statement: 'AC2: stopping one broker leaves a GitHub write answered -- falsifier: the lab receipt shows the write failing with one broker stopped'
+evidence_requirements:
+- kind: tests
+  description: The setting set tests pass, including the test that the reply read joins no consumer group.
+  command: uv run pytest tests/unit/nodes/node_overlay_setting_set -q -n 0 --no-cov -p no:cacheprovider
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+- id: dod-omn21430-reply-read-no-group
+  description: 'the overlay setting set reads the store reply with a group-less subscription, so a write leaves no consumer group for the reply; the test failed before the change'
+  source: manual
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_overlay_setting_set/test_setting_set_reply_ungrouped.py -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .

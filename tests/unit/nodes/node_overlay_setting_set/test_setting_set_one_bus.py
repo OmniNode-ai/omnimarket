@@ -79,11 +79,18 @@ class _Bus:
         class _Message:
             value = json.dumps(self._probe.live).encode("utf-8")
 
-        if topic == REPLY_TOPIC:
-            # The reply listener rides the bus the write is published on.
-            self._probe.listeners[topic] = on_message
-        else:
-            await on_message(_Message())
+        await on_message(_Message())
+
+        async def stop() -> None:
+            return None
+
+        return stop
+
+    async def subscribe_ungrouped(
+        self, topic: str, on_message: Callable[[Any], Any]
+    ) -> Callable[[], Any]:
+        # The reply listener rides the bus the write is published on.
+        self._probe.listeners[topic] = on_message
 
         async def stop() -> None:
             return None
