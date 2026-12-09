@@ -646,3 +646,13 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_delegation_check_probe_effect/test_probe_clause_table_omn26043.py -q --no-cov -n 0 -p no:randomly
     cwd: .
+- id: dod-omn26043-delegation-bus-probe
+  description: "The delegation chain canary has a bus replacement: a tick node publishes one delegation request whose correlation id carries its issue time, and a judge node reads the delegation terminal into a board probe result that the board probe results projection folds. A green terminal reads PASS and the projection keeps it; a failed terminal, a quality failure, a dropped answer, a wrong answer and a late answer each read FAIL with their own reason; a terminal that is not a probe's is ignored; the request topic is subscribed by the delegation orchestrator and the result topic by the projection. The tests do not exist on the base commit and pass after the change. Binds no criterion: it is the first of the bus canaries and the eight probes of the ticket's criteria are graded elsewhere."
+  source: manual
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/test_delegation_bus_probe.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+  - check_type: command
+    check_value: "bash -c 'gh api \"repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_delegation_bus_probe_judge_effect/contract.yaml?ref=$(git rev-parse HEAD)\" --jq .content | base64 -d | grep -c \"^terminal_event: onex.evt.omnibase-infra.board-probe-result.v1\"'"
+    cwd: .
