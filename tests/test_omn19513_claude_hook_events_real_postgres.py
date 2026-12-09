@@ -144,7 +144,8 @@ async def _event_rows(conn: asyncpg.Connection) -> dict[str, dict[str, Any]]:
         record.pop("projection_cursor")
         producer_seq = record.pop("producer_seq")
         assert producer_seq is None
-        assert record.pop("actor") == "claude"
+        row_actor = record.pop("actor")
+        assert row_actor == "claude"
         # OMN-20031: no scenario event binds a goal, so both columns are NULL.
         goal_id = record.pop("goal_id")
         parent_goal_id = record.pop("parent_goal_id")
