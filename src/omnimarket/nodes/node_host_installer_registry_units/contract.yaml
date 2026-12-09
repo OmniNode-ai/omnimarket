@@ -1893,12 +1893,16 @@ units:
       requires: clean git checkout that carries entry_file
     environment_path_overrides:
       - ONEX_LEDGER_COMMAND
+      - ONEX_LEDGER_PARITY_VERB_COMMAND
       - ONEX_LEDGER_PARITY_PYTHON
       - ONEX_LEDGER_PARITY_OVERLAY
       - ONEX_LEDGER_PARITY_ENV_FILE
     environment:
       ONEX_LEDGER_PARITY_FILE: "{registry_root}/docs/tracking/ROLLING_WORK_LEDGER.md"
       ONEX_LEDGER_COMMAND: "{home}/.local/bin/onex-ledger"
+      # OMN-19609 (L1): with no verb command the receipt prints verb_diff=not-run every day, so no day can be
+      # called exact for the flip. The verb reads go through the same ledger command as the append.
+      ONEX_LEDGER_PARITY_VERB_COMMAND: "{home}/.local/bin/onex-ledger"
       ONEX_LEDGER_PARITY_PYTHON: "{registry_root}/.onex-dispatch-venv/bin/python"
       ONEX_LEDGER_PARITY_OVERLAY: "{marketplace_root}/plugins/onex-overlays/overlays/delegation_health/overlay.yaml"
       ONEX_LEDGER_PARITY_ENV_FILE: "{home}/.omnibase/.env"
