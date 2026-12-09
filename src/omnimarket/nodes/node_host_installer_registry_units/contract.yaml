@@ -1154,6 +1154,76 @@ units:
       ONEX_WORKSPACE_CONFIG_ROOT: "{workspace_config_root}"
     evidence_file: .local/state/omni/c16-receipt-identity-check/last-run.json
     state_directory: .onex_state/c16-receipt-identity-check
+  # The C15 chain canary check cadence (node_c15_check_trigger_effect, OMN-26963), every 3600 s on a Linux lab host: a systemd user
+  # service and timer. One tick publishes one command on onex.cmd.platform.chain-canary-check.v1; omnibase_infra's
+  # node_chain_canary_check_effect runs the canary and publishes its verdict on onex.evt.platform.chain-canary-checked.v1. The gateway
+  # URL, tenant and the optional broker, DSN variable names and budgets are read from the unit's environment file, placed on the host by
+  # its operator and never by this contract; a tick missing one required input publishes nothing and exits 3. The 60 s run limit is
+  # the node contract's timeout_ms (the tick only publishes) and is under the 3600 s interval. The probe runs the module's start check.
+  c15-chain-canary-check-systemd:
+    platform: systemd
+    kind: registry_module_tick
+    label: onex-c15-chain-canary-check
+    template: templates/onex-registry-module-tick.service.tmpl
+    timer_template: templates/onex-registry-module-tick.timer.tmpl
+    schedule:
+      start_interval: 3600
+      run_timeout_s: 60
+      run_at_load: false
+      description: every 3600 s
+    registry_project: omnimarket
+    tick_no_sync: true
+    probe_argv: ["--probe"]
+    interpreter_candidates:
+      - /usr/bin/python3.12
+      - /usr/bin/python3.13
+      - /usr/local/bin/python3.13
+    module: omnimarket.nodes.node_c15_check_trigger_effect.runtime_c15_check_trigger_tick
+    entry_file: src/omnimarket/nodes/node_c15_check_trigger_effect/runtime_c15_check_trigger_tick.py
+    project_path_override:
+      request_field: project_path
+      requires: clean git checkout that carries entry_file
+    environment_file: .config/onex/c15-chain-canary-check.env
+    environment:
+      OMNIBASE_PATH: "{registry_root}"
+      ONEX_WORKSPACE_CONFIG_ROOT: "{workspace_config_root}"
+    evidence_file: .local/state/omni/c15-chain-canary-check/last-run.json
+    state_directory: .onex_state/c15-chain-canary-check
+  # The C28 consumer flow check cadence (node_c28_check_trigger_effect, OMN-26963), every 1800 s on a Linux lab host: a systemd user
+  # service and timer. One tick publishes one command on onex.cmd.platform.c28-consumer-flow-check.v1; omnibase_infra's
+  # node_c28_consumer_flow_effect reads the lane and publishes its verdict on onex.evt.platform.c28-consumer-flow-checked.v1. The
+  # compose project and runtime URL are read from the unit's environment file, placed on the host by its operator and never by this
+  # contract; a tick missing one publishes nothing and exits 3. The 60 s run limit is the node contract's timeout_ms (the tick only
+  # publishes) and is under the 1800 s interval. The probe runs the module's start check.
+  c28-consumer-flow-check-systemd:
+    platform: systemd
+    kind: registry_module_tick
+    label: onex-c28-consumer-flow-check
+    template: templates/onex-registry-module-tick.service.tmpl
+    timer_template: templates/onex-registry-module-tick.timer.tmpl
+    schedule:
+      start_interval: 1800
+      run_timeout_s: 60
+      run_at_load: false
+      description: every 1800 s
+    registry_project: omnimarket
+    tick_no_sync: true
+    probe_argv: ["--probe"]
+    interpreter_candidates:
+      - /usr/bin/python3.12
+      - /usr/bin/python3.13
+      - /usr/local/bin/python3.13
+    module: omnimarket.nodes.node_c28_check_trigger_effect.runtime_c28_check_trigger_tick
+    entry_file: src/omnimarket/nodes/node_c28_check_trigger_effect/runtime_c28_check_trigger_tick.py
+    project_path_override:
+      request_field: project_path
+      requires: clean git checkout that carries entry_file
+    environment_file: .config/onex/c28-consumer-flow-check.env
+    environment:
+      OMNIBASE_PATH: "{registry_root}"
+      ONEX_WORKSPACE_CONFIG_ROOT: "{workspace_config_root}"
+    evidence_file: .local/state/omni/c28-consumer-flow-check/last-run.json
+    state_directory: .onex_state/c28-consumer-flow-check
   # The C31 local dashboard parity probe (node_c31_local_dashboard_parity_probe_effect, OMN-19966), once a day on a Linux lab host:
   # a systemd user service and timer. One run seeds a measured fixture delegation in a scratch HOME, starts the real `onex dashboard`
   # there, reads the served Runs exposure and Overview's savings figure with the session bearer token and compares them with
