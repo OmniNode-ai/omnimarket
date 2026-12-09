@@ -400,7 +400,11 @@ class JobLogCacheTransport:
     def _refuse_run_id(self, transport: GitHubReadTransportProtocol) -> None:
         """Name the jobs when a 404 job id is really a workflow run id of this repo."""
         run_id = self.request.job_id
-        listing = transport.send_sync(
+        # A transport that cannot list jobs keeps the plain 404 result.
+        send = getattr(transport, "send_sync", None)
+        if send is None:
+            return
+        listing = send(
             ModelGithubHttpRequest(
                 method="GET",
                 path=(
