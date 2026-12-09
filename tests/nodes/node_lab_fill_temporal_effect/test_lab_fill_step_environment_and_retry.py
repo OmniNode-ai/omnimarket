@@ -19,6 +19,9 @@ from datetime import timedelta
 import pytest
 
 from omnimarket.nodes.node_lab_fill_temporal_effect import runtime_lab_fill_temporal
+from omnimarket.nodes.node_lab_fill_temporal_effect.models import (
+    ModelLabFillTemporalPlan,
+)
 from omnimarket.nodes.node_lab_fill_temporal_effect.models.lab_fill_bounds import (
     schedule_execution_timeout,
 )
@@ -28,7 +31,7 @@ SNAPSHOT_REFRESH_SECONDS = 60
 SNAPSHOT_PASS_SECONDS = 40
 
 
-def _plan(overlay_roots: str = ROOTS):  # type: ignore[no-untyped-def]
+def _plan(overlay_roots: str = ROOTS) -> ModelLabFillTemporalPlan:
     return runtime_lab_fill_temporal.build_plan(
         runtime_lab_fill_temporal.load_config(),
         task_queue="q",
@@ -62,7 +65,7 @@ def test_the_retry_outlasts_a_missed_snapshot_pass_and_fits_the_execution_timeou
     assert waits[0] >= SNAPSHOT_REFRESH_SECONDS + SNAPSHOT_PASS_SECONDS
     # worst case: every attempt of both steps runs to its activity timeout, plus the waits
     cfg = runtime_lab_fill_temporal.load_config()
-    every = timedelta(seconds=int(cfg["interval_seconds"]))  # type: ignore[call-overload]
+    every = timedelta(seconds=int(str(cfg["interval_seconds"])))
     plan_step_budget = (
         sum(waits) + plan.max_attempts * 120
     )  # a refused plan exits in seconds
