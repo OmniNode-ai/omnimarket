@@ -12,12 +12,15 @@ from __future__ import annotations
 
 import json
 import sys
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
 import yaml
 
+from omnimarket.nodes.node_delegation_check_transition_effect.adapters.change_sources import (
+    LedgerMarkerChangeSource,
+)
 from omnimarket.nodes.node_delegation_check_transition_effect.adapters.claims import (
     LedgerClaimHolders,
 )
@@ -25,6 +28,8 @@ from omnimarket.nodes.node_delegation_check_transition_effect.adapters.ledger_ro
     resolve_row_source,
 )
 from omnimarket.nodes.node_delegation_check_transition_effect.models.model_regression import (
+    EnumChangeKind,
+    ModelChangeMarker,
     ModelRegressionSettings,
 )
 from omnimarket.nodes.node_reading_writer_effect.adapters.ledger_adapters import (
@@ -97,6 +102,42 @@ def test_check_change_scan_ledger_read_recorded_command_refusal_names_the_settin
     text = str(raised.value)
     assert "ProtocolConfigurationError" in text
     assert text != RECORDED["scan_error"]
+
+
+def test_check_change_scan_ledger_read_names_the_setting_for_the_change_markers_too(
+    tmp_path: Path,
+) -> None:
+    """The change marker read goes through the same reader, so its refusal names the setting as well."""
+    rows = resolve_row_source(
+        COMMAND_ROUTE,
+        {"ONEX_LEDGER_BUS_READ_COMMAND": _refusing_reader(tmp_path)},
+    )
+    source = LedgerMarkerChangeSource(
+        rows,
+        [
+            ModelChangeMarker(
+                kind=EnumChangeKind.HOST_CHANGE,
+                row_type="RULING",
+                contains_all=("5090",),
+            )
+        ],
+    )
+    with pytest.raises(OSError, match="ONEX_LEDGER_BUS_READ_COMMAND"):
+        source.between(NOW - timedelta(hours=1), NOW)
+
+
+def test_check_change_scan_ledger_read_leaves_other_read_errors_as_read(
+    tmp_path: Path,
+) -> None:
+    """A read command that fails for another reason keeps its own error text."""
+    script = tmp_path / "other.py"
+    script.write_text("import sys\nsys.exit(7)\n", encoding="utf-8")
+    rows = resolve_row_source(
+        COMMAND_ROUTE, {"ONEX_LEDGER_BUS_READ_COMMAND": f"{sys.executable} {script}"}
+    )
+    with pytest.raises(OSError, match="read-command-exit-7") as raised:
+        LedgerClaimHolders(rows, NOW).holder("C11")
+    assert "ONEX_LEDGER_BUS_READ_COMMAND" not in str(raised.value)
 
 
 def test_check_change_scan_ledger_read_defaults_read_through_the_process_login() -> (
