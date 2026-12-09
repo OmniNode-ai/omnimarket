@@ -6,6 +6,8 @@ summary: >-
   onex-lane-closeout-sweep in node_host_installer_registry_units. This contract binds the pull request's own evidence: the sweep and
   unit tests run on the hosted runner, and the installed unit on each lab host is read by the local Done gate.
 is_seam_ticket: false
+delivers:
+- AC2
 interface_change: true
 interfaces_touched:
 - events
@@ -17,6 +19,8 @@ requirements:
   acceptance:
   - id: AC1
     statement: 'AC1: omnimarket pull request 5664 carries this ticket''s contract, merges green, and the sweep unit is installed through onex-host-install on every lab host including h101 and h106 -- falsifier: systemctl status onex-lane-closeout-sweep on each lab host and the unit''s last run exit code'
+  - id: AC2
+    statement: 'AC2: every omnibase_core sha pinned in a workflow under .github/workflows is an ancestor of omnibase_core origin/main, and the canonical inference gate pins 6b3bad5d9 -- falsifier: tests/test_omn23404_core_pins_reachable_from_main.py fails when a pinned sha is not on core main'
 evidence_requirements:
 - kind: tests
   description: The sweep tests (fill-launched, landing and remote-lane fixtures, dirty salvage, kept-and-retried, orphan, live process, the named record-write break), the lane closeout salvage tests and the unit declaration tests.
@@ -64,4 +68,16 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_lane_closeout_sweep_effect/test_process_cwds_without_proc.py -q --no-cov -m "not kafka"
+    cwd: .
+- id: dod-omn23404-core-pins-on-main
+  description: >-
+    The canonical inference gate pin scan test runs on the hosted runner: it finds the pin in the canonical inference workflow and requires
+    every omnibase_core sha pinned in a workflow to be an ancestor of omnibase_core origin/main. The failing control is the merge base, which
+    pinned 940d2f2ab44d, a commit on no origin branch.
+  source: manual
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/test_omn23404_core_pins_reachable_from_main.py -q --no-cov -m "not kafka"
     cwd: .

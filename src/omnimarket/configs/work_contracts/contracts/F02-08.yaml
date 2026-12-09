@@ -20,7 +20,7 @@ acceptance:
     - '{answer}'
     environment:
       path: uv.lock
-      sha256: ff94ce664f452ffe17abce6ee28afc695f85905c8537e399d437635671b07bbc
+      sha256: 473acc8a55137299ae379b72dec1c6ed2524d67fb135c5409d00c98f532a5eef
     expected_exit: 0
 budgets:
   max_output_tokens: 8192

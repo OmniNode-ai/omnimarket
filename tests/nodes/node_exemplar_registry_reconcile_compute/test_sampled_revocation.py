@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import json
 import subprocess
-import sys
 from pathlib import Path
 from typing import Any
 
@@ -25,6 +24,7 @@ from tests.nodes.node_exemplar_registry_reconcile_compute.test_golden_chain_exem
     reconcile,
     request,
 )
+from tests.onex_cli import ONEX_ARGV
 
 pytestmark = pytest.mark.unit
 
@@ -69,7 +69,7 @@ async def test_revocation_uses_counts_on_each_dispatch_binding(
         state = tmp_path / "cli-state"
         completed = subprocess.run(
             [
-                str(Path(sys.executable).parent / "onex"),
+                *ONEX_ARGV,
                 "node",
                 "node_exemplar_registry_reconcile_compute",
                 "--input",

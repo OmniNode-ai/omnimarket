@@ -145,6 +145,8 @@ sources:
     precedence:
       probe: lane_work_help_tiers
 not_routing_resolution_sites:
+  - site: "src/omnimarket/nodes/node_agent_performance_review_form_effect/runtime_agent_performance_review_local.py:load_node_overlay(node)"
+    reason: reads the installation-private APR settings file path declared by the form contract
   - site: "src/omnimarket/nodes/node_host_installer_overlay_env_probe/handlers/handler_overlay_env_probe.py:find_node_overlay(node)"
     reason: finds the overlay file of a node to read the names of the environment variables it declares; it chooses no backend, model, tier or provider
   - site: "src/omnimarket/nodes/node_effect_bypass_scan_effect/overlay.py:find_node_overlay(NODE_NAME)"
@@ -323,6 +325,8 @@ not_routing_resolution_sites:
     reason: the name of the environment variable that holds the read connection string for the delegation eval label and event tables; a database address for tenant-scoped reads, and it chooses no backend, model, tier or provider
   - site: "src/omnimarket/nodes/node_lease_receipt_reducer/overlay.py:find_node_overlay(NODE_NAME)"
     reason: finds the lease overlay file to read which lease kinds exist, their key patterns, admitted callers and ttl bounds; it chooses no backend, model, tier or provider
+  - site: "src/omnimarket/nodes/node_hook_cloud_send_effect/adapters/adapter_settings_source.py:find_node_overlay(overlay_id)"
+    reason: finds the hook cloud capture overlay file the machine's hook sender bootstraps from, to read the route (off, direct, via-lab), the cloud dev door address, the token reference, the topic and the batch size; it chooses no backend, model, tier or provider
 not_routing_configs:
   - path: src/omnimarket/configs/model_catalog.yaml
     reason: what the onex TUI's model table shows (the models.dev catalogue address and cache, provider id map, capability columns, context fields, and how long a local server's answer is remembered); it displays models and chooses no backend, model, tier or provider (OMN-23413)
