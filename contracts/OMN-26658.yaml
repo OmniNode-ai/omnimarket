@@ -1,5 +1,6 @@
 schema_version: 1.0.0
 ticket_id: OMN-26658
+delivers: [AC4]
 title: A pure judge reads the hook-event projection and says which declared Claude Code and Codex installs emit session start, tool use and stop
 summary: The emission judge and install-silence effect distinguish Claude Code and Codex per host. The hook-event projection retains the wire actor for the effect's reader, and a replay can fill a missing actor without replacing an existing actor or sequence. Fleet inventory, Codex hook installation and OTel verification remain outside this change.
 is_seam_ticket: false
