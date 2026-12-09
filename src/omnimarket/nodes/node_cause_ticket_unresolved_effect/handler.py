@@ -23,6 +23,7 @@ from typing import Any
 
 import yaml
 
+from omnimarket.handlers.node_overlay_reader import find_node_overlay
 from omnimarket.models.exception_queue import (
     ModelExceptionEmitRequest,
     ModelExceptionResolveRequest,
@@ -88,6 +89,14 @@ def read_standing_tickets(overlay_path: Path) -> dict[str, str]:
     if not isinstance(standing, dict):
         return {}
     return {str(k): str(v) for k, v in standing.items() if isinstance(v, str)}
+
+
+def overlay_standing_tickets(
+    environ: Mapping[str, str] | None = None,
+) -> dict[str, str]:
+    """The ``standing_tickets`` of the installed lane_dispatch overlay; no overlay is an empty map."""
+    path = find_node_overlay("lane_dispatch", environ)
+    return read_standing_tickets(path) if path is not None else {}
 
 
 def standing_ticket(
