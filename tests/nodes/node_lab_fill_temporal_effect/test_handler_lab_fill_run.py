@@ -57,7 +57,9 @@ def test_direct_run_verb_drives_the_handler_with_the_plan_environment() -> None:
         seen.append((argv, stdin, env))
         return "PLAN-ANSWER" if "--plan" in argv else "LAUNCHED"
 
-    result = run_once(load_config(), registry_root="/reg", runner=runner)
+    result = run_once(
+        load_config(), registry_root="/reg", overlay_roots="/ov", runner=runner
+    )
     assert [s[1] for s in seen] == ["", "PLAN-ANSWER"]
     assert seen[0][2] == seen[1][2]
     assert any("/reg" in v for v in seen[0][2].values())
