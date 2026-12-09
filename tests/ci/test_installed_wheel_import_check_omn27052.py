@@ -250,3 +250,27 @@ def test_reusable_workflow_is_callable_and_runs_the_effect_node() -> None:
         "a new workflow file may not introduce action pins"
     )
     assert "runtime_installed_wheel_import_check" in text
+
+
+def test_a_wheel_with_thousands_of_modules_does_not_overflow_the_probe(
+    tmp_path: Path,
+) -> None:
+    """omnibase_infra ships more modules than one argv entry can carry."""
+    (tmp_path / "pyproject.toml").write_text(
+        '[project]\nname = "pydantic"\nversion = "0"\ndependencies = []\n',
+        encoding="utf-8",
+    )
+    wheel = tmp_path / "pydantic-0-py3-none-any.whl"
+    with zipfile.ZipFile(wheel, "w") as archive:
+        archive.writestr("pydantic/__init__.py", "")
+        for index in range(6000):
+            archive.writestr(
+                f"missing_pkg_with_a_long_name/mod_{index:05d}_padding.py", ""
+            )
+    facts = HandlerInstalledWheelImportGather().handle(
+        ModelInstalledWheelImportGatherRequest(
+            root=str(tmp_path), wheel=str(wheel), venv_python=sys.executable
+        )
+    )
+    assert len(facts.wheel_modules) > 6000
+    assert len(facts.import_failures) >= 6000

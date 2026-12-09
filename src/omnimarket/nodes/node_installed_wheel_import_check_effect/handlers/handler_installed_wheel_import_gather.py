@@ -37,13 +37,14 @@ from omnimarket.nodes.node_installed_wheel_import_check_effect.models import (
 _NAME_RE: Final[re.Pattern[str]] = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*")
 _PROBE_TIMEOUT_SECONDS: Final[int] = 900
 
-# Runs inside the clean venv. argv: JSON list of modules, project distribution name.
+# Runs inside the clean venv. stdin: JSON list of modules (a wheel ships thousands, past the
+# per-argument limit); argv: project distribution name.
 # stdout: one JSON object {failures, resolved_import_names}.
 _PROBE: Final[str] = r"""
 import importlib, importlib.metadata as md, json, re, sys
 from pathlib import Path
-modules = json.loads(sys.argv[1])
-dist = sys.argv[2]
+modules = json.loads(sys.stdin.read())
+dist = sys.argv[1]
 failures = []
 for module in modules:
     try:
@@ -136,7 +137,8 @@ class HandlerInstalledWheelImportGather:
     ) -> ModelImportProbeOutcome:
         with tempfile.TemporaryDirectory() as empty:
             done = subprocess.run(
-                [venv_python, "-I", "-c", _PROBE, json.dumps(modules), dist],
+                [venv_python, "-I", "-c", _PROBE, dist],
+                input=json.dumps(modules),
                 cwd=empty,
                 capture_output=True,
                 text=True,
