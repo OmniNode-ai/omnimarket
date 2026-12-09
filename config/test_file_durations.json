@@ -712,6 +712,7 @@
   "tests/nodes/node_bus_binding_reducer/test_bus_binding_degraded_replay.py": 0.51,
   "tests/nodes/node_bus_binding_reducer/test_bus_binding_degraded_wired.py": 0.17,
   "tests/nodes/node_bus_binding_reducer/test_bus_binding_exception_actor.py": 0.13,
+  "tests/nodes/node_bus_binding_reducer/test_bus_binding_exception_actor_recovery.py": 0.96,
   "tests/nodes/node_bus_binding_reducer/test_bus_binding_outage_replay.py": 0.15,
   "tests/nodes/node_bus_binding_reducer/test_bus_binding_outbox_degraded.py": 0.03,
   "tests/nodes/node_bus_binding_reducer/test_outbox_request_id_clash.py": 0.01,

@@ -26,26 +26,6 @@ event_registry_only delegation.request
 # entry in the hook registry by design.
 event_registry_only daemon.health.probe
 
-# --- OMN-17019 (C9) work-obligation events ------------------------------------
-# The five obligation lifecycle kinds are emit-daemon-only BY DESIGN, not as
-# debt: their emitter is the onex CLI and the nodes that record work, not a
-# Claude Code lifecycle hook. OMN-17019 names omniclaude's hook wiring as
-# *existing* and unchanged, so there is no hook-side registration to mirror --
-# the same situation daemon.health.probe is in. Both carve-out kinds are needed
-# because compare_topic_sets() compares the flattened wire-topic sets
-# independently of compare_registrations()' event-type membership check.
-# This carve-out shrinks if a hook client ever constructs these; it never grows.
-registry_only onex.evt.omniclaude.work-obligation-created.v1
-registry_only onex.evt.omniclaude.work-obligation-transferred.v1
-registry_only onex.evt.omniclaude.work-obligation-satisfied.v1
-registry_only onex.evt.omniclaude.work-obligation-superseded.v1
-registry_only onex.evt.omniclaude.work-obligation-abandoned.v1
-event_registry_only work.obligation.created
-event_registry_only work.obligation.transferred
-event_registry_only work.obligation.satisfied
-event_registry_only work.obligation.superseded
-event_registry_only work.obligation.abandoned
-
 # --- OMN-17549: three topics reported as registry-only on .201, NOT baselined ---
 # The governed pre-push suite on `.201` reported this drift on 2026-09-02:
 #
@@ -93,7 +73,7 @@ event_registry_only work.obligation.abandoned
 # host's stale checkout.
 
 # --- OMN-19513 work-ledger row events -----------------------------------------
-# Emit-daemon-only BY DESIGN, like the work-obligation events above: the emitters
+# Emit-daemon-only BY DESIGN: the emitters
 # are the onex-ledger dual write and the ledger-emit skill, not a Claude Code
 # lifecycle hook, so there is no hook-side registration to mirror.
 registry_only onex.evt.omnimarket.work-ledger-claim.v1
@@ -107,6 +87,7 @@ registry_only onex.evt.omnimarket.work-ledger-ruling.v1
 registry_only onex.evt.omnimarket.work-ledger-operator-consent.v1
 registry_only onex.evt.omnimarket.work-ledger-friction.v1
 registry_only onex.evt.omnimarket.work-ledger-correction.v1
+registry_only onex.evt.omnimarket.work-ledger-row-accepted.v1
 event_registry_only work.ledger.claim
 event_registry_only work.ledger.status
 event_registry_only work.ledger.terminal
@@ -118,6 +99,7 @@ event_registry_only work.ledger.ruling
 event_registry_only work.ledger.operator_consent
 event_registry_only work.ledger.friction
 event_registry_only work.ledger.correction
+event_registry_only work.ledger.row_accepted
 
 # OMN-19999: emitted by the PR watcher, not a Claude lifecycle hook.
 registry_only onex.evt.omnimarket.pr-state-observed.v1

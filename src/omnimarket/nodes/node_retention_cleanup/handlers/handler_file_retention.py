@@ -105,7 +105,7 @@ def _is_protected(path: Path) -> bool:
     return (
         path.name in _PROTECTED_NAMES
         or path.name == ".git"
-        or path.name.startswith(_PROTECTED_PREFIX)
+        or path.name[: len(_PROTECTED_PREFIX)] in (_PROTECTED_PREFIX,)
     )
 
 
