@@ -3,6 +3,7 @@ ticket_id: OMN-26992
 title: 'The criteria reader takes only list items and self-labelled lines as criteria, so a prose line that opens with a label is no second criterion'
 summary: 'compare_criteria and criteria_revision in node_dod_verify blank a non-list line that runs a word straight after its AC label (for example "AC10 is added.") before the ported readers run, so criteria-reaccept no longer reports AC10 and AC12 of the live OMN-26992 description as duplicate labels. No criterion line of any ticket is touched.'
 is_seam_ticket: false
+delivers: [AC15]
 interface_change: false
 interfaces_touched: []
 evidence_requirements:
@@ -28,3 +29,15 @@ dod_evidence:
     checks:
       - check_type: command
         check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26992 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_dod_verify/test_omn_26992_prose_line_is_not_a_criterion.py tests/unit/nodes/node_dod_verify/test_omn_20858_criteria_drift.py -q --no-cov
+  - id: dod-omn26992-reaccept-ac15
+    description: "AC15: re-accepted against the live criterion; the check is the one of dod-omn26992-prose-label-lines"
+    source: manual
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_dod_verify/test_omn_26992_prose_line_is_not_a_criterion.py -q --no-cov --tb=line"
+        cwd: "."
+    binds_ac: ["AC15"]
+    ac_bindings:
+      - label: "AC15"
+        criterion_hash: "37d07c36f9055008cd356ac5a073910280ca0971b33a669cb965568fce91a3b3"
+        proposed_by: "lane=q-bindac7540-2050cx"
