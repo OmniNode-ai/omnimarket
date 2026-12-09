@@ -38,6 +38,11 @@ from omnimarket.nodes.node_reading_writer_effect.protocols import (
 )
 
 
+def process_environment() -> Mapping[str, str]:
+    """The environment this process holds, for callers that must not read it themselves."""
+    return os.environ
+
+
 class LedgerRouteError(RuntimeError):
     """A route the overlay names is not configured; the message names the variable."""
 

@@ -9,9 +9,9 @@ A reader that cannot be configured refuses by naming the setting it lacks. The b
 from __future__ import annotations
 
 import asyncio
-import os
 from collections.abc import Callable, Mapping
 from datetime import UTC
+from typing import Any, cast
 
 from omnimarket.nodes.node_delegation_check_transition_effect.models.model_regression import (
     ModelBusLedgerReadRoute,
@@ -19,6 +19,7 @@ from omnimarket.nodes.node_delegation_check_transition_effect.models.model_regre
 from omnimarket.nodes.node_reading_writer_effect.adapters.ledger_adapters import (
     LedgerRouteError,
     build_row_source,
+    process_environment,
     read_from_answer,
 )
 from omnimarket.nodes.node_reading_writer_effect.overlay import (
@@ -46,7 +47,7 @@ def _bus_query(request: dict[str, object], timeout_s: float) -> dict[str, object
     )
 
     client = HandlerWorkLedgerQuery(ModelKafkaEventBusConfig.default())
-    answer = asyncio.run(client.query(request, timeout_s=timeout_s))  # type: ignore[arg-type]
+    answer = asyncio.run(client.query(cast("Any", request), timeout_s=timeout_s))
     return dict(answer)
 
 
@@ -107,7 +108,7 @@ def resolve_row_source(
     query: LedgerQuery | None = None,
 ) -> ProtocolLedgerRowSource:
     """The row source the overlay's route selects; a setting the route needs and the environment lacks is named."""
-    env = os.environ if environ is None else environ
+    env = process_environment() if environ is None else environ
     if isinstance(route, ModelBusLedgerReadRoute):
         mechanism = env.get(_SASL_MECHANISM, "").strip()
         missing = [name for name in _SASL_LOGIN if not env.get(name, "").strip()]
