@@ -19,6 +19,7 @@ import json
 import os
 import plistlib
 import re
+import shlex
 import shutil
 import signal
 import subprocess
@@ -948,6 +949,10 @@ class HandlerRegistryUnits:
         uv: str,
         python: str,
     ) -> str:
+        if unit.get("store_settings"):
+            raise ValueError(
+                f"{unit['label']} declares store_settings; only a systemd unit reads its settings from the store"
+            )
         if unit.get("environment_file"):
             raise ValueError(
                 f"{unit['label']} declares environment_file {unit['environment_file']!r}; "
@@ -1225,6 +1230,66 @@ class HandlerRegistryUnits:
             )
         return f"EnvironmentFile=-{self.systemd_value(path)}"
 
+    @staticmethod
+    def systemd_word(text: str) -> str:
+        """``text`` as one double-quoted systemd word: quotes and backslashes escaped, ``$`` and ``%`` doubled."""
+        escaped = text.replace("\\", "\\\\").replace('"', '\\"')
+        return '"' + escaped.replace("$", "$$").replace("%", "%%") + '"'
+
+    def store_exec(
+        self,
+        request: ModelRegistryUnitsRequest,
+        unit: dict[str, Any],
+        project: Path,
+        uv: str,
+        python: str,
+        evidence_dir: str,
+    ) -> str:
+        """The ExecStart value of a unit whose settings come from the settings store (OMN-27057), else empty.
+
+        ``store_settings`` names the store folder, the setting names, the reader (a path under the registry root) and
+        the host's identity file (a path under the home). The shell runs the reader first; a reader that does not
+        answer every name exits 1 and the shell exits there, so the program never starts half-configured. The
+        values reach the program through its environment only: no file the unit names holds one.
+        """
+        store = unit.get("store_settings")
+        if not store:
+            return ""
+        label = unit["label"]
+        if unit.get("environment_file"):
+            raise ValueError(
+                f"{label} declares both environment_file and store_settings; its settings come from the store alone"
+            )
+        names = [str(name) for name in store.get("names") or []]
+        folder = str(store.get("folder") or "")
+        if not names or not folder.startswith("/"):
+            raise ValueError(
+                f"{label} store_settings must name a folder (absolute) and at least one setting name"
+            )
+        paths: list[str] = []
+        for field, base in (
+            ("reader", request.registry_root),
+            ("identity_file", request.home),
+        ):
+            relative = Path(str(store.get(field) or ""))
+            if not relative.parts or relative.is_absolute() or ".." in relative.parts:
+                raise ValueError(
+                    f"{label} store_settings.{field} must be a path relative to its root, got {str(relative)!r}"
+                )
+            paths.append(str(Path(base) / relative))
+        reader, identity = paths
+        timeout = int(store["timeout_s"])
+        read = [python, reader, identity, "--folder", folder]
+        read += ["--timeout-seconds", str(timeout), *names]
+        program = [uv, "run", "--frozen"]
+        if unit.get("tick_no_sync"):
+            program.append("--no-sync")
+        program += ["--python", python, "--project", str(project), "python", "-m"]
+        program += [str(unit["module"]), "--omni-home", request.registry_root]
+        program += ["--state-dir", evidence_dir]
+        script = f'out=$({shlex.join(read)}) || exit 1; eval "$out"; exec {shlex.join(program)}'
+        return " ".join(self.systemd_word(part) for part in ("/bin/sh", "-c", script))
+
     def kill_mode(self, unit: dict[str, Any]) -> str:
         """The KillMode line of a systemd unit that declares one, else nothing.
 
@@ -1321,6 +1386,10 @@ class HandlerRegistryUnits:
         }
         service = (NODE_DIR / str(unit["template"])).read_text(encoding="utf-8")
         timer = (NODE_DIR / str(unit["timer_template"])).read_text(encoding="utf-8")
+        service = service.replace(
+            "__STORE_EXEC__",
+            self.store_exec(request, unit, project, uv, python, str(evidence.parent)),
+        )
         for key, value in values.items():
             service = service.replace(f"__{key}__", self.systemd_value(value))
             timer = timer.replace(f"__{key}__", self.systemd_value(value))

@@ -1,0 +1,61 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-27057"
+title: "h202 c30 probe reads its settings from the settings store, not its host env file"
+summary: >-
+  The C30 plugin delegation probe unit declares its settings as settings-store keys and starts its program through the
+  host store reader, with no env file. The installer renders the start as a shell that asks the store for every declared
+  name first and starts the program only when all are answered.
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+delivers: ["AC1", "AC2"]
+requirements:
+  - id: "req-omn27057-store-reader-start"
+    statement: >-
+      The C30 probe unit starts through the host store reader and holds no env file; a name the store does not answer
+      stops the start.
+    acceptance:
+      - id: "AC1"
+        statement: >-
+          AC1: a failing-first test shows the unit starts its program through the host store reader with no EnvironmentFile and starts nothing when a name is unanswered -- falsifier: uv run --frozen pytest tests/unit/nodes/test_host_store_env_exec_omn24239.py -q --no-cov
+      - id: "AC2"
+        statement: >-
+          AC2: the tracked unit or compose definition for this reader names its settings as store keys and no env file -- falsifier: uv run --frozen pytest on the reader's own unit test fails when an EnvironmentFile line is added
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn27057-ac1-store-reader-start"
+    description: >-
+      AC1: the rendered unit runs the host store reader first; a fake store that answers starts the program with the name
+      set, one that does not starts nothing and exits 1.
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/nodes/test_host_store_env_exec_omn24239.py -q --no-cov"
+        cwd: "."
+  - id: "dod-omn27057-ac2-no-env-file"
+    description: >-
+      AC2: the declared c30 unit names store keys under store_settings, has no environment_file, renders no
+      EnvironmentFile line, and the installer refuses a unit declaring both.
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/nodes/test_host_store_env_exec_omn24239.py -q --no-cov -k 'store_keys or no_environment_file or both'"
+        cwd: "."
+  - id: "dod-omn27057-integration-proof"
+    description: >-
+      The pushed head ran the store-reader start test and the C30 unit tests on a lab host through the lab work runner
+      and exited 0. Hosted CI cannot reach the lab, so only the local Done gate runs this check.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27057 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/test_host_store_env_exec_omn24239.py tests/nodes/node_host_installer_registry_units/test_c30_c31_probe_bus_env.py -q --no-cov -m "not kafka"'
+        cwd: "."

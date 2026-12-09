@@ -995,7 +995,7 @@ units:
     platform: systemd
     kind: registry_module_tick
     label: onex-c32-auth-boundary-probe
-    template: templates/onex-registry-module-tick.service.tmpl
+    template: templates/onex-registry-module-tick-store.service.tmpl
     timer_template: templates/onex-registry-module-tick.timer.tmpl
     schedule:
       start_interval: 86400
@@ -1028,12 +1028,13 @@ units:
   # /onex:delegate from it, finds the receipt, reads the run back from the served dashboard and publishes the run on the node's
   # result topic, where the launch reading (M1) reads C30. The profile and the history size are the node's overlay, found
   # under ONEX_SKILL_OVERLAY_ROOTS; this unit holds none of them. The subscription token the probe
-  # checks for by presence is read from the unit's environment file, placed on the host by its operator and never by this contract.
+  # checks for by presence is read from the settings store at start (OMN-27057): the unit starts its program through the host
+  # store reader and holds no environment file; the store answers for every name or the program does not start.
   c30-claude-code-plugin-probe:
     platform: systemd
     kind: registry_module_tick
     label: onex-c30-claude-code-plugin-probe
-    template: templates/onex-registry-module-tick.service.tmpl
+    template: templates/onex-registry-module-tick-store.service.tmpl
     timer_template: templates/onex-registry-module-tick.timer.tmpl
     schedule:
       start_interval: 86400
@@ -1052,7 +1053,12 @@ units:
     project_path_override:
       request_field: project_path
       requires: clean git checkout that carries entry_file
-    environment_file: .config/onex/c30-claude-code-plugin-probe.env
+    store_settings:
+      folder: /shared/env
+      names: [CLAUDE_CODE_OAUTH_TOKEN]
+      reader: omnibase_infra/src/omnibase_infra/nodes/node_setup_local_provision_effect/runtime_host_store_env.py
+      identity_file: .omnibase/.env
+      timeout_s: 30
     environment_path_overrides:
       - ONEX_SKILL_OVERLAY_ROOTS
     # OMN-23323: an overlay root is never a worktree; the installer refuses one, in a default or an override.
