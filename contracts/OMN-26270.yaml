@@ -5,6 +5,7 @@ summary: 'The change-aware test selector took the full 20-shard suite for a diff
   The adjacency configuration gains data_only_globs (contracts/OMN-*.yaml and *.md), data_reader_overrides (data glob to test files) and a data_only_selection_enabled switch. With the switch on, a diff whose files
   all match data_only_globs selects the always set plus the tests that read the files: a text index of the test files finds a test that spells the file or enumerates its directory, directly or through an imported
   helper, and the overrides add readers no text shows. Any other unmatched file, alone or beside a data file, keeps the full escalation. The switch shipped off; stage 1 is now entered (policy selection_stage 1 and the stage_1 receipt, omnimarket#6634), so this change turns it on in the shipped adjacency file, and the stage evidence test recomputes the stage 1 receipt with it on. Not in this change: the stage gate, the replay receipt and the nightly check.'
+delivers: ["AC1", "AC2", "AC3", "AC4"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
