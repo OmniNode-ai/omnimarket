@@ -225,31 +225,6 @@ def test_a_refusal_writes_its_source_and_reason_into_the_heartbeat(
     assert heartbeat["consecutive_refused"] == 1
 
 
-def test_a_missing_integration_ledger_names_itself_in_the_heartbeat(
-    tmp_path: Path,
-) -> None:
-    env = write_unit(tmp_path)
-    write_snapshot(tmp_path)
-    overlay_file = (
-        Path(env["ONEX_SKILL_OVERLAY_ROOTS"]) / "node_lab_fill_effect" / "overlay.yaml"
-    )
-    document = yaml.safe_load(overlay_file.read_text("utf-8"))
-    document["work_sources"]["integration_ledger"] = {
-        "path": str(tmp_path / "no-such-integration-ledger"),
-        "max_age_seconds": 3600,
-    }
-    overlay_file.write_text(yaml.safe_dump(document), encoding="utf-8")
-    code, out, _, runner = run(env, tmp_path)
-    assert code == 69
-    assert out == ""
-    assert runner.calls == []
-    heartbeat = _heartbeat(tmp_path)
-    assert heartbeat["source"] == "integration-ledger"
-    assert heartbeat["status"] == "refused"
-    assert heartbeat["exit_code"] == 69
-    assert heartbeat["reason"]
-
-
 def test_the_third_consecutive_refusal_opens_the_host_alarm(tmp_path: Path) -> None:
     env = write_unit(tmp_path)
     write_snapshot(tmp_path)

@@ -288,3 +288,11 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/test_omn26316_session_record_bus.py tests/test_omn22468_session_files_port.py -q --no-cov -p no:randomly
     cwd: .
+- id: dod-omn26316-integration-rows-projection-reader
+  description: 'The lab fill plan step and the sprint closer read the integration pass from the floor_integration_rows snapshot topic on the bus, not from a markdown file on one host: the plan step passes on a host with no integration file, an empty or stale topic refuses naming integration-rows, an overlay that still declares the ledger file is refused, and the closer reads SEEN RUNNING from running rows of the newest pass. The tests fail at the merge base (no projection source exists). It binds none of the four acceptance criteria of the ticket (the runtime /health start-up ones stay open).'
+  source: manual
+  binds_ac: []
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_lab_fill_effect/test_integration_rows_projection_source.py tests/nodes/node_sprint_closer_effect/test_seen_running_projection.py -q --no-cov -n 0 -p no:randomly
+    cwd: .

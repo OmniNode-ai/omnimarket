@@ -32,6 +32,18 @@ class ModelLabFillWorkSource(BaseModel):
         return self
 
 
+class ModelLabFillProjectionSource(BaseModel):
+    """A bus source: the snapshot topic of a projection, the bound on its pass's ``as_of`` and the read window."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    topic: str = Field(min_length=1)
+    max_age_seconds: int = Field(ge=1)
+    read_window_s: float = Field(gt=0, le=120)
+    bus_lane: str | None = None
+    kafka_bootstrap: str | None = None
+
+
 class ModelLabFillWatcherSource(BaseModel):
     """The PR watcher's state file: where it is and the bounds of its two stamps (last tick and last full resync)."""
 
@@ -48,22 +60,35 @@ class ModelLabFillWatcherSource(BaseModel):
 
 
 class ModelLabFillWorkSources(BaseModel):
-    """The three sources in goal order: NOT RUNNING ledger lines, red goal pull requests, open goal tickets."""
+    """The three sources in goal order: NOT RUNNING rows of the integration projection, red goal pull requests, open goal tickets."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    integration_ledger: ModelLabFillWorkSource | None
+    integration_rows: ModelLabFillProjectionSource | None = None
     pr_watcher: ModelLabFillWatcherSource | None
     goal_tickets: ModelLabFillWorkSource | None
 
+    @model_validator(mode="before")
+    @classmethod
+    def _no_ledger_file(cls, data: object) -> object:
+        if isinstance(data, dict) and data.get("integration_ledger") is not None:
+            raise ValueError(
+                "integration_ledger names a file on one host; declare integration_rows (the floor_integration_rows "
+                "projection on the bus) instead"
+            )
+        if isinstance(data, dict) and "integration_ledger" in data:
+            data = {k: v for k, v in data.items() if k != "integration_ledger"}
+        return data
+
     @model_validator(mode="after")
     def _one_is_declared(self) -> ModelLabFillWorkSources:
-        if not (self.integration_ledger or self.pr_watcher or self.goal_tickets):
+        if not (self.integration_rows or self.pr_watcher or self.goal_tickets):
             raise ValueError("work_sources must declare at least one source")
         return self
 
 
 __all__ = [
+    "ModelLabFillProjectionSource",
     "ModelLabFillWatcherSource",
     "ModelLabFillWorkSource",
     "ModelLabFillWorkSources",
