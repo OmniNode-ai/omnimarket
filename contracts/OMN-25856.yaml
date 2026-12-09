@@ -409,7 +409,16 @@ dod_evidence:
 - id: dod-omn25856-watcher-candidates
   description: A ticket whose change the watcher recorded as merged, not Done or Canceled and with no other open pull request, is a closer candidate with no contract file and no clone read; a Done, Canceled or still-open one is not. At the merge base the source module does not exist, so this fails.
   source: manual
+  binds_ac:
+  - AC4
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_ticket_closer_scheduled_effect/test_watcher_merged_candidate_source.py tests/nodes/node_ticket_closer_scheduled_effect/test_bound_profile.py -q --no-cov -n 0 -p no:randomly --tb=line
     cwd: .
+- id: dod-omn25856-watcher-candidates-integration-proof
+  description: Run the watcher candidate source tests on a lab host at the pushed head.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-25856-watcher --kind test -- uv run --frozen pytest tests/nodes/node_ticket_closer_scheduled_effect/test_watcher_merged_candidate_source.py -q --no-cov -n 0 -p no:randomly
