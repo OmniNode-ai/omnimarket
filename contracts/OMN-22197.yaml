@@ -37,12 +37,12 @@ dod_evidence:
   - check_type: command
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-22197 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_work_progress_compute/test_work_episodes.py tests/nodes/node_work_progress_compute/test_work_episodes_heartbeats.py -q --no-cov -n 0 -p no:randomly
     cwd: .
-- id: dod-omn22197-topic-graph
-  description: The episode judgment command topic has a declared external producer, so the contract topic graph gate closes in HARD scope omnimarket with 0 unfenced defects.
+- id: dod-omn22197-hosted-evidence-needs-no-checkout
+  description: No bound check of this contract needs a sibling repository checkout, so the hosted dod-verify job can run every one of them. The contract topic graph, which reads omniclaude and omniintelligence, stays enforced by its own ci.yml job that checks out both.
   source: manual
   binds_ac:
   - AC1
   checks:
-  - check_type: command
-    check_value: env CONTRACT_GRAPH_CHECKOUT_ROOT=.contract-graph-checkouts uv run python -m omnimarket.validators.contract_topic_graph --scope omnimarket
+  - check_type: test_passes
+    check_value: uv run pytest tests/test_omn22197_hosted_evidence_needs_no_sibling_checkouts.py -q --no-cov -n 0 -p no:randomly
     cwd: .
