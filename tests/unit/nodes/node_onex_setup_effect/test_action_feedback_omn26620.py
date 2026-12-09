@@ -274,6 +274,19 @@ async def test_toast_times_and_place() -> None:
         assert only.timeout > 3600
 
 
+def _chip_in_place(the_app: OnexTui) -> bool:
+    """The chip is drawn on the hint's line: a starved runner adds the widget
+    before its layout pass has placed it."""
+    chips = list(the_app.screen.query("#job-chip"))
+    hints = list(the_app.screen.query("#hint"))
+    return bool(
+        chips
+        and hints
+        and chips[0].region.y == hints[0].region.y
+        and sup.text_in(the_app, chips[0])
+    )
+
+
 async def test_a_slow_action_shows_a_spinner_and_a_job_chip(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -292,9 +305,9 @@ async def test_a_slow_action_shows_a_spinner_and_a_job_chip(
         # A starved runner may return from the pause after 400 ms: only a chip
         # drawn before the threshold has passed breaks the rule.
         assert not early or loop.time() - pressed >= 0.4, "shown before 400 ms"
-        assert await sup.until(
-            pilot, lambda: bool(the_app.screen.query("#job-chip"))
-        ), "no job chip while the action runs"
+        assert await sup.until(pilot, lambda: _chip_in_place(the_app)), (
+            "no job chip on the hint line while the action runs"
+        )
 
         chip = sup.one(the_app, "#job-chip")
         hint = sup.one(the_app, "#hint")
