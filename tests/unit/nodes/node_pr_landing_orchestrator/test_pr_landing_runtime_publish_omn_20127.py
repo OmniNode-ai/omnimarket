@@ -12,7 +12,8 @@ GitHub read recorded in flight and nothing on the request topic.
 
 These tests go through the two functions the kernel itself calls: the one that
 picks the entrypoint, and the one that turns its return into output events,
-as the compose runtime does.
+with the publish behaviour the pinned infra ships (since omnibase_infra#6477, OMN-26800, a
+fan-out result is published unconditionally and there is no seam flag).
 """
 
 from __future__ import annotations

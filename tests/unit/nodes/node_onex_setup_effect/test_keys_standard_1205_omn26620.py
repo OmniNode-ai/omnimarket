@@ -40,6 +40,9 @@ _NAMED |= {"home", "end", "alt+↑↓"}
 # Amended 2026-12-06 (OMN-26620 Amendment 23, item 30): shift+tab is a real
 # binding (previous page, cli_tui.py) with one spelling, so it is a standard name.
 _NAMED |= {"shift+tab"}
+# Amended 2026-12-08 (OMN-19998): f2 is the one spelling of the debug drawer's
+# toggle (cli_tui.py), so it is a standard name.
+_NAMED |= {"f2"}
 _KEY = re.compile(r"^(?:ctrl\+[a-z]|[a-z])$")
 #: How a hint's key is pressed.
 _PRESS = {

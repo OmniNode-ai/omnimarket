@@ -21,6 +21,7 @@ from omnibase_infra.nodes.node_setup_local_provision_effect.handlers.handler_loc
 )
 from rich.cells import cell_len
 
+from omnimarket.handlers import cli_failure
 from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import (
     tui_design,
 )
@@ -284,5 +285,5 @@ def stop_command() -> None:
         run_compose([*compose_base_command(COMPOSE_FILE, None), "down"])
     )
     if code:
-        raise click.ClickException(err or "The stack did not stop.")
+        cli_failure.fail("stack_stop_failed", command="onex stack stop", detail=err)
     click.echo("The stack is stopped.")

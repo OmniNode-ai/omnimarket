@@ -28,10 +28,24 @@ requirements:
     statement: 'AC8: no new colour, word or glyph is written in code, with a planted-word positive control; Falsifier: tests/unit/nodes/node_onex_setup_effect/test_literal_scan.py::test_literal_scan_positive_control'
   - id: AC13
     statement: 'AC13: any code copied from an open-source project is MIT, Apache-2.0 or BSD licensed, keeps its licence header, and is listed with its source, licence and commit in THIRD_PARTY_NOTICES; Falsifier: a test fails when a copied file has no notice line, no licence header, or a licence other than these three'
+- id: req-omn26620-a25-one-way-to-fail
+  statement: "Every onex TUI window answers esc and ?, and every customer onex CLI command in omnimarket fails in one plain onex sentence from tui_design.yaml with the raw text in ~/.onex/logs/onex.log (amendment 25)."
+  acceptance:
+  - id: AC166
+    statement: 'AC166: every onex TUI window (each ModalScreen) answers esc and ?, and ? in the theme picker opens the keys page with its picker keys; Falsifier: a test finds every ModalScreen in cli_tui.py and fails when one does not answer esc or ?, and fails on the pre-fix ThemePickScreen'
+  - id: AC167
+    statement: 'AC167: every customer onex CLI command in omnimarket fails with one plain onex sentence through omnimarket.handlers.cli_failure; it never shows the class name or text of an exception, an errno, a file path, a parser message, or the output of another program, and that text goes to ~/.onex/logs/onex.log; Falsifier: a static test over the 17 command modules fails when a command shows the name caught by an except, or captured output, including through str(), repr() or an f-string; one behaviour test per raw-text place plants the failure and fails if any raw text is shown'
+  - id: AC168
+    statement: 'AC168: every typed onex error a customer command prints is read at every raise site; each message that can carry raw text is plain words, and the others are listed as plain with the test that proves them; Falsifier: a test fails when a listed plain type has no proving test, and a planted failure fails when a model key refusal, model setup refusal, metering or update refusal shows its raw text'
+  - id: AC170
+    statement: 'AC170: every new or changed failure sentence is in tui_design.yaml, starts with what is wrong, ends with the fix, and says onex CLI or onex TUI, never the app; Falsifier: the literal scan over the 17 command modules fails when a failure sentence is written in code outside the shrink-only baseline, when a word a failure says is not in tui_design.yaml, or when a new word says the app, carries raw exception markers or lacks its fix'
 evidence_requirements:
 - kind: tests
   description: The twelve OMN-26620 test files pass.
   command: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_header.py tests/unit/nodes/node_onex_setup_effect/test_task_card.py tests/unit/nodes/node_onex_setup_effect/test_footer.py tests/unit/nodes/node_onex_setup_effect/test_theme.py tests/unit/nodes/node_onex_setup_effect/test_icons.py tests/unit/nodes/node_onex_setup_effect/test_status_seeded.py tests/unit/nodes/node_onex_setup_effect/test_literal_scan.py tests/unit/nodes/node_onex_setup_effect/test_theme_live_colours.py tests/unit/nodes/node_onex_setup_effect/test_theme_store_honest.py tests/unit/nodes/node_onex_setup_effect/test_icons_mode_only.py tests/unit/nodes/node_onex_setup_effect/test_late_reads.py tests/unit/nodes/node_onex_setup_effect/test_literal_scan_wide.py -q -n 0 --no-cov -p no:cacheprovider
+- kind: tests
+  description: The amendment 25 test files pass.
+  command: uv run pytest tests/nodes/node_model_setup_effect/test_omn26620_a25_model_setup_failures.py tests/unit/cli/test_a25_w4_metering_local_failures_omn26620.py tests/unit/cli/test_a25_w4_review_fixes_omn26620.py tests/unit/cli/test_cli_failure_omn26620_a25.py tests/unit/cli/test_cli_failure_static_omn26620_a25.py tests/unit/cli/test_secret_failures_plain_omn26620_a25.py tests/unit/cli/test_secret_failures_round2_omn26620_a25.py tests/unit/cli/test_settings_plugins_failures_omn26620_a25.py tests/unit/nodes/node_onex_setup_effect/test_windows_keys_omn26620_a25.py -q -n 0 --no-cov -p no:cacheprovider
 emergency_bypass:
   enabled: false
   justification: ''
@@ -146,4 +160,40 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_third_party_notices.py::test_third_party_notices tests/unit/nodes/node_onex_setup_effect/test_third_party_notices.py::test_a_planted_marker_with_its_entry_passes tests/unit/nodes/node_onex_setup_effect/test_third_party_notices.py::test_a_planted_marker_without_its_entry_fails tests/unit/nodes/node_onex_setup_effect/test_third_party_notices.py::test_the_design_reference_names_the_spinner_that_ships -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn26620-ac166
+  description: 'AC166: every onex TUI window (each ModalScreen) answers esc and ?, and ? in the theme picker opens the keys page with its picker keys.'
+  source: manual
+  binds_ac:
+  - AC166
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_windows_keys_omn26620_a25.py -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn26620-ac167
+  description: 'AC167: every customer onex CLI command in omnimarket fails with one plain onex sentence through omnimarket.handlers.cli_failure; it never shows the class name or text of an exception, an errno, a file path, a parser message, or the output of another program, and that text goes to ~/.onex/logs/onex.log.'
+  source: manual
+  binds_ac:
+  - AC167
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/cli/test_cli_failure_static_omn26620_a25.py::test_a_planted_leak_is_flagged tests/unit/cli/test_cli_failure_static_omn26620_a25.py::test_the_helper_and_a_listed_plain_type_pass tests/unit/cli/test_cli_failure_static_omn26620_a25.py::test_a_command_module_shows_no_raw_text tests/unit/cli/test_cli_failure_static_omn26620_a25.py::test_stack_stop_shows_no_docker_text tests/unit/cli/test_cli_failure_omn26620_a25.py tests/unit/cli/test_secret_failures_plain_omn26620_a25.py tests/unit/cli/test_secret_failures_round2_omn26620_a25.py tests/unit/cli/test_settings_plugins_failures_omn26620_a25.py tests/nodes/node_model_setup_effect/test_omn26620_a25_model_setup_failures.py tests/unit/cli/test_a25_w4_metering_local_failures_omn26620.py tests/unit/cli/test_a25_w4_review_fixes_omn26620.py -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn26620-ac168
+  description: 'AC168: every typed onex error a customer command prints is read at every raise site; each message that can carry raw text is plain words, and the others are listed as plain with the test that proves them.'
+  source: manual
+  binds_ac:
+  - AC168
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/cli/test_cli_failure_static_omn26620_a25.py::test_a_plain_type_has_its_proving_test tests/unit/cli/test_secret_failures_plain_omn26620_a25.py tests/unit/cli/test_secret_failures_round2_omn26620_a25.py tests/nodes/node_model_setup_effect/test_omn26620_a25_model_setup_failures.py tests/unit/cli/test_a25_w4_metering_local_failures_omn26620.py tests/unit/cli/test_a25_w4_review_fixes_omn26620.py -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn26620-ac170
+  description: 'AC170: every new or changed failure sentence is in tui_design.yaml, starts with what is wrong, ends with the fix, and says onex CLI or onex TUI, never the app.'
+  source: manual
+  binds_ac:
+  - AC170
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/cli/test_cli_failure_static_omn26620_a25.py::test_a_planted_literal_sentence_is_found tests/unit/cli/test_cli_failure_static_omn26620_a25.py::test_no_new_failure_sentence_is_written_in_code tests/unit/cli/test_cli_failure_static_omn26620_a25.py::test_the_literal_baseline_only_shrinks tests/unit/cli/test_cli_failure_static_omn26620_a25.py::test_every_word_a_failure_says_is_in_tui_design tests/unit/cli/test_cli_failure_static_omn26620_a25.py::test_the_a25_words_are_plain tests/unit/cli/test_secret_failures_round2_omn26620_a25.py::test_w2_5_the_secret_words_sit_in_their_own_block tests/unit/cli/test_secret_failures_round2_omn26620_a25.py::test_w2_5_the_secret_words_are_plain_onex_cli_sentences tests/unit/cli/test_settings_plugins_failures_omn26620_a25.py::test_the_new_sentences_sit_in_the_settings_and_plugins_block_of_tui_design tests/unit/cli/test_settings_plugins_failures_omn26620_a25.py::test_each_new_sentence_says_onex_cli_never_the_app_and_has_no_emoji tests/nodes/node_model_setup_effect/test_omn26620_a25_model_setup_failures.py::test_the_model_setup_words_are_whole_sentences_in_onex_cli_words tests/unit/cli/test_a25_w4_review_fixes_omn26620.py::test_every_new_update_and_local_sentence_ends_with_the_fix tests/unit/cli/test_a25_w4_review_fixes_omn26620.py::test_no_customer_word_tells_a_person_to_remove_a_plugin_with_onex_uninstall -q -n 0 --no-cov -p no:cacheprovider
     cwd: .
