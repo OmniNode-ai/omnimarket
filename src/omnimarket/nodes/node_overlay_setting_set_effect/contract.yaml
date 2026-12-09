@@ -376,6 +376,41 @@ settable_settings:
     key: local_endpoints.backends.{backend}.placement
     path: local_endpoints/backends/[backend_id={backend}]/placement
     document_model: "omnimarket.models.delegation.model_delegation_routing_overlay:ModelDelegationRoutingOverlay"
+  # OMN-27062: the dev batch ingest door's tenant registry (node_gateway_batch_ingest_effect). ``tenants`` is the whole list of
+  # tenant_id / tenant_slug / status rows, validated against the whole door overlay, so a repeated id or slug or a slug outside the
+  # grammar is refused with nothing written. A binding holds ids and slugs only, never a token. The record already exists (the door's
+  # overlay), so no first document is declared.
+  - overlay_id: node_gateway_batch_ingest_effect
+    loader_asserted: false
+    key: tenants
+    path: tenants
+    document_model: "omnimarket.nodes.node_gateway_batch_ingest_effect.overlay:ModelBatchIngestOverlay"
+  # OMN-18925: the C15 and C28 check triggers' probe values, in the store in place of the unit's environment file
+  # (ONEX_C15_PROBE_URL, ONEX_C15_TENANT, ONEX_C28_COMPOSE_PROJECT, ONEX_C28_BASE_URL). None of them is a secret.
+  - overlay_id: node_c15_check_trigger_effect
+    loader_asserted: false
+    key: probe_url
+    path: probe_url
+    document_model: "omnimarket.models.overlay_documents.model_c15_check_trigger_overlay:ModelC15CheckTriggerOverlay"
+    first_document: {}
+  - overlay_id: node_c15_check_trigger_effect
+    loader_asserted: false
+    key: tenant
+    path: tenant
+    document_model: "omnimarket.models.overlay_documents.model_c15_check_trigger_overlay:ModelC15CheckTriggerOverlay"
+    first_document: {}
+  - overlay_id: node_c28_check_trigger_effect
+    loader_asserted: false
+    key: compose_project
+    path: compose_project
+    document_model: "omnimarket.models.overlay_documents.model_c28_check_trigger_overlay:ModelC28CheckTriggerOverlay"
+    first_document: {}
+  - overlay_id: node_c28_check_trigger_effect
+    loader_asserted: false
+    key: base_url
+    path: base_url
+    document_model: "omnimarket.models.overlay_documents.model_c28_check_trigger_overlay:ModelC28CheckTriggerOverlay"
+    first_document: {}
 config:
   # The live record the set builds on must have been loaded within this many seconds: the loader asserts every overlay
   # each cycle, so an older record means the read did not reach the newest one, and a set built on it would replace newer settings.

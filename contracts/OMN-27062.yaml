@@ -1,0 +1,36 @@
+schema_version: 1.0.0
+ticket_id: OMN-27062
+title: "The settings store accepts the batch ingest tenant registry and the C15 and C28 probe values as declared settings"
+summary: "node_overlay_setting_set_effect declares the batch ingest door's tenants list and the C15 and C28 probe values, with document models, so the dashboard owner's dev tenant binding can be written through the settings store write path. The binding write and the token are operational steps outside this change and stay unbound."
+delivers: []
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn27062-declared-settings
+    statement: The setting set contract declares node_gateway_batch_ingest_effect tenants and the C15 and C28 probe keys, each validated against a document model, and still refuses any other key.
+    acceptance: []
+evidence_requirements:
+  - kind: tests
+    description: The declared-settings test file passes at the pushed head.
+    command: uv run --frozen pytest tests/unit/nodes/node_overlay_setting_set/test_setting_set_probe_and_ingest_tenants.py -q --no-cov -n 0
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn27062-declared-settings-accepted
+    description: "The contract declares the batch ingest tenants key and the four probe keys; a valid value is stored and an invalid or undeclared one is refused with nothing written."
+    source: manual
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_overlay_setting_set/test_setting_set_probe_and_ingest_tenants.py -q --no-cov -n 0
+        cwd: .
+  - id: dod-omn27062-integration-proof
+    description: "The pushed head ran the setting set tests on a lab host through the lab work runner and exited 0: the contract's declared rows and their document models accept a valid value and refuse a bad or undeclared one at the pushed sha. Hosted CI cannot reach the lab, so only the local Done gate runs this unbound check."
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27062 --kind test --timeout 600 -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_overlay_setting_set -q --no-cov -n 0 -p no:randomly
+        cwd: .
