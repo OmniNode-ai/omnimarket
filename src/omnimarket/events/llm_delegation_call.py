@@ -170,6 +170,14 @@ class ModelLlmDelegationCallRequest(BaseModel):
     # OMN-20910: the native Anthropic Messages protocol. ``openai_chat`` (the
     # default) is the OpenAI-compatible path every caller used before; a call
     # that names no protocol is byte-for-byte unchanged.
+    credential_refs: tuple[str, ...] = ()
+    """OMN-27099: ordered store key names for one backend (slot 1 first).
+
+    Names only, never values. When set, the effect tries them in order inside
+    this one request (credit, billing or auth refusal: next key; a 429: the same
+    key once, then the next) and names each slot tried on the result. ``secret_ref``
+    is then ignored; an empty tuple keeps the single-credential path unchanged."""
+
     inference_protocol: Literal["openai_chat", "anthropic_messages"] = "openai_chat"
     """Wire protocol of ``endpoint_ref``; ``anthropic_messages`` posts to ``/v1/messages``."""
 

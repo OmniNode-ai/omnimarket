@@ -4363,6 +4363,12 @@ class LocalDelegationDispatchPort:
                         else None
                     ),
                     "secret_ref": result.secret_ref,
+                    # OMN-27099: the ordered-credential slot that answered and every slot
+                    # tried, by number and outcome; a key value has no field.
+                    "credential_slot": result.credential_slot,
+                    "credential_slots_tried": [
+                        a.model_dump(mode="json") for a in result.credential_slots_tried
+                    ],
                     "delegated_to": backend.endpoint_ref,
                     "model_name": attributed_model_id,
                     "quality_gate_passed": True,
@@ -4735,6 +4741,12 @@ class LocalDelegationDispatchPort:
                         else None
                     ),
                     "secret_ref": result.secret_ref,
+                    # OMN-27099: the ordered-credential slot that answered and every slot
+                    # tried, by number and outcome; a key value has no field.
+                    "credential_slot": result.credential_slot,
+                    "credential_slots_tried": [
+                        a.model_dump(mode="json") for a in result.credential_slots_tried
+                    ],
                     "delegated_to": backend.endpoint_ref,
                     "model_name": backend.model_id,
                     "quality_gate_passed": False,
@@ -5729,6 +5741,10 @@ class LocalDelegationDispatchPort:
             model_tier=_routing_tier_name(backend),
             provider=backend.backend_id,
             extra_headers=backend.extra_headers,
+            # OMN-27099: ordered store key names and the wire protocol the
+            # declaration names; both default to the single-key chat path.
+            credential_refs=backend.credential_refs,
+            inference_protocol=backend.inference_protocol,
             provider_request_options=provider_request_options,
             # OMN-13861: carry the backend's logical secret reference so the effect
             # handler can resolve it to an Authorization header at the call boundary.

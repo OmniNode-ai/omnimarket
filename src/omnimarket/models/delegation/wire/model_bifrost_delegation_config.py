@@ -232,6 +232,22 @@ class ModelDelegationBackendConfig(BaseModel):
         default=None,
         description="Optional static HTTP headers required by the backend provider.",
     )
+    credential_refs: tuple[str, ...] = Field(
+        default=(),
+        description=(
+            "OMN-27099: ordered store key names (slot 1 first) for a backend with "
+            "several keys. Names only; the effect resolves each at the call "
+            "boundary and fails over inside one request."
+        ),
+    )
+    inference_protocol: Literal["openai_chat", "anthropic_messages"] = Field(
+        default="openai_chat",
+        description=(
+            "OMN-27099: wire protocol of endpoint_url. anthropic_messages posts the "
+            "native Messages body with the x-api-key credential header; a workspace "
+            "header is declared under extra_headers."
+        ),
+    )
     tier: str = Field(..., description="Routing tier: 'local' or 'frontier_api'.")
     timeout_ms: int = Field(
         default=30000,

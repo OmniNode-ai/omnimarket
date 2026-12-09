@@ -547,6 +547,22 @@ class ModelDelegateSkillResponse(BaseModel):
             "and from where, without ever carrying the key."
         ),
     )
+    credential_slot: int | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description=(
+            "OMN-27099. The 1-based slot of the backend's ordered credential list "
+            "that answered. Omitted for a single-credential backend."
+        ),
+    )
+    credential_slots_tried: list[dict[str, Any]] = Field(
+        default_factory=list,
+        exclude_if=lambda value: not value,
+        description=(
+            "OMN-27099. Each ordered-credential slot tried inside the request, "
+            "in order: slot number, outcome, HTTP status. Never a key value."
+        ),
+    )
     provider: str = Field(default="")
     model_name: str = Field(default="")
     model_cloud_baseline: str = Field(default="")
