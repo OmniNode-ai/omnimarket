@@ -8,7 +8,8 @@ without dropping either guarantee: the overlay is accepted from the open pull re
 
 - the CI step fetched the pull request's head to ``refs/pair-overlay/<n>`` in the overlay checkout (a number that was not fetched is refused);
 - that head holds ``<documents dir>/<id>/overlay.yaml`` and a ``.omnimarket-node-pins`` line for ``<id>`` pinned at THIS pull
-  request's head; and
+  request's head, or at an ancestor of it with the node directory and the model file unchanged between the pin and the head
+  (a push to this pull request that touches neither does not strand the pin); and
 - the document loads through the model class of THIS tree (the same ``validate_entry`` the load check uses), so the load guarantee holds.
 
 The merged-pin guarantee is the other repository's: its pin check fails the pull request until the pin is on omnimarket dev.
@@ -40,6 +41,7 @@ from omnimarket.nodes.node_overlay_main_load_check_effect.handlers.model_resolve
 
 PAIR_REF_PREFIX = "refs/pair-overlay"
 PINS_FILE_NAME = ".omnimarket-node-pins"
+NODES_DIR = "src/omnimarket/nodes"
 
 
 def _show(checkout: Path, ref: str, path: str) -> str | None:
@@ -54,8 +56,36 @@ def _show(checkout: Path, ref: str, path: str) -> str | None:
     return done.stdout if done.returncode == 0 else None
 
 
+def _git_ok(repo: Path, *args: str) -> bool:
+    done = subprocess.run(
+        ["git", *args],
+        cwd=repo,
+        check=False,
+        capture_output=True,
+        env=scrub_git_location_env(os.environ),
+    )
+    return done.returncode == 0
+
+
+def _pin_stands_for_head(
+    repo_root: Path, node: str, pin: str, model: str, head_sha: str
+) -> bool:
+    """True when ``pin`` is an ancestor of ``head_sha`` and neither the node directory nor the model file differs between them."""
+    if not _git_ok(repo_root, "merge-base", "--is-ancestor", pin, head_sha):
+        return False
+    module = model.partition(":")[0]
+    paths = [f"{NODES_DIR}/{node}", f"src/{module.replace('.', '/')}.py"]
+    return _git_ok(repo_root, "diff", "--quiet", pin, head_sha, "--", *paths)
+
+
 def open_pair_refusal(
-    checkout: Path, documents_dir: str, pr: int, overlay_id: str, head_sha: str
+    checkout: Path,
+    documents_dir: str,
+    pr: int,
+    overlay_id: str,
+    head_sha: str,
+    repo_root: Path | None = None,
+    node: str | None = None,
 ) -> str | None:
     """Why the open pull request ``pr`` does not satisfy ``overlay_id``, or ``None`` when it does."""
     ref = f"{PAIR_REF_PREFIX}/{pr}"
@@ -74,10 +104,15 @@ def open_pair_refusal(
     if not pins:
         return f"overlay-repo PR {pr} has no {PINS_FILE_NAME} line for {overlay_id}"
     pin = pins[-1]
-    if pin.revision != head_sha:
+    if pin.revision != head_sha and not (
+        repo_root is not None
+        and _pin_stands_for_head(
+            repo_root, node or overlay_id, pin.revision, pin.model, head_sha
+        )
+    ):
         return (
             f"overlay-repo PR {pr} pins {overlay_id} at {pin.revision[:12]}, not at this pull request's head "
-            f"{head_sha[:12]}, so it does not name this pull request as its pair"
+            f"{head_sha[:12]} nor at an ancestor of it with the node and model unchanged, so it does not name this pull request as its pair"
         )
     try:
         spec = resolve_spec(pin.model, default_search_roots())

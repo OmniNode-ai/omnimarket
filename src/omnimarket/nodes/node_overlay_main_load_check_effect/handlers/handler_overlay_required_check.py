@@ -173,19 +173,18 @@ class HandlerOverlayRequiredCheck:
         self,
         *,
         merged_pr_adds: Callable[[Path, int, str], bool],
-        open_pair_refusal: Callable[[Path, str, int, str, str], str | None]
-        | None = None,
+        open_pair_refusal: Callable[..., str | None] | None = None,
     ) -> None:
         """``merged_pr_adds(checkout, pr, overlay_id)`` says whether a merged overlay-repo pull request added the document.
 
-        ``open_pair_refusal(checkout, documents_dir, pr, overlay_id, head_sha)`` (OMN-24052) says why an open overlay-repo pull request does not
+        ``open_pair_refusal(checkout, documents_dir, pr, overlay_id, head_sha, repo_root, node)`` (OMN-24052) says why an open overlay-repo pull request does not
         satisfy the requirement, or ``None`` when it does; unset, the paired route is off.
         """
         self._merged_pr_adds = merged_pr_adds
         self._open_pair_refusal = open_pair_refusal
 
     def _pair_verdict(
-        self, command: ModelOverlayRequiredCommand, overlay_id: str
+        self, command: ModelOverlayRequiredCommand, overlay_id: str, node: str
     ) -> tuple[str | None, list[str]]:
         """``(paired line, refusal reasons)``: the line when a named open pull request satisfies the requirement."""
         if (
@@ -204,7 +203,13 @@ class HandlerOverlayRequiredCheck:
         reasons: list[str] = []
         for pr in named_overlay_prs(command.pr_body):
             reason = self._open_pair_refusal(
-                checkout, documents_dir, pr, overlay_id, command.pair_head_sha
+                checkout,
+                documents_dir,
+                pr,
+                overlay_id,
+                command.pair_head_sha,
+                Path(command.repo_root),
+                node,
             )
             if reason is None:
                 return f"overlay-repo PR {pr}", []
@@ -250,7 +255,9 @@ class HandlerOverlayRequiredCheck:
         for requirement in missing:
             if self._named_pr_adds(command, requirement.overlay_id):
                 continue
-            pair, pair_reasons = self._pair_verdict(command, requirement.overlay_id)
+            pair, pair_reasons = self._pair_verdict(
+                command, requirement.overlay_id, requirement.node
+            )
             if pair is not None:
                 paired.append(f"paired {requirement.node} with {pair}")
                 continue

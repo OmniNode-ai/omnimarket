@@ -181,3 +181,100 @@ def test_pair_prs_prints_the_numbers_the_body_names(
     monkeypatch.setenv("PR_BODY", f"pairs {REPO}#12 and {REPO}#9, not omnimarket#7")
     assert main(["pair-prs", f"--{REPO}-root", str(tmp_path)]) == 0
     assert capsys.readouterr().out.split() == ["9", "12"]
+
+
+def _rev(repo: Path, ref: str) -> str:
+    return subprocess.run(
+        ["git", "rev-parse", ref],
+        cwd=repo,
+        check=True,
+        capture_output=True,
+        text=True,
+        env=scrub_git_location_env(os.environ),
+    ).stdout.strip()
+
+
+def _repo_with_later_head(tmp_path: Path, *, touch_node: bool = False) -> Path:
+    """``_repo`` plus one more commit; the node's own commit is the pin a settings change made before the head moved."""
+    repo = _repo(tmp_path)
+    target = (
+        repo / "src/omnimarket/nodes" / NODE / "contract.yaml"
+        if touch_node
+        else repo / "src/omnimarket/nodes/node_base_compute/contract.yaml"
+    )
+    target.write_text("name: changed\n", encoding="utf-8")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "OMN-1: a later push")
+    return repo
+
+
+def test_a_pin_that_is_an_ancestor_of_the_head_with_the_node_unchanged_is_accepted(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The pin is one commit behind the head and the node dir and model are the same at both."""
+    repo = _repo_with_later_head(tmp_path)
+    pin, head = _rev(repo, "HEAD~1"), _rev(repo, "HEAD")
+    monkeypatch.setenv("PR_BODY", f"paired with {REPO}#9")
+    code = main(
+        _args(
+            repo,
+            _overlays(tmp_path, pair=9, revision=pin),
+            "--pair-head-sha",
+            head,
+            "--base-ref",
+            "HEAD~2",
+        )
+    )
+    out = capsys.readouterr().out
+    assert code == 0, out
+    assert f"paired {NODE} with overlay-repo PR 9" in out
+
+
+def test_an_ancestor_pin_is_refused_when_the_node_changed_after_it(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _repo_with_later_head(tmp_path, touch_node=True)
+    pin, head = _rev(repo, "HEAD~1"), _rev(repo, "HEAD")
+    monkeypatch.setenv("PR_BODY", f"paired with {REPO}#9")
+    code = main(
+        _args(
+            repo,
+            _overlays(tmp_path, pair=9, revision=pin),
+            "--pair-head-sha",
+            head,
+            "--base-ref",
+            "HEAD~2",
+        )
+    )
+    out = capsys.readouterr().out
+    assert code == 1
+    assert pin[:12] in out
+
+
+def test_a_pin_that_is_not_on_the_head_history_is_refused(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A commit on a side branch, and a sha that is in no history, are both refused."""
+    repo = _repo_with_later_head(tmp_path)
+    head = _rev(repo, "HEAD")
+    _git(repo, "checkout", "-q", "-b", "side", "HEAD~1")
+    (repo / "side.txt").write_text("x\n", encoding="utf-8")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "side")
+    side = _rev(repo, "HEAD")
+    _git(repo, "checkout", "-q", "-")
+    monkeypatch.setenv("PR_BODY", f"paired with {REPO}#9")
+    for pin in (side, OTHER):
+        code = main(
+            _args(
+                repo,
+                _overlays(tmp_path / pin[:4], pair=9, revision=pin),
+                "--pair-head-sha",
+                head,
+                "--base-ref",
+                "HEAD~2",
+            )
+        )
+        out = capsys.readouterr().out
+        assert code == 1, pin
+        assert pin[:12] in out
