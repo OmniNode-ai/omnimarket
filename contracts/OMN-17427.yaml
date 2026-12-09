@@ -32,9 +32,6 @@ requirements:
     statement: "The hook ledger writer covers every tenant's hook topics by one pattern subscription, and a scope that is not all tenants is refused, so a new tenant needs no contract edit."
   - id: "req-door-tenant-from-caller-token"
     statement: "The batch ingest door takes the tenant from the caller's own verified token, so a fresh sign-up publishes on its own topic with no hand-written tenant row, and an unregistered tenant cannot take a slug a registered tenant holds."
-    acceptance:
-      - id: "AC1742798"
-        statement: "AC1742798: the batch ingest overlay loads with no tenant registry, a signed-up tenant with no registry row publishes on its own topic, the issuer verifier names the tenant from the caller's own token and refuses an untrusted one -- falsifier: tests/nodes/node_gateway_batch_ingest_effect/test_signup_tenant_from_token.py fails at the merge base, where the door reads the tenant from the overlay registry"
   - id: "req-hostile-clone-timeout"
     statement: |-
       The hostile reviewer's three sibling clone steps give each fetch attempt a budget at or above the measured fetch floor.
@@ -5448,3 +5445,24 @@ dod_evidence:
       - check_type: test_passes
         check_value: "env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/nodes/node_gateway_batch_ingest_effect/test_signup_tenant_from_token.py -q --no-cov -p no:randomly --refuse-skips"
         cwd: .
+  - id: "dod-omn17427-hook-ledger-live-criterion-ac1"
+    description: "AC1: the hook ledger writer subscribes by pattern to every tenant's hook topics, and a scope that is not all tenants is refused. The all-tenants cases fail at the merge base, where the contract lists tenant slugs."
+    source: manual
+    checks:
+      - check_type: test_passes
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/unit/nodes/node_projection_hook_ledger/test_hook_ledger_all_tenants_omn17427.py -q --no-cov -p no:randomly --refuse-skips"
+        cwd: .
+  - id: "dod-omn17427-criteria-reaccept-ac1742798"
+    description: "Retires the binding of AC1742798, which the live ticket no longer carries; the check is the one of dod-omn17427-door-tenant-from-token"
+    source: manual
+    checks:
+      - check_type: test_passes
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/nodes/node_gateway_batch_ingest_effect/test_signup_tenant_from_token.py -q --no-cov -p no:randomly --refuse-skips"
+        cwd: .
+    supersedes_ac_binding:
+      - item: "dod-omn17427-door-tenant-from-token"
+        label: "AC1742798"
+        reason_kind: "no_longer_applicable"
+        reason: "The live ticket no longer carries AC1742798 and nothing on it replaces it; the item stays and still runs."
+        retired_by: "q-reacc7522-1035c"
+        retired_at: "2026-12-09T10:55:00Z"
