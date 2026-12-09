@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "onex_version": "0.0.3",
+  "onex_version": "0.0.4",
   "commands": [
     {
       "name": "/config",
@@ -379,6 +379,13 @@
     }
   ],
   "changelog": [
+    {
+      "version": "0.0.4",
+      "summary": "The installer pins the latest releases.",
+      "changes": [
+        "The one-line installer installs the latest published releases of the packages onex depends on."
+      ]
+    },
     {
       "version": "0.0.3",
       "summary": "A new layout for the onex TUI, and every page reworked.",
