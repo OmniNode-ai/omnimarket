@@ -1928,3 +1928,10 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/test_scheduled_templates_never_sync_canonical_venv.py -q --no-cov -n 0 -p no:randomly
         cwd: .
+  - id: dod-omn19998-slow-task-chip-test-waits-for-chip
+    description: The slow-task and slow-dashboard chip tests poll for the job chip (up to 6 s) against a 5 s stubbed task, and poll for the chip to go after the task, instead of reading the screen after a fixed pause. This scoped proof covers the test timing only and binds no ticket criterion.
+    source: manual
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_onex_setup_effect/test_feedback_review_omn26620.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
