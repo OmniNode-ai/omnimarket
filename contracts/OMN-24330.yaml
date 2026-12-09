@@ -4,6 +4,7 @@ title: "Ledger append command uses the container's own broker login"
 summary: "bound_lane_principal in delegated_test_loop/lane_bus.py returns the broker login the container exports (KAFKA_SASL_USERNAME with KAFKA_SASL_PASSWORD also set) when open_lab_run_bus binds no lane transport, scoped to the opened connection. The append command of the work ledger bus then finds its writer identity in the container, where before it refused with no broker login. The writer's declaration and append topic rows live in the sibling configuration repository and are applied to the dev broker additions only."
 is_seam_ticket: true
 interface_change: true
+delivers: [AC1, AC2]
 interfaces_touched:
   - "topics"
 requirements:
@@ -67,4 +68,11 @@ dod_evidence:
     checks:
       - check_type: "command"
         check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-24330 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/work_ledger_bus/test_lane_principal.py -q --no-cov -n 0 -p no:randomly"
+        cwd: "."
+  - id: "dod-omn24330-broker-coverage-at-current-dev"
+    description: "The broker permission coverage test passes at a head that carries current dev, so the lint-group-2 coverage gate reads this change as adding no uncovered topic use."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_broker_acl_overlay_render_compute/test_coverage_gate.py -q --no-cov -n 0 -p no:randomly"
         cwd: "."

@@ -1303,9 +1303,23 @@ units:
     # (the dev OpenRouter tier's own read). The dev runtime resolves that reference through the resolver config it mounts
     # (/app/data/delegation/secret_resolver.yaml) and the lane's Infisical login; the unit carries the same two by
     # declaration: the dev lane's resolver config (unit_settings/delegation-check-probe-secret-resolver.dev.yaml, names and
-    # folders only) and the host's own machine identity file, which holds the INFISICAL_* login. Measured on h051
-    # (q-fallthru-133000): with neither, the reference resolved to nothing.
-    environment_file: .omnibase/.env
+    # folders only) and the INFISICAL_* login. Measured on h051 (q-fallthru-133000): with neither, the reference resolved
+    # to nothing. OMN-27054 (operator rulings 2026-12-08T13:10:12Z and 13:15:15Z): the login is no longer loaded from the
+    # host env file by an EnvironmentFile line. The unit starts through the host store reader, which signs in with the
+    # host's bootstrap identity file, reads the five names from these store keys under the host prefix (the request's
+    # host_name, upper-cased) and hands them to the program; the program starts only when every name answers.
+    store_environment:
+      reader: "{registry_root}/omnibase_infra/src/omnibase_infra/nodes/node_setup_local_provision_effect/runtime_host_store_env.py"
+      interpreter: /usr/bin/python3
+      identity_file: .omnibase/.env
+      folder: /shared/env
+      timeout_s: 10
+      names:
+        INFISICAL_ADDR: "{host_prefix}_DELEGATION_CHECK_PROBE_INFISICAL_ADDR"
+        INFISICAL_PROJECT_ID: "{host_prefix}_DELEGATION_CHECK_PROBE_INFISICAL_PROJECT_ID"
+        INFISICAL_ENVIRONMENT_SLUG: "{host_prefix}_DELEGATION_CHECK_PROBE_INFISICAL_ENVIRONMENT_SLUG"
+        INFISICAL_CLIENT_ID: "{host_prefix}_DELEGATION_CHECK_PROBE_INFISICAL_CLIENT_ID"
+        INFISICAL_CLIENT_SECRET: "{host_prefix}_DELEGATION_CHECK_PROBE_INFISICAL_CLIENT_SECRET"
     # OMN-26043: the settings store reader keeps the probe's two settings rows (delegation_check_responders and
     # delegation_check_gateway) in its snapshot directory, which has the layout of a root of node settings. It is appended
     # as the last root, so every root declared above still answers first. With it absent the probe found neither row (measured on h051).
