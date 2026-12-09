@@ -50,7 +50,7 @@ UV_MIN_VERSION = "0.8.0"
 
 #: Where onex update sends people to read what changed; equal to the
 #: installer's docs_url in packages/omninode-onex/installer.json (a test).
-DOCS_URL = "https://dev.omninode.ai/docs"
+DOCS_URL = service_endpoint_url("omninode.docs_url")
 #: Where uv's lines and the package changes go, as the installer writes them.
 LOG_NAME = "install.log"
 _CARRIED_KEYS = frozenset({"name", "specifier", "extras"})

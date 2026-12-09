@@ -24,7 +24,9 @@ pytestmark = pytest.mark.unit
 
 ROOT = Path(__file__).resolve().parents[2]
 SRC = ROOT / "src"
-HOME = SRC / "omnimarket" / "models" / "install_address.py"
+#: The one place the address is written: the service endpoint catalog, which the
+#: URL authority gate requires for every URL in src.
+HOME = SRC / "omnimarket" / "configs" / "service_endpoints.yaml"
 #: Any address that ends in install.sh, in any file type in src.
 ADDRESS = re.compile(r"https?://[^\s\"'`)>]*install\.sh")
 
