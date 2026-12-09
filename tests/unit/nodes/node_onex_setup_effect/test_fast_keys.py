@@ -9,6 +9,8 @@ separate keystrokes with no pause between them).
 
 from __future__ import annotations
 
+from typing import Any
+
 import pytest
 from textual import events
 
@@ -40,7 +42,29 @@ def _burst(app: OnexTui, keys: str) -> None:
         app.post_message(events.Key(_NAMED.get(char, char), char))
 
 
-async def _run(keys: str) -> object:
+async def _until_screen(
+    app: Any, pilot: Any, expected: type, pauses: int = 1500
+) -> object:
+    """Wait for the expected screen, however loaded the runner is, then let it
+    hold still. Settling on quiet alone ended the wait on the main screen when
+    a starved runner had not yet opened the first screen (OMN-25728)."""
+    for _ in range(pauses):
+        if isinstance(app.screen, expected):
+            break
+        await pilot.pause(0.01)
+    held, seen = 0, app.screen
+    for _ in range(400):
+        await pilot.pause(0.01)
+        if app.screen is seen:
+            held += 1
+            if held >= 12:
+                break
+        else:
+            held, seen = 0, app.screen
+    return app.screen
+
+
+async def _run(keys: str, expected: type) -> object:
     app = OnexTui(
         root=_root,
         runner=_Runner([], by_command=_selected_rows(connection=False)),
@@ -50,25 +74,17 @@ async def _run(keys: str) -> object:
         for _ in range(6):
             await pilot.pause()
         _burst(app, keys)
-        # A loaded runner opens screens later than a fixed count of pauses
-        # allows: wait until the screen has held still for 12 pauses in a row.
-        held, seen = 0, app.screen
-        for _ in range(400):
-            await pilot.pause(0.01)
-            if app.screen is seen:
-                held += 1
-                if held >= 12:
-                    break
-            else:
-                held, seen = 0, app.screen
-        return app.screen
+        return await _until_screen(app, pilot, expected)
 
 
 async def test_tabs_typed_right_after_enter_move_between_tabs() -> None:
     """K1."""
-    assert isinstance(await _run("/model\r\t\t"), DashboardScreen)
+    assert isinstance(await _run("/model\r\t\t", DashboardScreen), DashboardScreen)
 
 
 async def test_esc_and_a_command_typed_right_after_enter() -> None:
     """K2."""
-    assert isinstance(await _run("/dashboard\r\x1b/delegation\r"), DelegationScreen)
+    assert isinstance(
+        await _run("/dashboard\r\x1b/delegation\r", DelegationScreen),
+        DelegationScreen,
+    )

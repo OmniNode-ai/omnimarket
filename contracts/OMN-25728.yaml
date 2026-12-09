@@ -53,3 +53,10 @@ dod_evidence:
       - check_type: "command"
         check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-25728-supersede --kind test -- uv run --frozen pytest tests/nodes/node_dev_tag_pin_mover_compute/test_pin_supersede_omn25728.py -q --no-cov -n 0 -p no:randomly'
         cwd: "."
+  - id: "dod-omn25728-fast-keys-wait-for-screen"
+    description: "The key-burst tests in test_fast_keys wait for the screen they expect before settling, so a starved runner no longer fails Tests (Split 10/20); the wait test fails at the base where the helper is absent"
+    source: "generated"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_onex_setup_effect/test_fast_keys_wait_omn25728.py -q"
