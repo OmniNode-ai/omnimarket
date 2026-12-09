@@ -118,9 +118,36 @@ def test_a_malformed_checksum_is_refused() -> None:
 @pytest.mark.unit
 def test_an_unknown_field_is_refused() -> None:
     data = _request_data()
-    data["version"] = "0.0.3"  # amendment 6: the installer pins no version
+    data["pinned"] = "0.0.3"
     with pytest.raises(ValidationError):
         ModelOnexInstallerRequest.model_validate(data)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "version", ['0.0.3"; rm -rf ~; "', "0.0.3 0.0.4", "$(id)", "v0.0.3", ""]
+)
+def test_a_pinned_version_that_is_not_a_release_is_refused(version: str) -> None:
+    """The APR pin is written into the script, so it must be a plain release version."""
+    data = _request_data()
+    data["version"] = version
+    with pytest.raises(ValidationError):
+        ModelOnexInstallerRequest.model_validate(data)
+
+
+@pytest.mark.unit
+def test_only_a_pinned_request_writes_a_default_version() -> None:
+    """AC28: the onex request pins nothing; the APR packaging (OMN-25636) pins its wheel."""
+    data = _request_data()
+    unpinned = HandlerOnexInstallerRender().handle(
+        ModelOnexInstallerRequest.model_validate(data)
+    )
+    assert 'ONEX_VERSION=""\n' in unpinned.script
+    pinned = HandlerOnexInstallerRender().handle(
+        ModelOnexInstallerRequest.model_validate({**data, "version": "0.4.327"})
+    )
+    assert 'ONEX_VERSION="0.4.327"\n' in pinned.script
+    assert "@PINNED_VERSION@" not in pinned.script + unpinned.script
 
 
 @pytest.mark.unit

@@ -29,7 +29,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 import httpx
 import pytest
@@ -950,6 +950,7 @@ class _A6Machine:
         if pid == 0:
             fd = os.open(script_file, os.O_RDONLY)
             os.dup2(fd, 0)
+            os.close(fd)
             os.execve("/bin/bash", ["bash", "-s", "--", *args], self.env)
         chunks: list[tuple[float, str]] = []
         deadline = time.monotonic() + timeout
@@ -1049,7 +1050,10 @@ def test_installer_no_github_download(tmp_path: Path) -> None:
     assert result.returncode == 0, result.stdout + result.stderr
     urls = (machine.state / "urls").read_text().splitlines()
     assert any(url.startswith(f"{_A6_ASTRAL}/0.13.8/uv-") for url in urls), urls
-    assert not [url for url in urls if "github.com" in url], urls
+    hosts = [urlsplit(url).hostname or "" for url in urls]
+    assert not [
+        host for host in hosts if host == "github.com" or host.endswith(".github.com")
+    ], urls
 
 
 def test_installer_bar_keeps_moving(tmp_path: Path) -> None:
@@ -1390,6 +1394,7 @@ def test_installer_ctrl_c_changes_nothing(tmp_path: Path) -> None:
     if pid == 0:
         fd = os.open(script_file, os.O_RDONLY)
         os.dup2(fd, 0)
+        os.close(fd)
         os.execve("/bin/bash", ["bash", "-s"], machine.env)
     raw = b""
     pressed = None

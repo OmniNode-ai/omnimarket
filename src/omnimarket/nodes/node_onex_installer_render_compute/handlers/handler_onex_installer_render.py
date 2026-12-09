@@ -132,7 +132,7 @@ for item in items:
     extras = ",".join(item.get("extras", []))
     print(name + ("[" + extras + "]" if extras else "") + item.get("specifier", ""))'
 
-ONEX_VERSION=""
+ONEX_VERSION="@PINNED_VERSION@"
 MODE="install"
 VERBOSE=0
 NO_MODIFY_PATH=0
@@ -823,7 +823,7 @@ parse_args() {
 start_log() {
     local dir="$HOME/.onex"
     if [ ! -d "$dir" ]; then
-        mkdir -p "$dir" 2>/dev/null && chmod 700 "$dir" 2>/dev/null || true
+        if mkdir -p "$dir" 2>/dev/null; then chmod 700 "$dir" 2>/dev/null || true; fi
     fi
     LOG="$dir/install.log"
     if ! : >"$LOG" 2>/dev/null; then
@@ -1135,6 +1135,7 @@ class HandlerOnexInstallerRender:
             "@INSTALL_URL@": request.install_url,
             "@INSTALL_LINE@": f"curl -fsSL {request.install_url} | bash",
             "@SUPPORT_URL@": request.support_url,
+            "@PINNED_VERSION@": request.version or "",
             "@UV_SHA256_CASES@": cases,
         }
         script = _TEMPLATE

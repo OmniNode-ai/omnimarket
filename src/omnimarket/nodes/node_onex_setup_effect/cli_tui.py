@@ -7172,7 +7172,12 @@ class UpdateScreen(ModalScreen[bool]):
         Binding("n", "not_now", show=False),
         Binding("y", "update", show=False),
         Binding("enter", "update", show=False),
+        Binding("question_mark", "keys", show=False),
     ]
+
+    def action_keys(self) -> None:
+        # ? works in every window, dialogs too (A23 f4, item 1).
+        self.app.push_screen(KeysScreen(page="main"))
 
     def __init__(self, version: str) -> None:
         super().__init__()
@@ -7184,7 +7189,6 @@ class UpdateScreen(ModalScreen[bool]):
             yield _AnswerKey(
                 _say("update_key_yes"), answer=True, id="update-yes", classes="default"
             )
-            yield Static(_say("update_key_sep"), markup=False)
             yield _AnswerKey(_say("update_key_no"), answer=False, id="update-no")
             yield Static(_say("update_key_close"), markup=False)
 
@@ -7206,25 +7210,29 @@ class RestartScreen(ModalScreen[bool]):
     RestartScreen #restart-row Static { width: auto; height: 1; }
     RestartScreen #restart-row .default { text-style: bold; }
     RestartScreen #restart-row .other { color: $text-muted; }
+    RestartScreen #restart-now, RestartScreen #restart-later { margin-left: 2; }
     """
     BINDINGS = [
         Binding("escape", "later", show=False),
         Binding("l", "later", show=False),
         Binding("r", "restart", show=False),
         Binding("enter", "restart", show=False),
+        Binding("question_mark", "keys", show=False),
     ]
+
+    def action_keys(self) -> None:
+        # ? works in every window, dialogs too (A23 f4, item 1).
+        self.app.push_screen(KeysScreen(page="main"))
 
     def compose(self) -> ComposeResult:
         with Horizontal(id="restart-row"):
             yield Static(_say("update_restart"), markup=False)
-            yield Static(_say("update_restart_gap"), markup=False)
             yield _AnswerKey(
                 _say("update_restart_now"),
                 answer=True,
                 id="restart-now",
                 classes="default",
             )
-            yield Static(_say("update_restart_gap"), markup=False)
             yield _AnswerKey(
                 _say("update_restart_later"),
                 answer=False,
@@ -10620,8 +10628,8 @@ class OnexTui(ToastApp):
             return
         self._write(_say("update_installed", version=plan.installed))
         wanted = await self.push_screen_wait(UpdateScreen(plan.target))
-        answer = _say("update_answer_yes" if wanted else "update_answer_no")
-        self._write(_say("update_answered", version=plan.target, answer=answer))
+        answered = "update_answered_yes" if wanted else "update_answered_no"
+        self._write(_say(answered, version=plan.target))
         if not wanted:
             self._write(_say("update_not_now"))
             return

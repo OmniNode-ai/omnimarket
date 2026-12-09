@@ -26,6 +26,8 @@ UV_TARGETS: tuple[str, ...] = (
 _PACKAGE = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
 _NUMERIC_VERSION = re.compile(r"^[0-9]+(\.[0-9]+)+$")
 _PYTHON = re.compile(r"^3\.[0-9]+$")
+#: A release version safe to write into the script: digits first, then letters, digits, . + -.
+_PINNED_VERSION = re.compile(r"^[0-9][0-9A-Za-z.+-]*$")
 _LAUNCHER = re.compile(r"^[a-z][a-z0-9-]*$")
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 # An https URL with no trailing slash, no quote, no space and no shell
@@ -65,6 +67,14 @@ class ModelOnexInstallerRequest(BaseModel):
     support_url: str = Field(
         description="Where the installer tells a customer to report a failure."
     )
+    version: str | None = Field(
+        default=None,
+        description=(
+            "The version installed when no --version is given. Only a packaging that"
+            " ships one exact wheel sets it (the APR installer, OMN-25636). The onex"
+            " installer sets none, so it installs the index's latest (OMN-25070 AC28)."
+        ),
+    )
 
     @field_validator("package")
     @classmethod
@@ -78,6 +88,13 @@ class ModelOnexInstallerRequest(BaseModel):
     def _python(cls, value: str) -> str:
         if not _PYTHON.match(value):
             raise ValueError(f"python {value!r} is not a 3.x minor version")
+        return value
+
+    @field_validator("version")
+    @classmethod
+    def _version(cls, value: str | None) -> str | None:
+        if value is not None and not _PINNED_VERSION.match(value):
+            raise ValueError(f"version {value!r} is not a release version")
         return value
 
     @field_validator("launchers")

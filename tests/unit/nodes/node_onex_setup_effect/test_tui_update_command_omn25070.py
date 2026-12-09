@@ -23,13 +23,15 @@ import sys
 import time
 from collections.abc import Callable
 from pathlib import Path
-from typing import cast
+from typing import TYPE_CHECKING, cast
 
 import pytest
 from omnibase_core.cli.cli_commands import cli
 from omnibase_core.errors.model_onex_error import ModelOnexError
 from textual.pilot import Pilot
-from textual.worker import Worker
+
+if TYPE_CHECKING:
+    from textual.worker import Worker
 
 from omnimarket.models.onex_update import EnumOnexUpdateStatus, ModelOnexUpdateRequest
 from omnimarket.nodes.node_onex_setup_effect import cli_tui

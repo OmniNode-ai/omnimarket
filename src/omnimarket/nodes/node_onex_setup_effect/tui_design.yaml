@@ -1599,12 +1599,10 @@ words:
   # Y and n being the two keys (Enter is Y); the answer stays in the output.
   update_question: "Update to onex {version}? ["
   update_key_yes: "Y"
-  update_key_sep: "/"
-  update_key_no: "n"
+  update_key_no: "/n"
   update_key_close: "]"
-  update_answered: "Update to onex {version}? [Y/n] {answer}"
-  update_answer_yes: "y"
-  update_answer_no: "n"
+  update_answered_yes: "Update to onex {version}? [Y/n] y"
+  update_answered_no: "Update to onex {version}? [Y/n] n"
   update_not_now: "Nothing was changed."
   update_updating: "Updating onex to version: {version}"
   # One bar, redrawn in place while uv runs; it only moves forward.
@@ -1616,7 +1614,6 @@ words:
   update_restart: "Restart onex to use it."
   update_restart_now: "[R] Restart now"
   update_restart_later: "[L] Later"
-  update_restart_gap: "  "
   task_cancelled: "cancelled after {seconds}s"
   unreadable_command: "could not read that command: {error}"
   exit_code: "exit {code}"
