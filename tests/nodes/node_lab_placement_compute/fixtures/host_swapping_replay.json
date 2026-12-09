@@ -1,0 +1,26 @@
+{
+  "recorded": "2026-12-09T03:20Z queue-status VERDICT: host-swapping seen twice with no mechanize lane; h201 paged at swap-in 183 MB/s",
+  "bar_kb_s": 20000,
+  "shapes": [
+    {
+      "name": "h201-swap-in",
+      "cls": "host-swapping",
+      "key": "h201",
+      "source": "throughput-tick host pool read",
+      "evidence": "h201 (lane cap 6) answers the probe but is paging: swap-in 183 MB/s over 20 MB/s (load1=31.0,swap=88%,si=183000KB/s,so=4000KB/s)",
+      "tried": "the tick printed the MISSING line and treats the host's slots as taken; it changes nothing on the host",
+      "proposed_fix": "read its load, memory, swap and sshd; find what holds the memory and let it drain",
+      "swap_in_kb_s": 183000
+    },
+    {
+      "name": "h105-memory-psi",
+      "cls": "host-swapping",
+      "key": "h105",
+      "source": "throughput-tick host pool read",
+      "evidence": "h105 (lane cap 4) answers the probe but is paging: memory PSI avg60 31.00 over 20 (load1=12.0,mempsi=31.00)",
+      "tried": "the tick printed the MISSING line and treats the host's slots as taken; it changes nothing on the host",
+      "proposed_fix": "read its load, memory, swap and sshd; find what holds the memory and let it drain",
+      "swap_in_kb_s": null
+    }
+  ]
+}

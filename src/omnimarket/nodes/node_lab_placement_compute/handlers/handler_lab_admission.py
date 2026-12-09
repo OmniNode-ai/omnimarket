@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 """HandlerLabAdmission -- read live host state before a lane is placed (OMN-26214).
 
-Four checks, run in order over what the caller read, each one a refusal with its evidence:
+Five checks, run in order over what the caller read, each one a refusal with its evidence:
 
 1. allowed models per host: a model of the gated engine (Codex) is refused unless the brief carries ``codexOk`` and the
    latest RULING allows it, and then only on a host whose table row has ``codex``; a lane that names no model
@@ -14,6 +14,9 @@ Four checks, run in order over what the caller read, each one a refusal with its
    registry) takes no lane. A host whose probe did not run is not judged by it.
 4. same errno twice: a host or a lane class with ``repeat_threshold`` or more FRICTION rows naming the same errno in
    the last ``repeat_window_minutes`` takes no lane until a MERGE row for it, newer than those rows, clears it.
+5. swap bar (OMN-19998): a host whose swap-in is over the bar, or whose host-swapping alarm is still open, takes no
+   lane, and a direct pin to it is dropped or refused like any failed check. A placement that named h201 skipped
+   the lane cap the pool applies to its slots, and h201 paged at swap-in 183 MB/s.
 
 The handler is pure: the table rows, the parity state, the probe readings and the ledger rows arrive in the
 request, and the rules are the contract's ``admission`` block.
@@ -262,6 +265,27 @@ class HandlerLabAdmission:
                 blocks[subject].append(("same_errno", refusal.reason))
             else:
                 class_refused = True
+
+        # 5. swap bar: the bound applies to a pin too, not only to the pool's slots
+        for host in request.hosts:
+            if (
+                host.swap_in_kb_s is not None
+                and host.swap_in_kb_s > rules.max_swap_in_kb_s
+            ):
+                blocks[host.name].append(
+                    (
+                        "swap_bar",
+                        f"host-swapping: {host.name} swap-in {host.swap_in_kb_s / 1000:.0f} MB/s over "
+                        f"{rules.max_swap_in_kb_s / 1000:.0f} MB/s",
+                    )
+                )
+            elif host.swap_alarm_open:
+                blocks[host.name].append(
+                    (
+                        "swap_bar",
+                        f"host-swapping: {host.name} alarm open until two clean reads",
+                    )
+                )
 
         # The pin: dropped (the lane is placed unpinned) when its host fails a check or its parity dry-run was not
         # read; refused when the brief requires the host.

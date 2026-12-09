@@ -139,6 +139,7 @@ admission:
   repeat_window_minutes: 120
   repeat_threshold: 2
   refused_lock_errnos: [30]
+  max_swap_in_kb_s: 20000
 metadata:
   transport_type: local
   description: "Judge which lab pool hosts the lab host table lets take one work unit: a host marked unavailable takes none, and the unit's weight, work kind and capability needs (AVX2) are matched against the columns the host row declares, with each host's own memory bar and speed returned; the unit's needs are contract data. Also place a unit on the advertising pool hosts (place), with the table and weight read through injected sources."

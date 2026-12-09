@@ -184,6 +184,8 @@ requirements:
     statement: The delegated model on the in-process delegate path and the setup screen is offered read-only list_dir and read_file tools rooted at the folder onex runs from, so a request to read a file in that folder is answered from the file.
   - id: req-omn19998-scheduled-templates-never-sync-canonical-venv
     statement: The retention launchd and systemd templates run uv with --no-sync against the canonical clone, so a daily retention tick no longer rewrites omnibase_core under the landing controller's goal-rule loader.
+  - id: req-omn19998-host-swapping-pin-refusal
+    statement: The lab admission refuses a direct pin to a host over its swap bar, and the host-swapping exception class has a detector and an actor that resolve it in code.
 evidence_requirements:
   - kind: tests
     description: The apply creates the externally consumed publish topics of a contract, including the tenant key revoke completed topic.
@@ -1944,4 +1946,12 @@ dod_evidence:
     checks:
       - check_type: command
         check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-19998-reaper --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lab_stack_reaper_effect/test_lab_stack_reaper_effect.py -q --no-cov
+        cwd: .
+  - id: dod-omn19998-host-swapping-swap-bar
+    description: "Drives the lab admission with a direct pin to a host whose swap-in is 183 MB/s (over the 20 MB/s bar): the pin is dropped, or the lane refused when the brief requires the host, with a swap_bar refusal naming the host. A clean host, an unread host and a host exactly at the bar keep the pin. The host-swapping detector and actor replay the recorded rows: a host still paging leaves one open row that says the admission refuses a direct pin to it, and a recovered host resolves the row in code."
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_lab_placement_compute/test_lab_admission_swap_bar.py tests/nodes/node_lab_placement_compute/test_host_swapping_replay.py -q --no-cov -n 0 -p no:randomly
         cwd: .

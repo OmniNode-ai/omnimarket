@@ -18,7 +18,11 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 #: The checks, in the order the admission runs them.
 AdmissionCheck = Literal[
-    "allowed_models", "parity_dry_run", "reconcile_lock_probe", "same_errno"
+    "allowed_models",
+    "parity_dry_run",
+    "reconcile_lock_probe",
+    "same_errno",
+    "swap_bar",
 ]
 
 
@@ -35,6 +39,8 @@ class ModelAdmissionRules(BaseModel):
     repeat_threshold: int = Field(..., ge=2)
     #: Errnos of the reconcile lock probe that refuse a host (30 is EROFS, the read-only registry).
     refused_lock_errnos: tuple[int, ...] = Field(..., min_length=1)
+    #: Swap-in, in KB/s, over which a host takes no lane, pinned or not (the throughput tick's host-swapping bound).
+    max_swap_in_kb_s: float = Field(..., gt=0)
 
 
 class ModelAdmissionHost(BaseModel):
@@ -52,6 +58,10 @@ class ModelAdmissionHost(BaseModel):
     lock_probe_errno: int | None = None
     #: The probe ran (a None errno from a probe that did not run is no evidence the lock is takeable).
     lock_probe_read: bool = False
+    #: The probe's own swap-in reading in KB/s; None when it was not read (no evidence either way).
+    swap_in_kb_s: float | None = Field(default=None, ge=0.0)
+    #: The throughput tick's host-swapping alarm still holds this host open (until two clean reads).
+    swap_alarm_open: bool = False
 
 
 class ModelAdmissionRequest(BaseModel):
