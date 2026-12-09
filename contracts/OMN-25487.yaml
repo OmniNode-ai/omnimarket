@@ -3,6 +3,7 @@ ticket_id: OMN-25487
 title: 'Finished sprint tickets are closed: a Temporal schedule on h051 reads each open ticket against its checks and sets Done only on a pass'
 summary: 'node_sprint_closer_effect: a Temporal workflow with one activity per sprint ticket and a 2 hour schedule; every Linear read and write is a request to node_linear_ticket_write_effect through the
   node''s declared CLI, which gains list_open and an assignee on read; node_worktree_prune_temporal_effect runs the worktree prune per host on the same pattern.'
+delivers: [AC3]
 is_seam_ticket: false
 interface_change: true
 interfaces_touched:
@@ -108,4 +109,13 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_temporal_health_alarm_effect/test_temporal_host_runtimes.py -k workspace_root -q --no-cov -m unit -p no:randomly
+    cwd: .
+- id: dod-omn25487-ticket-failure-isolated
+  description: 'AC3: a ticket activity that fails its last attempt is recorded in the run''s decision list with its error and the run goes on to the other tickets, and a dod_verify process that outruns its timeout reads as a missing reading instead of an activity failure; scheduled runs of 2026-12-09 ended FAILED or TIMED_OUT on these two causes.'
+  source: manual
+  binds_ac:
+  - AC3
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_sprint_closer_effect/test_sprint_closer_workflow.py tests/nodes/node_sprint_closer_effect/test_sprint_closer_dod_timeout.py -q --no-cov -m unit -p no:randomly
     cwd: .
