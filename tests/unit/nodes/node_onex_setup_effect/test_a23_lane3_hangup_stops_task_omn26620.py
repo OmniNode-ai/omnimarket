@@ -76,7 +76,7 @@ DRIVER = textwrap.dedent(
 
     async def main():
         runner = HandlerOnexCommand()
-        runner._onex = str(folder / "onex")
+        runner._onex = [str(folder / "onex")]
         app = OnexTui(root=_root, runner=runner, load_status=status)
         async with app.run_test(size=(120, 34)) as pilot:
             for _ in range(6):

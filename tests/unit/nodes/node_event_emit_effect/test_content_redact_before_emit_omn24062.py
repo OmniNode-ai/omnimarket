@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
 
-"""content.captured is published whole, with no redaction step (OMN-24302).
+"""content.captured is published whole, with no redaction step (OMN-27005).
 
 Operator RULING 2026-12-06T22:19:23Z (amends 2026-12-04T18:43:06Z): team hook
 capture stores the full payload of every hook event, and the operator never

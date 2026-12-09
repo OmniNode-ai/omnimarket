@@ -303,11 +303,13 @@ edges:
     consumer_symbol_reachable: false
     golden_module: null
     exclusion_reason: >-
-      The flag is retired. omnibase_core routes RuntimeLocal results
-      unconditionally and no longer reads ONEX_MULTI_EVENT_PUBLISH_SEAM, and the
-      omnibase_infra auto-wiring no longer exports the constant or its parser, so
-      neither side of the edge exists in the pinned wheels and there is nothing
-      left to observe. seams.v1.yaml still carries the edge it was derived with.
+      The flag no longer exists on either side. omnibase_core routes RuntimeLocal
+      results unconditionally (omnibase_core#2407), so
+      `omnibase_core.runtime.runtime_local_adapter` no longer defines
+      `ENV_MULTI_EVENT_PUBLISH_SEAM` or `multi_event_publish_seam_enabled`, and the
+      pinned omnibase_infra carries no `multi_event_seam_enabled` either. The
+      cross-import golden had nothing left to import, so it is retired with the
+      seam it measured.
 
   - edge_id: S3
     seam: which topic names actually exist on MSK for a tenant

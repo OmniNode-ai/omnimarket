@@ -41,6 +41,7 @@ from omnimarket.nodes.node_model_setup_effect.handlers.handler_model_setup impor
 from omnimarket.nodes.node_model_setup_effect.models.model_model_setup_request import (
     ModelModelSetupRequest,
 )
+from tests.onex_cli import ONEX_ARGV
 
 pytestmark = pytest.mark.unit
 
@@ -181,10 +182,10 @@ def test_remove_last_local_then_delegate(tmp_path: Path) -> None:
     """E4: A removed model gets a routing refusal, never a null-backends crash."""
     isolated = tmp_path / "home"
     isolated.mkdir()
-    onex = Path(sys.executable).with_name("onex")
+    python_bin = Path(sys.executable).parent
     env = {
         "HOME": str(isolated),
-        "PATH": f"{onex.parent}:/usr/bin:/bin",
+        "PATH": f"{python_bin}:/usr/bin:/bin",
         "LANG": "C.UTF-8",
         "ONEX_STATE_DIR": str(tmp_path / "state"),
         # `onex models` is an INTERNAL command group (omnibase_core#2362): the closed env names the switch.
@@ -196,7 +197,7 @@ def test_remove_last_local_then_delegate(tmp_path: Path) -> None:
 
     def run(label: str, *args: str) -> subprocess.CompletedProcess[str]:
         result = subprocess.run(
-            [str(onex), *args],
+            [*ONEX_ARGV, *args],
             env=env,
             cwd=isolated,
             capture_output=True,

@@ -84,12 +84,13 @@ def _customer(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_the_instrument_sees_a_hidden_command() -> None:
     """Positive control: the check flags the old wording, and spares customer ones."""
-    # omnibase_core 0.47.85 on declares delegation and models customer groups
-    # (OMN-26615), so the old wording is flagged through groups still internal.
-    assert _hidden("then run onex test-loop again.") == ["test-loop"]
-    assert _hidden("Read it with: onex pr-state show") == ["pr-state"]
-    assert _hidden("then run onex delegation on again.") == []
+    # core#2354 classified delegation and models as customer groups (OMN-26615), so the
+    # hidden ones the instrument must flag are operator groups it still hides.
+    assert _hidden("then run onex hooks on again.") == ["hooks"]
+    assert _hidden("Look it up with: onex ledger query") == ["ledger"]
     assert _hidden("Run onex local init, or onex dashboard start.") == []
+    assert _hidden("then run onex delegation on again.") == []
+    assert _hidden("Add one with: onex models add openrouter") == []
 
 
 # H1 -------------------------------------------------------------------------
@@ -479,6 +480,10 @@ _REFERENCE_RECOVERY = {
         "Run onex models list to see why.",
     },
     "omnimarket/nodes/node_onex_setup_effect/handlers/handler_setup_claude.py": {
+        # The line the customer plugin's hooks.json runs, not a message: it runs
+        # with the operator switch on in the same command, so the hidden group
+        # (delegation-hook, hidden since the core pin) resolves.
+        "out=$(ONEX_CLI_SHOW_ALL_COMMANDS=1 onex delegation-hook ",
         "then run onex delegation on again.",
         "Enable POST_SKILL_DELEGATION_ENFORCER with onex hooks enable "
         "POST_SKILL_DELEGATION_ENFORCER and remove any conflicting ONEX_HOOKS_MASK override.",

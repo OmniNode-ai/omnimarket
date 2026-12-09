@@ -3,12 +3,12 @@
 """The gate's release reaches the bus through the runtime's own result normalization (OMN-26501).
 
 The tick handler the contract declares must hand the runtime the released commands in a shape the runtime
-publishes. Until the multi-event fan-out seam flag was retired the runtime dropped a bare ``Sequence[BaseModel]``
-return (``output_events=[]``, status SUCCESS), so a gate that returned its released commands as a list marked them
-released in its own state, published none of them, and held every later command behind a roll the agent never saw
-until the completion deadline abandoned it (dev, 2026-11-23: rolls bf8d7d4c-6dc0-4299-a493-bb2210979c02 released
-02:26:31Z and 4b3ddc3b-f469-4806-8dca-d0d6136fcdb6 released 03:26:31Z). The tick handler still returns one event per
-tick, which both runtimes publish.
+publishes. Until omnibase_infra#6477 (OMN-26800) the multi-event (def-B fan-out) seam defaulted OFF, and with it OFF the runtime dropped
+a bare ``Sequence[BaseModel]`` return (``output_events=[]``, status SUCCESS), so a gate that returned its
+released commands as a list marked them released in its own state, published none of them, and held every later
+command behind a roll the agent never saw until the completion deadline abandoned it (dev, 2026-11-23: rolls
+bf8d7d4c-6dc0-4299-a493-bb2210979c02 released 02:26:31Z and 4b3ddc3b-f469-4806-8dca-d0d6136fcdb6 released
+03:26:31Z, each logged as "DROPPING" by omnibase_infra.runtime.auto_wiring.fanout_seam).
 
 These tests run the declared handler's real return through ``handler_wiring._normalize_handler_result``, the
 function the runtime applies to every handler return.
@@ -115,6 +115,19 @@ def published_over_ticks(
 
 def commands_in(published: list[BaseModel]) -> list[ModelDeployPublishCommand]:
     return [m for m in published if isinstance(m, ModelDeployPublishCommand)]
+
+
+def test_control_the_runtime_publishes_a_bare_sequence_and_a_single_return() -> None:
+    """Positive control: the helper reads what the runtime publishes. Since omnibase_infra#6477 (OMN-26800,
+    infra dev-20261206180148-e216c16caf18 and later) the runtime publishes a fan-out result unconditionally, with no
+    seam switch, so a bare sequence is published whole; the declared handler still hands over one command a tick."""
+    one = command(number=1)
+    assert [c.correlation_id for c in commands_in(published_by_the_runtime([one]))] == [
+        one.correlation_id
+    ]
+    assert [c.correlation_id for c in commands_in(published_by_the_runtime(one))] == [
+        one.correlation_id
+    ]
 
 
 def test_the_declared_tick_handler_publishes_every_released_command_oldest_first(
