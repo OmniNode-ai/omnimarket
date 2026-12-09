@@ -1,0 +1,42 @@
+schema_version: 1.0.0
+ticket_id: OMN-27072
+title: "The delegation-check check-change scan on the dev lane host reads the work ledger, or refuses by naming the setting it lacks"
+summary: "A ledger read the regression scan loses to a ProtocolConfigurationError of the read command's bus client now raises an error that names ONEX_LEDGER_BUS_READ_COMMAND and the credential names the client reads, instead of the bare class."
+delivers: [AC2]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn27072-scan-names-ledger-setting
+    statement: The scan names the setting its ledger read lacks when the read command refuses with ProtocolConfigurationError.
+    acceptance:
+      - id: AC2
+        statement: "AC2: when the ledger reader setting is absent the scan refuses with an error that names the setting, and never prints the bare ProtocolConfigurationError -- falsifier: uv run pytest tests -q -k check_change_scan_missing_ledger_setting"
+evidence_requirements:
+  - kind: tests
+    description: The scan's ledger read tests pass at the pushed head.
+    command: uv run --frozen pytest tests/unit/test_regression_ledger_read.py -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn27072-scan-names-ledger-setting
+    description: "AC2: a read command refusal of class ProtocolConfigurationError, recorded as the dev runtime printed it, reaches the scan as an error naming ONEX_LEDGER_BUS_READ_COMMAND, KAFKA_SASL_USERNAME and KAFKA_SASL_PASSWORD; an unset read command variable is refused by name."
+    source: manual
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/test_regression_ledger_read.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn27072-integration-proof
+    description: >-
+      The pushed head ran the scan's ledger read tests on a lab host through the lab work runner and exited 0. Hosted CI
+      cannot reach the lab, so only the local Done gate runs this check.
+    source: manual
+    execution_scope: local_done_gate
+    binds_ac: [AC2]
+    checks:
+      - check_type: command
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27072 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/test_regression_ledger_read.py -q --no-cov'
+        cwd: .

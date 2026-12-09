@@ -10,6 +10,9 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Protocol
 
+from omnimarket.nodes.node_delegation_check_transition_effect.adapters.ledger_refusal import (
+    ledger_read_failure,
+)
 from omnimarket.nodes.node_delegation_check_transition_effect.models.model_regression import (
     EnumChangeKind,
     ModelChange,
@@ -43,7 +46,7 @@ class LedgerMarkerChangeSource:
                 ModelLedgerQuery(since=start, until=end, row_type=marker.row_type)
             )
             if answer.error is not None:
-                raise OSError(f"ledger read: {answer.error}")
+                raise ledger_read_failure(answer.error)
             for row in answer.rows:
                 if not start < row.stamp <= end:
                     continue

@@ -6,6 +6,9 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 
+from omnimarket.nodes.node_delegation_check_transition_effect.adapters.ledger_refusal import (
+    ledger_read_failure,
+)
 from omnimarket.nodes.node_reading_writer_effect.protocols import (
     ModelLedgerQuery,
     ProtocolLedgerRowSource,
@@ -34,7 +37,7 @@ class LedgerClaimHolders:
         )
         for answer in (claims, terminals):
             if answer.error is not None:
-                raise OSError(f"ledger read: {answer.error}")
+                raise ledger_read_failure(answer.error)
         for claim in sorted(claims.rows, key=lambda r: r.stamp, reverse=True):
             if claim.cells.get("check") != check_id or claim.lane is None:
                 continue
