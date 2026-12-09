@@ -34,6 +34,9 @@ event_bus:
   publish_topics: []
 runtime_dispatch:
   external_trigger: Direct Python invocation with supplied host observations.
+  on_demand:
+    command: a caller builds HandlerHostUnreadable in process with the host rows of the throughput tick and reads the typed outcome; the exception queue emit and tick wiring are not part of this node
+    owner: OmniNode Platform Team
 descriptor:
   node_archetype: compute
   purity: pure
