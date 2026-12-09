@@ -7,6 +7,10 @@ the core tag omnimarket pins. The dev merge tag of that change is
 dev-20261208050331-f30683f19eb5. Until omnimarket named that tag, uv saw two
 URLs for omnibase-core and the git-dependency resolves of the dev-tag lineage
 tests failed. Both the pin and the lock must name the new tag.
+
+OMN-25070: omnimemory#762 moved omnimemory's core pin to 0.47.91
+(dev-20261208172827-e5ce777be567), the core tag omnimarket now pins, so the
+pin moves on to that change's dev merge tag, dev-20261209104941-09830d9ac799.
 """
 
 from __future__ import annotations
@@ -19,8 +23,8 @@ import pytest
 pytestmark = pytest.mark.unit
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-MEMORY_TAG = "dev-20261208050331-f30683f19eb5"
-MEMORY_COMMIT = "f30683f19eb54774c6013c5161ac3e537a87af43"
+MEMORY_TAG = "dev-20261209104941-09830d9ac799"
+MEMORY_COMMIT = "09830d9ac799658812267d312a55e350a0a34cc0"
 
 
 def test_the_source_pin_names_the_omnimemory_dev_tag() -> None:
