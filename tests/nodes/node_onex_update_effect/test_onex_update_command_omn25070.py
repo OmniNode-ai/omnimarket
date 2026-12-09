@@ -361,6 +361,8 @@ def test_without_uv_the_installer_is_named(machine: Machine) -> None:
     assert result.exit_code == 1, result.output
     assert "uv was not found" in result.output
     assert "install.sh" in result.output
+    # uv never ran, so there is no install.log to send anyone to.
+    assert "Details:" not in result.output
     assert machine.installed() == OLD
 
 

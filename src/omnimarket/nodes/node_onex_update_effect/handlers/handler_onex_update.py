@@ -173,6 +173,7 @@ class HandlerOnexUpdate:
     ) -> None:
         self._env = tool_env or Path(sys.prefix)
         self._home = home or Path.home()
+        self._uv_ran = False
 
     def handle(self, request: ModelOnexUpdateRequest) -> ModelOnexUpdateResult:
         plan = self.plan(request)
@@ -216,6 +217,11 @@ class HandlerOnexUpdate:
         return ModelOnexUpdatePlan(
             status=status, installed=installed, target=target, changes=changes
         )
+
+    @property
+    def uv_ran(self) -> bool:
+        """Whether apply got as far as running uv, so install.log has its lines."""
+        return self._uv_ran
 
     @property
     def log_path(self) -> Path:
@@ -302,6 +308,7 @@ class HandlerOnexUpdate:
         The steps slow as it goes (1 s, then 2, 3 and 4 s apart), so a long
         install still moves at least every 5 s, as the installer's bar does.
         """
+        self._uv_ran = True
         with _open_log(self.log_path) as stream:
             stamp = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
             stream.write(f"onex update, {stamp}: {plan.installed} -> {plan.target}\n")
