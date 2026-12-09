@@ -29,7 +29,7 @@ from omnimarket.models.model_ruling_register import (
 )
 from omnimarket.nodes.node_ruling_register_effect.models import (
     ModelRulingReadEvent,
-    ModelRulingRoute,
+    ModelRulingRouteBase,
 )
 from omnimarket.nodes.node_ruling_register_effect.models.model_ruling_register_effect import (
     TARGET_TOKEN,
@@ -85,7 +85,7 @@ class CommandRulingReadPort:
 
     def __init__(
         self,
-        route: ModelRulingRoute,
+        route: ModelRulingRouteBase,
         runner: Runner = run_argv,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
         local_host_name: str = "",
