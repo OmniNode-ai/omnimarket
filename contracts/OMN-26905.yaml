@@ -33,3 +33,10 @@ dod_evidence:
   - check_type: command
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26905 --kind test --timeout 3000 -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/models/test_lab_host_row_extra_model_ports_omn26905.py tests/unit/models/test_lab_host_row_volumes_root_omn22788.py -q --no-cov -n 0 -p no:randomly
     cwd: .
+- id: dod-omn26905-harness-reply-reaches-waiter
+  description: A harness reply published before the waiting run's consumer group is assigned reaches the waiter, because the waiter's per-request group starts at earliest; the test times out at the base (the waiter's group started at latest, past the reply) and passes on the fix. This item binds no criterion; it is a separate delivery on the same ticket, the dev harness-pinned delegation that never saw its reply.
+  source: manual
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/delegation/test_harness_reply_offset_omn26905.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
