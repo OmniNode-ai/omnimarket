@@ -184,6 +184,11 @@ requirements:
     statement: The delegated model on the in-process delegate path and the setup screen is offered read-only list_dir and read_file tools rooted at the folder onex runs from, so a request to read a file in that folder is answered from the file.
   - id: req-omn19998-scheduled-templates-never-sync-canonical-venv
     statement: The retention launchd and systemd templates run uv with --no-sync against the canonical clone, so a daily retention tick no longer rewrites omnibase_core under the landing controller's goal-rule loader.
+  - id: req-omn19998-landing-tick-bus-lease
+    statement: One landing tick is served from a bus request by whichever host takes the tick's lease, and reads and writes the controller state as records on the bus.
+    acceptance:
+      - id: AC2
+        statement: 'AC2: of two hosts that read one request exactly one serves the tick and the other writes nothing; a tick whose host died is retaken after its lease deadline and not before; the next tick on another host decides from the state the first recorded on the bus; a holder past its deadline cannot record state over the tick that replaced it -- falsifier: uv run --frozen pytest tests/nodes/node_pr_landing_bus_tick_effect -q --no-cov -n 0 -p no:randomly'
 evidence_requirements:
   - kind: tests
     description: The apply creates the externally consumed publish topics of a contract, including the tenant key revoke completed topic.
@@ -1944,4 +1949,20 @@ dod_evidence:
     checks:
       - check_type: command
         check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-19998-reaper --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lab_stack_reaper_effect/test_lab_stack_reaper_effect.py -q --no-cov
+        cwd: .
+  - id: dod-omn19998-landing-tick-bus-lease
+    description: Runs two or more hosts of node_pr_landing_bus_tick_effect against one topic log and no file. One request is served by exactly one host; two hosts that read one lease table get one lease; a tick whose host died is retaken after its deadline and not before; the next tick on another host decides from the state record the first wrote; a holder past its deadline and a lease topic past its retention never write state under a reused or replaced epoch. With the node absent the three files fail at collection. This scoped proof asserts the lease and the bus-held state of the new tick, not the launchd controller's lock or its G-ACT gate.
+    source: manual
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_pr_landing_bus_tick_effect -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn19998-landing-tick-bus-lease-lab-proof
+    description: Run the landing bus tick tests on a lab host at the pushed head. Hosted CI cannot reach the lab, so only the local Done gate runs this unbound check.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-19998-landbus --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_pr_landing_bus_tick_effect -q --no-cov
         cwd: .
