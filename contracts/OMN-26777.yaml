@@ -60,3 +60,17 @@ dod_evidence:
       - check_type: "command"
         check_value: 'onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26777-cause --kind test -- uv run --frozen pytest tests/unit/delegation/test_omn26777_cause_grounding.py -q --no-cov -n 0 -p no:randomly'
         cwd: "."
+context:
+  ac_binding_provenance:
+    dod-omn26777-ac2-faithful-passes:
+    - label: AC2
+      criterion_hash: 50968f6581628fad4b96c611f41ee0675876275f9eeabd90d583c98421412c1e
+      proposed_by: lane=dod-closeout-bind-2026-12-09T1945Z-c1
+      accepted_by: lane=dod-closeout-accept-2026-12-09T1945Z-c1
+      accepted_at: '2026-12-09T20:30:43Z'
+    dod-omn26777-ac3-class-binding:
+    - label: AC3
+      criterion_hash: 88111eead9bde3a85a0077601b08bf3472e73daa0d2caf43195a805ca961ee38
+      proposed_by: lane=dod-closeout-bind-2026-12-09T1945Z-c1
+      accepted_by: lane=dod-closeout-accept-2026-12-09T1945Z-c1
+      accepted_at: '2026-12-09T20:30:43Z'
