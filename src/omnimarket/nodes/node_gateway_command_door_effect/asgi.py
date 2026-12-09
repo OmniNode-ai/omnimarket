@@ -54,7 +54,7 @@ def mount_ceiling() -> tuple[str, int]:
     return str(mount["path_prefix"]), int(mount["max_body_bytes"])
 
 
-class OverlayBindings:
+class OverlayBindings(ProtocolTenantBindings):
     def __init__(self, overlay: ModelCommandDoorOverlay) -> None:
         self._by_id = {t.tenant_id: t for t in overlay.tenants}
 
@@ -224,10 +224,13 @@ def create_app(
     except NodeOverlayNotFoundError:
         return UnconfiguredApp()
     prefix, ceiling = mount_ceiling()
+    resolved_bindings: ProtocolTenantBindings = (
+        bindings if bindings is not None else OverlayBindings(loaded)
+    )
     return CommandDoorApp(
         overlay=loaded,
         claims=claims or LabJwksClaims(loaded.claims),
-        bindings=bindings if bindings is not None else OverlayBindings(loaded),
+        bindings=resolved_bindings,
         path_prefix=prefix,
         mount_max_body_bytes=ceiling,
     )
