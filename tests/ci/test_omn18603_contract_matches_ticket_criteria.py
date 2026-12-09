@@ -102,3 +102,23 @@ def test_seeded_control_dropping_the_retirement_is_read_as_drift() -> None:
         if item["id"] == NEW_ITEM:
             item["supersedes_ac_binding"] = []
     assert any("deleted" in line for line in _drift(contract))
+
+
+def test_the_pin_rides_with_the_alarm_change_it_was_written_for() -> None:
+    """The pin item's tests include one that needs the alarm change's product code.
+
+    A pin alone reads only the contract, so it passes at the merge base and the
+    repo-evidence control refuses it as an always-pass. The job-exit brief module
+    and the test the contract's alarm item binds exist only with this change.
+    """
+    from omnimarket.nodes.node_silent_failure_alarm_effect.handlers.job_exit_brief import (
+        prepare_job_brief,
+    )
+
+    assert callable(prepare_job_brief)
+    alarm = next(
+        i for i in _items(_contract()) if i["id"] == "dod-omn18603-alarm-brief-checked"
+    )
+    command = alarm["checks"][0]["check_value"]
+    bound_test = next(w for w in command.split() if w.endswith(".py"))
+    assert (CONTRACT.parents[1] / bound_test).is_file()
