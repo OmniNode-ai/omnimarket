@@ -277,15 +277,14 @@ def test_pr_code_change_is_narrowed():
     # change selects that node's tests (and its dependents'), not tests/nodes/. A
     # node that does not exist (node_example) cannot be attributed and fails closed.
     selection = compute_selection(
-        [
-            "src/omnimarket/nodes/node_remote_lane_compute/handlers/"
-            "handler_remote_lane_placement.py"
-        ],
+        ["src/omnimarket/nodes/node_eval_board_compute/handlers/handler_eval_board.py"],
         ADJACENCY,
         "feature",
     )
     assert not selection.is_full_suite
-    assert "tests/nodes/node_remote_lane_compute/" in selection.selected_paths
+    # OMN-27102: the always-run invariant tests joined every narrowed selection and took
+    # node_remote_lane_compute over the bound; this node keeps the narrowed path under test.
+    assert "tests/nodes/node_eval_board_compute/" in selection.selected_paths
     assert "tests/nodes/" not in selection.selected_paths
 
 

@@ -53,7 +53,15 @@ _REMOTE_LANE_HANDLER = (
 # its import closure plus the contract-triggered paths summed to 1801.96 recorded seconds against the
 # selector's 1800 s bound, so every contract change there took the full suite and the two tests that
 # need the narrowed path failed on dev. A node nothing else imports keeps the margin as tests are added.
-_NARROWING_CONTRACT = "src/omnimarket/nodes/node_merge_sweep_effect/contract.yaml"
+_NARROWING_CONTRACT = "src/omnimarket/nodes/node_eval_board_compute/contract.yaml"
+
+# OMN-27102: seven whole-repository invariant tests (about 90 recorded seconds) join every narrowed
+# selection, which put node_merge_sweep_effect's contract and node_remote_lane_compute's handler over
+# the 1800 s bound (full suite). A handler of a node with a small import closure keeps the narrowed
+# path under test for the changes that follow.
+_LIGHT_NODE_HANDLER = (
+    "src/omnimarket/nodes/node_eval_board_compute/handlers/handler_eval_board.py"
+)
 
 
 def _adjacency_with_unit_rule(tmp_path: Path, enabled: bool) -> Path:
@@ -520,7 +528,7 @@ def test_node_change_still_selects_the_cross_node_reach_in_test() -> None:
     """
     sel = compute_selection(
         changed_files=[
-            "src/omnimarket/nodes/node_remote_lane_compute/handlers/handler_remote_lane_placement.py",
+            _LIGHT_NODE_HANDLER,
         ],
         adjacency_path=ADJACENCY_PATH,
         ref_name="jonah/feature",
@@ -547,7 +555,7 @@ def test_node_change_still_selects_the_contract_binding_test() -> None:
     """
     sel = compute_selection(
         changed_files=[
-            "src/omnimarket/nodes/node_remote_lane_compute/handlers/handler_remote_lane_placement.py",
+            _LIGHT_NODE_HANDLER,
         ],
         adjacency_path=ADJACENCY_PATH,
         ref_name="jonah/feature",
@@ -598,7 +606,7 @@ def test_node_handler_change_does_not_select_the_node_inventory_test() -> None:
     inventory test's recorded time is not added to every narrowed selection."""
     sel = compute_selection(
         changed_files=[
-            "src/omnimarket/nodes/node_remote_lane_compute/handlers/handler_remote_lane_placement.py",
+            _LIGHT_NODE_HANDLER,
         ],
         adjacency_path=ADJACENCY_PATH,
         ref_name="jonah/feature",
@@ -1365,3 +1373,41 @@ def test_non_python_source_outside_a_node_falls_back_to_the_whole_node_tree(
     root = _tree(tmp_path, files)
     sel = _select(root, ["src/omnimarket/intelligence/table.json"])
     assert "tests/nodes/" in sel.selected_paths
+
+
+_WHOLE_REPO_INVARIANT_TESTS = (
+    "tests/test_handler_routing_boot_resolvable.py",
+    "tests/test_handler_class_existence_omn13550.py",
+    "tests/test_handler_handle_signature_conformance.py",
+    "tests/test_handler_resolver_context_buildable_omn13508.py",
+    "tests/test_runtime_command_subscriptions.py",
+    "tests/test_fixer_dispatcher_topics_have_subscribers.py",
+    "tests/test_platform_readiness_kafka_topic_coverage.py",
+)
+
+
+def test_smart_select_always_runs_invariants() -> None:
+    """OMN-27102: a one-handler diff still selects every whole-repository invariant.
+
+    Each test below reads every node's contract.yaml (handler routing, handler
+    classes, topics). A diff narrowed to one node's tests skipped them, and dev
+    went red on tests/test_handler_routing_boot_resolvable.py after pull requests
+    that ran only their own selection merged green.
+    """
+    sel = compute_selection(
+        changed_files=[
+            _LIGHT_NODE_HANDLER,
+        ],
+        adjacency_path=ADJACENCY_PATH,
+        ref_name="jonah/feature",
+        event_name="pull_request",
+        feature_flag_enabled=True,
+    )
+    assert sel.is_full_suite is False, (
+        "fixture drifted -- this test must exercise the NARROWED path, "
+        "otherwise it passes vacuously via full-suite escalation"
+    )
+    missing = [p for p in _WHOLE_REPO_INVARIANT_TESTS if p not in sel.selected_paths]
+    assert not missing, f"invariant tests narrowed away: {missing}"
+    for path in _WHOLE_REPO_INVARIANT_TESTS:
+        assert (ADJACENCY_PATH.parents[2] / path).is_file(), path

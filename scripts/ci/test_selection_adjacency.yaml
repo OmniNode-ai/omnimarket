@@ -40,10 +40,21 @@ thresholds:
 # contracts/OMN-*.yaml, so a change that adds one contract narrowed to its own
 # node's tests and merged a contract the repo-wide binding check refuses; the
 # dev suite then failed on every open change that took dev in.
+# OMN-27102: dev went red on tests/test_handler_routing_boot_resolvable.py, which reads every
+# node's handler_routing, after pull requests that ran only their own narrowed selection merged
+# green. The handler and topic tests below each walk every node contract.yaml, so they run on
+# every narrowed selection whatever the diff.
 always_selected_paths:
   - tests/gates/
   - tests/test_no_cross_node_reach_in.py
   - tests/ci/test_repo_evidence_caller_workflow.py
+  - tests/test_handler_routing_boot_resolvable.py
+  - tests/test_handler_class_existence_omn13550.py
+  - tests/test_handler_handle_signature_conformance.py
+  - tests/test_handler_resolver_context_buildable_omn13508.py
+  - tests/test_runtime_command_subscriptions.py
+  - tests/test_fixer_dispatcher_topics_have_subscribers.py
+  - tests/test_platform_readiness_kafka_topic_coverage.py
 
 # The node inventory test (tests/test_market_node_runtime_dogfood.py) walks every
 # node directory, contract.yaml and onex.nodes entry point. A node contract change
