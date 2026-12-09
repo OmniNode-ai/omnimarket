@@ -2,6 +2,7 @@ schema_version: 1.0.0
 ticket_id: OMN-21947
 title: Adjudicate the work ledger verb disagreement between file and database and import the history with legacy_ordinal and the line-citation table
 summary: Each hold and claim the file and the database answer differently falls in one class (file-window truncation, database fold difference, before the database's first row), with the settled stale-hold rule applied first. The database replay now folds scoped releases and reads in the ordering contract (rows without a sequence by legacy_ordinal, then by ledger_seq). A tested, idempotent command (parity backfill) imports the archive splits and the live file once as source=archive-import with a legacy_ordinal, never touching an assigned ledger_seq, and fills ledger_line_citation with generation-aware keys.
+delivers: [AC3]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -125,4 +126,13 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run pytest tests/unit/scripts/test_application_relation_inventory.py -k ledger_line_citation_is_owned_and_source_created -q --no-cov --tb=line
+        cwd: .
+  - id: dod-omn21947-ac3-slice-and-parity
+    description: AC3 on a slice of the history. The import takes a --since or --days slice that keeps whole-history legacy ordinals, writes in resumable windows, and compares the rows read back with the file by count and sha256 without touching an assigned ledger_seq. The slice, window, digest and compare cases are written first and pass at the pushed head.
+    source: manual
+    binds_ac:
+      - AC3
+    checks:
+      - check_type: test_passes
+        check_value: env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/unit/nodes/node_projection_work_ledger/test_work_ledger_history_slice_parity.py tests/unit/nodes/node_projection_work_ledger/test_work_ledger_history_import_plan.py -q --no-cov --tb=line
         cwd: .
