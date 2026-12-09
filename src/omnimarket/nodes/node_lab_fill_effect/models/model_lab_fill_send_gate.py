@@ -22,18 +22,28 @@ from omnimarket.models.lab_fill.model_lab_fill_closer import ModelLabFillBuiltRe
 _FROZEN = ConfigDict(frozen=True, extra="forbid")
 
 
-def _load_fact_hosts() -> tuple[str, ...]:
-    """The hosts whose facts a brief may cite and that only some lab hosts reach, read from ``send_gate`` in contract.yaml."""
+def _send_gate_block() -> dict[str, object]:
     text = (
         resources.files("omnimarket.nodes.node_lab_fill_effect")
         .joinpath("contract.yaml")
         .read_text()
     )
     block = (yaml.safe_load(text) or {}).get("send_gate") or {}
-    return tuple(str(h) for h in block.get("fact_hosts", ()))
+    return dict(block)
+
+
+def _load_fact_hosts() -> tuple[str, ...]:
+    """The hosts whose facts a brief may cite and that only some lab hosts reach, read from ``send_gate`` in contract.yaml."""
+    return tuple(str(h) for h in _send_gate_block().get("fact_hosts", ()))  # type: ignore[attr-defined]
+
+
+def _load_mac_bound_patterns() -> tuple[str, ...]:
+    """Regexes for a brief whose step only the operator Mac can do, read from ``send_gate`` in contract.yaml."""
+    return tuple(str(p) for p in _send_gate_block().get("mac_bound_patterns", ()))  # type: ignore[attr-defined]
 
 
 DEFAULT_FACT_HOSTS: tuple[str, ...] = _load_fact_hosts()
+DEFAULT_MAC_BOUND_PATTERNS: tuple[str, ...] = _load_mac_bound_patterns()
 
 
 class EnumLabFillSendVerdict(StrEnum):
@@ -44,6 +54,8 @@ class EnumLabFillSendVerdict(StrEnum):
     # OMN-23376: a lane reported the ticket already built and its falsifiers passed; the closer has the evidence.
     ALREADY_BUILT = "already-built"
     FACT_HOST_UNREACHABLE = "fact-host-unreachable"
+    # The brief names a step only the operator Mac can run (launchctl, a plist, installed=h200): split it, never send it.
+    MAC_BOUND = "mac-bound"
 
 
 class ModelLabFillSendGateRequest(BaseModel):
@@ -68,6 +80,7 @@ class ModelLabFillSendGateRequest(BaseModel):
     # Host name -> hosts it reaches. A host always reaches itself; a host absent here reaches no other (fail closed).
     host_reach: Mapping[str, tuple[str, ...]] = Field(default_factory=dict)
     closer: str = CLOSER_NODE
+    mac_bound_patterns: tuple[str, ...] = DEFAULT_MAC_BOUND_PATTERNS
 
 
 class ModelLabFillSendGateResult(BaseModel):
@@ -86,3 +99,5 @@ class ModelLabFillSendGateResult(BaseModel):
     lane: str = ""
     evidence: str = ""
     needs_hosts: tuple[str, ...] = ()
+    # The Mac-only terms the brief named (mac-bound).
+    mac_terms: tuple[str, ...] = ()

@@ -57,6 +57,13 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run pytest tests/nodes/node_lab_fill_effect/test_lab_fill_send.py -k h200_bound -q --no-cov --tb=line
         cwd: .
+  - id: dod-omn23277-mac-bound
+    description: A lab-hosted brief naming launchctl, launchd, a plist, installed=h200 or the operator Mac is not sent; the send result is skipped=mac-bound and its detail carries the split instruction (code half to lab, Mac step to the orchestrator workflow lane). The test fails with the mac-bound check removed.
+    source: manual
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_lab_fill_effect/test_lab_fill_send.py -k mac_bound -q --no-cov --tb=line
+        cwd: .
   - id: dod-omn23277-send-node-integration-proof
     description: The pushed head ran the lab-fill effect node tests, the send tests included, on a lab host through the lab work runner and exited 0. Hosted CI cannot reach the lab, so only the local Done gate runs this check.
     source: manual

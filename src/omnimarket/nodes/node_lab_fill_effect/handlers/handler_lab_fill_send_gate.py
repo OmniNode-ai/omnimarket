@@ -29,6 +29,22 @@ def brief_needs_hosts(
     )
 
 
+MAC_BOUND_SPLIT = (
+    "split the work: code half to lab, and hand the Mac step "
+    "(launchctl, plist, installed=h200, the operator Mac) to the orchestrator workflow lane"
+)
+
+
+def brief_mac_terms(brief: str, patterns: tuple[str, ...]) -> tuple[str, ...]:
+    """The Mac-only terms the brief's own words contain, in pattern order, each once, as written."""
+    found: list[str] = []
+    for pattern in patterns:
+        m = re.search(pattern, brief, re.IGNORECASE)
+        if m and m.group(0) not in found:
+            found.append(m.group(0))
+    return tuple(found)
+
+
 def _reaches(
     host: str, needed: tuple[str, ...], reach: dict[str, tuple[str, ...]]
 ) -> bool:
@@ -63,6 +79,13 @@ class HandlerLabFillSendGate:
                 merged_prs=route.prs,
                 lane=route.lane,
                 evidence=route.evidence,
+            )
+        mac_terms = brief_mac_terms(request.brief, request.mac_bound_patterns)
+        if mac_terms:
+            return ModelLabFillSendGateResult(
+                verdict=EnumLabFillSendVerdict.MAC_BOUND,
+                detail=f"brief names {','.join(mac_terms)}, which a lab lane cannot run; {MAC_BOUND_SPLIT}",
+                mac_terms=mac_terms,
             )
         needed = brief_needs_hosts(
             request.brief, request.fact_hosts, request.needs_hosts
