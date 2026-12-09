@@ -1,7 +1,7 @@
 schema_version: "1.0.0"
 ticket_id: "OMN-24798"
 title: "Unblock the pull request that carried a red Overlay Main Load by bringing dev into its branch"
-summary: "Overlay Main Load (OMN-23963) and CI Summary were red on this branch because its base was 194 commits behind dev: the branch's ModelTicketCloserScheduleOverlay (extra=forbid) lacked the four fields home_env, bus_lane, ticket_timeout_seconds and scan_limit that dev's model has and that overlays main now declares, so the check refused node_ticket_closer_scheduled_effect. CI Summary was red only because its default-deny sweep reports that one job. The fix is a merge of origin/dev into the branch; no workflow, threshold, baseline or check changed."
+summary: "Overlay Main Load (OMN-23963) and CI Summary were red on this branch because its base was 194 commits behind dev: the branch's ModelTicketCloserScheduleOverlay (extra=forbid) lacked the four fields home_env, bus_lane, ticket_timeout_seconds and scan_limit that dev's model has and that the configuration main branch now declares, so the check refused node_ticket_closer_scheduled_effect. CI Summary was red only because its default-deny sweep reports that one job. The fix is a merge of origin/dev into the branch; no workflow, threshold, baseline or check changed."
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -36,7 +36,7 @@ dod_evidence:
         check_value: "uv run --frozen pytest tests/unit/nodes/node_overlay_main_load_check_effect tests/nodes/node_overlay_main_load_check_effect -q --no-cov -n 0 -p no:randomly"
         cwd: "."
   - id: "dod-omn24798-ac2"
-    description: "hosted proxy for AC2: the check's own tests pass here; the check itself needs the private overlays repository, so the green reading of Overlay Main Load and CI Summary comes from the watcher's next read of the new head."
+    description: "hosted proxy for AC2: the check's own tests pass here; the check itself needs the private sibling configuration repository, so the green reading of Overlay Main Load and CI Summary comes from the watcher's next read of the new head."
     source: "manual"
     binds_ac: ["AC2"]
     checks:
@@ -44,7 +44,7 @@ dod_evidence:
         check_value: "uv run --frozen pytest tests/unit/nodes/node_overlay_main_load_check_effect tests/nodes/node_overlay_main_load_check_effect -q --no-cov -n 0 -p no:randomly"
         cwd: "."
   - id: "dod-omn24798-ac4"
-    description: "hosted proxy for AC4: the check's own tests pass here; the red and green runs of the check against overlays main are taken on a lab host and named in the Lab: pull request comment with their exit codes."
+    description: "hosted proxy for AC4: the check's own tests pass here; the red and green runs of the check against the configuration main branch are taken on a lab host and named in the Lab: pull request comment with their exit codes."
     source: "manual"
     binds_ac: ["AC4"]
     checks:

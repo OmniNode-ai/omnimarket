@@ -1,7 +1,7 @@
 schema_version: "1.0.0"
 ticket_id: "OMN-24330"
 title: "Ledger append command uses the container's own broker login"
-summary: "bound_lane_principal in delegated_test_loop/lane_bus.py returns the broker login the container exports (KAFKA_SASL_USERNAME with KAFKA_SASL_PASSWORD also set) when open_lab_run_bus binds no lane transport, scoped to the opened connection. The append command of the work ledger bus then finds its writer identity in the container, where before it refused with no broker login. The writer's declaration and append topic rows live in the overlays repository and are applied to the dev broker additions only."
+summary: "bound_lane_principal in delegated_test_loop/lane_bus.py returns the broker login the container exports (KAFKA_SASL_USERNAME with KAFKA_SASL_PASSWORD also set) when open_lab_run_bus binds no lane transport, scoped to the opened connection. The append command of the work ledger bus then finds its writer identity in the container, where before it refused with no broker login. The writer's declaration and append topic rows live in the sibling configuration repository and are applied to the dev broker additions only."
 is_seam_ticket: true
 interface_change: true
 interfaces_touched:
@@ -16,7 +16,7 @@ requirements:
       - id: "AC2"
         statement: "AC2: half a credential, a refused broker start and a bound plaintext transport still leave no login named -- falsifier: pytest tests/unit/work_ledger_bus/test_lane_principal.py -q -k \"without_a_password or failed_broker_start or ignores_the_ambient\""
       - id: "AC3"
-        statement: "AC3: the dev lane writer is declared as a ledger writer in the overlays repository with its append topic rows, and the broker rows are applied additions only -- falsifier: the broker rows tool dry run after the apply lists an addition for the writer's append topic"
+        statement: "AC3: the dev lane writer is declared as a ledger writer in the sibling configuration repository with its append topic rows, and the broker rows are applied additions only -- falsifier: the broker rows tool dry run after the apply lists an addition for the writer's append topic"
       - id: "AC4"
         statement: "AC4: integrated: one lane result sweep run on the dev runtime ends with outcome completed and the row it appended is read back from the work record -- falsifier: the run ends failed naming no broker login, or the appended row is absent on read back"
 evidence_requirements:
@@ -45,7 +45,7 @@ dod_evidence:
         check_value: "uv run --frozen pytest tests/unit/work_ledger_bus/test_lane_principal.py -q --no-cov -n 0 -p no:randomly -k refusals_stand_beside"
         cwd: "."
   - id: "dod-omn24330-writer-declared"
-    description: "hosted proxy for AC3: the lane principal tests pass here; the writer declaration and the broker rows are a separate change in the overlays repository and are applied by the apply tool after it merges (dry run first), read on the broker by the lane."
+    description: "hosted proxy for AC3: the lane principal tests pass here; the writer declaration and the broker rows are a separate change in the sibling configuration repository and are applied by the apply tool after it merges (dry run first), read on the broker by the lane."
     source: "manual"
     binds_ac: ["AC3"]
     checks:
