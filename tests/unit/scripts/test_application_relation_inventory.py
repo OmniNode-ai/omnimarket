@@ -932,8 +932,8 @@ def test_retained_live_census_gap_fails_closed() -> None:
     # +4 for OMN-26635's overlay_store_revision, _write, _provenance and _audit = 159.
     # +1 for OMN-26708's lane_work_workflow, declared with its CREATE in the same change = 160.
     # +1 for OMN-24528's work_state_panel_state: ownership is declared before the
-    # omnibase_infra migration 118 that creates it = 161.
-    # +1 for OMN-21947's ledger_line_citation service ownership = 162.
+    # omnibase_infra migration 118 that creates it = 161; +1 for OMN-21947's
+    # ledger_line_citation service ownership = 162.
     assert census["source_declared_tables"] == 162
     # 27 as of OMN-15631. This figure is arithmetic, not an observation:
     # the generator computes max(0, 86 - source_created_tables), so each

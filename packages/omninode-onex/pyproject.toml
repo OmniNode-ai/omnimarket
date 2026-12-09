@@ -31,9 +31,10 @@ dependencies = [
 # The customer launcher. `uv tool install omninode-onex` links only this one;
 # omni-agent is not a customer command (operator ruling, 2026-11-25).
 # omnibase-core 0.47.85 on declares no launcher, so this package is what puts
-# onex on PATH; its target is omnibase_core's CLI.
+# onex on PATH; its target is the omnimarket launcher, which checks the sign-in
+# (OMN-25070 amendment 8) and then runs omnibase_core's CLI.
 [project.scripts]
-onex = "omnibase_core.cli.cli_commands:cli"
+onex = "omnimarket.nodes.node_onex_sign_in_effect.launcher:main"
 
 [project.urls]
 Homepage = "https://omninode.ai"
