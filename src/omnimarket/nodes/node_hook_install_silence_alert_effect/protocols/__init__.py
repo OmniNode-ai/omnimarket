@@ -20,7 +20,6 @@ from omnimarket.nodes.node_hook_install_emission_compute.models import (
 class ProtocolHookInstallEventsReader(Protocol):
     def read(self, since: datetime) -> Sequence[ModelHookInstallObservedEvent]:
         """Events of claude_hook_events at or after `since`, per host, actor and time. Raises when unreadable."""
-        ...
 
 
 class ProtocolHookInstallAlarm(Protocol):
@@ -28,7 +27,6 @@ class ProtocolHookInstallAlarm(Protocol):
         self, request: ModelLabAlarmDeliveryRequest
     ) -> ModelLabAlarmDeliveryResult:
         """The existing lab alarm delivery effect."""
-        ...
 
 
 __all__ = ["ProtocolHookInstallAlarm", "ProtocolHookInstallEventsReader"]
