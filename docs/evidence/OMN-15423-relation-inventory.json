@@ -11998,6 +11998,7 @@
         "node_pr_lifecycle_orchestrator",
         "node_projection_freshness_alert_effect",
         "node_session_context_sources_effect",
+        "node_work_ledger_append_effect",
         "node_work_ledger_emit_effect",
         "node_work_ledger_query_effect",
         "node_work_ledger_seq_gap_effect",

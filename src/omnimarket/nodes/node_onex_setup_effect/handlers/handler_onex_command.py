@@ -14,9 +14,9 @@ import contextlib
 import os
 import signal
 import subprocess
-import sys
 from collections.abc import Callable
-from pathlib import Path
+
+from omnimarket.handlers.onex_launcher import onex_argv
 
 #: The onex runs in flight. A hangup or terminate ends them with the TUI
 #: (OMN-26620 AC121): each run is its own session, so nothing else would.
@@ -60,7 +60,7 @@ class HandlerOnexCommand:
     """Runs the installed `onex` beside this interpreter, as a user would."""
 
     def __init__(self) -> None:
-        self._onex = str(Path(sys.executable).parent / "onex")
+        self._onex = onex_argv()
 
     async def stream(
         self,
@@ -69,7 +69,7 @@ class HandlerOnexCommand:
         stdin: str | None = None,
     ) -> int:
         process = await asyncio.create_subprocess_exec(
-            self._onex,
+            *self._onex,
             *argv,
             stdin=asyncio.subprocess.DEVNULL
             if stdin is None
@@ -100,7 +100,7 @@ class HandlerOnexCommand:
         self, argv: tuple[str, ...], stdin: str | None = None
     ) -> tuple[int, str, str]:
         process = await asyncio.create_subprocess_exec(
-            self._onex,
+            *self._onex,
             *argv,
             stdin=asyncio.subprocess.DEVNULL
             if stdin is None
@@ -134,7 +134,7 @@ class HandlerOnexCommand:
     ) -> tuple[int, str, str]:
         """Like ``capture``, but each stderr line is heard as the command writes it."""
         process = await asyncio.create_subprocess_exec(
-            self._onex,
+            *self._onex,
             *argv,
             stdin=asyncio.subprocess.DEVNULL
             if stdin is None
@@ -171,4 +171,4 @@ class HandlerOnexCommand:
         )
 
     def in_terminal(self, argv: tuple[str, ...]) -> int:
-        return subprocess.run([self._onex, *argv], check=False, env=_env()).returncode
+        return subprocess.run([*self._onex, *argv], check=False, env=_env()).returncode

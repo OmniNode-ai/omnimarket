@@ -80,12 +80,14 @@ class ModelLocalTenantIdentityRefusal(BaseModel):
 
     @property
     def message(self) -> str:
-        """The one sentence a caller shows a human."""
-        return (
-            f"OMN-18699 {self.reason.value}: {self.detail} {self.remediation} "
-            "This local deployment records under its own tenant identity; the "
-            "shared house tenant is not a fallback."
-        )
+        """The one sentence a caller shows a human: what is wrong, then the fix.
+
+        It carries none of ``detail`` (a stored value, a tenant uuid, a configured name):
+        that is kept for ~/.onex/logs/onex.log (OMN-26620 amendment 25, AC168).
+        """
+        from omnimarket.handlers.cli_failure import say
+
+        return say(f"local_{self.reason.value}")
 
 
 class LocalTenantIdentityError(RuntimeError):

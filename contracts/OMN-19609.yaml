@@ -172,6 +172,35 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/test_market_node_runtime_dogfood.py::test_market_node_runtime_dogfood_inventory_classifies_all_entry_points -q --no-cov --tb=line"
         cwd: "."
+  - id: "dod-omn19609-ledger-export-read-only"
+    description: "The ledger file is written only by the export pass, which appends rows above its watermark in ledger_seq order and leaves the file mode 0400; the export tests pass on the head."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/work_ledger_bus/test_ledger_export.py -q --no-cov --tb=line"
+        cwd: "."
+  - id: "dod-omn19609-export-ci-reds-cleared"
+    description: "The export branch's own CI reds are cleared at their causes: the append node's metadata names asyncpg and click, the database writer reads the projection contract by the right path without importing the projection node's model, the running-path seam binds a judge on the bus mode, and the relation inventory is current; each focused test passes on the head."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/test_node_metadata_dependency_scope.py tests/unit/work_ledger_bus/test_projection_latest_row_types.py tests/test_no_cross_node_reach_in.py tests/nodes/node_work_ledger_append_effect/test_running_path_seam.py tests/unit/scripts/test_application_relation_inventory.py -q --no-cov --tb=line"
+        cwd: "."
+  - id: "dod-omn19609-publisher-delivered-by"
+    description: "AC1 to AC5 are the criteria of the ledger publisher and its launchd agent, which change 6 of the ledger-publisher repository delivers (the publisher module, tests/test_ledger_publish.py with the three falsifier tests of AC1 to AC3, and the ledger-publish launchd files). This pull request, the read-only ledger file export, delivers none of them, so this item only pins them at the live text and proves none; the core package's ticket-contract model has no delivered_by field yet, so the delivery is named here and not by entry. AC4 and AC5 are readings of a running host and of origin/main on two days; this change makes neither reading, so the ticket is not finished by this change. The check pins the contract's shape: every live label is declared at its live hash and the delivering change is named beside the pins. It also runs the ledger export test, which fails at the merge base where the export adapter does not exist, so the must-fail control has a bound check of this change's own that fails there."
+    source: "manual"
+    binds_ac: ["AC1", "AC2", "AC3", "AC4", "AC5"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/ci/test_omn19609_ac_bindings.py tests/unit/work_ledger_bus/test_ledger_export.py -q -n 0 --no-cov -p no:cacheprovider"
+        cwd: "."
+    supersedes_ac_binding:
+      - item: "dod-omn19609-ac1-same-answer"
+        label: "AC1"
+        reason_kind: no_longer_applicable
+        reason: "The live AC1 of OMN-19609 is about the ledger publisher; the criterion this item was bound to (a narrowed rows read answers as the whole-window read) is no longer on the ticket. The item still runs its own check."
+        retired_by: "q-rebind7417-1710c"
+        retired_at: "2026-12-07T17:20:00Z"
   - id: "dod-omn19609-omn25856-ac5-pin-test-names-siblings"
     description: "The OMN-25856 plan-assign pin test no longer claims that no other item binds AC5: two later pin items of that ticket bind AC5 and deliver nothing for it, so the test failed at the dev tip. It names those two siblings and fails when one is renamed or removed, or when any other item binds AC5. The first case failed at origin/dev before this change."
     source: "manual"
@@ -186,4 +215,19 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/nodes/node_work_ledger_snapshot_compute/test_snapshot_manifest.py -q --no-cov --tb=line"
+        cwd: "."
+  - id: "dod-omn19609-export-watermark-owner-only"
+    description: "The export's watermark file is written with owner-only mode 0600, so the one chmod call of the export adapter never carries a group- or world-readable mode (CodeQL py/overly-permissive-file on the PR head). The test file's new case fails at the prior head, where the watermark was written with mode 0644. This change delivers none of AC1 to AC5 of the ledger publisher; it only closes a scan finding on the export."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/work_ledger_bus/test_ledger_export.py -q -n 0 --no-cov --tb=line"
+        cwd: "."
+  - id: "dod-omn19609-l1-parity-unit-verb-command"
+    description: "Plan task L1: the rendered work-ledger-parity-receipt launchd unit carries ONEX_LEDGER_PARITY_VERB_COMMAND, so the daily parity receipt runs the six read verbs on both sources and no longer prints verb_diff=not-run. The test case asserts the rendered plist carries the verb command and fails at the merge base, where the unit sets none. This change delivers none of AC1 to AC5 of the ledger publisher; it is evidence of its own for the parity unit. binds_ac only pins the live labels, as the snapshot manifest item does, because the must-fail control reads only checks that carry a binding; it proves none of them."
+    source: "manual"
+    binds_ac: ["AC1", "AC2", "AC3", "AC4", "AC5"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_host_installer_registry_units/test_registry_units.py -k parity_receipt -q -n 0 --no-cov --tb=line"
         cwd: "."

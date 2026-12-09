@@ -12,7 +12,6 @@ text goes only to ~/.onex/logs/stack.log (AC164).
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import json
 import re
 import sys
@@ -28,6 +27,7 @@ from omnibase_infra.nodes.node_setup_local_provision_effect.handlers.handler_loc
 )
 from rich.cells import cell_len
 
+from omnimarket.handlers import cli_failure
 from omnimarket.models.docker_engine import (
     EnumDockerEngineOperation,
     ModelDockerEngineRequest,
@@ -323,14 +323,12 @@ def _words(name: str) -> str:
 
 
 def _log(what: str, detail: str) -> None:
-    """Docker's own text, kept for a person who asks; never shown (AC164)."""
-    if not detail:
-        return
-    path = Path.home() / ".onex" / "logs" / "stack.log"
-    with contextlib.suppress(OSError):
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with path.open("a", encoding="utf-8") as handle:
-            handle.write(f"{datetime.now(UTC).isoformat()} {what}\n{detail}\n")
+    """Docker's own text, kept for a person who asks; never shown (AC164). It is
+    redacted and written to stack.log (amendment 24) and to onex.log with every other
+    onex CLI failure (amendment 25, AC167)."""
+    command = f"onex stack {what}"
+    cli_failure.log_detail(command, detail, log_name="stack.log")
+    cli_failure.log_detail(command, detail)
 
 
 class StackError(Exception):
@@ -577,7 +575,7 @@ def logs_command(service: str | None, lines: int) -> None:
         )
         if code:
             _log("logs", err or out)
-            raise click.ClickException(_words("stack_logs_failed"))
+            cli_failure.fail("stack_logs_failed", command="onex stack logs")
         heading = names.get(SERVICES[arg], arg)
         shown.append(f"{heading}\n{out or _words('stack_logs_empty')}")
     click.echo("\n\n".join(shown))

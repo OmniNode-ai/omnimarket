@@ -1001,9 +1001,9 @@ def sign_in_required() -> bool:
     """Whether this install asks for a sign-in; the sign-in node decides."""
     try:
         return bool(_lazy(_SIGN_IN).sign_in_required())
-    except Exception:  # no sign-in node, so no sign-in to ask for
+    except Exception:  # the rule cannot be read: ask for a sign-in, never skip it
         _LOG.warning("the sign-in rule could not be read", exc_info=True)
-        return False
+        return True
 
 
 def signed_in_name() -> str | None:
@@ -1061,7 +1061,8 @@ def metering_never_used(text: str) -> bool:
     """Whether `onex metering` refused because nothing was ever delegated
     here: no evidence store exists yet. That is no usage, not a fault; any
     other refusal still says the read failed."""
-    return "no local delegation evidence database" in text
+    # OMN-26620 amendment 25: the command says its plain sentence, not the database path.
+    return _say("metering_store_missing") in text
 
 
 #: No run costs, takes or counts more; past it the arithmetic overflows.
@@ -8955,7 +8956,14 @@ class ThemePickScreen(ModalScreen[None]):
     ThemePickScreen { align: center middle; }
     ThemePickScreen > OptionList { width: 40; height: auto; max-height: 20; }
     """
-    BINDINGS = [Binding("escape", "cancel", show=False)]
+    # ? works in every window (A23 item 1; OMN-26620 amendment 25, AC166).
+    BINDINGS = [
+        Binding("escape", "cancel", show=False),
+        Binding("question_mark", "keys", show=False),
+    ]
+
+    def action_keys(self) -> None:
+        self.app.push_screen(KeysScreen(page="themes"))
 
     def __init__(self) -> None:
         super().__init__()
