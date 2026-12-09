@@ -8,6 +8,7 @@ from collections.abc import Callable, Sequence
 from typing import Any
 
 from omnimarket.nodes.node_mcp_server_effect.models.model_mcp_tools_list import (
+    EnumMcpAccessClass,
     EnumMcpRegistrationState,
     ModelMcpRegistryReadRequest,
     ModelMcpRegistryRow,
@@ -65,6 +66,12 @@ class HandlerMcpRegistryProjectionRows:
                 command_topic=t.command_topic,
                 completed_topic=t.completed_topic,
                 failed_topic=t.failed_topic,
+                access_class=EnumMcpAccessClass(
+                    str(
+                        getattr(getattr(t, "access_class", None), "value", None)
+                        or "write"
+                    )
+                ),
             )
             for t in mcp.tools
         )
