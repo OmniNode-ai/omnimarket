@@ -17,6 +17,11 @@ requirements:
     statement: 'AC3: a deliberately altered guard makes the difference list non-empty -- falsifier: the same replay run with the planted guard change prints a non-empty difference list and exits non-zero'
   - id: AC4
     statement: 'AC4: integrated: the replay runs on a lab host against the dev bus projection and prints its difference count -- falsifier: the replay command run on h053 prints differences=0 for the window, read from its stdout'
+- id: req-omn25629-replay-host-independent
+  statement: The window replay judges the ledger as of each row, not the disk of the host that replays it, and indexes the RULING rows a HOLD or RELEASE cites.
+  acceptance:
+  - id: AC5
+    statement: 'AC5: the 14-day guard replay does not list an accepted row as a difference because of the replay host''s worktree paths, delegation receipts or OMNI_HOME, or because a cited RULING row is outside the bounded state -- falsifier: the three guard_replay_14_days tests added for this in tests/unit/nodes/node_work_ledger_reducer_compute/test_window_replay.py fail at the merge base'
 evidence_requirements:
 - kind: tests
   description: The window replay tests at the pushed head.
@@ -69,4 +74,13 @@ dod_evidence:
   checks:
   - check_type: command
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-25629 --kind test -- sh -c 'uv run --frozen python -m omnimarket.nodes.node_work_ledger_reducer_compute --ledger "$REPLAY_LEDGER_FILE" --archive-dir "$REPLAY_LEDGER_ARCHIVE" --days 14 | tee /dev/stderr | grep -q "^differences=0 "'
+    cwd: .
+- id: dod-omn25629-replay-host-independent
+  description: The window replay judges with the judging host's disk reads off and indexes cited RULING rows. The three cases fail at the merge base.
+  source: manual
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/unit/nodes/node_work_ledger_reducer_compute/test_window_replay.py -k "citing_a_ruling or judging_hosts or one_worktree_spelled" -q --no-cov -n 0 -p no:randomly
     cwd: .

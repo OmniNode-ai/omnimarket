@@ -52,6 +52,7 @@ from omnimarket.nodes.node_work_ledger_reducer_compute.models.model_work_ledger_
 from omnimarket.nodes.node_work_ledger_reducer_compute.models.model_work_ledger_window_replay import (
     ModelRefusedRequest,
     ModelWindowReplayRequest,
+    ModelWindowReplayResult,
 )
 
 pytestmark = pytest.mark.unit
@@ -422,3 +423,99 @@ def test_command_form_is_pure_without_a_suppression_comment() -> None:
         for line in path.read_text(encoding="utf-8").splitlines()
     )
     assert ValidatorNodePurity().check_source(path, stripped) == []
+
+
+def _replay(rows: tuple[str, ...]) -> ModelWindowReplayResult:
+    return WorkLedgerWindowReplay().handle(
+        ModelWindowReplayRequest.model_validate(
+            {"ledger_name": LEDGER, "accepted_rows": rows, "window_days": 30}
+        )
+    )
+
+
+def test_guard_replay_14_days_a_hold_citing_a_ruling_row_is_not_a_difference() -> None:
+    # OMN-25629 (L11): the bounded state held no RULING rows, so a HOLD or RELEASE whose ruling= cites one
+    # was refused under OMN-22478 as naming no RULING row, though the row is on the ledger.
+    ruling = (
+        "2026-11-20T08:00:00Z | RULING | lane=orchestrator | principal=op | ticket=OMN-990003 | "
+        'question=q | kind=decision | "go"'
+    )
+    hold = (
+        "2026-11-20T09:00:00Z | HOLD | lane=orchestrator | id=2026-11-20T09:00:00Z-orchestrator | "
+        "to=landing-controller | ticket=OMN-990003 | release=operator | ruling=2026-11-20T08:00:00Z | held"
+    )
+    filler = "2026-12-05T09:00:00Z | STATUS | lane=alpha | ticket=OMN-1 | progress"
+    assert judge_row(hold, ruling, LEDGER).verdict is EnumJudgeVerdict.ACCEPT
+    assert judge_row(hold, "", LEDGER).verdict is EnumJudgeVerdict.REFUSE
+    result = _replay((ruling, hold, filler))
+    assert result.row_differences == ()
+
+
+def test_guard_replay_14_days_does_not_read_the_judging_hosts_worktrees_or_receipts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # OMN-25629 (L11): two guards read the judging host's disk, not the ledger: a TERMINAL's removed worktree
+    # must be absent (OMN-20148) and its delegation receipts must carry a disposition (OMN-20015). The replay
+    # runs on another day and host than the append, so 47 accepted TERMINALs were listed as differences.
+    monkeypatch.setenv("OMNI_HOME", str(tmp_path))
+    (tmp_path / "omni_worktrees" / "OMN-990004" / "omnimarket").mkdir(parents=True)
+    receipts = tmp_path / ".claude_scratch" / "delegation-receipts" / "lane-w"
+    receipts.mkdir(parents=True)
+    run_id = "f31649db-95ca-4d74-b79b-8576710d51b7"
+    (receipts / "r.json").write_text(
+        f'{{"schema": "delegation-receipt/2", "engine": "lab", "status": "ok", "run_id": "{run_id}"}}',
+        encoding="utf-8",
+    )
+    claim = (
+        "2026-11-20T10:00:00Z | CLAIM | lane=lane-w | ticket=OMN-990004 | actor=a | model=m | "
+        "est ~1 lane-hours; displaces nothing; (OMN-990004) | worktree=omni_worktrees/OMN-990004/omnimarket"
+    )
+    friction = "2026-11-20T10:30:00Z | FRICTION | lane=lane-w | ticket=OMN-990004 | cost=~1 lane-hours | none"
+    terminal = (
+        "2026-11-20T11:00:00Z | TERMINAL | lane=lane-w | ticket=OMN-990004 | outcome=done | friction=none | "
+        f"worktree=removed:omni_worktrees/OMN-990004/omnimarket | delegated=1 runs={run_id}"
+    )
+    filler = "2026-12-05T09:00:00Z | STATUS | lane=alpha | ticket=OMN-1 | progress"
+    live = judge_row(terminal, "\n".join((claim, friction)), LEDGER)
+    assert live.verdict is EnumJudgeVerdict.REFUSE
+    result = _replay((claim, friction, terminal, filler))
+    assert result.row_differences == ()
+
+
+def test_guard_replay_14_days_one_worktree_spelled_for_another_host_is_not_a_difference(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # OMN-25629 (L11): a CLAIM spelled `omni_worktrees/<t>/<repo>` and the TERMINAL's `$OMNI_HOME/omni_worktrees/...`
+    # or `/srv/<u>/registry/omni_worktrees/...` name one tree, which only the appending host's OMNI_HOME
+    # shows. The replay host's OMNI_HOME is another path, so 14 accepted TERMINALs were listed as differences.
+    monkeypatch.delenv("OMNI_HOME", raising=False)
+    claim = (
+        "2026-11-20T10:00:00Z | CLAIM | lane=lane-s | ticket=OMN-990005 | actor=a | model=m | "
+        "est ~1 lane-hours; displaces nothing; (OMN-990005) | worktree=omni_worktrees/OMN-990005/omnimarket"
+    )
+    friction = "2026-11-20T10:30:00Z | FRICTION | lane=lane-s | ticket=OMN-990005 | cost=~1 lane-hours | none"
+    terminals = [
+        f"2026-11-20T11:0{n}:00Z | TERMINAL | lane=lane-s | ticket=OMN-990005 | outcome=done | friction=none | "
+        f"worktree=kept:{spelling}:pinned | delegated=0 delegation_reason=no-text-or-code"
+        for n, spelling in enumerate(
+            (
+                "$OMNI_HOME/omni_worktrees/OMN-990005/omnimarket",
+                "/srv/u/registry/omni_worktrees/OMN-990005/omnimarket",
+            )
+        )
+    ]
+    other = (
+        "2026-11-20T11:09:00Z | TERMINAL | lane=lane-s | ticket=OMN-990005 | outcome=done | friction=none | "
+        "worktree=kept:omni_worktrees/OMN-990005-other/omnimarket:pinned | delegated=0 delegation_reason=no-text-or-code"
+    )
+    filler = "2026-12-05T09:00:00Z | STATUS | lane=alpha | ticket=OMN-1 | progress"
+    for terminal in terminals:
+        assert (
+            judge_row(terminal, f"{claim}\n{friction}", LEDGER).verdict
+            is EnumJudgeVerdict.REFUSE
+        )
+    result = _replay((claim, friction, *terminals, other, filler))
+    # a different tree is still a difference
+    assert [d.row_ref for d in result.row_differences] == [
+        "2026-11-20T11:09:00Z TERMINAL"
+    ]
