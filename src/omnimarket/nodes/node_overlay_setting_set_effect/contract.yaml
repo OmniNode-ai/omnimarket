@@ -224,20 +224,178 @@ settable_settings:
     key: cache_seconds
     path: cache_seconds
     document_model: "omnimarket.models.overlay_documents.model_goal_scope_ticket_rule_overlay:ModelGoalScopeTicketRuleOverlay"
+  # OMN-20266: where this deployment's store keeps the secret a declared reference (llm.<provider>.<name>) names: a map of alias to an
+  # /shared/env path, read by node_secret_store_effect from the store-rendered overlay. The value is a path, never a secret; anything
+  # that is not an /shared/env path is refused. The set replaces the whole map.
+  - overlay_id: node_secret_store_effect
+    loader_asserted: false
+    key: secret_store.references
+    path: secret_store/references
+    document_model: "omnimarket.models.overlay_documents.model_secret_store_references_overlay:ModelSecretStoreReferencesOverlay"
+    first_document: {secret_store: {}}
+  # OMN-27000: the hook cloud capture of a developer machine (node_hook_cloud_send_effect). `route` is the toggle: off, direct (the
+  # sender drains the machine's hook spool to the cloud dev batch ingest door) or via-lab (the lab forwarder,
+  # node_hook_cloud_forward_effect, posts the machine's events from the lab broker under the lab sender's tenant). The door's address, the token REFERENCE (never the token), the topic and the batch size are store settings too; set
+  # them before route direct, which the document refuses without them. The sender re-reads the store every few minutes, so a
+  # set here is live with no restart, no deploy and no merge. Whichever key is set first creates the record from the
+  # first document, validated by the model.
+  - overlay_id: hook_cloud_capture
+    loader_asserted: false
+    key: route
+    path: route
+    document_model: "omnimarket.models.overlay_documents.model_hook_cloud_capture_overlay:ModelHookCloudCaptureOverlay"
+    first_document: {schema_version: 1}
+  - overlay_id: hook_cloud_capture
+    loader_asserted: false
+    key: endpoint
+    path: endpoint
+    document_model: "omnimarket.models.overlay_documents.model_hook_cloud_capture_overlay:ModelHookCloudCaptureOverlay"
+    first_document: {schema_version: 1}
+  - overlay_id: hook_cloud_capture
+    loader_asserted: false
+    key: token_ref
+    path: token_ref
+    document_model: "omnimarket.models.overlay_documents.model_hook_cloud_capture_overlay:ModelHookCloudCaptureOverlay"
+    first_document: {schema_version: 1}
+  - overlay_id: hook_cloud_capture
+    loader_asserted: false
+    key: topic
+    path: topic
+    document_model: "omnimarket.models.overlay_documents.model_hook_cloud_capture_overlay:ModelHookCloudCaptureOverlay"
+    first_document: {schema_version: 1}
+  - overlay_id: hook_cloud_capture
+    loader_asserted: false
+    key: batch_size
+    path: batch_size
+    document_model: "omnimarket.models.overlay_documents.model_hook_cloud_capture_overlay:ModelHookCloudCaptureOverlay"
+    first_document: {schema_version: 1}
+  # OMN-27000 phase 2: the lab forwarder (node_hook_cloud_forward_effect) of the via-lab route. It reads the lab broker's hook
+  # event topic (source_bootstrap, source_topic, and the NAMES of the two environment variables holding the broker login),
+  # keeps the events whose host is in source_hosts, and posts them to the door (endpoint, token_ref, a REFERENCE, never the
+  # token, topic, batch_size) while hook_cloud_capture.route is via-lab. grace_seconds is how long either side of a switch
+  # it keeps forwarding, so an event never falls between the machine's tick and the lab's. Read every tick, live with no restart.
+  - overlay_id: hook_cloud_forward
+    loader_asserted: false
+    key: source_bootstrap
+    path: source_bootstrap
+    document_model: "omnimarket.models.overlay_documents.model_hook_cloud_forward_overlay:ModelHookCloudForwardOverlay"
+    first_document: {schema_version: 1}
+  - overlay_id: hook_cloud_forward
+    loader_asserted: false
+    key: source_topic
+    path: source_topic
+    document_model: "omnimarket.models.overlay_documents.model_hook_cloud_forward_overlay:ModelHookCloudForwardOverlay"
+    first_document: {schema_version: 1}
+  - overlay_id: hook_cloud_forward
+    loader_asserted: false
+    key: source_sasl_mechanism
+    path: source_sasl_mechanism
+    document_model: "omnimarket.models.overlay_documents.model_hook_cloud_forward_overlay:ModelHookCloudForwardOverlay"
+    first_document: {schema_version: 1}
+  - overlay_id: hook_cloud_forward
+    loader_asserted: false
+    key: source_sasl_username_env
+    path: source_sasl_username_env
+    document_model: "omnimarket.models.overlay_documents.model_hook_cloud_forward_overlay:ModelHookCloudForwardOverlay"
+    first_document: {schema_version: 1}
+  - overlay_id: hook_cloud_forward
+    loader_asserted: false
+    key: source_sasl_password_env
+    path: source_sasl_password_env
+    document_model: "omnimarket.models.overlay_documents.model_hook_cloud_forward_overlay:ModelHookCloudForwardOverlay"
+    first_document: {schema_version: 1}
+  - overlay_id: hook_cloud_forward
+    loader_asserted: false
+    key: source_hosts
+    path: source_hosts
+    document_model: "omnimarket.models.overlay_documents.model_hook_cloud_forward_overlay:ModelHookCloudForwardOverlay"
+    first_document: {schema_version: 1}
+  - overlay_id: hook_cloud_forward
+    loader_asserted: false
+    key: grace_seconds
+    path: grace_seconds
+    document_model: "omnimarket.models.overlay_documents.model_hook_cloud_forward_overlay:ModelHookCloudForwardOverlay"
+    first_document: {schema_version: 1}
+  - overlay_id: hook_cloud_forward
+    loader_asserted: false
+    key: endpoint
+    path: endpoint
+    document_model: "omnimarket.models.overlay_documents.model_hook_cloud_forward_overlay:ModelHookCloudForwardOverlay"
+    first_document: {schema_version: 1}
+  - overlay_id: hook_cloud_forward
+    loader_asserted: false
+    key: token_ref
+    path: token_ref
+    document_model: "omnimarket.models.overlay_documents.model_hook_cloud_forward_overlay:ModelHookCloudForwardOverlay"
+    first_document: {schema_version: 1}
+  - overlay_id: hook_cloud_forward
+    loader_asserted: false
+    key: topic
+    path: topic
+    document_model: "omnimarket.models.overlay_documents.model_hook_cloud_forward_overlay:ModelHookCloudForwardOverlay"
+    first_document: {schema_version: 1}
+  - overlay_id: hook_cloud_forward
+    loader_asserted: false
+    key: batch_size
+    path: batch_size
+    document_model: "omnimarket.models.overlay_documents.model_hook_cloud_forward_overlay:ModelHookCloudForwardOverlay"
+    first_document: {schema_version: 1}
+
   # OMN-24489: a lab host's lane cap. The ``hosts`` list is addressed by each row's name, so the value lands on that host's row only.
   # The host row refuses a cap below 0 or above the ``cores`` it declares, so a cap outside that is refused with nothing written.
   - overlay_id: lab_hosts
     key: hosts.{name}.cap
     path: hosts/[name={name}]/cap
     document_model: "omnimarket.models.overlay_keys.model_overlay_documents:ModelLabHostsOverlay"
-  # OMN-27019, RULING 2026-12-06T16:52:10Z: a routing change is a settings-store write, never a pull request. The local GPU
-  # backends of the delegation routing overlay (each row's endpoint, served model, output ceiling and placement), validated
-  # against the whole routing overlay document, so a row the model refuses is refused with nothing written. The loader
-  # keeps an operator-set value across its hourly loads. A row holds no secret: a local endpoint names no key.
+  # OMN-24052: the delegation routing overlay's local GPU backends. A routing change is a settings-store write on the target
+  # environment, never a pull request to a public repository (operator ruling 2026-12-06T16:52:10Z). Every set is validated against
+  # the whole overlay document by the model the overlay loader validates with, so a duplicate backend_id, a backend with no
+  # endpoint_url or model_name, a key-bearing local endpoint or an explicit_pin_only one is refused with nothing written. A backend
+  # is addressed by its backend_id (``[backend_id=<id>]`` in the path). The rows hold no secret: a backend behind a key names it
+  # through secret_ref, which these rows do not declare. The loader lists this overlay (OMN-27019), so the live-record age bound applies and
+  # the store's revision check still refuses a write built on a replaced record.
   - overlay_id: delegation_routing
     key: local_endpoints
     path: local_endpoints
     document_model: "omnimarket.models.delegation.model_delegation_routing_overlay:ModelDelegationRoutingOverlay"
+    # The store may hold no record of this overlay yet: the first set creates it from this document, validated by the model above.
+    first_document: {schema_version: delegation_routing_overlay.v1}
+  - overlay_id: delegation_routing
+    key: local_endpoints.backends
+    path: local_endpoints/backends
+    document_model: "omnimarket.models.delegation.model_delegation_routing_overlay:ModelDelegationRoutingOverlay"
+  - overlay_id: delegation_routing
+    key: local_endpoints.backends.{backend}.endpoint_url
+    path: local_endpoints/backends/[backend_id={backend}]/endpoint_url
+    document_model: "omnimarket.models.delegation.model_delegation_routing_overlay:ModelDelegationRoutingOverlay"
+  - overlay_id: delegation_routing
+    key: local_endpoints.backends.{backend}.model_name
+    path: local_endpoints/backends/[backend_id={backend}]/model_name
+    document_model: "omnimarket.models.delegation.model_delegation_routing_overlay:ModelDelegationRoutingOverlay"
+  - overlay_id: delegation_routing
+    key: local_endpoints.backends.{backend}.placement
+    path: local_endpoints/backends/[backend_id={backend}]/placement
+    document_model: "omnimarket.models.delegation.model_delegation_routing_overlay:ModelDelegationRoutingOverlay"
+
+  # OMN-26868: the goal scope overlay's pull request lists, read by the landing controller and the throughput tick. A set of one list is
+  # validated against the whole document, so a malformed reference (not <repo>#<n>) or a wrong type is refused with nothing written. The
+  # goal_scope record is not listed by the loader, so the live-age bound does not apply; a set needs the record to exist, and no first
+  # document is declared, since the document's ruling has no default. The rows hold no secret: the lists are pull request references.
+  - overlay_id: goal_scope
+    loader_asserted: false
+    key: prerequisite_prs
+    path: prerequisite_prs
+    document_model: "omnimarket.models.overlay_documents.model_goal_scope_overlay:ModelGoalScopeOverlay"
+  - overlay_id: goal_scope
+    loader_asserted: false
+    key: in_scope_prs
+    path: in_scope_prs
+    document_model: "omnimarket.models.overlay_documents.model_goal_scope_overlay:ModelGoalScopeOverlay"
+  - overlay_id: goal_scope
+    loader_asserted: false
+    key: paused_prs
+    path: paused_prs
+    document_model: "omnimarket.models.overlay_documents.model_goal_scope_overlay:ModelGoalScopeOverlay"
 config:
   # The live record the set builds on must have been loaded within this many seconds: the loader asserts every overlay
   # each cycle, so an older record means the read did not reach the newest one, and a set built on it would replace newer settings.

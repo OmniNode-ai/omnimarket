@@ -16,7 +16,6 @@ import json
 import logging
 import os
 import subprocess
-import sys
 from collections.abc import Iterator
 from contextlib import ExitStack, contextmanager, suppress
 from datetime import UTC, datetime
@@ -28,6 +27,7 @@ from omnibase_core.cli.cli_user_config import user_config_path
 
 from omnimarket.handlers.delegation_hook_history import move_old_prompt_history
 from omnimarket.handlers.delegation_hook_switch import delegation_switch_enabled
+from omnimarket.handlers.onex_launcher import onex_argv
 from omnimarket.nodes.node_hook_delegate_effect.handlers.handler_hook_delegate import (
     read_switches,
     write_switches,
@@ -183,9 +183,8 @@ def _plan() -> ModelSetupPlan:
 
 
 def _switch(on: bool) -> None:
-    onex = str(Path(sys.executable).parent / "onex")
     subprocess.run(
-        [onex, "hooks", "enable" if on else "disable", _SWITCH],
+        [*onex_argv(), "hooks", "enable" if on else "disable", _SWITCH],
         check=True,
         capture_output=True,
         text=True,

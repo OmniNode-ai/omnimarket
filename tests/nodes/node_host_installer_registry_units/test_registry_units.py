@@ -610,6 +610,7 @@ def test_the_work_ledger_parity_receipt_unit_runs_its_node_module_hourly_with_th
     assert environment["ONEX_LEDGER_PARITY_FILE"].startswith(str(tmp_path / "omni"))
     for name in (
         "ONEX_LEDGER_COMMAND",
+        "ONEX_LEDGER_PARITY_VERB_COMMAND",
         "ONEX_LEDGER_PARITY_PYTHON",
         "ONEX_LEDGER_PARITY_OVERLAY",
         "ONEX_LEDGER_PARITY_ENV_FILE",
