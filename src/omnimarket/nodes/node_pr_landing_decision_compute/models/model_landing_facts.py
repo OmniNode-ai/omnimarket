@@ -252,6 +252,15 @@ class ModelLandingPrFacts(BaseModel):
             "class, every other PR the last class."
         ),
     )
+    landing_class: str | None = Field(
+        default=None,
+        description=(
+            "The landing class of the PR (OMN-27100): red_base_fix, shared_red, "
+            "delegation_customer, infra_unblocker or other. Its rank is its place in "
+            "``ModelLandingFacts.landing_priority``; None or a name the setting does not list "
+            "ranks last."
+        ),
+    )
     created_at: datetime
     parents: tuple[str, ...] = Field(
         default=(),
@@ -803,6 +812,14 @@ class ModelLandingFacts(BaseModel):
         description=(
             "owner/repo#n lifted out of a fixer HOLD by a scoped RELEASE: only these "
             "PRs dispatch inside a held repo; the rest of the repo stays held."
+        ),
+    )
+    landing_priority: tuple[str, ...] = Field(
+        default=(),
+        description=(
+            "The landing_priority setting read from the settings store (OMN-27100): landing "
+            "classes, highest first. Worker dispatch and merges follow it; empty means no "
+            "class ordering."
         ),
     )
     floor_breached_repos: tuple[str, ...] = Field(

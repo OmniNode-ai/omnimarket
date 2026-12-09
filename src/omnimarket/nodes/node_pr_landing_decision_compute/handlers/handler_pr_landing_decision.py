@@ -1703,7 +1703,19 @@ def _dispatch_causes(t: _Tick) -> None:
     floor = set(t.facts.floor_breached_repos)
     order = sorted(
         (t.causes[k] for k in t.formed),
-        key=lambda r: (r.repo not in floor, -len(r.members), r.key),
+        key=lambda r: (
+            min(
+                (
+                    _landing_rank(t, t.prs[m.pr].landing_class)
+                    for m in r.members
+                    if m.pr in t.prs
+                ),
+                default=len(t.facts.landing_priority),
+            ),
+            r.repo not in floor,
+            -len(r.members),
+            r.key,
+        ),
     )
     for rec in order:
         _try_dispatch_cause(t, t.causes[rec.key])
@@ -2461,6 +2473,12 @@ def _class_rank(p: ModelLandingPrFacts) -> int:
     return rules.classes.index(str(cls))
 
 
+def _landing_rank(t: _Tick, cls: str | None) -> int:
+    """Where a landing class stands in the ``landing_priority`` setting; 0 is first, a class it does not list is last (OMN-27100)."""
+    order = t.facts.landing_priority
+    return order.index(cls) if cls in order else len(order)
+
+
 def _cause_fix_prs(t: _Tick) -> set[str]:
     """The PRs that are the fix a shared cause is waiting on."""
     return {
@@ -2472,8 +2490,8 @@ def _cause_fix_prs(t: _Tick) -> set[str]:
 
 def _priority(
     t: _Tick, p: ModelLandingPrFacts, cause_fixes: set[str]
-) -> tuple[bool, bool, bool, int, int, datetime, str]:
-    """R4: a shared-red cause PR first, green and mergeable, a cause fix, chain root by PRs unblocked, lane priority class, age.
+) -> tuple[int, bool, bool, bool, int, int, datetime, str]:
+    """OMN-27100: the landing_priority class first (red base fix, shared red, delegation, unblockers, the rest, as the store declares). R4: a shared-red cause PR first, green and mergeable, a cause fix, chain root by PRs unblocked, lane priority class, age.
 
     A PR flagged ``shared_red_cause`` is decided before every other PR on the tick, so
     it takes the lease, the runtime token and the worker slots first: the PRs held red by
@@ -2485,6 +2503,7 @@ def _priority(
         if q.state is EnumLandingPrState.OPEN and p.pr in q.parents
     )
     return (
+        _landing_rank(t, p.landing_class),
         not p.shared_red_cause,
         not _mergeable(p),
         p.pr not in cause_fixes,

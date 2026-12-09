@@ -224,6 +224,15 @@ settable_settings:
     key: cache_seconds
     path: cache_seconds
     document_model: "omnimarket.models.overlay_documents.model_goal_scope_ticket_rule_overlay:ModelGoalScopeTicketRuleOverlay"
+  # OMN-27100: the landing controller's dispatch and merge order, highest first: red_base_fix, shared_red, delegation_customer,
+  # infra_unblocker, other. A set of the list is validated against the whole overlay document, so a list that drops, repeats or
+  # invents a class is refused with nothing written. The row holds no secret.
+  - overlay_id: landing_priority
+    loader_asserted: false
+    key: landing_priority
+    path: landing_priority
+    document_model: "omnimarket.models.overlay_documents.model_landing_priority_overlay:ModelLandingPriorityOverlay"
+    first_document: {overlay_version: "1.0.0", ticket: OMN-27100}
   # OMN-20266: where this deployment's store keeps the secret a declared reference (llm.<provider>.<name>) names: a map of alias to an
   # /shared/env path, read by node_secret_store_effect from the store-rendered overlay. The value is a path, never a secret; anything
   # that is not an /shared/env path is refused. The set replaces the whole map.
