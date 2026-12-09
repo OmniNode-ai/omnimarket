@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import heapq
 import math
-import os
 import re
 import sqlite3
 import struct
@@ -28,6 +27,9 @@ from omnimarket.models.work_ledger_graph.model_work_ledger_graph import (
 from omnimarket.models.work_ledger_graph.model_work_ledger_similarity import (
     EnumLedgerSimilarityOperation,
     ModelLedgerSimilarityHit,
+)
+from omnimarket.nodes.node_work_ledger_graph_query_effect.handlers.contract_env import (
+    read_declared_env,
 )
 from omnimarket.nodes.node_work_ledger_graph_query_effect.handlers.work_ledger_similarity_projection import (
     LedgerSimilarityPageReader,
@@ -69,7 +71,7 @@ class _EmbeddingResponse(BaseModel):
 
 
 def _local_base_url() -> str:
-    raw_url = os.environ.get("LLM_EMBEDDING_URL", "")
+    raw_url = read_declared_env("LLM_EMBEDDING_URL") or ""
     try:
         url = urlsplit(raw_url)
         address = ip_address(url.hostname or "")
@@ -90,10 +92,10 @@ def _local_base_url() -> str:
 
 
 def _index_path() -> Path:
-    configured = os.environ.get("WORK_LEDGER_VECTOR_INDEX_PATH")
+    configured = read_declared_env("WORK_LEDGER_VECTOR_INDEX_PATH")
     if configured:
         return Path(configured)
-    state_dir = os.environ.get("ONEX_STATE_DIR")
+    state_dir = read_declared_env("ONEX_STATE_DIR")
     if not state_dir:
         raise ValueError("WORK_LEDGER_VECTOR_INDEX_PATH or ONEX_STATE_DIR must be set")
     return Path(state_dir) / "work-ledger-vectors.sqlite"

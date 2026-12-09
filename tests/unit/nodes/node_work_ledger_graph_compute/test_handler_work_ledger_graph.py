@@ -63,7 +63,7 @@ ROWS = (
     ),
     _row(
         4,
-        "2026-11-17T10:07:00Z | CLAIM | lane=cause-1 | cause=cause:x | check=Lint,Tests | prs=omnimarket#7,overlays#9 | text",
+        "2026-11-17T10:07:00Z | CLAIM | lane=cause-1 | cause=cause:x | check=Lint,Tests | prs=omnimarket#7,omnibase_core#9 | text",
     ),
     _row(
         5,
@@ -123,7 +123,7 @@ def test_edges_come_from_cells() -> None:
     assert ("r2", EnumLedgerEdgeKind.NAMES_PR, "pr:omnimarket#7") in edges
     assert ("r4", EnumLedgerEdgeKind.NAMES_CHECK, "check:Lint") in edges
     assert ("r4", EnumLedgerEdgeKind.NAMES_CHECK, "check:Tests") in edges
-    assert ("r4", EnumLedgerEdgeKind.NAMES_PR, "pr:overlays#9") in edges
+    assert ("r4", EnumLedgerEdgeKind.NAMES_PR, "pr:omnibase_core#9") in edges
     assert ("r6", EnumLedgerEdgeKind.MSG_TO, "lane:landing-controller") in edges
     assert graph.row_count == 6
 

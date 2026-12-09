@@ -45,9 +45,13 @@ config:
     description: Connection string for read-only work ledger projection pages.
     required: false
   WORK_LEDGER_VECTOR_INDEX_PATH:
+    env_var: WORK_LEDGER_VECTOR_INDEX_PATH
+    default: ""
     description: Optional SQLite index path. Defaults to work-ledger-vectors.sqlite in ONEX_STATE_DIR.
     required: false
   ONEX_STATE_DIR:
+    env_var: ONEX_STATE_DIR
+    default: ""
     description: Runtime state directory used for the default vector index path.
     required: false
 handler:
