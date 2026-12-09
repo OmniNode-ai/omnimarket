@@ -7,6 +7,7 @@ summary: >-
   A user's runtime connects out and long-polls GET /v1/gateway/commands/pull for the commands addressed to its own
   runtime id under its own tenant; the cloud side addresses a runtime with POST send; the runtime-side poller hands a
   delegation step to the local inference node and returns the answer and a receipt naming the model.
+delivers: ["AC1", "AC2", "AC3"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -61,5 +62,5 @@ dod_evidence:
     binds_ac: ["AC3"]
     checks:
       - check_type: "command"
-        check_value: "bash -c 'gh api \"repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_gateway_command_door_effect/runtime_poller.py?ref=$(git rev-parse HEAD)\" --jq .content | base64 -d | grep -c RuntimePoller'"
+        check_value: "grep -c 'class RuntimePoller' src/omnimarket/nodes/node_gateway_command_door_effect/runtime_poller.py"
         cwd: "."
