@@ -14,6 +14,7 @@ from pathlib import Path
 
 import pytest
 
+from omnimarket.models.ticket_closer import ModelCloserCandidate
 from omnimarket.nodes.node_dod_closeout_sweep_compute.handlers.closer_scope_overlay import (
     load_scope_overlay,
 )
@@ -145,10 +146,12 @@ def test_union_adds_the_watcher_candidates_to_the_contract_source(
     class Empty:
         unread_repositories: tuple[str, ...] = ()
 
-        def candidates(self, now: datetime, limit: int) -> list[object] | None:
+        def candidates(
+            self, now: datetime, limit: int
+        ) -> list[ModelCloserCandidate] | None:
             return []
 
-    union = UnionCandidateSource(Empty(), watcher)  # type: ignore[arg-type]
+    union = UnionCandidateSource(Empty(), watcher)
     found = union.candidates(NOW, 10)
     assert found is not None
     assert [c.ticket_id for c in found] == ["OMN-23277"]
@@ -163,5 +166,5 @@ def test_union_is_unread_only_when_both_sources_are_unread(tmp_path: Path) -> No
         def candidates(self, now: datetime, limit: int) -> None:
             return None
 
-    union = UnionCandidateSource(Down(), unread)  # type: ignore[arg-type]
+    union = UnionCandidateSource(Down(), unread)
     assert union.candidates(NOW, 10) is None
