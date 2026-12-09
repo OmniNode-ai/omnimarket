@@ -5,7 +5,7 @@
 The workflow body orders the activities and holds no other logic: each ticket activity reads the ticket, runs
 dod_verify, reads the integration ledger, calls the one eligibility rule and writes the decision. A ticket activity
 that fails is retried by Temporal on its own; the tickets already finished are in the run's history and never run
-again. A run is started by the 2-hour schedule or by a SEEN RUNNING mark (signal-with-start, one workflow per change).
+again, and a ticket that fails its last attempt is recorded in the decision list with its error while the run goes on. A run is started by the 2-hour schedule or by a SEEN RUNNING mark (signal-with-start, one workflow per change).
 """
 
 from __future__ import annotations
@@ -14,6 +14,7 @@ from datetime import timedelta
 
 from temporalio import activity, workflow
 from temporalio.common import RetryPolicy
+from temporalio.exceptions import ActivityError
 
 with workflow.unsafe.imports_passed_through():
     from omnimarket.models.temporal_run_bounds import ACTIVITY_SCHEDULE_TO_START
@@ -21,6 +22,8 @@ with workflow.unsafe.imports_passed_through():
         ProtocolSprintCloserSources,
     )
     from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer import (
+        EnumCloserAction,
+        EnumCloserVerdict,
         ModelSprintCloserPlan,
         ModelSprintCloserRunResult,
         ModelTicketOutcome,
@@ -79,14 +82,30 @@ class SprintCloserWorkflow:
         )
         outcomes: list[ModelTicketOutcome] = []
         for ticket_id in ids:
-            raw: str = await workflow.execute_activity(
-                TICKET_ACTIVITY,
-                args=[plan_json, ticket_id],
-                start_to_close_timeout=timeout,
-                schedule_to_start_timeout=ACTIVITY_SCHEDULE_TO_START,
-                retry_policy=retry,
-                result_type=str,
-            )
+            try:
+                raw: str = await workflow.execute_activity(
+                    TICKET_ACTIVITY,
+                    args=[plan_json, ticket_id],
+                    start_to_close_timeout=timeout,
+                    schedule_to_start_timeout=ACTIVITY_SCHEDULE_TO_START,
+                    retry_policy=retry,
+                    result_type=str,
+                )
+            except ActivityError as exc:
+                # The ticket activity used all its attempts. Record it and go on: one unreadable ticket must not
+                # end the run before the other tickets are read or leave the run with no decision list.
+                cause = exc.cause or exc
+                outcomes.append(
+                    ModelTicketOutcome(
+                        ticket_id=ticket_id,
+                        verdict=EnumCloserVerdict.LEAVE,
+                        action=EnumCloserAction.NO_CHANGE,
+                        missing=("ticket activity failed after its last attempt",),
+                        dry_run=plan.dry_run,
+                        error=str(cause)[:500],
+                    )
+                )
+                continue
             outcomes.append(ModelTicketOutcome.model_validate_json(raw))
         return ModelSprintCloserRunResult(
             workflow_id=workflow.info().workflow_id,

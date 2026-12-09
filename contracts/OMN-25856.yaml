@@ -2,6 +2,7 @@ schema_version: 1.0.0
 ticket_id: OMN-25856
 title: A timed-out DoD verify command check kills its whole process tree
 summary: The evidence collector runs each command check in its own process group and kills the group when the check times out, so a check's uv and pytest children no longer outlive it inside the runtime container.
+delivers: [AC4]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -378,7 +379,7 @@ dod_evidence:
   execution_scope: local_done_gate
   checks:
   - check_type: command
-    check_value: onex scm pr-view OmniNode-ai/omnimarket#6335 | grep -q '"state":"MERGED"'
+    check_value: env PYTHONDONTWRITEBYTECODE=1 onex scm pr-view OmniNode-ai/omnimarket#6335 | grep -q '"state":"MERGED"'
     cwd: .
 - id: dod-omn25856-ac5-hosted-shape
   description: 'Hosted shape of AC5: the contract reads omnimarket 6335 as merged at the local Done gate and binds no local-gate item to a criterion. The clean-review and h053 alarm-check halves of AC5 stay settled by that pull request and its own checks. The tests also read ci.yml and the pre-commit configuration, which the verifier does not lay over the merge base, so the control fails there (no Closer criteria bindings step, no closer-criteria-bindings hook).'
@@ -389,3 +390,35 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/unit/contracts/test_omn25856_criteria_bindings_current.py -q --no-cov -n 0 -p no:randomly -k "local_done_gate or ac5 or 6335"
     cwd: .
+- id: dod-omn25856-closer-by-pr-decision
+  description: A merged pull request that names the ticket closes it, an epic or a ticket with another open pull request stays open, and acceptance criteria are a report, never a gate. The tests fail on a decision that gates on criteria.
+  source: manual
+  binds_ac:
+  - AC4
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_dod_closeout_sweep_compute/test_closer_by_pr_dod_closeout_sweep_compute.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn25856-closer-by-pr-integration-proof
+  description: Run the closer decision tests on a lab host at the pushed head.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-25856-closer --kind test -- uv run --frozen pytest tests/nodes/node_dod_closeout_sweep_compute/test_closer_by_pr_dod_closeout_sweep_compute.py -q --no-cov -n 0 -p no:randomly
+- id: dod-omn25856-watcher-candidates
+  description: A ticket whose change the watcher recorded as merged, not Done or Canceled and with no other open pull request, is a closer candidate with no contract file and no clone read; a Done, Canceled or still-open one is not. At the merge base the source module does not exist, so this fails.
+  source: manual
+  binds_ac:
+  - AC4
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_ticket_closer_scheduled_effect/test_watcher_merged_candidate_source.py tests/nodes/node_ticket_closer_scheduled_effect/test_bound_profile.py -q --no-cov -n 0 -p no:randomly --tb=line
+    cwd: .
+- id: dod-omn25856-watcher-candidates-integration-proof
+  description: Run the watcher candidate source tests on a lab host at the pushed head.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-25856-watcher --kind test -- uv run --frozen pytest tests/nodes/node_ticket_closer_scheduled_effect/test_watcher_merged_candidate_source.py -q --no-cov -n 0 -p no:randomly
