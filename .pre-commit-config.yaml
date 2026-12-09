@@ -277,7 +277,7 @@ repos:
   # shared baseline at omnibase_core/src/omnibase_core/validation/baselines/canonical_inference_baseline.json;
   # baseline is burn-down only. Suppression: # canonical-inference-ok: <reason>
   - repo: https://github.com/OmniNode-ai/omnibase_core
-    rev: 940d2f2ab44d2f455a607926674b90ecbc9b74ba # pragma: allowlist secret
+    rev: 6b3bad5d94763853c17b93c155378ca310fe4f55 # pragma: allowlist secret
     hooks:
       - id: check-canonical-inference
         require_serial: true
@@ -330,7 +330,7 @@ repos:
   # The canonical-file-shape hook runs the node_canonical_file_shape_check_compute entry
   # (hook id unchanged), pinned to an omnibase_core dev-merge tag. Its own block below.
   - repo: https://github.com/OmniNode-ai/omnibase_core
-    rev: dev-20261029151319-6e0a5eee541a
+    rev: dev-20261102220633-94e1a6ca2a62
     hooks:
       - id: canonical-file-shape
         args: [--rules, file-shape]
@@ -2304,6 +2304,23 @@ repos:
         language: system
         pass_filenames: false
         files: ^(src/omnimarket/(models/(model_work_ledger_bus_mirror_request\.py|work_ledger_append/)|nodes/(node_work_ledger_bus_mirror/|node_lab_work_unit_effect/|node_work_ledger_append_effect/)|lab_work/|work_ledger_bus/)|tests/unit/(nodes/node_work_ledger_bus_mirror/|work_ledger_bus/)|tests/ci/test_lab_work_receipt_gates\.py|contracts/OMN-20278\.yaml|\.pre-commit-config\.yaml|\.github/workflows/ci\.yml)
+        stages: [pre-commit]
+
+      # OMN-25856: paired with the integration-proof and criteria checks in ci.yml.
+      - id: closer-lab-work-checks
+        name: Closer lab-work integration-proof commands
+        entry: uv run --frozen pytest tests/ci/test_omn25856_lab_work_checks_bus_lane.py -q --no-cov -n 0 -p no:randomly
+        language: system
+        pass_filenames: false
+        files: ^(contracts/OMN-\d+\.yaml$|src/omnimarket/(lab_work|nodes/node_lab_work_unit_effect)/|tests/ci/test_omn25856_lab_work_checks_bus_lane\.py$|\.pre-commit-config\.yaml$|\.github/workflows/ci\.yml$)
+        stages: [pre-commit]
+
+      - id: closer-criteria-bindings
+        name: Closer criteria bindings
+        entry: uv run --frozen pytest tests/unit/contracts/test_omn25856_criteria_bindings_current.py -q --no-cov -n 0 -p no:randomly
+        language: system
+        pass_filenames: false
+        files: ^(contracts/OMN-(25912|26121|26678)\.yaml$|src/omnimarket/nodes/node_dod_verify/|tests/unit/contracts/(test_omn25856_criteria_bindings_current\.py$|fixtures_omn25856/)|\.pre-commit-config\.yaml$|\.github/workflows/ci\.yml$)
         stages: [pre-commit]
 
       - id: work-ledger-principal-auth

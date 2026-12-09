@@ -1,0 +1,60 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-27018"
+title: "The lane brief check refuses a brief that cites a launching-host-only report path instead of carrying its sections inline"
+summary: >-
+  The omnimarket brief gate: a brief that cites a local report path (under .claude_scratch/reports/ or /Users/) is
+  refused, naming the path, unless it carries the report's Problem, Root cause and Smallest fix sections inline or
+  declares a Host-local inputs line, so a lane on another host never starts from a file it cannot read.
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn27018-report-path-gate"
+    statement: >-
+      A brief that cites a report path the lane's host lacks is refused at the brief prerequisites check.
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: the lane brief check refuses a brief whose text cites a report path that exists only on the launching host and names the path in its refusal -- falsifier: uv run pytest on the brief check's test for a brief citing a launching-host-only report path, which fails on the merge base and passes on the fix"
+      - id: "AC2"
+        statement: "AC2: a brief that carries the report's sections inline passes the same check -- falsifier: uv run pytest on the paired passing case in the same test file"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn27018-refusal-names-path"
+    description: >-
+      AC1: the brief prerequisites handler refuses a brief citing a launching-host-only report path with no inline
+      sections and no Host-local inputs, and the refusal names the path; these tests fail at the merge base
+      (DID NOT RAISE) and pass on the head.
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_brief_prerequisites_compute/test_brief_prerequisites.py -q --no-cov -k 'cited_local_report_without_inline_sections_refuses or refusal_names_the_launching_host_report_path'"
+        cwd: "."
+  - id: "dod-omn27018-inline-sections-pass"
+    description: >-
+      AC2: the paired case in the same test file: the same cited report path is refused bare and passes once the brief
+      carries the Problem, Root cause and Smallest fix sections inline; it fails at the merge base (the bare brief is not
+      refused there) and passes on the head. The inline-only passing cases pass at the merge base too, so they cannot
+      be the bound control.
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_brief_prerequisites_compute/test_brief_prerequisites.py -q --no-cov -k inline_sections_turn_a_refused_report_path_into_a_pass"
+        cwd: "."
+  - id: "dod-omn27018-integration-proof"
+    description: >-
+      The pushed head ran the brief prerequisites tests on a lab host through the lab work runner and exited 0. Hosted CI
+      cannot reach the lab, so only the local Done gate runs this check.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27018 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_brief_prerequisites_compute -q --no-cov'
+        cwd: "."

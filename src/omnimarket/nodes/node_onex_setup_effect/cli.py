@@ -27,6 +27,7 @@ from omnibase_core.errors.model_onex_error import ModelOnexError
 from omnibase_core.models.event_bus.model_run_node_hosted import ModelRunNodeHosted
 from pydantic import SecretStr
 
+from omnimarket.handlers.cli_failure import fail
 from omnimarket.handlers.handler_endpoint_catalog import HandlerEndpointCatalog
 from omnimarket.handlers.handler_endpoint_probe import HandlerModelProbe
 from omnimarket.handlers.routing import byok_provider_backends
@@ -124,7 +125,8 @@ def _run_through_runtime(request: ModelOnexSetupRequest) -> ModelOnexSetupResult
     try:
         produced = ModelRunNodeHosted.run(NODE_NAME, contract_path, payload, timeout_s)
     except ModelOnexError as error:
-        raise click.ClickException(error.message) from error
+        # The runtime's own text names paths and exception types: kept for support only.
+        fail("setup_runtime_failed", command="onex setup", detail=error.message)
     finally:
         discard_key(token)
     return ModelOnexSetupResult.model_validate(produced)
@@ -325,7 +327,7 @@ def linked_workspace_notice(workspace: Path) -> str | None:
 @click.option(
     "--url",
     default=None,
-    help="Base URL of an already running server; required for local and openai_compatible.",
+    help="Base URL of an already running server; required for Local Model and OpenAI-compatible.",
 )
 @click.option(
     "--endpoint-auth",
@@ -336,7 +338,7 @@ def linked_workspace_notice(workspace: Path) -> str | None:
 @click.option(
     "--preflight-only",
     is_flag=True,
-    help="Read this machine's requirements and exit without installing or changing files.",
+    help="Read this computer's requirements and exit without installing or changing files.",
 )
 @click.option(
     "--json", "json_output", is_flag=True, help="Emit only the typed result on stdout."
@@ -366,7 +368,7 @@ def linked_workspace_notice(workspace: Path) -> str | None:
 @click.option(
     "--developer",
     is_flag=True,
-    help="Use the developer ONEX plugin profile from the selected workspace.",
+    help="Use the developer onex plugin profile from the selected workspace.",
 )
 @click.option(
     "--yes",
@@ -403,7 +405,7 @@ def setup_command(
     completion_name: str | None,
     set_aside: bool,
 ) -> None:
-    """Set up this machine for ONEX: the first command for a new developer.
+    """Set up this computer for onex: the first command for a new developer.
 
     Choose components, provider models, and the workspace, then review the plan.
     Existing versioned choices are reused. --action verify observes the selected

@@ -71,8 +71,10 @@ def _store(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
         (
             "openai",
             _OPENAI_KEY,
-            ["gpt-5.5", "gpt-4.1-mini", "gpt-4.1-nano"],
-            "gpt-4.1-nano",
+            # Amended 2026-12-06 (OMN-26620 Amendment 23, item 12): the cheapest
+            # model OpenAI documents is gpt-6-luna; gpt-4.1-nano is shut down.
+            ["stub-chat-model", "gpt-6.1-terra", "gpt-6-luna"],
+            "gpt-6-luna",
         ),
     ],
 )

@@ -10,7 +10,11 @@ import shutil
 from pathlib import Path
 
 import pytest
+import yaml
 
+from omnimarket.handlers.routing.routing_tiers_path import (
+    ROUTING_TIERS_PACKAGED_DEFAULT_PATH,
+)
 from omnimarket.nodes.node_memory_pilot_effect.handlers import (
     handler_memory_pilot_run as run_module,
 )
@@ -72,6 +76,23 @@ def test_stage2_is_frozen_and_a_changed_question_breaks_the_freeze(
     (copy / "questions.json").write_text(json.dumps(changed), encoding="utf-8")
     with pytest.raises(PilotNotFrozenError, match=r"questions\.json changed"):
         verify_frozen(copy, _stage2_hash())
+
+
+def test_stage2_bar_names_no_served_model_id() -> None:
+    """The frozen bar is product source: the model the run asked is the overlay's fact, not the bar's (OMN-19184)."""
+    bar = json.loads((STAGE2_DIR / "bar.json").read_text(encoding="utf-8"))
+    assert bar["models"]["chat"].endswith("(named by the contract overlay)")
+    # The served ids are the packaged ladder's own (registry read, never spelled here);
+    # the bar names its models by role, so no served id may appear in it.
+    tiers = yaml.safe_load(
+        ROUTING_TIERS_PACKAGED_DEFAULT_PATH.read_text(encoding="utf-8")
+    )
+    served_ids = [
+        str(model["id"]) for tier in tiers["tiers"] for model in tier["models"]
+    ]
+    assert served_ids
+    dumped = json.dumps(bar).lower()
+    assert all(model_id.lower() not in dumped for model_id in served_ids)
 
 
 def test_stage2_questions_have_known_answers_and_the_shape_the_bar_names() -> None:

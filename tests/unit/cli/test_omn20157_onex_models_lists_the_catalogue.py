@@ -231,7 +231,8 @@ class TestModelsAddGlm:
         result = _add()
 
         assert result.exit_code != 0
-        assert "BYOK_CODING_PLAN_NOT_PERMITTED" in result.output
+        assert "BYOK_CODING_PLAN_NOT_PERMITTED" not in result.output
+        assert "Coding Plan" in result.output
         assert "Nothing was stored." in result.output
         assert asyncio.run(LocalByokCredentialStore().list_keys()) == []
         assert "glm" not in registered_local_byok_providers()

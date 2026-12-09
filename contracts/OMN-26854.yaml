@@ -1,0 +1,53 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+---
+schema_version: "1.0.0"
+ticket_id: OMN-26854
+title: "omnimarket's dep-health-gate and auto-merge workflows run on pull_request only for base branches dev and main"
+summary: The two repo-evidence consumer workflows carry branches [dev, main] under pull_request, so a pull request with any other base no longer waits 43 minutes for a producer verdict that never comes. The producer workflow is unchanged.
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn26854-consumer-base-branch
+    statement: The consumer workflows dep-health-gate.yml and auto-merge.yml run on pull_request only for base branches dev and main; the producer call-repo-evidence-gate.yml is unchanged.
+    acceptance:
+      - id: AC1
+        statement: "AC1: both workflow files carry branches: [dev, main] under pull_request and the producer workflow is unchanged -- falsifier: uv run pytest tests/test_repo_evidence_consumer_base_branch_omn19998.py plus git diff --stat limited to the two consumer files"
+      - id: AC2
+        statement: "AC2: a PR event with base dev runs the job and one with base integration/foo is skipped -- falsifier: uv run pytest on the workflow event dry-read test for both bases, with actionlint or a YAML parse on the lab host"
+      - id: AC3
+        statement: "AC3: the commit message and the PR body each carry the Umbrella evidence line in the form the ticket-contract-prerequisite hook accepts -- falsifier: hook-preflight run with PR_BODY set exits 0 on the commit"
+evidence_requirements:
+  - kind: tests
+    description: The consumer base-branch test, which fails on the base and passes at the fix.
+    command: uv run pytest tests/test_repo_evidence_consumer_base_branch_omn19998.py -q --no-cov
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn26854-ac1-consumer-filter
+    description: "Both consumer workflows declare branches [dev, main] under pull_request and the producer still declares [dev, main]; 6 of the 11 cases fail on the base."
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/test_repo_evidence_consumer_base_branch_omn19998.py -q --no-cov -k "filters_pull_request or producer"
+        cwd: .
+  - id: dod-omn26854-ac2-event-dry-read
+    description: "A pull_request event with base dev or main starts both consumers and one with base integration/foo or release/1.0 does not; fails on the base."
+    source: manual
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/test_repo_evidence_consumer_base_branch_omn19998.py -q --no-cov -k "known_good or known_bad"
+        cwd: .
+  - id: dod-omn26854-ac3-umbrella-line
+    description: "The Umbrella evidence line carried in the commit message and PR body parses in the form the ticket-contract-prerequisite hook accepts, a line with no reason does not, and the line names a change the tree carries (both consumer filters); fails on the base because the consumer filters are absent there."
+    source: manual
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/test_repo_evidence_consumer_base_branch_omn19998.py -q --no-cov -k "umbrella or ac3"
+        cwd: .
