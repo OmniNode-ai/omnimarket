@@ -1,0 +1,80 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# ONEX Node Contract - C11 check trigger (OMN-26963)
+#
+# The cadence of the C11 negative-paths check. omnibase_infra's node_c11_negative_paths_effect runs the probe when it
+# receives the command and publishes its verdict; it owns no schedule. This node is the schedule: a host timer tick
+# publishes one command on the topic the consumer subscribes to.
+name: node_c11_check_trigger_effect
+contract_name: node_c11_check_trigger_effect
+node_name: node_c11_check_trigger_effect
+node_type: EFFECT_GENERIC
+# A host-timer tick publishes the command and subscribes to nothing, like the C30 and C31 probe tick nodes.
+lifecycle: experimental
+contract_version: {major: 1, minor: 0, patch: 0}
+node_version: {major: 1, minor: 0, patch: 0}
+description: >
+  Publishes the C11 negative-paths check command once per host timer tick, from the inputs the unit's environment
+  file names. A tick missing an input publishes nothing and exits 3, so a silent unit reads as a fault, never a pass.
+
+handler:
+  module: omnimarket.nodes.node_c11_check_trigger_effect.handlers.handler_c11_check_trigger
+  class: HandlerC11CheckTrigger
+  input_model: omnimarket.nodes.node_c11_check_trigger_effect.models.model_c11_check_trigger.ModelC11CheckTriggerRequest
+
+# HandlerC11CheckTrigger takes the bus publisher as a constructor parameter, which boot-time auto-wiring cannot supply, so
+# the node declares no handler_routing: the tick constructs the handler in process.
+in_process_handlers:
+  c11_check_trigger:
+    handler:
+      module: "omnimarket.nodes.node_c11_check_trigger_effect.handlers.handler_c11_check_trigger"
+      class: "HandlerC11CheckTrigger"
+
+input_model:
+  name: ModelC11CheckTriggerRequest
+  module: omnimarket.nodes.node_c11_check_trigger_effect.models.model_c11_check_trigger
+  description: The gateway URL, credential variable name, other-tenant slug and timeouts the unit's environment file names.
+output_model:
+  name: ModelC11CheckTriggerResult
+  module: omnimarket.nodes.node_c11_check_trigger_effect.models.model_c11_check_trigger
+  description: Whether the bus accepted the command, the topic and the event id.
+
+event_bus:
+  subscribe_topics: []
+  publish_topics:
+    - onex.cmd.platform.c11-negative-paths-check.v1
+externally_produced_topics: []
+# Consumed by omnibase_infra node_c11_negative_paths_effect, which runs the probe and publishes
+# onex.evt.platform.c11-negative-paths-checked.v1. The sweep reads plain topic strings.
+externally_consumed_topics:
+  - onex.cmd.platform.c11-negative-paths-check.v1
+
+# The tick publishes the check command on the topic under the runtime's broker login.
+broker_acl_grants:
+  - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.platform.c11-negative-paths-check.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.platform.c11-negative-paths-check.v1, operation: DESCRIBE}
+
+descriptor:
+  node_archetype: effect
+  purity: impure
+  idempotent: false
+  side_effects: [bus-publish, file-write]
+  timeout_ms: 60000
+  runtime_profiles: [effects]
+
+runtime_dispatch:
+  # Every 1800 s one host timer tick runs the tick module on a lab host (the unit is declared in the host installer's contract).
+  external_trigger: One host timer tick publishes one C11 check command.
+  host_unit:
+    unit: c11-negative-paths-check-systemd
+
+dod_evidence:
+  PYTEST:
+    description: "the command is the consumer's request shape, missing input publishes nothing, and the unit is declared"
+    command: "uv run pytest tests/unit/nodes/node_c11_check_trigger_effect -q --no-cov"
+    pass_criteria: "all trigger and unit tests pass"
+
+metadata:
+  transport_type: kafka
