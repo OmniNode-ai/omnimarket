@@ -227,6 +227,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.probe:
         sys.stdout.write(json.dumps({"status": PROBE_STATUS}, sort_keys=True) + "\n")
         return 0
+    code: int
+    line: dict[str, object]
     try:
         overlay = load_bus_tick_overlay()
     except ValueError as exc:
