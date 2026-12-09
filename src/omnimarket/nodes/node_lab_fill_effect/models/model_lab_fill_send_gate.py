@@ -32,14 +32,21 @@ def _send_gate_block() -> dict[str, object]:
     return dict(block)
 
 
+def _send_gate_strings(key: str) -> tuple[str, ...]:
+    values = _send_gate_block().get(key) or ()
+    if not isinstance(values, list | tuple):
+        return ()
+    return tuple(str(v) for v in values)
+
+
 def _load_fact_hosts() -> tuple[str, ...]:
     """The hosts whose facts a brief may cite and that only some lab hosts reach, read from ``send_gate`` in contract.yaml."""
-    return tuple(str(h) for h in _send_gate_block().get("fact_hosts", ()))  # type: ignore[attr-defined]
+    return _send_gate_strings("fact_hosts")
 
 
 def _load_mac_bound_patterns() -> tuple[str, ...]:
     """Regexes for a brief whose step only the operator Mac can do, read from ``send_gate`` in contract.yaml."""
-    return tuple(str(p) for p in _send_gate_block().get("mac_bound_patterns", ()))  # type: ignore[attr-defined]
+    return _send_gate_strings("mac_bound_patterns")
 
 
 DEFAULT_FACT_HOSTS: tuple[str, ...] = _load_fact_hosts()
