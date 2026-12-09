@@ -249,9 +249,8 @@ def test_two_hosts_on_one_broker_one_serves_and_the_next_tick_reads_its_state() 
             other = "h053" if served == ["h051"] else "h051"
             record_facts(log, base.tick + 1)
             request_once(overlay, requested_by="test", log=log)
-            one_pass(other)
-
-            code, line = lines[other]
+            # this thread already holds the binding
+            code, line = run_once(overlay, environ={"ONEX_HOST_NAME": other})
             ticks = line["ticks"]
             assert isinstance(ticks, list)
             assert (code, line["status"]) == (0, "served"), line
