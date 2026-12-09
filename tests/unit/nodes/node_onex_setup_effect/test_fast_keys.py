@@ -42,7 +42,7 @@ def _burst(app: OnexTui, keys: str) -> None:
         app.post_message(events.Key(_NAMED.get(char, char), char))
 
 
-async def _run(keys: str) -> object:
+async def _run(keys: str, want: type) -> object:
     app = OnexTui(
         root=_root,
         runner=_Runner([], by_command=_selected_rows(connection=False)),
@@ -53,27 +53,33 @@ async def _run(keys: str) -> object:
             await pilot.pause()
         _burst(app, keys)
         # A loaded runner opens screens later than a fixed count of pauses
-        # allows (12 pauses of 10 ms read the screen before the second screen
-        # of K2 had opened): wait until the screen has held still for half a
-        # second of wall time, and give up after twenty.
+        # allows (Tests (Split 13/20) read the main screen before the second
+        # screen of K2 had opened): wait, up to twenty seconds of wall time,
+        # until the screen the keys lead to is up, then until it has held still
+        # for 12 pauses in a row. A swallowed command never opens it.
         loop = asyncio.get_running_loop()
         started = loop.time()
-        seen, since = app.screen, started
-        while loop.time() - started < 20.0:
+        while not isinstance(app.screen, want) and loop.time() - started < 20.0:
             await pilot.pause(0.01)
-            now = loop.time()
-            if app.screen is not seen:
-                seen, since = app.screen, now
-            elif now - since >= 0.5:
-                break
+        held, seen = 0, app.screen
+        for _ in range(400):
+            await pilot.pause(0.01)
+            if app.screen is seen:
+                held += 1
+                if held >= 12:
+                    break
+            else:
+                held, seen = 0, app.screen
         return app.screen
 
 
 async def test_tabs_typed_right_after_enter_move_between_tabs() -> None:
     """K1."""
-    assert isinstance(await _run("/model\r\t\t"), DashboardScreen)
+    assert isinstance(await _run("/model\r\t\t", DashboardScreen), DashboardScreen)
 
 
 async def test_esc_and_a_command_typed_right_after_enter() -> None:
     """K2."""
-    assert isinstance(await _run("/dashboard\r\x1b/delegation\r"), DelegationScreen)
+    assert isinstance(
+        await _run("/dashboard\r\x1b/delegation\r", DelegationScreen), DelegationScreen
+    )
