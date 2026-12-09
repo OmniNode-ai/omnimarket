@@ -153,6 +153,36 @@ def acting_user(docker_host: str | None) -> str:
     return getpass.getuser()
 
 
+_LAB_RUN_DIR_RE = re.compile(r"^(/.+/lab-run/runs/lw-[0-9a-f]{8,})/")
+
+
+def orphaned_run_directory(paths: Sequence[str]) -> str:
+    """The one lab-run run directory every compose file lies in, when it is gone (OMN-19998).
+
+    A lab-run job runs in its own ``.../lab-run/runs/lw-<id>/`` directory, which is removed when the
+    job ends. A stack whose every compose file lies in one such directory that no longer exists was
+    started by a finished job, which is the ownership proof an unleased stack otherwise lacks. Any
+    file elsewhere, two run directories, a run directory that exists, or a runs root that cannot be
+    read (so its absence proves nothing) is "": the stack stays unleased."""
+    matches = [_LAB_RUN_DIR_RE.match(path) for path in paths]
+    found = {m.group(1) for m in matches if m}
+    if not paths or len(found) != 1 or not all(matches):
+        return ""
+    run_dir = found.pop()
+    try:
+        os.lstat(run_dir)
+        return ""
+    except FileNotFoundError:
+        pass
+    except OSError:
+        return ""
+    try:
+        os.lstat(os.path.dirname(run_dir))
+    except OSError:
+        return ""
+    return run_dir
+
+
 def foreign_config_paths(paths: Sequence[str], user: str) -> list[str]:
     """Config files under a home directory that is not `user`'s (reported by home, not path)."""
     foreign: set[str] = set()

@@ -10,17 +10,12 @@ import re
 from enum import StrEnum, unique
 from hashlib import sha256
 
-import jsonschema
-import jsonschema.validators
 from omnibase_core.models.delegation.wire import (
     EnumDelegationOutputShape,
     ModelDelegationOutputRefusal,
 )
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from omnimarket.delegation.response_contract_conformance import (
-    schema_violation_reasons,
-)
 from omnimarket.enums.enum_requested_response_shape import EnumRequestedResponseShape
 from omnimarket.inference.task_class_authority import (
     resolve_delegation_output_authority,
@@ -28,6 +23,12 @@ from omnimarket.inference.task_class_authority import (
     resolve_task_class_output_contract,
 )
 from omnimarket.models.delegation.wire.model_quality_gate import ModelQualityGateResult
+from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.acceptance_echo import (
+    cut_echoed_directives,
+)
+from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.json_deliverable_locator import (
+    last_schema_conforming_json,
+)
 
 
 @unique
@@ -119,6 +120,9 @@ class ModelDeliverableExtraction(BaseModel):
     raw_chars: int = Field(ge=0)
     refusal: EnumDeliverableExtractionRefusal | None
     contract_failure_reasons: tuple[str, ...]
+    #: Characters of a trailing echo of the request's own acceptance
+    #: requirements, cut from the end of a marker-located text deliverable.
+    echoed_directive_chars: int = Field(default=0, ge=0)
 
 
 def extract_deliverable(
@@ -134,8 +138,9 @@ def extract_deliverable(
     structural proof, so they require a declared marker. This function never
     guesses from prose and never returns raw content after a refusal.
     """
+    echoed_directive_chars = 0
     if contract.output_shape is EnumDelegationOutputShape.JSON:
-        located, contract_failure_reasons = _last_schema_conforming_json(
+        located, contract_failure_reasons = last_schema_conforming_json(
             raw_content, contract.json_schema
         )
         if located is None:
@@ -199,7 +204,7 @@ def extract_deliverable(
                 start = marker_end
                 while start < len(raw_content) and raw_content[start].isspace():
                     start += 1
-            end = len(raw_content)
+            end, echoed_directive_chars = cut_echoed_directives(raw_content, start)
 
     deliverable = raw_content[start:end]
     if contract.plain_text_constraints is not None:
@@ -214,7 +219,10 @@ def extract_deliverable(
                 EnumDeliverableExtractionRefusal.PLAIN_TEXT_CONSTRAINT_VIOLATION,
                 (),
             )
-    share = len(deliverable) / len(raw_content) if raw_content else 0.0
+    # The echoed requirements are the request's own text, neither preamble nor
+    # answer, so they leave the denominator as well as the deliverable.
+    answered_chars = len(raw_content) - echoed_directive_chars
+    share = len(deliverable) / answered_chars if answered_chars else 0.0
     refusal = (
         EnumDeliverableExtractionRefusal.BELOW_SHARE_FLOOR
         if share < contract.min_deliverable_share
@@ -228,45 +236,8 @@ def extract_deliverable(
         raw_chars=len(raw_content),
         refusal=refusal,
         contract_failure_reasons=(),
+        echoed_directive_chars=echoed_directive_chars,
     )
-
-
-def _last_schema_conforming_json(
-    raw_content: str, schema: dict[str, object] | None
-) -> tuple[tuple[int, int] | None, tuple[str, ...]]:
-    assert schema is not None
-    validator_class = jsonschema.validators.validator_for(schema)
-    validator_class.check_schema(schema)
-    decoder = json.JSONDecoder()
-    last: tuple[int, int] | None = None
-    last_failure_reasons: tuple[str, ...] = ()
-    start = 0
-    while start < len(raw_content):
-        character = raw_content[start]
-        if character not in '{["-0123456789tfn':
-            start += 1
-            continue
-        try:
-            candidate, end = decoder.raw_decode(raw_content, start)
-        except json.JSONDecodeError:
-            start += 1
-            continue
-        failure_reasons = tuple(schema_violation_reasons(candidate, schema))
-        if not failure_reasons:
-            last = (start, end)
-        else:
-            last_failure_reasons = failure_reasons
-        # Resume scanning AFTER this candidate's span rather than at the next
-        # character. A number embedded inside an already-decoded object (e.g.
-        # the ``0.91`` in ``{"score": 0.91}``) is itself a valid, independently
-        # parseable JSON value at its own start position; scanning byte-by-byte
-        # revisits it as a second, later candidate whose scalar-vs-object
-        # mismatch ("0.91 is not of type 'object'") then overwrites the
-        # object's own, far more useful violation reasons ("'verdict' is a
-        # required property") purely because it was seen last. Skipping past
-        # `end` keeps every candidate a genuinely separate top-level value.
-        start = end
-    return last, last_failure_reasons
 
 
 def resolve_deliverable_contract(
