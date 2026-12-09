@@ -79,6 +79,7 @@ class _StateIndex:
         self._releases_of: dict[str, list[int]] = {}
         self._claims_by_lane: dict[str, list[int]] = {}
         self._rulings_by_stamp: dict[str, list[int]] = {}
+        self._friction_by_lane: dict[str, list[int]] = {}
 
     def add(self, line: str) -> None:
         position = len(self.rows)
@@ -100,6 +101,8 @@ class _StateIndex:
             self._rulings_by_stamp.setdefault(row.stamp, []).append(position)
         elif row.row_type == "CLAIM" and (lane := row.token("lane")):
             self._claims_by_lane.setdefault(lane, []).append(position)
+        elif row.row_type == "FRICTION" and (lane := row.token("lane")):
+            self._friction_by_lane.setdefault(lane, []).append(position)
 
     def _positions_for(self, row: Row) -> set[int]:
         found: set[int] = set()
@@ -115,6 +118,8 @@ class _StateIndex:
                     found.update(self._rulings_by_stamp.get(match.group(0), ()))
         if row.row_type == "TERMINAL" and (lane := row.token("lane")):
             found.update(self._claims_by_lane.get(lane, ()))
+            # The friction guard (OMN-18274) asks for the lane's FRICTION row a TERMINAL names.
+            found.update(self._friction_by_lane.get(lane, ()))
         return found
 
     def relevant_text(self, payload: str) -> str:
