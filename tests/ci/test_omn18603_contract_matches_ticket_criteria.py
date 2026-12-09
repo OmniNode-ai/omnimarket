@@ -102,3 +102,22 @@ def test_seeded_control_dropping_the_retirement_is_read_as_drift() -> None:
         if item["id"] == NEW_ITEM:
             item["supersedes_ac_binding"] = []
     assert any("deleted" in line for line in _drift(contract))
+
+
+def test_the_retired_ac7_item_still_runs_the_change_it_was_written_for() -> None:
+    """The retired item keeps its own tests, and the code those tests cover exists.
+
+    The pin alone reads only the contract and the ticket text, so it cannot tell a
+    tree that carries the alarm change from one that does not. This ties it to the
+    change: the module the retired item's tests exercise must import.
+    """
+    from importlib import import_module
+
+    module = import_module(
+        "omnimarket.nodes.node_silent_failure_alarm_effect.handlers.job_exit_brief"
+    )
+    assert callable(module.prepare_job_brief)
+    retired = next(
+        i for i in _items(_contract()) if i["id"] == "dod-omn18603-alarm-brief-checked"
+    )
+    assert "test_job_exit_brief_checked_omn18603.py" in str(retired["checks"])
