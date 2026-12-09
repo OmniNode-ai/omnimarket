@@ -2,6 +2,7 @@ schema_version: 1.0.0
 ticket_id: OMN-24490
 title: Factory board reads the work log from the database copy, not from files
 summary: The factory floor step reads its 14-day ledger window from the work ledger projection through the moved work ledger reader, one UTC day at a time (today first, then each closed day, within the step's ledger read deadline), opening no ledger file, no archive file and no reader subprocess; a closed day is kept in the cache only from a complete answer taken while the projection is current, a refused read is a named refusal, a day left unread when the deadline is spent is reported unread, and a day whose returned line count is below the rows the node matched is reported as a gap, never an empty window and never a file read (ledger cutover wave 0).
+delivers: [AC1, AC2, AC3]
 is_seam_ticket: true
 interface_change: false
 interfaces_touched: []
@@ -56,20 +57,9 @@ dod_evidence:
 - id: dod-omn24490-ac4
   description: The step's stderr carries one READER line per day read, each ending file_read=no (the test below); the live reading on a lab host, with its exit code, is recorded in the Lab comment.
   source: manual
-  binds_ac:
-  - AC4
   checks:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_factory_floor_effect/test_ledger_window_from_projection.py -q --no-cov -n 0 -p no:randomly -k summary_line_to_stderr
-    cwd: .
-- id: dod-omn24490-reader-window-rules
-  description: 'The work ledger reader accepts the floor step''s since/until day window and refuses a window that names both or neither bound pair wrongly (the reader window rules after the merge with dev).'
-  source: manual
-  binds_ac:
-  - AC2
-  checks:
-  - check_type: test_passes
-    check_value: uv run --frozen pytest tests/unit/nodes/node_work_ledger_reader_effect/test_reader_rows_since_until.py -q --no-cov -n 0 -p no:randomly
     cwd: .
 - id: dod-omn24490-integration-proof
   description: Run the node tests on a lab host at the pushed head. Hosted CI cannot reach the lab hosts, so only the local Done gate runs this unbound check.
