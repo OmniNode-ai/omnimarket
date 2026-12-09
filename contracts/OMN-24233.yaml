@@ -2,6 +2,9 @@ schema_version: 1.0.0
 ticket_id: OMN-24233
 title: The pause check decision runs as a market node with a live-log hold read
 summary: node_pause_check_findings_compute decides the findings of pr-land's pause check (LABEL, PARKED, HOLD, PR-ROW, REPO-PAUSE, ORDER, CONTEXT) for a batch of pull requests, a Python port of the awk of pause_check.sh. Its command reads the ledger file once, reads the bus-fed holds answer once through node_work_ledger_reader_effect and node_ledger_hold_verdict_effect, and lets that answer replace the file's HOLD findings (source=node). A read that did not answer falls back to the file's HOLD findings while the hold verdict overlay allows it, counted and stamped source=file-fallback; a retired fallback or a hold line it cannot read is UNDECIDED, a stop, never CLEAR. The plugin's two scripts call it in the next pull request.
+delivers:
+- AC1
+- AC2
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
