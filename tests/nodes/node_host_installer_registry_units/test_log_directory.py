@@ -170,8 +170,11 @@ def test_golden_the_store_read_reads_a_workspace_root_from_the_rendered_unit(
 def test_error_an_environment_without_omnibase_path_gives_the_store_read_no_workspace_root(
     tmp_path: Path,
 ) -> None:
-    """Failing control: the workspace config root alone is not a workspace root."""
-    assert workspace_root({"ONEX_WORKSPACE_CONFIG_ROOT": "/workspace-config"}) is None
+    """The workspace config root alone is the workspace root; neither name set gives none."""
+    assert workspace_root({"ONEX_WORKSPACE_CONFIG_ROOT": "/workspace-config"}) == Path(
+        "/workspace-config"
+    )
+    assert workspace_root({}) is None
     declared = dict(load_units()[READER])
     declared["environment"] = {
         name: template
@@ -199,4 +202,6 @@ def test_error_an_environment_without_omnibase_path_gives_the_store_read_no_work
     environment: dict[str, str] = plistlib.loads(text.encode())["EnvironmentVariables"]
     assert "OMNIBASE_PATH" not in environment
     assert "ONEX_WORKSPACE_CONFIG_ROOT" in environment
-    assert workspace_root(environment) is None
+    assert workspace_root(environment) == Path(
+        environment["ONEX_WORKSPACE_CONFIG_ROOT"]
+    )

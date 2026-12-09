@@ -70,6 +70,10 @@ from omnimarket.nodes.node_dod_verify.models.model_ticket_criteria_read import (
 from omnimarket.nodes.node_dod_verify.services.ac_binding_retirements import (
     resolve_retirements,
 )
+from omnimarket.nodes.node_dod_verify.services.ac_delivered_by import (
+    contract_delivers,
+    delivered_by_entries,
+)
 from omnimarket.nodes.node_dod_verify.services.ac_falsifier_checks import (
     _canonical_label as _retirement_label,
 )
@@ -180,6 +184,12 @@ def extract_criteria_pins(
                     accepted=is_accepted_binding(record),
                 )
             )
+    # OMN-26934: a criterion bound as delivered by another change is claimed, so
+    # it is neither ADDED nor DELETED; it carries no pin, so it cannot go stale.
+    for entry in delivered_by_entries(dod_items):
+        engaged = True
+        note(canonical_ac_label(entry.label))
+        claim(entry.item_id, entry.label)
     if not engaged:
         return None
     every = tuple(
@@ -189,6 +199,13 @@ def extract_criteria_pins(
         bindings=tuple(bindings),
         known_labels=tuple(labels),
         declared_labels=tuple(declared),
+        delivers=tuple(
+            dict.fromkeys(
+                label
+                for label in map(canonical_ac_label, contract_delivers(contract))
+                if label
+            )
+        ),
         claims=every,
         retired=tuple(
             c for c in every if (c.item_id, claims[c.item_id, c.label]) in retired
@@ -247,6 +264,12 @@ def merge_criteria_pins(
         ),
         known_labels=labels([pins.known_labels for _, pins in parts]),
         declared_labels=labels([pins.declared_labels for _, pins in parts]),
+        # OMN-26963: one contract delivering every criterion widens the union.
+        delivers=(
+            labels([pins.delivers for _, pins in parts])
+            if all(pins.delivers for _, pins in parts)
+            else ()
+        ),
         claims=tuple(c for name, pins in parts for c in claims(name, pins.claims)),
         retired=tuple(c for name, pins in parts for c in claims(name, pins.retired)),
         retired_if_absent=tuple(
@@ -388,6 +411,10 @@ def compare_criteria(
             )
             continue
         if label not in pins.known_labels and not label_pins:
+            # OMN-26963: a criterion the contract's delivers field leaves out is
+            # another change's to bind, not drift of this one.
+            if pins.delivers and label not in pins.delivers:
+                continue
             drift.append(
                 ModelCriterionDrift(
                     kind=EnumCriteriaDriftKind.ADDED, label=label, live_hash=current

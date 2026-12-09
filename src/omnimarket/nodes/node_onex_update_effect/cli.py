@@ -9,8 +9,10 @@ import sys
 import click
 from omnibase_core.errors.model_onex_error import ModelOnexError
 
+from omnimarket.handlers.cli_failure import fail, log_detail
 from omnimarket.nodes.node_onex_update_effect.handlers.handler_onex_update import (
     HandlerOnexUpdate,
+    OnexUpdateRefusedError,
 )
 from omnimarket.nodes.node_onex_update_effect.models.model_onex_update import (
     EnumOnexDashboardAfterUpdate,
@@ -57,6 +59,8 @@ def update_command(
         plan = handler.plan(request)
         if plan.status is EnumOnexUpdateStatus.CURRENT:
             click.echo(f"onex {plan.installed} is up to date.")
+            if not check:
+                _repair_delegation(handler)
             return
         if plan.status is EnumOnexUpdateStatus.AHEAD:
             click.echo(
@@ -74,8 +78,11 @@ def update_command(
             click.echo("Nothing was changed.")
             return
         result = handler.apply(request, plan)
-    except ModelOnexError as error:
+    except OnexUpdateRefusedError as error:
+        log_detail("onex update", error.detail)
         raise click.ClickException(error.message) from error
+    except ModelOnexError as error:
+        fail("cli_failed_try_doctor", command="onex update", detail=error.message)
     click.echo(f"onex is now {plan.target}.")
     if result.dashboard is EnumOnexDashboardAfterUpdate.RESTARTED:
         click.echo("Your dashboard was restarted on the new version.")
@@ -84,3 +91,14 @@ def update_command(
             "Your dashboard could not be restarted. Run `onex dashboard start`.",
             err=True,
         )
+    _repair_delegation(handler)
+
+
+def _repair_delegation(handler: HandlerOnexUpdate) -> None:
+    """Repair an older delegation setup, saying what ``delegation on`` said."""
+    answer = handler.repair_delegation()
+    if answer is None:
+        return
+    said = answer.get("restart_note" if answer.get("status") == "on" else "fix")
+    if isinstance(said, str) and said:
+        click.echo(said, err=answer.get("status") != "on")

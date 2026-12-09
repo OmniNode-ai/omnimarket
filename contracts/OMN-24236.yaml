@@ -58,6 +58,24 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/test_goal_verification_outcome_topic.py tests/nodes/node_goal_verification_orchestrator -q -n 0 --no-cov -p no:cacheprovider
     cwd: .
+- id: dod-omn24236-ac1-accepted-20261205t1345z
+  description: 'AC1 accepted binding: the goal verification orchestrator contract declares the decided topic as terminal_event, first publish topic and published_events target; the tests fail with the merged contract change reverted.'
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/test_goal_verification_outcome_topic.py -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn24236-ac2-accepted-20261205t1345z
+  description: 'AC2 accepted binding: the real result applier publishes the outcome on the decided topic and never on dod-verify-start; the failing control (a contract copy without terminal_event) publishes on the start topic.'
+  source: manual
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/test_goal_verification_outcome_topic.py -q -n 0 --no-cov -p no:cacheprovider -k "decided_topic or failing_control"
+    cwd: .
 - id: dod-omn24236-integration-proof
   description: the orchestrator tests run on a lab host at the pushed head; hosted CI cannot reach the lab, so only the local Done gate runs this unbound check
   source: manual
@@ -66,3 +84,18 @@ dod_evidence:
   - check_type: command
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-24236 --kind test -- env PYTHONDONTWRITEBYTECODE=1
       uv run --frozen pytest tests/test_goal_verification_outcome_topic.py tests/nodes/node_goal_verification_orchestrator -q --no-cov
+    cwd: .
+context:
+  ac_binding_provenance:
+    "dod-omn24236-ac1-accepted-20261205t1345z":
+      - label: "AC1"
+        criterion_hash: "4bfe7a172dfa58638781f300ba9400bd827e9ea144d0e9d73ef9a1d984655a3d"
+        proposed_by: "lane=dod-closeout-bind-2026-12-03T1145Z-c2"
+        accepted_by: "lane=dod-closeout-accept-2026-12-03T1145Z-c2"
+        accepted_at: "2026-12-03T12:20:34Z"
+    "dod-omn24236-ac2-accepted-20261205t1345z":
+      - label: "AC2"
+        criterion_hash: "0956023b20a3affdce5b75dbb493fa080aabc7b9a061183da1159319d34646e7"
+        proposed_by: "lane=dod-closeout-bind-2026-12-03T1145Z-c2"
+        accepted_by: "lane=dod-closeout-accept-2026-12-03T1145Z-c2"
+        accepted_at: "2026-12-03T12:20:34Z"

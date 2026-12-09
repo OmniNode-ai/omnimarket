@@ -43,7 +43,7 @@ output_model:
   name: "ModelLaneWorkStepCompleted"
   module: "omnimarket.nodes.node_lane_work_orchestrator.models.model_lane_work_step_completed"
   description: "The step reply: workflow id, new state, receipt id and the next action."
-# The orchestrator loads its settings through load_orchestrator_overlay, whose bootstrap source is overlay.example.yaml; the settings store row replaces it when the store holds one. Every setting has its tested value in that file, so the overlay is optional for the node to load (overlay.required false).
+# The orchestrator loads its settings through load_orchestrator_overlay, whose bootstrap source is overlay.example.yaml; the settings store row replaces it when the store holds one. Of the worker_start host paths only pool_snapshot_path is declared there as a default; settings.sketch.yaml names each key, its default and where the real value lives. The settings with no default are commit_sha, start_overlay_path, ledger_path and brief_path (an absolute directory the brief writer writes under), which only the settings store holds, so the overlay is optional for the node to load (overlay.required false) and a start without it is refused with worker_start_unset.
 overlay:
   required: false
 
@@ -68,6 +68,9 @@ topic_roles:
   ledger_append: onex.cmd.omnimarket.work-ledger-append-requested.v1
   ledger_query: onex.cmd.omnimarket.work-ledger-query-requested.v1
   lab_proof: onex.cmd.omnimarket.lab-work-unit-requested.v1
+  worker_start: onex.cmd.omnimarket.lab-work-unit-requested.v1
+  brief_request: onex.cmd.omnimarket.lane-work-worker-brief-requested.v1
+  brief_write: onex.cmd.omnimarket.lane-work-worker-brief-write-requested.v1
   repo_write: onex.cmd.omnimarket.github-repo-write-requested.v1
   handoff: onex.cmd.omnimarket.pr-handoff-requested.v1
   help_requested: onex.cmd.omnimarket.lane-work-help-requested.v1
@@ -82,6 +85,8 @@ event_bus:
     - onex.evt.omnimarket.work-ledger-append-completed.v1
     - onex.evt.omnimarket.lab-work-unit-completed.v1
     - onex.evt.omnimarket.lab-work-unit-failed.v1
+    - onex.evt.omnimarket.lane-work-worker-brief-built.v1
+    - onex.evt.omnimarket.lane-work-worker-brief-written.v1
     - onex.evt.omnimarket.github-repo-write-completed.v1
     - onex.evt.omnimarket.github-repo-write-failed.v1
     - onex.evt.omnimarket.pr-handoff-handed-off.v1
@@ -99,6 +104,8 @@ event_bus:
     - onex.cmd.omnimarket.work-ledger-append-requested.v1
     - onex.cmd.omnimarket.work-ledger-query-requested.v1
     - onex.cmd.omnimarket.lab-work-unit-requested.v1
+    - onex.cmd.omnimarket.lane-work-worker-brief-requested.v1
+    - onex.cmd.omnimarket.lane-work-worker-brief-write-requested.v1
     - onex.cmd.omnimarket.github-repo-write-requested.v1
     - onex.cmd.omnimarket.pr-handoff-requested.v1
     - onex.cmd.omnimarket.lane-work-help-requested.v1
@@ -124,6 +131,12 @@ published_events:
   - event_type: "LabWorkUnitRequest"
     topic: onex.cmd.omnimarket.lab-work-unit-requested.v1
     description: "A lab proof at the exact head, with the action id as work_unit_id."
+  - event_type: "ModelWorkerBriefRequest"
+    topic: onex.cmd.omnimarket.lane-work-worker-brief-requested.v1
+    description: "The start step's ask to the brief node: the red's verdict, from the start event."
+  - event_type: "ModelWorkerBriefWriteRequest"
+    topic: onex.cmd.omnimarket.lane-work-worker-brief-write-requested.v1
+    description: "The built brief to write under its file name; the launch unit is published only on the written answer."
   - event_type: "RepoWriteRequest"
     topic: onex.cmd.omnimarket.github-repo-write-requested.v1
     description: "The proof comment the handoff check requires."
@@ -137,6 +150,9 @@ externally_produced_topics:
   - topic: onex.cmd.omnimarket.lane-work-event.v1
     producer: "onex run-node node_lane_work_orchestrator, from the orchestrator's session and from a worker lane"
 externally_consumed_topics:
+  # The brief node and the brief writer consume these through their runtime_dispatch command topics.
+  - onex.cmd.omnimarket.lane-work-worker-brief-requested.v1
+  - onex.cmd.omnimarket.lane-work-worker-brief-write-requested.v1
   # The help handler (task 7) is a node that has not landed; its subscription is declared in its own contract.
   - onex.cmd.omnimarket.lane-work-help-requested.v1
   - onex.evt.omnimarket.lane-work-step-completed.v1
@@ -159,6 +175,10 @@ broker_acl_grants:
   - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.lab-work-unit-completed.v1, operation: DESCRIBE}
   - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.lab-work-unit-failed.v1, operation: READ}
   - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.lab-work-unit-failed.v1, operation: DESCRIBE}
+  - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.lane-work-worker-brief-built.v1, operation: READ}
+  - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.lane-work-worker-brief-built.v1, operation: DESCRIBE}
+  - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.lane-work-worker-brief-written.v1, operation: READ}
+  - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.lane-work-worker-brief-written.v1, operation: DESCRIBE}
   - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.github-repo-write-completed.v1, operation: READ}
   - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.github-repo-write-completed.v1, operation: DESCRIBE}
   - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.github-repo-write-failed.v1, operation: READ}
@@ -189,6 +209,10 @@ broker_acl_grants:
   - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.work-ledger-query-requested.v1, operation: DESCRIBE}
   - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.lab-work-unit-requested.v1, operation: WRITE}
   - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.lab-work-unit-requested.v1, operation: DESCRIBE}
+  - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.lane-work-worker-brief-requested.v1, operation: WRITE}
+  - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.lane-work-worker-brief-requested.v1, operation: DESCRIBE}
+  - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.lane-work-worker-brief-write-requested.v1, operation: WRITE}
+  - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.lane-work-worker-brief-write-requested.v1, operation: DESCRIBE}
   - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.github-repo-write-requested.v1, operation: WRITE}
   - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.github-repo-write-requested.v1, operation: DESCRIBE}
   - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.pr-handoff-requested.v1, operation: WRITE}
@@ -229,6 +253,26 @@ handler_routing:
         module: "omnimarket.lab_work.bus"
       topic: onex.evt.omnimarket.lab-work-unit-failed.v1
       description: "A lab proof's failure receipt, classified and re-published as a typed event."
+    - operation: "lane_work.intake.brief_built"
+      message_category: "event"
+      handler:
+        name: "HandlerLaneWorkIntake"
+        module: "omnimarket.nodes.node_lane_work_orchestrator.handlers.handler_lane_work_intake"
+      event_model:
+        name: "ModelWorkerBriefResult"
+        module: "omnimarket.models.lane_work_worker_brief.model_worker_brief_result"
+      topic: onex.evt.omnimarket.lane-work-worker-brief-built.v1
+      description: "The brief node's answer to the start step; becomes the write command."
+    - operation: "lane_work.intake.brief_written"
+      message_category: "event"
+      handler:
+        name: "HandlerLaneWorkIntake"
+        module: "omnimarket.nodes.node_lane_work_orchestrator.handlers.handler_lane_work_intake"
+      event_model:
+        name: "ModelWorkerBriefWriteResult"
+        module: "omnimarket.models.lane_work_worker_brief.model_worker_brief_write"
+      topic: onex.evt.omnimarket.lane-work-worker-brief-written.v1
+      description: "The brief file is written; becomes the launch unit."
     - operation: "lane_work.intake.ledger_query"
       message_category: "event"
       handler:
