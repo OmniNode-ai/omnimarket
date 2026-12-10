@@ -221,7 +221,84 @@ def test_the_scheduled_plan_carries_the_lab_fill_tick_environment() -> None:
         task_queue=QUEUE,
         python=sys.executable,
         registry_root="/omni",
+        overlay_roots="/ov",
     )
     assert plan.step_env["OMNIBASE_PATH"] == "/omni"
     assert plan.step_env["ONEX_STATE_DIR"] == "/omni/.onex_state"
     assert plan.step_env["PATH"].startswith("/omni/omnibase_infra/scripts:")
+
+
+_ABSENT_PLAN = (
+    "import sys; "
+    "sys.stderr.write('MISSING integration-ledger age=absent bound=7200\\n"
+    "lab-fill unit: step=tick REFUSED reason=work-source:integration-ledger detail=FileNotFoundError\\n'); "
+    "raise SystemExit(69)"
+)
+_STALE_PLAN = (
+    "import sys; "
+    "sys.stderr.write('MISSING pool-snapshot age=218 bound=180\\n'); "
+    "raise SystemExit(69)"
+)
+
+
+async def test_a_plan_whose_declared_source_is_absent_skips_the_run_by_name(
+    env: WorkflowEnvironment,
+) -> None:
+    """The integration ledger lives on the Mac, so on h051 the plan refuses with age=absent. That is not a failure the
+    retry can clear: the run completes, names the source, and launches nothing."""
+    marker = "import sys; print('launched')"
+    plan = _plan(
+        plan_argv=(sys.executable, "-c", _ABSENT_PLAN),
+        launch_argv=(sys.executable, "-c", marker),
+        max_attempts=3,
+    )
+    async with Worker(
+        env.client,
+        task_queue=QUEUE,
+        workflows=[LabFillWorkflow],
+        activities=[lab_fill_step],
+    ):
+        handle = await env.client.start_workflow(
+            WORKFLOW_NAME,
+            plan.model_dump_json(),
+            id=f"lab-fill-absent-{uuid.uuid4()}",
+            task_queue=QUEUE,
+            execution_timeout=timedelta(minutes=18),
+        )
+        raw = await handle.result()
+    result = ModelLabFillRunResult.model_validate_json(raw)
+    assert result.plan_output == "SKIPPED source=integration-ledger"
+    assert result.launch_output == ""
+    history = await handle.fetch_history()
+    scheduled = [
+        e
+        for e in history.events
+        if e.HasField("activity_task_scheduled_event_attributes")
+    ]
+    assert len(scheduled) == 1  # no launch activity
+    started = [
+        e
+        for e in history.events
+        if e.HasField("activity_task_started_event_attributes")
+    ]
+    assert len(started) == 1  # and no retry of the plan
+
+
+async def test_a_stale_input_still_fails_the_plan_attempt(
+    env: WorkflowEnvironment,
+) -> None:
+    plan = _plan(plan_argv=(sys.executable, "-c", _STALE_PLAN))
+    async with Worker(
+        env.client,
+        task_queue=QUEUE,
+        workflows=[LabFillWorkflow],
+        activities=[lab_fill_step],
+    ):
+        with pytest.raises(WorkflowFailureError):
+            await env.client.execute_workflow(
+                WORKFLOW_NAME,
+                plan.model_dump_json(),
+                id=f"lab-fill-stale-{uuid.uuid4()}",
+                task_queue=QUEUE,
+                execution_timeout=timedelta(minutes=18),
+            )
