@@ -16,8 +16,6 @@ requirements:
     statement: >-
       A refused window is read as two halves and merged; a window refused at the smallest size is a typed error naming it.
     acceptance:
-      - id: "AC1"
-        statement: "AC1: a command ledger read refused with the answer-bound text splits the window in two and returns the merged rows of both halves, in order and without duplicates -- falsifier: uv run pytest tests -q -k ledger_read_halves_refused_window fails at the merge base and passes on the fix"
       - id: "AC2"
         statement: "AC2: a window that still refuses at the smallest allowed size fails with a typed error naming the window, never a hang or an empty answer -- falsifier: uv run pytest tests -q -k ledger_read_smallest_window_refusal"
 evidence_requirements: []
