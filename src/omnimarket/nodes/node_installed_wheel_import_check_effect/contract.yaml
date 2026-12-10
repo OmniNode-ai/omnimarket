@@ -1,0 +1,67 @@
+---
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_installed_wheel_import_check_effect
+lifecycle: experimental
+contract_name: node_installed_wheel_import_check_effect
+node_name: node_installed_wheel_import_check_effect
+node_type: EFFECT_GENERIC
+contract_version: {major: 1, minor: 0, patch: 0}
+node_version: {major: 1, minor: 0, patch: 0}
+
+description: >
+  The EFFECT boundary of the installed-wheel import check (OMN-27052). Reads the
+  built wheel's file list, the repository's pyproject and shipped source, and runs
+  one import probe in a clean venv that holds only the wheel, from outside the
+  checkout, into the typed input of node_installed_wheel_import_check_compute,
+  which alone decides. Its runtime module is the CI entrypoint: it runs the compute
+  handler, prints each finding, and exits 0 only when nothing failed.
+
+descriptor:
+  node_archetype: effect
+  purity: side_effecting
+  idempotent: true
+  timeout_ms: 900000
+  runtime_profiles: []
+runtime_profiles: []
+handler:
+  module: omnimarket.nodes.node_installed_wheel_import_check_effect.handlers.handler_installed_wheel_import_gather
+  class: HandlerInstalledWheelImportGather
+  input_model: omnimarket.nodes.node_installed_wheel_import_check_effect.models.ModelInstalledWheelImportGatherRequest
+  output_model: omnimarket.models.installed_wheel_import_check.ModelInstalledWheelImportCheckInput
+
+handler_routing:
+  routing_strategy: operation_match
+  handlers:
+    - operation: installed_wheel_import_gather
+      handler:
+        name: HandlerInstalledWheelImportGather
+        module: omnimarket.nodes.node_installed_wheel_import_check_effect.handlers.handler_installed_wheel_import_gather
+      handler_module: omnimarket.nodes.node_installed_wheel_import_check_effect.handlers.handler_installed_wheel_import_gather
+      event_model: omnimarket.nodes.node_installed_wheel_import_check_effect.models.ModelInstalledWheelImportGatherRequest
+
+input_model:
+  name: ModelInstalledWheelImportGatherRequest
+  module: omnimarket.nodes.node_installed_wheel_import_check_effect.models
+  description: Repository root, built wheel and the clean venv interpreter.
+
+output_model:
+  name: ModelInstalledWheelImportCheckInput
+  module: omnimarket.models.installed_wheel_import_check
+  description: Explicit facts for the paired compute node.
+
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+
+runtime_dispatch:
+  addressable: false
+  invocation_mode: local
+  reason: Run as a CI entrypoint after the wheel is built; no bus topic reaches it.
+  external_trigger: the installed-wheel-imports job of ci.yml and the reusable workflow call it after the wheel is built
+  on_demand:
+    command: python -m omnimarket.nodes.node_installed_wheel_import_check_effect.runtime_installed_wheel_import_check --root <repo> --wheel <wheel> --venv-python <clean-venv-python>
+    owner: OmniNode Platform Team
+
+metadata:
+  transport_type: local
