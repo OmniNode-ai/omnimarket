@@ -78,22 +78,23 @@ class WorldGateway:
                 merged_at=pr["merged_at"],
             )
         if request.operation is EnumGithubGatewayOperation.REPO_FILE:
-            assert request.head_sha is not None
+            ref = request.head_sha or request.branch
+            assert ref is not None
             assert request.file_path is not None
-            key = (request.repo, request.head_sha, request.file_path)
+            key = (request.repo, ref, request.file_path)
             if key in self._repo_files:
                 if self._repo_files[key] == "UNREADABLE":
                     raise GatewayReadError("gateway repo_file: HTTP 502")
                 return ModelRepoFileResult(
                     repo=request.repo,
-                    head_sha=request.head_sha,
+                    head_sha=ref,
                     file_path=request.file_path,
                     found=True,
                     text=self._repo_files[key],
                 )
             return ModelRepoFileResult(
                 repo=request.repo,
-                head_sha=request.head_sha,
+                head_sha=ref,
                 file_path=request.file_path,
                 found=False,
                 text=None,

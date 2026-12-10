@@ -79,6 +79,7 @@ class ModelTenantReadAnswer(_Frozen):
     completed: bool
     body: dict[str, object] | None = None
     reason: str = ""
+    no_terminal: bool = False
 
 
 BusRequest = Callable[[ModelTenantReadCommand, float], ModelTenantReadAnswer]

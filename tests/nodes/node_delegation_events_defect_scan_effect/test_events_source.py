@@ -79,7 +79,8 @@ def test_failing_control_an_unset_host_variable_is_a_typed_error_and_runs_nothin
 ):
     runner = FakeRunner(answer([]))
     read = source(runner, env={}).read(86400)
-    assert read.error == "ssh-host-variable-unset"
+    assert read.error is not None
+    assert "events_source.ssh_host" in read.error
     assert runner.calls == []
 
 

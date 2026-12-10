@@ -234,12 +234,16 @@ def load_structured_overlay[ModelT: BaseModel](
     file_env: str | None = None,
     missing_message: str | None = None,
     store: ProtocolOverlayStore | None = None,
+    declared_only: bool = False,
 ) -> ModelT:
     """Validate an explicit document, the injected store's document, a pinned file, or the first overlay, in order.
 
     ``store`` is the injected settings store (OMN-24052). When given, it is read after an explicit document and
     before any file: a store that holds the overlay wins, a store that holds no record of it leaves the files as
     the bootstrap fallback, and a store that does not answer refuses without trying a file.
+
+    ``declared_only`` reads the file only from a root ``ONEX_SKILL_OVERLAY_ROOTS`` declares and refuses, by name, a copy under
+    a root the resolver adds (OMN-27098).
 
     ``file_env`` names an environment variable containing a YAML file path. An
     unset or blank variable defers to ``<root>/<overlay_id>/overlay.yaml`` under
@@ -265,7 +269,15 @@ def load_structured_overlay[ModelT: BaseModel](
     else:
         env = os.environ if environ is None else environ
         pinned = env.get(file_env, "").strip() if file_env else ""
-        path = Path(pinned) if pinned else find_node_overlay(overlay_id, env)
+        path = (
+            Path(pinned)
+            if pinned
+            else (
+                find_declared_overlay(overlay_id, env)
+                if declared_only
+                else find_node_overlay(overlay_id, env)
+            )
+        )
         if path is None:
             if missing_message is not None:
                 raise NodeOverlayNotFoundError(missing_message)

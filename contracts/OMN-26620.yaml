@@ -8,6 +8,7 @@ summary: "The onex Textual TUI shows a header of at most four lines, task cards,
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+delivers: [AC2, AC3, AC4, AC5, AC6, AC7, AC8, AC13, AC158, AC160, AC161, AC162, AC163, AC164, AC171, AC172]
 requirements:
 - id: req-omn26620-tui-refresh
   statement: "The onex TUI header, task cards, footer, themes, icons and status seeding are driven by tui_design.yaml with no new literal in code."
@@ -28,21 +29,32 @@ requirements:
     statement: 'AC8: no new colour, word or glyph is written in code, with a planted-word positive control; Falsifier: tests/unit/nodes/node_onex_setup_effect/test_literal_scan.py::test_literal_scan_positive_control'
   - id: AC13
     statement: 'AC13: any code copied from an open-source project is MIT, Apache-2.0 or BSD licensed, keeps its licence header, and is listed with its source, licence and commit in THIRD_PARTY_NOTICES; Falsifier: a test fails when a copied file has no notice line, no licence header, or a licence other than these three'
-- id: req-omn26620-a25-one-way-to-fail
-  statement: "Every onex TUI window answers esc and ?, and every customer onex CLI command in omnimarket fails in one plain onex sentence from tui_design.yaml with the raw text in ~/.onex/logs/onex.log (amendment 25)."
+- id: req-omn26620-docker-stack
+  statement: 'onex stack keeps its data, starts, restarts, shows logs, resets and fails in one plain sentence, and every direct Docker engine call lives in node_docker_engine_effect.'
   acceptance:
-  - id: AC166
-    statement: 'AC166: every onex TUI window (each ModalScreen) answers esc and ?, and ? in the theme picker opens the keys page with its picker keys; Falsifier: a test finds every ModalScreen in cli_tui.py and fails when one does not answer esc or ?, and fails on the pre-fix ThemePickScreen'
-  - id: AC167
-    statement: 'AC167: every customer onex CLI command in omnimarket fails with one plain onex sentence through omnimarket.handlers.cli_failure; it never shows the class name or text of an exception, an errno, a file path, a parser message, or the output of another program, and that text goes to ~/.onex/logs/onex.log; Falsifier: a static test over the 17 command modules fails when a command shows the name caught by an except, or captured output, including through str(), repr() or an f-string; one behaviour test per raw-text place plants the failure and fails if any raw text is shown'
-  - id: AC168
-    statement: 'AC168: every typed onex error a customer command prints is read at every raise site; each message that can carry raw text is plain words, and the others are listed as plain with the test that proves them; Falsifier: a test fails when a listed plain type has no proving test, and a planted failure fails when a model key refusal, model setup refusal, metering or update refusal shows its raw text'
-  - id: AC170
-    statement: 'AC170: every new or changed failure sentence is in tui_design.yaml, starts with what is wrong, ends with the fix, and says onex CLI or onex TUI, never the app; Falsifier: the literal scan over the 17 command modules fails when a failure sentence is written in code outside the shrink-only baseline, when a word a failure says is not in tui_design.yaml, or when a new word says the app, carries raw exception markers or lacks its fix'
+  - id: AC158
+    statement: 'AC158: the self-hosted stack keeps its database and events across a stop and a start: compose.yaml names two volumes and stop never removes them; Falsifier: tests/unit/nodes/node_onex_setup_effect/test_stack_commands_omn26620_a24.py::test_ac158_compose_names_a_volume_for_each_service_store'
+  - id: AC160
+    statement: 'AC160: onex stack stop --docker and the Also quit Docker choice ask before they act, name the other containers that stop, and quit Docker only after the stack stopped; on Linux they run nothing; the plain stop never quits Docker; Falsifier: tests/unit/nodes/node_onex_setup_effect/test_stack_commands_omn26620_a24.py::test_ac160_stop_docker_asks_and_cancel_quits_nothing'
+  - id: AC161
+    statement: 'AC161: onex stack start, stop, restart, status, logs and reset exist and run the same compose arguments as the /docker keys; ctrl+r restarts without asking; Falsifier: tests/unit/nodes/node_onex_setup_effect/test_stack_commands_omn26620_a24.py::test_ac161_every_command_exists'
+  - id: AC162
+    statement: 'AC162: onex stack logs and the l key show a service recent log lines under onex names, with the line cap held and Docker off said in one plain line; Falsifier: tests/unit/nodes/node_onex_setup_effect/test_stack_commands_omn26620_a24.py::test_ac162_logs_names_the_service_and_caps_lines'
+  - id: AC163
+    statement: 'AC163: onex stack reset and the delete key remove only the stack two named volumes, and only after the exact typed word reset or --yes; anything else removes nothing; Falsifier: tests/unit/nodes/node_onex_setup_effect/test_stack_commands_omn26620_a24.py::test_ac163_reset_with_the_word_removes_only_the_stack_volumes'
+  - id: AC164
+    statement: 'AC164: every stack command failure is one plain onex sentence with the fix, and docker own text, a path or an error code is never shown; Falsifier: tests/unit/nodes/node_onex_setup_effect/test_stack_commands_omn26620_a24.py::test_ac164_a_failed_command_shows_one_plain_line_never_docker_text'
+  - id: AC171
+    statement: 'AC171: every direct Docker engine call lives in node_docker_engine_effect and cli_stack.py names no engine command; Falsifier: tests/unit/nodes/node_onex_setup_effect/test_docker_engine_effect_omn26620_a26.py::test_ac171_cli_stack_names_no_engine_command'
+  - id: AC172
+    statement: 'AC172: the effect-bypass scanner contract sanctions the node_docker_engine_effect paths for docker_admin; Falsifier: tests/unit/nodes/node_onex_setup_effect/test_docker_engine_effect_omn26620_a26.py::test_ac172_the_scanner_sanctions_the_node'
 evidence_requirements:
 - kind: tests
   description: The twelve OMN-26620 test files pass.
   command: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_header.py tests/unit/nodes/node_onex_setup_effect/test_task_card.py tests/unit/nodes/node_onex_setup_effect/test_footer.py tests/unit/nodes/node_onex_setup_effect/test_theme.py tests/unit/nodes/node_onex_setup_effect/test_icons.py tests/unit/nodes/node_onex_setup_effect/test_status_seeded.py tests/unit/nodes/node_onex_setup_effect/test_literal_scan.py tests/unit/nodes/node_onex_setup_effect/test_theme_live_colours.py tests/unit/nodes/node_onex_setup_effect/test_theme_store_honest.py tests/unit/nodes/node_onex_setup_effect/test_icons_mode_only.py tests/unit/nodes/node_onex_setup_effect/test_late_reads.py tests/unit/nodes/node_onex_setup_effect/test_literal_scan_wide.py -q -n 0 --no-cov -p no:cacheprovider
+- kind: tests
+  description: The amendment 24 and 26 unit tests for the stack pass; each fails at the merge base.
+  command: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_stack_commands_omn26620_a24.py::test_ac158_compose_names_a_volume_for_each_service_store tests/unit/nodes/node_onex_setup_effect/test_stack_commands_omn26620_a24.py::test_ac158_stop_never_removes_the_volumes tests/unit/nodes/node_onex_setup_effect/test_stack_commands_omn26620_a24.py::test_ac160_stop_docker_asks_and_cancel_quits_nothing tests/unit/nodes/node_onex_setup_effect/test_stack_commands_omn26620_a24.py::test_ac160_stop_docker_confirmed_stops_the_stack_before_docker tests/unit/nodes/node_onex_setup_effect/test_stack_commands_omn26620_a24.py::test_ac160_stop_docker_on_linux_shows_the_command tests/unit/nodes/node_onex_setup_effect/test_tui_docker_keys_omn26620_a24.py::test_ac160_also_quit_docker_is_a_choice_that_warns tests/unit/nodes/node_onex_setup_effect/test_tui_docker_keys_omn26620_a24.py::test_ac160_plain_stop_never_quits_docker tests/unit/nodes/node_onex_setup_effect/test_tui_docker_keys_omn26620_a24.py::test_ac160_linux_stop_window_shows_the_command_and_no_quit_choice tests/unit/nodes/node_onex_setup_effect/test_stack_commands_omn26620_a24.py::test_ac161_every_command_exists tests/unit/nodes/node_onex_setup_effect/test_stack_commands_omn26620_a24.py::test_ac161_start_and_restart_run_compose tests/unit/nodes/node_onex_setup_effect/test_stack_review_r2_omn26620_a24.py::test_f6_each_docker_key_runs_the_compose_arguments_of_its_cli_command tests/unit/nodes/node_onex_setup_effect/test_tui_docker_keys_omn26620_a24.py::test_ac161_every_docker_key_names_an_onex_stack_command tests/unit/nodes/node_onex_setup_effect/test_tui_docker_keys_omn26620_a24.py::test_ac161_keys_page_lists_restart_logs_and_reset tests/unit/nodes/node_onex_setup_effect/test_tui_docker_keys_omn26620_a24.py::test_ac161_ctrl_r_restarts_without_asking tests/unit/nodes/node_onex_setup_effect/test_stack_commands_omn26620_a24.py::test_ac162_logs_names_the_service_and_caps_lines tests/unit/nodes/node_onex_setup_effect/test_stack_commands_omn26620_a24.py::test_ac162_logs_with_docker_off_is_one_plain_line tests/unit/nodes/node_onex_setup_effect/test_stack_review_r2_omn26620_a24.py::test_f7_logs_without_a_service_shows_both_under_onex_names tests/unit/nodes/node_onex_setup_effect/test_stack_review_r2_omn26620_a24.py::test_f7_one_service_gets_its_heading_and_only_its_lines tests/unit/nodes/node_onex_setup_effect/test_tui_docker_keys_omn26620_a24.py::test_ac162_l_shows_each_service_log_under_onex_names tests/unit/nodes/node_onex_setup_effect/test_stack_commands_omn26620_a24.py::test_ac163_reset_with_the_word_removes_only_the_stack_volumes tests/unit/nodes/node_onex_setup_effect/test_stack_commands_omn26620_a24.py::test_ac163_reset_yes_skips_the_question tests/unit/nodes/node_onex_setup_effect/test_stack_commands_omn26620_a24.py::test_ac163_reset_without_the_exact_word_removes_nothing tests/unit/nodes/node_onex_setup_effect/test_stack_review_r2_omn26620_a24.py::test_f9_reset_json_without_yes_that_is_declined_prints_one_json_object tests/unit/nodes/node_onex_setup_effect/test_tui_docker_keys_omn26620_a24.py::test_ac163_del_without_the_exact_word_removes_nothing tests/unit/nodes/node_onex_setup_effect/test_tui_docker_keys_omn26620_a24.py::test_ac163_del_with_reset_typed_runs_onex_stack_reset tests/unit/nodes/node_onex_setup_effect/test_stack_commands_omn26620_a24.py::test_ac164_a_failed_command_shows_one_plain_line_never_docker_text tests/unit/nodes/node_onex_setup_effect/test_stack_commands_omn26620_a24.py::test_ac164_docker_without_its_compose_part_says_so tests/unit/nodes/node_onex_setup_effect/test_stack_review_r2_omn26620_a24.py::test_f10_stop_says_why_docker_cannot_be_used tests/unit/nodes/node_onex_setup_effect/test_stack_review_r2_omn26620_a24.py::test_f10_stop_without_compose_says_so tests/unit/nodes/node_onex_setup_effect/test_stack_review_r2_omn26620_a24.py::test_f10_stop_keeps_docker_text_from_stdout_when_stderr_is_empty tests/unit/nodes/node_onex_setup_effect/test_stack_review_r2_omn26620_a24.py::test_f10_stop_json_has_the_same_fields_as_start tests/unit/nodes/node_onex_setup_effect/test_stack_review_r2_omn26620_a24.py::test_f10_quitting_docker_failing_after_the_stack_stopped_says_quit_failed tests/unit/nodes/node_onex_setup_effect/test_stack_review_r2_omn26620_a24.py::test_f10_stop_with_docker_refusing_access_says_so tests/unit/nodes/node_onex_setup_effect/test_stack_review_r2_omn26620_a24.py::test_f11_a_failed_key_shows_the_page_sentence_with_its_own_key tests/unit/nodes/node_onex_setup_effect/test_stack_review_r2_omn26620_a24.py::test_f11_a_known_problem_or_cause_is_said_instead tests/unit/nodes/node_onex_setup_effect/test_stack_review_r2_omn26620_a24.py::test_f10_stop_json_is_what_the_page_runs_and_reads tests/unit/nodes/node_onex_setup_effect/test_tui_docker_keys_omn26620_a24.py::test_ac164_a_failed_key_shows_a_plain_line_not_docker_text tests/unit/nodes/node_onex_setup_effect/test_docker_engine_effect_omn26620_a26.py::test_ac171_cli_stack_names_no_engine_command tests/unit/nodes/node_onex_setup_effect/test_docker_engine_effect_omn26620_a26.py::test_ac171_each_operation_runs_its_command tests/unit/nodes/node_onex_setup_effect/test_docker_engine_effect_omn26620_a26.py::test_ac171_a_missing_program_is_127_and_a_hang_is_124 tests/unit/nodes/node_onex_setup_effect/test_docker_engine_effect_omn26620_a26.py::test_ac172_the_scanner_sanctions_the_node -q -n 0 --no-cov -p no:cacheprovider
 - kind: tests
   description: The amendment 25 test files pass.
   command: uv run pytest tests/nodes/node_model_setup_effect/test_omn26620_a25_model_setup_failures.py tests/unit/cli/test_a25_w4_metering_local_failures_omn26620.py tests/unit/cli/test_a25_w4_review_fixes_omn26620.py tests/unit/cli/test_cli_failure_omn26620_a25.py tests/unit/cli/test_cli_failure_static_omn26620_a25.py tests/unit/cli/test_secret_failures_plain_omn26620_a25.py tests/unit/cli/test_secret_failures_round2_omn26620_a25.py tests/unit/cli/test_settings_plugins_failures_omn26620_a25.py tests/unit/nodes/node_onex_setup_effect/test_windows_keys_omn26620_a25.py -q -n 0 --no-cov -p no:cacheprovider
@@ -161,6 +173,99 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_third_party_notices.py::test_third_party_notices tests/unit/nodes/node_onex_setup_effect/test_third_party_notices.py::test_a_planted_marker_with_its_entry_passes tests/unit/nodes/node_onex_setup_effect/test_third_party_notices.py::test_a_planted_marker_without_its_entry_fails tests/unit/nodes/node_onex_setup_effect/test_third_party_notices.py::test_the_design_reference_names_the_spinner_that_ships -q -n 0 --no-cov -p no:cacheprovider
     cwd: .
+
+- id: dod-omn26620-ac158
+  description: 'AC158: the self-hosted stack keeps its database and events across a stop and a start: compose.yaml names two volumes and stop never removes them.'
+  source: manual
+  binds_ac:
+  - AC158
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_stack_commands_omn26620_a24.py::test_ac158_compose_names_a_volume_for_each_service_store tests/unit/nodes/node_onex_setup_effect/test_stack_commands_omn26620_a24.py::test_ac158_stop_never_removes_the_volumes -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+
+- id: dod-omn26620-ac160
+  description: 'AC160: onex stack stop --docker and the Also quit Docker choice ask before they act, name the other containers that stop, and quit Docker only after the stack stopped; on Linux they run nothing; the plain stop never quits Docker.'
+  source: manual
+  binds_ac:
+  - AC160
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_stack_commands_omn26620_a24.py::test_ac160_stop_docker_asks_and_cancel_quits_nothing tests/unit/nodes/node_onex_setup_effect/test_stack_commands_omn26620_a24.py::test_ac160_stop_docker_confirmed_stops_the_stack_before_docker tests/unit/nodes/node_onex_setup_effect/test_stack_commands_omn26620_a24.py::test_ac160_stop_docker_on_linux_shows_the_command tests/unit/nodes/node_onex_setup_effect/test_tui_docker_keys_omn26620_a24.py::test_ac160_also_quit_docker_is_a_choice_that_warns tests/unit/nodes/node_onex_setup_effect/test_tui_docker_keys_omn26620_a24.py::test_ac160_plain_stop_never_quits_docker tests/unit/nodes/node_onex_setup_effect/test_tui_docker_keys_omn26620_a24.py::test_ac160_linux_stop_window_shows_the_command_and_no_quit_choice -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+
+- id: dod-omn26620-ac161
+  description: 'AC161: onex stack start, stop, restart, status, logs and reset exist and run the same compose arguments as the /docker keys; ctrl+r restarts without asking.'
+  source: manual
+  binds_ac:
+  - AC161
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_stack_commands_omn26620_a24.py::test_ac161_every_command_exists tests/unit/nodes/node_onex_setup_effect/test_stack_commands_omn26620_a24.py::test_ac161_start_and_restart_run_compose tests/unit/nodes/node_onex_setup_effect/test_stack_review_r2_omn26620_a24.py::test_f6_each_docker_key_runs_the_compose_arguments_of_its_cli_command tests/unit/nodes/node_onex_setup_effect/test_tui_docker_keys_omn26620_a24.py::test_ac161_every_docker_key_names_an_onex_stack_command tests/unit/nodes/node_onex_setup_effect/test_tui_docker_keys_omn26620_a24.py::test_ac161_keys_page_lists_restart_logs_and_reset tests/unit/nodes/node_onex_setup_effect/test_tui_docker_keys_omn26620_a24.py::test_ac161_ctrl_r_restarts_without_asking -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+
+- id: dod-omn26620-ac162
+  description: 'AC162: onex stack logs and the l key show a service recent log lines under onex names, with the line cap held and Docker off said in one plain line.'
+  source: manual
+  binds_ac:
+  - AC162
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_stack_commands_omn26620_a24.py::test_ac162_logs_names_the_service_and_caps_lines tests/unit/nodes/node_onex_setup_effect/test_stack_commands_omn26620_a24.py::test_ac162_logs_with_docker_off_is_one_plain_line tests/unit/nodes/node_onex_setup_effect/test_stack_review_r2_omn26620_a24.py::test_f7_logs_without_a_service_shows_both_under_onex_names tests/unit/nodes/node_onex_setup_effect/test_stack_review_r2_omn26620_a24.py::test_f7_one_service_gets_its_heading_and_only_its_lines tests/unit/nodes/node_onex_setup_effect/test_tui_docker_keys_omn26620_a24.py::test_ac162_l_shows_each_service_log_under_onex_names -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+
+- id: dod-omn26620-ac163
+  description: 'AC163: onex stack reset and the delete key remove only the stack two named volumes, and only after the exact typed word reset or --yes; anything else removes nothing.'
+  source: manual
+  binds_ac:
+  - AC163
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_stack_commands_omn26620_a24.py::test_ac163_reset_with_the_word_removes_only_the_stack_volumes tests/unit/nodes/node_onex_setup_effect/test_stack_commands_omn26620_a24.py::test_ac163_reset_yes_skips_the_question tests/unit/nodes/node_onex_setup_effect/test_stack_commands_omn26620_a24.py::test_ac163_reset_without_the_exact_word_removes_nothing tests/unit/nodes/node_onex_setup_effect/test_stack_review_r2_omn26620_a24.py::test_f9_reset_json_without_yes_that_is_declined_prints_one_json_object tests/unit/nodes/node_onex_setup_effect/test_tui_docker_keys_omn26620_a24.py::test_ac163_del_without_the_exact_word_removes_nothing tests/unit/nodes/node_onex_setup_effect/test_tui_docker_keys_omn26620_a24.py::test_ac163_del_with_reset_typed_runs_onex_stack_reset -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+
+- id: dod-omn26620-ac164
+  description: 'AC164: every stack command failure is one plain onex sentence with the fix, and docker own text, a path or an error code is never shown.'
+  source: manual
+  binds_ac:
+  - AC164
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_stack_commands_omn26620_a24.py::test_ac164_a_failed_command_shows_one_plain_line_never_docker_text tests/unit/nodes/node_onex_setup_effect/test_stack_commands_omn26620_a24.py::test_ac164_docker_without_its_compose_part_says_so tests/unit/nodes/node_onex_setup_effect/test_stack_review_r2_omn26620_a24.py::test_f10_stop_says_why_docker_cannot_be_used tests/unit/nodes/node_onex_setup_effect/test_stack_review_r2_omn26620_a24.py::test_f10_stop_without_compose_says_so tests/unit/nodes/node_onex_setup_effect/test_stack_review_r2_omn26620_a24.py::test_f10_stop_keeps_docker_text_from_stdout_when_stderr_is_empty tests/unit/nodes/node_onex_setup_effect/test_stack_review_r2_omn26620_a24.py::test_f10_stop_json_has_the_same_fields_as_start tests/unit/nodes/node_onex_setup_effect/test_stack_review_r2_omn26620_a24.py::test_f10_quitting_docker_failing_after_the_stack_stopped_says_quit_failed tests/unit/nodes/node_onex_setup_effect/test_stack_review_r2_omn26620_a24.py::test_f10_stop_with_docker_refusing_access_says_so tests/unit/nodes/node_onex_setup_effect/test_stack_review_r2_omn26620_a24.py::test_f11_a_failed_key_shows_the_page_sentence_with_its_own_key tests/unit/nodes/node_onex_setup_effect/test_stack_review_r2_omn26620_a24.py::test_f11_a_known_problem_or_cause_is_said_instead tests/unit/nodes/node_onex_setup_effect/test_stack_review_r2_omn26620_a24.py::test_f10_stop_json_is_what_the_page_runs_and_reads tests/unit/nodes/node_onex_setup_effect/test_tui_docker_keys_omn26620_a24.py::test_ac164_a_failed_key_shows_a_plain_line_not_docker_text -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+
+- id: dod-omn26620-004-review-followups
+  description: 'Review w3-rev2 notes 1 and 2 on the Docker stack, left open at merge. Note 2 (AC8): the four onex stack status sentences are words in tui_design.yaml, not English in cli_stack.py, so a planted word changes what status says. Note 1 (the approved spec''s AC159 two-minute wait): each Docker call after the start gets only the time left, so a Docker that hangs on every call no longer stretches the wait past 150 s. At the merge base the first check selects tests that do not exist and the second fails on the 150 s wait.'
+  source: manual
+  binds_ac:
+  - AC8
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_empty_listings_say_so_omn26620.py -k test_the_status_sentences_come_from_tui_design -q --no-cov
+    cwd: .
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_stack_commands_omn26620_a24.py::test_ac159_the_wait_never_passes_120_seconds_when_docker_hangs -q --no-cov
+    cwd: .
+
+- id: dod-omn26620-ac171
+  description: 'AC171: every direct Docker engine call lives in node_docker_engine_effect and cli_stack.py names no engine command.'
+  source: manual
+  binds_ac:
+  - AC171
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_docker_engine_effect_omn26620_a26.py::test_ac171_cli_stack_names_no_engine_command tests/unit/nodes/node_onex_setup_effect/test_docker_engine_effect_omn26620_a26.py::test_ac171_each_operation_runs_its_command tests/unit/nodes/node_onex_setup_effect/test_docker_engine_effect_omn26620_a26.py::test_ac171_a_missing_program_is_127_and_a_hang_is_124 -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+
+- id: dod-omn26620-ac172
+  description: 'AC172: the effect-bypass scanner contract sanctions the node_docker_engine_effect paths for docker_admin.'
+  source: manual
+  binds_ac:
+  - AC172
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_docker_engine_effect_omn26620_a26.py::test_ac172_the_scanner_sanctions_the_node -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
 - id: dod-omn26620-ac166
   description: 'AC166: every onex TUI window (each ModalScreen) answers esc and ?, and ? in the theme picker opens the keys page with its picker keys.'
   source: manual
@@ -197,3 +302,35 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/unit/cli/test_cli_failure_static_omn26620_a25.py::test_a_planted_literal_sentence_is_found tests/unit/cli/test_cli_failure_static_omn26620_a25.py::test_no_new_failure_sentence_is_written_in_code tests/unit/cli/test_cli_failure_static_omn26620_a25.py::test_the_literal_baseline_only_shrinks tests/unit/cli/test_cli_failure_static_omn26620_a25.py::test_every_word_a_failure_says_is_in_tui_design tests/unit/cli/test_cli_failure_static_omn26620_a25.py::test_the_a25_words_are_plain tests/unit/cli/test_secret_failures_round2_omn26620_a25.py::test_w2_5_the_secret_words_sit_in_their_own_block tests/unit/cli/test_secret_failures_round2_omn26620_a25.py::test_w2_5_the_secret_words_are_plain_onex_cli_sentences tests/unit/cli/test_settings_plugins_failures_omn26620_a25.py::test_the_new_sentences_sit_in_the_settings_and_plugins_block_of_tui_design tests/unit/cli/test_settings_plugins_failures_omn26620_a25.py::test_each_new_sentence_says_onex_cli_never_the_app_and_has_no_emoji tests/nodes/node_model_setup_effect/test_omn26620_a25_model_setup_failures.py::test_the_model_setup_words_are_whole_sentences_in_onex_cli_words tests/unit/cli/test_a25_w4_review_fixes_omn26620.py::test_every_new_update_and_local_sentence_ends_with_the_fix tests/unit/cli/test_a25_w4_review_fixes_omn26620.py::test_no_customer_word_tells_a_person_to_remove_a_plugin_with_onex_uninstall -q -n 0 --no-cov -p no:cacheprovider
     cwd: .
+- id: dod-omn26620-criteria-reaccept
+  description: "Retires the bindings of criteria the live ticket no longer carries; the check is the one of dod-omn26620-ac2"
+  source: manual
+  checks:
+    - check_type: "test_passes"
+      check_value: "uv run pytest tests/unit/nodes/node_onex_setup_effect/test_header.py::test_header_no_taller_than_four_lines tests/unit/nodes/node_onex_setup_effect/test_header.py::test_tips_only_on_first_launch tests/unit/nodes/node_onex_setup_effect/test_start_screen_compact.py::test_the_start_screen_is_the_compact_header tests/unit/nodes/node_onex_setup_effect/test_start_screen_compact.py::test_the_tips_show_on_the_first_launch_only -q -n 0 --no-cov -p no:cacheprovider"
+      cwd: "."
+  supersedes_ac_binding:
+    - item: "dod-omn26620-ac166"
+      label: "AC166"
+      reason_kind: "no_longer_applicable"
+      reason: "The live ticket no longer carries AC166 and nothing on it replaces it; the item stays and still runs."
+      retired_by: "q-reaccept7504-1925cx"
+      retired_at: "2026-12-09T19:57:30Z"
+    - item: "dod-omn26620-ac167"
+      label: "AC167"
+      reason_kind: "no_longer_applicable"
+      reason: "The live ticket no longer carries AC167 and nothing on it replaces it; the item stays and still runs."
+      retired_by: "q-reaccept7504-1925cx"
+      retired_at: "2026-12-09T19:57:30Z"
+    - item: "dod-omn26620-ac168"
+      label: "AC168"
+      reason_kind: "no_longer_applicable"
+      reason: "The live ticket no longer carries AC168 and nothing on it replaces it; the item stays and still runs."
+      retired_by: "q-reaccept7504-1925cx"
+      retired_at: "2026-12-09T19:57:30Z"
+    - item: "dod-omn26620-ac170"
+      label: "AC170"
+      reason_kind: "no_longer_applicable"
+      reason: "The live ticket no longer carries AC170 and nothing on it replaces it; the item stays and still runs."
+      retired_by: "q-reaccept7504-1925cx"
+      retired_at: "2026-12-09T19:57:30Z"

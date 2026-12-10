@@ -46,3 +46,19 @@ dod_evidence:
         check_value: "uv run pytest tests/test_host_reconcile_effect.py tests/test_host_reconcile_topics.py -q -p no:randomly"
         cwd: "${OMNI_HOME}/omnimarket"
     binds_ac: ["AC2"]
+  - id: "dod-omn20670-check-takes-no-lock"
+    description: "onex-host-reconcile --check does not take the registry-root lock, so a read-only root returns the verdict; repair keeps the lock and still refuses."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/test_host_reconcile_lock.py tests/test_host_reconcile_effect.py -q -p no:randomly -k 'read_only_root or live_holder_and_leaves or check_leaves_root_identical or dead_local_holder'"
+        cwd: "${OMNI_HOME}/omnimarket"
+    binds_ac: ["AC2"]
+  - id: "dod-omn20670-integration-proof-check-no-lock"
+    description: "The real handler runs on a lab host placed over the bus, with a real git clone fixture, and runs a check on a registry root made read-only (0555) with a real git clone fixture and returns its verdict without creating the lock; repair on the same root still refuses."
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "test_passes"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane q-5wchecklock-1310cx --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/test_host_reconcile_lock.py -q -p no:randomly --no-cov -k 'check_on_read_only_root or repair_on_read_only_root'"
+        cwd: "."

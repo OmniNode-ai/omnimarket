@@ -31,7 +31,10 @@ from uuid import uuid4
 from omnibase_core.models.dispatch.model_handler_output import ModelHandlerOutput
 
 from omnimarket.handlers.node_overlay_reader import load_structured_overlay
-from omnimarket.models.model_github_gateway_io import ModelJobLogTailResult
+from omnimarket.models.model_github_gateway_io import (
+    MAX_LOG_TAIL_BYTES,
+    ModelJobLogTailResult,
+)
 from omnimarket.nodes.node_github_repo_gateway_effect.handlers.handler_github_repo_gateway import (
     cache_policy,
 )
@@ -98,6 +101,42 @@ def build_reader(
         ttl_seconds=policy.ttl_seconds,
         tail_bytes=overlay.reply_tail_bytes,
     )
+
+
+def _record_text(
+    reader: ProtocolJobLogReader,
+    run: ModelMergeRelevantRun,
+    tail: ModelJobLogTailResult,
+    overlay: ModelJobLogFillerOverlay,
+) -> str:
+    """The log the record is built from: the end of the log in cache-only windows, not just its last one.
+
+    A job with a service container ends its log with that container's output, so the last window
+    alone holds none of the failing step (OMN-23832). The windows are read from the cache the fill
+    just wrote, so no GitHub read is made; a window that cannot be read leaves the tail as it was.
+    """
+    if tail.start_offset == 0:
+        return tail.text
+    start = max(0, tail.total_bytes - overlay.red_facts_max_log_bytes)
+    if start >= tail.start_offset:
+        return tail.text
+    parts: list[str] = []
+    offset = start
+    try:
+        while offset < tail.total_bytes:
+            length = min(MAX_LOG_TAIL_BYTES, tail.total_bytes - offset)
+            window = reader.read(
+                run.repo,
+                run.job_id,
+                cache_only=True,
+                offset_bytes=offset,
+                length_bytes=length,
+            )
+            parts.append(window.text)
+            offset += length
+    except Exception:
+        return tail.text
+    return "".join(parts)
 
 
 def read_watcher_state(overlay: ModelJobLogFillerOverlay) -> Mapping[str, Any]:
@@ -364,7 +403,7 @@ class HandlerJobLogFiller:
                         head_sha=run.head_sha,
                         job_name=run.job_name,
                         job_id=run.job_id,
-                        text=log.text,
+                        text=_record_text(reader, run, log, overlay),
                         total_bytes=log.total_bytes,
                         cache_path=reader.cache_path,
                         overlay=overlay,

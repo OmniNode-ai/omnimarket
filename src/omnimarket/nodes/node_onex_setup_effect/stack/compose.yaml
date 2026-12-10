@@ -8,6 +8,8 @@ services:
       POSTGRES_DB: onex
     ports:
       - "127.0.0.1:15432:5432"
+    volumes:
+      - onex-postgres-data:/var/lib/postgresql/data
     restart: unless-stopped
   redpanda:
     image: redpandadata/redpanda:v24.2.7
@@ -20,4 +22,14 @@ services:
       - --advertise-kafka-addr=PLAINTEXT://127.0.0.1:19092
     ports:
       - "127.0.0.1:19092:9092"
+    volumes:
+      - onex-redpanda-data:/var/lib/redpanda/data
     restart: unless-stopped
+
+# Named, so a stop and start keeps the task history and events (OMN-26620 AC158);
+# `onex stack reset` is the one command that removes them (AC163).
+volumes:
+  onex-postgres-data:
+    name: onex-postgres-data
+  onex-redpanda-data:
+    name: onex-redpanda-data

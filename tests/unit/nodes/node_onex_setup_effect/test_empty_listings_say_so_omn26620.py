@@ -66,3 +66,27 @@ def test_json_stays_machine_readable(monkeypatch: pytest.MonkeyPatch) -> None:
     )
     listed = CliRunner().invoke(connections_command, ["--json"])
     assert listed.output.startswith("{"), listed.output
+
+
+@pytest.mark.parametrize(
+    ("code", "error", "word"),
+    [
+        (0, "", "stack_status_no_services"),
+        (127, "docker: command not found", "stack_status_unavailable"),
+        (1, "permission denied while connecting", "stack_status_permission"),
+        (1, "something else", "stack_status_unreadable"),
+    ],
+)
+def test_the_status_sentences_come_from_tui_design(
+    monkeypatch: pytest.MonkeyPatch, code: int, error: str, word: str
+) -> None:
+    """Review w3-rev2 note 2: these four status sentences were English written in
+    cli_stack.py. Each is now a word in tui_design.yaml, so planting a new word
+    there changes what onex stack status says."""
+    real = cli_stack.tui_design()
+    planted = f"Planted {word} sentence."
+    design = real.model_copy(update={"words": {**real.words, word: planted}})
+    monkeypatch.setattr(cli_stack, "tui_design", lambda: design)
+    _compose(monkeypatch, code, error, "")
+    result = CliRunner().invoke(cli_stack.stack_group, ["status"])
+    assert planted in result.output, result.output
