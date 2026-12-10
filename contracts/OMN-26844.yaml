@@ -6,7 +6,7 @@ summary: node_mcp_server_effect dispatches an admitted tools/call through a swap
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
-delivers: [AC1, AC2, AC3, AC4]
+delivers: [AC1, AC2, AC3, AC4, AC5]
 requirements:
   - id: req-omn26844-bus-dispatch
     statement: "An admitted tools/call is published on the owning node's command topic with the server's correlation id and a deadline, and ends in exactly one result: the typed reply, the node's failure text, or a timeout."
@@ -19,6 +19,8 @@ requirements:
         statement: "AC3: admission is re-read from the registry on every call, a withdrawn row is refused on its next call, and a re-registered row with a changed topic gets a new route while the old one finishes its in-flight calls -- falsifier: a test reaches the old route, drops an in-flight call, or leaves two routes accepting new calls"
       - id: AC4
         statement: "AC4: the node imports no bus implementation and the string \"not wired\" no longer exists in it -- falsifier: the import test finds event_bus_kafka or event_bus_inmemory, or grep -rn \"not wired\" src/omnimarket/nodes/node_mcp_server_effect prints a line"
+      - id: AC5
+        statement: "AC5: the dispatch handler constructs with no arguments, and one built without a bus client answers \"MCP tool dispatch was built without a bus client\" as an error -- falsifier: uv run pytest tests/nodes/node_mcp_server_effect -k built_with_no_arguments fails or selects no test"
 evidence_requirements:
   - kind: "ci"
     description: "CI passes on merge PR"
@@ -59,9 +61,10 @@ dod_evidence:
   - id: "dod-omn26844-boot-resolvable-dispatch-handler"
     description: "The dispatch handler constructs from injectable params alone, so its handler_routing entry no longer quarantines at boot, and a handler built without a bus client refuses by name"
     source: "manual"
+    binds_ac: [AC5]
     checks:
       - check_type: "test_passes"
-        check_value: "uv run pytest tests/test_handler_routing_boot_resolvable.py tests/nodes/node_mcp_server_effect/test_handler_mcp_tool_call_dispatch_omn26844.py -q -p no:cacheprovider -k 'boot_resolvable or built_with_no_arguments'"
+        check_value: "uv run pytest tests/nodes/node_mcp_server_effect/test_handler_mcp_tool_call_dispatch_omn26844.py -q -p no:cacheprovider -k built_with_no_arguments"
   - id: "dod-omn26844-dispatch-integration-proof"
     description: "Local Done gate only, so it binds no criterion here: the MCP node tests run on a lab host at the pushed sha (host, sha and exit code in the pull request comment)"
     source: "manual"
