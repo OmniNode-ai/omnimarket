@@ -2716,6 +2716,15 @@ repos:
         always_run: true
         stages: [manual]
 
+      # OMN-27154: no new lab machinery or lab host name in this public repository.
+      # Pure `git grep` + `git ls-files` scan; no network. CI: ci.yml 'Lab boundary gate'.
+      - id: lab-boundary
+        name: "Lab boundary: no lab host name or new lab-only node (SYNC ci.yml)"
+        entry: uv run python scripts/ci/check_lab_boundary.py
+        language: system
+        pass_filenames: false
+        always_run: true
+
       - id: arch-unimported-handler-check
         name: "Arch: unimported-handler check (SYNC ci.yml lint step, OMN-10821)"
         entry: uv run python scripts/ci/check_unimported_handlers.py

@@ -1,0 +1,34 @@
+schema_version: 1.0.0
+ticket_id: OMN-27154
+title: A repository check refuses new lab machinery and lab host names in this public repository
+summary: scripts/ci/check_lab_boundary.py refuses a tracked file that names a lab host and a new node under the lab-only name patterns. Files and nodes that already exist are pinned in a baseline that only shrinks, so the later move to the private operator tooling repository is what empties it. The check runs in ci.yml and as a pre-commit hook.
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+delivers: [AC2]
+requirements:
+  - id: req-omn27154-lab-boundary-check
+    statement: A tracked file naming a lab host and a new lab-only node are refused; pinned existing entries pass until they grow, and a pin whose entry is gone is refused.
+    acceptance:
+      - id: AC2
+        statement: "AC2: a repository check in omnimarket refuses a new lab-only node or a lab host name in a tracked file -- falsifier: uv run pytest tests/scripts/test_check_lab_boundary.py -q --no-cov -n 0 -p no:randomly"
+evidence_requirements:
+  - kind: tests
+    description: The lab boundary check refuses a new host-naming file and a new lab-only node, and passes the current tree against its baseline.
+    command: uv run pytest tests/scripts/test_check_lab_boundary.py -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn27154-lab-boundary-check
+    description: "AC2: the check refuses a new file naming a lab host, a larger count in a pinned file, a new lab-only node and a stale pin, and passes the current tree against its baseline."
+    source: manual
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/scripts/test_check_lab_boundary.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+      - check_type: command
+        check_value: uv run python scripts/ci/check_lab_boundary.py
+        cwd: .
