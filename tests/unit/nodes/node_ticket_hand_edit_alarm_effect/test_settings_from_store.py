@@ -85,12 +85,12 @@ def test_invalid_stored_value_refuses() -> None:
 
 
 def test_store_that_does_not_answer_refuses() -> None:
-    class Down:
+    class Down(InMemoryOverlayStore):
         async def read_current(self, overlay_id: str) -> None:
             raise ConnectionError("down")
 
     with pytest.raises(NodeOverlayError):
-        load_settings(store=Down())  # type: ignore[arg-type]
+        load_settings(store=Down())
 
 
 def test_sweep_follows_the_stored_interval(
