@@ -16,6 +16,7 @@ from pathlib import Path
 
 import pytest
 from omnibase_core.enums.enum_lane_work_state import EnumLaneWorkState
+from omnibase_core.types import JsonType
 
 from omnimarket.handlers.session_record_reader import (
     SESSION_ENV_OVERLAY_PREFIX,
@@ -54,14 +55,14 @@ class FakeRows:
 
 
 class FakeStore:
-    def __init__(self, records: dict[str, Mapping[str, object]]) -> None:
+    def __init__(self, records: dict[str, Mapping[str, JsonType]]) -> None:
         self.records = records
-        self.written: list[Mapping[str, object]] = []
+        self.written: list[Mapping[str, JsonType]] = []
 
-    async def read_current(self, overlay_id: str) -> Mapping[str, object] | None:
+    async def read_current(self, overlay_id: str) -> Mapping[str, JsonType] | None:
         return self.records.get(overlay_id)
 
-    async def write_version(self, record: Mapping[str, object]) -> bool:
+    async def write_version(self, record: Mapping[str, JsonType]) -> bool:
         self.written.append(record)
         return True
 
@@ -82,7 +83,7 @@ def _reader() -> tuple[SessionRecordReader, FakeRows, FakeStore]:
             }
         }
     )
-    return SessionRecordReader(rows, store), rows, store  # type: ignore[arg-type]
+    return SessionRecordReader(rows, store), rows, store
 
 
 def test_lanes_with_no_session_directory(tmp_path: Path) -> None:
