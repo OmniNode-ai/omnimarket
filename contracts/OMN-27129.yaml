@@ -41,3 +41,15 @@ dod_evidence:
       - check_type: "command"
         check_value: "curl -s \"${LAB_QWEN_BASE_URL}/models\" | grep -q Qwen4-35B-A3B"
         cwd: "."
+  - id: dod-omn27129-reaccept-ac1
+    description: "AC1: re-accepted against the live criterion; the check is the one of dod-omn27129-delegation-step-tests"
+    source: manual
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_gateway_command_door_effect/test_delegation_step.py -q --no-cov"
+        cwd: "."
+    binds_ac: ["AC1"]
+    ac_bindings:
+      - label: "AC1"
+        criterion_hash: "7732cbf4be866e25478581e0f48dc83e0893b35be70945ef512e48ac950d0e7a"
+        proposed_by: "lane=q-door7512-0428cyh"
