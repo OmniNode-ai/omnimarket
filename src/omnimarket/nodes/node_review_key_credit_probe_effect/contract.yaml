@@ -45,6 +45,12 @@ config:
     max_tokens: 16
     prompt: "Reply with the single word OK."
 
+runtime_dispatch:
+  external_trigger: "The onex models review-gateway-key-probe command builds the handler with the key catalogue, key values and ledger appender ports."
+  on_demand:
+    command: onex models review-gateway-key-probe
+    owner: OmniNode Platform Team
+
 dependencies:
   - name: key_catalog
     dependency_type: protocol

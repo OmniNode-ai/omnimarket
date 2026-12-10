@@ -42,6 +42,7 @@ dod_evidence:
   - id: dod-omn27099-wire-keys-consumer-first
     description: The ordered-credential keys cross the wire consumer-first; the backend row keys are lifted off the wire config and the terminal accepts and drops the slot keys, so the pinned consumer decodes the tree's payloads.
     source: manual
+    binds_ac: [AC1]
     checks:
       - check_type: test_passes
         check_value: uv run pytest tests/unit/delegation/test_claude_api_wire_consumer_first_omn27099.py -q --no-cov -n 0
@@ -49,6 +50,7 @@ dod_evidence:
   - id: dod-omn27099-probe-budget-fits-fable
     description: The review key probe's declared token budget is 16, so claude-fable-5-2 answers it with content and a funded key is not read as unreachable.
     source: manual
+    binds_ac: [AC1]
     checks:
       - check_type: test_passes
         check_value: uv run pytest tests/unit/nodes/node_claude_review_gateway_effect/test_review_key_credit_probe_omn24658.py -q --no-cov -n 0 -k budget
