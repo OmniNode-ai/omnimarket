@@ -20,7 +20,10 @@ from uuid import UUID
 import pytest
 from omnibase_core.models.routing.model_routing_policy import ModelRoutingPolicy
 
-from omnimarket.handlers.scm.handler_gateway_read_client import GatewayReadError
+from omnimarket.handlers.scm.handler_gateway_read_client import (
+    GatewayReadError,
+    HandlerGatewayReadClient,
+)
 from omnimarket.models.merge_sweep.enum_pr_track import EnumPRTrack
 from omnimarket.models.merge_sweep.model_classified_pr import ModelClassifiedPR
 from omnimarket.models.merge_sweep.model_merge_sweep_result import ModelMergeSweepResult
@@ -86,7 +89,7 @@ def _mock_proc(stdout: dict[str, Any], returncode: int = 0) -> MagicMock:
     return proc
 
 
-class _FakeGateway:
+class _FakeGateway(HandlerGatewayReadClient):
     """Recorded-answer stand-in for HandlerGatewayReadClient."""
 
     def __init__(
@@ -96,6 +99,7 @@ class _FakeGateway:
         check_runs: list[ModelCheckRun] | None = None,
         error: str | None = None,
     ) -> None:
+        super().__init__()
         self.merged_pr = merged_pr
         self.check_runs = check_runs or []
         self.error = error
@@ -261,7 +265,7 @@ async def test_rule_7_b_polish_conflicting_dirty_emits_conflict_hunk() -> None:
 
     gateway = _FakeGateway(merged_pr=_merged("feat/conflicting", "main", "sha700abc"))
     with patch("asyncio.create_subprocess_exec", side_effect=fake_subprocess):
-        handler = HandlerTriageOrchestrator(gateway=gateway)  # type: ignore[arg-type]
+        handler = HandlerTriageOrchestrator(gateway=gateway)
         output = await handler.handle(request)
 
     assert len(output.events) == 1
@@ -285,7 +289,7 @@ async def test_rule_7_refs_failure_skips() -> None:
     request = _make_request(classified)
 
     handler = HandlerTriageOrchestrator(
-        gateway=_FakeGateway(error="gateway merged_pr: not found")  # type: ignore[arg-type]
+        gateway=_FakeGateway(error="gateway merged_pr: not found")
     )
     output = await handler.handle(request)
 
@@ -309,7 +313,7 @@ async def test_rule_7_empty_conflict_files_still_emits() -> None:
 
     gateway = _FakeGateway(merged_pr=_merged("feat/702", "main", "sha702"))
     with patch("asyncio.create_subprocess_exec", side_effect=fake_subprocess):
-        handler = HandlerTriageOrchestrator(gateway=gateway)  # type: ignore[arg-type]
+        handler = HandlerTriageOrchestrator(gateway=gateway)
         output = await handler.handle(request)
 
     assert len(output.events) == 1
@@ -356,7 +360,7 @@ async def test_rule_9_b_polish_dirty_emits_ci_fix() -> None:
         ],
     )
     with patch("asyncio.create_subprocess_exec", side_effect=fake_subprocess):
-        handler = HandlerTriageOrchestrator(gateway=gateway)  # type: ignore[arg-type]
+        handler = HandlerTriageOrchestrator(gateway=gateway)
         output = await handler.handle(request)
 
     assert len(output.events) == 1
@@ -404,7 +408,7 @@ async def test_rule_9_unknown_job_name_fallback() -> None:
     # the gateway reports no failing check run for the head sha
     gateway = _FakeGateway(merged_pr=_merged("feat/902", "main", "9" * 40))
     with patch("asyncio.create_subprocess_exec", return_value=_mock_proc(checks_data)):
-        handler = HandlerTriageOrchestrator(gateway=gateway)  # type: ignore[arg-type]
+        handler = HandlerTriageOrchestrator(gateway=gateway)
         output = await handler.handle(request)
 
     assert len(output.events) == 1
@@ -496,7 +500,7 @@ async def test_six_pr_fixture_all_command_types() -> None:
         check_runs=[_run("test / ci", "failure")],
     )
     with patch("asyncio.create_subprocess_exec", side_effect=fake_subprocess):
-        handler = HandlerTriageOrchestrator(gateway=gateway)  # type: ignore[arg-type]
+        handler = HandlerTriageOrchestrator(gateway=gateway)
         output = await handler.handle(request)
 
     assert len(output.events) == 6

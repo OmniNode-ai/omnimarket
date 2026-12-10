@@ -14,7 +14,10 @@ from uuid import UUID
 
 import pytest
 
-from omnimarket.handlers.scm.handler_gateway_read_client import GatewayReadError
+from omnimarket.handlers.scm.handler_gateway_read_client import (
+    GatewayReadError,
+    HandlerGatewayReadClient,
+)
 from omnimarket.models.merge_sweep.enum_pr_track import EnumPRTrack
 from omnimarket.models.merge_sweep.model_classified_pr import ModelClassifiedPR
 from omnimarket.models.merge_sweep.model_merge_sweep_result import ModelMergeSweepResult
@@ -81,7 +84,7 @@ def _mock_proc(stdout: dict[str, Any], returncode: int = 0) -> MagicMock:
     return proc
 
 
-class _FakeGateway:
+class _FakeGateway(HandlerGatewayReadClient):
     """Recorded-answer stand-in for HandlerGatewayReadClient."""
 
     def __init__(
@@ -91,6 +94,7 @@ class _FakeGateway:
         check_runs: list[ModelCheckRun] | None = None,
         error: str | None = None,
     ) -> None:
+        super().__init__()
         self.merged_pr = merged_pr
         self.check_runs = check_runs or []
         self.error = error
@@ -192,7 +196,7 @@ async def test_rule_3_behind_approved_emits_rebase() -> None:
     gateway = _FakeGateway(
         merged_pr=_merged("feat/behind", "main", "abc123def456"),
     )
-    handler = HandlerTriageOrchestrator(gateway=gateway)  # type: ignore[arg-type]
+    handler = HandlerTriageOrchestrator(gateway=gateway)
     output = await handler.handle(request)
 
     assert len(output.events) == 1
@@ -439,7 +443,7 @@ async def test_event_delivery_gap_uses_context_fallback_for_reported_checks() ->
         merged_pr=_merged("feat/wedged", "release", "a" * 40),
         check_runs=[_run("Runtime Sweep", "success")],
     )
-    handler = HandlerTriageOrchestrator(gateway=gateway)  # type: ignore[arg-type]
+    handler = HandlerTriageOrchestrator(gateway=gateway)
     mock_required = _mock_proc(["Runtime Sweep"])
     with patch("asyncio.create_subprocess_exec", side_effect=[mock_required]):
         missing, head_branch, head_sha = await handler._resolve_event_delivery_gap(
@@ -524,7 +528,7 @@ async def test_three_pr_fixture_emits_three_typed_events() -> None:
 
     gateway = _FakeGateway(merged_pr=_merged("feat/200", "main", "sha200"))
     with patch("asyncio.create_subprocess_exec", side_effect=fake_subprocess):
-        handler = HandlerTriageOrchestrator(gateway=gateway)  # type: ignore[arg-type]
+        handler = HandlerTriageOrchestrator(gateway=gateway)
         output = await handler.handle(request)
 
     assert len(output.events) == 3
