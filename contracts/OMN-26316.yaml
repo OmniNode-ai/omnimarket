@@ -315,3 +315,12 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_lab_fill_effect/test_integration_rows_projection_source.py tests/nodes/node_sprint_closer_effect/test_seen_running_projection.py -q --no-cov -n 0 -p no:randomly
     cwd: .
+- id: dod-omn26316-sqlparse-lock-floor
+  description: 'uv.lock locks sqlparse 0.6.1, past advisory SFTY-20261019-51597 (affects <=0.6.0), which turned the Dependency Security Scan red; the lock floor test fails at 0.6.0 and passes at 0.6.1. The only criterion it carries is AC3: the diff adds no health gate setting, boot guard file, compose file or wait setting (a lock file, a test and this contract).'
+  source: manual
+  binds_ac:
+  - AC3
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/test_uv_lock_security_floors_omn17427.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
