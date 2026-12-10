@@ -887,6 +887,7 @@ node_host_bringup_orchestrator = "omnimarket.nodes.node_host_bringup_orchestrato
 node_host_bringup_plan_compute = "omnimarket.nodes.node_host_bringup_plan_compute"
 node_host_capability_compute = "omnimarket.nodes.node_host_capability_compute"
 node_host_capacity_compute = "omnimarket.nodes.node_host_capacity_compute"
+node_host_credential_drift_compute = "omnimarket.nodes.node_host_credential_drift_compute"
 node_host_disk_decision_compute = "omnimarket.nodes.node_host_disk_decision_compute"
 node_host_disk_orchestrator = "omnimarket.nodes.node_host_disk_orchestrator"
 node_host_down_compute = "omnimarket.nodes.node_host_down_compute"
