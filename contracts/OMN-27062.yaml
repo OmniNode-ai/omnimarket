@@ -9,6 +9,9 @@ interfaces_touched: []
 requirements:
   - id: req-omn27062-declared-settings
     statement: The setting set contract declares node_gateway_batch_ingest_effect tenants and the C15 and C28 probe keys, each validated against a document model, and still refuses any other key.
+    acceptance:
+      - id: AC5
+        statement: 'AC5: the probe and ingest tenant settings keys are declared, so the settings store write path accepts the dev batch-ingest tenant binding and refuses an undeclared key -- falsifier: the declared-settings test added by omnimarket#7537 fails at the merge base'
 evidence_requirements:
   - kind: tests
     description: The declared-settings test file passes at the pushed head.
@@ -35,17 +38,3 @@ dod_evidence:
       - check_type: command
         check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27062 --kind test --timeout 600 -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_overlay_setting_set -q --no-cov -n 0 -p no:randomly
         cwd: .
-  - id: dod-omn27062-criteria-reaccept
-    description: "Retires the bindings of criteria the live ticket no longer carries; the check is the one of dod-omn27062-declared-settings-accepted"
-    source: manual
-    checks:
-      - check_type: "test_passes"
-        check_value: "uv run --frozen pytest tests/unit/nodes/node_overlay_setting_set/test_setting_set_probe_and_ingest_tenants.py -q --no-cov -n 0"
-        cwd: "."
-    supersedes_ac_binding:
-      - item: "dod-omn27062-declared-settings-accepted"
-        label: "AC5"
-        reason_kind: "no_longer_applicable"
-        reason: "The live ticket no longer carries AC5 and nothing on it replaces it; the item stays and still runs."
-        retired_by: "q-reaccept7537-1825c"
-        retired_at: "2026-12-09T18:28:37Z"
