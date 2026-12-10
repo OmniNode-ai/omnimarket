@@ -154,6 +154,7 @@ def _rendered(unit: str, tmp_path: Path, **overrides: str) -> str:
         marketplace_root=str(tmp_path),
         runtime_ssh_host="lab-runtime",
         host_name="h201",
+        ledger_host_name="h201",
         path_overrides=overrides,
     )
     handler = HandlerRegistryUnits(
@@ -168,7 +169,7 @@ def _rendered(unit: str, tmp_path: Path, **overrides: str) -> str:
 def test_the_pass_unit_renders_with_the_host_name_its_overlay_reads(
     tmp_path: Path,
 ) -> None:
-    text = _rendered(PASS_UNIT, tmp_path, ONEX_HOST_NAME="h201")
+    text = _rendered(PASS_UNIT, tmp_path)
     assert '"ONEX_HOST_NAME=h201"' in text
     assert f'"python" "-m" "{PASS_MODULE}"' in text
     assert "OnUnitActiveSec=120" in text

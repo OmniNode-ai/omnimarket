@@ -1298,7 +1298,7 @@ units:
   # that serves the tick: a systemd user service and timer. One pass reads the open tick requests from the bus and the host that
   # takes the tick's lease serves it; every other host leaves it, so the unit is installed on every capable host with the same
   # overlay. The overlay (observe mode, scope, lease) is the node's under ONEX_SKILL_OVERLAY_ROOTS and the host's name is the
-  # unit's ONEX_HOST_NAME, the variable the overlay's host_env names. The 115 s run limit is under the 120 s interval and
+  # unit's ONEX_HOST_NAME (the install's ledger host name), the variable the overlay's host_env names. The 115 s run limit is under the 120 s interval and
   # over the 20 s bus read; a pass with no open request ends at once, and a served tick that outlasts the limit is ended by the
   # unit and its lease (ttl 120 s) expires, so any host retakes it.
   landing-bus-tick-pass-systemd:
@@ -1326,16 +1326,17 @@ units:
       requires: clean git checkout that carries entry_file
     environment_path_overrides:
       - ONEX_SKILL_OVERLAY_ROOTS
-      - ONEX_HOST_NAME
     environment_refuse_worktree_paths: [ONEX_SKILL_OVERLAY_ROOTS]
     environment_append_roots:
       ONEX_SKILL_OVERLAY_ROOTS:
         - "{home}/.local/state/onex/overlay-store"
     environment:
       ONEX_SKILL_OVERLAY_ROOTS: "{overlays_root}"
-      ONEX_HOST_NAME: "{host_name}"
       OMNIBASE_PATH: "{registry_root}"
       ONEX_WORKSPACE_CONFIG_ROOT: "{workspace_config_root}"
+    environment_inputs:
+      ONEX_HOST_NAME: ledger_host_name
+    required_environment_inputs: [ONEX_HOST_NAME]
     evidence_file: .local/state/omni/landing-bus-tick-pass/last-run.json
     state_directory: .onex_state/landing-bus-tick-pass
   # The landing bus tick's request producer (OMN-27144): every 300 s, the cadence of the landing controller's own tick, one
