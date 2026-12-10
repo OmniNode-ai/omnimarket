@@ -383,13 +383,16 @@ def test_control_an_answer_over_the_nodes_bound_refuses_the_old_window_read_and_
     same window to the end."""
     env = environ(tmp_path, bound=TIGHT_BOUND)
     old_route = CommandLedgerRowSource(shlex.split(env[READ_ENV]), 60, 5000)
-    refused = old_route.read(
+    # The source now halves a window the node refuses for its bound (OMN-27086); the control reads the whole window with no
+    # split left, which is the one-shot read the step used to send.
+    refused = old_route._read_window(
         ModelLedgerQuery(
             since=NOW - timedelta(hours=24),
             until=NOW,
             row_type="STATUS",
             correlation_id=str(uuid.uuid4()),
-        )
+        ),
+        0,
     )
     assert refused.rows == ()
     assert refused.error is not None
