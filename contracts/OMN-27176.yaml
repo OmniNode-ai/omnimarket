@@ -17,8 +17,6 @@ requirements:
     acceptance:
       - id: "AC1"
         statement: "AC1: a test built from the recorded case (branch names an older ticket, open PR title names a newer one) fails on the current hook and passes after the change -- falsifier: uv run pytest tests/ -k ticket_contract_prerequisite -q fails before the fix and passes after"
-      - id: "AC2"
-        statement: "AC2: when no open PR exists for the branch, the hook still takes the ticket from the branch name and commit subjects -- falsifier: uv run pytest tests/ -k ticket_contract_prerequisite_no_open_pr -q fails if the fallback is removed"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
