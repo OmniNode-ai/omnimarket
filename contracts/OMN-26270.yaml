@@ -136,11 +136,11 @@ dod_evidence:
       retired_by: "q-reaccept6821-0105c"
       retired_at: "2026-12-09T23:06:13Z"
 - id: dod-omn26270-lock-pins-current
-  description: 'The work contract corpus loads at this head: the sqlparse 0.6.1 lock change moved the uv.lock digest, and the 70 contracts that pin uv.lock as their environment held the old digest, so the loader refused the corpus with input_pin_mismatch uv.lock (Release Proof, Integration Silent-Skip Guard and the shards that collect the corpus). The 70 pins are rewritten with the release repin function; the pins-current test passes at the pushed head in 27 s. The check runs that file alone: it also ran tests/nodes/test_work_contract_checks.py, whose controls walk the whole corpus and took more than 420 s on a lab host, past the 300 s per-check budget of the hosted verifier, so dod-verify reported the item unverifiable; a test now keeps that file out of the checks of this contract.'
+  description: 'The work contract corpus loads at this head: the sqlparse 0.6.1 lock change moved the uv.lock digest, and the 70 contracts that pin uv.lock as their environment held the old digest, so the loader refused the corpus with input_pin_mismatch uv.lock (Release Proof, Integration Silent-Skip Guard and the shards that collect the corpus). The 70 pins are rewritten with the release repin function; the pins-current test passes at the pushed head in 27 s. The check runs that file alone: it also ran tests/nodes/test_work_contract_checks.py, whose controls walk the whole corpus and took more than 420 s on a lab host, past the 300 s per-check budget of the hosted verifier, so dod-verify reported the item unverifiable; a test now keeps that file out of the checks of this contract. The item also runs a test that reads the sqlparse version from uv.lock, which fails at the merge base (0.6.0) and passes here (0.6.1), so the control at the merge base fails as it must.'
   source: manual
   binds_ac:
   - AC3
   checks:
   - check_type: test_passes
-    check_value: uv run --frozen pytest tests/nodes/test_work_contract_pins_current.py tests/ci/test_omn26270_dod_check_budget.py -q --no-cov -n 0 -p no:randomly
+    check_value: uv run --frozen pytest tests/nodes/test_work_contract_pins_current.py tests/ci/test_omn26270_dod_check_budget.py tests/ci/test_omn26270_lock_sqlparse.py -q --no-cov -n 0 -p no:randomly
     cwd: .
