@@ -107,6 +107,18 @@ def test_added_ordinary_node_passes(repo: Path) -> None:
     assert _run(repo) == 0
 
 
+def test_base_that_moved_past_the_recorded_base_is_not_this_change(repo: Path) -> None:
+    _git(repo, "checkout", "-q", "-b", "feature")
+    _put(repo, "docs/feature.md", "plain note\n")
+    _git(repo, "commit", "-q", "-m", "feature")
+    _git(repo, "checkout", "-q", "base")
+    _put(repo, "docs/landed_later.md", f"landed on {_HOSTS[1]}\n")
+    _git(repo, "commit", "-q", "-m", "base moved")
+    _git(repo, "tag", "recorded", "base~1")
+    _git(repo, "merge", "-q", "--no-ff", "-m", "merge ref", "feature")
+    assert main(["--base-ref", "recorded", "--root", str(repo)]) == 0
+
+
 def test_unresolved_base_judges_nothing(repo: Path) -> None:
     assert main(["--base-ref", "nope", "--root", str(repo)]) == 0
 
