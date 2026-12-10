@@ -2,9 +2,9 @@ schema_version: 1.0.0
 ticket_id: OMN-26905
 title: Delegation routing picks Qwen4-35B-A3B on the PC for real local tasks
 summary: First rung of OMN-26905 - the lab host row accepts extra serving ports beside model_port, so a host can declare :8112 beside :8111. The routing overlay rung that delivers AC1 to AC4 follows in a later change, which carries those bindings; this contract declares AC1 for the prerequisite item to bind and finishes none of AC1 to AC4.
-delivers: [AC1]
 is_seam_ticket: false
 interface_change: false
+delivers: [AC5]
 interfaces_touched: []
 requirements:
 - id: req-omn26905-routing-rung
@@ -12,6 +12,8 @@ requirements:
   acceptance:
   - id: AC1
     statement: "AC1: the delegation routing declaration carries Qwen4-35B-A3B as an ordinary (not pin-only) local rung on dev, reached at the PC's Tailscale address -- falsifier: the rendered dev routing has no rung for it, or marks it explicit_pin_only"
+  - id: AC5
+    statement: "AC5: a harness reply published before the waiting run's consumer group is assigned reaches the waiter, so a harness-pinned delegation does not hold its slot until the wait budget ends -- falsifier: with the reply written before the group is assigned, the waiter ends with status timeout"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -33,6 +35,14 @@ dod_evidence:
   checks:
   - check_type: command
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26905 --kind test --timeout 3000 -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/models/test_lab_host_row_extra_model_ports_omn26905.py tests/unit/models/test_lab_host_row_volumes_root_omn22788.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26905-harness-reply-reaches-waiter
+  description: A harness reply published before the waiting run's consumer group is assigned reaches the waiter, because the waiter's per-request group starts at earliest; the test times out at the base (the waiter's group started at latest, past the reply) and passes on the fix. It binds AC5 only; AC1 to AC4 stay with the routing rung.
+  source: manual
+  binds_ac: [AC5]
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/delegation/test_harness_reply_offset_omn26905.py -q --no-cov -n 0 -p no:randomly
     cwd: .
 - id: dod-omn26905-harness-attempt-event-id-valid
   description: The harness attempt cost record is published with a UUID event id derived from the request id and the attempt number, not the colon-joined form the emit request's id pattern refuses; a first and a second attempt record each reach the emit effect with distinct valid ids, and one attempt replayed keeps its id. This is a defect fix beside the routing work, bound to AC1 only as a prerequisite so the merge-base control has a bound check that fails without the fix; it does not prove AC1 and finishes none of AC1 to AC4.
