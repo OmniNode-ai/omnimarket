@@ -187,6 +187,42 @@ def test_ac159_start_waits_at_most_120_seconds_then_says_so(
     assert "EADDRINUSE" in log
 
 
+def test_ac159_the_wait_never_passes_120_seconds_when_docker_hangs(
+    docker: FakeDocker, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review w3-rev2 note 1: each Docker call has its own time limit (30 s for
+    docker info, 120 s for docker desktop start), so a Docker that hangs on every
+    call made the wait run past 150 s. Each call now gets only the time left."""
+    monkeypatch.setattr(cli_stack.sys, "platform", "darwin")
+    clock = {"t": 0.0, "started": -1.0}
+    monkeypatch.setattr(cli_stack, "_now", lambda: clock["t"])
+    monkeypatch.setattr(
+        cli_stack, "_sleep", lambda s: clock.__setitem__("t", clock["t"] + s)
+    )
+
+    def run(cmd: list[str], timeout: int = 30) -> tuple[int, str, str]:
+        joined = " ".join(cmd)
+        if joined.startswith("docker desktop start"):
+            clock["started"] = clock["t"]
+        if clock["started"] >= 0:
+            # A Docker that hangs: every call after the start uses its whole limit.
+            clock["t"] += timeout
+        if cmd[:2] == ["docker", "info"]:
+            return 1, "Cannot connect to the Docker daemon.", ""
+        return 0, "", ""
+
+    monkeypatch.setattr(docker_engine, "_run", run)
+    result = _invoke(["start"])
+    assert result.exit_code != 0
+    assert clock["started"] >= 0, "docker desktop start never ran"
+    waited = clock["t"] - clock["started"]
+    # _left rounds the time left up to a whole second, so the last call may end
+    # up to one second past the limit, never more.
+    assert waited <= cli_stack.DOCKER_WAIT_S + 1, waited
+    assert "Docker did not start" in result.output
+    assert docker.compose_verbs() == []
+
+
 def test_ac159_on_linux_onex_runs_nothing_and_shows_the_command(
     docker: FakeDocker, monkeypatch: pytest.MonkeyPatch
 ) -> None:

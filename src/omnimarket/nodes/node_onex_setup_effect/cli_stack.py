@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
 import re
 import sys
 import time
@@ -160,10 +161,11 @@ def log_screen_parts(log: str, note: str = "") -> tuple[list[str], list[str], in
 
 _STARTING = {"created", "restarting", "starting"}
 _EXITED = {"exited", "dead", "removing"}
+#: The tui_design.yaml word onex stack status says for each problem.
 _PROBLEM_WORDS = {
-    "unavailable": "Docker is not running or not installed.",
-    "permission": "Docker refused access. Check your permission to use Docker.",
-    "unreadable": "The stack could not be read. Run docker compose version to check Docker.",
+    "unavailable": "stack_status_unavailable",
+    "permission": "stack_status_permission",
+    "unreadable": "stack_status_unreadable",
 }
 
 
@@ -292,11 +294,9 @@ def status_command(json_output: bool) -> None:
         click.echo(f"{service['name']}  {service['state']}")
     # OMN-26620 AC57: nothing to list is said, never an empty answer.
     if code:
-        click.echo(_PROBLEM_WORDS[engine_problem(code, err) or "unreadable"])
+        click.echo(_words(_PROBLEM_WORDS[engine_problem(code, err) or "unreadable"]))
     elif not services:
-        click.echo(
-            "The self-hosted stack has no services yet. Start it from /docker in onex."
-        )
+        click.echo(_words("stack_status_no_services"))
 
 
 def _now() -> float:
@@ -342,10 +342,10 @@ class StackError(Exception):
         self.problem = problem
 
 
-def _engine_answer() -> tuple[str | None, str]:
+def _engine_answer(timeout: int = 30) -> tuple[str | None, str]:
     """Whether Docker answers (None) or why not (missing, permission or
     unavailable), with Docker's own text for the log."""
-    code, err, _ = _engine("state")
+    code, err, _ = _engine("state", timeout=timeout)
     if code == 0:
         return None, ""
     if code == 127:
@@ -362,6 +362,13 @@ def engine_state() -> str | None:
 def docker_can_quit() -> bool:
     """onex quits Docker only where it is an app the person started: macOS (AC160)."""
     return sys.platform == "darwin"
+
+
+def _left(deadline: float) -> int:
+    """Whole seconds left before ``deadline``, at least 1: each Docker call in the
+    wait gets only the time left, so the wait never passes DOCKER_WAIT_S by more
+    than a second (review w3-rev2 note 1)."""
+    return max(1, math.ceil(deadline - _now()))
 
 
 def _desktop_cli() -> bool:
@@ -397,18 +404,18 @@ def ensure_docker(
         progress(_words("stack_docker_starting"))
     deadline = _now() + DOCKER_WAIT_S
     if _desktop_cli():
-        _, err, _ = _engine("start_desktop", timeout=DOCKER_WAIT_S)
+        _, err, _ = _engine("start_desktop", timeout=_left(deadline))
     else:
-        _, err, _ = _engine("open_desktop")
+        _, err, _ = _engine("open_desktop", timeout=_left(deadline))
     while True:
-        state, said = _engine_answer()
+        state, said = _engine_answer(timeout=_left(deadline))
         if state is None:
             _compose_ready()
             return
         if _now() >= deadline:
             # Docker's last answer and the start's own text, kept for the log.
             raise StackError(_words("stack_docker_timeout"), f"{err}\n{said}".strip())
-        _sleep(_POLL_S)
+        _sleep(min(_POLL_S, max(0.0, deadline - _now())))
 
 
 def _compose(*verbs: str) -> list[str]:

@@ -308,9 +308,12 @@ class ModelGithubGatewayRequest(BaseModel):
         ):
             raise ValueError("artifact_id is read only by the artifacts operation.")
         if self.operation is EnumGithubGatewayOperation.REPO_FILE:
-            if self.head_sha is None or self.file_path is None:
+            if self.file_path is None or (self.head_sha is None) == (
+                self.branch is None
+            ):
                 raise ValueError(
-                    "operation 'repo_file' requires head_sha and file_path to be set."
+                    "operation 'repo_file' requires file_path and exactly one of "
+                    "head_sha and branch to be set."
                 )
             if self.file_path.startswith("/") or ".." in self.file_path.split("/"):
                 raise ValueError(

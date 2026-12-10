@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import subprocess
@@ -11,6 +12,7 @@ from pathlib import Path
 
 import yaml
 
+from omnimarket.handlers.scm.scm_gh_read_runner import gh_runner
 from omnimarket.nodes.contract_topics import contract_section
 from omnimarket.nodes.node_dod_verify.services.contract_prerequisite import (
     cited_tickets,
@@ -288,6 +290,41 @@ def umbrella_appends(sha: str, base: str | None, body: str | None) -> tuple[str,
     return tuple(failures)
 
 
+def open_pr_title(branch: str) -> str | None:
+    """Title of the open pull request whose head is ``branch``, or None.
+
+    None means no open pull request, or one that could not be read (no ``gh``, no
+    login, a refused read); the caller then keeps the branch and commit rule.
+    """
+    name = branch.removeprefix("refs/heads/")
+    if not name or name == "HEAD":
+        return None
+    code, out, _err = gh_runner(
+        [
+            "pr",
+            "list",
+            "--head",
+            name,
+            "--state",
+            "open",
+            "--json",
+            "title",
+            "--limit",
+            "1",
+        ]
+    )
+    if code:
+        return None
+    try:
+        rows = json.loads(out)
+    except ValueError:
+        return None
+    if not isinstance(rows, list) or not rows or not isinstance(rows[0], dict):
+        return None
+    title = rows[0].get("title")
+    return title if isinstance(title, str) and title.strip() else None
+
+
 def check(
     head: str, base: str | None, title: str | None = None, body: str | None = None
 ) -> tuple[str, ...]:
@@ -315,7 +352,11 @@ def check(
         branch = os.environ.get("PRE_COMMIT_LOCAL_BRANCH") or _git(
             "rev-parse", "--abbrev-ref", "HEAD"
         )
-        title = f"{branch.upper()}\n{subjects}"
+        # The hand-off gate judges the pull request title, so when the branch has
+        # an open pull request the hook judges the same title (OMN-27176). With no
+        # open pull request, or when it cannot be read, the branch and commit
+        # subjects stand.
+        title = open_pr_title(branch) or f"{branch.upper()}\n{subjects}"
     tickets = cited_tickets(title)
     if not tickets:
         # Unticketed pushes (e.g. integration branches) do not invent a ticket.

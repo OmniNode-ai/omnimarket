@@ -30,6 +30,9 @@ from omnimarket.nodes.node_branch_protection_audit_effect.models.model_branch_pr
 from omnimarket.nodes.node_branch_protection_audit_effect.models.model_branch_protection_policy_load_request import (
     ModelBranchProtectionPolicyLoadRequest,
 )
+from omnimarket.nodes.node_branch_protection_audit_effect.models.model_branch_protection_required_contexts import (
+    ModelBranchProtectionRequiredContexts,
+)
 from omnimarket.nodes.node_branch_protection_audit_effect.models.model_branch_protection_review_verdict_requirement import (
     ModelBranchProtectionReviewVerdictRequirement,
 )
@@ -55,6 +58,7 @@ __all__ = [
     "ModelBranchProtectionFinding",
     "ModelBranchProtectionLandingBranch",
     "ModelBranchProtectionPolicyLoadRequest",
+    "ModelBranchProtectionRequiredContexts",
     "ModelBranchProtectionReviewVerdictRequirement",
     "ModelBranchProtectionSnapshot",
     "protection_key",

@@ -43,6 +43,7 @@ and the check engages only for a contract that records criteria at all.
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import re
 from collections.abc import Mapping, Sequence
@@ -98,7 +99,79 @@ __all__ = [
     "extract_criteria_pins",
     "invalidate_drifted_results",
     "merge_criteria_pins",
+    "rebind_command",
+    "rebind_contract",
 ]
+
+
+def rebind_command(ticket_id: str) -> str:
+    """The command that rewrites a contract's acceptance ids from the live ticket (OMN-17372)."""
+    return (
+        "uv run python -m omnimarket.nodes.node_dod_verify rebind-criteria "
+        f"--ticket-id {ticket_id} --contract-path <contract.yaml> --write"
+    )
+
+
+def rebind_contract(contract: Mapping[str, Any], description: str) -> dict[str, Any]:
+    """A copy of ``contract`` whose requirements' acceptance ids are the live ticket's.
+
+    An id the ticket no longer carries is dropped, an id the ticket carries and the
+    contract lacks is added with the live text, and a kept id takes the live text.
+    Only ``requirements[].acceptance`` moves: a ``dod_evidence`` binding pins a hash a
+    second lane accepted, so it is never rewritten here and stays unproven until
+    re-accepted (a binding of a dropped id is retired with ``supersedes_ac_binding``).
+    """
+    live = criteria_by_label(description)
+    order = {label: index for index, label in enumerate(live)}
+    rebound = copy.deepcopy(dict(contract))
+    requirements = rebound.get("requirements")
+    if not isinstance(requirements, list):
+        requirements = []
+        rebound["requirements"] = requirements
+    seen: set[str] = set()
+    lists: list[list[Any]] = []
+    for requirement in requirements:
+        acceptance = (
+            requirement.get("acceptance") if isinstance(requirement, dict) else None
+        )
+        if not isinstance(acceptance, list):
+            continue
+        kept: list[Any] = []
+        for entry in acceptance:
+            raw = entry.get("id") if isinstance(entry, dict) else None
+            label = canonical_ac_label(raw) if isinstance(raw, str) else ""
+            if not label:
+                kept.append(entry)
+            elif label in live:
+                seen.add(label)
+                entry["id"] = label
+                entry["statement"] = live[label]
+                kept.append(entry)
+        acceptance[:] = kept
+        lists.append(acceptance)
+    missing = [label for label in live if label not in seen]
+    if missing and not lists:
+        block: list[Any] = []
+        requirements.append(
+            {
+                "id": "req-transcribed-acceptance-criteria",
+                "statement": "transcribed from the live ticket",
+                "acceptance": block,
+            }
+        )
+        lists.append(block)
+    for label in missing:
+        lists[0].append({"id": label, "statement": live[label]})
+    for acceptance in lists:
+        acceptance.sort(
+            key=lambda e: order.get(
+                canonical_ac_label(e["id"])
+                if isinstance(e, dict) and isinstance(e.get("id"), str)
+                else "",
+                len(order),
+            )
+        )
+    return rebound
 
 
 _LIST_LINE_RE = re.compile(r"^[ \t]*(?:[-*+]|\d+[.)])[ \t]+")
@@ -520,6 +593,7 @@ def evaluate_criteria(
         changed_during_verification=revision != revision_after,
         revision_after=revision_after,
         known_labels=pins.known_labels,
+        live_labels=tuple(criteria_by_label(before.description)),
         retired_labels=retired_labels,
         retired_item_ids=retired_items,
     )

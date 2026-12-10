@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "onex_version": "0.0.4",
+  "onex_version": "0.0.5",
   "commands": [
     {
       "name": "/config",
@@ -391,6 +391,15 @@
     }
   ],
   "changelog": [
+    {
+      "version": "0.0.5",
+      "summary": "Fixes for onex uninstall, on the latest OmniNode releases.",
+      "changes": [
+        "onex uninstall also switches off the Claude Code plugin when it was installed under its older name.",
+        "In a basic terminal, onex uninstall prints plain lines.",
+        "onex now installs omnibase-infra 0.38.99 and omnimarket 0.4.345, the latest releases."
+      ]
+    },
     {
       "version": "0.0.4",
       "summary": "Install, update and remove onex in one line, and run your own stack in Docker.",
