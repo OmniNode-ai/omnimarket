@@ -15,6 +15,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from omnimarket.nodes.node_prepush_snapshot_prune_effect import cache_root, prune_cache
+
 HOOK_NAME = "pre-push"
 LEGACY_HOOK_RELATIVE_PATH = Path("scripts/hooks/prepush_smart_tests.sh")
 BOOTSTRAP_MARKER = "OMN-17461 worktree-aware immutable pre-push bootstrap"
@@ -26,8 +28,6 @@ ADAPTER_MARKER = (
 )
 ADAPTER_SOURCE = Path(__file__).with_name(ADAPTER_NAME)
 ADAPTER_SHA256 = hashlib.sha256(ADAPTER_SOURCE.read_bytes()).hexdigest()
-_CACHE_ENV = "PREPUSH_SNAPSHOT_CACHE_ROOT"
-
 BOOTSTRAP = """#!/usr/bin/env bash
 # SPDX-FileCopyrightText: 2025 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
@@ -220,12 +220,6 @@ def check_installation(*, cwd: Path) -> tuple[bool, str]:
     )
 
 
-def _cache_root() -> Path:
-    return Path(
-        os.environ.get(_CACHE_ENV, Path.home() / ".cache/onex/prepush-snapshots")
-    ).expanduser()
-
-
 def _lock_hash(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
@@ -313,7 +307,7 @@ def _manifest_data(*, tree: Path, local_sha: str, venv: Path) -> dict[str, str]:
 def prepare(*, cwd: Path, local_sha: str) -> Path:
     root = Path(_git(["rev-parse", "--show-toplevel"], cwd)).resolve()
     _git(["cat-file", "-e", f"{local_sha}^{{commit}}"], root)
-    entry = _cache_root() / local_sha
+    entry = cache_root() / local_sha
     tree, venv, manifest = entry / "tree", entry / "venv", entry / "manifest.json"
     if manifest.exists():
         try:
@@ -367,6 +361,7 @@ def prepare(*, cwd: Path, local_sha: str) -> Path:
             + "\n",
             encoding="utf-8",
         )
+        prune_cache(cache_root=entry.parent, keep_entry=entry, root=root)
         return entry
     except Exception:
         subprocess.run(

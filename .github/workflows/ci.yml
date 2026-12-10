@@ -1117,6 +1117,17 @@ jobs:
         run: uv python install 3.12
       - name: Install dependencies
         run: uv sync --locked
+      # OMN-20032: a new or changed dod_evidence item must bind a criterion the contract lists
+      # (repo-evidence dod-verify refuses it otherwise, after the PR is open). Check-only; the
+      # self-tests run beside it so a clean pass is never vacuous. SYNC with pre-commit hook
+      # 'dod-evidence-binds-listed-criterion'.
+      - name: dod_evidence items bind a listed criterion (OMN-20032)
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: uv run python -m omnimarket.nodes.node_dod_evidence_binds_check_compute --base-ref "$BASE_SHA"
+      - name: dod_evidence binds check self-tests (OMN-20032)
+        run: uv run pytest tests/ci/test_check_dod_evidence_binds_omn20032.py tests/ci/test_dod_evidence_binds_wiring_omn20032.py -q -n 0 -p no:randomly --no-cov
       - name: Node auto-wiring and dispatch-id limits gate (OMN-17427)
         run: uv run pytest tests/unit/contracts/test_every_node_auto_wires_in_process_omn17427.py -q -p no:randomly
       - name: Patch apply dispatch node (OMN-17427)
@@ -3085,6 +3096,44 @@ jobs:
           "$RUNNER_TEMP/smoke-venv/bin/python" tests/ci/latest_core_smoke.py
 
   # ============================================================================
+  # INSTALLED WHEEL IMPORTS (OMN-27052)
+  # Builds THIS head's wheel, installs only that wheel into a clean venv and, from
+  # an empty directory, imports every module the wheel ships; refuses a
+  # module-level import of a bare name that is not standard library, a shipped
+  # package or a declared dependency. omnibase_infra#6597 added a sibling-module
+  # import that passed ruff, mypy and pytest and raised ModuleNotFoundError once
+  # installed. Strict CI Summary gate (ci_summary_rules.json). Other registry
+  # repositories call installed-wheel-imports-reusable.yml (keep them in sync).
+  # ============================================================================
+  installed-wheel-imports:
+    needs: repo-evidence-preflight
+    if: always()
+    name: Installed Wheel Imports
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
+        with:
+          persist-credentials: false
+      - name: Install uv
+        uses: astral-sh/setup-uv@38f3f104447c67c051c4a08e39b64a148898af3a # v4
+        with:
+          version: ${{ env.UV_VERSION }}
+      - name: Build the check's own environment (no lockfile)
+        run: |
+          uv venv --python 3.12 "$RUNNER_TEMP/check-venv"
+          uv pip install --python "$RUNNER_TEMP/check-venv/bin/python" -e .
+      - name: Build this head's wheel and install it alone
+        run: |
+          uv build --wheel --out-dir "$RUNNER_TEMP/dist"
+          uv venv --python 3.12 "$RUNNER_TEMP/clean-venv"
+          uv pip install --python "$RUNNER_TEMP/clean-venv/bin/python" "$RUNNER_TEMP"/dist/*.whl
+      - name: Import every packaged module from the installed wheel
+        run: |
+          "$RUNNER_TEMP/check-venv/bin/python" -m omnimarket.nodes.node_installed_wheel_import_check_effect.runtime_installed_wheel_import_check \
+            --root "$PWD" --wheel "$(ls "$RUNNER_TEMP"/dist/*.whl)" --venv-python "$RUNNER_TEMP/clean-venv/bin/python"
+
+  # ============================================================================
   # CUSTOMER CLEAN-INSTALL DELEGATE GATE (OMN-16200, M4 C13/C17)
   # A customer installs the packages and runs `onex delegate` against their own
   # local model. This builds THIS head's wheel, installs it with its siblings
@@ -3639,7 +3688,9 @@ jobs:
   event-chain-generation:
     name: Generated Event Chains (walker paths)
     needs: [repo-evidence-preflight, zone-filter]
-    if: needs.repo-evidence-preflight.result == 'success' && (github.event_name == 'merge_group' || needs.zone-filter.outputs.docs_only != 'true') && !(github.event_name == 'push' && github.ref == 'refs/heads/dev')
+    # OMN-19546: runs on a dev push too. It was excluded there, so a red on dev
+    # showed only when a lane merged dev and staged a contract.yaml.
+    if: needs.repo-evidence-preflight.result == 'success' && (github.event_name == 'merge_group' || needs.zone-filter.outputs.docs_only != 'true')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4

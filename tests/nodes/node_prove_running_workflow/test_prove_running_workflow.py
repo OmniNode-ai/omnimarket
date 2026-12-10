@@ -15,11 +15,12 @@ import sys
 import uuid
 from collections import Counter
 from collections.abc import AsyncIterator
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
 from temporalio.api.enums.v1 import EventType
-from temporalio.client import Client, WorkflowHandle
+from temporalio.client import Client, WorkflowFailureError, WorkflowHandle
 from temporalio.common import (
     WorkflowIDConflictPolicy,
     WorkflowIDReusePolicy,
@@ -28,6 +29,7 @@ from temporalio.exceptions import WorkflowAlreadyStartedError
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Worker
 
+from omnimarket.models import temporal_run_bounds as bounds
 from omnimarket.nodes.node_prove_running_workflow.handlers import (
     temporal_prove_running as wf_module,
 )
@@ -214,6 +216,14 @@ async def test_duplicate_start_joins_then_refuses_and_steps_run_once(
         await first.result()
         with pytest.raises(WorkflowAlreadyStartedError):
             await _start(env.client, _plan())
+        # The starter refuses a completed proof too: only a failed or terminated run is started again.
+        from omnimarket.nodes.node_prove_running_workflow.runtime_prove_running import (
+            contract_config,
+            start_changes,
+        )
+
+        (again,) = await start_changes(env.client, (CHANGE,), contract_config(), QUEUE)
+        assert again["start"] == "refused-already-proven"
     steps = _steps(files["log"])
     assert steps["read_status"] == 1
     assert steps["install"] == 1
@@ -304,3 +314,73 @@ async def test_activities_call_nodes_contract_steps_name_node_commands() -> None
 def test_unique_ids_per_sha() -> None:
     other = CHANGE.model_copy(update={"merge_sha": uuid.uuid4().hex[:12]})
     assert other.workflow_id != CHANGE.workflow_id
+
+
+def _workflow_only_worker(client: Client) -> Worker:
+    # Polls the workflow tasks and no activities: a task queue whose activity slots are all taken.
+    return Worker(
+        client,
+        task_queue=QUEUE,
+        workflows=[ProveRunningWorkflow],
+        max_cached_workflows=0,
+    )
+
+
+async def test_queue_backlog_past_schedule_to_start_does_not_fail_the_change(
+    env: WorkflowEnvironment, files: dict[str, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The 2026-12-08T20Z pass: 525 of 1080 starts FAILED because their steps waited in the queue behind the worker's
+    declared activity cap past the schedule-to-start bound, and the id then refused every restart."""
+    monkeypatch.setenv("FAKE_INSTALLED", "1")
+    monkeypatch.setenv("FAKE_RUNNING_AFTER", "1")
+    # A two second bound stands in for the declared ten minutes: the step waits past it with no activity worker.
+    monkeypatch.setattr(bounds, "ACTIVITY_SCHEDULE_TO_START", timedelta(seconds=2))
+    async with _workflow_only_worker(env.client):
+        handle = await _start(env.client, _plan())
+        await asyncio.sleep(5)
+    async with _worker(env.client, cached=False):
+        result = ModelProveRunningResult.model_validate_json(str(await handle.result()))
+    assert result.outcome is EnumProveRunningOutcome.PROVED
+    steps = _steps(files["log"])
+    assert steps["read_status"] == 1
+    assert steps["read_running/1"] == 1
+    assert steps["write_status"] == 1
+
+
+async def test_queue_never_polled_ends_at_the_deadline_not_never(
+    env: WorkflowEnvironment,
+    files: dict[str, Path],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(bounds, "ACTIVITY_SCHEDULE_TO_START", timedelta(seconds=2))
+    async with _workflow_only_worker(env.client):
+        handle = await _start(env.client, _plan(wait_seconds=5, deadline_seconds=20))
+        with pytest.raises(WorkflowFailureError):
+            await handle.result()
+    assert _steps(files["log"]) == Counter()
+
+
+async def test_restart_after_failed_run_starts_again(
+    env: WorkflowEnvironment, files: dict[str, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from omnimarket.nodes.node_prove_running_workflow.runtime_prove_running import (
+        contract_config,
+        start_changes,
+    )
+
+    failing = _plan().model_copy(
+        update={
+            "steps": _plan().steps.model_copy(
+                update={"read_status": (sys.executable, "-c", "raise SystemExit(3)")}
+            )
+        }
+    )
+    async with _worker(env.client):
+        with pytest.raises(WorkflowFailureError):
+            await (await _start(env.client, failing)).result()
+    # No worker is polling, so the new run only opens: started again, not refused.
+    (failed_start,) = await start_changes(
+        env.client, (CHANGE,), contract_config(), QUEUE
+    )
+    assert failed_start["start"] == "accepted-or-joined"
+    await env.client.get_workflow_handle(CHANGE.workflow_id).terminate("test end")

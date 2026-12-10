@@ -268,11 +268,12 @@ async def test_palette_accent_follows_theme() -> None:
 async def test_palette_fits_and_others_single_line(
     theme: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """SM7: every one of the 14 commands, walked to, at 80x24."""
+    """SM7: every one of the 15 commands, walked to, at 80x24."""
     _long_hints(monkeypatch)
     total = len(tui_design().customer_commands)
     # AC48: /metering is no longer listed; it opens the Dashboard's Usage panel.
-    assert total == 14
+    # Amended 2026-12-08 (OMN-25070 amendment 6, AC33): /update after /theme.
+    assert total == 15
     app = OnexTui(load_status=_ready)
     async with app.run_test(size=(80, 24)) as pilot:
         await _open(pilot, app, theme)

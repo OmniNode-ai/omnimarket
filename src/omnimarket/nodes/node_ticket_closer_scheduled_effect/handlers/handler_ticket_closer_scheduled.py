@@ -124,6 +124,9 @@ class HandlerTicketCloserScheduled:
         self._bound: CloserParts | None = None
         self._environ = environ
         self._last_run: datetime | None = None
+        # The cursor (OMN-25487): tickets that have had a turn in this pass over the candidate list. A tick that stops at
+        # its budget leaves the rest unstarted, and the next tick puts them first instead of re-reading the head.
+        self._turn_taken: set[str] = set()
         self._running = False
         self._refusals = ScheduledOverlayRefusalLatch(SCHEDULE_OVERLAY_ID)
 
@@ -161,6 +164,17 @@ class HandlerTicketCloserScheduled:
             )
             proof = proof.model_copy(update={"receipts": (*proof.receipts, receipt)})
         return proof
+
+    def _from_cursor(
+        self, candidates: list[ModelCloserCandidate]
+    ) -> list[ModelCloserCandidate]:
+        """The candidates that have not had a turn this pass first; a finished pass starts over."""
+        waiting = [c for c in candidates if c.ticket_id not in self._turn_taken]
+        if not waiting:
+            self._turn_taken.clear()
+            return list(candidates)
+        taken = [c for c in candidates if c.ticket_id in self._turn_taken]
+        return [*waiting, *taken]
 
     async def handle(self, request: ModelRuntimeTick) -> ModelTicketCloserResult | None:
         try:
@@ -256,15 +270,24 @@ class HandlerTicketCloserScheduled:
             _LOG.info("%s", result.status_line)
             return result
         outcomes: list[ModelCloserTicketOutcome] = []
-        batch = candidates[: schedule.max_candidates_per_run]
+        batch = self._from_cursor(candidates)[: schedule.max_candidates_per_run]
         deferred = 0
         # A candidate costs up to two bus calls (verify, then the done write), each bounded by the ticket timeout. The
         # runtime abandons a tick dispatch at its deadline, so two budgets end a run between candidates (OMN-26316):
         # the overlay's optional run_budget_seconds defers the rest once spent (the next run reads them again), and the
         # runtime dispatch budget starts no candidate whose worst case would end past it (read as not run this run).
-        worst_case = 2 * (schedule.ticket_timeout_seconds or 0)
+        static_worst_case = 2 * (schedule.ticket_timeout_seconds or 0)
+        # A verify is a local process the bus timeout does not bound (OMN-25487): the slowest ticket measured this run is
+        # also the cost assumed for the next one, so a slow verifier ends the tick early instead of past the deadline.
+        slowest = 0.0
+        previous_started: float | None = None
         for index, candidate in enumerate(batch):
-            elapsed = self._monotonic() - started_at
+            now_mono = self._monotonic()
+            if previous_started is not None:
+                slowest = max(slowest, now_mono - previous_started)
+                previous_started = None
+            elapsed = now_mono - started_at
+            worst_case = max(static_worst_case, slowest)
             if (
                 schedule.run_budget_seconds is not None
                 and elapsed >= schedule.run_budget_seconds
@@ -288,6 +311,8 @@ class HandlerTicketCloserScheduled:
                     )
                 )
                 continue
+            self._turn_taken.add(candidate.ticket_id)
+            previous_started = now_mono
             try:
                 reading = verifier.verify(
                     candidate.ticket_id, schedule.execution_audience

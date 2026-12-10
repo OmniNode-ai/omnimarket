@@ -40,11 +40,18 @@ from omnimarket.handlers.container.container_overlay_dependencies import (
 from omnimarket.nodes.node_mcp_server_effect.handlers.handler_mcp_tool_call_admission import (
     HandlerMcpToolCallAdmission,
 )
+from omnimarket.nodes.node_mcp_server_effect.handlers.handler_mcp_tool_call_dispatch import (
+    HandlerMcpToolCallDispatch,
+)
 from omnimarket.nodes.node_mcp_server_effect.handlers.handler_mcp_tools_list import (
     HandlerMcpToolsList,
 )
+from omnimarket.nodes.node_mcp_server_effect.models.model_mcp_tool_dispatch import (
+    ModelMcpToolDispatchRequest,
+)
 from omnimarket.nodes.node_mcp_server_effect.models.model_mcp_tools_list import (
     ModelMcpGrant,
+    ModelMcpOverlay,
     ModelMcpToolCallRequest,
     ModelMcpToolListing,
     ModelMcpToolsListRequest,
@@ -54,6 +61,10 @@ from omnimarket.nodes.node_mcp_server_effect.models.refusal import McpServerRefu
 if TYPE_CHECKING:
     from starlette.datastructures import Headers
     from starlette.types import ASGIApp
+
+    from omnimarket.nodes.node_mcp_server_effect.ports.protocol_mcp_bus_client import (
+        ProtocolMcpBusClient,
+    )
 
 PACKAGE = "omnimarket.nodes.node_mcp_server_effect"
 _BEARER = "bearer "
@@ -95,10 +106,14 @@ class McpMountHooks:
     authenticate: Callable[[Headers], Awaitable[Any]]
     list_listings: Callable[[Any], tuple[ModelMcpToolListing, ...]]
     admit: Callable[[Any, str], ModelMcpToolListing]
+    dispatch: Callable[[Any, str, dict[str, Any]], Awaitable[Any]] | None = None
 
 
 def build_hooks(
-    reader: Any, credentials: Sequence[ModelMcpCredential]
+    reader: Any,
+    credentials: Sequence[ModelMcpCredential],
+    overlay: ModelMcpOverlay | None = None,
+    bus_client: ProtocolMcpBusClient | None = None,
 ) -> McpMountHooks:
     """Build the hooks; ``reader`` is the node's ``ProtocolMcpRegistryReader``."""
     tools_list = HandlerMcpToolsList(reader)
@@ -130,15 +145,43 @@ def build_hooks(
 
     def list_listings(principal: Any) -> tuple[ModelMcpToolListing, ...]:
         return tools_list.handle(
-            ModelMcpToolsListRequest(grant=_grant(principal))
+            ModelMcpToolsListRequest(grant=_grant(principal), overlay=overlay)
         ).tools
 
     def admit(principal: Any, tool_name: str) -> ModelMcpToolListing:
         return admission.handle(
-            ModelMcpToolCallRequest(tool_name=tool_name, grant=_grant(principal))
+            ModelMcpToolCallRequest(
+                tool_name=tool_name, grant=_grant(principal), overlay=overlay
+            )
         ).route
 
-    return McpMountHooks(authenticate, list_listings, admit)
+    dispatch_handler = (
+        HandlerMcpToolCallDispatch(admission, bus_client)
+        if bus_client is not None
+        else None
+    )
+
+    async def dispatch(
+        principal: Any, tool_name: str, arguments: dict[str, Any]
+    ) -> Any:
+        assert dispatch_handler is not None
+        return await dispatch_handler.handle(
+            ModelMcpToolDispatchRequest(
+                tool_name=tool_name,
+                arguments=arguments,
+                tenant_id=principal.tenant_id,
+                agent_id=principal.agent_id,
+                grant=_grant(principal),
+                overlay=overlay,
+            )
+        )
+
+    return McpMountHooks(
+        authenticate,
+        list_listings,
+        admit,
+        dispatch if dispatch_handler is not None else None,
+    )
 
 
 def _split(raw: str | None) -> list[str]:
@@ -146,13 +189,14 @@ def _split(raw: str | None) -> list[str]:
 
 
 def build_mounted_app(
-    *, environ: Mapping[str, str] | None = None, reader: Any | None = None
+    *,
+    environ: Mapping[str, str] | None = None,
+    reader: Any | None = None,
+    dispatcher: Any | None = None,
+    bus_client: ProtocolMcpBusClient | None = None,
+    overlay: ModelMcpOverlay | None = None,
 ) -> ASGIApp:
-    """Build the transport's app now; the keyword arguments exist for tests only.
-
-    The imports below are the slow part (the MCP SDK and infra's transport), so this
-    runs off the event loop, from ``create_mounted_app``'s lifespan startup.
-    """
+    """Build the transport app off the runtime event loop."""
     from mcp import types as mcp_types
     from mcp.server.transport_security import TransportSecuritySettings
 
@@ -178,7 +222,12 @@ def build_mounted_app(
         if reader is not None
         else packaged_factory(PACKAGE, "config", "registry_factory")()
     )
-    hooks = build_hooks(registry, load_credentials(env.get(mount["credentials_env"])))
+    hooks = build_hooks(
+        registry,
+        load_credentials(env.get(mount["credentials_env"])),
+        overlay,
+        bus_client,
+    )
 
     async def authenticate(headers: Headers) -> Any:
         ids = await hooks.authenticate(headers)
@@ -201,12 +250,43 @@ def build_mounted_app(
     async def call_tool(
         principal: Any, route: Any, arguments: dict[str, object]
     ) -> Any:
-        hooks.admit(principal, route.name)
+        if hooks.dispatch is not None:
+            outcome = await hooks.dispatch(principal, route.name, arguments)
+            return mcp_types.CallToolResult(
+                is_error=outcome.is_error,
+                content=[mcp_types.TextContent(type="text", text=outcome.text)],
+                structured_content=outcome.structured_content,
+            )
+        try:
+            hooks.admit(principal, route.name)
+        except McpServerRefusalError as exc:
+            return mcp_types.CallToolResult(
+                is_error=True,
+                content=[mcp_types.TextContent(type="text", text=str(exc))],
+            )
+        if dispatcher is not None:
+            try:
+                result = await dispatcher.call(route.name, arguments)
+                return mcp_types.CallToolResult(
+                    is_error=not result["ok"],
+                    content=[
+                        mcp_types.TextContent(
+                            type="text", text=json.dumps(result["payload"])
+                        )
+                    ],
+                )
+            except TimeoutError:
+                return mcp_types.CallToolResult(
+                    is_error=True,
+                    content=[
+                        mcp_types.TextContent(type="text", text="deadline_exceeded")
+                    ],
+                )
         return mcp_types.CallToolResult(
             is_error=True,
             content=[
                 mcp_types.TextContent(
-                    type="text", text="MCP tool dispatch is not wired in this slice"
+                    type="text", text="MCP tool bus client is not configured"
                 )
             ],
         )
@@ -226,7 +306,12 @@ def build_mounted_app(
 
 
 def create_mounted_app(
-    *, environ: Mapping[str, str] | None = None, reader: Any | None = None
+    *,
+    environ: Mapping[str, str] | None = None,
+    reader: Any | None = None,
+    dispatcher: Any | None = None,
+    bus_client: ProtocolMcpBusClient | None = None,
+    overlay: ModelMcpOverlay | None = None,
 ) -> ASGIApp:
     """The runtime's no-argument factory: an ASGI app that builds the real one lazily.
 
@@ -240,7 +325,12 @@ def create_mounted_app(
         nonlocal built
         if built is None:
             built = await asyncio.to_thread(
-                build_mounted_app, environ=environ, reader=reader
+                build_mounted_app,
+                environ=environ,
+                reader=reader,
+                dispatcher=dispatcher,
+                bus_client=bus_client,
+                overlay=overlay,
             )
         await built(scope, receive, send)
 

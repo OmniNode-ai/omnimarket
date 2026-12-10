@@ -242,7 +242,9 @@ class HandlerAlarmDigest:
             table=self._table,
             lane=self._lane,
             actor=self._actor,
-            stamp=now,
+            # The day's start, not the run's clock: the request id is keyed on the day, so a second run the same day
+            # must send the same bytes (the ledger answers a duplicate) and never different rows under one id.
+            stamp=now.replace(hour=0, minute=0, second=0, microsecond=0),
             request_id=request_id,
             queued=self._capture_depth.queued(),
         )

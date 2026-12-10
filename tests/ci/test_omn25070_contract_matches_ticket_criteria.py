@@ -8,6 +8,13 @@ AC1, AC6 or AC7, so the criteria-drift check read the first four as deleted and 
 three as added. The contract now retires the four claims by entry (their items still run
 their own tests) and pins the three live criteria by hash in an ac_bindings record of its
 own item. No criterion line is edited.
+
+Amended 2026-12-08 (OMN-25070 amendment 6): the ticket now also carries AC25 to AC35.
+AC25 and AC27 to AC33 are delivered on this branch and pinned by hash in the record of
+dod-omn25070-installer-opencode, quoted below as the live ticket has them. AC26 (the
+dev.omninode.ai half needs the website deployed), AC34 (onex uninstall is not registered yet)
+and AC35 (the recording) are pinned in the change that finishes each, so they are left
+out of this fixture until then.
 """
 
 from __future__ import annotations
@@ -28,6 +35,7 @@ pytestmark = pytest.mark.unit
 CONTRACT = Path(__file__).resolve().parents[2] / "contracts" / "OMN-25070.yaml"
 GONE = ("AC8", "AC9", "AC12", "AC15")
 NEW_ITEM = "dod-omn25070-live-criteria-pinned"
+INSTALLER_ITEM = "dod-omn25070-installer-opencode"
 
 AC1 = (
     "AC1: the guide's install line, run as printed (with its `--no-build`) into an empty HOME with no "
@@ -60,10 +68,116 @@ OTHER = {
     "AC5": "AC5: every service command survives script cleanup",
     "AC14": "AC14: the generated relation inventory matches its generator",
 }
+# AC25 and AC27 to AC33, as the live ticket carries them (read 2026-12-08).
+INSTALLER = {
+    "AC25": (
+        "AC25: Fresh install screen, in an empty HOME, shows only these lines and nothing "
+        'else: "Installing onex version: <version>", one progress bar with a percentage, '
+        '"Successfully added onex to $PATH in <file>" only when the PATH line was added, the '
+        'onex logo, "onex includes delegation to your own models, to start:", "cd <project>  '
+        '# Open directory", "onex  # Sign in and start", "Open a new terminal first so onex '
+        'is on your PATH." only when the PATH line was added, "For more information visit '
+        '[https://dev.omninode.ai/docs](<https://dev.omninode.ai/docs>)", then the shell '
+        "prompt. -- falsifier: uv run pytest tests/e2e/test_setup_packaged_journey.py -q -k "
+        "installer_screen_matches_mockup (new), which compares the captured screen with the "
+        "approved text"
+    ),
+    "AC27": (
+        "AC27: The progress bar moves at least once every 5 s from start to finish, also "
+        "during the package install. -- falsifier: uv run pytest "
+        "tests/e2e/test_setup_packaged_journey.py -q -k installer_bar_keeps_moving (new), "
+        "with a slowed package index"
+    ),
+    "AC28": (
+        "AC28: The installer has no onex version written in it: it installs the latest "
+        "omninode-onex on the package index unless --version <version> is given, so an onex "
+        "release needs no [dev.omninode.ai](<http://dev.omninode.ai>) or deployment repository "
+        "change. -- falsifier: uv run pytest tests/e2e/test_setup_packaged_journey.py -q -k "
+        "installer_follows_index_latest (new), where a local index publishes a newer test "
+        "version and the unchanged script installs it, and --version installs the older one"
+    ),
+    "AC29": (
+        "AC29: The installer adds the PATH line to the shell's startup file once, never twice"
+        " on a second run, never edits a line it did not write, skips it with "
+        "--no-modify-path, and adds to GITHUB_PATH in GitHub Actions. -- falsifier: uv run "
+        "pytest tests/e2e/test_setup_packaged_journey.py -q -k installer_path_line (new)"
+    ),
+    "AC30": (
+        "AC30: The other installer screens match the approved mock-ups: an older onex found "
+        '("Installed version: onex <old>." then the normal install and "Updated to onex '
+        '<new>"), the same version found ("Installed version: onex <v>." and "Version <v> '
+        'already installed", nothing changed), a failure (one red line saying what failed and'
+        ' what to do, then "Details: \\~/.onex/install.log", exit not 0), and --help (the '
+        "installer options, the main onex CLI commands, and the onex TUI / commands). -- "
+        "falsifier: uv run pytest tests/e2e/test_setup_packaged_journey.py -q -k "
+        "installer_case_screens (new)"
+    ),
+    "AC31": (
+        "AC31: Every technical detail (platform, uv, checksums, each package) goes to "
+        "\\~/.onex/install.log, and --verbose prints the same detail on screen. -- falsifier: "
+        "uv run pytest tests/e2e/test_setup_packaged_journey.py -q -k "
+        "installer_log_and_verbose (new)"
+    ),
+    "AC32": (
+        "AC32: onex update keeps what it does today (--check, --to, -y, restarting a running "
+        "dashboard, repairing Claude Code delegation, printing the command to go back) and "
+        'shows the same look as the installer: "Installed version", "Updating onex to '
+        'version", one bar, "Updated to onex <new>. Your settings and login stay." -- '
+        "falsifier: uv run pytest -q -k onex_update_screen_and_behaviour (new), against a "
+        "local package index"
+    ),
+    "AC33": (
+        "AC33: The onex TUI has /update as its 15th command, running the same code as onex "
+        'update; it shows "onex <new> is available. Type /update to update." at most once a '
+        'day, asks before updating, and ends with "Restart onex to use it." and Restart now /'
+        " Later. -- falsifier: uv run pytest -q -k tui_update_command (new), against a local "
+        "package index"
+    ),
+}
+# AC36 to AC41, as the live ticket carries them (amendment 8, read 2026-12-08).
+SIGN_IN_ITEM = "dod-omn25070-a8-sign-in-every-command"
+SIGN_IN = {
+    "AC36": (
+        "AC36: with nobody signed in, every customer command not on the allow list exits "
+        'non-zero with "Sign in first: run onex login." and nothing else runs; the test walks'
+        " the installed command tree rather than a fixed list, and one case registers a new "
+        "dummy command in the group and shows it is refused -- falsifier: pytest over the "
+        "installed launcher, red on today's code (69 commands run)"
+    ),
+    "AC37": (
+        "AC37: with nobody signed in, every command on the allow list runs as it does today "
+        "-- falsifier: the same pytest, one case per allowed path, plus a case that onex "
+        "plugins install is refused while onex plugins uninstall runs"
+    ),
+    "AC38": (
+        "AC38: with a stored test sign-in, every command that AC36 refuses runs past the "
+        "check (it may still fail for its own reason, such as no provider set) -- falsifier: "
+        "the same pytest with a fixture session in a temp HOME"
+    ),
+    "AC39": (
+        "AC39: when the package metadata is missing or the stored sign-in is unreadable or "
+        "expired, commands refuse with the AC36 sentence, and the TUI shows its sign-in "
+        "screen -- falsifier: pytest cases for missing metadata, a corrupt session file and "
+        "an expired session, red today"
+    ),
+    "AC40": (
+        "AC40: onex secret register-tenant-key with an OpenRouter key and no --model, with "
+        "stdin not a terminal, refuses before any network call -- falsifier: pytest with the "
+        "gateway client mocked to fail if called, red today"
+    ),
+    "AC41": (
+        "AC41: the customer wheel built from the branch, installed with uv tool install into "
+        'an empty HOME, refuses onex delegate "task" signed out and runs it past the check '
+        "after a test sign-in; the transcript is kept as the run's artifact -- falsifier: the"
+        " Docker full-setup run of amendment 7, extended by these two commands"
+    ),
+}
 TICKET_BODY = (
     "## Acceptance criteria\n\n"
     + f"- [ ] {AC1}\n"
     + "".join(f"- [ ] {text}\n" for text in OTHER.values())
+    + "".join(f"- [ ] {text}\n" for text in INSTALLER.values())
+    + "".join(f"- [ ] {text}\n" for text in SIGN_IN.values())
     + f"- [ ] {AC6}\n\n## Amendments\n\n* {AC7}\n"
 )
 
@@ -113,6 +227,13 @@ def test_each_added_label_has_a_record_pinned_to_its_live_text() -> None:
     }
 
 
+def test_installer_criteria_are_pinned_to_their_live_text() -> None:
+    item = next(i for i in _items(_contract()) if i["id"] == INSTALLER_ITEM)
+    records = {r["label"]: r["criterion_hash"] for r in item["ac_bindings"]}
+    assert records == {label: criterion_hash(text) for label, text in INSTALLER.items()}
+    assert sorted(item["binds_ac"]) == sorted(INSTALLER)
+
+
 def test_each_gone_label_is_retired_by_entry_for_its_own_item() -> None:
     entries = [
         e for i in _items(_contract()) for e in i.get("supersedes_ac_binding", [])
@@ -140,3 +261,36 @@ def test_seeded_control_dropping_a_retirement_is_read_as_drift() -> None:
         if item["id"] == NEW_ITEM:
             item["supersedes_ac_binding"] = item["supersedes_ac_binding"][1:]
     assert any("deleted" in line for line in _drift(contract))
+
+
+def test_sign_in_criteria_are_pinned_to_their_live_text() -> None:
+    item = next(i for i in _items(_contract()) if i["id"] == SIGN_IN_ITEM)
+    records = {r["label"]: r["criterion_hash"] for r in item["ac_bindings"]}
+    assert records == {label: criterion_hash(text) for label, text in SIGN_IN.items()}
+    assert sorted(item["binds_ac"]) == sorted(SIGN_IN)
+
+
+def test_seeded_control_an_edited_sign_in_criterion_is_read_as_drift() -> None:
+    contract = _contract()
+    pins = extract_criteria_pins(contract, _items(contract))
+    assert pins is not None
+    drift, _ = compare_criteria(
+        pins,
+        "OMN-25070",
+        TICKET_BODY.replace("AC36: with nobody", "AC36: with somebody"),
+    )
+    assert any("AC36" in d.summary() for d in drift)
+
+
+def test_seeded_control_an_edited_installer_criterion_is_read_as_drift() -> None:
+    contract = _contract()
+    pins = extract_criteria_pins(contract, _items(contract))
+    assert pins is not None
+    drift, _ = compare_criteria(
+        pins,
+        "OMN-25070",
+        TICKET_BODY.replace(
+            "/update as its 15th command", "/update as its 16th command"
+        ),
+    )
+    assert any("AC33" in d.summary() for d in drift)
