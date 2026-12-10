@@ -1,7 +1,8 @@
 schema_version: 1.0.0
 ticket_id: OMN-26027
 title: Every bus client the Mac's ledger serve and the alarms use opens with a connect deadline and a LAN second address, and a worker spawn refuses a worker without its ledger and bus environment
-summary: One bus-opening function that every ledger serve, ledger append and alarm client goes through starts each broker address inside a declared deadline, tries the lane's second address after it (declared in the connect policy, or by the lane), and raises a typed error naming each address. This contract carries AC1 and AC2; the worker spawn preflight (AC3) follows in a second pull request, and AC4 is judged after the drill of 2026-11-26.
+summary: One bus-opening function that every ledger serve, ledger append and alarm client goes through starts each broker address inside a declared deadline, tries the lane's second address after it (declared in the connect policy, or by the lane), and raises a typed error naming each address. This contract carries AC1, AC2 and AC3; AC4 is judged after the drill of 2026-11-26.
+delivers: [AC3]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -13,10 +14,15 @@ requirements:
         statement: 'AC1: every bus client the Mac''s ledger serve and the alarms use opens with a connect deadline and returns a typed error inside it when the bootstrap address blackholes -- falsifier: `uv run pytest tests -q -k bus_connect_deadline` against an unroutable bootstrap address must return inside the deadline plus one second'
       - id: AC2
         statement: 'AC2: the declared bootstrap carries the LAN second address beside the ts.net name, and a client whose ts.net name does not resolve connects through the LAN address -- falsifier: `uv run pytest tests -q -k lan_bootstrap_second_address` with the ts.net name unresolvable'
+      - id: AC3
+        statement: 'AC3: the worker spawn refuses, naming the variable and starting no process, when the hook environment lacks `ONEX_LEDGER_PATH` or its bus settings -- falsifier: `uv run pytest tests -q -k worker_spawn_preflight` with each variable unset in turn must show a refusal and no spawned process'
 evidence_requirements:
   - kind: tests
     description: Bus connect deadline and second address behaviour.
     command: uv run pytest tests/test_bus_connect_deadline.py -q
+  - kind: tests
+    description: Worker spawn preflight refusal.
+    command: uv run pytest tests/nodes/node_worker_spawn_preflight_compute -q
 emergency_bypass:
   enabled: false
   justification: ''
@@ -45,4 +51,12 @@ dod_evidence:
     checks:
       - check_type: command
         check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26027 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/test_bus_connect_deadline.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn26027-ac3-worker-spawn-preflight
+    description: Each required hook variable unset in turn makes the spawn gate refuse by name, and the spawned process never starts; the control without the gate starts it.
+    source: manual
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_worker_spawn_preflight_compute -q -k worker_spawn_preflight
         cwd: .
