@@ -1,0 +1,127 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# ONEX Node Contract - the landing tick served from a bus request (OMN-19998)
+#
+# One landing tick is asked for by a request on the bus. Every host that runs this node's unit reads the request; the
+# host that takes the tick's lease serves it, and the others do nothing. The lease table and the controller state are
+# records on the bus that every host folds the same way, so the host that serves one tick needs no file of the host
+# that served the last one. This first slice decides and records (observe): it never writes to GitHub.
+name: node_pr_landing_bus_tick_effect
+contract_name: node_pr_landing_bus_tick_effect
+node_name: node_pr_landing_bus_tick_effect
+contract_version: {major: 1, minor: 0, patch: 0}
+node_version: {major: 0, minor: 1, patch: 0}
+node_type: effect
+lifecycle: experimental
+runtime_profiles: [effects]
+
+description: >
+  Serves one landing tick from a bus request. Takes the tick's lease through node_lease_receipt_reducer over a lease
+  table kept on the bus (released by expiry, so a tick whose host died is retaken by any host after its deadline),
+  reads the newest facts record of node_pr_landing_snapshot_effect, reads the controller state as the newest state
+  record on the bus (the state the facts record carries when there is none yet), decides through the landing decision
+  node, writes the next state under the lease epoch and publishes the completed event with the decision's actions, or
+  the typed failed event. A host that does not get the lease publishes nothing. Observe mode only: an overlay that
+  enables act mode is refused.
+
+handler:
+  module: omnimarket.nodes.node_pr_landing_bus_tick_effect.handlers.handler_pr_landing_bus_tick
+  class: HandlerPrLandingBusTick
+  input_model: omnimarket.models.landing_bus_tick.ModelLandingBusTickRequest
+
+# HandlerPrLandingBusTick takes the overlay, the host name, the topic log and the decider as constructor parameters, so
+# the unit's runtime composes it, not handler_routing.
+
+descriptor:
+  node_archetype: effect
+  runtime_profiles: [effects]
+  purity: impure
+  idempotent: true
+  side_effects: [bus-publish]
+  timeout_ms: 120000
+
+input_model:
+  name: ModelLandingBusTickRequest
+  module: omnimarket.models.landing_bus_tick
+  description: The request for one tick of one scope.
+output_model:
+  name: ModelLandingBusTickResult
+  module: omnimarket.models.landing_bus_tick
+  description: What this host did with the request - served it, failed it, or left it to the lease's holder.
+
+terminal_event: onex.evt.omnimarket.pr-landing-bus-tick-completed.v1
+
+# The trigger: the request topic is read by each host's unit pass with no consumer group, so every capable host sees
+# every request and the lease picks the one that serves it. It is never a handler subscription: the runtime wires none.
+runtime_dispatch:
+  external_trigger: true
+  on_demand:
+    command: uv run python -m omnimarket.nodes.node_pr_landing_bus_tick_effect
+    owner: OmniNode Platform Team
+
+bus_tick:
+  request_topic: onex.cmd.omnimarket.pr-landing-bus-tick-requested.v1
+  completed_topic: onex.evt.omnimarket.pr-landing-bus-tick-completed.v1
+  failed_topic: onex.evt.omnimarket.pr-landing-bus-tick-failed.v1
+  state_topic: onex.evt.omnimarket.pr-landing-bus-tick-state-recorded.v1
+  lease_topic: onex.evt.omnimarket.pr-landing-bus-tick-lease-recorded.v1
+  facts_topic: onex.evt.omnimarket.pr-landing-tick-facts-recorded.v1
+  lease_node: node_lease_receipt_reducer
+  decision_node: node_pr_landing_tick_compute
+
+event_bus:
+  subscribe_topics: []
+  publish_topics:
+    - onex.evt.omnimarket.pr-landing-bus-tick-completed.v1
+    - onex.evt.omnimarket.pr-landing-bus-tick-failed.v1
+    - onex.evt.omnimarket.pr-landing-bus-tick-state-recorded.v1
+    - onex.evt.omnimarket.pr-landing-bus-tick-lease-recorded.v1
+    # listed so boot provisioning creates the request topic; the unit's pass reads it, never a subscription
+    - onex.cmd.omnimarket.pr-landing-bus-tick-requested.v1
+
+# Each serving host's pass runs as the host reconciler principal (the host's own machine identity, the one the host
+# units publish as). It writes and reads back the tick's five topics (every read is a fold over what the hosts wrote)
+# and reads the snapshot step's facts records. No consumer group is joined, so no group grant is needed.
+broker_acl_grants:
+  - principal: "${ONEX_ACL_HOST_RECONCILER_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.pr-landing-bus-tick-requested.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.pr-landing-bus-tick-requested.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.pr-landing-bus-tick-requested.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.pr-landing-bus-tick-completed.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.pr-landing-bus-tick-completed.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.pr-landing-bus-tick-completed.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.pr-landing-bus-tick-failed.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.pr-landing-bus-tick-failed.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.pr-landing-bus-tick-failed.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.pr-landing-bus-tick-state-recorded.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.pr-landing-bus-tick-state-recorded.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.pr-landing-bus-tick-state-recorded.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.pr-landing-bus-tick-lease-recorded.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.pr-landing-bus-tick-lease-recorded.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.pr-landing-bus-tick-lease-recorded.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.pr-landing-tick-facts-recorded.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.pr-landing-tick-facts-recorded.v1, operation: DESCRIBE}
+
+externally_consumed_topics:
+  - onex.evt.omnimarket.pr-landing-bus-tick-completed.v1
+  - onex.evt.omnimarket.pr-landing-bus-tick-failed.v1
+  - onex.evt.omnimarket.pr-landing-bus-tick-state-recorded.v1
+  - onex.evt.omnimarket.pr-landing-bus-tick-lease-recorded.v1
+  - onex.cmd.omnimarket.pr-landing-bus-tick-requested.v1
+
+consumed_events:
+  - event_type: ModelLandingBusTickRequest
+    topic: onex.cmd.omnimarket.pr-landing-bus-tick-requested.v1
+    description: A request for one tick, read by each host's pass with no consumer group; declared as a consumed event and not in event_bus.subscribe_topics so the runtime wires no handler subscription for it.
+  - event_type: ModelLandingTickRecord
+    topic: onex.evt.omnimarket.pr-landing-tick-facts-recorded.v1
+    description: The landing snapshot step's facts record; the tick decides from the newest one inside the overlay's age bound.
+
+overlay:
+  node: node_pr_landing_bus_tick_effect
+  roots_env: ONEX_SKILL_OVERLAY_ROOTS
+
+metadata:
+  ticket: OMN-19998
+  transport_type: inmemory

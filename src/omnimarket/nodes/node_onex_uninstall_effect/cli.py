@@ -20,13 +20,17 @@ from omnimarket.nodes.node_onex_uninstall_effect.handlers.handler_onex_uninstall
 from omnimarket.nodes.node_onex_uninstall_effect.models.model_onex_uninstall import (
     ModelOnexUninstallRequest,
 )
-from omnimarket.nodes.node_onex_update_effect.cli import ProgressBar
+from omnimarket.nodes.node_onex_update_effect.cli import ProgressBar, _term_is_dumb
 
 #: The width of the dry run's first column, as the mock-up lines them up.
 _WHAT_WIDTH = 24
 
 
 def _a_person_is_there() -> bool:
+    """A terminal that can show the question: TERM=dumb cannot, the same rule
+    onex update follows (OMN-25070 0.0.4, B2)."""
+    if _term_is_dumb():
+        return False
     return sys.stdin.isatty() and sys.stdout.isatty()
 
 
