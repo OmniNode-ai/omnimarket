@@ -131,6 +131,7 @@ _OPEN_PRS: list[dict[str, Any]] = [
         "isDraft": False,
         "mergeStateStatus": "CLEAN",
         "reviewDecision": "APPROVED",
+        "headRefName": "first-branch",
     },
     {
         "number": 11,
@@ -138,6 +139,7 @@ _OPEN_PRS: list[dict[str, Any]] = [
         "isDraft": True,
         "mergeStateStatus": "DRAFT",
         "reviewDecision": None,
+        "headRefName": "second-branch",
     },
 ]
 
@@ -575,6 +577,7 @@ def test_open_pr_count_must_match_prs_length() -> None:
                     title="one",
                     is_draft=False,
                     merge_state_status="CLEAN",
+                    head_ref="one-branch",
                 )
             ],
         )
