@@ -436,6 +436,8 @@ def _applying(handler: HandlerOnexUpdate, monkeypatch: Any, **patched: Any) -> N
         "run",
         lambda *a, **_k: subprocess.CompletedProcess(a, 0, "", ""),
     )
+    # uv itself runs through _run_logged (Popen, for the update bar); here it succeeds.
+    monkeypatch.setattr(handler, "_run_logged", lambda *_a, **_k: 0)
     for name, value in patched.items():
         monkeypatch.setattr(handler, name, value)
 

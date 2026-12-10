@@ -66,6 +66,9 @@ terminal_event: onex.evt.omnimarket.item-owner-dispatch-completed.v1
 runtime_dispatch:
   external_trigger: true
   command_topic: onex.cmd.omnimarket.item-owner-dispatch-requested.v1
+  # The Temporal worker unit launches runtime_item_owner_worker from the supervisor contract's also_serves list.
+  callers:
+    - path: src/omnimarket/nodes/node_temporal_health_alarm_effect/contract.yaml
 
 topics:
   dispatch_requested: onex.cmd.omnimarket.item-owner-dispatch-requested.v1
