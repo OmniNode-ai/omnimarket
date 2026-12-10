@@ -89,5 +89,6 @@ class HandlerMcpToolsList:
                     command_topic=tool.command_topic,
                     completed_topic=tool.completed_topic,
                     failed_topic=tool.failed_topic,
+                    access_class=tool.access_class,
                 )
         return ModelMcpToolsListResult(tools=tuple(listed.values()))
