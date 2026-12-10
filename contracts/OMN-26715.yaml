@@ -125,3 +125,11 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run pytest tests/ci/test_bound_item_not_local_done_gate_omn26882.py -q --no-cov -n 0 -p no:cacheprovider
         cwd: .
+  - id: dod-omn26715-probe-swap-tests-pass-on-merged-head
+    description: "The merged branch carries the delegation probe handler that records the chosen responder's capabilities and price, and the model swap tests declare one local backend in the ladder, so the swap tests collect and pass at the merged head."
+    source: manual
+    checks:
+      - check_type: command
+        check_value: >-
+          uv run pytest tests/handlers/routing/test_delegation_probe_model_swap.py -q --no-cov -n 0 -p no:cacheprovider
+        cwd: .
