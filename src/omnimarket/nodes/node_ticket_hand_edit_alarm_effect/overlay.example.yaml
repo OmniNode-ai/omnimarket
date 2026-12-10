@@ -1,4 +1,4 @@
-# Example only. Copy to <root>/node_ticket_hand_edit_alarm_effect/overlay.yaml under ONEX_SKILL_OVERLAY_ROOTS and set your own values.
+# Example only: the contract's settings_defaults already hold these values and the node loads with no overlay. Copy to <root>/node_ticket_hand_edit_alarm_effect/overlay.yaml under ONEX_SKILL_OVERLAY_ROOTS only to override.
 # At most one Linear list read per interval; the rate-limit share is unmeasured.
 check_interval_seconds: 60
 # Where the cursor starts the first time the node reads Linear.

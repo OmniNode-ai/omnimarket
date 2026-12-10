@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""The detector's settings; supplied by the overlay, never packaged."""
+"""The detector's settings; defaults are the contract's settings_defaults, an overlay document may override."""
 
 from __future__ import annotations
 
@@ -13,10 +13,9 @@ from omnimarket.models.model_ticket_contract_render import (
 
 
 class ModelTicketHandEditSettings(BaseModel):
-    """Required overlay document; every field is a deployment decision.
+    """The settings document; the contract's settings_defaults fill it when no overlay is served.
 
-    The Linear rate-limit share of the list read is unmeasured, so the interval is
-    an overlay value, not a constant.
+    The Linear rate-limit share of the list read is unmeasured, so no ruling has set a value other than the defaults.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")

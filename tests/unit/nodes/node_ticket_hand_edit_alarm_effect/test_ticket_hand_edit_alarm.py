@@ -286,9 +286,8 @@ def test_block_removed(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     assert any("removed" in part for part in _differs(findings[0]))
 
 
-def test_missing_overlay_refuses(
+def test_invalid_overlay_refuses(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    rig = make_rig(monkeypatch, tmp_path)
-    monkeypatch.setenv("ONEX_SKILL_OVERLAY_ROOTS", str(tmp_path / "absent"))
+    rig = make_rig(monkeypatch, tmp_path, settings={"check_interval_seconds": 0})
     assert rig.sweep().outcome is EnumTicketHandEditOutcome.REFUSED

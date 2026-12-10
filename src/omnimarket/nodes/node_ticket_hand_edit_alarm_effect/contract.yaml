@@ -70,9 +70,20 @@ writes_source:
   dsn_env: OMNINODE_INTERNAL_DB_URL
   schema: omninode_internal
 
-# Settings (check_interval_seconds, initial_lookback_seconds, max_pages,
-# node_actor_id, normalizations) live in the overlay
-# <root>/node_ticket_hand_edit_alarm_effect/overlay.yaml; none is packaged.
+# Default contract parameters (RULING 2026-12-10T12:18:31Z): the node's own values, read when no overlay document is served.
+# The Linear rate-limit share of the list read is unmeasured, so no ruling has set others. node_actor_id (the ticket node's
+# Linear user id) has no default and is unset: while it is unset the node judges a ticket by content alone. A later value for any
+# of these is an operational setting and goes in the settings store through its write command, never into an overlay file.
+settings_defaults:
+  check_interval_seconds: 60
+  initial_lookback_seconds: 3600
+  max_pages: 10
+
+# The overlay document is optional for the node to load; an operational override comes from the settings store.
+overlay:
+  required: false
+  id: node_ticket_hand_edit_alarm_effect
+  example: overlay.example.yaml
 
 secrets:
   SLACK_CHANNEL_ID:
