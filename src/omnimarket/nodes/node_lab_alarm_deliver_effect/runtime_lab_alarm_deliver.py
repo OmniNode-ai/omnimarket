@@ -23,7 +23,7 @@ from omnimarket.nodes.node_lab_alarm_deliver_effect.adapters.policy_gated_channe
 )
 from omnimarket.nodes.node_lab_alarm_deliver_effect.adapters.runtime_adapters import (
     BusLedger,
-    ChannelFromLibrary,
+    ChannelFromSlackApi,
     FileDeliveryState,
 )
 from omnimarket.nodes.node_lab_alarm_deliver_effect.handlers.handler_lab_alarm_deliver import (
@@ -88,9 +88,7 @@ def _runtime(
     return HandlerLabAlarmDeliver(
         overlay=overlay,
         channel=_gated(
-            ChannelFromLibrary(
-                Path(overlay.channel.library_path), overlay.channel.timeout_seconds
-            ),
+            ChannelFromSlackApi(overlay.channel.timeout_seconds),
             overlay,
             clock,
         ),

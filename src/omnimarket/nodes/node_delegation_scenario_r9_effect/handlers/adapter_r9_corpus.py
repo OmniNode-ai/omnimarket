@@ -29,6 +29,7 @@ from omnimarket.models.scm import ModelScmTerminal
 from omnimarket.nodes.node_delegation_scenario_r8_effect.handlers.adapter_r8_bus_request import (
     failed_terminal_reason,
     load_node_topics,
+    no_terminal_detail,
 )
 
 
@@ -94,7 +95,7 @@ def build_corpus_request(
                 answered=False,
                 failed=False,
                 payload={},
-                reason=f"no terminal: {str(exc) or type(exc).__name__}",
+                reason=f"no terminal: {no_terminal_detail(exc, timeout_s)}",
             )
         return ModelCorpusAnswer(
             answered=True,

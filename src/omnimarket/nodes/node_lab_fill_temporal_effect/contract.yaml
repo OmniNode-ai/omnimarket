@@ -68,8 +68,10 @@ lab_fill_temporal:
   task_queue: onex-fill-tick
   schedule_id: lab-fill-every-20m
   interval_seconds: 1200
-  max_attempts: 2
-  retry_initial_seconds: 10
+  # A plan step that exits 69 found an input stale (the pool snapshot refreshes every 60 s, a pass takes about 36 s): the first
+  # wait spans one missed pass, the second two more, and the three attempts fit inside the schedule's execution timeout.
+  max_attempts: 3
+  retry_initial_seconds: 110
   activity_timeout_seconds: 900
   # The environment both step processes get, {registry_root} filled from the schedule verb's --registry-root: what the lab-fill
   # tick unit carries and the worker unit leaves out (the worker unit sets no OMNIBASE_PATH, the closer's drift guard needs it unset).
@@ -79,3 +81,5 @@ lab_fill_temporal:
     ONEX_LEDGER_BUS_READ_COMMAND: "{registry_root}/.onex-dispatch-venv/bin/python -m omnibase_core.cli.cli_commands ledger query --stdin"
     ONEX_CLI_SHOW_ALL_COMMANDS: "1"
     ONEX_STATE_DIR: "{registry_root}/.onex_state"
+    # The overlay roots of the host's lab-fill tick unit (the schedule verb's --overlay-roots): the worker unit sets none for this overlay.
+    ONEX_SKILL_OVERLAY_ROOTS: "{overlay_roots}"
