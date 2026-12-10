@@ -40,6 +40,13 @@ launcher_templates:
     installer_version: "26.3"
     interpreter_names: ["python", "python3"]
     text: "#!/bin/sh\n'''exec' {interpreter} \"$0\" \"$@\"\n' '''\nimport sys\nfrom {target_module} import {target_attr}\nif __name__ == '__main__':\n    sys.argv[0] = sys.argv[0].removesuffix('.exe')\n    sys.exit({target_attr}())\n"
+  # pipx 1.18.19 on its pip backend (pip 26.3.1): pip's own launcher text, with
+  # the -E flag pipx adds to the shebang. Recorded from a real install.
+  - name: pipx-pip
+    installer: pipx
+    installer_version: "1.18.19"
+    interpreter_names: ["python"]
+    text: "#!{interpreter} -E\nimport sys\nfrom {target_module} import {target_attr}\nif __name__ == '__main__':\n    sys.argv[0] = sys.argv[0].removesuffix('.exe')\n    sys.exit({target_attr}())\n"
   - name: pipx-uv
     installer: pipx
     installer_version: "1.18.19"

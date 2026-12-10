@@ -56,6 +56,9 @@ from omnimarket.nodes.node_onex_installer_render_compute.models.model_onex_insta
 from omnimarket.nodes.node_release_candidate_verify_effect.handlers.verifier_installed_content import (
     verify_installed,
 )
+from omnimarket.nodes.node_release_candidate_verify_effect.models.enum_release_candidate_finding import (
+    EnumReleaseCandidateFinding,
+)
 from omnimarket.nodes.node_release_candidate_verify_effect.models.model_release_candidate_manifest import (
     ModelManifestDashboardBundle,
     ModelManifestDistribution,
@@ -799,6 +802,15 @@ def test_no_git_install(tmp_path: Path) -> None:
     git = stubs / "git"
     git.write_text(f'#!/bin/sh\necho "$@" >> "{git_calls}"\nexit 1\n')
     git.chmod(0o755)
+    # Control: git reached through the same PATH lands in the stub.
+    probe = _run(
+        ["/bin/sh", "-c", "git --version"],
+        {"PATH": f"{stubs}{os.pathsep}/usr/bin:/bin", "HOME": str(tmp_path)},
+        tmp_path,
+    )
+    assert probe.returncode != 0, probe.stdout
+    assert git_calls.read_text().strip() == "--version", "the git stub is not on PATH"
+    git_calls.unlink()
 
     def run_line(line: str, name: str) -> tuple[subprocess.CompletedProcess[str], Path]:
         home = tmp_path / name
@@ -825,10 +837,15 @@ def test_no_git_install(tmp_path: Path) -> None:
     repositories = [p for p in home.rglob(".git") if p.is_dir()]
     assert not repositories, repositories
     if guide.returncode != 0:
-        # The other allowed outcome: it stops and names the dependency.
+        # The criterion also allows stopping with the dependency named, but the
+        # line must give an onex that runs, so that outcome still fails here.
         assert _AC1_SOURCE_ONLY in guide.stderr, guide.stderr
         pytest.fail(f"the guide's line installed no onex: {guide.stderr[-2000:]}")
     tools = home / ".local" / "share" / "uv" / "tools" / "omninode-onex"
+    candidate_version = wheel.name.split("-")[1]
+    assert list(tools.rglob(f"omninode_onex-{candidate_version}.dist-info")), (
+        f"the guide's line did not install the candidate {candidate_version}"
+    )
     installed = sorted(p.name for p in tools.rglob(f"{_AC1_SOURCE_ONLY}-*.dist-info"))
     assert installed, f"{_AC1_SOURCE_ONLY} is not in the closure; pick another"
     assert all("-99.0.0." not in name for name in installed), installed
@@ -992,6 +1009,13 @@ def _ac3_python(prefix: Path) -> str:
     return found.group(1)
 
 
+# The one name two installed distributions both declare on 0.0.4: omnibase-infra
+# and omnimarket each ship a node_baseline_capture, so the infra declaration
+# reads as a redirect of the omnimarket one. The omnimarket node is renamed to
+# node_baseline_probe_capture for the release 0.0.5 pins; remove this entry then.
+_KNOWN_CROSS_PACKAGE_CLASHES = frozenset({"onex.nodes:node_baseline_capture"})
+
+
 def _ac3_judge(
     prefix: Path,
     launcher: Path,
@@ -1023,13 +1047,17 @@ def _ac3_judge(
         )
         findings, _, _ = verify_installed(manifest, overlay, str(prefix), str(launcher))
         # AC3 checks files, versions, the launcher and its single owner (above).
-        # Uniqueness inside the onex.nodes and onex.cli groups is the M13
-        # candidate check's own rule, not AC3's, so its entry_point findings are
-        # left to that check.
+        # Only an extra entry point, a name another installed distribution also
+        # declares, is left to the M13 candidate check's uniqueness rule; a
+        # missing or redirected entry point still fails AC3.
         problems.extend(
             f"{f.kind}: {f.subject} {f.detail}"
             for f in findings
-            if not str(f.kind).startswith("entry_point")
+            if f.kind != EnumReleaseCandidateFinding.ENTRY_POINT_EXTRA
+            and not (
+                f.kind == EnumReleaseCandidateFinding.ENTRY_POINT_REDIRECTED
+                and f.subject in _KNOWN_CROSS_PACKAGE_CLASHES
+            )
         )
     published = {d.name: d for d in manifest.distributions}
     pins = {
@@ -1200,41 +1228,44 @@ def test_one_package_uv_and_pipx(tmp_path: Path) -> None:
     assert ran.returncode == 0, ran.stdout + ran.stderr
     assert ran.stdout.startswith("onex version "), ran.stdout
 
-    # pipx, its pip backend, the line as written with the candidate's links added to its pip arguments
-    pipx_env, pipx_home = home_env("pipx")
-    pipx_env.update(
-        PIPX_HOME=str(pipx_home / "pipx"),
-        PIPX_BIN_DIR=str(pipx_home / "bin"),
-        PIPX_MAN_DIR=str(pipx_home / "man"),
-    )
+    # pipx, the line as written with the candidate's links added to its pip
+    # arguments, once through each backend: pip writes the pip launcher, uv the
+    # pipx-uv one, so each launcher template is checked.
     # pipx refuses to save its metadata in a directory another account can
     # change, so it runs with the usual single-user umask whatever the host's is.
     pipx = ["/bin/sh", "-c", 'umask 022; exec "$0" "$@"', uv, "tool", "run", "pipx"]
-    done = _run(
-        [
-            *pipx,
-            "install",
-            "--python",
-            "3.12",
-            f"--pip-args=--only-binary=:all: --find-links {links}",
-            f"{customer}=={version}",
-        ],
-        pipx_env,
-        pipx_home,
-        timeout=900,
-    )
-    assert done.returncode == 0, done.stdout + done.stderr
-    assert {p.name for p in (pipx_home / "bin").iterdir()} == _AC3_ALLOWLIST
-    assert not built.exists(), "the pipx line built a source distribution"
-    assert (
-        _ac3_judge(
-            pipx_home / "pipx" / "venvs" / customer,
-            pipx_home / "bin" / "onex",
-            manifest,
-            customer,
+    for backend in ("pip", "uv"):
+        pipx_env, pipx_home = home_env(f"pipx-{backend}", PIPX_DEFAULT_BACKEND=backend)
+        pipx_env.update(
+            PIPX_HOME=str(pipx_home / "pipx"),
+            PIPX_BIN_DIR=str(pipx_home / "bin"),
+            PIPX_MAN_DIR=str(pipx_home / "man"),
         )
-        == []
-    )
+        done = _run(
+            [
+                *pipx,
+                "install",
+                "--python",
+                "3.12",
+                f"--pip-args=--only-binary=:all: --find-links {links}",
+                f"{customer}=={version}",
+            ],
+            pipx_env,
+            pipx_home,
+            timeout=900,
+        )
+        assert done.returncode == 0, backend + ": " + done.stdout + done.stderr
+        assert {p.name for p in (pipx_home / "bin").iterdir()} == _AC3_ALLOWLIST
+        assert not built.exists(), (
+            f"the pipx line ({backend}) built a source distribution"
+        )
+        venv = pipx_home / "pipx" / "venvs" / customer
+        assert list(venv.rglob(f"{customer.replace('-', '_')}-{version}.dist-info")), (
+            backend
+        )
+        assert _ac3_judge(venv, pipx_home / "bin" / "onex", manifest, customer) == [], (
+            backend
+        )
 
     # Control: pipx through its uv backend without --python 3.12 fails.
     ctl_env, ctl_home = home_env("pipx-no-python", PIPX_DEFAULT_BACKEND="uv")
@@ -1257,10 +1288,11 @@ def test_one_package_uv_and_pipx(tmp_path: Path) -> None:
     assert done.returncode != 0, (
         "pipx without --python 3.12 installed under the 3.11 default"
     )
+    assert ">=3.12" in done.stdout + done.stderr, done.stdout + done.stderr
 
     # Controls on the launcher owner, with repacked wheels of the same versions.
     core = next(p for p in candidate if p.name.startswith("omnibase_core-"))
-    target = manifest.protected_scripts[0].target
+    target = next(s.target for s in manifest.protected_scripts if s.name == "onex")
     for case, customer_scripts, core_scripts in (
         ("core-only", {}, {"onex": target}),
         ("both", {"onex": target}, {"onex": target}),
@@ -1290,12 +1322,15 @@ def test_one_package_uv_and_pipx(tmp_path: Path) -> None:
         case_bin = home / ".local" / "bin"
         case_prefix = home / ".local" / "share" / "uv" / "tools" / customer
         if case == "core-only":
-            assert not (case_bin / "onex").exists(), "a core-only onex reached PATH"
-            assert (
-                done.returncode != 0
-                or not case_prefix.exists()
-                or _ac3_judge(case_prefix, case_bin / "onex", manifest, customer)
+            # uv refuses a tool whose own package declares no launcher, naming it,
+            # so a core-only onex never reaches PATH.
+            assert done.returncode != 0, (
+                "uv installed a customer package with no onex launcher"
             )
+            assert f"Failed to install entrypoints for `{customer}`" in done.stderr, (
+                done.stderr
+            )
+            assert not (case_bin / "onex").exists(), "a core-only onex reached PATH"
         else:
             assert done.returncode == 0, done.stderr
             problems = _ac3_judge(case_prefix, case_bin / "onex", manifest, customer)
