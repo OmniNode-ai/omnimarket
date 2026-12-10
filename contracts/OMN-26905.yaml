@@ -35,8 +35,9 @@ dod_evidence:
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26905 --kind test --timeout 3000 -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/models/test_lab_host_row_extra_model_ports_omn26905.py tests/unit/models/test_lab_host_row_volumes_root_omn22788.py -q --no-cov -n 0 -p no:randomly
     cwd: .
 - id: dod-omn26905-harness-attempt-event-id-valid
-  description: The harness attempt cost record is published with a UUID event id derived from the request id and the attempt number, not the colon-joined form the emit request's id pattern refuses; a first and a second attempt record each reach the emit effect with distinct valid ids, and one attempt replayed keeps its id. This is a defect fix beside the routing work and finishes none of AC1 to AC4.
+  description: The harness attempt cost record is published with a UUID event id derived from the request id and the attempt number, not the colon-joined form the emit request's id pattern refuses; a first and a second attempt record each reach the emit effect with distinct valid ids, and one attempt replayed keeps its id. This is a defect fix beside the routing work, bound to AC1 only as a prerequisite so the merge-base control has a bound check that fails without the fix; it does not prove AC1 and finishes none of AC1 to AC4.
   source: manual
+  binds_ac: [AC1]
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/unit/delegation/test_harness_attempt_event_id_omn26905.py -q --no-cov -n 0 -p no:randomly
