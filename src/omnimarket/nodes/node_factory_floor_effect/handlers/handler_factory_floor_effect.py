@@ -329,6 +329,7 @@ class HandlerFactoryFloorEffect:
                 rt.goal_ticket_rule_overlay_id,
                 ModelGoalTicketRoots,
                 file_env=rt.goal_ticket_rule_file_env,
+                declared_only=True,
             ).ticket_roots
         except NodeOverlayError:
             scope_roots = ()
