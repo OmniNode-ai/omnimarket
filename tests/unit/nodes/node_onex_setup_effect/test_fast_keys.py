@@ -10,6 +10,7 @@ separate keystrokes with no pause between them).
 from __future__ import annotations
 
 import asyncio
+from typing import Any
 
 import pytest
 from textual import events
@@ -115,16 +116,17 @@ async def test_fit_week_before_by_model_is_mounted(short: bool) -> None:
         def query(selector: str | None = None) -> object:
             return real_query("#not-mounted" if selector == "#by-model" else selector)
 
-        def query_one(selector: str, *args: object) -> object:
+        def query_one(selector: str, *args: Any) -> object:
             if selector == "#by-model":
                 raise NoMatches(f"No nodes match {selector!r}")
-            return real_query_one(selector, *args)  # type: ignore[call-overload]
+            return real_query_one(selector, *args)
 
         # Board and week panel mounted, By model not yet: the state the layout
         # pass met on the loaded runner.
-        screen.query = query  # type: ignore[method-assign,assignment]
-        screen.query_one = query_one  # type: ignore[method-assign,assignment]
+        patched: Any = screen
+        patched.query = query
+        patched.query_one = query_one
         try:
             screen._fit_week()
         finally:
-            del screen.query, screen.query_one
+            del patched.query, patched.query_one
