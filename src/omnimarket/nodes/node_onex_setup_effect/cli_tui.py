@@ -7985,8 +7985,12 @@ class DashboardScreen(_TabbedScreen[None]):
     def _fit_week(self) -> None:
         """Below 30 rows the 7-day panel reaches the row above the key line, so
         no frame under it is cut; By model is a pgdn away (item 37)."""
-        if not (self.query("#board") and self.query("#week-panel")):
-            return
+        if not (
+            self.query("#board")
+            and self.query("#week-panel")
+            and self.query("#by-model")
+        ):
+            return  # a layout pass can land before the last panel has mounted
         board, week = self.query_one("#board"), self.query_one("#week-panel")
         if not getattr(self, "_watching_board", False):
             self._watching_board = True  # pgdn more goes once the end shows
