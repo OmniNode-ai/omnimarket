@@ -12,6 +12,8 @@ summary: >-
   on the completion of any command of its batch (requirement req-omn26316-gate-batch-completion); it does not meet
   OMN-26316's own four acceptance criteria either.
 is_seam_ticket: false
+delivers:
+- AC3
 interface_change: false
 interfaces_touched: []
 requirements:
@@ -289,9 +291,10 @@ dod_evidence:
     check_value: uv run --frozen pytest tests/test_omn26316_session_record_bus.py tests/test_omn22468_session_files_port.py -q --no-cov -p no:randomly
     cwd: .
 - id: dod-omn26316-goal-scope-store-only
-  description: 'The goal ticket rule read with the settings store injected answers from the store alone: a store holding the record answers, a store with no record refuses naming the settings store and the overlay id, an unreadable store refuses naming both, and the overlay file root and the plugin clone copy are never read. It binds none of the four acceptance criteria of the ticket.'
+  description: 'The goal ticket rule read with the settings store injected answers from the store alone: a store holding the record answers, a store with no record refuses naming the settings store and the overlay id, an unreadable store refuses naming both, and the overlay file root and the plugin clone copy are never read. The only criterion this change carries is AC3: it adds no health gate setting, boot guard file, compose file or wait setting (its diff lists a handler, two tests and this contract); it proves none of AC1, AC2 or AC4.'
   source: manual
-  binds_ac: []
+  binds_ac:
+  - AC3
   checks:
   - check_type: test_passes
     check_value: uv run --frozen pytest src/omnimarket/nodes/node_goal_scope_admission_compute/tests/test_goal_scope_store_only.py src/omnimarket/nodes/node_goal_scope_admission_compute/tests/test_goal_scope_overlay_settings_store.py -q --no-cov -n 0 -p no:randomly
