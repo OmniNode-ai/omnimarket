@@ -40,12 +40,6 @@ _KEY = "customer-key-that-must-never-be-echoed-0123"
 
 @pytest.fixture(autouse=True)
 def local_store_at_tmp(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
-    # OMN-21148: a store that declares the house reference outranks a local row; this test
-    # models a machine whose store declares none, whatever the developer's own home holds.
-    monkeypatch.setattr(
-        "omnimarket.handlers.routing.local_byok_route.api_key_ref_available",
-        lambda _ref: False,
-    )
     db_path = tmp_path / "delegation.sqlite"
     monkeypatch.setattr(
         "omnimarket.inference.local_byok_credential_adapter.default_evidence_db_path",
