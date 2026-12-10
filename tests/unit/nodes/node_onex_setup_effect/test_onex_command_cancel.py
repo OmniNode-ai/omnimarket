@@ -43,7 +43,7 @@ def _runner_with_child(tmp_path: Path) -> tuple[HandlerOnexCommand, Path]:
     onex.write_text(f"#!/bin/sh\nsleep 300 &\necho $! > {pid_file}\nwait\n")
     onex.chmod(0o755)
     runner = HandlerOnexCommand()
-    runner._onex = str(onex)  # the fake, in place of the installed onex
+    runner._onex = [str(onex)]  # the fake, in place of the installed onex
     return runner, pid_file
 
 
@@ -91,6 +91,6 @@ async def test_a_finished_run_answers_normally(tmp_path: Path) -> None:
     onex.write_text('#!/bin/sh\necho "$@"\n')
     onex.chmod(0o755)
     runner = HandlerOnexCommand()
-    runner._onex = str(onex)
+    runner._onex = [str(onex)]
     code, out, _err = await runner.capture(("delegate", "hi"))
     assert (code, out.strip()) == (0, "delegate hi")

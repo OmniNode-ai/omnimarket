@@ -1,0 +1,541 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+"""The serve's database-only write path, chosen in the settings store (OMN-19609, L13).
+
+RULING 2026-12-05T21:56:28Z: writes go to the database only. Each command is judged by the reducer's
+guards (the file judge's rules, ported with their names) on the database's own rows, and the accepted
+rows are stored in ``work_ledger_rows`` with the next ``ledger_seq`` and their state, in one transaction
+under the ledger's advisory lock, through the projection's own persistence. Nothing appends to the file.
+
+THE SWITCH. ``append_mode`` of the ``work_ledger_serve_mode`` overlay, held in the settings store and
+read from its host snapshot under ``ONEX_SKILL_OVERLAY_ROOTS``. No record means ``file``, the serve as
+it was. The serve reads it at start and follows it; a change to ``bus`` runs the fenced handover, a
+change back to ``file`` the rollback.
+
+THE HANDOVER. After the in-flight file appends drain, every row of the live file must be in the
+database (the file judge's rows reach it through the emit journal, a few seconds behind). The handover
+waits for them and refuses, staying on the file, when one is still missing at the deadline.
+
+CONFIGURATION, fail-fast: ``OMNINODE_INTERNAL_DB_URL``, or ``ONEX_WORK_LEDGER_DB_ENV_FILE`` naming a
+KEY=VALUE file (read, never sourced) that holds it. The DSN is never printed.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import hashlib
+import importlib
+import logging
+import os
+import re
+import time
+from collections.abc import Awaitable, Callable, Coroutine, Mapping
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any, Protocol
+from uuid import UUID
+
+from omnimarket.handlers.node_overlay_reader import (
+    NodeOverlayNotFoundError,
+    load_structured_overlay,
+)
+from omnimarket.handlers.work_ledger_fold import fold_row
+from omnimarket.models.model_work_ledger_fold_request import ModelWorkLedgerFoldRequest
+from omnimarket.models.overlay_documents.model_work_ledger_serve_mode_overlay import (
+    ModelWorkLedgerServeModeOverlay,
+)
+from omnimarket.models.work_ledger_append import ModelBusAppend
+from omnimarket.nodes.node_projection_work_ledger.handlers.handler_work_ledger_projection import (
+    ADVISORY_LOCK,
+    persist_folded_row,
+)
+from omnimarket.nodes.node_work_ledger_reducer_compute.logic.work_ledger_judge import (
+    JudgeHistory,
+    judge_row,
+)
+from omnimarket.nodes.node_work_ledger_reducer_compute.logic.work_ledger_question_guard import (
+    OpenQuestions,
+)
+
+logger = logging.getLogger(__name__)
+
+SERVE_MODE_OVERLAY_ID = "work_ledger_serve_mode"
+DB_URL_ENV = "OMNINODE_INTERNAL_DB_URL"
+DB_ENV_FILE_ENV = "ONEX_WORK_LEDGER_DB_ENV_FILE"
+LEDGER_ID = "rolling-work-ledger"
+SOURCE = "work-ledger-serve"
+SCHEMA = "omninode_internal"
+# How far back a redelivered request is looked up by its req= cell, in sequences: a writer retries within
+# minutes, and the bound keeps the lookup on the sequence index (about a week of rows), never the row's stamp.
+REQUEST_LOOKUP_ROWS = 100_000
+
+_ROW_START = re.compile(
+    r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z \| ([^|\r\n]+?)\s*(?:\||$)"
+)
+# Payload row types whose guards read the ledger before them (ids, hold surfaces, the CLAIM a
+# TERMINAL closes, ruling subjects, open questions, ruling citations, a correction's span).
+_STATE_READING_TYPES = frozenset(
+    {"RULING", "TERMINAL", "MSG", "ACK", "HOLD", "RELEASE", "CORRECTION"}
+)
+
+
+class WorkLedgerDbConfigError(RuntimeError):
+    """The database is not configured for the serve."""
+
+
+def load_serve_mode(
+    environ: Mapping[str, str] | None = None,
+) -> ModelWorkLedgerServeModeOverlay:
+    """The write mode the settings store holds; no record is the file, as the serve was."""
+    try:
+        return load_structured_overlay(
+            SERVE_MODE_OVERLAY_ID, ModelWorkLedgerServeModeOverlay, environ
+        )
+    except NodeOverlayNotFoundError:
+        return ModelWorkLedgerServeModeOverlay()
+
+
+def resolve_db_url(environ: Mapping[str, str] | None = None) -> str:
+    env = os.environ if environ is None else environ
+    direct = env.get(DB_URL_ENV, "").strip()
+    if direct:
+        return direct
+    named = env.get(DB_ENV_FILE_ENV, "").strip()
+    if not named:
+        raise WorkLedgerDbConfigError(
+            f"neither {DB_URL_ENV} nor {DB_ENV_FILE_ENV} is set: the serve has no database (no default)"
+        )
+    for line in Path(named).read_text(encoding="utf-8").splitlines():
+        key, sep, value = line.strip().partition("=")
+        if sep and key.strip() == DB_URL_ENV and value.strip():
+            return value.strip().strip("'\"")
+    raise WorkLedgerDbConfigError(
+        f"{DB_ENV_FILE_ENV} names a file with no {DB_URL_ENV}"
+    )
+
+
+async def _connect(dsn: str) -> Any:
+    """The one place this module opens a database connection, from the DSN the caller resolved."""
+    asyncpg = importlib.import_module(
+        "asyncpg"
+    )  # loaded at the boundary, not a module-level transport import
+    return await asyncpg.connect(dsn)  # no-contract-check: DSN-injected boundary
+
+
+def _run[T](coro: Coroutine[Any, Any, T]) -> T:
+    """Run one database call; the serve calls the handler from a worker thread with no loop."""
+    return asyncio.run(coro)
+
+
+def _blocks(rows: str) -> list[str]:
+    blocks: list[list[str]] = []
+    for line in rows.splitlines():
+        if _ROW_START.match(line):
+            blocks.append([line])
+        elif blocks and line.strip():
+            blocks[-1].append(line)
+    return ["\n".join(block).strip() for block in blocks]
+
+
+def _row_type(block: str) -> str:
+    match = _ROW_START.match(block)
+    return match.group(1).strip() if match else ""
+
+
+def _has_request_cell(raw_row: str, request_id: UUID) -> bool:
+    first = raw_row.splitlines()[0] if raw_row else ""
+    return (
+        re.search(rf" \| req={re.escape(str(request_id))}(?= \||$)", first) is not None
+    )
+
+
+class PostgresLedgerStore:
+    """``work_ledger_rows`` as the ledger of record: the bus store port and the judge's history."""
+
+    def __init__(
+        self,
+        dsn: str,
+        *,
+        latest_row_types: frozenset[str],
+        window_hours: int,
+        ledger_id: str = LEDGER_ID,
+        source: str = SOURCE,
+        schema: str = SCHEMA,
+        connect: Callable[[str], Awaitable[Any]] | None = None,
+    ) -> None:
+        self._dsn = dsn
+        self._connect = connect or _connect
+        self._rows = f"{schema}.work_ledger_rows"
+        self._latest_row_types = latest_row_types
+        self._window_hours = window_hours
+        self._ledger_id = ledger_id
+        self._source = source
+
+    async def _fetch(self, sql: str, *args: object) -> list[Any]:
+        conn = await self._connect(self._dsn)
+        try:
+            return list(await conn.fetch(sql, *args))
+        finally:
+            await conn.close()
+
+    # --- the bus store port -------------------------------------------------------------------
+
+    def lookup(self, request_id: UUID) -> ModelBusAppend | None:
+        records = _run(
+            self._fetch(
+                f"SELECT ledger_seq, raw_row FROM {self._rows} WHERE ledger_id = $1 "
+                f"AND ledger_seq > (SELECT coalesce(max(ledger_seq), 0) FROM {self._rows} "
+                "WHERE ledger_id = $1) - $2 AND raw_row LIKE $3 ORDER BY ledger_seq",
+                self._ledger_id,
+                REQUEST_LOOKUP_ROWS,
+                f"%req={request_id}%",
+            )
+        )
+        held = [r for r in records if _has_request_cell(r["raw_row"], request_id)]
+        if not held:
+            return None
+        return ModelBusAppend(
+            request_id=request_id,
+            rows="".join(r["raw_row"] + "\n" for r in held),
+            ledger_seqs=tuple(int(r["ledger_seq"]) for r in held),
+        )
+
+    def append(self, request_id: UUID, row_count: int, rows: str) -> ModelBusAppend:
+        blocks = _blocks(rows)
+        if len(blocks) != row_count or not blocks:
+            raise ValueError(f"expected {row_count} rows, found {len(blocks)}")
+        return _run(self._append(request_id, blocks))
+
+    async def _append(self, request_id: UUID, blocks: list[str]) -> ModelBusAppend:
+        conn = await self._connect(self._dsn)
+        try:
+            async with conn.transaction():
+                await conn.execute(ADVISORY_LOCK, f"work-ledger:{self._ledger_id}")
+                head = await conn.fetchval(
+                    f"SELECT max(ledger_seq) FROM {self._rows} WHERE ledger_id = $1",
+                    self._ledger_id,
+                )
+                seq = int(head or 0)
+                now = datetime.now(UTC)
+                seqs: list[int] = []
+                for block in blocks:
+                    seq += 1
+                    result = fold_row(
+                        ModelWorkLedgerFoldRequest(
+                            raw_row=block,
+                            ledger_id=self._ledger_id,
+                            source=self._source,
+                            ledger_seq=seq,
+                        )
+                    )
+                    written = await persist_folded_row(
+                        conn,
+                        result,
+                        latest_row_types=self._latest_row_types,
+                        now=now,
+                    )
+                    if written == 0:
+                        raise RuntimeError(
+                            f"ledger_seq {seq} is already held: another writer appends to this ledger"
+                        )
+                    seqs.append(seq)
+        finally:
+            await conn.close()
+        return ModelBusAppend(
+            request_id=request_id,
+            rows="".join(block + "\n" for block in blocks),
+            ledger_seqs=tuple(seqs),
+        )
+
+    def text(self) -> str:
+        """The rows this serve accepted on the database, in sequence order."""
+        records = _run(
+            self._fetch(
+                f"SELECT raw_row FROM {self._rows} WHERE ledger_id = $1 AND source = $2 "
+                "AND ledger_seq IS NOT NULL ORDER BY ledger_seq",
+                self._ledger_id,
+                self._source,
+            )
+        )
+        return "".join(r["raw_row"] + "\n" for r in records)
+
+    # --- the judge's history -------------------------------------------------------------------
+
+    def window_text(self) -> str:
+        records = _run(
+            self._fetch(
+                f"SELECT raw_row FROM {self._rows} WHERE ledger_id = $1 "
+                "AND row_ts > now() - make_interval(hours => $2) "
+                "ORDER BY ledger_seq NULLS FIRST, row_ts",
+                self._ledger_id,
+                self._window_hours,
+            )
+        )
+        return "".join(r["raw_row"] + "\n" for r in records)
+
+    def has_friction_row(self, lane: str) -> bool:
+        records = _run(
+            self._fetch(
+                f"SELECT 1 FROM {self._rows} WHERE ledger_id = $1 AND row_type = 'FRICTION' "
+                "AND row_lane = $2 LIMIT 1",
+                self._ledger_id,
+                lane,
+            )
+        )
+        return bool(records)
+
+    def ruling_stamps(self) -> frozenset[str]:
+        records = _run(
+            self._fetch(
+                f"SELECT DISTINCT left(raw_row, 20) AS stamp FROM {self._rows} "
+                "WHERE ledger_id = $1 AND row_type = 'RULING'",
+                self._ledger_id,
+            )
+        )
+        return frozenset(str(r["stamp"]) for r in records)
+
+    def question_rows(self) -> str:
+        """The operator questions, their answers and the ACKs that name an open one, oldest first."""
+        records = _run(
+            self._fetch(
+                f"SELECT ledger_seq, row_ts, raw_row FROM {self._rows} WHERE ledger_id = $1 AND ("
+                "row_type IN ('RULING', 'OPERATOR-CONSENT') "
+                "OR (row_type = 'MSG' AND raw_row ILIKE '%operator%'))",
+                self._ledger_id,
+            )
+        )
+        fold = OpenQuestions()
+        ordered = sorted(records, key=lambda r: (r["row_ts"], r["ledger_seq"] or 0))
+        fold.fold_text("".join(r["raw_row"].splitlines()[0] + "\n" for r in ordered))
+        ids = [entry.question_id for entry in fold.open.values()]
+        if ids:
+            acks = _run(
+                self._fetch(
+                    f"SELECT ledger_seq, row_ts, raw_row FROM {self._rows} WHERE ledger_id = $1 "
+                    "AND row_type = 'ACK' AND raw_row LIKE ANY($2::text[])",
+                    self._ledger_id,
+                    [f"%re={question_id}%" for question_id in ids],
+                )
+            )
+            ordered = sorted(
+                [*records, *acks], key=lambda r: (r["row_ts"], r["ledger_seq"] or 0)
+            )
+        return "".join(r["raw_row"].splitlines()[0] + "\n" for r in ordered)
+
+    # --- the handover ----------------------------------------------------------------------------
+
+    def head(self) -> int:
+        records = _run(
+            self._fetch(
+                f"SELECT coalesce(max(ledger_seq), 0) AS head FROM {self._rows} WHERE ledger_id = $1",
+                self._ledger_id,
+            )
+        )
+        return int(records[0]["head"])
+
+    def missing_row_ids(self, row_ids: list[str]) -> list[str]:
+        if not row_ids:
+            return []
+        records = _run(
+            self._fetch(
+                f"SELECT row_id FROM {self._rows} WHERE row_id = ANY($1::text[])",
+                row_ids,
+            )
+        )
+        held = {str(r["row_id"]) for r in records}
+        return [row_id for row_id in row_ids if row_id not in held]
+
+
+class ProtocolJudgeWindow(JudgeHistory, Protocol):
+    """The judge's history with the trailing window of rows the state guards read."""
+
+    def window_text(self) -> str: ...
+
+
+class ReducerBusJudge:
+    """The file judge's guards, run by the reducer's judge on the database's rows."""
+
+    def __init__(self, history: ProtocolJudgeWindow, *, ledger_name: str) -> None:
+        self._history = history
+        self._ledger_name = ledger_name
+
+    def refusal(self, rows: str) -> str | None:
+        reads_state = any(
+            _row_type(block) in _STATE_READING_TYPES for block in _blocks(rows)
+        )
+        existing = self._history.window_text() if reads_state else ""
+        verdict = judge_row(rows, existing, self._ledger_name, history=self._history)
+        return verdict.reason
+
+
+def file_row_ids(text: str) -> list[str]:
+    """The row id (sha256 of the trimmed row, continuations included) of each row of a ledger text."""
+    return [
+        hashlib.sha256(block.encode("utf-8")).hexdigest()
+        for block in _blocks(text)
+        if _row_type(block)
+    ]
+
+
+def handover_check(
+    store: PostgresLedgerStore,
+    *,
+    wait_seconds: float,
+    sleep: Callable[[float], None] = time.sleep,
+    ledger: Path | None = None,
+) -> Callable[[str | None], str | None]:
+    """The flip's check: every row of the drained file is in the database before it takes over.
+
+    With ``ledger`` it also records the export watermark (the database's head, which is the file's last
+    row once every row is in) while the fence still holds, so the exporter starts exactly after it."""
+
+    def check(text: str | None) -> str | None:
+        if text is None:
+            return None
+        ids = file_row_ids(text)
+        deadline = time.monotonic() + wait_seconds
+        missing = store.missing_row_ids(ids)
+        while missing and time.monotonic() < deadline:
+            sleep(2.0)
+            missing = store.missing_row_ids(missing)
+        if missing:
+            return (
+                f"{len(missing)} of {len(ids)} rows of the file are not in the database "
+                f"after {wait_seconds:g}s (first row_id {missing[0]}); backfill them, then flip again"
+            )
+        if ledger is not None:
+            from omnimarket.nodes.node_work_ledger_append_effect.adapters.ledger_export import (
+                read_export_watermark,
+                write_export_watermark,
+            )
+
+            if read_export_watermark(ledger) is None:
+                write_export_watermark(ledger, store.head())
+        return None
+
+    return check
+
+
+def projection_latest_row_types(contract_path: Path | None = None) -> frozenset[str]:
+    """The latest-state row types the projection contract declares, which the database writer keeps too."""
+    import yaml
+
+    # The contract file is read as data: the projection node's model is not imported across nodes.
+    path = contract_path or (
+        Path(__file__).resolve().parents[2]
+        / "node_projection_work_ledger"
+        / "contract.yaml"
+    )
+    with path.open(encoding="utf-8") as handle:
+        contract = yaml.safe_load(handle)
+    return frozenset(
+        str(row_type) for row_type in contract["work_ledger"]["latest_row_types"]
+    )
+
+
+class ServeModeFollower:
+    """Follows the settings store's write mode and moves the serve between the file and the database."""
+
+    def __init__(
+        self,
+        handler: Any,
+        *,
+        ledger_name: str,
+        ledger: Path | None = None,
+        poll_seconds: float = 15.0,
+        drain_timeout_s: float = 30.0,
+        handover_wait_s: float = 60.0,
+        environ: Mapping[str, str] | None = None,
+    ) -> None:
+        self._handler = handler
+        self._ledger_name = ledger_name
+        self._ledger = ledger
+        self._poll_seconds = poll_seconds
+        self._drain_timeout_s = drain_timeout_s
+        self._handover_wait_s = handover_wait_s
+        self._environ = environ
+        self._store: PostgresLedgerStore | None = None
+        self._task: asyncio.Task[None] | None = None
+
+    def _bind(self, window_hours: int) -> PostgresLedgerStore:
+        from omnimarket.nodes.node_work_ledger_append_effect.adapters.row_event_journal import (
+            JournalAcceptedSink,
+        )
+
+        if self._store is None:
+            store = PostgresLedgerStore(
+                resolve_db_url(self._environ),
+                latest_row_types=projection_latest_row_types(),
+                window_hours=window_hours,
+            )
+            sink = JournalAcceptedSink.from_environment(self._environ)
+            self._handler.bind_bus(
+                store, ReducerBusJudge(store, ledger_name=self._ledger_name), sink
+            )
+            self._store = store
+        return self._store
+
+    def apply_once(self) -> str:
+        """Read the setting and move the serve if it says so; returns what it did, for the log."""
+        from omnimarket.models.work_ledger_append import EnumLedgerAppendMode
+
+        try:
+            wanted = load_serve_mode(self._environ)
+        except Exception as exc:  # a broken record keeps the serve where it stands
+            return f"serve mode unreadable ({type(exc).__name__}); staying {self._handler.mode}"
+        current = self._handler.mode
+        if (
+            wanted.append_mode is EnumLedgerAppendMode.BUS
+            and current is EnumLedgerAppendMode.FILE
+        ):
+            try:
+                store = self._bind(wanted.judge_window_hours)
+            except Exception as exc:
+                return f"database not bound ({type(exc).__name__}: {exc}); staying on the file"
+            flip = self._handler.flip_to_bus(
+                self._drain_timeout_s,
+                handover_check=handover_check(
+                    store, wait_seconds=self._handover_wait_s
+                ),
+            )
+            return f"flip to database: flipped={flip.flipped} mode={flip.mode} {flip.reason}"
+        if (
+            wanted.append_mode is EnumLedgerAppendMode.FILE
+            and current is EnumLedgerAppendMode.BUS
+        ):
+            back = self._handler.rollback_to_file(self._drain_timeout_s)
+            return f"rollback to file: restored={back.restored} mode={back.mode} {back.reason}"
+        return ""
+
+    async def _loop(self) -> None:
+        while True:
+            done = await asyncio.to_thread(self.apply_once)
+            if done:
+                logger.info("work-ledger serve mode: %s", done)
+            await asyncio.sleep(self._poll_seconds)
+
+    def start(self) -> None:
+        self._task = asyncio.create_task(self._loop())
+
+    async def stop(self) -> None:
+        if self._task is not None:
+            self._task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await self._task
+
+
+__all__: list[str] = [
+    "DB_ENV_FILE_ENV",
+    "DB_URL_ENV",
+    "SERVE_MODE_OVERLAY_ID",
+    "PostgresLedgerStore",
+    "ReducerBusJudge",
+    "ServeModeFollower",
+    "WorkLedgerDbConfigError",
+    "file_row_ids",
+    "handover_check",
+    "load_serve_mode",
+    "projection_latest_row_types",
+    "resolve_db_url",
+]

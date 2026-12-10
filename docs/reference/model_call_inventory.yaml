@@ -18,9 +18,9 @@ customer_paths:
 - metering
 baseline: .onex_ratchets/direct_model_call_baseline.yaml
 counts:
-  files: 45
+  files: 47
   real_direct_call: 9
-  declared_route: 23
+  declared_route: 25
   mention: 13
 rows:
 - path: src/omnimarket/cli/cli_ab_compare_suite.py
@@ -242,3 +242,11 @@ rows:
   class: declared_route
   sends_via: src/omnimarket/nodes/node_llm_delegation_call_effect
   note: Writes the guide's option A model declaration with the chat route; the delegation it runs goes through onex delegate, and its urllib reads are loopback reads.
+- path: src/omnimarket/handlers/model_failure_words.py
+  class: declared_route
+  sends_via: 'none: strips the chat suffix from an endpoint string to word a failure message'
+  note: Reads the endpoint text only; it sends no request.
+- path: src/omnimarket/nodes/node_onex_setup_effect/cli_tui.py
+  class: declared_route
+  sends_via: 'none: builds the chat route string as a lookup key into recorded test results'
+  note: Matches a connection's stored test proof by its chat route; it posts nothing.

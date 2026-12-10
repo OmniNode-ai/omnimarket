@@ -26,6 +26,11 @@ from omnimarket.handlers.node_overlay_reader import (
     NodeOverlayError,
     load_structured_overlay,
 )
+from omnimarket.nodes.node_host_retention_effect.handlers.host_retention_cold_store import (
+    ColdStoreIO,
+    cold_store_refusals,
+    run_cold_store,
+)
 from omnimarket.nodes.node_host_retention_effect.handlers.host_retention_pass import (
     _Pass,
     describe_error,
@@ -310,6 +315,14 @@ def validate_declarations(
                     f"uv cache {cache.path}: {label} keep_days {rule.keep_days} is below the "
                     f"contract minimum {bounds.min_keep_days}"
                 )
+            urgent = getattr(rule, "urgent_keep_days", None)
+            if urgent is not None and urgent < bounds.min_keep_days:
+                refusals.append(
+                    f"uv cache {cache.path}: {label} urgent_keep_days {urgent} is below the "
+                    f"contract minimum {bounds.min_keep_days}"
+                )
+    if row.cold_store is not None and runs("cold_store"):
+        refusals.extend(cold_store_refusals(row.cold_store, bounds.cold_store))
     return refusals
 
 
@@ -756,6 +769,8 @@ def _declared_paths(row: ModelHostRetention) -> list[str]:
         for mount in group.mounts:
             paths.extend(mount.host_root_template.format(id=i) for i in group.ids)
     paths.extend(cache.path for cache in row.uv_caches)
+    if row.cold_store is not None and row.cold_store.archive_target is not None:
+        paths.append(row.cold_store.archive_target)
     return paths
 
 
@@ -770,7 +785,9 @@ class HandlerHostRetention:
         ports: HostRetentionPorts | None = None,
         uid: int | None = None,
         clock: Callable[[], float] = time.monotonic,
+        cold_store_io: ColdStoreIO | None = None,
     ) -> None:
+        self.cold_store_io = cold_store_io
         self.clock = clock
         self.on_removed: Callable[[str, str, int], None] | None = None
         self.now = now
@@ -914,6 +931,21 @@ class HandlerHostRetention:
                     ports=ports,
                     out=out,
                 )
+        if (
+            runs("cold_store")
+            and row.cold_store is not None
+            and bounds.cold_store is not None
+        ):
+            run_cold_store(
+                row.cold_store,
+                bounds.cold_store,
+                host=request.host_name,
+                now=now,
+                uid=self.uid,
+                dry_run=request.dry_run,
+                out=out,
+                io=self.cold_store_io,
+            )
         totals = tuple(
             ModelClassTotals(
                 class_name=name,

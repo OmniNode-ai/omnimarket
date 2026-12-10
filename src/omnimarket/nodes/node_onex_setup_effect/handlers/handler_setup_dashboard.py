@@ -17,7 +17,6 @@ import select
 import signal
 import stat
 import subprocess
-import sys
 import tempfile
 import time
 from collections.abc import Callable
@@ -33,6 +32,7 @@ from omnimarket.enums.enum_dashboard_start_fault import (
     UPDATING_LOCAL_DATA,
     EnumDashboardStartFault,
 )
+from omnimarket.handlers.onex_launcher import onex_argv
 from omnimarket.inference.local_byok_credential_adapter import LocalByokCredentialStore
 from omnimarket.local_deployment.tenant_identity import (
     mint_local_tenant_identity,
@@ -410,7 +410,7 @@ class HandlerSetupDashboard:
             log = open_dashboard_log(self._home)
             process = subprocess.Popen(
                 [
-                    str(Path(sys.executable).parent / "onex"),
+                    *onex_argv(),
                     "dashboard",
                 ],
                 cwd=Path.home(),

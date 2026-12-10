@@ -1,0 +1,262 @@
+<!doctype html>
+<!-- SPDX-FileCopyrightText: 2026 Andrey Zaynulin
+     SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+     SPDX-License-Identifier: MIT -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Review this run · Agent Performance Review</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <main class="sheet">
+    <header>
+      <p class="product-name">Agent performance review</p>
+      <h1>Review this run</h1>
+    </header>
+    <p id="load-status" role="status">Loading the task…</p>
+    <noscript>Enable JavaScript to load the task and submit your review.</noscript>
+    <section id="task" aria-labelledby="task-title" hidden>
+      <h2 id="task-title"></h2>
+      <dl class="summary">
+        <div><dt>Goal</dt><dd id="goal"></dd></div>
+        <div><dt>Success criteria</dt><dd><ul id="criteria"></ul></dd></div>
+        <div><dt>Result</dt><dd id="result"></dd></div>
+      </dl>
+      <details>
+        <summary>Run details</summary>
+        <p class="source">Reported by the agent</p>
+        <dl class="summary" id="run-details"></dl>
+      </details>
+    </section>
+    <form id="review-form" hidden>
+      <fieldset id="answers">
+        <legend class="sr-only">Your review</legend>
+        <fieldset class="goal-question">
+          <legend>Did the agent meet the goal?</legend>
+          <div class="choices">
+            <label class="choice"><input type="radio" name="goal_met" value="yes"><span>Yes</span></label>
+            <label class="choice"><input type="radio" name="goal_met" value="no"><span>No</span></label>
+          </div>
+        </fieldset>
+        <fieldset id="reasons" hidden>
+          <legend>What went wrong?</legend>
+          <div class="choices">
+            <label class="choice"><input type="checkbox" name="failure_reasons" value="incomplete"><span>Incomplete</span></label>
+            <label class="choice"><input type="checkbox" name="failure_reasons" value="missed_brief"><span>Missed the brief</span></label>
+            <label class="choice"><input type="checkbox" name="failure_reasons" value="incorrect"><span>Incorrect</span></label>
+            <label class="choice"><input type="checkbox" name="failure_reasons" value="missing_tool"><span>Lacked a needed tool</span></label>
+          </div>
+        </fieldset>
+        <div id="ratings"></div>
+      </fieldset>
+      <p id="ratings-hint" class="hint" role="status"></p>
+      <div class="buttons">
+        <button id="btn-submit" type="submit" disabled>Save locally</button>
+        <button id="btn-skip" class="secondary" type="button" disabled>Skip review</button>
+      </div>
+    </form>
+    <p id="response" role="status" tabindex="-1" hidden></p>
+    <button id="reload" type="button" class="secondary" hidden>Reload review</button>
+    <section id="saved" aria-labelledby="saved-heading" hidden>
+      <h2 id="saved-heading" tabindex="-1">Saved locally</h2>
+      <dl class="summary" id="saved-answers"></dl>
+    </section>
+  </main>
+  <script>
+    "use strict";
+    const byId = (id) => document.getElementById(id);
+    const form = byId("review-form");
+    const fields = [
+      ["run_overall", "Run overall"],
+      ["quality", "Quality"],
+      ["speed", "Speed"],
+      ["resource_efficiency", "Resource efficiency"]
+    ];
+    let card;
+    let submitting = false;
+    let needsReload = false;
+
+    function element(tag, text) {
+      const node = document.createElement(tag);
+      if (text !== undefined) node.textContent = text;
+      return node;
+    }
+
+    function detail(list, label, value) {
+      const row = element("div");
+      row.append(element("dt", label), element("dd", value));
+      list.append(row);
+    }
+
+    for (const [name, title] of fields) {
+      const group = element("fieldset");
+      const label = element("legend", title);
+      label.id = "label-" + name;
+      group.setAttribute("role", "radiogroup");
+      group.setAttribute("aria-labelledby", label.id);
+      const stars = element("div");
+      stars.className = "stars";
+      for (let value = 1; value <= 5; value++) {
+        const choice = element("label");
+        const input = element("input");
+        input.type = "radio";
+        input.name = name;
+        input.value = String(value);
+        input.setAttribute("aria-label", String(value));
+        const star = element("span", "☆");
+        star.setAttribute("aria-hidden", "true");
+        choice.append(input, star);
+        stars.append(choice);
+      }
+      group.append(label, stars);
+      byId("ratings").append(group);
+    }
+
+    function selected(name) {
+      return form.querySelector('input[name="' + name + '"]:checked')?.value;
+    }
+
+    function selectedReasons() {
+      return Array.from(form.querySelectorAll('[name="failure_reasons"]:checked'), input => input.value);
+    }
+
+    function update() {
+      const goal = selected("goal_met");
+      const no = goal === "no";
+      byId("reasons").hidden = !no;
+      if (!no) {
+        for (const input of form.querySelectorAll('[name="failure_reasons"]')) input.checked = false;
+      }
+      let missingRatings = 0;
+      for (const [key] of fields) {
+        const score = Number(selected(key) || 0);
+        if (!score) missingRatings++;
+        for (const input of form.querySelectorAll('input[name="' + key + '"]')) {
+          const filled = Number(input.value) <= score;
+          input.nextElementSibling.classList.toggle("rated", filled);
+          input.nextElementSibling.textContent = filled ? "★" : "☆";
+        }
+      }
+      let hint = "";
+      if (submitting) hint = "Recording your choice…";
+      else if (needsReload) hint = "Reload the review to see the current task.";
+      else if (card?.status === "in_progress") hint = "The task is still in progress. Reopen this link after it finishes.";
+      else if (!goal) hint = "Choose Yes or No to rate this run.";
+      else if (no && !selectedReasons().length) hint = "Select at least one reason for No.";
+      else if (missingRatings) hint = "Choose a score for each of the four ratings.";
+      byId("ratings-hint").textContent = hint || "Ready to save locally.";
+      byId("btn-submit").disabled = !card || submitting || Boolean(hint);
+      byId("btn-skip").disabled = !card || submitting || needsReload;
+      byId("answers").disabled = submitting || needsReload;
+    }
+
+    function showSaved(review, focus) {
+      form.hidden = true;
+      byId("response").hidden = true;
+      const list = byId("saved-answers");
+      list.replaceChildren();
+      detail(list, "Goal met", review.goal_met === "yes" ? "Yes" : "No");
+      if (review.failure_reasons.length) {
+        const names = Array.from(form.querySelectorAll('[name="failure_reasons"]'))
+          .filter(input => review.failure_reasons.includes(input.value))
+          .map(input => input.labels[0].textContent.trim());
+        detail(list, "What went wrong?", names.join(", "));
+      }
+      for (const [key, title] of fields) {
+        const score = review.ratings[key];
+        if (score != null) detail(list, title, score + " / 5");
+      }
+      byId("saved").hidden = false;
+      if (focus) byId("saved-heading").focus();
+    }
+
+    function showCard(payload) {
+      card = payload;
+      byId("task-title").textContent = card.title;
+      byId("goal").textContent = card.goal;
+      byId("criteria").replaceChildren(...card.success_criteria.map(item => element("li", item)));
+      byId("result").textContent = card.result ?? "No result has been reported.";
+      const run = card.run_details;
+      const details = byId("run-details");
+      details.replaceChildren();
+      const notReported = "Not reported";
+      detail(details, "Model", run?.model ?? notReported);
+      detail(details, "Tools", run?.tools.join(", ") || notReported);
+      const resources = run?.resources.map(item => item.name + " · " + item.value + " " + item.unit);
+      detail(details, "Resources", resources?.join("\n") || notReported);
+      byId("task").hidden = false;
+      byId("load-status").hidden = true;
+      if (card.review) showSaved(card.review, false);
+      else {
+        form.hidden = false;
+        update();
+      }
+    }
+
+    async function submit(skip) {
+      if (submitting || needsReload || form.hidden) return;
+      const button = byId(skip ? "btn-skip" : "btn-submit");
+      if (button.disabled) return;
+      const payload = skip ? {skip: true} : {
+        goal_met: selected("goal_met"),
+        failure_reasons: selectedReasons(),
+        ratings: Object.fromEntries(fields.map(([key]) => [key, Number(selected(key))])),
+        revision: card.revision
+      };
+      submitting = true;
+      update();
+      const message = byId("response");
+      message.hidden = true;
+      try {
+        const result = await fetch("api/submit", {
+          method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify(payload)
+        });
+        if (result.status === 409) {
+          needsReload = true;
+          byId("reload").hidden = false;
+          byId("reload").focus();
+          return;
+        }
+        if (!result.ok || (await result.json()).status !== (skip ? "skipped" : "saved")) {
+          throw new Error();
+        }
+        if (skip) {
+          form.hidden = true;
+          message.textContent = "Review skipped. You can close this page and return to this link to rate the task.";
+          message.hidden = false;
+          message.focus();
+        } else showSaved(payload, true);
+      } catch {
+        message.textContent = "We couldn’t confirm the submission. Try again.";
+        message.hidden = false;
+      } finally {
+        submitting = false;
+        update();
+      }
+    }
+
+    form.addEventListener("change", update);
+    form.addEventListener("submit", event => {
+      event.preventDefault();
+      submit(false);
+    });
+    byId("btn-skip").addEventListener("click", () => submit(true));
+    byId("reload").addEventListener("click", () => window.location.reload());
+    async function load() {
+      try {
+        const response = await fetch("api/card");
+        if (!response.ok) throw new Error();
+        showCard(await response.json());
+      } catch {
+        byId("load-status").textContent = "This review could not be loaded.";
+        byId("reload").hidden = false;
+      }
+    }
+    load();
+  </script>
+</body>
+</html>

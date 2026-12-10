@@ -1,0 +1,125 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+"""The customer ``onex`` launcher: sign in first, then every command (OMN-25070 amendment 8).
+
+``omninode-onex`` points ``onex`` here. The launcher checks the stored sign-in once,
+before any command runs, and then hands over to omnibase_core's cli. Signed out, every
+command refuses with one sentence and a non-zero exit, except the commands a person
+needs to get signed in, get out, or fix their install; those are matched by their full
+command path, so allowing ``plugins uninstall`` does not allow the rest of ``plugins``.
+
+The check fails closed: it does not look at the package version, and a stored sign-in
+that cannot be read or renewed refuses with the same sentence, never a traceback.
+``python -m omnibase_core.cli.cli_commands`` does not pass through here and stays as it was.
+"""
+
+from __future__ import annotations
+
+import sys
+from collections.abc import Sequence
+from typing import Final
+
+import click
+
+__all__ = ["ALLOWED_SIGNED_OUT", "SIGN_IN_FIRST", "hand_over", "main", "resolve"]
+
+SIGN_IN_FIRST: Final = "Sign in first: run onex login."
+
+#: Full command paths that run with nobody signed in. The empty path is bare ``onex``,
+#: which opens the TUI and its own sign-in screen; ``tui`` is the same entry.
+ALLOWED_SIGNED_OUT: Final[frozenset[tuple[str, ...]]] = frozenset(
+    {
+        (),
+        ("tui",),
+        ("login",),
+        ("logout",),
+        ("update",),
+        ("uninstall",),
+        ("plugins", "uninstall"),
+        ("plugins", "disable"),
+        ("doctor",),
+        ("settings",),
+        ("stack", "stop"),
+        ("dashboard", "stop"),
+    }
+)
+
+
+def _core_cli() -> click.Group:
+    from omnibase_core.cli.cli_commands import cli
+
+    return cli
+
+
+def _answers_alone(command: click.Command, ctx: click.Context) -> frozenset[str | None]:
+    """The names of the flags that make click answer and stop: its help flag and ``--version``."""
+    help_option = command.get_help_option(ctx)
+    return frozenset({"version", help_option.name if help_option else None})
+
+
+def resolve(args: Sequence[str], group: click.Group) -> tuple[tuple[str, ...], bool]:
+    """The command ``args`` name, and whether click itself would answer them with help or the version.
+
+    Click parses each level with that command's own parser, so an option's value is its
+    value (``--model -h`` asks for no help, ``settings --environment dev`` names no
+    command ``dev``) and only a real ``--help`` or ``--version`` flag counts. The walk
+    stops at the first command that is not a group, so the arguments of a command are never
+    taken for subcommands. A word no command answers to stays in the path, so it is
+    refused unless the path is listed.
+    """
+    path: list[str] = []
+    rest = list(args)
+    command: click.Command = group
+    ctx = click.Context(group, info_name="onex")
+    while True:
+        try:
+            _, words, seen = command.make_parser(ctx).parse_args(list(rest))
+        except click.ClickException:
+            # Click cannot read this level's options: it will refuse the line itself and run
+            # nothing. Bare onex is not named by a line it cannot read, so that is refused here.
+            return (tuple(path) or ("?",)), False
+        if any(option.name in _answers_alone(command, ctx) for option in seen):
+            return tuple(path), True
+        if not isinstance(command, click.Group) or not words:
+            return tuple(path), False
+        name = words[0]
+        path.append(name)
+        child = command.get_command(ctx, name)
+        if child is None:
+            return tuple(path), False
+        command, rest = child, words[1:]
+        ctx = click.Context(command, parent=ctx, info_name=name)
+
+
+def _runs_signed_out(args: Sequence[str], group: click.Group) -> bool:
+    path, asks_for_help = resolve(args, group)
+    return asks_for_help or path in ALLOWED_SIGNED_OUT
+
+
+def _signed_in() -> bool:
+    """Whether a usable sign-in is stored; any trouble reading or renewing it is no."""
+    from omnimarket.nodes.node_onex_sign_in_effect.cli import signed_in_session
+
+    try:
+        signed_in_session()
+    except Exception:  # fail closed: whatever went wrong, nobody is signed in
+        return False
+    return True
+
+
+def hand_over(args: list[str]) -> None:
+    """Run omnibase_core's cli with ``args`` as the command line."""
+    _core_cli().main(args=args, prog_name="onex")
+
+
+def main(argv: Sequence[str] | None = None) -> None:
+    """The ``onex`` command: refuse unless signed in or on the allow list."""
+    args = list(sys.argv[1:] if argv is None else argv)
+    if not _runs_signed_out(args, _core_cli()) and not _signed_in():
+        click.echo(SIGN_IN_FIRST, err=True)
+        sys.exit(1)
+    hand_over(args)
+
+
+if __name__ == "__main__":
+    main()

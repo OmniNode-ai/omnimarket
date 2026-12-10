@@ -162,6 +162,16 @@ def test_the_five_files_dev_added_each_have_a_classified_row() -> None:
     assert all(rows[f]["class"] in CLASSES for f in DEV_ADDED_FILES)
 
 
+def test_the_two_files_added_after_the_dev_merge_each_have_a_classified_row() -> None:
+    rows = {r["path"]: r for r in _load(INVENTORY)["rows"]}
+    added = (
+        "src/omnimarket/handlers/model_failure_words.py",
+        "src/omnimarket/nodes/node_onex_setup_effect/cli_tui.py",
+    )
+    assert [f for f in added if f not in rows] == []
+    assert all(rows[f]["class"] in CLASSES for f in added)
+
+
 def test_ac2_no_real_direct_call_is_on_a_customer_path() -> None:
     rows = _load(INVENTORY)["rows"]
     real = [r for r in rows if r["class"] == "real_direct_call"]

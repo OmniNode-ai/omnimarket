@@ -115,7 +115,7 @@ events:
 
   # OMN-19550: full-content capture (RULING 2026-09-25T11:23:30Z). The complete
   # prompt, tool input, tool result and assistant reply, one content item (or
-  # one chunk of it) per record. OMN-24302 (operator RULING 2026-12-06T22:19:23Z,
+  # one chunk of it) per record. OMN-27005 (operator RULING 2026-12-06T22:19:23Z,
   # amends 2026-12-04T18:43:06Z): team hook capture stores the FULL payload of
   # every hook event and there is no redaction step, so the record is published
   # as the producer journalled it (passthrough). This reverts the OMN-24062
@@ -127,7 +127,7 @@ events:
       - topic: "onex.cmd.omniintelligence.content-captured.v1"
         tier: telemetry
         transform: passthrough
-        description: "Full session content, no redaction (OMN-19550, OMN-24302)"
+        description: "Full session content, no redaction (OMN-19550, OMN-27005)"
     partition_key_field: session_id
     required_fields: [session_id, content_kind]
 
@@ -925,6 +925,17 @@ events:
         description: "One numbered step of a delegation run, for the run-trace projection"
     partition_key_field: correlation_id
     required_fields: [tenant_id, correlation_id, step_sequence, step_kind, started_at, outcome]
+
+  # OMN-25630, L12: every row the judge accepted, once, on one partition with unlimited retention (the topic's
+  # broker declaration is in node_projection_work_ledger/contract.yaml). It is published beside the old row topics
+  # until L15, so a rollback to those topics has live publishers.
+  work.ledger.row_accepted:
+    fan_out:
+      - topic: "onex.evt.omnimarket.work-ledger-row-accepted.v1"
+        tier: duty_critical
+        description: "One row the judge accepted, with its ledger_seq"
+    partition_key_field: ledger_id
+    required_fields: [ledger_id, row_id, raw_row, source, ledger_seq]
 
   # OMN-20001: strict core event envelopes; v1 retains its legacy body.
   work.ledger.typed.claim:

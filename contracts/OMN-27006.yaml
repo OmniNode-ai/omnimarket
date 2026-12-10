@@ -1,0 +1,60 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-27006"
+title: "The pre-push installer replaces any snapshot adapter it installed earlier, so a stale adapter no longer fails every worktree push"
+summary: >-
+  The installer refused to replace a snapshot adapter in the canonical clone unless it was byte-identical to the current
+  one, so an adapter written by an earlier installer left every worktree push failing the prepared-manifest check. The
+  installer now recognises an adapter it installed earlier by its own marker line and replaces it, and still refuses a
+  file that carries no marker.
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn27006-replace-own-adapter"
+    statement: >-
+      The installer replaces an adapter it installed earlier, recognised by its marker, and refuses any other file at the adapter path.
+    acceptance:
+      - id: "AC1"
+        statement: >-
+          AC1: the installer replaces an adapter it installed earlier, recognised by its own marker and not by exact bytes, using the stale adapter's recorded text as the fixture -- falsifier: uv run pytest tests/scripts/test_install_prepush_hook.py -q -k stale_adapter
+      - id: "AC2"
+        statement: >-
+          AC2: the installer still refuses a file at the adapter path that carries no installer marker -- falsifier: uv run pytest tests/scripts/test_install_prepush_hook.py -q -k unknown_adapter
+      - id: "AC3"
+        statement: >-
+          AC3: a regression test built from the incident's recorded data (the e1f1769136 adapter text under tests/scripts/fixtures) fails on the broken code and passes on the fix -- falsifier: uv run pytest tests/scripts/test_install_prepush_hook.py -q -k stale_adapter
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn27006-ac1-stale-adapter-replaced"
+    description: >-
+      AC1: the stale adapter test fails at the merge base, where the installer accepts only a byte-identical adapter, and passes on the fix.
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: 'uv run pytest tests/scripts/test_install_prepush_hook.py -q --no-cov -k stale_adapter'
+        cwd: "."
+  - id: "dod-omn27006-ac2-unknown-adapter-refused"
+    description: >-
+      AC2: a file at the adapter path with no installer marker is still refused. The refusal test alone also passes at the merge base, so this item runs it together with the stale adapter test: the run fails at the merge base (the stale adapter is refused there) and passes on the fix only when the foreign file is still refused as well.
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: 'uv run pytest tests/scripts/test_install_prepush_hook.py -q --no-cov -k "stale_adapter or unknown_adapter"'
+        cwd: "."
+  - id: "dod-omn27006-ac3-incident-fixture-regression"
+    description: >-
+      AC3: the regression test built from the recorded e1f1769136 adapter text passes on the fix and fails on the merge base installer.
+    source: "manual"
+    binds_ac: ["AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: 'uv run pytest tests/scripts/test_install_prepush_hook.py -q --no-cov -k stale_adapter'
+        cwd: "."
