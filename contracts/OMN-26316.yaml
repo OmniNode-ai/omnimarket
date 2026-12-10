@@ -12,6 +12,8 @@ summary: >-
   on the completion of any command of its batch (requirement req-omn26316-gate-batch-completion); it does not meet
   OMN-26316's own four acceptance criteria either.
 is_seam_ticket: false
+delivers:
+- AC3
 interface_change: false
 interfaces_touched: []
 requirements:
@@ -158,7 +160,7 @@ dod_evidence:
     check_value: uv run --frozen pytest tests/unit/nodes/node_ruling_register_effect/test_total_timeout_and_command_prefix.py -q --no-cov -n 0 -p no:randomly
     cwd: .
 - id: dod-omn26316-live-criteria-bound
-  description: 'The contract declares the live AC1 to AC4 word for word and binds each label by item; the test reads the contract against the ticket body and fails when a requirement is reworded or a label is unbound. It proves the alignment of the contract with the ticket, not the criteria themselves: the startup health answer (AC1 to AC3) is delivered by omnibase_infra#6131 and the live read of AC4 by omnibase_infra#6437, each proven by the contract of that repository. The contract-only test cannot fail at the merge base on its own (the hosted control applies the contract with the tests), so the check also runs the run-budget tests, the accepted-row journal test the session record bus test and the integration rows projection tests, which need this change''s product code and fail at the merge base.'
+  description: 'The contract declares the live AC1 to AC4 word for word and binds each label by item; the test reads the contract against the ticket body and fails when a requirement is reworded or a label is unbound. It proves the alignment of the contract with the ticket, not the criteria themselves: the startup health answer (AC1 to AC3) is delivered by omnibase_infra#6131 and the live read of AC4 by omnibase_infra#6437, each proven by the contract of that repository. The contract-only test cannot fail at the merge base on its own (the hosted control applies the contract with the tests), so the check also runs the run-budget tests, the accepted-row journal test and the session record bus test, the lane report bus relay test and the integration rows projection tests, which need this change''s product code and fail at the merge base.'
   source: manual
   binds_ac:
   - AC1
@@ -167,7 +169,7 @@ dod_evidence:
   - AC4
   checks:
   - check_type: test_passes
-    check_value: uv run --frozen pytest tests/contracts/test_omn26316_contract_matches_ticket_criteria.py tests/nodes/node_ticket_closer_scheduled_effect/test_overlay_run_budget.py tests/unit/work_ledger_bus/test_row_events_include_accepted_row.py tests/test_omn26316_session_record_bus.py tests/nodes/node_lab_fill_effect/test_integration_rows_projection_source.py tests/nodes/node_sprint_closer_effect/test_seen_running_projection.py -q --no-cov -n 0 -p no:randomly
+    check_value: uv run --frozen pytest tests/contracts/test_omn26316_contract_matches_ticket_criteria.py tests/nodes/node_ticket_closer_scheduled_effect/test_overlay_run_budget.py tests/unit/work_ledger_bus/test_row_events_include_accepted_row.py tests/test_omn26316_session_record_bus.py tests/nodes/node_lane_report_relay_effect/test_report_bus_relay.py tests/nodes/node_lab_fill_effect/test_integration_rows_projection_source.py tests/nodes/node_sprint_closer_effect/test_seen_running_projection.py -q --no-cov -n 0 -p no:randomly
     cwd: .
 - id: dod-omn26316-runtime-dispatch-budget
   description: 'The runtime tick handlers finish inside the runtime dispatch deadline: the budget is the declared deadline less 10 percent, the lab-work sender caps a whole send at it, the convergence units start no host after the start window, and the ticket closer starts no candidate whose verify and write could end past the budget. The same tests fail without the budget module (it does not exist at origin/dev).'
@@ -287,11 +289,28 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/test_omn26316_session_record_bus.py tests/test_omn22468_session_files_port.py -q --no-cov -p no:randomly
-    cwd: .
-- id: dod-omn26316-integration-rows-projection-reader
-  description: 'The lab fill plan step and the sprint closer read the integration pass from the floor_integration_rows snapshot topic on the bus, not from a markdown file on one host: the plan step passes on a host with no integration file, an empty or stale topic refuses naming integration-rows, an overlay that still declares the ledger file still loads (the settings documents on their main branch are checked against this tree) and the tick refuses naming integration-rows, and the closer reads SEEN RUNNING from running rows of the newest pass. The tests fail at the merge base (no projection source exists). It binds none of the four acceptance criteria of the ticket (the runtime /health start-up ones stay open).'
+- id: dod-omn26316-lane-report-bus-relay
+  description: 'The lane report relay is a request event in and a result event out with no ssh copy and no file: the request carries the report, the result carries a content-addressed document id and the text, a projection fed by result events serves the document by id, and a report published on host A is attached on host B with no shared file. It binds none of the four acceptance criteria of the ticket (they concern the dev runtime /health); it is the inventory item R1 change filed under this ticket by operator ruling 2026-12-09T22:06:48Z.'
   source: manual
   binds_ac: []
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_lane_report_relay_effect tests/nodes/test_remote_lane_nodes_present.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26316-goal-scope-store-only
+  description: 'The goal ticket rule read with the settings store injected answers from the store alone: a store holding the record answers, a store with no record refuses naming the settings store and the overlay id, an unreadable store refuses naming both, and the overlay file root and the plugin clone copy are never read. The only criterion this change carries is AC3: it adds no health gate setting, boot guard file, compose file or wait setting (its diff lists a handler, two tests and this contract); it proves none of AC1, AC2 or AC4.'
+  source: manual
+  binds_ac:
+  - AC3
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest src/omnimarket/nodes/node_goal_scope_admission_compute/tests/test_goal_scope_store_only.py src/omnimarket/nodes/node_goal_scope_admission_compute/tests/test_goal_scope_overlay_settings_store.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26316-integration-rows-projection-reader
+  description: 'The lab fill plan step and the sprint closer read the integration pass from the floor_integration_rows snapshot topic on the bus, not from a markdown file on one host: the plan step passes on a host with no integration file, an empty or stale topic refuses naming integration-rows, an overlay that still declares the ledger file still loads (the settings documents on their main branch are checked against this tree) and the tick refuses naming integration-rows, and the closer reads SEEN RUNNING from running rows of the newest pass. The tests fail at the merge base (no projection source exists). The only criterion this change carries is AC3: it adds no health gate setting, boot guard file, compose file or wait setting (its diff lists handlers, protocols, tests and this contract); it proves none of AC1, AC2 or AC4 (the runtime /health start-up ones stay open).'
+  source: manual
+  binds_ac:
+  - AC3
   checks:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_lab_fill_effect/test_integration_rows_projection_source.py tests/nodes/node_sprint_closer_effect/test_seen_running_projection.py -q --no-cov -n 0 -p no:randomly

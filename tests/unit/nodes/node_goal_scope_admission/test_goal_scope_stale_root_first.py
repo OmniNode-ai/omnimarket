@@ -18,6 +18,8 @@ from omnimarket.handlers.goal_scope_overlay import (
     GOAL_RULE_OVERLAY_ID,
     load_goal_ticket_rule,
 )
+from omnimarket.handlers.node_overlay_reader import load_structured_overlay
+from omnimarket.models.model_factory_floor_input import ModelGoalTicketRoots
 from omnimarket.nodes.node_goal_scope_admission_compute.tests.test_goal_scope_overlay_store_first import (
     put,
     rule_text,
@@ -103,3 +105,23 @@ def test_goal_scope_stale_root_first_control_a_copy_under_a_declared_root_is_rea
     assert rule is not None
     assert rule.roots == {"OMN-1", "OMN-2"}
     assert capsys.readouterr().err == ""
+
+
+def test_goal_scope_stale_root_first_floor_read_returns_declared_roots_ten_times(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The factory floor's read of the rule goes through ``load_structured_overlay`` and refuses the stale copy too."""
+    environ, stale = _hosts(tmp_path)
+    for _ in range(10):
+        roots = load_structured_overlay(
+            GOAL_RULE_OVERLAY_ID,
+            ModelGoalTicketRoots,
+            environ,
+            file_env="NO_SUCH_FILE_ENV",
+            declared_only=True,
+        ).ticket_roots
+        assert len(roots) == 178
+    refusals = [
+        line for line in capsys.readouterr().err.splitlines() if str(stale) in line
+    ]
+    assert len(refusals) == 1
