@@ -70,6 +70,7 @@ from omnimarket.nodes.node_projection_delegation.handlers.handler_delegation_coh
 from omnimarket.nodes.node_projection_delegation.handlers.handler_delegation_data_source_fold import (
     HandlerDelegationDataSourceFold,
     ModelDataSourceFoldRequest,
+    keep_stored_experiment,
 )
 from omnimarket.nodes.node_projection_delegation.handlers.handler_delegation_lineage_fold import (
     HandlerDelegationLineageFold,
@@ -1565,6 +1566,11 @@ class DelegationProjectionRunner(CoalescingProjectionBase):
             )
             .row_columns()
         )
+        # OMN-24874: a run stored as synthetic stays one when a later terminal states no provenance.
+        if "data_source" in row:
+            row["data_source"] = keep_stored_experiment(
+                existing.get("data_source"), row["data_source"]
+            )
         for key in ("prompt_text", "response_text", "context_pack_hash"):
             if _is_blank(row.get(key)) and not _is_blank(existing.get(key)):
                 row[key] = existing[key]
