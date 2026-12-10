@@ -1,0 +1,58 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-27202"
+title: "Scenario R2 as the omnimarket node: a local model added after onboarding is listed and answers, and a second local model keeps the first"
+summary: >-
+  Binds the two acceptance criteria of the R2 scenario node to the tests that prove them. The node
+  node_delegation_scenario_r2_effect is already on dev; this change adds only the contract.
+delivers: ["AC1", "AC2"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn27202-r2-inputs-and-tick:
+      - label: AC1
+        criterion_hash: "e9df8742333f156851df0ae1db1f894f9cc4d48bdb64d7965fbe16d9b3215f3d"
+        proposed_by: lane=q-scencontracts-1755cyxx
+    dod-omn27202-r2-golden-chain:
+      - label: AC2
+        criterion_hash: "1acccec469a39d64ba9ac65a7a1de4ed69a621555ae85d160e26e77db810cf7b"
+        proposed_by: lane=q-scencontracts-1755cyxx
+requirements:
+  - id: "req-omn27202-r2-scenario"
+    statement: >-
+      The R2 scenario node lists and answers through a local model added after onboarding, keeps the first when a second is added,
+      and its golden chain fails on an unreadable result or an unanswered probe.
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: the committed R2 inputs and the scenario tick pass their own tests, so that a local model added after onboarding is listed and answers, and a second added local model keeps the first -- falsifier: `uv run pytest tests/nodes/node_delegation_scenario_r2_effect -q` in omnimarket"
+      - id: "AC2"
+        statement: "AC2: the golden chain test for node_delegation_scenario_r2_effect fails when the scenario result is unreadable or the probe does not answer, and passes on the real input -- falsifier: `uv run pytest tests/nodes/node_delegation_scenario_r2_effect/test_golden_chain_scenario_r2_effect.py -q` in omnimarket"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn27202-r2-inputs-and-tick"
+    description: >-
+      The R2 node's tests (local settings overlay, served pins, local pool chain, the scenario tick) pass: a local model added after
+      onboarding is listed and answers, and a second added local model keeps the first.
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_delegation_scenario_r2_effect -q --no-cov -n 0"
+        cwd: "."
+  - id: "dod-omn27202-r2-golden-chain"
+    description: >-
+      The golden chain test of node_delegation_scenario_r2_effect passes on the real input and its error chain tests fail the
+      run when the scenario result is unreadable or the probe does not answer.
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_delegation_scenario_r2_effect/test_golden_chain_scenario_r2_effect.py -q --no-cov -n 0"
+        cwd: "."
