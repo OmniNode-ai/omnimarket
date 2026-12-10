@@ -7,6 +7,7 @@ interface_change: true
 interfaces_touched:
   - public_api
   - topics
+delivers: [AC1, AC2, AC3]
 context:
   ac_binding_provenance:
     dod-omn23850-ac1:
