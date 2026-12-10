@@ -40,6 +40,7 @@ from omnimarket.nodes.node_hook_install_silence_alert_effect.models import (
     ModelOwnedInstall,
 )
 from omnimarket.nodes.node_hook_install_silence_alert_effect.overlay import (
+    ProtocolStoreDocumentReader,
     load_settings,
 )
 from omnimarket.nodes.node_hook_install_silence_alert_effect.protocols import (
@@ -74,6 +75,7 @@ class HandlerHookInstallSilenceAlert:
         self,
         *,
         settings: ModelHookInstallSilenceSettings | None = None,
+        settings_reader: ProtocolStoreDocumentReader | None = None,
         events_reader: ProtocolHookInstallEventsReader | None = None,
         ledger_reader: ProtocolLedgerRowReader | None = None,
         alarm: ProtocolHookInstallAlarm | None = None,
@@ -81,6 +83,7 @@ class HandlerHookInstallSilenceAlert:
     ) -> None:
         # Left None, each is resolved on the first request (overlay, DSN), never while the runtime wires the node.
         self._settings_in = settings
+        self._settings_reader = settings_reader
         self._events_in = events_reader
         self._ledger_in = ledger_reader
         self._alarm_in = alarm
@@ -102,6 +105,11 @@ class HandlerHookInstallSilenceAlert:
             logger.error("Hook install silence refused: %s", reason)
             return ModelHookInstallSilenceResult(
                 outcome=EnumSilenceOutcome.UNREADABLE, reason=reason, alert_text=reason
+            )
+        if not self._settings.installs:
+            return ModelHookInstallSilenceResult(
+                outcome=EnumSilenceOutcome.QUIET,
+                reason="no install is declared in the settings store; nothing is judged",
             )
         now = self._clock()
         interval = timedelta(seconds=self._settings.check_interval_seconds)
@@ -175,15 +183,14 @@ class HandlerHookInstallSilenceAlert:
         )
 
     def _resolve(self) -> None:
-        if self._settings_in is None:
-            self._settings_in = load_settings()
+        # The store is read on every request, so a value set there is the next request's value with no restart.
+        self._settings = self._settings_in or load_settings(self._settings_reader)
         if self._events_in is None:
             self._events_in = PostgresHookInstallEventsReader(dsn=resolve_dsn(DSN_ENV))
         if self._ledger_in is None:
             self._ledger_in = PostgresLedgerRowReader(dsn=resolve_dsn(DSN_ENV))
         if self._alarm_in is None:
             self._alarm_in = HandlerLabAlarmDeliverRoute()
-        self._settings = self._settings_in
         self._events = self._events_in
         self._ledger = self._ledger_in
         self._alarm = self._alarm_in

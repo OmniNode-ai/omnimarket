@@ -4,6 +4,7 @@
 
 from .model_hook_install_silence import (
     EnumSilenceOutcome,
+    ModelHookInstallSilenceOverlay,
     ModelHookInstallSilenceResult,
     ModelHookInstallSilenceSettings,
     ModelHookInstallSilenceTrigger,
@@ -12,6 +13,7 @@ from .model_hook_install_silence import (
 
 __all__ = [
     "EnumSilenceOutcome",
+    "ModelHookInstallSilenceOverlay",
     "ModelHookInstallSilenceResult",
     "ModelHookInstallSilenceSettings",
     "ModelHookInstallSilenceTrigger",
