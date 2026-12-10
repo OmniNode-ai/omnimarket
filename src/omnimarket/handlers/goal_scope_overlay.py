@@ -30,7 +30,11 @@ from typing import Any
 import yaml
 from omnibase_spi.protocols.storage import ProtocolOverlayStore
 
-from omnimarket.handlers.node_overlay_reader import OVERLAY_ROOTS_ENV, find_node_overlay
+from omnimarket.handlers.node_overlay_reader import (
+    OVERLAY_ROOTS_ENV,
+    find_declared_overlay,
+    find_node_overlay,
+)
 from omnimarket.models.goal_scope_admission import (
     ModelGoalTicketRule,
     ModelTicketScope,
@@ -109,11 +113,18 @@ def find_goal_overlay(
 ) -> tuple[Path, str] | None:
     """``(path, key)`` of the overlay document, store first, or ``None`` when neither source holds it.
 
+    The goal's ticket rule is read from the declared roots only: a copy under a root the resolver adds (the store root, a
+    canonical overlay-store clone) is refused with one line naming it (OMN-27098).
+
     ``key`` is ``ONEX_SKILL_OVERLAY_ROOTS`` for a store document and ``PLUGIN_OVERLAY_SOURCE`` for one
     found on the plugin path, which is looked at only when the store holds none.
     """
     env = os.environ if environ is None else environ
-    store = find_node_overlay(overlay_id, env)
+    store = (
+        find_declared_overlay(overlay_id, env)
+        if overlay_id == GOAL_RULE_OVERLAY_ID
+        else find_node_overlay(overlay_id, env)
+    )
     if store is not None:
         return store, OVERLAY_ROOTS_ENV
     for root in installed_plugin_overlay_roots(env):
