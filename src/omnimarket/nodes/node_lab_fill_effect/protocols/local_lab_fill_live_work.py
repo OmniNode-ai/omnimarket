@@ -6,7 +6,7 @@ Replaces the stored approved-work list (deleted by a repository retirement) with
 this order, each as rows the tick already takes (``id``, ``kind``, ``ticket``, ``repo``, ``goal``, ``acceptance_check``
 and, for a pull request, ``pr``):
 
-1. the integration ledger's NOT RUNNING lines no lane owns (a merged change that runs nowhere),
+1. the integration projection's not_running rows (floor_integration_rows on the bus; a merged change that runs nowhere),
 2. the red pull requests of the PR watcher's state in the goal repositories,
 3. the open tickets of the Linear snapshot.
 
@@ -23,7 +23,10 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from omnimarket.handlers.floor_projection.integration_rows import newest_pass
+
 from ..models.model_lab_fill_work_sources import (
+    ModelLabFillProjectionSource,
     ModelLabFillWatcherSource,
     ModelLabFillWorkSource,
     ModelLabFillWorkSources,
@@ -31,12 +34,11 @@ from ..models.model_lab_fill_work_sources import (
 from .local_lab_fill_enumerate_facts import WatcherSprintPrs
 from .protocol_lab_fill_effect import LabFillPortError
 
-SOURCE_LEDGER = "integration-ledger"
+SOURCE_INTEGRATION = "integration-rows"
 SOURCE_WATCHER = "pr-watcher"
 SOURCE_TICKETS = "goal-tickets"
 
 _TICKET = re.compile(r"OMN-[0-9]+")
-_LEDGER_LINE = re.compile(r"^- (?P<repo>\S+) (?P<number>[0-9]+|\(no number\))$")
 _OPEN_STATUS_TYPES = ("started", "unstarted")
 _TEXT_CAP = 300
 _SNAPSHOT_STATE = "linear-snapshot-state.json"
@@ -102,57 +104,61 @@ def _read_text(source: str, path: Path) -> str:
         raise LiveWorkSourceError(source, type(exc).__name__) from exc
 
 
-def read_integration_ledger(
-    source: ModelLabFillWorkSource, *, now: float
+def read_integration_rows(
+    publications: Sequence[bytes],
+    source: ModelLabFillProjectionSource,
+    *,
+    now: float,
 ) -> LiveWorkRead:
-    """The NOT RUNNING lines whose owner is NONE and whose title names a ticket, oldest merge first (the file's order)."""
-    path = Path(source.path)
-    _check_fresh(SOURCE_LEDGER, path, source.max_age_seconds, now)
-    lines = _read_text(SOURCE_LEDGER, path).splitlines()
-    start = next(
-        (i for i, line in enumerate(lines) if line.startswith("## NOT RUNNING")), None
-    )
-    if start is None:
-        raise LiveWorkSourceError(SOURCE_LEDGER, "no NOT RUNNING section")
+    """The NOT RUNNING rows of the newest integration pass whose title names a ticket, oldest merge first.
+
+    The publications are what the floor_integration_rows snapshot topic holds (read from the bus by the caller), so no
+    file on one host feeds the read. A topic that holds no row, or a pass older than its bound, refuses the source.
+    """
+    newest = newest_pass(publications)
+    if newest is None:
+        raise LiveWorkSourceError(
+            SOURCE_INTEGRATION,
+            f"{source.topic} holds no integration row",
+            bound_s=source.max_age_seconds,
+            absent=True,
+        )
+    age = int(now - newest.as_of.timestamp())
+    if age > source.max_age_seconds:
+        raise LiveWorkSourceError(
+            SOURCE_INTEGRATION,
+            f"the pass on {source.topic} is {age}s old, older than its {source.max_age_seconds}s bound",
+            age_s=age,
+            bound_s=source.max_age_seconds,
+        )
     rows: list[dict[str, object]] = []
     skipped: dict[str, int] = {}
-    for line in lines[start + 1 :]:
-        if line.startswith("## "):
-            break
-        cells = [cell.strip() for cell in line.split(" | ")]
-        match = _LEDGER_LINE.match(cells[0]) if len(cells) >= 3 else None
-        if match is None:
+    if newest.malformed:
+        skipped["malformed"] = newest.malformed
+    for row in sorted(newest.rows, key=lambda r: str(r.get("merged_at", ""))):
+        if row.get("state") != "not_running":
             continue
-        owner = next(
-            (c[len("owner:") :].strip() for c in cells if c.startswith("owner:")), ""
-        )
-        if not owner.startswith("NONE"):
-            skipped["owned"] = skipped.get("owned", 0) + 1
-            continue
-        tickets = _TICKET.findall(cells[1])
+        tickets = _TICKET.findall(str(row.get("title", "")))
         if not tickets:
             skipped["no-ticket"] = skipped.get("no-ticket", 0) + 1
             continue
-        repo, number = match["repo"], match["number"]
-        number_id = "nonumber" if number.startswith("(") else number
-        gap = next(
-            (c[len("gap:") :].strip() for c in cells if c.startswith("gap:")), ""
-        )
+        repo, number = str(row.get("repository", "")), str(row.get("number", ""))
+        step = str(row.get("step") or "")
         rows.append(
             {
-                "id": f"nr-{repo}-{number_id}",
+                "id": f"nr-{repo}-{number}",
                 "kind": "wiring",
                 "ticket": tickets[0],
                 "repo": repo,
                 "goal": _line(
-                    f"Make the merged change {repo} {number} run where it runs: {gap}"
+                    f"Make the merged change {repo} {number} run where it runs: {step}"
                 ),
                 "acceptance_check": _line(
-                    f"One run of {repo} {number} is read, and its integration ledger line no longer reads NOT RUNNING"
+                    f"One run of {repo} {number} is read, and its integration row no longer reads not_running"
                 ),
             }
         )
-    return LiveWorkRead(SOURCE_LEDGER, tuple(rows), skipped)
+    return LiveWorkRead(SOURCE_INTEGRATION, tuple(rows), skipped)
 
 
 def read_red_prs(
@@ -265,15 +271,27 @@ def read_goal_tickets(source: ModelLabFillWorkSource, *, now: float) -> LiveWork
 
 
 def read_live_work(
-    sources: ModelLabFillWorkSources, repos: Sequence[str], *, now: float
+    sources: ModelLabFillWorkSources,
+    repos: Sequence[str],
+    *,
+    now: float,
+    integration_publications: Sequence[bytes] | None = None,
 ) -> tuple[LiveWorkRead, ...]:
     """Every declared source in goal order; a ticket named twice is placed by the first source that names it.
 
     Raises LiveWorkSourceError for the first declared source that cannot be read.
     """
     reads: list[LiveWorkRead] = []
-    if sources.integration_ledger is not None:
-        reads.append(read_integration_ledger(sources.integration_ledger, now=now))
+    if sources.integration_rows is not None:
+        if integration_publications is None:
+            raise LiveWorkSourceError(
+                SOURCE_INTEGRATION, "the projection topic was not read", absent=True
+            )
+        reads.append(
+            read_integration_rows(
+                integration_publications, sources.integration_rows, now=now
+            )
+        )
     if sources.pr_watcher is not None:
         reads.append(read_red_prs(sources.pr_watcher, repos, now=now))
     if sources.goal_tickets is not None:
@@ -314,14 +332,14 @@ class LiveWorkRows:
 
 
 __all__ = [
-    "SOURCE_LEDGER",
+    "SOURCE_INTEGRATION",
     "SOURCE_TICKETS",
     "SOURCE_WATCHER",
     "LiveWorkRead",
     "LiveWorkRows",
     "LiveWorkSourceError",
     "read_goal_tickets",
-    "read_integration_ledger",
+    "read_integration_rows",
     "read_live_work",
     "read_red_prs",
 ]

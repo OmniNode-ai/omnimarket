@@ -12,6 +12,11 @@ requirements:
     acceptance:
       - id: AC1
         statement: 'AC1: the prefix-hash movement cases pass and the different-hash, short-hash and different-release cases still read DID_NOT_MOVE -- falsifier: uv run --frozen pytest tests/test_host_reconcile_compute.py -q --no-cov -n 0 -p no:randomly -k versions_match_abbreviated_hash'
+  - id: req-omn19998-lab-proof-record
+    statement: A Lab proof record the writer emits for a head is accepted by the parser at that head, and prose Lab bodies and hand-edited records are refused.
+    acceptance:
+      - id: AC2
+        statement: 'AC2: the writer output for a head is accepted at that head; the five prose Lab bodies, a renamed field, a short head, a missing host and a FAIL status are refused -- falsifier: uv run --frozen pytest tests/test_lab_proof_record.py -q --no-cov -n 0 -p no:randomly'
   - id: req-omn19998-tui-debug-drawer
     statement: The onex setup screen shows a running delegation's steps, the status line and the receipt attempts in a debug drawer opened by F2 or /debug.
     acceptance:
@@ -1925,6 +1930,22 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_host_installer_registry_units/test_start_check_never_syncs_canonical_venv.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn19998-lab-proof-record
+    description: The writer's own output for a head is accepted by the parser; the five prose Lab bodies deferred at tick 13230, a record with a missing, renamed or short-head field, and a FAIL status are refused; the writer refuses each missing field. The record is core's ModelDodReceipt carrying host, known_good and known_bad. The live post and read-back are on the pull request's Lab comment.
+    source: manual
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/test_lab_proof_record.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn19998-lab-proof-record-integration-proof
+    description: "On a lab host, the lab proof record node writes a record for the checked-out head and its own parser accepts it at that head, through the node's command line at the pinned omnibase_core. Hosted CI places nothing on a lab host, so only the local Done gate runs this unbound check. It fails when the writer's output does not carry the head it was given."
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'uv run onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-19998 -- bash -c ''H=$(git rev-parse HEAD); uv run --frozen python -m omnimarket.nodes.node_lab_proof_record_compute write --lane dod-integration-proof-19998 --ticket OMN-19998 --head "$H" --host lab --command "write then check" --observed "record written" --known-good "writer output accepted at its head" --known-bad "another head refused" | uv run --frozen python -m omnimarket.nodes.node_lab_proof_record_compute check --head "$H"'''
         cwd: .
   - id: dod-omn19998-scheduled-templates-no-canonical-sync
     description: The retention plist and service templates run uv with --no-sync. With the template change reverted the three template cases fail; the positive control and the detector control pass either way. The lab line on the pull request carries the host and sha. This scoped proof does not assert the controller timer criteria or the identity of the live writer.
