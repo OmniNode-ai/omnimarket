@@ -452,6 +452,8 @@ def test_no_sibling_projection_runner_claims_in_process_dispatch() -> None:
     # LaneWorkProjectionWriter (OMN-26721) is node_projection_lane_work's only
     # routed handler: the runtime dispatches it once per consumed lane work
     # transition receipt, and it calls its pure fold in process.
+    # OMN-24286: the runtime dispatches ExperimentResultProjectionWriter once
+    # per recorded experiment-arm result. The writer calls the fold in process.
     # RequiredContextsProjectionWriter (OMN-26316) is
     # node_projection_required_contexts' only DB writer, dispatched once per
     # consumed audit event by runtime auto-wiring.
@@ -506,6 +508,7 @@ def test_no_sibling_projection_runner_claims_in_process_dispatch() -> None:
         "DelegationProjectionWriter",
         "OverlayStoreProjectionWriter",
         "EvalResultsProjectionWriter",
+        "ExperimentResultProjectionWriter",
     }, f"unexpected {attr} declarations: {sorted(declared)}"
 
 
