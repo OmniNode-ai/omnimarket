@@ -1,0 +1,28 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-21877"
+title: "Merged-tree check in the landing decision: a PR whose files share an affected area with what merged into its base since it branched merges only on a passing check of the merged tree"
+summary: >-
+  node_pr_landing_decision_compute reads, per PR, the changed files, the files merged into the base since the merge-base
+  and each side's test selection. A shared affected area holds the head until a check of the PR applied on the current
+  base head, running the union of both selections plus the whole-repo invariant tests, passed on that head and base head.
+delivers: []
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn21877-merged-tree-gate-and-replay"
+    description: >-
+      The gate tests hold a shared-area head until a passing merged-tree check names the head and the base head, and the
+      replay of two pull requests that each pass alone and fail together is held and then refused on the red check.
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/nodes/node_pr_landing_decision_compute/test_landing_merged_tree_gate.py tests/unit/nodes/node_pr_landing_decision_compute/test_landing_merged_tree_replay.py -q --no-cov"
+        cwd: "."
