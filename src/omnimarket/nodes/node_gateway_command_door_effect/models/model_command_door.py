@@ -8,7 +8,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from omnimarket.nodes.node_gateway_batch_ingest_effect.models.model_batch_ingest import (
+from omnimarket.events.gateway_tenant import (
     ModelVerifiedClaims,
 )
 
