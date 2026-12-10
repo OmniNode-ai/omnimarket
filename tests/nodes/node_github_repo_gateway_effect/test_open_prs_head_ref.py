@@ -71,7 +71,8 @@ def _watcher_answer(tmp_path: Path) -> dict[str, Any]:
         )
     )
     assert result.answered, result
-    return dict(result.result)  # type: ignore[arg-type]
+    answer: dict[str, Any] = json.loads(json.dumps(result.result))
+    return answer
 
 
 def _bus_answer() -> dict[str, Any]:
@@ -80,9 +81,14 @@ def _bus_answer() -> dict[str, Any]:
 
 def test_open_pr_summary_head_ref_is_required() -> None:
     with pytest.raises(ValidationError, match="head_ref"):
-        ModelOpenPrSummary(
-            number=1, title="t", is_draft=False, merge_state_status="CLEAN"
-        )  # type: ignore[call-arg]
+        ModelOpenPrSummary.model_validate(
+            {
+                "number": 1,
+                "title": "t",
+                "is_draft": False,
+                "merge_state_status": "CLEAN",
+            }
+        )
 
 
 def test_open_pr_summary_head_ref_is_filled_from_head_ref_name() -> None:
