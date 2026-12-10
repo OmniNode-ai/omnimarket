@@ -386,6 +386,22 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest -q --no-cov tests/nodes/node_onex_sign_in_effect/test_launcher_sign_in_a8_omn25070.py tests/ci/test_omn25070_contract_matches_ticket_criteria.py
         cwd: ${OMNI_HOME}/omnimarket
+  - id: dod-omn25070-004-review-followups
+    description: The 0.0.4 review notes left open at merge (w7-r5 findings 4 and 5, w3-rev9). onex uninstall
+      switches delegation off first when Claude Code has the plugin under its older onex-delegation name, and
+      matches no other plugin; it treats TERM=dumb as no terminal, as onex update does; and every value the
+      installer writes into its script (package, Python, launchers, versions, checksums, URLs) must match whole,
+      so a value ending in a newline is refused. At the merge base the two -k selections pick no test, so each
+      check fails there.
+    source: manual
+    binds_ac: [AC4]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest -q --no-cov tests/nodes/node_onex_installer_render_compute/test_render_onex_installer_omn25070.py -k trailing_newline
+        cwd: ${OMNI_HOME}/omnimarket
+      - check_type: test_passes
+        check_value: uv run --frozen pytest -q --no-cov tests/nodes/node_onex_uninstall_effect/test_onex_uninstall_omn25070.py -k "older_onex_delegation or another_plugin_that_starts or dumb_terminal_is_no_terminal_for_uninstall"
+        cwd: ${OMNI_HOME}/omnimarket
   - id: dod-omn25070-live-criteria-pinned
     description: The contract pins the live criteria AC1, AC6 and AC7 by hash and retires its claims of AC8, AC9, AC12
       and AC15, which the ticket no longer carries; no criterion line is edited. The bound test reads no drift between

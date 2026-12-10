@@ -1,15 +1,16 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""List the tools: ACTIVE registration, mcp.expose true, overlay allows."""
+"""List the tools: current row, classed tool, overlay allows, grant covers write and destructive."""
 
 from __future__ import annotations
+
+from omnibase_core.enums.enum_mcp_tool_access_class import EnumMcpToolAccessClass
 
 from omnimarket.handlers.container.container_overlay_dependencies import (
     packaged_contract_value,
     packaged_factory,
 )
 from omnimarket.nodes.node_mcp_server_effect.models.model_mcp_tools_list import (
-    EnumMcpRegistrationState,
     ModelMcpToolListing,
     ModelMcpToolsListRequest,
     ModelMcpToolsListResult,
@@ -43,6 +44,17 @@ class HandlerMcpToolsList:
         )
 
     def handle(self, request: ModelMcpToolsListRequest) -> ModelMcpToolsListResult:
+        listed, _ambiguous = self.resolve(request)
+        return ModelMcpToolsListResult(tools=tuple(listed.values()))
+
+    def resolve(
+        self, request: ModelMcpToolsListRequest
+    ) -> tuple[dict[str, ModelMcpToolListing], frozenset[str]]:
+        """The caller's listing and the names two eligible rows both expose.
+
+        Listing and admission both read this one answer. An ambiguous name is in
+        neither the listing nor reachable; admission refuses it by name.
+        """
         try:
             rows = tuple(self._registry.read_registrations())
         except McpServerRefusalError:
@@ -60,25 +72,22 @@ class HandlerMcpToolsList:
             )
         )
         listed: dict[str, ModelMcpToolListing] = {}
+        ambiguous: set[str] = set()
         for row in rows:
-            if row.state is not EnumMcpRegistrationState.ACTIVE:
-                continue
-            if not row.expose:
+            if not row.is_current:
                 continue
             for tool in row.tools:
                 if tool.tool_name not in allowed:
                     continue
-                if (
-                    request.grant is not None
-                    and tool.tool_name not in request.grant.tool_names
+                access_class = tool.access_class
+                if access_class is None or not _grants(
+                    request, tool.tool_name, access_class
                 ):
                     continue
-                if tool.tool_name in listed:
-                    raise McpServerRefusalError(
-                        EnumMcpServerRefusal.DUPLICATE_TOOL_NAME,
-                        f"tool {tool.tool_name!r} is declared by both "
-                        f"{listed[tool.tool_name].node_name!r} and {row.node_name!r}",
-                    )
+                if tool.tool_name in listed or tool.tool_name in ambiguous:
+                    listed.pop(tool.tool_name, None)
+                    ambiguous.add(tool.tool_name)
+                    continue
                 listed[tool.tool_name] = ModelMcpToolListing(
                     tool_name=tool.tool_name,
                     node_name=row.node_name,
@@ -89,6 +98,20 @@ class HandlerMcpToolsList:
                     command_topic=tool.command_topic,
                     completed_topic=tool.completed_topic,
                     failed_topic=tool.failed_topic,
-                    access_class=tool.access_class,
+                    access_class=access_class,
                 )
-        return ModelMcpToolsListResult(tools=tuple(listed.values()))
+        return listed, frozenset(ambiguous)
+
+
+def _grants(
+    request: ModelMcpToolsListRequest,
+    tool_name: str,
+    access_class: EnumMcpToolAccessClass | None,
+) -> bool:
+    """Whether this caller may see the tool: unclassed never, read by default,
+    write and destructive only when the grant names the tool."""
+    if access_class is None:
+        return False
+    if request.grant is None:
+        return access_class is EnumMcpToolAccessClass.READ
+    return tool_name in request.grant.tool_names
