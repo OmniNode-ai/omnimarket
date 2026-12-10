@@ -1057,6 +1057,11 @@ jobs:
         run: uv run --frozen pytest tests/unit/work_ledger_bus/test_lab_work_receipt_mirror.py -q -p no:randomly --no-cov
       - name: Lab work receipt gate wiring
         run: uv run --frozen pytest tests/ci/test_lab_work_receipt_gates.py -q -p no:randomly --no-cov
+      # OMN-25856: paired with the closer-lab-work-checks and closer-criteria-bindings pre-commit hooks.
+      - name: Closer lab-work integration-proof commands
+        run: uv run --frozen pytest tests/ci/test_omn25856_lab_work_checks_bus_lane.py -q --no-cov -n 0 -p no:randomly
+      - name: Closer criteria bindings
+        run: uv run --frozen pytest tests/unit/contracts/test_omn25856_criteria_bindings_current.py -q --no-cov -n 0 -p no:randomly
       # OMN-16856: enforcing surface for ARCH-002's OMNI_HOME example. Runs here,
       # not only in the smart-selected suite, because the test imports no src
       # module and so is never selected by a change to the file that regresses.
@@ -3645,7 +3650,9 @@ jobs:
   event-chain-generation:
     name: Generated Event Chains (walker paths)
     needs: [repo-evidence-preflight, zone-filter]
-    if: needs.repo-evidence-preflight.result == 'success' && (github.event_name == 'merge_group' || needs.zone-filter.outputs.docs_only != 'true') && !(github.event_name == 'push' && github.ref == 'refs/heads/dev')
+    # OMN-19546: runs on a dev push too. It was excluded there, so a red on dev
+    # showed only when a lane merged dev and staged a contract.yaml.
+    if: needs.repo-evidence-preflight.result == 'success' && (github.event_name == 'merge_group' || needs.zone-filter.outputs.docs_only != 'true')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4

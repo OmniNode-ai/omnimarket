@@ -16,6 +16,7 @@ job chip ``#job-chip``.
 
 from __future__ import annotations
 
+import asyncio
 import inspect
 import json
 from collections.abc import Callable
@@ -319,6 +320,23 @@ def offline(monkeypatch: pytest.MonkeyPatch) -> None:
 async def settle(pilot: Pilot[int], times: int = 8) -> None:
     for _ in range(times):
         await pilot.pause()
+
+
+async def until(
+    pilot: Pilot[int], reached: Callable[[], bool], seconds: float = 6.0
+) -> bool:
+    """Pause until ``reached()`` holds or ``seconds`` pass; True when it held.
+
+    A fixed pause reads the screen before a starved timer has fired on a loaded
+    runner; this reads it when the thing the test waits for has happened.
+    """
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + seconds
+    while not reached():
+        if loop.time() >= deadline:
+            return False
+        await pilot.pause(0.05)
+    return True
 
 
 async def start(pilot: Pilot[int], theme: str = "onex-dark") -> None:

@@ -54,6 +54,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 # 277c1f2fe0b2: omnibase_infra dev 20261128050503 (OMN-26706 moves omnimarket here) locks core 94ed7507315d, which carries the lane work types (omnibase_core#2381).
 # 5e0a666bc857: omnibase_infra 0.38.88 locks core 6b3bad5d9476 (0.47.82), which carries the onex.cli.help entry-point metadata reader (OMN-26615).
 # 306a044050b5: omnibase_infra dev 20261130193341 (OMN-26781 moves omnimarket here) carries the MCP mount and tool adapter (omnibase_infra#6323) and locks core 6b3bad5d9476.
+# e216c16caf18: omnibase_infra 0.38.95 locks core 2c741fd4bdc5 (0.47.90), which carries the optional delivers list of ModelTicketContract (OMN-26961, omnibase_core#2428).
 INFRA_CORE_TAGS: tuple[tuple[str, str], ...] = (
     ("091013fd7adb", "dev-20261030152335-66d35d2283c3"),
     ("4284f5bf5587", "dev-20261031000524-fc6159b98026"),
@@ -82,6 +83,8 @@ INFRA_CORE_TAGS: tuple[tuple[str, str], ...] = (
     ("277c1f2fe0b2", "dev-20261127051535-94ed7507315d"),
     ("5e0a666bc857", "dev-20261129034636-6b3bad5d9476"),
     ("306a044050b5", "dev-20261129034636-6b3bad5d9476"),
+    ("e216c16caf18", "dev-20261206152635-2c741fd4bdc5"),
+    ("0f9a35bea049", "dev-20261208172827-e5ce777be567"),
 )
 
 _GIT_SOURCE = re.compile(
@@ -151,8 +154,8 @@ def test_the_core_pin_is_the_one_the_infra_pin_names() -> None:
 
 
 def test_omnimarket_pins_the_newest_recorded_infra_and_core_pair() -> None:
-    """The lock moves with the newest recorded row: infra 306a044050b5 and core 6b3bad5d9476."""
+    """The lock moves with the newest recorded row: infra 0f9a35bea049 and core e5ce777be567."""
     infra_tag, infra_sha = _locked_dev_tag("omnibase-infra")
     core_tag, _ = _locked_dev_tag("omnibase-core")
     assert (infra_sha[:12], core_tag) == INFRA_CORE_TAGS[-1]
-    assert infra_tag == "dev-20261130193341-306a044050b5"
+    assert infra_tag == "dev-20261209124653-0f9a35bea049"

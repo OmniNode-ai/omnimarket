@@ -51,6 +51,7 @@ from .lab_stack_support import (
     config_files,
     foreign_config_paths,
     load_declared,
+    orphaned_run_directory,
     project_names,
     run_process,
     tail,
@@ -307,6 +308,16 @@ class HandlerLabStackReaper:
                     decisions.append(
                         ProjectDecision(project, "refused-protected", reason=reason)
                     )
+                    continue
+                if not request.docker_host and (
+                    run_dir := orphaned_run_directory(config_files(listing, project))
+                ):
+                    outcome = self._remove_orphan(
+                        request, project, run_dir, protected, names, end
+                    )
+                    decisions.append(outcome)
+                    if outcome.decision == "failed":
+                        alarms.append(f"{project}: failed: {outcome.reason}")
                     continue
                 decisions.append(ProjectDecision(project, "unleased"))
                 alarms.append(f"{project}: unleased stack; ownership cannot be proved")
@@ -747,6 +758,40 @@ class HandlerLabStackReaper:
                 )
             decisions.append(ProjectDecision(name, "removed"))
         return decisions
+
+    def _remove_orphan(
+        self,
+        request: ModelLabStackReaperRequest,
+        project: str,
+        run_dir: str,
+        protected: set[str],
+        names: set[str],
+        end: float,
+    ) -> ProjectDecision:
+        """Down an unleased stack its finished lab-run job left behind (OMN-19998).
+
+        Its compose files went with the run directory, so the down names the project only. The
+        listing, the protection and the run directory are read again first, so a stack another job
+        restarted from a live run directory, or one that went away, is left alone."""
+        why = f"its lab-run job's run directory {run_dir} is gone"
+        if not request.execute:
+            return ProjectDecision(project, "would-remove", reason=why)
+        listing = self._listing(request, end)
+        if project not in project_names(listing):
+            return ProjectDecision(project, "gone")
+        reason = self._protection(request, project, listing, protected, names, end)
+        if reason:
+            return ProjectDecision(project, "refused-protected", reason=reason)
+        if orphaned_run_directory(config_files(listing, project)) != run_dir:
+            return ProjectDecision(project, "unleased")
+        detail = ""
+        for _ in range(request.retries):
+            down = self._docker(request, ["compose", "-p", project, "down"], end)
+            listing = self._listing(request, end)
+            if project not in project_names(listing):
+                return ProjectDecision(project, "removed", reason=why)
+            detail = f"still listed; down exited {down.returncode}: {tail(down.stderr)}"
+        return ProjectDecision(project, "failed", reason=detail)
 
     def _remove(
         self,

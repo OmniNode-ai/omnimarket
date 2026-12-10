@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 from decimal import Decimal
+from typing import Any
 
 from omnibase_core.models.delegation.wire import ModelDelegationRawResponse
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr
@@ -47,6 +48,8 @@ class ModelLlmDelegationCallResult(BaseModel):
 
     request_id: str
     success: bool
+    file_tool_calls: tuple[dict[str, Any], ...] = ()
+    """OMN-19998: every read-only file tool call the model made, with its result."""
 
     # Populated on success
     content: str | None = None

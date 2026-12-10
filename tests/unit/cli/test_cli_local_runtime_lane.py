@@ -138,7 +138,9 @@ def test_init_refuses_to_overwrite_a_different_declaration(tmp_path: Path) -> No
     path.chmod(0o600)
     result = _init(tmp_path)
     assert result.exit_code != 0
-    assert str(path) in result.output
+    # Amended 2026-12-08 (OMN-26620 amendment 25, AC167): the file is shown from the home folder.
+    assert "~/.omninode/config/" in result.output
+    assert str(path) not in result.output
     assert path.read_bytes() == own
 
 
@@ -161,7 +163,8 @@ def test_init_refuses_a_bootstrap_file_that_selects_another_source(
     (onex / "config.yaml").write_text(yaml.safe_dump({"config_source": "store"}))
     result = _init(tmp_path)
     assert result.exit_code != 0
-    assert "store" in result.output
+    # Amended 2026-12-08 (OMN-26620 amendment 25, AC167): the other source's name is in the log.
+    assert "~/.onex/config.yaml already selects another source" in result.output
     assert _bootstrap(tmp_path) == {"config_source": "store"}
     assert not _document_path(tmp_path).exists()
 

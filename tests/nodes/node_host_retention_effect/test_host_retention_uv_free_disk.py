@@ -72,18 +72,22 @@ def _cache(
     target_free_gib: float = 60.0,
     buckets: tuple[str, ...] = ("archive-v0",),
     keep_days: float = 7.0,
+    urgent_keep_days: float | None = None,
     **extra: object,
 ) -> dict[str, object]:
+    free_disk: dict[str, object] = {
+        "min_free_gib": min_free_gib,
+        "target_free_gib": target_free_gib,
+        "buckets": list(buckets),
+        "keep_days": keep_days,
+    }
+    if urgent_keep_days is not None:
+        free_disk["urgent_keep_days"] = urgent_keep_days
     return {
         "path": str(path),
         "uv_binary": "uv",
         "timeout_seconds": 1800,
-        "free_disk": {
-            "min_free_gib": min_free_gib,
-            "target_free_gib": target_free_gib,
-            "buckets": list(buckets),
-            "keep_days": keep_days,
-        },
+        "free_disk": free_disk,
         **extra,
     }
 
@@ -295,3 +299,52 @@ def test_the_real_disk_port_reports_free_bytes(tmp_path: Path) -> None:
         shutil.disk_usage(tmp_path).free, abs=64 * 2**20
     )
     assert reading.free_bytes > 0
+
+
+def test_urgent_keep_days_frees_the_disk_when_the_normal_age_window_holds_too_little(
+    tmp_path: Path,
+) -> None:
+    """h101: lane git checkouts are all younger than keep_days, so the age rule alone freed nothing on a full disk.
+
+    After the keep_days pass the disk is still under the bar, so a second pass takes entries older than urgent_keep_days,
+    oldest first, until the target is met. An entry newer than urgent_keep_days stays.
+    """
+    path = _cache_dir(tmp_path)
+    archive = FakeUvArchive(
+        entries=[
+            _entry("old", 10, 20),  # older than keep_days 14: the first pass takes it
+            _entry("young-a", 10, 5),  # older than urgent 3, younger than keep_days
+            _entry("young-b", 10, 4),
+            _entry("fresh", 10, 1),  # inside urgent_keep_days: never taken
+        ]
+    )
+    cache = _cache(
+        path,
+        min_free_gib=30.0,
+        target_free_gib=50.0,
+        keep_days=14.0,
+        urgent_keep_days=3.0,
+    )
+
+    result = _run(tmp_path, cache, free_gib=10.0, archive=archive)
+
+    assert result.status == "ok"
+    assert archive.removed == [
+        "archive-v0/old",
+        "archive-v0/young-a",
+        "archive-v0/young-b",
+    ]  # 40 GiB wanted: the three past urgent_keep_days free 30, and "fresh" stays
+    assert {Path(k.path).name for k in result.kept} >= {"fresh"}
+
+
+def test_without_urgent_keep_days_young_entries_stay_when_the_window_is_short(
+    tmp_path: Path,
+) -> None:
+    """Positive control: a rule that declares no urgent_keep_days takes only entries past keep_days."""
+    path = _cache_dir(tmp_path)
+    archive = FakeUvArchive(entries=[_entry("old", 10, 20), _entry("young-a", 10, 5)])
+    cache = _cache(path, min_free_gib=30.0, target_free_gib=50.0, keep_days=14.0)
+
+    _run(tmp_path, cache, free_gib=10.0, archive=archive)
+
+    assert archive.removed == ["archive-v0/old"]

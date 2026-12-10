@@ -6,6 +6,8 @@ summary: >-
   onex-lane-closeout-sweep in node_host_installer_registry_units. This contract binds the pull request's own evidence: the sweep and
   unit tests run on the hosted runner, and the installed unit on each lab host is read by the local Done gate.
 is_seam_ticket: false
+delivers:
+- AC1
 interface_change: true
 interfaces_touched:
 - events
@@ -52,4 +54,26 @@ dod_evidence:
     cwd: .
   - check_type: command
     check_value: sh -c 'systemctl --user show onex-lane-closeout-sweep.service -p Result -p ExecMainStatus | grep -x "Result=success"'
+    cwd: .
+- id: dod-omn23404-sweep-symlinked-runs-root
+  description: >-
+    The closeout sweep treats a lane whose /proc cwd is the resolved target of a symlinked ~/lab-run as inside the runs root. The test
+    tests/nodes/node_lane_closeout_sweep_effect/test_process_cwds_without_proc.py fails at the merge base, where the sweep compares only
+    the unresolved spelling, and passes with the change to handler_lane_closeout_sweep.py.
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_lane_closeout_sweep_effect/test_process_cwds_without_proc.py -q --no-cov -m "not kafka"
+    cwd: .
+- id: dod-omn23404-core-pins-on-main
+  description: >-
+    The canonical inference gate pin scan test runs on the hosted runner: it finds the pin in the canonical inference workflow and requires
+    every omnibase_core sha pinned in a workflow to be an ancestor of omnibase_core origin/main. The failing control is the merge base, which
+    pinned 940d2f2ab44d, a commit on no origin branch.
+  source: manual
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/test_omn23404_core_pins_reachable_from_main.py -q --no-cov -m "not kafka"
     cwd: .

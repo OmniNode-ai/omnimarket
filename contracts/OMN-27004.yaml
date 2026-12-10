@@ -1,0 +1,63 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-27004"
+title: "The ingest slice's sender-to-door and door-to-bus seams hold the recorded event shape, and the forward receipt names every refusal reason"
+summary: >-
+  The lab proof of the customer-to-cloud HTTPS ingest slice (2026-12-06) sent one recorded event from a lab host through the
+  forwarder's HTTPS publisher and the batch ingest door onto the dev bus and read it back. It found two gaps: the forwarder's
+  receipt named only the first refusal reason of a run, hiding the sender's own refusal of the event (a recorded event carries ten
+  headers) behind the command topic's allow-list refusal, and no test held the recorded header shape against the sender and door
+  limits or held the wire record the door gives the producer against what the lab reader validates.
+is_seam_ticket: true
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn27004-receipt-names-every-refusal"
+    statement: >-
+      The forward receipt detail names every distinct refusal reason of the run, in the order met.
+    acceptance:
+      - id: "AC1"
+        statement: >-
+          AC1: the forward receipt detail names every distinct refusal reason of a run, in the order met -- falsifier: uv run pytest tests/unit/nodes/node_runtime_bus_forward_effect/test_runtime_bus_forward.py -k every_distinct fails at the merge base
+  - id: "req-omn27004-ingest-seams"
+    statement: >-
+      The sender-to-door and door-to-bus seams of the ingest slice each have a test that fails when either side changes shape.
+    acceptance:
+      - id: "AC2"
+        statement: >-
+          AC2: a runtime-local run's recorded header shape goes from the real PublisherHttps through the real door application with the shared event id, the producer receives the wire record with the four lab-reader stamps after the sender's own headers, and a sender or door header limit below the recorded count refuses and publishes nothing -- falsifier: uv run pytest tests/nodes/node_gateway_batch_ingest_effect/test_sender_door_seam.py
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn27004-ac1-receipt-reasons"
+    description: >-
+      AC1: the receipt detail lists each distinct refusal reason; the test fails at the merge base, where the detail names the first only.
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_runtime_bus_forward_effect/test_runtime_bus_forward.py -q --no-cov -k every_distinct"
+        cwd: "."
+  - id: "dod-omn27004-ac2-ingest-seams"
+    description: >-
+      AC2: the sender-to-door and door-to-bus seam tests pass, including the two refusal controls.
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_gateway_batch_ingest_effect/test_sender_door_seam.py -q --no-cov"
+        cwd: "."
+  - id: "dod-omn27004-integration-proof"
+    description: >-
+      The pushed head ran the forwarder's and the ingest door's tests on a lab host through the lab work runner and exited 0.
+      Hosted CI cannot reach the lab, so only the local Done gate runs this check.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27004 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_gateway_batch_ingest_effect tests/unit/nodes/node_runtime_bus_forward_effect -q --no-cov -m "not kafka"'
+        cwd: "."
