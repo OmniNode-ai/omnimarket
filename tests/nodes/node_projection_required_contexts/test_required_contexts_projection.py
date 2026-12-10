@@ -17,12 +17,10 @@ from omnimarket.nodes.node_branch_protection_audit_effect.models import (
     ModelBranchProtectionAuditResult,
     ModelBranchProtectionRequiredContexts,
 )
-from omnimarket.nodes.node_projection_required_contexts.handlers.handler_projection_required_contexts import (
-    HandlerProjectionRequiredContexts,
-)
 from omnimarket.nodes.node_projection_required_contexts.handlers.handler_required_contexts_writer import (
     ROWS_REFUSED_KEY,
     ROWS_UPSERTED_KEY,
+    HandlerProjectionRequiredContexts,
     RequiredContextsProjectionWriter,
 )
 
@@ -79,7 +77,9 @@ class StandInDatabase:
         return [{"repo": key[0], "branch": key[1]}]
 
 
-def _apply(writer: RequiredContextsProjectionWriter, db: Any, event: dict[str, Any]):  # type: ignore[no-untyped-def]
+def _apply(
+    writer: RequiredContextsProjectionWriter, db: Any, event: dict[str, Any]
+) -> dict[str, Any]:
     return asyncio.run(writer._project_event(TOPIC, dict(event, _meta="x"), db))
 
 

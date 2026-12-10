@@ -15,6 +15,7 @@ from omnimarket.nodes.node_branch_protection_audit_effect.handlers.handler_branc
 )
 from omnimarket.nodes.node_branch_protection_audit_effect.models import (
     ModelBranchProtectionAuditRequest,
+    ModelBranchProtectionAuditResult,
 )
 from omnimarket.nodes.node_branch_protection_audit_effect.models.model_branch_protection_snapshot import (
     protection_key,
@@ -36,7 +37,9 @@ from tests.nodes.node_branch_protection_audit_effect.audit_fixtures import (
 pytestmark = pytest.mark.unit
 
 
-def _result(audited_at: str = "2026-12-09T22:30:00Z"):  # type: ignore[no-untyped-def]
+def _result(
+    audited_at: str = "2026-12-09T22:30:00Z",
+) -> ModelBranchProtectionAuditResult:
     fixtures = {
         protection_key(ORG, ORDINARY_REPO, "main"): PROTECTION_CI_SUMMARY,
         repo_key(ORG, ORDINARY_REPO): REPO_SETTINGS,
