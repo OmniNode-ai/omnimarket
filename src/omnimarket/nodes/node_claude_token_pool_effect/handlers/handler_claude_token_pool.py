@@ -43,9 +43,11 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from omnibase_spi.protocols.services import ProtocolSecretStore
 from pydantic import SecretStr
 
 from omnimarket.inference.local_byok_credential_adapter import LocalByokCredentialStore
+from omnimarket.inference.secret_store_resolver import _configured_secret_store
 from omnimarket.nodes.node_claude_token_pool_effect.handlers.handler_pool_mark_diff import (
     HandlerPoolMarkDiff,
 )
@@ -161,6 +163,7 @@ class HandlerClaudeTokenPool:
         self,
         *,
         store: LocalByokCredentialStore | None = None,
+        token_store: ProtocolSecretStore | None = None,
         pool_path: Path | None = None,
         status_path: Path | None = None,
         host: str | None = None,
@@ -179,6 +182,10 @@ class HandlerClaudeTokenPool:
         self._lane_cap = lane_cap
         self._lane_cap_read = lane_cap_read
         self._store = store or LocalByokCredentialStore()
+        #: Where each token is read and written by reference (OMN-27130). A caller that injects ``store`` (a test
+        #: rig) reads its tokens there; a host that injects nothing reads the lane's secret store only, so a store
+        #: miss refuses by name and the host's local credential table is never a fallback.
+        self._token_store = token_store or (store if store is not None else None)
         self._pool_path = pool_path or self._store.db_path.parent / POOL_FILE_NAME
         self._status_path = status_path or STATUS_MIRROR
         self._host = host or socket.gethostname().split(".")[0]
@@ -415,7 +422,13 @@ class HandlerClaudeTokenPool:
             raise ClaudeTokenPoolRefusedError(
                 f"this token is already in the pool as {clash['label']}"
             )
-        asyncio.run(self._store.set_secret(SECRET_REF_PREFIX + label, token))
+        ref = SECRET_REF_PREFIX + label
+        try:
+            asyncio.run(self._tokens(ref).set_secret(ref, token))
+        except RuntimeError as err:
+            raise ClaudeTokenPoolRefusedError(
+                f"{ref}: the secret store refused the write ({type(err).__name__})"
+            ) from None
         entry = {
             "label": label,
             "fingerprint": digest,
@@ -675,9 +688,20 @@ class HandlerClaudeTokenPool:
             )
         return value
 
+    def _tokens(self, ref: str) -> ProtocolSecretStore:
+        """The store ``ref`` resolves through; refuses by name when this host declares none."""
+        found = self._token_store or _configured_secret_store()
+        if found is None:
+            raise ClaudeTokenPoolRefusedError(
+                f"{ref}: no secret store is declared on this host (ONEX_SECRET_RESOLVER_CONFIG_PATH); "
+                "the local credential table is not read"
+            )
+        return found
+
     def secret(self, label: str) -> SecretStr | None:
         """The stored token of ``label`` for the rotation tick to write to the host's login, never to a result."""
-        value = asyncio.run(self._store.get_secret(SECRET_REF_PREFIX + label))
+        ref = SECRET_REF_PREFIX + label
+        value = asyncio.run(self._tokens(ref).get_secret(ref))
         return SecretStr(value) if value else None
 
     def _revoke(
@@ -764,9 +788,12 @@ class HandlerClaudeTokenPool:
             e for e in open_labels if e["label"] in drained
         ]
         for entry in ordered:
-            value = asyncio.run(
-                self._store.get_secret(SECRET_REF_PREFIX + entry["label"])
-            )
+            ref = SECRET_REF_PREFIX + entry["label"]
+            value = asyncio.run(self._tokens(ref).get_secret(ref))
+            if not value:
+                raise ClaudeTokenPoolRefusedError(
+                    f"{ref} is in this host's pool but the secret store holds no value for it"
+                )
             if value:
                 pool["current"] = entry["label"]
                 # every draw is a lane about to start under the token: count it, so "unused" means undrawn

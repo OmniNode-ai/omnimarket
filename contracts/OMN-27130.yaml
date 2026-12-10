@@ -1,0 +1,39 @@
+schema_version: 1.0.0
+ticket_id: OMN-27130
+title: "The lab token pool reads its Claude sign-in tokens from the store, not a local table"
+summary: "The token pool resolves each lab Claude token by store reference; a store miss refuses by name and the local credential table is never a fallback."
+delivers: [AC1]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn27130-token-pool-reads-store
+    statement: The token pool resolves each lab token by store reference and refuses a store miss by name.
+    acceptance:
+      - id: AC1
+        statement: "AC1: the token pool resolves each lab token by store reference and a store miss refuses by name with no local-table fallback -- falsifier: uv run pytest tests -q -k token_pool_reads_store fails at the merge base"
+evidence_requirements:
+  - kind: tests
+    description: The token_pool_reads_store tests pass at the pushed head.
+    command: uv run pytest tests/nodes/node_claude_token_pool_effect/test_token_pool_reads_store.py -q --no-cov -p no:cacheprovider
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn27130-token-pool-reads-store
+    description: "AC1: resolve reads each token by its lab.claude-oauth.<label> reference through the declared store, and a store miss raises a refusal naming the reference even when the local table holds a value."
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_claude_token_pool_effect/test_token_pool_reads_store.py -q --no-cov -p no:cacheprovider -k token_pool_reads_store
+        cwd: .
+  - id: dod-omn27130-integration-proof
+    description: On a lab host, at the pushed sha, the token_pool_reads_store tests pass outside the lane's own tree. It binds no acceptance criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27130 --kind test -- uv run --frozen pytest tests/nodes/node_claude_token_pool_effect/test_token_pool_reads_store.py -q --no-cov -p no:randomly
+        cwd: .

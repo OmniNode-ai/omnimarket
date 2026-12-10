@@ -281,6 +281,11 @@ def test_status_entries_prints_the_pool_result_not_the_view(
         "STATUS_MIRROR",
         tmp_path / ".cache" / "omni" / "claude-token-pool.json",
     )
+    # The host declares its secret store (OMN-27130): the pool writes and reads tokens by reference there only.
+    declared = LocalByokCredentialStore(db_path=tmp_path / "declared" / "e.sqlite")
+    monkeypatch.setattr(
+        handler_claude_token_pool, "_configured_secret_store", lambda: declared
+    )
     for label in LABELS:
         monkeypatch.setattr("sys.stdin", io.StringIO(fake_token(label)))
         assert cli.main(["add", "--label", label]) == 0
