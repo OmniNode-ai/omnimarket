@@ -24,9 +24,7 @@ from typing import Any
 
 import yaml
 
-from omnimarket.handlers.bus_binding.declared_broker_publisher import (
-    DeclaredBrokerPublisher,
-)
+from omnimarket.events.emit_effect_topic_publisher import EmitEffectTopicPublisher
 from omnimarket.handlers.node_overlay_reader import NodeOverlayError
 from omnimarket.nodes.node_c31_local_dashboard_parity_probe_effect.handlers.handler_c31_local_dashboard_parity_probe import (
     NODE,
@@ -113,7 +111,7 @@ def main(
         profile = overlay.default_profile
         run_handler = handler or HandlerC31LocalDashboardParityProbe(
             prober=build_prober(overlay, profile),
-            publisher=publisher or DeclaredBrokerPublisher(NODE, flat=True),
+            publisher=publisher or EmitEffectTopicPublisher(),
             topic=overlay.result_topic,
             profile=profile,
         )

@@ -14,7 +14,8 @@ import pytest
 import yaml
 from pydantic import ValidationError
 
-from omnimarket.events.fable_review_gate import (
+from omnimarket.handlers.node_overlay_reader import NodeOverlayError
+from omnimarket.models.model_fable_review_gate import (
     EnumFableReviewRefusal,
     ModelFableReviewGateOverlay,
     ModelFableReviewGateRequest,
@@ -22,6 +23,7 @@ from omnimarket.events.fable_review_gate import (
 )
 from omnimarket.nodes.node_fable_review_gate_compute import HandlerFableReviewGate
 from omnimarket.nodes.node_fable_review_gate_compute import overlay as gate_overlay
+from tests.node_overlay_support import install_node_overlay
 
 pytestmark = pytest.mark.unit
 
@@ -145,6 +147,33 @@ def test_packaged_example_overlay_loads() -> None:
         yaml.safe_load(EXAMPLE.read_text())
     )
     assert overlay.host_name_env == "EXAMPLE_HOST_NAME"
+
+
+def test_load_overlay_with_no_installed_overlay_reads_the_packaged_default(
+    tmp_path: Path,
+) -> None:
+    environ = {"ONEX_SKILL_OVERLAY_ROOTS": str(tmp_path)}
+    assert gate_overlay.load_overlay(environ) is None
+
+
+def test_load_overlay_prefers_an_installed_synthetic_overlay(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    expected = _overlay()
+    install_node_overlay(
+        monkeypatch, tmp_path, gate_overlay.NODE_NAME, expected.model_dump(mode="json")
+    )
+    assert gate_overlay.load_overlay() == expected
+
+
+def test_load_overlay_refuses_a_malformed_installed_overlay_without_falling_back(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    install_node_overlay(
+        monkeypatch, tmp_path, gate_overlay.NODE_NAME, {"unknown_key": "x"}
+    )
+    with pytest.raises(NodeOverlayError):
+        gate_overlay.load_overlay()
 
 
 def test_read_origin_host_reads_the_named_variable_and_strips_it() -> None:

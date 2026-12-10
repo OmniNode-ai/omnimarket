@@ -88,7 +88,7 @@ def test_the_walk_finds_every_contract_declaring_a_freshness_column() -> None:
     }
     # Some contracts mention the key in prose or only in a non-exposed block.
     assert set(_EXPOSURES) <= declaring
-    assert len(_EXPOSURES) == 61, sorted(_EXPOSURES)
+    assert len(_EXPOSURES) == 62, sorted(_EXPOSURES)
 
 
 def _creates(node: str, table: str) -> bool:

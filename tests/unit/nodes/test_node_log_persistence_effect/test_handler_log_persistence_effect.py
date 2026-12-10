@@ -177,6 +177,28 @@ async def test_handle_returns_error_on_db_exception() -> None:
     assert result.status == "error"
     assert result.error_message is not None
     assert "DB is down" in result.error_message
+    # OMN-26860: the field the runtime's failure-terminal guard reads, so a failed
+    # persist is answered at the declared failure terminal.
+    assert result.terminal_failure_cause is not None
+    assert "DB is down" in result.terminal_failure_cause
+
+
+@pytest.mark.unit
+def test_contract_declares_the_log_persistence_failed_terminal_event() -> None:
+    """OMN-26860: a failed record is answered at one declared failure terminal."""
+    contract_path = (
+        Path(__file__).parents[4]
+        / "src"
+        / "omnimarket"
+        / "nodes"
+        / "node_log_persistence_effect"
+        / "contract.yaml"
+    )
+    contract = yaml.safe_load(contract_path.read_text())
+    failed = "onex.evt.omnimarket.log-persistence-failed.v1"
+
+    assert contract["runtime_dispatch"]["terminal_events"]["failure"] == failed
+    assert failed in contract["event_bus"]["publish_topics"]
 
 
 # ---------------------------------------------------------------------------

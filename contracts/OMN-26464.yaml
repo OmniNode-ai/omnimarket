@@ -28,6 +28,11 @@ requirements:
   acceptance:
   - id: AC4
     statement: 'AC4: the first failure, if any, is fixed to a pull request that is green on every required check -- falsifier: onex scm pr-checks lists a required check red at the fix head'
+- id: req-omn26464-batch-door-wired
+  statement: The batch ingest door is discovered and mounted on the dev runtime, whose active package allowlist is omnibase_infra,omnimarket, so POST /v1/gateway/batch-ingest answers the bearer check instead of 404.
+  acceptance:
+  - id: AC1
+    statement: 'AC1: one workflow batch is accepted by POST /v1/gateway/batch-ingest and its receipt, read back through the tenant''s own read path, names the model that answered -- falsifier: the receipt read returns no model name or a 4xx/5xx'
 evidence_requirements:
 - kind: tests
   description: The terminal writer unit tests and the store SQL tests pass at the pushed head.
@@ -66,6 +71,24 @@ dod_evidence:
   - check_type: command
     check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26464 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_gateway_workflow_terminal_effect -m integration -q --no-cov -n 0 -p no:randomly'
     cwd: .
+- id: dod-omn26464-dev-host-secret-store-render
+  description: 'Dev host installer (render half): the render adds the overlay secret_store block to the existing config blocks for onex bootstrap apply, refuses a non-dev environment and a credential value, binds a workspace config root only when it holds config/lab/ci_bus_lanes.yaml, and the doctor fails when the block or the root is absent. The apply on host 201 and the key mint are not part of this item.'
+  source: manual
+  binds_ac:
+  - AC6
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_host_installer_registry_units/test_dev_host_secret_store_config.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26464-dev-host-config-unit-wired
+  description: 'Dev host installer (wiring half): the installer contract declares the dev-host-config unit (kind dev_host_config, the workspace config root as its own environment entry, never a config.yaml key), and an install pipes the whole config document through onex bootstrap apply, writes the workspace root binding, refuses a non-dev store, a credential value and a root without the lane declaration before applying anything, and the status doctor fails until both are in place.'
+  source: manual
+  binds_ac:
+  - AC6
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_host_installer_registry_units/test_dev_host_config_unit.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
 - id: dod-omn26464-ac4-rung-chain
   description: 'AC4 (hosted proxy): the scripted probe harness classifies 401 and 403 through failure_class_for_status, the one classifier the real delegation effect uses, and the rung chain tests show the OpenRouter rung answering after an unreachable local rung, the Claude API rung answering after two unreachable rungs, and a rejected own key refused with no successor called. The runs on the running dev runtime are not claimed here.'
   source: manual
@@ -74,4 +97,13 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/handlers/routing/test_omn26464_gateway_rung_chain.py -q -m unit --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26464-ac1-door-discovered
+  description: 'AC1 (door half): the runtime discovery gate, driven with its own parser under the dev allowlist omnibase_infra,omnimarket, accepts node_gateway_batch_ingest_effect, and refuses it when compatibility_publish_topics is dropped (known bad). The dev 404 on POST /v1/gateway/batch-ingest, read 2026-11-29 on omni-201, came from the omniclaude publish topic. The accepted batch and its receipt read are not claimed here.'
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_gateway_batch_ingest_effect/test_discovery_on_dev_packages.py -q --no-cov -n 0 -p no:randomly
     cwd: .

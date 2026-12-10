@@ -12,7 +12,7 @@ requirements:
   - id: AC1
     statement: 'AC1: a tick whose node returns the alarm-delivered code 2 exits 0 and writes last-run.json with exit_code 0, node_exit_code 2 and alarm_delivered true -- falsifier: pytest tests/nodes/node_capture_silence_watch_effect/test_capture_silence_watch_schedule.py -q -k delivered_an_alarm'
   - id: AC2
-    statement: 'AC2: a tick whose node returns the fault code 3, or raises, still exits 3 and carries no alarm_delivered marker, and a quiet tick exits 0 with no marker -- falsifier: pytest tests/nodes/node_capture_silence_watch_effect/test_capture_silence_watch_schedule.py -q -k "stays_a_fault or quiet_tick or raises"'
+    statement: 'AC2: a tick whose node returns the fault code 3, or raises, still exits 3 and carries no alarm_delivered marker, and a quiet tick exits 0 with no marker, while the alarm code 2 exits 0 -- falsifier: pytest tests/nodes/node_capture_silence_watch_effect/test_capture_silence_watch_schedule.py -q -k "delivered_an_alarm or stays_a_fault or quiet_tick or raises"'
   - id: AC3
     statement: 'AC3: integrated: on h201 the capture-silence-watch unit installed from the branch ticks and systemd reads ExecMainStatus 0 with the unit not failed -- falsifier: ssh h201 systemctl --user show onex-capture-silence-watch.service -p Result,ExecMainStatus,ActiveState read after the install'
 evidence_requirements:
@@ -40,7 +40,7 @@ dod_evidence:
   - AC2
   checks:
   - check_type: test_passes
-    check_value: uv run pytest tests/nodes/node_capture_silence_watch_effect/test_capture_silence_watch_schedule.py -k "stays_a_fault or quiet_tick or raises" -q -n 0 --no-cov -p no:cacheprovider
+    check_value: uv run pytest tests/nodes/node_capture_silence_watch_effect/test_capture_silence_watch_schedule.py -k "delivered_an_alarm or stays_a_fault or quiet_tick or raises" -q -n 0 --no-cov -p no:cacheprovider
     cwd: .
 - id: dod-omn24885-ac3
   description: 'hosted proxy for AC3: the tests above pass; the h201 install from the branch and the unit''s next tick are read on h201 and named in the pull request.'

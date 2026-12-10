@@ -59,6 +59,9 @@ terminal_event: onex.evt.omnimarket.host-local-config-drift-run-completed.v1
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.host-local-config-drift-requested.v1
   external_trigger: python -m omnimarket.nodes.node_host_local_config_drift_compute --host <name> --correlation-id <id> with the measured names on stdin and the overlay found under ONEX_SKILL_OVERLAY_ROOTS.
+  on_demand:
+    command: python -m omnimarket.nodes.node_host_local_config_drift_compute --host <name> --correlation-id <id>
+    owner: OmniNode Platform Team
 
 # The topics by role; the handler's event mapping reads these and holds no topic string.
 topics:

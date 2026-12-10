@@ -1209,3 +1209,58 @@ def test_check_mode_never_restores(
     handler(RecordingEvaluator(), RecordingPublisher()).handle(command(root, "check"))
 
     assert not argv_log.exists()
+
+
+# OMN-26890: omnibase_core 0.47.85 removed the venv console script, and nothing recreated
+# ~/.local/bin/onex. An absent link is the same class as a dangling one: repair creates it.
+def absent_shadow(root: Path) -> tuple[Path, Path]:
+    wrapper = root / "omnibase_infra/scripts/onex"
+    wrapper.parent.mkdir(parents=True, exist_ok=True)
+    wrapper.write_text("#!/usr/bin/env bash\nexit 0\n")
+    wrapper.chmod(0o755)
+    shadow = Path(os.environ["HOME"]) / ".local/bin/onex"
+    assert not shadow.exists()
+    assert not shadow.is_symlink()
+    return shadow, wrapper
+
+
+def test_absent_shadow_is_reported_in_check_mode_and_not_created(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = setup_workspace(tmp_path, monkeypatch)
+    shadow, _wrapper = absent_shadow(root)
+    result = handler(RecordingEvaluator(), RecordingPublisher()).handle(
+        command(root, "check")
+    )
+    surface = next(s for s in result.surfaces if s.surface == "onex-path-shadow")
+    assert surface.verdict == "SHADOWED"
+    assert "is absent" in surface.detail
+    assert not shadow.is_symlink()
+
+
+def test_absent_shadow_repair_creates_the_wrapper_link_and_is_idempotent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = setup_workspace(tmp_path, monkeypatch)
+    shadow, wrapper = absent_shadow(root)
+    first = handler(RecordingEvaluator(), RecordingPublisher()).handle(command(root))
+    surface = next(s for s in first.surfaces if s.surface == "onex-path-shadow")
+    assert surface.verdict == "MOVED"
+    assert shadow.is_symlink()
+    assert shadow.resolve() == wrapper.resolve()
+    assert os.access(shadow, os.X_OK)
+    second = handler(RecordingEvaluator(), RecordingPublisher()).handle(command(root))
+    again = next(s for s in second.surfaces if s.surface == "onex-path-shadow")
+    assert again.verdict == "ALREADY_AT_TARGET"
+    assert not list(shadow.parent.glob("onex.shadowed-*"))
+
+
+def test_absent_shadow_repair_without_a_wrapper_file_creates_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = setup_workspace(tmp_path, monkeypatch)
+    shadow, wrapper = absent_shadow(root)
+    wrapper.unlink()
+    result = handler(RecordingEvaluator(), RecordingPublisher()).handle(command(root))
+    assert not shadow.is_symlink()
+    assert all(s.surface != "onex-path-shadow" for s in result.surfaces)

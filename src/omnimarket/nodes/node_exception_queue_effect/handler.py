@@ -8,7 +8,7 @@ exception of the same class makes the queue dispatch a lane to mechanize that cl
 The queue is a JSON-lines file in the state directory: one row per case, and a ``resolves`` line that closes a row.
 A case is its class and key: the same open case reported again is one row, so a detector that re-reads it every
 tick never counts it twice; a case that recurs after it was resolved is a new occurrence. On a class's second
-occurrence the emit writes a mechanize brief (every row of the class, verbatim) and starts it detached through the
+occurrence the emit writes a byte-bounded mechanize brief (verbatim history when it fits) and starts it detached through the
 remote-lane runner, once per class; a refused start is recorded unsent and the class's next emit retries it.
 """
 
@@ -74,7 +74,8 @@ AUDIENCES = ("operator", "orchestrator")
 # The remote-lane runner is the file ONEX_EXCEPTION_RUNNER names; with none set the queue starts no dispatch.
 RUNNER: Path | None = None
 # A mechanize brief once pasted every row of its class verbatim and reached 455 KB. The brief now pastes the newest
-# rows that fit this bound, each field cut to FIELD_MAX_CHARS, and names the queue file that holds the rest.
+# rows that fit this bound, and names the queue file that holds the rest. Fields are cut only when the full
+# history exceeds the byte bound; a history that fits keeps every field verbatim.
 BRIEF_MAX_BYTES = 64_000
 FIELD_MAX_CHARS = 2_000
 ROW_FIELDS = ("id", "key", "source", "evidence", "tried", "proposed_fix")
@@ -196,25 +197,39 @@ def _bounded_rows(
     def size(block: list[str]) -> int:
         return sum(len(line.encode("utf-8")) + 1 for line in block)
 
-    note_reserve = 400
-    budget = BRIEF_MAX_BYTES - size(head) - size(tail) - note_reserve
+    budget = BRIEF_MAX_BYTES - size(head) - size(tail)
+    verbatim: list[str] = []
+    verbatim_size = 0
+    for row in rows:
+        block = [f"{field}: {row[field]}" for field in ROW_FIELDS] + [""]
+        block_size = size(block)
+        if verbatim_size + block_size > budget:
+            break
+        verbatim.extend(block)
+        verbatim_size += block_size
+    else:
+        return verbatim
+
+    def note(left_out: int) -> list[str]:
+        return [
+            f"{left_out} rows left out (the oldest of {len(rows)}); full rows and "
+            f"unabridged fields: {state_dir / QUEUE_FILE}.",
+            "",
+        ]
+
+    budget -= size(note(len(rows)))
     kept: list[list[str]] = []
     for row in reversed(rows):
         block = [f"{field}: {_cut(row[field])}" for field in ROW_FIELDS] + [""]
-        if kept and size(block) > budget:
+        if size(block) > budget:
             break
         budget -= size(block)
         kept.append(block)
-    out = [line for block in reversed(kept) for line in block]
-    left_out = len(rows) - len(kept)
-    if left_out:
-        out = [
-            f"{left_out} rows left out (the oldest of {len(rows)}); read them in "
-            f"{state_dir / QUEUE_FILE}.",
-            "",
-            *out,
-        ]
-    return out
+    if rows and not kept:
+        raise ValueError("brief metadata leaves no room for the newest exception row")
+    return note(len(rows) - len(kept)) + [
+        line for block in reversed(kept) for line in block
+    ]
 
 
 def _mechanize(request: ModelExceptionEmitRequest, rows: list[dict[str, Any]]) -> str:

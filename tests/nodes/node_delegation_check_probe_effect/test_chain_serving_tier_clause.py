@@ -68,10 +68,12 @@ def _run(
     gateway = gateway or FakeGateway()
     gateway.chosen_provider = chosen_provider
     if receipt_provider is not None:
-        original = gateway.call
+        answer = gateway._answer
 
-        def call(method: str, path: str, **kw: Any) -> ModelGatewayObservation:
-            observed = original(method, path, **kw)
+        def replace(
+            method: str, path: str, auth: str, body: Any
+        ) -> ModelGatewayObservation | None:
+            observed = answer(method, path, auth, body)
             if (
                 "/receipt" in path
                 and observed.status == 200
@@ -81,9 +83,9 @@ def _run(
                 return ModelGatewayObservation(
                     status=200, body={**observed.body, "provider": receipt_provider}
                 )
-            return observed
+            return None
 
-        gateway.call = call  # type: ignore[method-assign]
+        gateway.override = replace
     reading = ModelResponderReading(
         base_url=BASE,
         answered=local_answers,
@@ -136,13 +138,17 @@ def test_known_bad_run_served_by_local_when_the_chain_advanced_fails() -> None:
     # No local responder answers: the chain advances to OpenRouter. A receipt that still names local was not the chain's pick.
     result = _run("C15", local_answers=False)
     assert result.verdict is EnumCheckVerdict.FAIL
-    assert _failed(result) == {SERVING}
+    assert SERVING in _failed(result)
 
 
-def test_known_good_advanced_chain_served_by_openrouter_passes() -> None:
+def test_advanced_chain_served_by_openrouter_agrees_but_the_dead_local_backend_fails() -> (
+    None
+):
+    # OMN-23172: the serving clause agrees with the fallback, and the run is red because the local backend is dead.
     result = _run("C15", local_answers=False, receipt_provider="openrouter")
     assert _named(result)[SERVING] is True
-    assert result.verdict is EnumCheckVerdict.PASS
+    assert result.verdict is EnumCheckVerdict.FAIL
+    assert _failed(result) == {f"gateway_ladder_backend_alive[{BASE}]"}
 
 
 def test_known_bad_receipt_provider_outside_the_chain_fails() -> None:
@@ -208,14 +214,15 @@ def test_a_request_naming_a_model_backend_or_provider_fails_the_clause() -> None
 def test_the_requests_a_check_sends_name_no_model() -> None:
     gateway = FakeGateway()
     seen: list[dict[str, Any]] = []
-    original = gateway.call
 
-    def call(method: str, path: str, **kw: Any) -> ModelGatewayObservation:
-        if method == "POST" and kw.get("body"):
-            seen.append(kw["body"]["payload"])
-        return original(method, path, **kw)
+    def record(
+        method: str, _path: str, _auth: str, body: Any
+    ) -> ModelGatewayObservation | None:
+        if method == "POST" and body:
+            seen.append(body["payload"])
+        return None
 
-    gateway.call = call  # type: ignore[method-assign]
+    gateway.override = record
     _run("C15", gateway=gateway)
     assert seen
     assert all(

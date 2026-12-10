@@ -147,7 +147,8 @@ def test_subscriptions_moved_the_writer_folds_a_live_accepted_row_like_the_old_v
     result = _writer(new).handle(
         {**event.model_dump(mode="json"), "_topic": TOPIC_ACCEPTED_ROW}
     )
-    assert result == {"rows_upserted": 2}
+    assert result["rows_upserted"] == 2
+    assert result["unsequenced_live_rows_in"] == 0
     # the same statements and arguments, but the stored source column and the projected_at stamp
     for (old_sql, old_args), (new_sql, new_args) in zip(
         old.statements, new.statements, strict=True

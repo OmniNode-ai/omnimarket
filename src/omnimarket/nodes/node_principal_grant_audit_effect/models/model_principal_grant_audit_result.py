@@ -4,12 +4,13 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from pydantic import BaseModel, ConfigDict
 
 
-@dataclass(frozen=True, slots=True)
-class ModelPrincipalGrantAuditPrincipal:
+class ModelPrincipalGrantAuditPrincipal(BaseModel):
     """One principal's expected versus live grant counts."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
 
     principal: str
     expected: int
@@ -18,9 +19,10 @@ class ModelPrincipalGrantAuditPrincipal:
     extra: int
 
 
-@dataclass(frozen=True, slots=True)
-class ModelPrincipalGrantAuditStep:
+class ModelPrincipalGrantAuditStep(BaseModel):
     """One subprocess call: its step name, argv, exit code and the last line it printed."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
 
     step: str
     argv: tuple[str, ...]
@@ -28,9 +30,10 @@ class ModelPrincipalGrantAuditStep:
     detail: str = ""
 
 
-@dataclass(frozen=True, slots=True)
-class ModelPrincipalGrantAuditResult:
-    """What the audit found. status is ok, drift, audit_error, container_unreadable or dry_run."""
+class ModelPrincipalGrantAuditResult(BaseModel):
+    """What the audit found. status is ok, drift, audit_error, overlay_unreadable or dry_run."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
 
     status: str
     exit_code: int
@@ -38,7 +41,7 @@ class ModelPrincipalGrantAuditResult:
     missing_lines: tuple[str, ...] = ()
     extra_lines: tuple[str, ...] = ()
     steps: tuple[ModelPrincipalGrantAuditStep, ...] = ()
-    errors: tuple[str, ...] = field(default_factory=tuple)
+    errors: tuple[str, ...] = ()
 
     def line(self) -> str:
         return (

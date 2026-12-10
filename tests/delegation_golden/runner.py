@@ -670,8 +670,35 @@ def _is_local_target(delegated_to: str | None) -> bool:
     if not delegated_to:
         return False
     target = delegated_to.lower()
+    if target in _owned_gpu_model_ids():
+        return True
     local_markers = ("local", "qwen", "ds-v4", ".201", ".200", "19092", "39092")
     return any(marker in target for marker in local_markers)
+
+
+_OWNED_GPU_PROVIDERS = frozenset({"local", "local-vllm"})
+_COST_PRICING_PATH = (
+    Path(__file__).resolve().parent.parent.parent
+    / "src"
+    / "omnimarket"
+    / "cost"
+    / "cost_pricing.yaml"
+)
+
+
+def _owned_gpu_model_ids() -> frozenset[str]:
+    """Lower-cased model ids the cost contract declares on an owned GPU (OMN-26043)."""
+    import yaml
+
+    data = yaml.safe_load(_COST_PRICING_PATH.read_text())
+    entries = data.get("entries", []) if isinstance(data, dict) else []
+    return frozenset(
+        str(entry["model_id"]).lower()
+        for entry in entries
+        if isinstance(entry, dict)
+        and entry.get("provider") in _OWNED_GPU_PROVIDERS
+        and entry.get("model_id")
+    )
 
 
 # OMN-25827: a failed case names the cause the row recorded. The probe used to

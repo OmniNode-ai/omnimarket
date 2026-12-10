@@ -29,20 +29,6 @@ requirements:
     statement: 'AC3: replaying the 2026-11-23T23:38Z shape (an overdue roll abandoned with no completion, then twelve commands released at once, the newest one the agent skips) ends the roll on the completion of a released command that is not the newest -- falsifier: uv run --frozen pytest tests/unit/nodes/node_dev_roll_window_gate_effect/test_roll_gate_batch_completion.py -q --no-cov -p no:randomly fails at the commit that adds the test and passes at this head'
   - id: AC4
     statement: 'AC4: a completion of a command outside the released batch, of a command still held, or of an abandoned roll''s batch changes no gate state -- falsifier: the same test file, the cases named test_roll_gate_batch_completion_outside_the_batch_changes_nothing, test_roll_gate_batch_completion_of_a_command_still_held_changes_nothing and test_roll_gate_batch_completion_after_an_abandon_is_not_the_next_rolls, fail at this head'
-  - id: AC5
-    statement: 'AC5: the completion deadline abandon and the held-age alarm keep their behaviour -- falsifier: uv run --frozen pytest tests/unit/nodes/node_dev_roll_window_gate_effect -q --no-cov -p no:randomly fails at this head'
-- id: req-omn26316-hygiene-tick-publishes
-  statement: The host hygiene orchestrator's runtime-tick route publishes each due lab work unit on the lab work command topic and returns, and the unit receipts settle the run, so the tick no longer holds a runtime dispatch for the sum of the units' timeouts.
-  acceptance:
-  - id: AC6
-    statement: 'AC6: a tick whose hosts never answer returns at once with one command per due unit and no run event, and the run event appears only when the last receipt arrives -- falsifier: uv run --frozen pytest tests/unit/nodes/node_host_hygiene_orchestrator/test_tick_publishes_units_and_returns.py tests/chains/host_hygiene/test_tick_receipt_chain_host_hygiene_orchestrator.py -q --no-cov -p no:randomly fails at origin/dev and passes at this head'
-  - id: AC7
-    statement: 'AC7: the in_memory backend, the on-demand route and the existing scheduled-route cases keep their behaviour -- falsifier: uv run --frozen pytest tests/unit/nodes/node_host_hygiene_orchestrator tests/chains/host_hygiene -q --no-cov -p no:randomly fails at this head'
-- id: req-omn26316-goal-check-trigger
-  statement: The merged throughput goal check node declares a schedule on the runtime tick routed to a real handler, so a merged node nothing triggered now has a trigger; a contract test fails when it declares none.
-  acceptance:
-  - id: AC8
-    statement: 'AC8: node_throughput_goal_check_compute declares config.throughput_goal_check.schedule, subscribes to the runtime tick and routes it to a scheduled-fire handler, and a runtime-boot test reads one fire per window -- falsifier: uv run --frozen pytest tests/nodes/node_throughput_goal_check_compute/test_goal_check_trigger.py -q --no-cov -p no:randomly fails at origin/dev (the handler module does not exist) and passes at this head'
 evidence_requirements:
 - kind: tests
   description: The deploy agent unit tests and the existing dev tag heartbeat tests pass at the pushed head.
@@ -79,7 +65,16 @@ dod_evidence:
   execution_scope: local_done_gate
   checks:
   - check_type: command
-    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26316 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lab_alarm/test_lab_alarm_deploy_agent_unit.py tests/nodes/node_lab_alarm/test_lab_alarm_dev_tag_heartbeat.py -q --no-cov
+    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --omnibase-path "$PWD" --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26316 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lab_alarm/test_lab_alarm_deploy_agent_unit.py tests/nodes/node_lab_alarm/test_lab_alarm_dev_tag_heartbeat.py -q --no-cov
+- id: dod-omn26316-regression-scan-runtime-tick
+  description: 'The delegation check regression scan accepts the runtime tick the runtime publishes on its subscribed topic: a ModelRuntimeTick payload validates as a scan request (it was refused with six extra_forbidden errors) and the node''s existing regression tests pass unchanged.'
+  source: manual
+  binds_ac:
+  - AC4
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/unit/test_regression_runtime_tick.py tests/unit/test_regression_autowire.py tests/unit/test_regression_transition.py -q --no-cov -p no:randomly
+    cwd: .
 - id: dod-omn26316-hygiene-unit-a
   description: 'The host hygiene tick publishes its units and returns, the receipts settle the run, and the in_memory, on-demand and existing scheduled cases are unchanged: unit cases for the contract seams, dispatch, hold reader and disk readings.'
   source: manual
@@ -149,3 +144,106 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_throughput_goal_check_compute -q --no-cov -p no:randomly
     cwd: .
+- id: dod-omn26316-runtime-dispatch-budget
+  description: 'The runtime tick handlers finish inside the runtime dispatch deadline: the budget is the declared deadline less 10 percent, the lab-work sender caps a whole send at it, the convergence units start no host after the start window, and the ticket closer starts no candidate whose verify and write could end past the budget. The same tests fail without the budget module (it does not exist at origin/dev).'
+  source: manual
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/unit/handlers/test_runtime_dispatch_budget.py tests/nodes/node_ticket_closer_scheduled_effect/test_run_budget.py -q --no-cov -p no:randomly
+    cwd: .
+- id: dod-omn26316-deleted-criteria-retired
+  description: 'The ticket carries AC1 to AC4 only; AC5 to AC8 were deleted from it. This item carries the typed retirement of every binding to them, and its test checks that the contract retires exactly those.'
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/contracts/test_omn26316_deleted_criteria_retired.py -q --no-cov -n 0 -p no:cacheprovider
+    cwd: .
+  supersedes_ac_binding:
+  - item: dod-omn26316-gate-batch-completion-tests
+    label: AC5
+    reason_kind: no_longer_applicable
+    reason: 'OMN-26316 carries no AC5 on the ticket now (AC1 to AC4 remain); the criterion was deleted from the ticket, so this item proves a criterion the ticket no longer has.'
+    retired_by: claude-code-q-close26316-1256
+    retired_at: '2026-11-30T15:45:00Z'
+  - item: dod-omn26316-hygiene-unit-a
+    label: AC6
+    reason_kind: no_longer_applicable
+    reason: 'OMN-26316 carries no AC6 on the ticket now (AC1 to AC4 remain); the criterion was deleted from the ticket, so this item proves a criterion the ticket no longer has.'
+    retired_by: claude-code-q-close26316-1256
+    retired_at: '2026-11-30T15:45:00Z'
+  - item: dod-omn26316-hygiene-unit-a
+    label: AC7
+    reason_kind: no_longer_applicable
+    reason: 'OMN-26316 carries no AC7 on the ticket now (AC1 to AC4 remain); the criterion was deleted from the ticket, so this item proves a criterion the ticket no longer has.'
+    retired_by: claude-code-q-close26316-1256
+    retired_at: '2026-11-30T15:45:00Z'
+  - item: dod-omn26316-hygiene-unit-b
+    label: AC6
+    reason_kind: no_longer_applicable
+    reason: 'OMN-26316 carries no AC6 on the ticket now (AC1 to AC4 remain); the criterion was deleted from the ticket, so this item proves a criterion the ticket no longer has.'
+    retired_by: claude-code-q-close26316-1256
+    retired_at: '2026-11-30T15:45:00Z'
+  - item: dod-omn26316-hygiene-unit-b
+    label: AC7
+    reason_kind: no_longer_applicable
+    reason: 'OMN-26316 carries no AC7 on the ticket now (AC1 to AC4 remain); the criterion was deleted from the ticket, so this item proves a criterion the ticket no longer has.'
+    retired_by: claude-code-q-close26316-1256
+    retired_at: '2026-11-30T15:45:00Z'
+  - item: dod-omn26316-hygiene-unit-c
+    label: AC6
+    reason_kind: no_longer_applicable
+    reason: 'OMN-26316 carries no AC6 on the ticket now (AC1 to AC4 remain); the criterion was deleted from the ticket, so this item proves a criterion the ticket no longer has.'
+    retired_by: claude-code-q-close26316-1256
+    retired_at: '2026-11-30T15:45:00Z'
+  - item: dod-omn26316-hygiene-unit-c
+    label: AC7
+    reason_kind: no_longer_applicable
+    reason: 'OMN-26316 carries no AC7 on the ticket now (AC1 to AC4 remain); the criterion was deleted from the ticket, so this item proves a criterion the ticket no longer has.'
+    retired_by: claude-code-q-close26316-1256
+    retired_at: '2026-11-30T15:45:00Z'
+  - item: dod-omn26316-hygiene-chain-a
+    label: AC6
+    reason_kind: no_longer_applicable
+    reason: 'OMN-26316 carries no AC6 on the ticket now (AC1 to AC4 remain); the criterion was deleted from the ticket, so this item proves a criterion the ticket no longer has.'
+    retired_by: claude-code-q-close26316-1256
+    retired_at: '2026-11-30T15:45:00Z'
+  - item: dod-omn26316-hygiene-chain-a
+    label: AC7
+    reason_kind: no_longer_applicable
+    reason: 'OMN-26316 carries no AC7 on the ticket now (AC1 to AC4 remain); the criterion was deleted from the ticket, so this item proves a criterion the ticket no longer has.'
+    retired_by: claude-code-q-close26316-1256
+    retired_at: '2026-11-30T15:45:00Z'
+  - item: dod-omn26316-hygiene-chain-b
+    label: AC6
+    reason_kind: no_longer_applicable
+    reason: 'OMN-26316 carries no AC6 on the ticket now (AC1 to AC4 remain); the criterion was deleted from the ticket, so this item proves a criterion the ticket no longer has.'
+    retired_by: claude-code-q-close26316-1256
+    retired_at: '2026-11-30T15:45:00Z'
+  - item: dod-omn26316-hygiene-chain-b
+    label: AC7
+    reason_kind: no_longer_applicable
+    reason: 'OMN-26316 carries no AC7 on the ticket now (AC1 to AC4 remain); the criterion was deleted from the ticket, so this item proves a criterion the ticket no longer has.'
+    retired_by: claude-code-q-close26316-1256
+    retired_at: '2026-11-30T15:45:00Z'
+  - item: dod-omn26316-hygiene-chain-c
+    label: AC6
+    reason_kind: no_longer_applicable
+    reason: 'OMN-26316 carries no AC6 on the ticket now (AC1 to AC4 remain); the criterion was deleted from the ticket, so this item proves a criterion the ticket no longer has.'
+    retired_by: claude-code-q-close26316-1256
+    retired_at: '2026-11-30T15:45:00Z'
+  - item: dod-omn26316-hygiene-chain-c
+    label: AC7
+    reason_kind: no_longer_applicable
+    reason: 'OMN-26316 carries no AC7 on the ticket now (AC1 to AC4 remain); the criterion was deleted from the ticket, so this item proves a criterion the ticket no longer has.'
+    retired_by: claude-code-q-close26316-1256
+    retired_at: '2026-11-30T15:45:00Z'
+  - item: dod-omn26316-goal-check-trigger
+    label: AC8
+    reason_kind: no_longer_applicable
+    reason: 'OMN-26316 carries no AC8 on the ticket now (AC1 to AC4 remain); the criterion was deleted from the ticket, so this item proves a criterion the ticket no longer has.'
+    retired_by: claude-code-q-close26316-1256
+    retired_at: '2026-11-30T15:45:00Z'

@@ -1,0 +1,1138 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+---
+# Each row follows a source test at the pinned revision. Additional groups track
+# assertions from that test with a separate disposition or destination.
+# Ported targets are verified by collection when their owning work lands.
+source_commit: 91f244da2c151cccd0a68200cea32a4d5fd91388
+source_tests:
+- source: tests/test_codex_capture.py::test_interleaved_sessions_are_private_and_resume_stable
+  behavior: Keep concurrent session bindings and links separate across resume. Count only attributed
+    events, record incomplete coverage, and exclude raw transcript content and job tokens.
+  status: deferred-second-version
+  reason: The Codex hook adapter and runtime-observed event projections belong to the second
+    version.
+- source: tests/test_codex_capture.py::test_unattributed_tool_replay_and_stop_without_start_are_gaps
+  behavior: Count a replayed tool once and record missing post, unattributed tool and terminal-without-start
+    gaps.
+  status: deferred-second-version
+  reason: The Codex hook adapter and runtime-observed event projections belong to the second
+    version.
+- source: tests/test_codex_capture.py::test_late_start_creates_partial_binding_and_review_tools_are_excluded
+  behavior: Mark partial hook coverage on a late bind and exclude the review tools from observed
+    tool counts.
+  status: deferred-second-version
+  reason: The Codex hook adapter and runtime-observed event projections belong to the second
+    version.
+- source: tests/test_codex_capture.py::test_missing_native_session_id_writes_only_sanitized_diagnostic
+  behavior: A missing native session ID emits a sanitized capture diagnostic and creates no
+    binding.
+  status: deferred-second-version
+  reason: The Codex hook adapter and runtime-observed event projections belong to the second
+    version.
+- source: tests/test_codex_capture.py::test_restart_clear_and_fork_continuity_policy
+  behavior: Resume the existing hook binding and refuse ambiguous clear or fork reuse of the
+    same native session ID.
+  status: deferred-second-version
+  reason: The Codex hook adapter and runtime-observed event projections belong to the second
+    version.
+- source: tests/test_codex_capture.py::test_resume_lifecycle_marker_dedupes_and_exposes_occurrence_gap
+  behavior: Deduplicate repeated lifecycle markers, report unverifiable occurrence, and record
+    a model only after observing a turn.
+  status: deferred-second-version
+  reason: The Codex hook adapter and runtime-observed event projections belong to the second
+    version.
+- source: tests/test_codex_capture.py::test_clear_reuse_records_safe_gap_and_hook_stdout_stays_empty
+  behavior: Report unsupported identity continuity after a clear, leave hook stdout empty and
+    avoid attaching turns to the old record.
+  status: deferred-second-version
+  reason: The Codex hook adapter and runtime-observed event projections belong to the second
+    version.
+- source: tests/test_codex_capture.py::test_stale_card_rejected_and_saved_runtime_watermark_is_frozen
+  behavior: Freeze the reviewed runtime event watermark. Subsequent observed events update only
+    the live projection and invalidate an old pending revision.
+  status: deferred-second-version
+  reason: The Codex hook adapter and runtime-observed event projections belong to the second
+    version.
+- source: tests/test_codex_capture.py::test_post_rating_gap_is_labeled_and_frozen_gap_watermark_stays_unchanged
+  behavior: Distinguish a coverage gap recorded after review from the gap watermark frozen with
+    the rating.
+  status: deferred-second-version
+  reason: The Codex hook adapter and runtime-observed event projections belong to the second
+    version.
+- source: tests/test_codex_capture.py::test_runtime_gap_invalidates_pending_card_revision
+  behavior: Increment the pending card revision when an observed gap is added and reject the
+    old revision.
+  status: deferred-second-version
+  reason: The Codex hook adapter and runtime-observed event projections belong to the second
+    version.
+- source: tests/test_codex_capture.py::test_existing_v2_store_upgrades_without_changing_manual_job
+  behavior: Upgrade the historical Codex capture schema while preserving an existing pending
+    manual job and its revision.
+  status: deferred-second-version
+  reason: The Codex hook adapter and runtime-observed event projections belong to the second
+    version.
+- source: tests/test_codex_capture.py::test_concurrent_processes_share_private_salt_and_write_events
+  behavior: Concurrent hook processes use one private capture salt while persisting distinct
+    runtime reviews.
+  status: deferred-second-version
+  reason: The Codex hook adapter and runtime-observed event projections belong to the second
+    version.
+- source: tests/test_codex_context.py::test_snapshot_and_hash_match_shell_quoted_command
+  behavior: Attribute a quoted file read to the correct turn using only file metadata, a task-scoped
+    session reference and a stream digest.
+  status: deferred-second-version
+  reason: The Codex context receipt collector and its CLI belong to the second version.
+- source: tests/test_codex_context.py::test_reject_unsupported_inaccessible_and_sensitive_paths
+  behavior: Refuse sensitive, oversized, inaccessible and out-of-root paths, symbolic links,
+    special files and invalid file content before receipt creation.
+  status: deferred-second-version
+  reason: The Codex context receipt collector and its CLI belong to the second version.
+- source: tests/test_codex_context.py::test_public_doc_path_and_literal_are_eligible_but_api_key_is_rejected
+  behavior: Allow ordinary document paths and text while refusing credential values in inventory
+    inputs.
+  status: deferred-second-version
+  reason: The Codex context receipt collector and its CLI belong to the second version.
+- source: tests/test_codex_context.py::test_stream_fingerprint_includes_discarded_bytes_and_is_task_specific
+  behavior: Oversized events leave a coverage gap while their discarded bytes still affect the
+    task-specific receipt digest.
+  status: deferred-second-version
+  reason: The Codex context receipt collector and its CLI belong to the second version.
+- source: tests/test_codex_context.py::test_no_claim_for_ambiguous_failed_unselected_or_modified_read
+  behavior: Exclude ambiguous, failed, unselected and changed reads from observed context use,
+    recording only the corresponding gap.
+  status: deferred-second-version
+  reason: The Codex context receipt collector and its CLI belong to the second version.
+- source: tests/test_codex_context.py::test_failed_truncated_malformed_and_unknown_events_are_sanitized
+  behavior: Classify invalid, incomplete and failed turn events without leaking their content
+    or claiming unsupported reads.
+  status: deferred-second-version
+  reason: The Codex context receipt collector and its CLI belong to the second version.
+- source: tests/test_codex_context.py::test_reject_cross_turn_or_cross_root_attribution
+  behavior: Reject metadata that would attribute a read to the wrong turn or workspace.
+  status: deferred-second-version
+  reason: The Codex context receipt collector and its CLI belong to the second version.
+- source: tests/test_codex_context.py::test_require_identity_and_report_unfinished_command
+  behavior: Require stream identity and pair command-start and completion records before claiming
+    a read.
+  status: deferred-second-version
+  reason: The Codex context receipt collector and its CLI belong to the second version.
+- source: tests/test_codex_context.py::test_cli_requires_both_opt_ins_before_opening_store
+  behavior: The capture CLI requires explicit capture opt-in and a selected data directory before
+    opening a store.
+  status: deferred-second-version
+  reason: The Codex context receipt collector and its CLI belong to the second version.
+- source: tests/test_codex_context.py::test_session_hint_for_explicit_resume_is_separate_from_receipt
+  behavior: Keep a native resume ID in the explicit resume hint and exclude it from the persisted
+    receipt.
+  status: deferred-second-version
+  reason: The Codex context receipt collector and its CLI belong to the second version.
+- source: tests/test_codex_context.py::test_cli_persists_only_metadata_and_idempotent_turn
+  behavior: Persist only metadata, deduplicate repeated turns, reject conflicting or renumbered
+    replay, and omit command output and tokens.
+  status: deferred-second-version
+  reason: The Codex context receipt collector and its CLI belong to the second version.
+- source: tests/test_context_inspection.py::test_no_agent_or_import_can_write_receipts
+  behavior: Keep observed context receipts separate from agent-reported evidence and reject
+    writes pretending to be local inspector observations.
+  status: deferred-second-version
+  reason: The context-inspection and receipt models belong to the second version.
+- source: tests/test_context_inspection.py::test_require_one_inventory_matching_reads_and_one_session
+  behavior: Require one inventory, consistent reads and a single session for observed context.
+  status: deferred-second-version
+  reason: The context-inspection and receipt models belong to the second version.
+- source: tests/test_context_inspection.py::test_frozen_rating_and_sharing_exclude_inspector_payloads
+  behavior: Keep observed context after a rating separate from the frozen context snapshot and
+    preserve the original ratings.
+  status: deferred-second-version
+  reason: The context-inspection and receipt models belong to the second version.
+  additional_groups:
+  - behavior: Exclude inspected paths and file digests from the share preview.
+    status: deferred-level-2
+    reason: Share previews and the sharing data boundary belong to level 2.
+- source: tests/test_desktop_resources.py::test_selected_turn_is_complete_scoped_and_frozen_at_review
+  behavior: Read only the selected completed turn, reject an out-of-scope thread, retain observed
+    tokens, calls and duration, and freeze the measured resources with the rating.
+  status: deferred-second-version
+  reason: Desktop-observed usage counters belong to the second version. First-release run details
+    are agent-reported.
+- source: tests/test_final_repair.py::test_opener_ignores_environment_proxies
+  behavior: The legacy urllib opener ignores proxy variables.
+  status: dropped
+  reason: This is a unit assertion about the removed urllib opener/redirect handler. v3 drops
+    these tests with that API; only live redirect-target and environment-proxy tests are reshaped
+    for the identity probe.
+- source: tests/test_final_repair.py::test_opener_has_no_following_redirect_handler
+  behavior: The legacy opener excludes a following redirect handler.
+  status: dropped
+  reason: This is a unit assertion about the removed urllib opener/redirect handler. v3 drops
+    these tests with that API; only live redirect-target and environment-proxy tests are reshaped
+    for the identity probe.
+- source: tests/test_final_repair.py::test_all_redirects_refused_even_loopback
+  behavior: The legacy redirect handler refuses every redirect, including a loopback target.
+  status: dropped
+  reason: This is a unit assertion about the removed urllib opener/redirect handler. v3 drops
+    these tests with that API; only live redirect-target and environment-proxy tests are reshaped
+    for the identity probe.
+- source: tests/test_final_repair.py::test_base_url_accepts_exact_loopback_only
+  behavior: 'Retain the address-validation intent at the overlay boundary: reject invalid host/port
+    inputs including named hosts, wildcard/non-loopback hosts and invalid ports; allow numeric
+    IPv4 loopback.'
+  status: ported
+  task: models
+  target: tests/models/agent_performance_review/test_models.py::test_overlay_rejects_non_loopback_and_invalid_bind_addresses
+- source: tests/test_final_repair.py::test_http_call_rejects_non_loopback_before_network
+  behavior: Retain the host-address policy in overlay validation so non-loopback and non-numeric
+    bind hosts cannot configure the form host.
+  status: ported
+  task: models
+  target: tests/models/agent_performance_review/test_models.py::test_overlay_rejects_non_loopback_and_invalid_bind_addresses
+- source: tests/test_final_repair.py::test_http_call_sends_bearer_only_to_intended_target
+  behavior: Same-socket Bearer POST, authenticated internal ping route, credential/body delivery,
+    and mocked transport connection-count assertions.
+  status: dropped
+  reason: v3 removes api_credential, bearer authentication, http_call, ping_service and every
+    /api/internal route. This fixture replaces HTTPConnection and is not a live proxy/redirect-target
+    test, so it supplies no independent live-probe assertion to port.
+- source: tests/test_final_repair.py::test_status_on_fresh_dir_creates_nothing
+  behavior: Status on an uninitialized data directory reports stopped without creating configuration
+    or secret files.
+  status: ported
+  task: form_lifecycle
+  target: tests/nodes/node_agent_performance_review_form_effect/test_cli.py::test_status_on_missing_overlay_is_read_only
+- source: tests/test_final_repair.py::test_stop_on_fresh_dir_creates_nothing
+  behavior: Stop on an uninitialized data directory reports stopped without creating state.
+  status: ported
+  task: form_lifecycle
+  target: tests/nodes/node_agent_performance_review_form_effect/test_cli.py::test_stop_without_host_is_read_only
+- source: tests/test_final_repair.py::test_load_existing_config_never_creates
+  behavior: A read-only load of absent existing configuration returns no config and leaves the
+    directory empty.
+  status: ported
+  task: form_lifecycle
+  target: tests/nodes/node_agent_performance_review_form_effect/test_lifecycle.py::test_load_existing_overlay_does_not_create_files
+- source: tests/test_final_repair.py::test_spawned_child_fails_closed_without_preinitialized_config
+  behavior: A spawned serve process fails closed when init has not created the required overlay/key,
+    without creating state.
+  status: ported
+  task: form_lifecycle
+  target: tests/nodes/node_agent_performance_review_form_effect/test_lifecycle.py::test_serve_requires_preinitialized_overlay_and_key
+- source: tests/test_final_repair.py::test_concurrent_cold_loaders_agree_on_one_config
+  behavior: Concurrent initialization converges on one persisted port and identity key/configuration
+    rather than creating conflicting values.
+  status: ported
+  task: form_lifecycle
+  target: tests/nodes/node_agent_performance_review_form_effect/test_lifecycle.py::test_concurrent_init_converges_on_one_overlay_and_key
+- source: tests/test_final_repair.py::test_symlinked_wal_refused_before_sqlite_open
+  behavior: Reject a symlinked WAL sidecar before calling SQLite connect.
+  status: ported
+  task: store
+  target: tests/nodes/node_agent_performance_review_store_effect/test_private_files.py::test_symlinked_wal_refused_before_connect
+- source: tests/test_final_repair.py::test_symlinked_db_refused_before_sqlite_open
+  behavior: Reject a symlinked database path before calling SQLite connect.
+  status: ported
+  task: store
+  target: tests/nodes/node_agent_performance_review_store_effect/test_private_files.py::test_symlinked_database_refused_before_connect
+- source: tests/test_final_repair.py::test_tmp_alias_parent_still_opens
+  behavior: Allow a normal data directory reached through the platform's temporary-directory
+    alias; refuse exact-path symlinks rather than rejecting a symlinked parent component.
+  status: ported
+  task: store
+  target: tests/nodes/node_agent_performance_review_store_effect/test_private_files.py::test_symlinked_parent_directory_remains_usable
+- source: tests/test_final_repair.py::test_chmod_failure_surfaces_store_error
+  behavior: Translate database permission-hardening failure into a store-domain error instead
+    of proceeding as if secure.
+  status: ported
+  task: store
+  target: tests/nodes/node_agent_performance_review_store_effect/test_private_files.py::test_database_chmod_failure_fails_closed
+- source: tests/test_final_repair.py::test_secure_file_chmod_failure_surfaces
+  behavior: The store private-file helper fails closed with StoreError if owner-only chmod fails.
+  status: ported
+  task: store
+  target: tests/nodes/node_agent_performance_review_store_effect/test_private_files.py::test_secure_file_chmod_failure_fails_closed
+- source: tests/test_final_repair.py::test_existing_lock_enforced_to_0600
+  behavior: Reapply owner-only permissions to an existing lifecycle lock file.
+  status: ported
+  task: form_lifecycle
+  target: tests/nodes/node_agent_performance_review_form_effect/test_lifecycle.py::test_existing_lock_mode_is_restricted
+- source: tests/test_final_repair.py::test_symlinked_lock_refused
+  behavior: Refuse a symlink in place of the form-host lifecycle lock.
+  status: ported
+  task: form_lifecycle
+  target: tests/nodes/node_agent_performance_review_form_effect/test_lifecycle.py::test_symlinked_lifecycle_lock_is_refused
+- source: tests/test_final_repair.py::test_backup_sidecar_symlink_refused
+  behavior: Reject a symlinked backup WAL sidecar and do not create a backup destination.
+  status: deferred-second-version
+  reason: This backup path exists for alpha import/backup behavior. v3 moves alpha import, its
+    tests and import CLI to the second version; retain the safety assertion with that task rather
+    than treating it as a v1 store backup requirement.
+- source: tests/test_final_repair.py::test_injected_mid_import_error_rolls_back_first_insert
+  behavior: An injected failure after the first imported record rolls back the whole JSONL import,
+    leaving no partially imported rows.
+  status: deferred-second-version
+  reason: This proves atomicity of the alpha JSONL import, which v3 moves to the second version.
+    Keep this transaction guarantee with alpha import; it does not defer or weaken first-version
+    task/review transaction guarantees in the store node.
+- source: tests/test_final_repair.py::test_fake_ok_without_proof_sees_no_bearer_or_body
+  behavior: Reject an identity response that lacks the expected fresh nonce/HMAC proof; the
+    start operation must not hand out a link.
+  status: ported
+  task: form_lifecycle
+  target: tests/nodes/node_agent_performance_review_form_effect/test_form_host_lifecycle.py::test_start_rejects_missing_identity_proof
+- source: tests/test_final_repair.py::test_forged_proof_rejected_without_secret
+  behavior: Reject an invalid HMAC proof; the start operation must not hand out a link.
+  status: ported
+  task: form_lifecycle
+  target: tests/nodes/node_agent_performance_review_form_effect/test_form_host_lifecycle.py::test_start_rejects_forged_identity_proof
+- source: tests/test_final_repair.py::test_close_after_proof_never_reconnects
+  behavior: Closing the socket after the old proof prevents reconnecting for the authenticated
+    write.
+  status: dropped
+  reason: The assertion prevents an automatic reconnect before a follow-up Bearer write. v3
+    removes that credential-bearing follow-up; do not infer a persistent post-proof request
+    from the one-shot identity probe.
+- source: tests/test_final_repair.py::test_socket_swap_after_proof_never_sends_secret
+  behavior: Abort if the transport socket changes after a successful handshake and before sending
+    the Bearer request.
+  status: dropped
+  reason: The tested follow-up Bearer request and secret-bearing socket-swap window are removed
+    with the old private API. The retained direct probe sends no credential or review body after
+    validating the HMAC.
+- source: tests/test_final_repair.py::test_oversized_identity_proof_sends_no_secret
+  behavior: Cap the identity response size and reject an oversized proof before accepting the
+    endpoint as the form host.
+  status: ported
+  task: form_lifecycle
+  target: tests/nodes/node_agent_performance_review_form_effect/test_form_host_lifecycle.py::test_start_rejects_oversized_identity_response
+- source: tests/test_final_repair.py::test_private_transport_disables_automatic_reconnection
+  behavior: The old private transport disables automatic reconnection for its identity and bearer
+    requests.
+  status: dropped
+  reason: This test verifies auto_open settings across the old identity-plus-Bearer HTTP call.
+    The new identity probe has no post-proof authenticated write; the old private transport
+    behavior is removed.
+- source: tests/test_final_repair.py::test_every_private_call_reproves_identity
+  behavior: Each start-time probe uses a fresh nonce and validates a fresh HMAC before returning
+    a review link; a previous probe result is not reused.
+  status: ported
+  task: form_lifecycle
+  target: tests/nodes/node_agent_performance_review_form_effect/test_form_host_lifecycle.py::test_each_start_uses_a_fresh_identity_nonce
+- source: tests/test_final_repair.py::test_set_busy_locks_all_editable_controls
+  behavior: While submit is pending, lock Save, Skip and every editable choice; suppress programmatic
+    edits; restore controls on failure and keep them locked after success.
+  status: deferred-second-version
+  reason: v3 explicitly defers automated real-browser testing of page button states to the second
+    version; v1 checks those states by hand during the form-page task and server-side validation
+    still rejects invalid reviews.
+- source: tests/test_opus_review_fixes.py::test_non_ascii_proof_is_connection_error_without_secret
+  behavior: Reject a non-ASCII HMAC proof as an identity failure; the start operation must not
+    hand out a link.
+  status: ported
+  task: form_lifecycle
+  target: tests/nodes/node_agent_performance_review_form_effect/test_form_host_lifecycle.py::test_start_rejects_non_ascii_identity_proof
+- source: tests/test_opus_review_fixes.py::test_non_ascii_authorization_is_401_false
+  behavior: Reject non-ASCII Bearer Authorization values.
+  status: dropped
+  reason: There is no Authorization header or bearer-authenticated internal API in v1; this
+    parser assertion has no retained surface.
+- source: tests/test_opus_review_fixes.py::test_ascii_auth_still_compared_constant_time
+  behavior: Accept matching ASCII bearer credentials and reject mismatches using constant-time
+    comparison.
+  status: dropped
+  reason: Bearer authentication and bearer comparison are removed in v3. The retained constant-time
+    comparison applies to HMAC identity proofs and needs its own probe-specific assertion, not
+    a port of this Authorization test.
+- source: tests/test_opus_review_fixes.py::test_injected_migration_failure_rolls_back_and_retry_succeeds
+  behavior: A failed database migration rolls back DDL/version tracking, and retry after removing
+    the injected failure converges successfully.
+  status: ported
+  task: store
+  target: tests/nodes/node_agent_performance_review_store_effect/test_migrations.py::test_failed_migration_rolls_back_and_retry_succeeds
+- source: tests/test_opus_review_fixes.py::test_concurrent_cold_opens_converge_without_duplicates
+  behavior: Concurrent cold store opens converge on one migration set and do not duplicate schema
+    migration rows.
+  status: ported
+  task: store
+  target: tests/nodes/node_agent_performance_review_store_effect/test_migrations.py::test_concurrent_cold_opens_converge_without_duplicate_migrations
+- source: tests/test_opus_review_fixes.py::test_concurrent_domain_conflict_aborts_cleanly_never_raw
+  behavior: A concurrent domain conflict during alpha import aborts cleanly without partial
+    import rows or raw SQLite exceptions.
+  status: deferred-second-version
+  reason: The race is specifically in JSONL alpha import, which v3 defers; retain atomic conflict
+    handling with second-version import tests. First-version start/finish/review transaction
+    checks remain required separately.
+- source: tests/test_opus_review_fixes.py::test_two_connection_race_never_leaks_integrity_error
+  behavior: Two connections racing alpha import against task creation produce one clean winner,
+    no partial import, and no raw integrity error.
+  status: deferred-second-version
+  reason: The legacy import race is scoped to the alpha import feature moved to the second version
+    by v3. Preserve the race/atomicity test with that feature; this does not remove v1 multi-writer
+    store tests.
+- source: tests/test_opus_review_fixes.py::test_invalid_job_type_rejected_before_query
+  behavior: Reject invalid summary job-type filters before querying, while omitted and valid
+    filters behave as expected.
+  status: deferred-second-version
+  reason: Summary is a future read orchestrator in the plan's file map; task history/read APIs
+    are second-version work. Keep its filter validation test with that read feature.
+- source: tests/test_opus_review_fixes.py::test_summary_endpoint_returns_400_for_invalid_filter
+  behavior: Summary endpoint returns a client error for malformed filters and succeeds for absent
+    or valid filters.
+  status: deferred-second-version
+  reason: The internal summary route is removed; summary moves to a second-version read orchestrator.
+    Its former HTTP endpoint test does not belong in v1.
+- source: tests/test_opus_review_fixes.py::test_repeated_concurrent_cold_open_close_converges
+  behavior: Repeated concurrent cold open/close bursts converge, preserve migration tracking,
+    and leave database, directory, lock and sidecars owner-only and non-symlinked.
+  status: ported
+  task: store
+  target: tests/nodes/node_agent_performance_review_store_effect/test_private_files.py::test_repeated_concurrent_cold_open_close_is_private_and_convergent
+- source: tests/test_opus_review_fixes.py::test_sqlite_locks_survive_second_same_process_store
+  behavior: Opening and closing a second store object in the same process does not release the
+    first object's SQLite file lock.
+  status: ported
+  task: store
+  target: tests/nodes/node_agent_performance_review_store_effect/test_connection.py::test_same_process_store_close_preserves_sqlite_lock
+- source: tests/test_opus_review_fixes.py::test_other_process_close_preserves_live_wal_and_later_save
+  behavior: A second process opening and closing the store does not destroy the live WAL; a
+    later write by the first process remains visible to a separate reader.
+  status: ported
+  task: store
+  target: tests/nodes/node_agent_performance_review_store_effect/test_connection.py::test_other_process_close_preserves_wal_and_later_write
+- source: tests/test_regressions.py::test_scope_local_record_imports_with_provenance
+  behavior: imports legacy scoped rows, preserving time, scores, task snapshot and source digest
+  status: deferred-second-version
+  reason: Alpha import is moved to the second version by the v3 decision.
+- source: tests/test_regressions.py::test_identical_duplicate_rows_in_one_input_ok
+  behavior: identical duplicate legacy rows imported once
+  status: deferred-second-version
+  reason: Alpha import is moved to the second version by the v3 decision.
+- source: tests/test_regressions.py::test_conflicting_rows_in_one_input_abort
+  behavior: conflicting duplicate legacy rows abort transaction with no saved row
+  status: deferred-second-version
+  reason: Alpha import is moved to the second version by the v3 decision.
+- source: tests/test_regressions.py::test_conflict_with_pending_job_aborts
+  behavior: legacy import conflict with pending job aborts and leaves job pending
+  status: deferred-second-version
+  reason: Alpha import is moved to the second version by the v3 decision.
+- source: tests/test_regressions.py::test_conflict_with_saved_job_aborts_repeat_import_idempotent
+  behavior: repeat identical import idempotent; conflicting import aborts and keeps original
+    rating
+  status: deferred-second-version
+  reason: Alpha import is moved to the second version by the v3 decision.
+- source: tests/test_regressions.py::test_unknown_scope_rejected
+  behavior: unknown legacy scope rejected without saved rows
+  status: deferred-second-version
+  reason: Alpha import is moved to the second version by the v3 decision.
+- source: tests/test_regressions.py::test_backup_snapshot_readable_during_wal_use
+  behavior: backup is 0600, contains a consistent saved row during WAL use, live store remains
+    writable
+  status: deferred-second-version
+  reason: Online backup helper belongs to the deferred alpha-import task in the v3 scope.
+- source: tests/test_regressions.py::test_backup_exclusive_creation
+  behavior: backup refuses existing destination
+  status: deferred-second-version
+  reason: Online backup helper belongs to the deferred alpha-import task in the v3 scope.
+- source: tests/test_regressions.py::test_request_job_after_save_keeps_frozen_snapshot
+  behavior: request after saved review reuses same identity/revision, reports not created, retains
+    saved state and snapshot
+  status: ported
+  task: store
+  target: tests/nodes/node_agent_performance_review_store_effect/test_tasks.py::test_post_review_finish_keeps_frozen_task_snapshot
+- source: tests/test_regressions.py::test_public_card_shows_frozen_snapshot_when_saved
+  behavior: public card presents frozen task snapshot and saved rating
+  status: ported
+  task: form_page
+  target: tests/nodes/node_agent_performance_review_form_effect/test_form_http.py::test_saved_card_is_read_only_and_uses_frozen_snapshot
+- source: tests/test_regressions.py::test_browser_payload_requires_explicit_revision
+  behavior: missing revision (both empty and otherwise shaped body), boolean and string revision
+    rejected
+  status: ported
+  task: models
+  target: tests/models/agent_performance_review/test_models.py::test_submission_revision_requires_positive_strict_int
+  additional_groups:
+  - behavior: well-shaped submission with integer revision parses and retains revision
+    status: ported
+    task: models
+    target: tests/models/agent_performance_review/test_models.py::test_submission_accepts_valid_strict_revision
+- source: tests/test_regressions.py::test_validate_revision_rejects_bool_and_malformed
+  behavior: True, False, zero, negative, string, float and null rejected as revision
+  status: ported
+  task: models
+  target: tests/models/agent_performance_review/test_models.py::test_revision_rejects_bool_and_malformed_values
+- source: tests/test_regressions.py::test_malformed_config_raises_recovery_error_without_rewrite
+  behavior: malformed overlay/config errors without rewriting original bytes
+  status: ported
+  task: form_lifecycle
+  target: tests/nodes/node_agent_performance_review_form_effect/test_form_host_lifecycle.py::test_invalid_overlay_is_not_rewritten
+- source: tests/test_regressions.py::test_symlinked_sensitive_paths_refused
+  behavior: symlinked private directory rejected by secure directory check
+  status: ported
+  task: store
+  target: tests/nodes/node_agent_performance_review_store_effect/test_private_files.py::test_symlinked_sensitive_paths_refused_before_open
+  additional_groups:
+  - behavior: form host refuses symlinked overlay/key paths
+    status: ported
+    task: form_lifecycle
+    target: tests/nodes/node_agent_performance_review_form_effect/test_form_host_lifecycle.py::test_symlinked_host_files_refused
+- source: tests/test_regressions.py::test_stale_pid_never_kills_unrelated_process
+  behavior: stale pid plus unauthenticated shutdown does not signal unrelated live process
+  status: ported
+  task: form_lifecycle
+  target: tests/nodes/node_agent_performance_review_form_effect/test_form_host_lifecycle.py::test_stale_pid_is_never_signalled
+- source: tests/test_regressions.py::test_handshake_disables_auto_open_and_bounds_proof_read
+  behavior: old HTTPConnection auto_open and bounded-read handshake details
+  status: dropped
+  reason: This assertion exercises the removed urllib/http_call private-API transport. The v3
+    first-version form host uses the direct identity probe; its acceptance evidence is the lifecycle
+    identity-probe coverage (including redirect/proxy isolation) and identity proof checks,
+    not this old transport implementation.
+- source: tests/test_regressions.py::test_oversized_proof_rejected_before_secret_leaves
+  behavior: oversized identity proof response is rejected by the direct probe
+  status: ported
+  task: form_lifecycle
+  target: tests/nodes/node_agent_performance_review_form_effect/test_form_host_lifecycle.py::test_identity_probe_rejects_oversized_proof
+  additional_groups:
+  - behavior: no Authorization bearer is sent before proof validation
+    status: dropped
+    reason: The form host direct identity probe does not use the removed private bearer API.
+- source: tests/test_regressions.py::test_http_exception_maps_to_connection_error
+  behavior: old http_call HTTP exception mapping
+  status: dropped
+  reason: This assertion exercises the removed urllib/http_call private-API transport. The v3
+    first-version form host uses the direct identity probe; its acceptance evidence is the lifecycle
+    identity-probe coverage (including redirect/proxy isolation) and identity proof checks,
+    not this old transport implementation.
+- source: tests/test_regressions.py::test_terminal_lock_state_set_by_lock_form
+  behavior: JS terminal formLocked variable becomes true
+  status: deferred-second-version
+  reason: Automated browser behavior is second-version work because this repository has no JS
+    engine. First version still requires the contributor-recorded manual browser check of Save
+    enablement (goal plus ratings), recalculation on each reason toggle, Skip enabled before
+    input, and the hint never prompting save while Save is disabled; also inspect terminal saved/read-only
+    state and retry/conflict recovery manually.
+- source: tests/test_regressions.py::test_busy_and_submit_respect_terminal_lock
+  behavior: busy and submit handlers respect terminal form lock
+  status: deferred-second-version
+  reason: Automated browser behavior is second-version work because this repository has no JS
+    engine. First version still requires the contributor-recorded manual browser check of Save
+    enablement (goal plus ratings), recalculation on each reason toggle, Skip enabled before
+    input, and the hint never prompting save while Save is disabled; also inspect terminal saved/read-only
+    state and retry/conflict recovery manually.
+- source: tests/test_regressions.py::test_busy_hides_retry_and_retry_never_unlocks
+  behavior: Retry remains unavailable while busy/locked and cannot unlock
+  status: deferred-second-version
+  reason: Automated browser behavior is second-version work because this repository has no JS
+    engine. First version still requires the contributor-recorded manual browser check of Save
+    enablement (goal plus ratings), recalculation on each reason toggle, Skip enabled before
+    input, and the hint never prompting save while Save is disabled; also inspect terminal saved/read-only
+    state and retry/conflict recovery manually.
+- source: tests/test_regressions.py::test_conflict_saved_path_keeps_readonly_confirmation
+  behavior: 409 then saved-card reload preserves read-only confirmation and never unlocks
+  status: deferred-second-version
+  reason: Automated browser behavior is second-version work because this repository has no JS
+    engine. First version still requires the contributor-recorded manual browser check of Save
+    enablement (goal plus ratings), recalculation on each reason toggle, Skip enabled before
+    input, and the hint never prompting save while Save is disabled; also inspect terminal saved/read-only
+    state and retry/conflict recovery manually.
+- source: tests/test_regressions.py::test_saved_state_hides_unsaved_selections
+  behavior: saved state hides binary, reasons and ratings controls
+  status: deferred-second-version
+  reason: Automated browser behavior is second-version work because this repository has no JS
+    engine. First version still requires the contributor-recorded manual browser check of Save
+    enablement (goal plus ratings), recalculation on each reason toggle, Skip enabled before
+    input, and the hint never prompting save while Save is disabled; also inspect terminal saved/read-only
+    state and retry/conflict recovery manually.
+- source: tests/test_schema.py::test_valid_context_passes
+  behavior: Accept a valid legacy job context and preserve its externally supplied review ID.
+  status: deferred-second-version
+  reason: The legacy jobs input is needed by alpha import, which v3 defers.
+- source: tests/test_schema.py::test_unknown_field_rejected
+  behavior: Reject unknown fields, including an unexpected prompt on an otherwise valid request.
+  status: ported
+  task: models
+  target: tests/models/agent_performance_review/test_models.py::test_requests_forbid_unknown_fields
+- source: tests/test_schema.py::test_nonfinite_number_rejected
+  behavior: Reject a non-finite resource value when validating reported run details.
+  status: ported
+  task: models
+  target: tests/models/agent_performance_review/test_models.py::test_resource_value_must_be_finite
+- source: tests/test_schema.py::test_bool_value_rejected
+  behavior: Reject a JSON boolean supplied in place of the run-details model name.
+  status: ported
+  task: models
+  target: tests/models/agent_performance_review/test_models.py::test_run_details_model_requires_text
+  additional_groups:
+  - behavior: Validate the legacy free-form context map when importing an old job.
+    status: deferred-second-version
+    reason: First-release requests use typed run details. The legacy context input belongs to
+      alpha import.
+- source: tests/test_schema.py::test_direct_review_rejects_browser_only_revision
+  behavior: Keep revision on the form submission and reject it as an extra field on the persisted
+    human review.
+  status: ported
+  task: models
+  target: tests/models/agent_performance_review/test_models.py::test_stored_human_review_forbids_submission_revision
+  additional_groups:
+  - behavior: Reject a browser revision submitted to the direct agent-rating operation.
+    status: dropped
+    reason: The direct agent-rating tool was removed. Only the human form submits reviews.
+- source: tests/test_schema.py::test_valid_full_passes
+  behavior: Accept all four valid ratings and preserve the overall value as run_overall.
+  status: ported
+  task: models
+  target: tests/models/agent_performance_review/test_models.py::test_valid_human_submission_preserves_all_four_ratings
+  additional_groups:
+  - behavior: Accept the legacy combined card-and-review shape and old ratings.overall spelling.
+    status: deferred-second-version
+    reason: The legacy full record is an input to alpha import in the second version.
+- source: tests/test_schema.py::test_bool_rating_rejected
+  behavior: Reject a boolean as an integer rating even when the other three rows are valid.
+  status: ported
+  task: models
+  target: tests/models/agent_performance_review/test_models.py::test_ratings_reject_boolean
+- source: tests/test_schema.py::test_gap_reasons_require_no_completion
+  behavior: Reject failure reasons when goal_met is yes.
+  status: ported
+  task: models
+  target: tests/models/agent_performance_review/test_models.py::test_yes_rejects_failure_reasons
+- source: tests/test_schema.py::test_exact_skip_ok
+  behavior: Accept a skip body containing just the JSON boolean true.
+  status: ported
+  task: models
+  target: tests/models/agent_performance_review/test_models.py::test_skip_accepts_exact_true
+- source: tests/test_schema.py::test_numeric_skip_rejected
+  behavior: Reject numeric 1 in place of true in a skip request.
+  status: ported
+  task: models
+  target: tests/models/agent_performance_review/test_models.py::test_skip_rejects_numeric_true
+- source: tests/test_schema.py::test_skip_with_extras_rejected
+  behavior: Reject a skip body that also supplies ratings.
+  status: ported
+  task: models
+  target: tests/models/agent_performance_review/test_models.py::test_skip_rejects_extra_fields
+- source: tests/test_schema.py::test_nan_rejected
+  behavior: Reject JSON NaN in a numeric resource value at the typed model boundary.
+  status: ported
+  task: models
+  target: tests/models/agent_performance_review/test_models.py::test_resource_rejects_json_nan
+- source: tests/test_schema.py::test_infinity_rejected
+  behavior: Reject JSON Infinity in a numeric resource value at the typed model boundary.
+  status: ported
+  task: models
+  target: tests/models/agent_performance_review/test_models.py::test_resource_rejects_json_infinity
+- source: tests/test_service.py::test_task_api_review_share_and_setup_round_trip
+  behavior: start_task accepts request and returns task_id; finish_task yields awaiting_review
+  status: ported
+  task: orchestrators
+  target: tests/nodes/node_agent_performance_review_start_orchestrator/test_start.py::test_start_task_returns_task_id
+  additional_groups:
+  - behavior: Finishing the started task returns awaiting_review.
+    status: ported
+    task: orchestrators
+    target: tests/nodes/node_agent_performance_review_finish_orchestrator/test_finish.py::test_finish_returns_awaiting_review
+  - behavior: review POST accepts valid submission and leaves reviewed status
+    status: ported
+    task: form_page
+    target: tests/nodes/node_agent_performance_review_form_effect/test_form_http.py::test_valid_submission_saves_review
+  - behavior: share-preview and share retrieval return matching digest
+    status: deferred-level-2
+    reason: Sharing is explicitly assigned to the level 2 sharing plan.
+  - behavior: setup POST and GET persist newcomer/Codex preferences
+    status: dropped
+    reason: get_setup/setup preferences become overlay facts; source setup API is removed.
+  - behavior: The old start input accepts a harness description and free-form context.
+    status: deferred-second-version
+    reason: The harness and free-form context await typed evidence in the second version.
+  - behavior: GET /app/api/tasks/<task_id> returns task detail
+    status: deferred-second-version
+    reason: Workspace task-detail routes are second-version work; v3 agents read history through
+      export.
+  - behavior: Move the model name from start into agent-reported run details supplied at finish.
+    status: ported
+    task: models
+    target: tests/models/agent_performance_review/test_models.py::test_finish_accepts_reported_model_name
+- source: tests/test_service.py::test_same_url_across_requests_and_restart
+  behavior: repeated request for same review keeps stable review link and latest pending card
+    snapshot
+  status: ported
+  task: store
+  target: tests/nodes/node_agent_performance_review_store_effect/test_tasks.py::test_review_link_and_pending_snapshot_update
+  additional_groups:
+  - behavior: review link remains usable with latest snapshot after host restart
+    status: ported
+    task: form_lifecycle
+    target: tests/nodes/node_agent_performance_review_form_effect/test_form_host_lifecycle.py::test_url_stable_across_host_restart
+- source: tests/test_service.py::test_internal_auth_and_origin_host_checks
+  behavior: foreign Origin rejected
+  status: ported
+  task: form_page
+  target: tests/nodes/node_agent_performance_review_form_effect/test_form_http.py::test_foreign_origin_post_refused
+  additional_groups:
+  - behavior: missing/wrong bearer gets 401 on private request_rating
+    status: dropped
+    reason: The private bearer API is removed; orchestrators call the store in process.
+  - behavior: foreign Host rejected
+    status: ported
+    task: form_page
+    target: tests/nodes/node_agent_performance_review_form_effect/test_form_http.py::test_wrong_host_refused
+- source: tests/test_service.py::test_skip_semantics_and_invalid_skip
+  behavior: skip value 1 rejected; exact boolean skip accepted as skipped
+  status: ported
+  task: form_page
+  target: tests/nodes/node_agent_performance_review_form_effect/test_form_http.py::test_skip_recorded_without_ratings
+  additional_groups:
+  - behavior: skip leaves same link readable and usable, with no rating counted
+    status: ported
+    task: form_page
+    target: tests/nodes/node_agent_performance_review_form_effect/test_form_http.py::test_skip_then_same_link_saves_review
+  - behavior: summary count remains zero after skip
+    status: deferred-second-version
+    reason: Summary/read orchestrator is deferred; v3 instead stores skip record/counts in export.
+- source: tests/test_service.py::test_browser_save_requires_revision
+  behavior: missing, boolean, and malformed revision rejected
+  status: ported
+  task: models
+  target: tests/models/agent_performance_review/test_models.py::test_submission_revision_requires_positive_strict_int
+- source: tests/test_service.py::test_saved_card_shows_frozen_snapshot_over_http
+  behavior: valid browser save succeeds
+  status: ported
+  task: form_page
+  target: tests/nodes/node_agent_performance_review_form_effect/test_form_http.py::test_valid_submission_saves_review
+  additional_groups:
+  - behavior: later same-ID request cannot change saved snapshot exposed by card
+    status: ported
+    task: store
+    target: tests/nodes/node_agent_performance_review_store_effect/test_tasks.py::test_saved_task_snapshot_is_frozen
+- source: tests/test_service.py::test_transactional_and_stale_and_concurrent_saves
+  behavior: first save persists; identical retry reports existing/returns same receipt
+  status: ported
+  task: store
+  target: tests/nodes/node_agent_performance_review_store_effect/test_tasks.py::test_identical_review_retry_is_idempotent
+  additional_groups:
+  - behavior: conflicting retry rejected
+    status: ported
+    task: store
+    target: tests/nodes/node_agent_performance_review_store_effect/test_tasks.py::test_review_overwrite_refused
+  - behavior: stale revision rejected after newer task revision
+    status: ported
+    task: store
+    target: tests/nodes/node_agent_performance_review_store_effect/test_tasks.py::test_stale_revision_refused
+  - behavior: 8 concurrent identical submissions result in exactly one saved and seven idempotent
+      responses
+    status: ported
+    task: store
+    target: tests/nodes/node_agent_performance_review_store_effect/test_tasks.py::test_concurrent_identical_reviews_save_once
+- source: tests/test_service.py::test_health_status_hygiene_and_file_modes
+  behavior: health response omits token and credential strings
+  status: ported
+  task: form_page
+  target: tests/nodes/node_agent_performance_review_form_effect/test_form_http.py::test_health_and_logs_do_not_expose_token
+  additional_groups:
+  - behavior: form host credential/key and persisted config/overlay files use owner-only 0600
+      mode
+    status: ported
+    task: form_lifecycle
+    target: tests/nodes/node_agent_performance_review_form_effect/test_form_host_lifecycle.py::test_identity_key_and_overlay_are_private
+  - behavior: review database file uses owner-only 0600 mode
+    status: ported
+    task: store
+    target: tests/nodes/node_agent_performance_review_store_effect/test_private_files.py::test_database_file_is_private
+- source: tests/test_service.py::test_concurrent_starters_yield_one_service
+  behavior: concurrent starts converge on one host/base URL
+  status: ported
+  task: form_lifecycle
+  target: tests/nodes/node_agent_performance_review_form_effect/test_form_host_lifecycle.py::test_concurrent_start_starts_one_host
+- source: tests/test_service.py::test_occupied_persisted_port_fails_without_changing_config
+  behavior: occupied persisted endpoint fails with form_host_unavailable, does not report another
+    URL or change overlay
+  status: ported
+  task: form_lifecycle
+  target: tests/nodes/node_agent_performance_review_form_effect/test_form_host_lifecycle.py::test_occupied_persisted_port_fails_without_rebinding
+- source: tests/test_service.py::test_private_endpoint_rejects_bad_bodies
+  behavior: foreign Host and Origin are rejected
+  status: ported
+  task: form_page
+  target: tests/nodes/node_agent_performance_review_form_effect/test_form_http.py::test_post_access_guards_reject_foreign_host_and_origin
+  additional_groups:
+  - behavior: malformed JSON, wrong content type, NaN, oversized internal request produce 400
+    status: dropped
+    reason: The private HTTP endpoint and its body parser are removed; typed in-process requests
+      replace it.
+- source: tests/test_service.py::test_browser_endpoint_rejects_bad_bodies_and_origin
+  behavior: malformed JSON, wrong content type, NaN and oversized submission rejected
+  status: ported
+  task: form_page
+  target: tests/nodes/node_agent_performance_review_form_effect/test_form_http.py::test_invalid_and_oversize_submission_rejected
+  additional_groups:
+  - behavior: foreign Origin and Host on submit rejected
+    status: ported
+    task: form_page
+    target: tests/nodes/node_agent_performance_review_form_effect/test_form_http.py::test_post_access_guards_reject_foreign_host_and_origin
+- source: tests/test_service.py::test_redirect_target_receives_no_bearer_or_content
+  behavior: redirect target sees no request/content; probe fails closed before following redirect
+  status: ported
+  task: form_lifecycle
+  target: tests/nodes/node_agent_performance_review_form_effect/test_form_host_lifecycle.py::test_identity_probe_does_not_follow_redirect
+- source: tests/test_service.py::test_squatter_returning_ok_sees_no_bearer_or_body
+  behavior: loopback peer returning HTTP 200 without a valid identity proof is rejected by the
+    direct probe; host is not treated as ready
+  status: ported
+  task: form_lifecycle
+  target: tests/nodes/node_agent_performance_review_form_effect/test_form_host_lifecycle.py::test_unproven_peer_is_form_host_unavailable
+- source: tests/test_service.py::test_close_after_valid_proof_sends_no_secret_or_reconnect
+  behavior: old http_call transport does not reconnect or send bearer after proof
+  status: dropped
+  reason: This assertion exercises the removed urllib/http_call private-API transport. The v3
+    first-version form host uses the direct identity probe; its acceptance evidence is the lifecycle
+    identity-probe coverage (including redirect/proxy isolation) and identity proof checks,
+    not this old transport implementation.
+- source: tests/test_service.py::test_environment_proxy_receives_no_private_traffic
+  behavior: configured HTTP(S)/all proxy receives no private traffic; direct probe succeeds
+  status: ported
+  task: form_lifecycle
+  target: tests/nodes/node_agent_performance_review_form_effect/test_form_host_lifecycle.py::test_identity_probe_bypasses_environment_proxy
+- source: tests/test_service.py::test_direct_serve_and_start_agree_on_one_port
+  behavior: direct serve and start converge on configured persisted loopback port
+  status: ported
+  task: form_lifecycle
+  target: tests/nodes/node_agent_performance_review_form_effect/test_form_host_lifecycle.py::test_serve_and_start_use_one_persisted_port
+- source: tests/test_service.py::test_stdio_bridge_same_url_and_survives_mcp_exit
+  behavior: The agent receives the task's review URL in the result of a tool call through
+    the shared MCP server.
+  status: ported
+  task: connection
+  target: tests/agent_performance_review/test_end_to_end.py::test_form_url_remains_usable_after_agent_tool_exit
+  additional_groups:
+  - behavior: The standalone stdio bridge answers the JSON-RPC initialize request.
+    status: dropped
+    reason: Protocol initialization belongs to the shared registry-backed MCP server. APR
+      registers tools there and has no separate transport handshake.
+  - behavior: The review URL remains usable after the agent session closes and its card
+      retains the task identity.
+    status: ported
+    task: connection
+    target: tests/agent_performance_review/test_end_to_end.py::test_form_url_remains_usable_after_agent_tool_exit
+- source: tests/test_service.py::test_repeated_mcp_processes_preserve_same_url
+  behavior: repeated process start_task calls with same request identity resolve to same task/review
+    URL
+  status: ported
+  task: store
+  target: tests/nodes/node_agent_performance_review_store_effect/test_tasks.py::test_start_replay_returns_same_task_and_review_url
+- source: tests/test_service.py::test_button_texts_and_no_autocapture
+  behavior: browser copy/button labels, disabled/enabled states, and no-autocapture behavior
+    from legacy JS static strings
+  status: deferred-second-version
+  reason: 'Automated browser behavior is second-version work because this repository has no
+    JS engine. First version requires the contributor-recorded manual browser check: Save disabled
+    until goal plus all ratings, recalculated on each reason toggle; Skip enabled before input;
+    hint never says to save while Save is disabled.'
+  additional_groups:
+  - behavior: legacy revision/api/review/api/submit string literals in JS
+    status: dropped
+    reason: The v3 typed form contract changes api/review to api/card; implementation-string
+      assertions do not specify a retained user behavior.
+- source: tests/test_service.py::test_skill_rating_link_and_no_expiry_claim
+  behavior: skill includes rating link and makes no 24-hour expiry claim
+  status: ported
+  task: skill
+  target: tests/agent_performance_review/test_wiring.py::test_rating_link_and_no_expiry_claim
+- source: tests/test_smoke_script.py::test_final_stop_failure_reports_failure_and_retains_data
+  behavior: The legacy local-alpha smoke script reports stop failure, withholds PASS and retains
+    diagnostic data.
+  status: dropped
+  reason: v3 drops scripts/smoke_local_alpha.py because the end-to-end test replaces it; this
+    script-specific cleanup reporting assertion has no v1 target.
+- source: tests/test_smoke_script.py::test_final_stop_success_passes_and_removes_data
+  behavior: The legacy local-alpha smoke script reports PASS and removes temporary data after
+    successful stop.
+  status: dropped
+  reason: v3 drops scripts/smoke_local_alpha.py because the end-to-end test replaces it; this
+    script-specific cleanup assertion is superseded by the planned end-to-end check.
+- source: tests/test_store.py::test_migrations_tracked_and_rerunnable
+  behavior: Migration versions are ordered, recorded, and reapplying migrations is idempotent.
+  status: ported
+  task: store
+  target: tests/nodes/node_agent_performance_review_store_effect/test_migrations.py::test_migrations_tracked_and_rerunnable
+- source: tests/test_store.py::test_private_file_modes
+  behavior: The store data directory has mode 0700 and database file mode 0600.
+  status: ported
+  task: store
+  target: tests/nodes/node_agent_performance_review_store_effect/test_private_files.py::test_data_directory_and_database_are_owner_only
+- source: tests/test_store.py::test_same_token_stable_and_snapshot_refreshes
+  behavior: Repeated start with the same request ID is idempotent; conflicting changed start
+    data is rejected rather than silently refreshing the task snapshot.
+  status: ported
+  task: store
+  target: tests/nodes/node_agent_performance_review_store_effect/test_tasks.py::test_start_task_is_idempotent_and_conflicts_on_changed_data
+- source: tests/test_store.py::test_identical_retry_returns_same_receipt
+  behavior: An identical review retry is recognized as already recorded and preserves the original
+    receipt/time without creating a duplicate.
+  status: ported
+  task: store
+  target: tests/nodes/node_agent_performance_review_store_effect/test_tasks.py::test_identical_review_retry_returns_existing_receipt
+- source: tests/test_store.py::test_conflicting_retry_aborts_without_overwrite
+  behavior: A conflicting review retry raises conflict and leaves the saved review unchanged.
+  status: ported
+  task: store
+  target: tests/nodes/node_agent_performance_review_store_effect/test_tasks.py::test_conflicting_review_retry_does_not_overwrite
+- source: tests/test_store.py::test_saved_snapshot_frozen_after_refresh
+  behavior: Once reviewed, a later same-ID start cannot refresh the reviewed snapshot or revision.
+  status: ported
+  task: store
+  target: tests/nodes/node_agent_performance_review_store_effect/test_tasks.py::test_reviewed_snapshot_is_frozen
+- source: tests/test_store.py::test_stale_revision_rejected
+  behavior: A stale revision is rejected without writing; a submission using the current revision
+    is accepted.
+  status: ported
+  task: store
+  target: tests/nodes/node_agent_performance_review_store_effect/test_tasks.py::test_review_rejects_stale_revision_without_write
+- source: tests/test_store.py::test_import_atomic_idempotent_with_provenance
+  behavior: Repeated JSONL alpha import is atomic/idempotent, preserves original timestamp,
+    and records provenance digest.
+  status: deferred-second-version
+  reason: V3 moves the alpha-import CLI/operation and legacy data migration to the second version.
+- source: tests/test_store.py::test_import_conflict_and_malformed_abort_without_partial_writes
+  behavior: Conflicting or malformed JSONL import aborts without partially changing saved reviews.
+  status: deferred-second-version
+  reason: V3 moves alpha import to the second version.
+- source: tests/test_store.py::test_dry_run_writes_nothing
+  behavior: Alpha import dry-run reports the would-be import count and leaves the store unchanged.
+  status: deferred-second-version
+  reason: V3 moves alpha import and its dry-run CLI behavior to the second version.
+- source: tests/test_task_scenarios.py::test_one_long_automation_is_one_task_with_one_human_review
+  behavior: One long-running work session remains one task; finishing awaits explicit human
+    review and the complete review is saved.
+  status: ported
+  task: store
+  target: tests/nodes/node_agent_performance_review_store_effect/test_task_scenarios.py::test_long_run_has_one_task_and_one_review
+  additional_groups:
+  - behavior: Fifty progress evidence events are retained and list_tasks returns only the task.
+    status: deferred-second-version
+    reason: Progress evidence and task listing are second-version scope.
+- source: tests/test_task_scenarios.py::test_distinct_jobs_in_one_conversation_remain_isolated_when_interleaved
+  behavior: Two interleaved tasks remain distinct and each can complete with its own explicit
+    human review.
+  status: ported
+  task: store
+  target: tests/nodes/node_agent_performance_review_store_effect/test_task_scenarios.py::test_interleaved_tasks_remain_separate
+  additional_groups:
+  - behavior: Per-task context/resource evidence and its resource measurements do not leak between
+      tasks.
+    status: deferred-second-version
+    reason: The assertions use append_evidence and resource projections deferred to the second
+      version.
+- source: tests/test_task_scenarios.py::test_delegated_child_measurements_are_not_added_to_parent
+  behavior: Creating a child with a valid existing parent stores the parent_task_id relationship.
+  status: ported
+  task: store
+  target: tests/nodes/node_agent_performance_review_store_effect/test_tasks.py::test_parent_task_link_is_persisted
+  additional_groups:
+  - behavior: Parent and child resource measurements remain isolated and are not aggregated
+      across the delegation link.
+    status: deferred-second-version
+    reason: Measurement/resource evidence and aggregation are second-version scope.
+- source: tests/test_task_scenarios.py::test_success_ratings_do_not_erase_distinct_measured_costs
+  behavior: Two separate tasks can each receive the same successful four-dimension review without
+    either review changing the other.
+  status: ported
+  task: store
+  target: tests/nodes/node_agent_performance_review_store_effect/test_task_scenarios.py::test_successful_reviews_remain_independent
+  additional_groups:
+  - behavior: Different runtime-observed costs remain attached to their respective tasks despite
+      equal positive ratings.
+    status: deferred-second-version
+    reason: The source measures cost through append_evidence/resource projections; runtime-observed
+      measurements are deferred to v2.
+- source: tests/test_task_scenarios.py::test_agent_finish_stays_awaiting_human_review_until_explicit_review
+  behavior: Agent finish leaves status awaiting_review with no review until a human submits
+    one.
+  status: ported
+  task: store
+  target: tests/nodes/node_agent_performance_review_store_effect/test_task_scenarios.py::test_agent_finish_requires_explicit_human_review
+- source: tests/test_task_scenarios.py::test_share_withholds_bare_temp_paths_but_preserves_urls_and_local_evidence
+  behavior: Shared artifact projection redacts bare temporary paths, preserves URLs and local
+    evidence remains unchanged.
+  status: deferred-level-2
+  reason: Share projection/redaction is level-2 scope.
+- source: tests/test_tasks.py::test_task_lifecycle_preserves_missing_ratings_and_requires_human_review
+  behavior: The v1 task lifecycle starts an in-progress task, finishes into awaiting_review
+    without an automatic rating, then accepts an explicit human review only when all four rating
+    dimensions are present; the final task is reviewed. The legacy one-rating shape is not accepted
+    for a new v1 review.
+  status: ported
+  task: store
+  target: tests/nodes/node_agent_performance_review_store_effect/test_tasks.py::test_start_finish_requires_complete_human_review
+  additional_groups:
+  - behavior: The alpha-only one-rating review shape can be represented when projecting/importing
+      an older review.
+    status: deferred-second-version
+    reason: This is compatibility for legacy alpha reviews; v3 moves alpha import and alpha
+      review projection to v2.
+- source: tests/test_tasks.py::test_idempotent_event_rejects_payload_changes_and_does_not_duplicate
+  behavior: Repeated evidence event ID with identical payload is idempotent; changed payload
+    under same ID is rejected and only one evidence record remains.
+  status: deferred-second-version
+  reason: The plan moves append_evidence and evidence persistence to the second version.
+- source: tests/test_tasks.py::test_finish_replay_is_exact_and_cannot_rewind_a_later_finish
+  behavior: A replay of an earlier finish after a later finish returns the current awaiting_review
+    result and revision; interrupted intermediate finish remains interrupted.
+  status: ported
+  task: store
+  target: tests/nodes/node_agent_performance_review_store_effect/test_tasks.py::test_finish_replay_returns_current_finish_without_rewinding
+  additional_groups:
+  - behavior: Append-evidence operation cannot reuse the final finish event ID.
+    status: deferred-second-version
+    reason: The assertion exercises append_evidence, which the plan assigns to the second version.
+- source: tests/test_tasks.py::test_resource_provenance_and_metric_validation
+  behavior: Evidence resource values preserve runtime-observed provenance; reject caller-supplied
+    source shadowing and invalid negative, infinite, boolean, empty-unit, or scalar metrics.
+  status: deferred-second-version
+  reason: The assertions depend on append_evidence and its typed evidence/resource validation,
+    which the plan defers.
+- source: tests/test_tasks.py::test_finish_and_append_reject_identical_cross_operation_ids_after_restart
+  behavior: After reopening the store, a finish event ID cannot be reused as evidence or an
+    evidence ID reused for finish; rejected cross-operation collisions leave the record unchanged.
+  status: deferred-second-version
+  reason: Both directions require append_evidence, assigned to the second version.
+- source: tests/test_tasks.py::test_finish_retries_preserve_frozen_review_and_post_review_evidence
+  behavior: After review, replays of earlier, final, and later finish events return the frozen
+    reviewed task; its review, revision, result, and reviewed status remain unchanged.
+  status: ported
+  task: store
+  target: tests/nodes/node_agent_performance_review_store_effect/test_tasks.py::test_finish_after_review_preserves_frozen_review
+  additional_groups:
+  - behavior: Evidence history is frozen at review and later evidence is tracked separately
+      from the frozen review snapshot.
+    status: deferred-second-version
+    reason: The assertions require append_evidence and the evidence/post-review-evidence fields,
+      which are second-version APIs.
+- source: tests/test_tasks.py::test_legacy_append_finish_collision_is_rejected_without_modifying_record
+  behavior: A pre-discriminator event row is not reinterpreted as a finish, and an append replay
+    reports already_recorded without mutation.
+  status: deferred-second-version
+  reason: The case depends on a legacy/alpha-shaped task_events row and append_evidence; neither
+    alpha migration nor append_evidence is a v1 prerequisite.
+- source: tests/test_tasks.py::test_share_withholds_file_uris_and_punctuation_delimited_local_paths
+  behavior: Share projection redacts file URIs and punctuation-delimited local paths, preserves
+    ordinary URLs/text and private evidence, and freezes the generated preview.
+  status: deferred-level-2
+  reason: The plan places share preparation, projection, and preview behavior in the level-2
+    sharing plan.
+- source: tests/test_tasks.py::test_community_secret_values_rejected_on_new_writes
+  behavior: A credential-like value in v1 finish result text is rejected without changing the
+    task.
+  status: ported
+  task: store
+  target: tests/nodes/node_agent_performance_review_store_effect/test_tasks.py::test_finish_rejects_secret_result_without_mutation
+  additional_groups:
+  - behavior: Credential-like values in free-form start context and appended evidence are rejected
+      before or without task mutation.
+    status: deferred-second-version
+    reason: Free-form context and append_evidence are outside v1; the plan defers context/evidence
+      handling.
+- source: tests/test_tasks.py::test_imported_legacy_secret_values_are_sanitized
+  behavior: Imported legacy review content containing a secret is redacted before it appears
+    in the imported task projection.
+  status: deferred-second-version
+  reason: This requires alpha legacy import, moved out of v1 by v3.
+- source: tests/test_tasks.py::test_ambiguous_legacy_finish_shaped_ids_fail_closed_without_mutation
+  behavior: A pre-discriminator event row cannot be resolved as either a finish or append, and
+    both attempts leave the record unchanged.
+  status: deferred-second-version
+  reason: The case requires a legacy/alpha-shaped event row and append_evidence, which are not
+    v1 prerequisites.
+- source: tests/test_tasks.py::test_share_projects_and_redacts_array_paths_and_includes_context_evidence_and_result
+  behavior: Share payload selects nested task/context/artifact fields, redacts local paths,
+    applies field overrides, and includes setup only when explicitly selected.
+  status: deferred-level-2
+  reason: Share preview, field selection, redaction, and setup disclosure belong to the level-2
+    sharing scope.
+- source: tests/test_tasks.py::test_stale_review_has_distinct_conflict_error
+  behavior: A review submitted against a stale task revision raises the distinct stale-revision
+    conflict after the task changes.
+  status: ported
+  task: store
+  target: tests/nodes/node_agent_performance_review_store_effect/test_tasks.py::test_review_rejects_stale_revision
+- source: tests/test_tasks.py::test_invalid_task_ids_and_status_filters_raise_validation_errors
+  behavior: Malformed task identifiers are rejected by get_task.
+  status: ported
+  task: store
+  target: tests/nodes/node_agent_performance_review_store_effect/test_tasks.py::test_get_task_rejects_invalid_identifier
+  additional_groups:
+  - behavior: Unknown or malformed list status filters are rejected.
+    status: deferred-second-version
+    reason: Task listing/read orchestration is second-version scope; first-version agents read
+      review history through export.
+- source: tests/test_tasks.py::test_browser_route_decodes_legacy_task_id_segments
+  behavior: URL path decoding maps a percent-encoded legacy task identifier back to its original
+    identifier.
+  status: deferred-second-version
+  reason: The assertion covers the legacy task workspace route; v1 serves a tokenized review
+    form and the workspace routes are second-version work.
+- source: tests/test_tasks.py::test_get_setup_mcp_tool_reads_saved_preferences
+  behavior: The get_setup MCP tool exposes a setup schema, reads preferences through service_call,
+    and reports matching service versions.
+  status: dropped
+  reason: V3 removes get_setup as an MCP tool; setup preferences are overlay facts and status
+    is a CLI command.
+- source: tests/test_tasks.py::test_credentials_rejected_without_transcript_scanning
+  behavior: Credential-shaped keys and secret values inside free-form user-stated context are
+    rejected while ordinary context prose is accepted.
+  status: deferred-second-version
+  reason: The tested context field is explicitly deferred from v1; the v1 credential-model checks
+    must use fields that exist in the v1 request model.
+- source: tests/test_tasks.py::test_share_drops_account_and_runtime_auth_identifiers
+  behavior: Share projection removes account and runtime authentication identifiers while preserving
+    ordinary prose; local task data remains intact.
+  status: deferred-level-2
+  reason: The share filtering/projection API is level-2 scope.
+- source: tests/test_tasks.py::test_share_filter_matches_community_private_key_policy
+  behavior: Default sharing withholds private context; explicitly requested share fields still
+    exclude community-defined private values while retaining safe values and local data.
+  status: deferred-level-2
+  reason: Share field policy and preview behavior are level-2 scope.
+- source: tests/test_tasks.py::test_share_preview_created_at_is_frozen_across_restart
+  behavior: Share preview creation time and payload survive store close/reopen unchanged.
+  status: deferred-level-2
+  reason: Share preview persistence is in the level-2 sharing plan.
+- source: tests/test_tasks.py::test_list_tasks_returns_private_safe_summaries_while_get_task_is_full
+  behavior: List summaries redact task goal, context, and harness definitions while retaining
+    resource summary values; get_task returns full private task content.
+  status: deferred-second-version
+  reason: Task-list/read projections and evidence resources are deferred; v1 reads completed
+    review history via export.
+- source: tests/test_tasks.py::test_parent_link_and_criteria_revisions_are_explicit
+  behavior: Creating a child with a valid existing parent stores the parent_task_id relationship.
+  status: ported
+  task: store
+  target: tests/nodes/node_agent_performance_review_store_effect/test_tasks.py::test_parent_task_link_is_persisted
+  additional_groups:
+  - behavior: Success-criteria changes are recorded as criteria evidence without rewriting the
+      original criteria snapshot.
+    status: deferred-second-version
+    reason: Criteria changes are appended through evidence, which is second-version work.
+- source: tests/test_tasks.py::test_baseline_source_is_explicit_and_validated
+  behavior: User-stated baseline_source is preserved and unsupported baseline sources are rejected.
+  status: ported
+  task: models
+  target: tests/models/agent_performance_review/test_models.py::test_start_model_validates_baseline_source
+- source: tests/test_tasks.py::test_share_preview_is_frozen_and_contains_only_selected_fields
+  behavior: Finishing after review does not rewrite the reviewed result or status.
+  status: ported
+  task: store
+  target: tests/nodes/node_agent_performance_review_store_effect/test_tasks.py::test_finish_after_review_does_not_rewrite_reviewed_task
+  additional_groups:
+  - behavior: Share preview omits task identity, freezes selected fields and ratings, and remains
+      unchanged after later task activity.
+    status: deferred-level-2
+    reason: Field selection and share-preview freezing are level-2 scope.
+  - behavior: Evidence appended after review remains outside the frozen evidence snapshot.
+    status: deferred-second-version
+    reason: The source assertion requires append_evidence and evidence-history fields deferred
+      from v1.
+- source: tests/test_tasks.py::test_legacy_review_is_backfilled_without_baseline_claim
+  behavior: Legacy alpha reviews are backfilled into reviewed tasks without claiming a baseline,
+    and category summary counts/means avoid duplicate imported rows.
+  status: deferred-second-version
+  reason: V3 moves alpha import and legacy projection to the second version; task summaries
+    are also second-version read/orchestration scope.

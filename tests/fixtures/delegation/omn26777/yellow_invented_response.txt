@@ -1,0 +1,1 @@
+The answer text is yellow because of a theme setting in your terminal or editor, or because code highlighting colours the output. Check your colour scheme and syntax highlighting options.

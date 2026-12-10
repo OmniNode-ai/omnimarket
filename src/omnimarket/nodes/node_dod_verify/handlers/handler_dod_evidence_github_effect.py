@@ -54,7 +54,6 @@ from __future__ import annotations
 import json
 import logging
 import os
-import re
 import subprocess
 import urllib.error
 import urllib.parse
@@ -95,6 +94,10 @@ from omnimarket.nodes.node_dod_verify.handlers.release_index_source import (
 )
 from omnimarket.nodes.node_dod_verify.handlers.release_index_source import (
     pypi_release_files as pypi_release_files,
+)
+from omnimarket.nodes.node_dod_verify.handlers.ticket_lookup import (
+    TicketLookup,
+    ticket_token_pattern,
 )
 from omnimarket.nodes.node_dod_verify.models.model_dod_evidence_github_lookup import (
     EnumDodEvidenceGithubOperation,
@@ -472,11 +475,6 @@ def _check_run_is_own_or_ambiguous(
     return True  # ambiguous: unresolved suite id or null head_branch
 
 
-def _ticket_token_pattern(ticket_id: str) -> re.Pattern[str]:
-    """The exact, case-insensitive ticket-id token (see below)."""
-    return re.compile(rf"(?<![A-Za-z0-9]){re.escape(ticket_id)}(?!\d)", re.IGNORECASE)
-
-
 def _read_required_contexts(
     repo: str, base_branch: str
 ) -> tuple[object, str, object, str]:
@@ -533,7 +531,7 @@ def _exact_ticket_token_candidates(
     # practice — the ``headRefName`` signal was effectively dead. Match
     # case-insensitively; the token-boundary lookaround still prevents a
     # shorter ticket id matching inside a longer one.
-    pattern = _ticket_token_pattern(ticket_id)
+    pattern = ticket_token_pattern(ticket_id)
     matches: list[dict[str, object]] = []
     for item in items:
         if not isinstance(item, dict):
@@ -545,7 +543,7 @@ def _exact_ticket_token_candidates(
     return matches
 
 
-class HandlerDodEvidenceGithubEffect:
+class HandlerDodEvidenceGithubEffect(TicketLookup):
     """EFFECT: live ``gh`` CLI lookups for dod_verify's evidence collection.
 
     Behavior-identical carve-out of ``EvidenceCollector``'s
@@ -687,7 +685,7 @@ class HandlerDodEvidenceGithubEffect:
             return self._fetch_pr_head_facts(command)
         if command.operation == EnumDodEvidenceGithubOperation.FETCH_HEAD_CHECK_RUN:
             return self._fetch_head_check_run(command)
-        raise ValueError(f"Unknown operation: {command.operation!r}")
+        return self._dispatch_ticket_lookup(command)
 
     # ------------------------------------------------------------------
     # LOOKUP_PR_FOR_TICKET (OMN-15382 fail-closed rewrite) — the PR_NUMBER
@@ -718,7 +716,7 @@ class HandlerDodEvidenceGithubEffect:
                 error_code="PR_LOOKUP_FAILED",
             )
         local = self._local.merged_pr_candidates(
-            repo, ticket_id, _ticket_token_pattern(ticket_id)
+            repo, ticket_id, ticket_token_pattern(ticket_id)
         )
         if local:
             return self._pr_lookup_result(command, ticket_id, repo, local)
@@ -831,7 +829,7 @@ class HandlerDodEvidenceGithubEffect:
         # repository from its clone and the watcher's records.
         cwd_repo = self._local.cwd_repo()
         if cwd_repo and self._local.merged_pr_candidates(
-            cwd_repo, ticket_id, _ticket_token_pattern(ticket_id)
+            cwd_repo, ticket_id, ticket_token_pattern(ticket_id)
         ):
             return ModelDodEvidenceGithubLookupResultEvent(
                 correlation_id=command.correlation_id,
@@ -1262,7 +1260,7 @@ class HandlerDodEvidenceGithubEffect:
         repos = self._local.contract_repositories(ticket_id)
         if repos is None:
             return _unresolved("no canonical clone root ($OMNI_HOME) to search")
-        pattern = _ticket_token_pattern(ticket_id)
+        pattern = ticket_token_pattern(ticket_id)
         merged: list[ModelTicketMergedPr] = []
         for repo in repos:
             candidates: object = self._local.merged_pr_candidates(
@@ -1328,7 +1326,7 @@ class HandlerDodEvidenceGithubEffect:
                 resolved=False,
                 detail="no canonical clone root ($OMNI_HOME) to search",
             )
-        pattern = _ticket_token_pattern(ticket_id)
+        pattern = ticket_token_pattern(ticket_id)
         merged: list[ModelTicketMergedPr] = []
         for repo in repos:
             for candidate in self._local.merged_pr_candidates(repo, ticket_id, pattern):

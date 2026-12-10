@@ -133,19 +133,22 @@ def test_prefix_does_not_own_a_ledger_cut_lane_that_names_nothing() -> None:
     assert verdict.owners == ()
 
 
-def test_prefix_does_not_own_a_rule_cannot_carry_lane_prefixes() -> None:
-    with pytest.raises(ValidationError, match="lane_prefixes"):
-        ModelPlanOwnerRule.model_validate(
-            {
-                "finding": FINDING,
-                "lane_prefixes": ("ledger-cut",),
-                "tickets": (PLAN_TICKET,),
-                "live_window_minutes": 60,
-                "why": "w",
-                "fix": "f",
-                "unknown_fix": "u",
-            }
-        )
+def test_prefix_does_not_own_a_rule_that_still_lists_lane_prefixes() -> None:
+    # The deployed overlay document still lists lane_prefixes until its own change lands;
+    # the rule loads it and the prefix decides nothing.
+    rule = ModelPlanOwnerRule.model_validate(
+        {
+            "finding": FINDING,
+            "lane_prefixes": ("ledger-cut",),
+            "tickets": (PLAN_TICKET,),
+            "live_window_minutes": 60,
+            "why": "w",
+            "fix": "f",
+            "unknown_fix": "u",
+        }
+    )
+    claim = claim_line("ledger-cut-x", LIVE)
+    assert check(rule, claim) is EnumPlanOwnerVerdict.MISSING
 
 
 def test_overlay_values_only_the_rule_decides_ticket_path_pr_and_window() -> None:
@@ -244,7 +247,7 @@ def test_a_rule_with_no_matcher_is_refused_at_load(tmp_path: Path) -> None:
         load_overlay({"ONEX_PLAN_OWNER_CHECK_OVERLAY": str(path)})
 
 
-def test_a_lane_prefix_in_an_overlay_is_refused_at_load(tmp_path: Path) -> None:
+def test_a_lane_prefix_in_an_overlay_loads_and_decides_nothing(tmp_path: Path) -> None:
     path = tmp_path / "owner.yaml"
     path.write_text(
         "reader: cutover-owner\nclaims_window_hours: 6\njournal_env: J\nrules:\n"
@@ -252,8 +255,22 @@ def test_a_lane_prefix_in_an_overlay_is_refused_at_load(tmp_path: Path) -> None:
         "    tickets: [OMN-70001]\n    live_window_minutes: 60\n"
         "    why: w\n    fix: f\n    unknown_fix: u\n"
     )
-    with pytest.raises(NodeOverlayError, match="lane_prefixes"):
-        load_overlay({"ONEX_PLAN_OWNER_CHECK_OVERLAY": str(path)})
+    overlay = load_overlay({"ONEX_PLAN_OWNER_CHECK_OVERLAY": str(path)})
+    assert overlay.rules[0].tickets == ("OMN-70001",)
+
+
+def test_a_rule_naming_only_lane_prefixes_is_still_refused() -> None:
+    with pytest.raises(
+        ValidationError, match="names no ticket, plan path or pull request"
+    ):
+        ModelPlanOwnerRule(
+            finding=FINDING,
+            lane_prefixes=("ledger-cut",),
+            live_window_minutes=60,
+            why="w",
+            fix="f",
+            unknown_fix="u",
+        )
 
 
 @pytest.mark.parametrize("pr", ["no-hash", "#12", "repo#", "a b#1"])

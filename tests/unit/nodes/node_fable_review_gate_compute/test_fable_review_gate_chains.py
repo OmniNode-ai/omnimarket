@@ -15,7 +15,7 @@ from uuid import UUID
 
 import pytest
 
-from omnimarket.events.fable_review_gate import (
+from omnimarket.models.model_fable_review_gate import (
     EnumFableReviewRefusal,
     ModelFableReviewGateOverlay,
     ModelFableReviewGateRequest,

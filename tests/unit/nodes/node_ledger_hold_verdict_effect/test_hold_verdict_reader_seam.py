@@ -55,7 +55,7 @@ pytestmark = pytest.mark.unit
 
 HOLD_RAW = (
     "2026-11-01T10:00:00Z | HOLD | lane=orch-1 | id=hold-a | to=lane-x "
-    "| repo=omnimarket | pr=omnimarket#7 | until=2026-11-30T00:00:00Z | pause the PR"
+    "| repo=omnimarket | pr=omnimarket#7 | until=2099-11-30T00:00:00Z | pause the PR"
 )
 
 
@@ -67,7 +67,7 @@ def pr_hold_entity() -> ModelWorkLedgerStateEntity:
         repo="omnimarket",
         pr="omnimarket#7",
         scope_to="lane-x",
-        until_at=datetime(2026, 11, 30, tzinfo=UTC),
+        until_at=datetime(2099, 11, 30, tzinfo=UTC),
         opened_at=datetime(2026, 11, 1, 10, tzinfo=UTC),
         opened_row=record(HOLD_RAW, "row-hold-a"),
     )

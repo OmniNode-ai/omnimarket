@@ -32,6 +32,25 @@ def default_wait_seconds() -> int:
     return max(1, int(raw["descriptor"]["timeout_ms"]) // 1000)
 
 
+_TOPIC_METADATA_PREFIX = "Kafka topic metadata unavailable for "
+
+
+def _onex_error_text(exc: ModelOnexError) -> str:
+    """The text of a bus error: the topic when the broker would not describe it, else only the exception type.
+
+    A topic that is missing or whose DESCRIBE grant the login lacks answers with the same metadata error; naming the topic
+    lets the reader check both. Other messages can carry the broker address, so they stay reduced to the type name.
+    """
+    message = str(getattr(exc, "message", ""))
+    if message.startswith(_TOPIC_METADATA_PREFIX):
+        topic = message[len(_TOPIC_METADATA_PREFIX) :].strip()
+        return (
+            f"the bus could not be used: topic {topic} is not visible to this login "
+            "(it does not exist on the broker, or the login holds no DESCRIBE grant on it)"
+        )
+    return f"the bus could not be used: {type(exc).__name__}"
+
+
 class BusTenantDispatch:
     """One command per call on the lane the target node's overlay declares."""
 
@@ -67,7 +86,9 @@ class BusTenantDispatch:
             )
         except (NodeBrokerResolutionError, LabRunBusError) as exc:
             raise TenantBusUnavailableError(str(exc)) from None
-        except (ModelOnexError, OSError) as exc:
+        except ModelOnexError as exc:
+            raise TenantBusUnavailableError(_onex_error_text(exc)) from None
+        except OSError as exc:
             raise TenantBusUnavailableError(
                 f"the bus could not be used: {type(exc).__name__}"
             ) from None

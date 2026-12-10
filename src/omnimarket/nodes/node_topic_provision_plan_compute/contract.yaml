@@ -91,7 +91,7 @@ published_events:
     topic: onex.evt.omnimarket.topic-provision-plan-completed.v1
     description: "The returned plan: the topics to provision, the contracts loaded and skipped, and the live topic counts."
 # The dev runtime login publishes the completed event; the principal is the placeholder the broker permission derivation fills
-# for the runtime's own login (overlays: broker_acl_principals). Write and describe on that one topic, literal, nothing else.
+# for the runtime's own login (broker_acl_principals). Write and describe on that one topic, literal, nothing else.
 broker_acl_grants:
   - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
     grants:

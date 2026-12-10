@@ -16,6 +16,7 @@ from typing import Any
 import pytest
 import yaml
 
+from omnimarket.models.alarm_send_receipt import ModelAlarmSendReceipt
 from omnimarket.models.lab_alarm_delivery import (
     EnumDeliveryCondition,
     EnumDeliveryStep,
@@ -332,6 +333,35 @@ def test_alarm_digest_failed_post_keeps_the_day_for_the_next_run() -> None:
     failed = rig.digest.handle(ModelAlarmDigestCommand(correlation_id="d1"))
     assert failed.outcome is EnumAlarmDigestOutcome.FAILED
     rig.channel.refuse = None
+    sent = rig.digest.handle(ModelAlarmDigestCommand(correlation_id="d2"))
+    assert sent.outcome is EnumAlarmDigestOutcome.SENT
+    assert len(rig.channel.posts) == 1
+
+
+def test_alarm_digest_send_with_no_slack_timestamp_is_scored_failed_with_a_reason() -> (
+    None
+):
+    """A send that reports delivered but returns no Slack timestamp is not a delivery: the day is kept and scored failed."""
+    rig = _Rig()
+    rig.alarm(_first(EnumAlarmSeverity.DIGEST), "dev-broker-a")
+    rig.clock.now = datetime(2026, 11, 17, 0, 5, tzinfo=UTC)
+
+    class _NoTimestampChannel:
+        def send(self, *, category: str, text: str) -> ModelAlarmSendReceipt:
+            # model_construct skips the receipt's own validator: a channel whose receipt slipped past it.
+            return ModelAlarmSendReceipt.model_construct(
+                delivered=True, message_ref=None, failure=None
+            )
+
+    digest: Any = rig.digest
+    digest._channel = _NoTimestampChannel()
+    failed = rig.digest.handle(ModelAlarmDigestCommand(correlation_id="d1"))
+    assert failed.outcome is EnumAlarmDigestOutcome.FAILED
+    assert "no Slack timestamp" in failed.failure
+    assert failed.days[0].failure
+    assert failed.days[0].message_ref == ""
+    # The day was not marked sent: the next run, over a channel that answers a timestamp, sends it.
+    digest._channel = rig.channel
     sent = rig.digest.handle(ModelAlarmDigestCommand(correlation_id="d2"))
     assert sent.outcome is EnumAlarmDigestOutcome.SENT
     assert len(rig.channel.posts) == 1

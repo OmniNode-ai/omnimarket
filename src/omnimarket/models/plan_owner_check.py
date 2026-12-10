@@ -31,13 +31,16 @@ class ModelPlanOwnerRule(BaseModel):
     """One plan to watch: the finding it answers, what a claim must name to own it, the live window.
 
     A live claim owns the plan when its ticket is listed, its plan cell names a listed plan path,
-    or its ``pr=`` names a listed pull request. The lane's name never decides: a rule that lists
-    none of the three is refused at load.
+    or its ``pr=`` names a listed pull request. The lane's name never decides, and a rule that
+    lists none of the three is refused at load.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     finding: str = Field(pattern=_FINDING)
+    # Read and ignored: the deployed overlay document still lists it until its own change swaps
+    # the rule to tickets, plan paths and pull requests; the field goes once that change is merged.
+    lane_prefixes: tuple[str, ...] = ()
     tickets: tuple[str, ...] = ()
     # Plan paths as the claim's plan cell names them; compared by file stem (directories and a
     # ``.md`` suffix do not matter), so ``plans/<name>.md`` and ``<name>`` are one plan.

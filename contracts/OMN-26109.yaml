@@ -1,7 +1,7 @@
 schema_version: 1.0.0
 ticket_id: OMN-26109
 title: node_host_retention_effect has a unit in the declared installer registry and runs successfully on h051, h053, h201, h202, h101 and h105
-summary: 'The h051 and h053 retention units (onex-host-retention-uv-cache.service) exited 2 on every run: they were installed from a lane worktree that no longer exists, so uv failed with a project directory that does not exist, and the installer registry on dev declared no unit for the tick, whose module (runtime_host_retention_tick) was also absent from dev. The installer registry now declares the host retention tick for the Linux hosts as host-retention-uv-cache-systemd and for the Mac hosts as host-retention-uv-cache-launchd, both running only the uv cache class for the host named by the ledger host name input, and the node contract names the unit as its host_unit. The installer already refuses a project under omni_worktrees (OMN-26549), so an install runs the canonical clone or a clean non-worktree checkout.'
+summary: 'The h051 and h053 retention units (onex-host-retention-uv-cache.service) exited 2 on every run: they were installed from a lane worktree that no longer exists, so uv failed with a project directory that does not exist, and the installer registry on dev declared no unit for the tick, whose module (runtime_host_retention_tick) was also absent from dev. The installer registry now declares the host retention tick for the Linux hosts as host-retention-uv-cache-systemd and for the Mac hosts as host-retention-uv-cache-launchd, both running the uv cache, pre-commit store and ended-lane run folder classes for the host named by the ledger host name input, and the node contract names the unit as its host_unit. The installer already refuses a project under omni_worktrees (OMN-26549), so an install runs the canonical clone or a clean non-worktree checkout.'
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -73,6 +73,26 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_host_installer_registry_units/test_host_retention_uv_cache_launchd_unit.py -q -p no:randomly --no-cov
     cwd: .
+- id: dod-omn26109-dryrun-plan
+  description: 'the dry-run plan of both retention units renders from a clean non-worktree checkout and the installer refuses a project path under omni_worktrees; read live on a lab host at the pushed head, the systemd plan carries the tick module, the --omni-home and --state-dir arguments and a 21600 s timer.'
+  source: manual
+  binds_ac:
+  - AC1
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_host_installer_registry_units/test_host_retention_uv_cache_unit.py tests/nodes/node_host_installer_registry_units/test_project_never_a_worktree.py tests/nodes/node_host_installer_registry_units/test_project_never_a_linked_worktree.py -q -p no:randomly --no-cov
+    cwd: .
+- id: dod-omn26109-lane-run-roots
+  description: 'the unit pass covers the uv cache, the pre-commit store and the ended lanes run folders: a pass restricted to lane run roots removes the lane_results class on a declared lane run root and leaves the other lane_results classes untouched, and the tick default requests that pass.'
+  source: manual
+  binds_ac:
+  - AC1
+  - AC4
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_host_retention_effect/test_host_retention_lane_run_roots_only.py tests/nodes/node_host_retention_effect/test_runtime_host_retention_tick.py -q -p no:randomly --no-cov
+    cwd: .
 - id: dod-omn26109-integration-proof
   description: the tick and both unit tests run on a lab host at the pushed head; hosted CI cannot reach the lab, so only the local Done gate runs this unbound check
   source: manual
@@ -80,3 +100,122 @@ dod_evidence:
   checks:
   - check_type: command
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26109 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_host_retention_effect/test_runtime_host_retention_tick.py tests/nodes/node_host_installer_registry_units/test_host_retention_uv_cache_unit.py tests/nodes/node_host_installer_registry_units/test_host_retention_uv_cache_launchd_unit.py -q --no-cov -p no:randomly
+- id: dod-omn26109-class-budgets
+  description: 'the retention tick runs the ended-lane run folders first, gives each class its own time budget that sums to under the unit limit, stops a class between entries when its budget is spent, and writes one run-log line per removed item as it is removed; the tests fail at the base of this change and pass at the head.'
+  source: manual
+  binds_ac:
+  - AC4
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_host_retention_effect/test_host_retention_class_budgets.py tests/nodes/node_host_retention_effect/test_runtime_host_retention_tick.py -q -p no:randomly --no-cov
+    cwd: .
+- id: dod-omn26109-plain-delete-and-uv-walk
+  description: 'a host row that declares plain_delete_consent for a lane_results class on a root the archive consent names removes a run folder no live process holds and older than 24 h, keeps a held and a newer folder, and a row without the declaration is still refused; the uv cache walk skips an entry whose file vanished or was denied, an error line carries the exception message, and the uv cache class budget covers the 593 s size walk; the tests fail at the base of this change and pass at the head.'
+  source: manual
+  binds_ac:
+  - AC4
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_host_retention_effect/test_host_retention_plain_delete.py tests/nodes/node_host_retention_effect/test_host_retention_uv_walk.py -q -p no:randomly --no-cov
+    cwd: .
+- id: dod-omn26109-dev-level-lab-run
+  description: 'the branch is level with dev at 424c0451c7 and the node tests, the installer registry unit tests and the contract tests pass on a lab host at the pushed head; the three CI shards that were red (2, 7 and 14 of 20) run the same files the planner assigns them.'
+  source: manual
+  binds_ac:
+  - AC1
+  - AC4
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_host_retention_effect/test_host_retention_class_budgets.py tests/nodes/node_host_retention_effect/test_host_retention_uv_walk.py tests/nodes/node_host_installer_registry_units/test_host_retention_uv_cache_unit.py -q -p no:randomly --no-cov
+    cwd: .
+- id: dod-omn26109-level-with-dev-c0b1b61
+  description: 'the branch is level with dev at c0b1b61ce6; the retention unit tests, the installer registry unit tests and the host retention tick tests pass on a lab host at the pushed head, and shard 2 of 20 passes there with the shard plan unchanged.'
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_host_installer_registry_units/test_host_retention_uv_cache_unit.py tests/nodes/node_host_installer_registry_units/test_host_retention_uv_cache_launchd_unit.py tests/nodes/node_host_retention_effect/test_runtime_host_retention_tick.py -q -p no:randomly --no-cov
+    cwd: .
+- id: dod-omn26109-level-with-dev-2d69dc9
+  description: 'the branch is level with dev at 2d69dc9ce3; the retention node tests, the installer registry unit tests and the host retention tick tests pass on a lab host at the pushed head.'
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_host_installer_registry_units/test_host_retention_uv_cache_unit.py tests/nodes/node_host_installer_registry_units/test_host_retention_uv_cache_launchd_unit.py tests/nodes/node_host_retention_effect/test_runtime_host_retention_tick.py -q -p no:randomly --no-cov
+    cwd: .
+- id: dod-omn26109-level-with-dev-483a226
+  description: 'the branch is level with dev at 483a2267d5; the retention node tests, the installer registry unit tests and the host retention tick tests pass on a lab host at the pushed head.'
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_host_installer_registry_units/test_host_retention_uv_cache_unit.py tests/nodes/node_host_installer_registry_units/test_host_retention_uv_cache_launchd_unit.py tests/nodes/node_host_retention_effect/test_runtime_host_retention_tick.py -q -p no:randomly --no-cov
+    cwd: .
+- id: dod-omn26109-level-with-dev-96a9b81
+  description: 'the branch is level with dev at 96a9b811f1; the retention node tests, the installer registry unit tests and the host retention tick tests pass on a lab host at the pushed head.'
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_host_installer_registry_units/test_host_retention_uv_cache_unit.py tests/nodes/node_host_installer_registry_units/test_host_retention_uv_cache_launchd_unit.py tests/nodes/node_host_retention_effect/test_runtime_host_retention_tick.py -q -p no:randomly --no-cov
+    cwd: .
+- id: dod-omn26109-level-with-dev-9ebd20d
+  description: 'the branch is level with dev at 9ebd20d153; the retention node tests, the installer registry unit tests and the host retention tick tests pass on a lab host at the pushed head.'
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_host_installer_registry_units/test_host_retention_uv_cache_unit.py tests/nodes/node_host_installer_registry_units/test_host_retention_uv_cache_launchd_unit.py tests/nodes/node_host_retention_effect/test_runtime_host_retention_tick.py -q -p no:randomly --no-cov
+    cwd: .
+- id: dod-omn26109-level-with-dev-15fe6f6
+  description: 'the branch is level with dev at 15fe6f666f; the retention node tests, the installer registry unit tests and the host retention tick tests pass on a lab host at the pushed head.'
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_host_installer_registry_units/test_host_retention_uv_cache_unit.py tests/nodes/node_host_installer_registry_units/test_host_retention_uv_cache_launchd_unit.py tests/nodes/node_host_retention_effect/test_runtime_host_retention_tick.py -q -p no:randomly --no-cov
+    cwd: .
+- id: dod-omn26109-level-with-dev-7bd99b5
+  description: 'the branch is level with dev at 7bd99b5e07; the retention node tests, the installer registry unit tests and the host retention tick tests pass on a lab host at the pushed head.'
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_host_installer_registry_units/test_host_retention_uv_cache_unit.py tests/nodes/node_host_installer_registry_units/test_host_retention_uv_cache_launchd_unit.py tests/nodes/node_host_retention_effect/test_runtime_host_retention_tick.py -q -p no:randomly --no-cov
+    cwd: .
+- id: dod-omn26109-level-with-dev-2c2a720
+  description: 'the branch is level with dev at 2c2a720a9e; the retention node tests, the installer registry unit tests and the host retention tick tests pass on a lab host at the pushed head.'
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_host_installer_registry_units/test_host_retention_uv_cache_unit.py tests/nodes/node_host_installer_registry_units/test_host_retention_uv_cache_launchd_unit.py tests/nodes/node_host_retention_effect/test_runtime_host_retention_tick.py -q -p no:randomly --no-cov
+    cwd: .
+- id: dod-omn26109-level-with-dev-8d9fb67
+  description: 'the branch is level with dev at 8d9fb675a1; the retention node tests, the installer registry unit tests and the host retention tick tests pass on a lab host at the pushed head.'
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_host_installer_registry_units/test_host_retention_uv_cache_unit.py tests/nodes/node_host_installer_registry_units/test_host_retention_uv_cache_launchd_unit.py tests/nodes/node_host_retention_effect/test_runtime_host_retention_tick.py -q -p no:randomly --no-cov
+    cwd: .
+- id: dod-omn26109-dry-run-would-remove-lines
+  description: 'a dry run of the host retention tick prints one would_remove line per proposed item (class, path, bytes, action), so a dry run on a host names every path a real run would act on; a real run prints none.'
+  source: manual
+  binds_ac:
+  - AC4
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_host_retention_effect/test_runtime_host_retention_tick.py -q -p no:randomly --no-cov -k would_remove
+    cwd: .

@@ -50,6 +50,7 @@ REQUIRED_FALSE_PASS_CLASSES: tuple[str, ...] = (
 REQUIRED_GATE_CHECKS: tuple[str, ...] = (
     "accurate",
     "accurate_summary",
+    "causes_grounded",
     "cites_sources",
     "cites_specific_lines",
     "claims_grounded",
@@ -117,9 +118,7 @@ def _entry_errors(index: int, entry: object) -> tuple[str | None, list[str]]:
             f"{check_id}: declares no class; every check is a gate or a range"
         ]
     if check_class not in _CLASSES:
-        return check_id, [
-            f"{check_id}: class {check_class!r} is neither gate nor range"
-        ]
+        return check_id, [f"{check_id}: class {check_class!r} is not gate or range"]
     try:
         declaration = ModelCheckDeclaration.model_validate(entry)
     except ValidationError as exc:

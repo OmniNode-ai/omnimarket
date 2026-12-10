@@ -1,0 +1,175 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-26698"
+title: "Lane work orchestrator: first slice (the red-check loop as ordinary nodes)"
+summary: >-
+  The lane work orchestrator's overlay document has a typed model in the shared overlay documents package, merged
+  ahead of the node, so the node overlay document can be pinned to a merged
+  omnimarket revision that holds the model. The epic stays open; this change finishes none of its criteria.
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn26698-orchestrator-overlay-model-ahead"
+    statement: >-
+      The lane work orchestrator's overlay document has a typed model in omnimarket that its overlay can be pinned to
+      ahead of the node.
+    acceptance:
+      - id: "AC3"
+        statement: >-
+          spike 1 on four real red changes passes all six checks of the plan, including one workflow that went the whole loop to handed_off -- falsifier: the spike result section of the plan names six passes, each with its receipt, and one handed_off terminal on the terminal topic
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn26698-orch-overlay-model-bad-good"
+    description: >-
+      ModelLaneWorkOrchestratorOverlay validates a complete orchestrator overlay document and refuses a reducer
+      help_tiers key, a tier named twice and a missing proof_commands key. The test file fails at collection with
+      ModuleNotFoundError before the model module exists (known bad) and passes after (known good).
+    source: "manual"
+    binds_ac: ["AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/models/test_lane_work_orchestrator_overlay_document_omn26698.py -q --no-cov -n 0 -p no:randomly"
+        cwd: "."
+  - id: "dod-omn26698-overlay-model-integration-proof"
+    description: >-
+      Run the orchestrator overlay model tests on a lab host at the pushed head. This local completion proof carries
+      no hosted AC bindings.
+    source: "manual"
+    execution_scope: local_done_gate
+    checks:
+      - check_type: "command"
+        check_value: >-
+          env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --omnibase-path "${OMNI_HOME:?}"
+          --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)"
+          --lane dod-integration-proof-26698-model --kind test --timeout 600 --
+          uv run --frozen --no-editable pytest tests/unit/models/test_lane_work_orchestrator_overlay_document_omn26698.py
+          -q -n 0 --no-cov --refuse-skips -o pythonpath=
+        cwd: "."
+  - id: "dod-omn26698-duplicate-guard-shared-model-file"
+    description: >-
+      Step 1 of the first slice cannot open while open peers add the same model file. A model-only change whose added file is
+      byte-identical in an open peer is set aside with the peer named; a differing model file, a change that also carries a node
+      file, and an identical non-model file still refuse. The test file is new on this pull request.
+    source: "manual"
+    binds_ac: ["AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_pr_duplicate_guard_compute/test_pr_duplicate_guard_shared_model_file.py -q --no-cov -p no:randomly"
+        cwd: "${OMNI_HOME}/omnimarket"
+  - id: "dod-omn26698-duplicate-guard-integration-proof"
+    description: >-
+      Run the shared-model-file guard tests on a lab host at the pushed head. This local completion proof carries no hosted AC bindings.
+    source: "manual"
+    execution_scope: local_done_gate
+    checks:
+      - check_type: "command"
+        check_value: >-
+          env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --omnibase-path "${OMNI_HOME:?}"
+          --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)"
+          --lane dod-integration-proof-26698-guard --kind test --timeout 600 --
+          uv run --frozen --no-editable pytest tests/nodes/node_pr_duplicate_guard_compute/test_pr_duplicate_guard_shared_model_file.py
+          -q -n 0 --no-cov --refuse-skips -o pythonpath=
+        cwd: "."
+  - id: "dod-omn26698-spike3-replay-routes"
+    description: >-
+      The recorded CI logs of omnimarket#6573 (file shape ratchet), #7030 (overlay missing on the overlay store main) and #7030
+      (dod-verify) are classified and folded from red: fixing, help_requested and a named dod_verify_step_failed
+      kind that goes to diagnosing. A known bad (the stack head's contract and overlay) fails four of the replay
+      tests; the known good passes.
+    source: "manual"
+    binds_ac: ["AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_lane_work_reducer/test_spike3_replay.py -m unit -q -p no:randomly"
+        cwd: "${OMNI_HOME}/omnimarket"
+  - id: "dod-omn26698-spike3-classify-logs"
+    description: >-
+      The classifier names the #7030 dod-verify log dod_verify_step_failed and the #7030 overlay log
+      overlay_required, from the recorded job logs.
+    source: "manual"
+    binds_ac: ["AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_lane_work_event_classify_compute/test_lane_work_spike3_logs.py -m unit -q -p no:randomly"
+        cwd: "${OMNI_HOME}/omnimarket"
+  - id: "dod-omn26698-integration-proof"
+    description: >-
+      Run the reducer and classifier tests, including the spike 3 replay of the recorded #6573 and #7030 job logs,
+      on a lab host at the pushed head. This local completion proof carries no hosted AC bindings.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: >-
+          onex lab-work run
+          --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)"
+          --lane dod-integration-proof-26698 --kind test --
+          uv run --frozen pytest tests/unit/nodes/node_lane_work_reducer
+          tests/unit/nodes/node_lane_work_event_classify_compute
+          -m unit -q -n 0 --no-cov --refuse-skips
+        cwd: "."
+  - id: "dod-omn26698-overlay-pr-needed-edge"
+    description: >-
+      The recorded omnimarket#7030 overlay refusal log is classified overlay_pr_needed by the classifier's bootstrap overlay
+      and folds from red to help_requested in the lane work reducer, which also carries a blocked edge when help is exhausted.
+      The core pin carries the overlay_pr_needed event. A known bad (the rule naming another event) fails the replay test;
+      the known good passes. The test file is new on this pull request.
+    source: "manual"
+    binds_ac: ["AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_lane_work_reducer/test_overlay_pr_needed_replay.py tests/unit/nodes/node_lane_work_reducer/test_transitions.py -q --no-cov -p no:randomly"
+        cwd: "${OMNI_HOME}/omnimarket"
+  - id: "dod-omn26698-worker-brief-compute"
+    description: >-
+      The worker brief generator builds the brief file a lane work worker reads from the red change, the failing check and
+      the classifier's verdict, followed by the standing rules. A known good request yields every fact and rule; a handler
+      that drops the rules fails. The test file is new on this pull request.
+    source: "manual"
+    binds_ac: ["AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_lane_work_worker_brief_compute/test_golden_chain_lane_work_worker_brief_compute.py -q --no-cov -p no:randomly"
+        cwd: "${OMNI_HOME}/omnimarket"
+  - id: "dod-omn26698-start-worker-lab-unit"
+    description: >-
+      The orchestrator's start_worker step is published as one lab work unit on the lab-run command topic with the lane derived
+      from the workflow id; a second start for the same change publishes none; a start past the overlay's lane cap is refused
+      with lane_cap_reached and no workflow. The test file is new on this pull request.
+    source: "manual"
+    binds_ac: ["AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_lane_work_orchestrator/test_worker_start.py -q --no-cov -n 0 -p no:randomly"
+        cwd: "${OMNI_HOME}/omnimarket"
+  - id: "dod-omn26698-start-worker-launch-receipt"
+    description: >-
+      The launch unit's receipt is awaited: a failed launch (status failed, or completed with a non-zero exit) ends the workflow
+      blocked at once with the unit's own status, exit code and detail as the decision needed, instead of at the worker deadline;
+      a completed launch keeps the workflow waiting for worker_started; a receipt after the worker started folds nothing. The
+      commit sha and the four host paths come from the settings store document, and a start with one unset is refused with
+      worker_start_unset. The tests are new on this pull request.
+    source: "manual"
+    binds_ac: ["AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_lane_work_orchestrator/test_worker_start.py -k 'launch or unset or settings' -q --no-cov -n 0 -p no:randomly"
+        cwd: "${OMNI_HOME}/omnimarket"
+  - id: "dod-omn26698-start-node-path-flags"
+    description: >-
+      The remote lane start node's path flags (overlay, ledger, pool snapshot, brief) take environment references, so the
+      lane work orchestrator's start_worker argv can name the host path defaults it declares; a name the host does not set
+      stays as written. The node declares the on-demand command the start_worker step runs. The test file is new on this
+      pull request.
+    source: "manual"
+    binds_ac: ["AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest src/omnimarket/nodes/node_remote_lane_start_orchestrator/tests/test_remote_lane_start_path_flags.py -q --no-cov -n 0 -p no:randomly"
+        cwd: "${OMNI_HOME}/omnimarket"

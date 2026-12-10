@@ -74,6 +74,23 @@ def _host_unit_publish_topics(data: dict[str, object]) -> tuple[str, ...]:
     return tuple(sorted({e for e in entries if isinstance(e, str) and e}))
 
 
+def _externally_consumed_publish_topics(data: dict[str, object]) -> tuple[str, ...]:
+    """The event_bus publish topics a contract also lists in its externally_consumed_topics.
+
+    A consumer outside the runtime (an operator CLI) waits on each, so the apply makes sure it exists.
+    """
+    event_bus = data.get("event_bus")
+    external = data.get("externally_consumed_topics")
+    if not isinstance(event_bus, dict) or not isinstance(external, list):
+        return ()
+    published = event_bus.get("publish_topics")
+    if not isinstance(published, list):
+        return ()
+    return tuple(
+        sorted({e for e in external if isinstance(e, str) and e and e in published})
+    )
+
+
 def read_contract_facts(
     roots: Sequence[Path],
 ) -> tuple[ModelTopicProvisionContract, ...]:
@@ -138,6 +155,9 @@ def read_contract_facts(
                         else None
                     ),
                     host_unit_publish_topics=host_unit_topics,
+                    externally_consumed_publish_topics=_externally_consumed_publish_topics(
+                        data
+                    ),
                 )
             )
 

@@ -11,11 +11,15 @@ import ast
 import builtins
 import inspect
 import json
+from contextvars import Context
 from pathlib import Path
 from typing import Any
 
 import pytest
 import yaml
+from omnibase_infra.runtime.state_io.state_store_adapter import (
+    CONTEXTVAR_STATE_IO_ROWS,
+)
 
 from omnimarket.models.work_state_panel import ModelWorkStatePanelRow
 from omnimarket.nodes.node_work_state_panel_reducer import state_codec
@@ -79,6 +83,31 @@ def test_state_io_codec_roundtrip() -> None:
     assert problems_codec_roundtrip(held_row(), wire) == []
 
 
+def test_same_projector_dispatches_flush_their_own_rows() -> None:
+    key = "file_sources"
+    prior = held_row()
+    payload = encode(prior).decode("utf-8")
+    first_row = prior.model_copy(update={"epoch": 2})
+    second_row = prior.model_copy(update={"epoch": 3})
+    first, second = Context(), Context()
+    first.run(CONTEXTVAR_STATE_IO_ROWS.set, {key: (payload, 0)})
+    second.run(CONTEXTVAR_STATE_IO_ROWS.set, {key: (payload, 0)})
+    proxy = state_codec.get_default_proxy()
+    codec = state_codec.StateIoCodec()
+
+    first.run(proxy.__setitem__, key, first_row)
+    second.run(proxy.__setitem__, key, second_row)
+
+    first_payload = first.run(codec.flush, key)
+    assert first_payload is not None
+    assert decode(first_payload) == first_row
+    assert first.run(codec.flush, key) is None
+    second_payload = second.run(codec.flush, key)
+    assert second_payload is not None
+    assert decode(second_payload) == second_row
+    assert second.run(codec.flush, key) is None
+
+
 def test_control_wire_key_renamed() -> None:
     """Injected break `projector_renamed_on_the_wire`."""
     wire = event(100).model_dump(mode="json")
@@ -107,14 +136,14 @@ def problems_no_database(source_by_module: dict[str, str]) -> list[str]:
     return problems
 
 
-def test_reducer_reads_no_database() -> None:
+async def test_reducer_reads_no_database() -> None:
     sources = {
         m.__name__: inspect.getsource(m)
         for m in (handler_module, service_module, state_codec)
     }
     assert problems_no_database(sources) == []
     store = StateIoRowStore()
-    make_handler().handle(event(100))  # the ContextVar is unbound: a pure preview
+    await make_handler().handle(event(100))  # the ContextVar is unbound: a pure preview
     assert store.rows == {}
 
 
@@ -142,8 +171,8 @@ def test_control_handler_caching_the_epoch_in_memory() -> None:
     """Injected break `epoch_cached_in_instance_memory`: the restarted handler counts from 1."""
 
     class Caching(HandlerWorkStatePanelReducer):
-        def handle(self, request: Any) -> dict[str, Any]:
-            result = super().handle(request)
+        async def handle(self, request: Any) -> dict[str, Any]:
+            result = await super().handle(request)
             proxy = state_codec.get_default_proxy()
             row = proxy["file_sources"]
             proxy["file_sources"] = row.model_copy(update={"epoch": 1})

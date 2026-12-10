@@ -17,6 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictInt
 from omnimarket.handlers.node_overlay_reader import load_structured_overlay
 
 NODE_NAME = "node_deploy_agent_key_check_effect"
+DEFAULT_AGENT_KEY_FOLDER = "/shared/env"
 
 
 class ModelDeployAgentKeyCheckOverlay(BaseModel):
@@ -26,6 +27,12 @@ class ModelDeployAgentKeyCheckOverlay(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     agent_key_secret_env: str = Field(min_length=1, pattern=r"^[A-Z][A-Z0-9_]*$")
+    # Read only when the environment does not hold the key (OMN-19998): the key's name in the store when it differs from
+    # ``agent_key_secret_env``, and the store folder holding it (absent means ``DEFAULT_AGENT_KEY_FOLDER``). Names only.
+    agent_key_secret_key: str | None = Field(
+        default=None, min_length=1, pattern=r"^[A-Z][A-Z0-9_]*$"
+    )
+    agent_key_secret_folder: str | None = Field(default=None, pattern=r"^/")
     detail_max_chars: StrictInt = Field(ge=1)
 
 

@@ -26,6 +26,9 @@ requirements:
       - id: "DoD5"
         statement: |-
           DoD5: the binding rule accepts a merged ref on a repository's own default branch (origin/main for a repository whose default branch is main) and still refuses a ref on any other branch -- falsifier: test_failing_control_a_ref_off_the_default_branch_is_still_refused and test_failing_control_the_binding_refuses_origin_main_with_the_frozen_rule_and_accepts_it_now in the same file
+      - id: "DoD6"
+        statement: |-
+          DoD6: a binding refusal on a repository whose default branch is main names that repository's own branch (origin/main) in the open comment, and a refusal that carries no branch keeps the origin/dev wording -- falsifier: test_the_open_comment_names_the_branch_of_the_refused_checks_repository and test_failing_control_a_refusal_with_no_branch_keeps_the_dev_wording in tests/test_closeout_completion.py
 evidence_requirements:
   - kind: "tests"
     description: "Golden-chain, error-chain, parity and failing-control tests for the scope ranking."
@@ -101,3 +104,11 @@ dod_evidence:
         check_value: |-
           onex run-node node_dod_closeout_sweep_compute --input '{"kind": "scope_bundle", "date": "2026-11-08", "scope_candidates": [{"id": "OMN-1", "state": "In Review", "sources": ["started"], "last_closeout_comment_at": ""}, {"id": "OMN-2", "state": "In Review", "sources": ["started"], "last_closeout_comment_at": ""}, {"id": "OMN-3", "state": "In Review", "sources": ["started"], "last_closeout_comment_at": ""}, {"id": "OMN-4", "state": "In Review", "sources": ["started"], "last_closeout_comment_at": ""}, {"id": "OMN-5", "state": "In Review", "sources": ["started"], "last_closeout_comment_at": ""}, {"id": "OMN-6", "state": "In Review", "sources": ["started"], "last_closeout_comment_at": ""}], "scope_pr_state": [{"id": "OMN-1", "merged": ["omnimarket#1"], "open": [], "error": ""}, {"id": "OMN-2", "merged": ["omnimarket#1"], "open": [], "error": ""}, {"id": "OMN-3", "merged": ["omnimarket#1"], "open": [], "error": ""}, {"id": "OMN-4", "merged": ["omnimarket#1"], "open": [], "error": ""}, {"id": "OMN-5", "merged": ["omnimarket#1"], "open": [], "error": ""}, {"id": "OMN-6", "merged": ["omnimarket#1"], "open": [], "error": ""}], "scope_text_state": [], "scope_contract_state": [{"id": "OMN-1", "has_contract": true}, {"id": "OMN-2", "has_contract": true}, {"id": "OMN-3", "has_contract": false}, {"id": "OMN-4", "has_contract": false}, {"id": "OMN-5", "has_contract": false}, {"id": "OMN-6", "has_contract": false}], "max_candidates": 6}' | grep -q '"no_contract"'
         cwd: "${OMNI_HOME}/omnimarket"
+  - id: "dod-omn20655-refusal-names-repo-branch"
+    description: "A not-on-merged-dev refusal on a repository that merges to main names origin/main in the open comment, not origin/dev; a refusal that carries no branch keeps the dev wording."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/test_closeout_completion.py -q -p no:randomly -k 'branch_of_the_refused or no_branch_keeps'"
+        cwd: "${OMNI_HOME}/omnimarket"
+    binds_ac: ["DoD6"]

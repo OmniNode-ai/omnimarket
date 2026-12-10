@@ -14,17 +14,24 @@ uv target without a checksum; a platform mapped to the wrong uv build, or an
 unsupported one accepted; a missing tool reported late or not at all; a uv
 download that is run although its sha256 differs; a launcher another tool owns
 being overwritten; and (opt-in, real network) a clean install, reinstall or
-upgrade that leaves anything but onex and omni-agent on PATH.
+upgrade that leaves anything but onex on PATH, or an
+``onex update`` that does not move a real install, loses a setting or leaves
+the older dashboard serving.
 """
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
 import subprocess
 import tarfile
+import threading
 import tomllib
+import zipfile
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
@@ -102,6 +109,16 @@ def _script_value(name: str) -> str:
     match = re.search(rf'^{name}="([^"]*)"$', SCRIPT_TEXT, re.MULTILINE)
     assert match, name
     return match.group(1)
+
+
+def _path_without_onex() -> str:
+    """This machine's PATH without any onex it already has, which the installer
+    would rightly refuse to install beside."""
+    return os.pathsep.join(
+        entry
+        for entry in os.environ.get("PATH", "/usr/bin:/bin").split(os.pathsep)
+        if not any((Path(entry) / name).exists() for name in ("onex", "omni-agent"))
+    )
 
 
 @pytest.mark.unit
@@ -348,7 +365,7 @@ def test_install_reinstall_and_upgrade_for_real(tmp_path: Path) -> None:
     _stub(shadow, "uv", "exit 127")
     env = {
         "HOME": str(home),
-        "PATH": f"{shadow}{os.pathsep}{os.environ.get('PATH', '/usr/bin:/bin')}",
+        "PATH": f"{shadow}{os.pathsep}{_path_without_onex()}",
         "SHELL": "/bin/bash",
         "ONEX_INSTALL_FIND_LINKS": str(wheel.parent),
     }
@@ -357,12 +374,12 @@ def test_install_reinstall_and_upgrade_for_real(tmp_path: Path) -> None:
     first = _run(env, timeout=1800)
     assert first.returncode == 0, first.stderr
     assert "checksum verified" in first.stderr
-    assert {p.name for p in bin_dir.iterdir()} == {"onex", "omni-agent"}
+    assert {p.name for p in bin_dir.iterdir()} == {"onex"}
     assert "is not on your PATH yet" in first.stderr
 
     again = _run(env, timeout=1800)
     assert again.returncode == 0, again.stderr
-    assert {p.name for p in bin_dir.iterdir()} == {"onex", "omni-agent"}
+    assert {p.name for p in bin_dir.iterdir()} == {"onex"}
 
     uv_bin = shutil.which("uv")
     if uv_bin is None:
@@ -399,7 +416,177 @@ def test_install_reinstall_and_upgrade_for_real(tmp_path: Path) -> None:
     upgraded = _run({**env, "ONEX_INSTALL_FIND_LINKS": str(wheels)}, newer_script, 1800)
     assert upgraded.returncode == 0, upgraded.stderr
     assert f"omninode-onex=={newer}" in upgraded.stderr
-    assert {p.name for p in bin_dir.iterdir()} == {"onex", "omni-agent"}
+    assert {p.name for p in bin_dir.iterdir()} == {"onex"}
+
+
+def _build_customer_wheel(
+    root: Path, wheels: Path, version: str, market: str
+) -> list[str]:
+    """Build omninode-onex at ``version`` on the omnimarket built from this commit."""
+    text = (PACKAGE_DIR / "pyproject.toml").read_text(encoding="utf-8")
+    text, versions = re.subn(
+        r'^version = "[^"]*"$', f'version = "{version}"', text, flags=re.MULTILINE
+    )
+    text, pins = re.subn(r"omnimarket==[0-9a-z.]+", f"omnimarket=={market}", text)
+    assert (versions, pins) == (1, 1)
+    package = root / f"package-{version}"
+    package.mkdir()
+    (package / "pyproject.toml").write_text(text, encoding="utf-8")
+    built = subprocess.run(
+        ["uv", "build", "--wheel", "--out-dir", str(wheels), str(package)],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=600,
+    )
+    assert built.returncode == 0, built.stderr
+    return list(tomllib.loads(text)["project"]["dependencies"])
+
+
+class _QuietIndex(SimpleHTTPRequestHandler):
+    def log_message(self, format: str, *args: object) -> None:
+        return None
+
+
+@pytest.mark.e2e
+@pytest.mark.release_proof
+def test_onex_update_for_real(tmp_path: Path) -> None:
+    """Install, then update with the installed ``onex``: real uv, real packages.
+
+    Needs ONEX_TEST_ONEX_WHEEL with the omnimarket wheel of this commit beside
+    it. Both customer versions are built here, so nothing collides with PyPI.
+    ONEX_TEST_EVIDENCE names a file to write what was observed to.
+    """
+    supplied = os.environ.get("ONEX_TEST_ONEX_WHEEL")
+    if not supplied:
+        if os.environ.get("ONEX_E2E_REQUIRE_COMPLETE") == "1":
+            pytest.fail("Installer e2e requires ONEX_TEST_ONEX_WHEEL")
+        pytest.skip("Installer e2e requires ONEX_TEST_ONEX_WHEEL")
+    (market_wheel,) = Path(supplied).resolve().parent.glob("omnimarket-*.whl")
+    with zipfile.ZipFile(market_wheel) as archive:
+        assert any("node_onex_update_effect/cli.py" in n for n in archive.namelist())
+    market = market_wheel.name.split("-")[1]
+    old, new = "0.0.900", "0.0.901"
+    wheels = tmp_path / "wheels"
+    wheels.mkdir()
+    shutil.copy2(market_wheel, wheels / market_wheel.name)
+    _build_customer_wheel(tmp_path, wheels, old, market)
+
+    home = tmp_path / "home"
+    home.mkdir()
+    # No uv either, so the installer keeps a private one, and under a custom
+    # data directory, which the update has to find again.
+    data = home / "custom" / "data"
+    path = os.pathsep.join(
+        entry
+        for entry in _path_without_onex().split(os.pathsep)
+        if not (Path(entry) / "uv").exists()
+    )
+    env = {
+        "HOME": str(home),
+        "XDG_DATA_HOME": str(data),
+        "PATH": path,
+        "SHELL": "/bin/bash",
+        "ONEX_INSTALL_FIND_LINKS": str(wheels),
+    }
+    current = _script_value("ONEX_VERSION")
+    script = SCRIPT_TEXT.replace(f'ONEX_VERSION="{current}"', f'ONEX_VERSION="{old}"')
+    installed = _run(env, script, 1800)
+    assert installed.returncode == 0, installed.stderr
+    assert (data / "omninode" / "uv" / "uv").is_file(), installed.stderr
+    assert not (home / ".local" / "share" / "omninode").exists()
+    onex = home / "custom" / "bin" / "onex"
+    assert onex.exists(), installed.stderr
+    env["PATH"] = f"{onex.parent}{os.pathsep}{path}"
+
+    def onex_run(*args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [str(onex), *args],
+            env=env,
+            cwd=home,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=1800,
+        )
+
+    def dashboard_pid() -> int:
+        record = home / ".onex" / "dashboard.json"
+        return int(json.loads(record.read_text(encoding="utf-8"))["pid"])
+
+    before_version = onex_run("--version").stdout.strip()
+    for args in (("local", "init"), ("dashboard", "start")):
+        done = onex_run(*args)
+        assert done.returncode == 0, (args, done.stdout, done.stderr)
+    try:
+        old_pid = dashboard_pid()
+        settings = home / ".onex" / "w1-setting.yaml"
+        settings.write_text("kept: true\n", encoding="utf-8")
+        kept = {
+            path_.name: path_.read_bytes() for path_ in (home / ".onex").glob("*.y*ml")
+        }
+
+        requires = _build_customer_wheel(tmp_path, wheels, new, market)
+        package = tmp_path / "index" / "omninode-onex"
+        (package / new).mkdir(parents=True)
+        (package / "json").write_text(json.dumps({"info": {"version": new}}))
+        (package / new / "json").write_text(
+            json.dumps({"info": {"version": new, "requires_dist": requires}})
+        )
+        server = ThreadingHTTPServer(
+            ("127.0.0.1", 0), partial(_QuietIndex, directory=str(package.parent))
+        )
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        update = (
+            "update",
+            "--index-url",
+            f"http://127.0.0.1:{server.server_address[1]}",
+            "--find-links",
+            str(wheels),
+        )
+        try:
+            updated = onex_run(*update, "--yes")
+            again = onex_run(*update, "--yes")
+        finally:
+            server.shutdown()
+            server.server_close()
+        assert updated.returncode == 0, (updated.stdout, updated.stderr)
+        assert f"omninode-onex  {old} -> {new}" in updated.stdout
+        assert f"onex is now {new}" in updated.stdout
+        assert "dashboard was restarted" in updated.stdout, updated.stderr
+        assert again.returncode == 0, again.stderr
+        assert f"onex {new} is up to date" in again.stdout
+        after_version = onex_run("--version").stdout.strip()
+        assert new in after_version, after_version
+        new_pid = dashboard_pid()
+        assert new_pid != old_pid
+        assert onex_run("dashboard", "status").returncode == 0
+        assert {
+            path_.name: path_.read_bytes() for path_ in (home / ".onex").glob("*.y*ml")
+        } == kept
+    finally:
+        onex_run("dashboard", "stop")
+
+    evidence = os.environ.get("ONEX_TEST_EVIDENCE")
+    if evidence:
+        Path(evidence).write_text(
+            json.dumps(
+                {
+                    "installed_before": before_version,
+                    "installed_after": after_version,
+                    "dashboard_pid_before": old_pid,
+                    "dashboard_pid_after": new_pid,
+                    "settings_files_unchanged": sorted(kept),
+                    "update_output": updated.stdout.splitlines(),
+                    "second_run_output": again.stdout.splitlines(),
+                    "omnimarket_wheel": market_wheel.name,
+                },
+                indent=2,
+            )
+            + "\n",
+            encoding="utf-8",
+        )
 
 
 @pytest.mark.unit
@@ -411,5 +598,7 @@ def test_the_last_line_sends_the_customer_to_the_tui() -> None:
         if line.strip().startswith('say "Done.')
     ]
     assert len(last) == 1, last
-    assert "Run 'onex' to open ONEX" in last[0]
+    # Amended 2026-12-06 (OMN-26620, customer E2E: the product is "onex" in lowercase).
+    assert "Run 'onex' to open onex" in last[0]
+    assert "ONEX" not in last[0]
     assert "/config" in last[0]

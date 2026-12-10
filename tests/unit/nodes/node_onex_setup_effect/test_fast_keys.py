@@ -50,8 +50,17 @@ async def _run(keys: str) -> object:
         for _ in range(6):
             await pilot.pause()
         _burst(app, keys)
-        for _ in range(12):
-            await pilot.pause()
+        # A loaded runner opens screens later than a fixed count of pauses
+        # allows: wait until the screen has held still for 12 pauses in a row.
+        held, seen = 0, app.screen
+        for _ in range(400):
+            await pilot.pause(0.01)
+            if app.screen is seen:
+                held += 1
+                if held >= 12:
+                    break
+            else:
+                held, seen = 0, app.screen
         return app.screen
 
 

@@ -52,6 +52,8 @@ output_model:
 
 runtime_dispatch:
   external_trigger: python -m omnimarket.nodes.node_floor_cost_throughput_effect run, as the cost_throughput step of python -m omnimarket.nodes.node_factory_floor_publish_effect.
+  callers:
+    - path: src/omnimarket/nodes/node_factory_floor_publish_effect/contract.yaml
 
 event_bus:
   subscribe_topics: []

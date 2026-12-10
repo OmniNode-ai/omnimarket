@@ -273,6 +273,9 @@ def test_a_modified_tracked_file_is_dirty_and_blocks(
         is EnumEvidenceUnverifiableCause.PRODUCT_CLONE_FRESHNESS_UNKNOWN
     )
     assert result.product_clones[0].freshness is EnumProductCloneFreshness.DIRTY
+    # The reading names the modified path, so a dirty deployed clone can be
+    # traced to its cause instead of only counted.
+    assert "marker.txt" in (result.product_clones[0].detail or "")
 
 
 def test_untracked_files_are_not_dirt(

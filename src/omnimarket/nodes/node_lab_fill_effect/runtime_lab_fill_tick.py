@@ -82,11 +82,6 @@ from omnimarket.nodes.node_lab_fill_effect.protocols.local_lab_fill_live_work im
 )
 from omnimarket.nodes.node_lab_fill_effect.select_entry import main as run_select_entry
 from omnimarket.nodes.node_lab_fill_effect.tick_entry import main as run_tick_entry
-from omnimarket.nodes.node_lab_placement_compute.handlers.handler_lab_lane_priority import (
-    RedCheckSource,
-    load_priority_rules,
-    read_red_checks,
-)
 from omnimarket.nodes.node_lane_host_pool_snapshot_effect.handlers.adapter_snapshot_file import (
     StampedSnapshotFileLaneHostPool,
 )
@@ -316,14 +311,15 @@ def run_once(
     clock: Callable[[], datetime],
     selector: HandlerLabFillSelect | None = None,
     ticker: HandlerLabFillTick | None = None,
+    plan_only: bool = False,
     stdout: TextIO,
     stderr: TextIO,
-    red_check_readers: Mapping[str, RedCheckSource] | None = None,
 ) -> int:
     """One pass: the exit code. The tick runs only when every input was read.
 
-    OMN-26624: the delegation check results are read through ``red_check_readers`` (source name -> reader) in the
-    contract's order; with none wired the reading is unreadable, which the tick reports and never reads as green."""
+    ``plan_only`` (the plan step of the Temporal lab fill workflow) prints the tick request as one JSON line and
+    launches nothing; the tick entry runs it from stdin as the launch step.
+    """
     now = clock()
     try:
         hosts = _hosts_from_snapshot(overlay, clock)
@@ -347,14 +343,14 @@ def run_once(
         ledger_path=str(resolve_path(overlay.ledger_path)),
         brief_dir=str(resolve_path(overlay.brief_dir)),
         state_path=str(resolve_path(overlay.state_path)) if overlay.state_path else "",
-        red_check_reading=read_red_checks(
-            load_priority_rules(), red_check_readers or {}
-        ),
     )
     stderr.write(
         f"lab-fill unit: step={_STEP} hosts={len(hosts)} held={len(holds)}"
         f" free={sum(host.free for host in hosts)} work: {_work_line(reads)}\n"
     )
+    if plan_only:
+        stdout.write(request.model_dump_json() + "\n")
+        return 0
     if ticker is None:
         live = LiveWorkRows(rows)
         ticker = HandlerLabFillTick(
@@ -377,6 +373,11 @@ def _parser() -> argparse.ArgumentParser:
         PROBE_FLAG,
         action="store_true",
         help="Start check: exit 0 and print one status line without loading an overlay, reading the bus or writing a file",
+    )
+    parser.add_argument(
+        "--plan",
+        action="store_true",
+        help="Plan step only: print the tick request as one JSON line and launch nothing (the tick entry runs it)",
     )
     parser.add_argument(
         "--omni-home",
@@ -436,6 +437,7 @@ def main(
             clock=clock,
             selector=selector,
             ticker=ticker,
+            plan_only=args.plan,
             stdout=out,
             stderr=err,
         )

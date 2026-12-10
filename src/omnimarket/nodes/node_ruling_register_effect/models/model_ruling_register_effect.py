@@ -45,7 +45,11 @@ class ModelRulingRoute(BaseModel):
 
     kind: EnumRouteKind
     timeout_seconds: int = Field(ge=1, le=MAX_READ_TIMEOUT_SECONDS)
-    total_timeout_seconds: int = Field(ge=1, le=MAX_TOTAL_TIMEOUT_SECONDS)
+    # Absent from a document means the ceiling: the whole read stays bounded, and a document written before this key
+    # existed (the deployed settings held none until this change reached dev) still loads.
+    total_timeout_seconds: int = Field(
+        default=MAX_TOTAL_TIMEOUT_SECONDS, ge=1, le=MAX_TOTAL_TIMEOUT_SECONDS
+    )
     remote_argv_prefix: tuple[str, ...]
     local_hosts: tuple[str, ...]
     host_targets: dict[str, str]
