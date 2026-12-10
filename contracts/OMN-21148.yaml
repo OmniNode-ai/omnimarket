@@ -1,0 +1,60 @@
+schema_version: 1.0.0
+ticket_id: OMN-21148
+title: "On a machine that declares a secret store, every key is read from the store by reference; a check lists undeclared local credential rows"
+summary: "On a machine whose overlay names a secret store, the host-local credential table is not a source: a cred_localinstall_ row is never routed and is logged by name, a store miss refuses naming the store reference, and no key is stored on the machine. A machine with no secret_store block keeps its own database as its store. A pure credential drift node lists the undeclared cred_localinstall_ rows of one host. Rendering host delegation configuration from one source and checking declared models against served model lists are not part of this change."
+delivers: [AC4, AC5, AC6]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn21148-credential-by-store-reference
+    statement: On a machine that declares a store, a local install credential row never replaces the rung reference, a store miss refuses by name, and the undeclared rows of a host are listed by name.
+    acceptance:
+      - id: AC4
+        statement: "AC4: on a machine whose overlay names a store, with a stale cred_localinstall_openrouter_ row in the host-local database, the substituted route keeps llm.openrouter.api_key and logs the row name -- falsifier: uv run pytest tests/unit/delegation/test_omn21148_local_row_never_shadows_store_ref.py fails on the code before this change"
+      - id: AC6
+        statement: "AC6: on a machine whose overlay names a store, a store miss for llm.openrouter.api_key refuses naming its store reference although a local copy exists, and onex secret set stores nothing -- falsifier: uv run pytest tests/unit/delegation/test_omn21148_local_row_never_shadows_store_ref.py -k 'store_miss or no_key_is_written' fails on the code before this change"
+      - id: AC5
+        statement: "AC5: the host credential drift node names each cred_localinstall_ row a host holds and its declaration omits -- falsifier: uv run pytest tests/nodes/node_host_credential_drift_compute fails when an undeclared row reads working"
+evidence_requirements:
+  - kind: tests
+    description: The focused tests of this change pass at the pushed head.
+    command: uv run pytest tests/unit/delegation/test_omn21148_local_row_never_shadows_store_ref.py tests/nodes/node_host_credential_drift_compute -q --no-cov -n 0
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn21148-local-row-never-shadows-store-ref
+    description: "A stale local install row is ignored and named on a machine that declares a store; on a machine whose store is its own database the row still routes."
+    source: manual
+    binds_ac: [AC4]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/unit/delegation/test_omn21148_local_row_never_shadows_store_ref.py -q --no-cov -n 0
+        cwd: .
+  - id: dod-omn21148-store-miss-refuses-by-name
+    description: "On a machine that declares a store, a store miss refuses naming the store reference and never reads the local copy, and storing a key on the machine is refused."
+    source: manual
+    binds_ac: [AC6]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/unit/delegation/test_omn21148_local_row_never_shadows_store_ref.py -k "store_miss or no_key_is_written or store_answer" -q --no-cov -n 0
+        cwd: .
+  - id: dod-omn21148-credential-drift-lists-undeclared
+    description: "The drift node names each undeclared cred_localinstall_ row of a host, reads working for a declared row, and refuses another host's measurement."
+    source: manual
+    binds_ac: [AC5]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_host_credential_drift_compute -q --no-cov -n 0
+        cwd: .
+
+  - id: dod-omn21148-integration-proof
+    description: "Run the route and drift tests on a lab host at the pushed head; the local Done gate runs this unbound check."
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-21148 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/delegation/test_omn21148_local_row_never_shadows_store_ref.py tests/nodes/node_host_credential_drift_compute -q --no-cov
+        cwd: .
