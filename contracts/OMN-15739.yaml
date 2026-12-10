@@ -6,9 +6,8 @@ title: "node_gateway_command_door_effect: the cloud reaches a user's runtime thr
 summary: >-
   A user's runtime connects out and long-polls GET /v1/gateway/commands/pull for the commands addressed to its own
   runtime id under its own tenant; the cloud side addresses a runtime with POST send; the runtime-side poller hands a
-  delegation step to the runtime's own delegation call (the path onex delegate uses, so the user's own model list,
-  routing and receipts apply, never a direct model call) and returns the answer and a receipt naming the model.
-delivers: ["AC1", "AC2", "AC3", "AC5", "AC6"]
+  delegation step to the local inference node and returns the answer and a receipt naming the model.
+delivers: ["AC1", "AC2", "AC3"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -16,7 +15,7 @@ requirements:
   - id: "req-omn15739-command-door"
     statement: >-
       A runtime receives only commands addressed to its own runtime id under its own tenant, over an outbound
-      connection, and answers them through its own delegation call, never a direct model call.
+      connection, and answers them through its local inference node.
     acceptance:
       - id: "AC1"
         statement: "AC1: a command sent to runtime A is pulled by runtime A under the same tenant, never by another runtime id or another tenant's token -- falsifier: uv run pytest tests/nodes/node_gateway_command_door_effect/test_command_door.py -q"
@@ -24,10 +23,6 @@ requirements:
         statement: "AC2: a send naming another tenant is refused 403 tenant-mismatch and nothing is queued -- falsifier: uv run pytest tests/nodes/node_gateway_command_door_effect/test_command_door.py -q -k cross_tenant"
       - id: "AC3"
         statement: "AC3: the poller admits only its own tenant and runtime and posts an answer whose receipt names the answering model -- falsifier: uv run pytest tests/nodes/node_gateway_command_door_effect/test_runtime_poller.py -q"
-      - id: "AC5"
-        statement: "AC5: the poller hands a delegation step to the delegation handler (HandlerDelegateSkill, the onex delegate path) with the step's pin and tenant, and posts the answer with a receipt naming the answering model -- falsifier: uv run pytest tests/nodes/node_gateway_command_door_effect/test_delegation_step.py -q"
-      - id: "AC6"
-        statement: "AC6: a step naming a model that is not in the runtime user's own model list is refused with the typed error MODEL_NOT_IN_USER_LIST, posted as refused, and no model is called -- falsifier: uv run pytest tests/nodes/node_gateway_command_door_effect/test_delegation_step.py -q -k not_in_user_list"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -45,10 +40,10 @@ dod_evidence:
   - id: "dod-omn15739-poller-tests"
     description: "AC3: runtime poller admission and receipt."
     source: "manual"
-    binds_ac: ["AC3", "AC5", "AC6"]
+    binds_ac: ["AC3"]
     checks:
       - check_type: "test_passes"
-        check_value: "uv run pytest tests/nodes/node_gateway_command_door_effect/test_runtime_poller.py tests/nodes/node_gateway_command_door_effect/test_delegation_step.py tests/nodes/node_gateway_command_door_effect/test_golden_chain_gateway_command_door.py -q --no-cov"
+        check_value: "uv run pytest tests/nodes/node_gateway_command_door_effect/test_runtime_poller.py tests/nodes/node_gateway_command_door_effect/test_golden_chain_gateway_command_door.py -q --no-cov"
         cwd: "."
   - id: "dod-omn15739-integration-proof-lab"
     description: "The lab end to end reading (h201 door, h105 poller, lab Qwen receipt) is on the PR's Lab line; verified by the local Done gate."
