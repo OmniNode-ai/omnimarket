@@ -1207,3 +1207,14 @@ events:
         description: "An agent message: from, to, thread, kind, text, sent_at, platform"
     partition_key_field: thread
     required_fields: [from, to, thread, kind, text, sent_at, platform]
+
+  # OMN-26657: one reading of every lab_hosts row from Prometheus, emitted by the host observability node's scheduled
+  # readback. Host names, verdicts and reading ages only; never a credential.
+  lab_host_health.read:
+    node_owned: true
+    fan_out:
+      - topic: "onex.evt.omnimarket.lab-host-health-read.v1"
+        tier: telemetry
+        description: "A lab host health reading: read_at, covered, total and one verdict with its age per lab_hosts row"
+    partition_key_field: job_name
+    required_fields: [read_at, job_name, covered, total, hosts]

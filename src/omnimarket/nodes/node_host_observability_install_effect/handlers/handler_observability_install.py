@@ -17,6 +17,7 @@ import sys
 import urllib.parse
 import urllib.request
 from collections.abc import Callable, Mapping, Sequence
+from datetime import UTC, datetime
 from pathlib import Path
 
 import yaml
@@ -27,6 +28,15 @@ from omnimarket.handlers.node_overlay_reader import (
 )
 from omnimarket.handlers.overlay_keys import resolve_lab_hosts_table
 from omnimarket.models.overlay_keys.model_overlay_documents import ModelLabHostsTable
+from omnimarket.nodes.node_event_emit_effect.handlers.handler_event_emit_effect import (
+    HandlerEventEmitEffect,
+)
+from omnimarket.nodes.node_event_emit_effect.models.model_emit_request import (
+    ModelEmitRequest,
+)
+from omnimarket.nodes.node_event_emit_effect.models.model_emit_result import (
+    ModelEmitResult,
+)
 from omnimarket.nodes.node_host_observability_install_effect.handlers.render_observability import (
     PROCESS_CPU,
     PROMETHEUS_CONFIG,
@@ -48,10 +58,23 @@ NODE_NAME = "node_host_observability_install_effect"
 OVERLAY_ENV = "ONEX_HOST_OBSERVABILITY_OVERLAY"
 CONTAINER_UNITS_MODULE = "omnimarket.nodes.node_host_installer_container_units"
 UNITS_OVERLAY_NAME = "container-units.overlay.yaml"
+CONTRACT_PATH = Path(__file__).resolve().parents[1] / "contract.yaml"
+READING_EVENT_TYPE = "lab_host_health.read"
 
 Runner = Callable[[Sequence[str]], "subprocess.CompletedProcess[str]"]
 HttpGet = Callable[[str], str]
 HostsReader = Callable[[str], ModelLabHostsTable]
+Emitter = Callable[[ModelEmitRequest], ModelEmitResult]
+Clock = Callable[[], datetime]
+
+
+def emit_to_bus(request: ModelEmitRequest) -> ModelEmitResult:
+    """Hand one event to the event emit node, which spools it durably and publishes it."""
+    return HandlerEventEmitEffect().handle(request)
+
+
+def utc_now() -> datetime:
+    return datetime.now(UTC)
 
 
 def run_command(command: Sequence[str]) -> subprocess.CompletedProcess[str]:
@@ -88,7 +111,11 @@ class HandlerObservabilityInstall:
         hosts: HostsReader = read_hosts,
         python: str = sys.executable,
         environ: Mapping[str, str] | None = None,
+        emit: Emitter = emit_to_bus,
+        now: Clock = utc_now,
     ) -> None:
+        self.emit = emit
+        self.now = now
         self.run = run
         self.get = get
         self.hosts = hosts
@@ -122,7 +149,9 @@ class HandlerObservabilityInstall:
             )
         uncovered = tuple(name for name in names if name not in overlay.targets)
         if request.mode == "readback":
-            return self._readback(overlay, names, uncovered, tuple(collaborator))
+            return self._readback(
+                overlay, names, uncovered, tuple(collaborator), request.emit_to_bus
+            )
         units = units_for_host(overlay, request.host_name)
         if not units:
             return ModelObservabilityInstallResult(
@@ -335,6 +364,7 @@ class HandlerObservabilityInstall:
         names: list[str],
         uncovered: tuple[str, ...],
         excluded: tuple[str, ...] = (),
+        emit_to_bus: bool = False,
     ) -> ModelObservabilityInstallResult:
         prom = overlay.prometheus
         base = f"http://{prom.address}:{prom.port}/api/v1/query"
@@ -351,30 +381,77 @@ class HandlerObservabilityInstall:
                 uncovered_hosts=uncovered,
             )
         lines: list[str] = []
+        hosts: list[dict[str, object]] = []
         good = 0
         for name in names:
             if name in uncovered:
                 lines.append(f"NO TARGET {name}")
+                hosts.append(
+                    {"host": name, "verdict": "NO TARGET", "age_seconds": None}
+                )
                 continue
             is_up, seconds = up.get(name), age.get(name)
             if is_up != 1.0 or seconds is None:
                 lines.append(f"DOWN {name} up={is_up} age={seconds}")
+                hosts.append({"host": name, "verdict": "DOWN", "age_seconds": seconds})
             elif seconds > overlay.max_reading_age_seconds:
                 lines.append(f"STALE {name} age={seconds:.0f}s")
+                hosts.append({"host": name, "verdict": "STALE", "age_seconds": seconds})
             else:
                 good += 1
                 lines.append(f"READ {name} up=1 age={seconds:.0f}s")
+                hosts.append({"host": name, "verdict": "READ", "age_seconds": seconds})
         lines += [f"EXCLUDED {name} (a collaborator's machine)" for name in excluded]
         lines += self._top_processes(overlay, base, names)
         lines.append(
             f"COVERED {good} of {len(names)} lab_hosts rows "
             f"(reading at most {overlay.max_reading_age_seconds} s old)"
         )
+        code = 0 if good == len(names) else 1
+        stderr = ""
+        if emit_to_bus:
+            emitted = self._emit_reading(overlay, hosts, good)
+            if emitted:
+                code, stderr = max(code, 2), emitted
+            else:
+                lines.append("EMITTED the reading to the bus")
         return ModelObservabilityInstallResult(
-            exit_code=0 if good == len(names) else 1,
+            exit_code=code,
             stdout="\n".join(lines) + "\n",
+            stderr=stderr,
             uncovered_hosts=uncovered,
         )
+
+    def _emit_reading(
+        self,
+        overlay: ModelObservabilityOverlay,
+        hosts: list[dict[str, object]],
+        good: int,
+    ) -> str:
+        """Put one typed reading of every lab_hosts row on the bus; returns the refusal text, empty when it went."""
+        read_at = self.now().isoformat()
+        payload = {
+            "read_at": read_at,
+            "max_reading_age_seconds": overlay.max_reading_age_seconds,
+            "job_name": overlay.prometheus.job_name,
+            "covered": good,
+            "total": len(hosts),
+            "hosts": hosts,
+        }
+        try:
+            done = self.emit(
+                ModelEmitRequest(
+                    event_type=READING_EVENT_TYPE,
+                    payload=payload,
+                    correlation_id=read_at,
+                    partition_key=overlay.prometheus.job_name,
+                )
+            )
+        except Exception as exc:  # The emit boundary refuses with a typed error; the reading stays printed.
+            return f"EMIT-FAILED {type(exc).__name__}: {exc}\n"
+        if not done.published:
+            return "EMIT-SPOOLED the reading is queued, not yet published\n"
+        return ""
 
     def _top_processes(
         self, overlay: ModelObservabilityOverlay, base: str, names: list[str]

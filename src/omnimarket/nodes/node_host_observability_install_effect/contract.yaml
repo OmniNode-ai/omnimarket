@@ -27,10 +27,30 @@ entrypoint:
   name: NodeHostObservabilityInstallEffect
   module: omnimarket.nodes.node_host_observability_install_effect.node
 runtime_dispatch:
-  # An operator or a lane runs the installer for one lab host; there is no schedule, the command below is the whole trigger.
+  # An operator or a lane runs the installer for one lab host with the command below. The scheduled readback is the schedule
+  # block: `schedule install` renders a systemd user timer that runs `readback --emit` and puts the reading on the bus.
   on_demand:
     command: uv run python -m omnimarket.nodes.node_host_observability_install_effect install --host <host_name> --overlay <overlay.yaml>
     owner: OmniNode Platform Team
+event_bus:
+  subscribe_topics: []
+  publish_topics:
+  - onex.evt.omnimarket.lab-host-health-read.v1
+# The runtime principal publishes the reading; nothing in this repository subscribes to it.
+broker_acl_grants:
+  - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.lab-host-health-read.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.lab-host-health-read.v1, operation: DESCRIBE}
+      - {resource_type: CLUSTER, pattern: LITERAL, name: kafka-cluster, operation: IDEMPOTENT_WRITE}
+externally_consumed_topics:
+  - onex.evt.omnimarket.lab-host-health-read.v1
+# The scheduled readback: every interval_seconds the observer host reads each lab_hosts row from Prometheus and emits one reading.
+schedule:
+  unit_name: onex-host-observability-readback
+  state_directory: .onex_state/host-observability
+  timeout_seconds: 50
+  interval_seconds: 30
 execution:
   deterministic: false
   side_effects: true

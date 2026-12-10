@@ -33,6 +33,7 @@ class ModelObservabilityInstallRequest(_Frozen):
     mode: Mode
     overlay_file: str = ""
     hosts_file: str = ""
+    emit_to_bus: bool = False
 
 
 class ModelObservabilityInstallResult(_Frozen):

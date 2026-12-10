@@ -5,6 +5,8 @@ schema_version: "1.0.0"
 ticket_id: "OMN-26657"
 title: "Prometheus and Grafana show every lab host's health on one page: first slice, the installer node, two hosts"
 summary: "A host observability installer node renders Prometheus, alert rules and one Grafana page from settings and the lab_hosts table, installs the containers through the container unit installer node, and reads back every lab_hosts row's reading age from Prometheus. First slice: AC1 and AC3 for two hosts, with AC5 for the installer. AC2 and AC4 are not met by this slice."
+delivers:
+- AC1
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -86,6 +88,15 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/unit/models/test_observability_overlay_launchd_omn26662.py tests/nodes/node_host_observability_install_effect/test_observability_textfile_and_macos.py -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn26657-ac1-scheduled-readback-on-bus
+  description: 'AC1 (freshness half): a scheduled readback puts one typed reading of every lab_hosts row (verdict and age) on the bus under the topic its contract declares; a refused or spooled emit is never exit 0; the systemd user timer renders from the contract interval (at most 30 s, so a reading stays under the 60 s bound), a dry run writes nothing, an install writes both units and enables the timer, and uninstall removes them.'
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_host_observability_install_effect/test_observability_scheduled_reading.py -q -n 0 --no-cov -p no:cacheprovider
     cwd: .
 - id: dod-omn26657-integration-proof
   description: 'Integration proof on a live surface: the node suite at the pushed head runs on a lab host and exits 0. Hosted CI cannot reach the lab, so only the local Done gate runs this unbound check.'
