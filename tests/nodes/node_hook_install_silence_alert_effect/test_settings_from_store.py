@@ -15,6 +15,10 @@ from typing import Any
 import pytest
 import yaml
 
+from omnimarket.models.lab_alarm_delivery import (
+    ModelLabAlarmDeliveryRequest,
+    ModelLabAlarmDeliveryResult,
+)
 from omnimarket.nodes.node_hook_install_silence_alert_effect.handlers import (
     HandlerHookInstallSilenceAlert,
 )
@@ -125,7 +129,7 @@ def test_the_handler_reads_the_store_on_every_request() -> None:
         clock=lambda: now,
         events_reader=_Empty(),
         ledger_reader=_Empty(),
-        alarm=_Alarm(),  # type: ignore[arg-type]
+        alarm=_Alarm(),
     )
     first = handler.handle(ModelHookInstallSilenceTrigger())
     quiet["value"] = 60
@@ -142,5 +146,7 @@ class _Empty:
 
 
 class _Alarm:
-    def deliver(self, _request: object) -> object:
+    def handle(
+        self, _request: ModelLabAlarmDeliveryRequest
+    ) -> ModelLabAlarmDeliveryResult:
         raise AssertionError("no alarm is delivered for an empty install list")
