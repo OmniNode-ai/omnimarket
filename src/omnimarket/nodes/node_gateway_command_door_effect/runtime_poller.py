@@ -1,33 +1,37 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""The runtime-side poller: connects OUT to the door, admits a pulled delegation step, hands it to the local inference
-node and posts the answer and receipt back. It opens no listening socket.
+"""The runtime-side poller: connects OUT to the door, admits a pulled delegation step, hands it to the runtime's own
+delegation call (the path ``onex delegate`` uses; see delegation_step.py) and posts the answer and receipt back. It
+makes no model call itself and opens no listening socket.
 
 Admission is the second tenant layer (the door is the first): an envelope whose tenant or target runtime is not this
 runtime's own is refused and posted back as `refused`, and nothing reaches the inference node. The envelope carries no
-inference endpoint or key; those are this runtime's own configuration.
+inference endpoint or key; those are this runtime's own configuration, as is the user's model list.
 """
 
 from __future__ import annotations
 
 import json
+import os
+import sys
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any, Protocol
 
+from pydantic import ValidationError
+
+from omnimarket.nodes.node_gateway_command_door_effect.delegation_step import (
+    DelegationStepFailedError,
+    ModelDelegationStep,
+    ModelNotInUserListError,
+    ProtocolDelegationStepCall,
+)
+
 ALLOWED_KIND = "delegation-request"
-
-
-class ProtocolLocalInference(Protocol):
-    """This runtime's own inference node: one chat completion in, an answer and its facts out."""
-
-    def complete(
-        self, messages: list[dict[str, Any]], max_tokens: int
-    ) -> dict[str, Any]: ...
 
 
 class ProtocolDoorTransport(Protocol):
@@ -74,14 +78,14 @@ class RuntimePoller:
         self,
         *,
         transport: ProtocolDoorTransport,
-        inference: ProtocolLocalInference,
+        delegation: ProtocolDelegationStepCall,
         runtime_id: str,
         tenant_id: str,
         wait_s: float = 20.0,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._t = transport
-        self._inference = inference
+        self._delegation = delegation
         self._runtime_id = runtime_id
         self._tenant_id = tenant_id
         self._wait = wait_s
@@ -99,7 +103,9 @@ class RuntimePoller:
             return "payload-invalid"
         if payload.get("tenant_id", self._tenant_id) != self._tenant_id:
             return "tenant-mismatch"
-        if not isinstance(payload.get("messages"), list) or not payload["messages"]:
+        try:
+            ModelDelegationStep.model_validate(payload)
+        except ValidationError:
             return "payload-invalid"
         return None
 
@@ -131,30 +137,52 @@ class RuntimePoller:
                 }
             )
             return PollOutcome("refused", command_id, refusal)
-        payload = command["payload"]
+        step = ModelDelegationStep.model_validate(command["payload"])
         started = self._clock()
         try:
-            out = self._inference.complete(
-                list(payload["messages"]), int(payload.get("max_tokens", 512))
+            out = self._delegation.call(
+                step,
+                tenant_id=self._tenant_id,
+                correlation_id=command.get("correlation_id"),
             )
+        except ModelNotInUserListError as exc:
+            self._post(
+                {
+                    "command_id": command_id,
+                    "runtime_id": self._runtime_id,
+                    "status": "refused",
+                    "error": exc.code,
+                    "receipt": {
+                        "requested_model": exc.requested_model,
+                        "user_models": list(exc.user_models),
+                        "correlation_id": command.get("correlation_id"),
+                        "tenant_id": self._tenant_id,
+                        "target_runtime_id": self._runtime_id,
+                        "gateway_direction": "cloud-to-local",
+                    },
+                }
+            )
+            return PollOutcome("refused", command_id, exc.code)
         except Exception as exc:
+            detail = exc.reason if isinstance(exc, DelegationStepFailedError) else ""
             self._post(
                 {
                     "command_id": command_id,
                     "runtime_id": self._runtime_id,
                     "status": "error",
-                    "error": f"inference-failed: {type(exc).__name__}",
+                    "error": f"delegation-failed: {detail or type(exc).__name__}",
                 }
             )
-            return PollOutcome("error", command_id, "inference-failed")
+            return PollOutcome("error", command_id, "delegation-failed")
         receipt = {
             "answering_backend": "customer_local",
-            "answering_model": out["model"],
-            "finish_reason": out.get("finish_reason"),
-            "prompt_tokens": out.get("prompt_tokens"),
-            "completion_tokens": out.get("completion_tokens"),
+            "answering_model": out.model,
+            "backend_id": out.backend_id,
+            "finish_reason": out.finish_reason,
+            "prompt_tokens": out.prompt_tokens,
+            "completion_tokens": out.completion_tokens,
             "latency_s": round(self._clock() - started, 3),
-            "cost": 0,
+            "cost": out.cost_usd,
             "correlation_id": command.get("correlation_id"),
             "tenant_id": self._tenant_id,
             "origin_subject": command.get("origin_subject"),
@@ -167,8 +195,75 @@ class RuntimePoller:
                 "command_id": command_id,
                 "runtime_id": self._runtime_id,
                 "status": "ok",
-                "answer": out["answer"],
+                "answer": out.answer,
                 "receipt": receipt,
             }
         )
         return PollOutcome("answered", command_id)
+
+
+def main(
+    argv: list[str] | None = None, environ: Mapping[str, str] | None = None
+) -> int:
+    """Run the poller on a user's runtime: ``python -m omnimarket.nodes.node_gateway_command_door_effect.runtime_poller``.
+
+    Every value is the runtime's own configuration and is read from the environment: the door's base URL, the file the
+    bearer token is read from (never an argument, which ``ps`` shows), the runtime id and the tenant. The model call is
+    ``HandlerDelegationStepCall``, so the runtime's own model list and routing answer each step. ``--once`` polls until
+    one command has been handled (or the wait lapses once with none) and exits; without it the poller runs until stopped.
+    """
+    import argparse
+    from pathlib import Path
+
+    from omnimarket.nodes.node_gateway_command_door_effect.delegation_step import (
+        HandlerDelegationStepCall,
+    )
+
+    env = os.environ if environ is None else environ
+    parser = argparse.ArgumentParser(prog="runtime_poller")
+    parser.add_argument("--once", action="store_true")
+    args = parser.parse_args(argv)
+    missing = [
+        k
+        for k in (
+            "GATEWAY_DOOR_URL",
+            "GATEWAY_DOOR_TOKEN_FILE",
+            "GATEWAY_RUNTIME_ID",
+            "GATEWAY_TENANT_ID",
+        )
+        if not env.get(k)
+    ]
+    if missing:
+        sys.stderr.write(f"runtime_poller: missing environment: {', '.join(missing)}\n")
+        return 2
+    token = Path(env["GATEWAY_DOOR_TOKEN_FILE"]).read_text(encoding="utf-8").strip()
+    poller = RuntimePoller(
+        transport=HttpDoorTransport(env["GATEWAY_DOOR_URL"], token),
+        delegation=HandlerDelegationStepCall(),
+        runtime_id=env["GATEWAY_RUNTIME_ID"],
+        tenant_id=env["GATEWAY_TENANT_ID"],
+        wait_s=float(env.get("GATEWAY_POLL_WAIT_S", "20")),
+    )
+    while True:
+        outcome = poller.poll_once()
+        sys.stdout.write(
+            json.dumps(
+                {
+                    "state": outcome.state,
+                    "command_id": outcome.command_id,
+                    "reason": outcome.reason,
+                }
+            )
+            + "\n"
+        )
+        sys.stdout.flush()
+        if args.once and outcome.state != "idle":
+            return 0 if outcome.state == "answered" else 1
+        if args.once:
+            return 3
+        if outcome.state == "error":
+            time.sleep(2.0)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

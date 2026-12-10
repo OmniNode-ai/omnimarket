@@ -6,6 +6,10 @@ from __future__ import annotations
 
 from typing import Any
 
+from omnimarket.nodes.node_gateway_command_door_effect.delegation_step import (
+    ModelDelegationStep,
+    ModelDelegationStepAnswer,
+)
 from omnimarket.nodes.node_gateway_command_door_effect.runtime_poller import (
     RuntimePoller,
 )
@@ -26,21 +30,26 @@ class FakeTransport:
         return 202, {}
 
 
-class FakeInference:
-    def __init__(self) -> None:
-        self.calls: list[list[dict[str, Any]]] = []
+class FakeDelegation:
+    """The runtime's own delegation call: one step in, one answer naming the model out."""
 
-    def complete(
-        self, messages: list[dict[str, Any]], max_tokens: int
-    ) -> dict[str, Any]:
-        self.calls.append(messages)
-        return {
-            "answer": "pong",
-            "model": "Qwen4-35B-A3B",
-            "finish_reason": "stop",
-            "prompt_tokens": 3,
-            "completion_tokens": 1,
-        }
+    def __init__(self) -> None:
+        self.calls: list[ModelDelegationStep] = []
+
+    def call(
+        self, step: ModelDelegationStep, *, tenant_id: str, correlation_id: str | None
+    ) -> ModelDelegationStepAnswer:
+        self.calls.append(step)
+        return ModelDelegationStepAnswer(
+            answer="pong",
+            model="Qwen4-35B-A3B",
+            backend_id="local-coder",
+            finish_reason="completed",
+            prompt_tokens=3,
+            completion_tokens=1,
+            cost_usd=0.0,
+            latency_ms=12,
+        )
 
 
 def command(**over: Any) -> dict[str, Any]:
@@ -52,46 +61,59 @@ def command(**over: Any) -> dict[str, Any]:
         "target_runtime_id": "rt-1",
         "origin_subject": "s",
         "delivery_count": 1,
-        "payload": {"messages": [{"role": "user", "content": "ping"}]},
+        "payload": {"prompt": "ping", "task_type": "reasoning"},
     }
     base.update(over)
     return base
 
 
-def poller(t: FakeTransport, i: FakeInference) -> RuntimePoller:
+def poller(t: FakeTransport, i: FakeDelegation) -> RuntimePoller:
     return RuntimePoller(
-        transport=t, inference=i, runtime_id="rt-1", tenant_id="T1", wait_s=0
+        transport=t, delegation=i, runtime_id="rt-1", tenant_id="T1", wait_s=0
     )
 
 
 def test_answers_with_a_receipt_naming_the_model() -> None:
-    t, i = FakeTransport(command()), FakeInference()
+    t, i = FakeTransport(command()), FakeDelegation()
     assert poller(t, i).poll_once().state == "answered"
     post = t.posts[0]
     assert post["status"] == "ok"
     assert post["answer"] == "pong"
     assert post["receipt"]["answering_model"] == "Qwen4-35B-A3B"
-    assert post["receipt"]["finish_reason"] == "stop"
+    assert post["receipt"]["finish_reason"] == "completed"
+    assert post["receipt"]["backend_id"] == "local-coder"
     assert post["receipt"]["correlation_id"] == "corr"
 
 
 def test_idle_when_nothing_is_pulled() -> None:
-    t, i = FakeTransport(None), FakeInference()
+    t, i = FakeTransport(None), FakeDelegation()
     assert poller(t, i).poll_once().state == "idle"
     assert t.posts == []
     assert i.calls == []
 
 
 def test_foreign_tenant_or_runtime_is_refused_before_inference() -> None:
-    foreign = {"tenant_id": "T2", "messages": [{"role": "user", "content": "x"}]}
+    foreign = {"tenant_id": "T2", "prompt": "x", "task_type": "reasoning"}
     for over, reason in (
         ({"tenant_id": "T2"}, "tenant-mismatch"),
         ({"target_runtime_id": "rt-9"}, "runtime-mismatch"),
         ({"payload": foreign}, "tenant-mismatch"),
         ({"kind": "shell"}, "kind-not-allowed"),
     ):
-        t, i = FakeTransport(command(**over)), FakeInference()
+        t, i = FakeTransport(command(**over)), FakeDelegation()
         out = poller(t, i).poll_once()
         assert (out.state, out.reason) == ("refused", reason)
         assert i.calls == []
         assert t.posts[0]["status"] == "refused"
+
+
+def test_a_payload_without_a_prompt_is_refused_before_delegation() -> None:
+    t, i = (
+        FakeTransport(
+            command(payload={"messages": [{"role": "user", "content": "x"}]})
+        ),
+        FakeDelegation(),
+    )
+    out = poller(t, i).poll_once()
+    assert (out.state, out.reason) == ("refused", "payload-invalid")
+    assert i.calls == []

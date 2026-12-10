@@ -57,6 +57,8 @@ dependencies: []
 capabilities:
   - name: "gateway_command_door_long_poll"
     description: "Serve the runtime's outbound long-poll for commands addressed to it."
+  - name: "gateway_command_door_delegation_step"
+    description: "The runtime poller hands a pulled delegation step to the runtime's own delegation call (HandlerDelegateSkill), refuses a model outside the user's own model list with MODEL_NOT_IN_USER_LIST, and posts the answer with a receipt naming the model."
   - name: "gateway_command_door_tenant_scope"
     description: "Bind the tenant from the verified claim; a runtime receives only its own tenant's commands for its own runtime id."
 metadata:
