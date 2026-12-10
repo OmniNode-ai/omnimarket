@@ -58,6 +58,10 @@ runtime_dispatch:
   on_demand:
     command: uv run python -m omnimarket.nodes.node_pr_landing_bus_tick_effect
     owner: OmniNode Platform Team
+  # OMN-27144: every 120 s the pass unit runs on each serving host; the request unit (landing-bus-tick-request-systemd, every 300 s)
+  # publishes the request it reads. Both are declared in node_host_installer_registry_units.
+  host_unit:
+    unit: landing-bus-tick-pass-systemd
 
 bus_tick:
   request_topic: onex.cmd.omnimarket.pr-landing-bus-tick-requested.v1
