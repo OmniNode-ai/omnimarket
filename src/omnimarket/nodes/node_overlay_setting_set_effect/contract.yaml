@@ -100,6 +100,23 @@ settable_settings:
     # The gateway document has required keys with no default, so the value is the whole document; the first set creates the record.
     first_document: {}
     whole_document: true
+  # OMN-27115: the cloud dev check target's gateway row, the same shape as delegation_check_gateway (gateway URL, tenant slug, credential
+  # secret name, chosen provider and model). The lab row is untouched; the probe reads this row only for the cloud_dev check target.
+  - overlay_id: delegation_check_gateway_cloud_dev
+    loader_asserted: false
+    key: gateway
+    path: gateway
+    document_model: "omnimarket.models.overlay_documents.model_delegation_check_gateway_overlay:ModelDelegationCheckGatewayOverlay"
+    first_document: {}
+    whole_document: true
+  # OMN-27115: the cloud chain of the cloud_dev check target, cloud tiers only (no local responder), so the serving-tier clause compares
+  # the receipt's provider against a declared tier.
+  - overlay_id: delegation_check_responders_cloud_dev
+    loader_asserted: false
+    key: responders
+    path: responders
+    document_model: "omnimarket.models.overlay_documents.model_delegation_check_responders_overlay:ModelDelegationCheckRespondersOverlay"
+    first_document: {schema_version: 1}
   # OMN-24052: the branch deploy command's own overlay (signing key name and folder, scope, build source, detail bound, key check). The
   # node reads it from the store on every command, so a value set here is the next command's value with no deploy and no merge; the
   # overlay file only bootstraps while the store holds no record. The overlay has required keys with no default, so the value is the
