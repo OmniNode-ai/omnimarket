@@ -10617,6 +10617,8 @@ class OnexTui(ToastApp):
         self._held_keys: list[events.Key] | None = None
         self._replays: list[events.Key] = []
         self._hold_timer: Timer | None = None
+        #: The tab a replayed Esc was sent to, until it has closed.
+        self._closing_screen: Screen[object] | None = None
         self._spinner: Timer | None = None
         self._history: list[str] = []
         self._recall = 0
@@ -11259,9 +11261,31 @@ class OnexTui(ToastApp):
             self._arm_hold()
             await super().on_event(event)
             return
+        closing = self.screen
         await super().on_event(event)
-        if replay:  # the next one once this one's effect is drawn
+        if not replay:
+            return
+        if event.key == "escape" and closing is not self._main():
+            # Esc closes a tab a moment later, under load after the refresh: the
+            # next key waits for the tab to be gone, or the tab takes it.
+            self._release_when_closed(closing)
+        else:  # the next one once this one's effect is drawn
             self.call_after_refresh(self._release_next)
+
+    def _release_when_closed(self, closing: Screen[object]) -> None:
+        """The next held key once ``closing`` is off the screen; the hold timer
+        lets it through at the latest when Esc closed nothing."""
+        self._closing_screen = closing
+        self.call_after_refresh(self._release_if_closed)
+
+    def _release_if_closed(self) -> None:
+        closing = self._closing_screen
+        if closing is None:
+            return  # the hold timer released the key meanwhile
+        if self.screen is closing and closing.is_attached:
+            self.set_timer(0.01, self._release_if_closed)
+            return
+        self._release_next()
 
     def _at_prompt(self) -> bool:
         focused = self.focused
@@ -11287,6 +11311,7 @@ class OnexTui(ToastApp):
                 self._hold_timer.stop()
                 self._hold_timer = None
             return
+        self._closing_screen = None
         held = self._held_keys.pop(0)
         key = events.Key(held.key, held.character)
         self._replays.append(key)
