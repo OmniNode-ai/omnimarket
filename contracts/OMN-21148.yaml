@@ -2,7 +2,7 @@ schema_version: 1.0.0
 ticket_id: OMN-21148
 title: "On a machine that declares a secret store, every key is read from the store by reference; a check lists undeclared local credential rows"
 summary: "On a machine whose overlay names a secret store, the host-local credential table is not a source: a cred_localinstall_ row is never routed and is logged by name, a store miss refuses naming the store reference, and no key is stored on the machine. A machine with no secret_store block keeps its own database as its store. A pure credential drift node lists the undeclared cred_localinstall_ rows of one host. Rendering host delegation configuration from one source and checking declared models against served model lists are not part of this change."
-delivers: []
+delivers: [AC4, AC5, AC6]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
