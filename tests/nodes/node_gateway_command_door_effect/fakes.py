@@ -129,5 +129,5 @@ def step(target: str = "rt-1", **extra: Any) -> dict[str, Any]:
     return {
         "target_runtime_id": target,
         "kind": "delegation-request",
-        "payload": {"messages": [{"role": "user", "content": "hi"}], **extra},
+        "payload": {"prompt": "hi", "task_type": "reasoning", **extra},
     }
