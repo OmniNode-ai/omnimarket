@@ -29,6 +29,7 @@ EnumTuiAction = Literal[
     "docker",
     "metering",
     "themes",
+    "update",
     "resume",
     "settings",
     "login",

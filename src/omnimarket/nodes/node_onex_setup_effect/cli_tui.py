@@ -24,7 +24,9 @@ import math
 import os
 import re
 import shlex
+import shutil
 import signal
+import sys
 import textwrap
 import time
 import unicodedata
@@ -45,6 +47,7 @@ from urllib.parse import urlparse
 
 import click
 from omnibase_core.cli.cli_user_config import user_config_path
+from omnibase_core.errors.model_onex_error import ModelOnexError
 from pydantic import BaseModel, ConfigDict, SecretStr
 from rich.cells import cell_len, set_cell_size
 from rich.console import Console, ConsoleOptions, Group, RenderableType
@@ -275,6 +278,9 @@ if TYPE_CHECKING:
         ModelByokModelListing,
     )
     from omnimarket.handlers.routing.local_byok_route import LocalModelRecheck
+    from omnimarket.nodes.node_onex_update_effect.handlers.handler_onex_update import (
+        HandlerOnexUpdate,
+    )
 
 #: Loaded on first use, not at start: importing them pulls in the inference stack,
 #: about 1.6 s of the TUI's 2.1 s start (measured 2026-11-25), and the first screen
@@ -632,6 +638,45 @@ def _row_label(provider: str, server: str | None = None) -> str:
 def _say(name: str, **parts: object) -> str:
     """A model screen's sentence from tui_design.yaml, its parts filled in."""
     return shell_say(name, **parts)
+
+
+#: What OnexTui.run returns when the person chose Restart now after /update;
+#: tui_command then starts the updated onex in its place (OMN-25070 AC33).
+#: An int, as the app's other exit value (0) is; no other exit uses it.
+RESTART = 75
+#: The daily update check reads the package index at most this often.
+_UPDATE_CHECK_SECONDS = 24 * 3600
+#: How long the daily check may wait for the index before it gives up quietly.
+_UPDATE_CHECK_TIMEOUT = 10.0
+
+
+def _updater() -> HandlerOnexUpdate:
+    """The handler /update runs: onex update's own (OMN-25070 AC33)."""
+    from omnimarket.nodes.node_onex_update_effect.handlers.handler_onex_update import (
+        HandlerOnexUpdate,
+    )
+
+    return HandlerOnexUpdate()
+
+
+def _update_check_record() -> Path:
+    return Path.home() / ".onex" / "update_check.json"
+
+
+def _update_checked_today() -> bool:
+    """Whether the index was read for an update in the last day."""
+    try:
+        data = json.loads(_update_check_record().read_text(encoding="utf-8"))
+        return time.time() - float(data["checked_at"]) < _UPDATE_CHECK_SECONDS
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+
+def _note_update_check() -> None:
+    record = _update_check_record()
+    with contextlib.suppress(OSError):
+        record.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        record.write_text(json.dumps({"checked_at": time.time()}) + "\n")
 
 
 def _on_server(model: str, url: str | None) -> str:
@@ -2163,16 +2208,25 @@ class SignInScreen(Screen[None]):
     #gate-about { width: 100%; }
     /* Under the box, indented to its text (A23 item 22). */
     #gate-said { width: 100%; height: auto; padding: 0 2; margin-top: 1; }
+    #gate-typed { width: 100%; height: auto; padding: 0 2; }
     #gate-choices { height: auto; max-height: 4; border: none; padding: 0 2; margin-top: 1; background: $background; }
     #gate-keys { width: 100%; height: auto; padding: 0 2; margin-top: 1; color: $text-muted; }
     #gate-choices > .option-list--option { padding: 0; }
     """
     # No ? here: the sign-in gate wins, no window opens behind it (A23 f12,
     # test_g1_no_key_gets_past). The other dialogs keep ? (A23 f4, item 1).
-    BINDINGS = [Binding("escape", "cancel", show=False)]
+    BINDINGS = [
+        Binding("escape", "cancel", show=False),
+        # Priority: Enter with something typed runs it; with nothing typed it
+        # chooses, as the list would (OMN-25070 0.0.4, B1).
+        Binding("enter", "enter", show=False, priority=True),
+        Binding("backspace", "erase", show=False, priority=True),
+    ]
 
     def __init__(self, *, again: bool = False) -> None:
         super().__init__()
+        #: What was typed here: only /update and quit run behind this screen.
+        self._typed = ""
         #: Opened from /login by a signed-in person: closing it keeps the sign-in.
         self.again = again
         self._heard: list[str] = []
@@ -2185,6 +2239,7 @@ class SignInScreen(Screen[None]):
             yield Static(_say("gate_title"), id="gate-title")
             yield Static(_say("gate_about"), id="gate-about")
         yield Static(id="gate-said")
+        yield Static(id="gate-typed")
         yield _Choices(
             {
                 "sign-in": "gate_sign_in",
@@ -2244,9 +2299,39 @@ class SignInScreen(Screen[None]):
             self.say(_say("task_running"))
             self._choices(True)
 
+    def _can_type(self) -> bool:
+        return not self.again and not self._signing
+
+    def _show_typed(self) -> None:
+        self.query_one("#gate-typed", Static).update(
+            Text(f"{tui_design().glyphs.prompt} {self._typed}") if self._typed else ""
+        )
+
+    def on_key(self, event: events.Key) -> None:
+        if self._can_type() and event.is_printable and event.character:
+            event.stop()
+            self._typed += event.character
+            self._show_typed()
+
+    def action_erase(self) -> None:
+        if self._typed and self._can_type():
+            self._typed = self._typed[:-1]
+            self._show_typed()
+
+    async def action_enter(self) -> None:
+        if not self._typed or not self._can_type():
+            self.query_one("#gate-choices", OptionList).action_select()
+            return
+        typed, self._typed = self._typed, ""
+        self._show_typed()
+        await cast(OnexTui, self.app).run_typed(typed)
+
     def action_cancel(self) -> None:
         app = cast(OnexTui, self.app)
-        if self.again and not self._signing:
+        if self._typed:
+            self._typed = ""
+            self._show_typed()
+        elif self.again and not self._signing:
             self.dismiss()
         else:
             app.cancel_task()
@@ -7160,6 +7245,128 @@ class StackLogScreen(ModalScreen[None]):
         self.app.push_screen(KeysScreen(page="docker"))
 
 
+class _AnswerKey(Static):
+    """One clickable answer in a terminal-style prompt line, drawn as plain text
+    (square brackets stay as they are written)."""
+
+    def __init__(
+        self,
+        label: str,
+        *,
+        answer: bool,
+        id: str,
+        classes: str = "",
+    ) -> None:
+        super().__init__(label, markup=False, id=id, classes=classes)
+        self.answer = answer
+
+    def on_click(self) -> None:
+        screen = self.screen
+        if isinstance(screen, ModalScreen):
+            screen.dismiss(self.answer)
+
+
+class UpdateScreen(ModalScreen[bool]):
+    """/update's question as one terminal line (OMN-25070 AC33, the approved
+    mock-up): "Update to onex X? [Y/n]". Enter or y updates, as [Y/n] does;
+    n or Esc changes nothing."""
+
+    CSS = """
+    UpdateScreen { align: left bottom; background: $background 0%; }
+    UpdateScreen #update-row { width: 100%; height: 3; padding: 1 2; background: $panel; layout: horizontal; }
+    UpdateScreen #update-row Static { width: auto; height: 1; }
+    UpdateScreen #update-row .default { text-style: bold; color: $primary; }
+    """
+    BINDINGS = [
+        Binding("escape", "not_now", show=False),
+        Binding("n", "not_now", show=False),
+        Binding("y", "update", show=False),
+        Binding("enter", "update", show=False),
+        Binding("question_mark", "keys", show=False),
+    ]
+
+    def action_keys(self) -> None:
+        # ? works in every window, dialogs too (A23 f4, item 1).
+        self.app.push_screen(KeysScreen(page="main"))
+
+    def __init__(self, version: str) -> None:
+        super().__init__()
+        self._version = version
+
+    def compose(self) -> ComposeResult:
+        with Horizontal(id="update-row"):
+            yield Static(_say("update_question", version=self._version), markup=False)
+            yield _AnswerKey(
+                _say("update_key_yes"), answer=True, id="update-yes", classes="default"
+            )
+            yield _AnswerKey(_say("update_key_no"), answer=False, id="update-no")
+            yield Static(_say("update_key_close"), markup=False)
+
+    def action_not_now(self) -> None:
+        self.dismiss(False)
+
+    def action_update(self) -> None:
+        self.dismiss(True)
+
+
+class RestartScreen(ModalScreen[bool]):
+    """After /update, as one line (OMN-25070 AC33, the approved mock-up):
+    "Restart onex to use it.  [R] Restart now  [L] Later". Enter or r starts
+    the updated onex in this terminal; l or Esc keeps this one open."""
+
+    CSS = """
+    RestartScreen { align: left bottom; background: $background 0%; }
+    RestartScreen #restart-row { width: 100%; height: 3; padding: 1 2; background: $panel; layout: horizontal; }
+    RestartScreen #restart-row Static { width: auto; height: 1; }
+    RestartScreen #restart-row .default { text-style: bold; }
+    RestartScreen #restart-row .other { color: $text-muted; }
+    RestartScreen #restart-now, RestartScreen #restart-later { margin-left: 2; }
+    """
+    BINDINGS = [
+        Binding("escape", "later", show=False),
+        Binding("l", "later", show=False),
+        Binding("r", "restart", show=False),
+        Binding("enter", "restart", show=False),
+        Binding("question_mark", "keys", show=False),
+    ]
+
+    def action_keys(self) -> None:
+        # ? works in every window, dialogs too (A23 f4, item 1).
+        self.app.push_screen(KeysScreen(page="main"))
+
+    def compose(self) -> ComposeResult:
+        with Horizontal(id="restart-row"):
+            yield Static(_say("update_restart"), markup=False)
+            yield _AnswerKey(
+                _say("update_restart_now"),
+                answer=True,
+                id="restart-now",
+                classes="default",
+            )
+            yield _AnswerKey(
+                _say("update_restart_later"),
+                answer=False,
+                id="restart-later",
+                classes="other",
+            )
+
+    def action_later(self) -> None:
+        self.dismiss(False)
+
+    def action_restart(self) -> None:
+        self.dismiss(True)
+
+
+def update_bar_renderable(percent: int, width: int = 30) -> Text:
+    """The installer's bar in the TUI's colours: done in primary, the rest muted."""
+    cell = _say("update_bar_cell")
+    filled = max(0, min(100, percent)) * width // 100
+    bar = Text(cell * filled, style=_style("primary"))
+    bar.append(cell * (width - filled), style=_style("muted"))
+    bar.append(_say("update_bar_label", percent=percent), style=_style("primary"))
+    return bar
+
+
 class QuitWhileBusyScreen(ModalScreen[bool]):
     """Ctrl+C while a page's work runs (OMN-26620 AC39): stop it and quit, or
     keep working. Keep working holds the keyboard, so Enter on a slip quits
@@ -9076,6 +9283,14 @@ class OutputBlock(Static):
             self.update(self.source)
         self.colours = colours
 
+    def redraw(self, content: Text) -> None:
+        """Draw this block again with new content, e.g. /update's moving bar:
+        what it copies and what a theme change redraws follow it."""
+        self.source = content
+        self.plain = _plain_words(content)
+        self.colours = colours_for(self.app)
+        self.update(content)
+
 
 class OutputPane(VerticalScroll):
     """The output: a stack of blocks that follows the end, with a block cursor.
@@ -10248,6 +10463,7 @@ class OnexTui(ToastApp):
         read_server: ReadServer | None = None,
         stored_key: StoredKey | None = None,
         load_usage: Callable[[], Awaitable[ModelTuiUsage]] | None = None,
+        check_updates: bool = False,
     ) -> None:
         restore_truecolour(os.environ)  # before the console reads it
         # Each theme keeps the terminal's colours or paints its own (operator
@@ -10257,6 +10473,9 @@ class OnexTui(ToastApp):
             ansi_color=_theme_ansi(ThemeStore.load() or tui_design().theme.name)
         )
         self._load_usage = load_usage or _load_usage
+        #: Whether the start reads the index once a day for a newer onex
+        #: (OMN-25070 AC33); only the real onex TUI asks for it.
+        self._check_updates = check_updates
         #: Asks failed local models again when Models opens (OMN-26620 AC97).
         self.recheck_local = _recheck_local
         #: The measured numbers the pages show, as last read.
@@ -10517,6 +10736,94 @@ class OnexTui(ToastApp):
             self._dashboard_warm.add_done_callback(
                 lambda t: t.cancelled() or t.exception()
             )
+        if self._check_updates:
+            self.run_worker(self._daily_update_check(), group="update-check")
+
+    async def _daily_update_check(self) -> None:
+        """At most once a day, in the background: name a newer onex in one line.
+
+        Offline, slow or failing, it says nothing and never holds up the start
+        (OMN-25070 AC33, failure mode 7).
+        """
+        from omnimarket.models.onex_update import (
+            EnumOnexUpdateStatus,
+            ModelOnexUpdateRequest,
+        )
+
+        if _update_checked_today():
+            return
+        _note_update_check()
+        try:
+            plan = await asyncio.wait_for(
+                asyncio.to_thread(_updater().plan, ModelOnexUpdateRequest()),
+                timeout=_UPDATE_CHECK_TIMEOUT,
+            )
+        except (ModelOnexError, OSError, TimeoutError, ValueError):
+            return
+        if plan.status is EnumOnexUpdateStatus.UPDATE:
+            self._write(
+                Text(
+                    _say("update_available", version=plan.target), style=_style("info")
+                )
+            )
+
+    async def _update_flow(self) -> None:
+        """/update: onex update's own plan and install, asked first, then the
+        choice to restart (OMN-25070 AC33)."""
+        from omnimarket.models.onex_update import (
+            EnumOnexUpdateStatus,
+            ModelOnexUpdateRequest,
+        )
+
+        updater = _updater()
+        request = ModelOnexUpdateRequest()
+        try:
+            plan = await asyncio.to_thread(updater.plan, request)
+        except ModelOnexError as error:
+            self._write(Text(error.message, style=_style("warning")))
+            return
+        if plan.status is EnumOnexUpdateStatus.CURRENT:
+            self._write(_say("update_current", version=plan.installed))
+            return
+        if plan.status is EnumOnexUpdateStatus.AHEAD:
+            self._write(
+                _say("update_ahead", installed=plan.installed, target=plan.target)
+            )
+            return
+        self._write(_say("update_installed", version=plan.installed))
+        wanted = await self.push_screen_wait(UpdateScreen(plan.target))
+        answered = "update_answered_yes" if wanted else "update_answered_no"
+        self._write(_say(answered, version=plan.target))
+        if not wanted:
+            self._write(_say("update_not_now"))
+            return
+        self._write(_say("update_updating", version=plan.target))
+        pane = self._main().query_one("#output", OutputPane)
+        self._write(update_bar_renderable(0))
+        bar = pane.blocks[-1]
+        shown = [0]
+
+        def progress(percent: int) -> None:
+            # Called from uv's thread; the bar only ever moves forward.
+            if percent > shown[0]:
+                shown[0] = percent
+                self.call_from_thread(bar.redraw, update_bar_renderable(percent))
+
+        try:
+            await asyncio.to_thread(updater.apply, request, plan, progress)
+        except ModelOnexError as error:
+            self._write(Text(error.message, style=_style("error")))
+            return
+        bar.redraw(update_bar_renderable(100))
+        self._write(
+            Text(_say("update_done", version=plan.target), style=_style("success"))
+        )
+        with contextlib.suppress(OSError):
+            await asyncio.to_thread(updater.repair_delegation)
+        if await self.push_screen_wait(RestartScreen()):
+            self.exit(RESTART)
+            return
+        self._write(_say("update_restart"))
 
     def read_usage_again(self) -> None:
         """Read the measured numbers; the pages that show them draw them."""
@@ -11544,7 +11851,9 @@ class OnexTui(ToastApp):
 
     def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
         """Behind the sign-in screen no app key works but leaving and cancelling."""
-        if self.gated() and action not in ("interrupt", "quit"):
+        # The /update question and the restart choice are answered with keys too.
+        answering = isinstance(self.screen, (UpdateScreen, RestartScreen))
+        if self.gated() and not answering and action not in ("interrupt", "quit"):
             return False
         return super().check_action(action, parameters)
 
@@ -11773,9 +12082,27 @@ class OnexTui(ToastApp):
         finally:  # what it ran is on screen: the held keys go to it
             self._release_next()
 
+    def _allowed_while_gated(self, text: str) -> bool:
+        """Behind the sign-in screen only /update and quit run (OMN-25070 0.0.4,
+        B1): an onex that cannot sign in must still be able to update itself."""
+        if _quits(text):
+            return True
+        if not text.startswith("/"):
+            return False
+        try:
+            words = shlex.split(text[1:])
+        except ValueError:
+            return False
+        shortcut = tui_design().shortcut_for(words)
+        return shortcut is not None and shortcut.action in ("update", "quit")
+
+    async def run_typed(self, value: str) -> None:
+        """Run what was typed on the sign-in screen: only /update and quit run."""
+        await self._run_prompt(value)
+
     async def _run_prompt(self, value: str) -> None:
         """Run what was typed at the prompt: a task or a /command."""
-        if self.gated():
+        if self.gated() and not self._allowed_while_gated(value.strip()):
             return
         text = self._palette_choice(value.strip())
         if _quits(text):
@@ -12194,6 +12521,15 @@ class OnexTui(ToastApp):
         return True
 
     async def _shortcut(self, action: str) -> None:
+        if action == "update":
+            # A running task keeps the screen; /update waits for it (AC33).
+            if self._active_task is not None:
+                self._write(Text(_say("task_running"), style=_style("warning")))
+                return
+            self._finish_welcome()
+            self._write(task_echo_renderable("/update"), kind="user")
+            self.run_worker(self._update_flow(), exclusive=True, group="update")
+            return
         # /metering is the Dashboard with its Usage panel focused (AC48).
         usage_wanted = action == "metering"
         if usage_wanted:
@@ -13158,4 +13494,10 @@ class OnexTui(ToastApp):
 @click.command("tui")
 def tui_command() -> None:
     """Open the full-screen onex terminal UI."""
-    OnexTui().run()
+    if OnexTui(check_updates=True).run() == RESTART:
+        # Restart now after /update: the updated onex takes this terminal and
+        # opens its TUI, as typing onex would (OMN-25070 AC33).
+        program = sys.argv[0]
+        if os.sep not in program:
+            program = shutil.which(program) or program
+        os.execv(program, [program])
