@@ -210,6 +210,35 @@ class HandlerScenarioR8(ReadinessScenarioBase):
                 return None
             self._sleep(inputs.poll_interval_seconds)
 
+    def _read_settled_totals(
+        self,
+        lane: ProtocolR8Lane,
+        before: ModelTotals,
+        organic: ModelRunRow,
+        inputs: ModelR8Inputs,
+    ) -> ModelTotals:
+        """The totals once they have caught up with the Runs list, or the last read when the wait ran out.
+
+        The metering summary refreshes on an interval, so the Runs list can hold the organic control while the totals
+        still read the old figures. A total that is still below the organic run's own value is lag and is read again; a
+        total at or above it is judged as it stands, so a counted synthetic run fails without waiting.
+        """
+        quantum = inputs.quantum()
+        deadline = self._monotonic() + inputs.wait_timeout_seconds
+        while True:
+            after = lane.read_totals()
+            behind = (
+                after.runs - before.runs < 1
+                or after.tokens - before.tokens < organic.tokens
+                or (after.spend_usd - before.spend_usd).quantize(quantum)
+                < organic.cost_usd.quantize(quantum)
+                or (after.savings_usd - before.savings_usd).quantize(quantum)
+                < organic.saved_usd.quantize(quantum)
+            )
+            if not behind or self._monotonic() >= deadline:
+                return after
+            self._sleep(inputs.poll_interval_seconds)
+
     def _scenario(self, assertions: list[str]) -> str:
         problems: list[str] = []
 
@@ -268,7 +297,7 @@ class HandlerScenarioR8(ReadinessScenarioBase):
         synthetic_row, organic_row = rows[synthetic_id], rows[organic_id]
 
         try:
-            after = lane.read_totals()
+            after = self._read_settled_totals(lane, before, organic_row, inputs)
             check("totals_read_after", True)
         except LaneReadError as exc:
             assertions.append("-totals_read_after")

@@ -211,6 +211,7 @@ def _run(
     files: dict[str, Path],
     monkeypatch: pytest.MonkeyPatch,
     reader: _Reader | None = None,
+    required_contexts_source: Any = None,
 ) -> tuple[ModelFactoryFloorRequest, dict[str, Any]]:
     """Run the effect and return the request the compute received and the record written."""
     seen: list[ModelFactoryFloorRequest] = []
@@ -222,7 +223,8 @@ def _run(
 
     monkeypatch.setattr(effect_module, "HandlerFactoryFloor", Recording)
     result = HandlerFactoryFloorEffect(
-        merged_running=reader or _Reader(EVIDENCE)
+        merged_running=reader or _Reader(EVIDENCE),
+        required_contexts_source=required_contexts_source,
     ).handle(
         ModelFactoryFloorRunRequest(
             now=NOW,
@@ -592,3 +594,30 @@ def test_each_contract_key_fails_closed_naming_the_key(
     # Positive control: the unbroken contract runs.
     shutil.copy(CONTRACT, broken)
     _run(world, files, monkeypatch)
+
+
+def test_a_host_with_no_required_contexts_file_reads_them_from_the_projection(
+    world: dict[str, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """OMN-26316: the floor asks the required-contexts read node's source and never opens the shipped file."""
+    from omnimarket.models.model_required_contexts_row import ModelRequiredContextsRow
+
+    class Source:
+        def read_rows(self) -> tuple[ModelRequiredContextsRow, ...]:
+            return (
+                ModelRequiredContextsRow(
+                    repo="omnimarket",
+                    branch="dev",
+                    contexts=("CI Summary",),
+                    audited_at=NOW,
+                ),
+            )
+
+    files = _prepare(world, monkeypatch)
+    files["required"].unlink()
+    request, _ = _run(world, files, monkeypatch, required_contexts_source=Source())
+    assert [(c.repo, c.contexts) for c in request.required_contexts or ()] == [
+        ("omnimarket", ("CI Summary",))
+    ]
+    states = {h.source: (h.state, h.cause) for h in request.source_health}
+    assert states["required_contexts"][0] == "read"

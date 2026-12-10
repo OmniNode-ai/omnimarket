@@ -81,3 +81,21 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/ci/test_omn26962_ac_bindings.py -q --no-cov
     cwd: .
+- id: dod-omn26962-step-overlay-roots-retry
+  description: 'The recorded failures of the first scheduled runs on h051 (40 runs refused on work-source:integration-ledger FileNotFoundError, 5 on a stale pool snapshot) are held as tests: the scheduled plan carries the overlay roots of the lab-fill tick unit to both step processes and is refused at build time without them, and the retry wait outlasts a missed snapshot pass and fits the schedule''s execution timeout. This is a fix for AC1''s scheduled run; AC2 and AC3 stay unproven until the h051 reads.'
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_lab_fill_step_environment_and_retry.py -q --no-cov -p no:randomly
+    cwd: .
+- id: dod-omn26962-absent-source-skips-by-name
+  description: 'The plan step that finds a declared work source absent on the host (the integration ledger lives on the Mac, so on h051 the tick exits 69 with MISSING integration-ledger age=absent) ends as a named skip: the run completes, names the source, runs no retry and no launch; a stale input still fails the attempt. Two time-skipping cases hold it.'
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_lab_fill_workflow_time_skipping.py -q --no-cov -p no:randomly -k "absent or stale"
+    cwd: .

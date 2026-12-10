@@ -926,6 +926,20 @@ events:
     partition_key_field: correlation_id
     required_fields: [tenant_id, correlation_id, step_sequence, step_kind, started_at, outcome]
 
+  # OMN-26905: the one cost record each harness attempt leaves, published by
+  # HandlerHarnessCostPublisher through node_event_emit_effect on the topic the llm
+  # delegation contract declares. No transform: the record carries ids, enums, counts,
+  # a price, timings and the gate's short reasons, never the prompt or the answer.
+  # Node-owned (no hook-side registration to mirror). Keyed on the request id.
+  delegation.harness.attempt.recorded:
+    node_owned: true
+    fan_out:
+      - topic: "onex.evt.omnimarket.delegation-harness-attempt-recorded.v1"
+        tier: telemetry
+        description: "One cost record per harness attempt, accepted or not, for the delegation events join"
+    partition_key_field: request_id
+    required_fields: [request_id, attempt, tier, backend_id, harness, exit_cause, accepted]
+
   # OMN-25630, L12: every row the judge accepted, once, on one partition with unlimited retention (the topic's
   # broker declaration is in node_projection_work_ledger/contract.yaml). It is published beside the old row topics
   # until L15, so a rollback to those topics has live publishers.

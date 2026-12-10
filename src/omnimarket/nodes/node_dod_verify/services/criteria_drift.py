@@ -43,7 +43,9 @@ and the check engages only for a contract that records criteria at all.
 
 from __future__ import annotations
 
+import copy
 import hashlib
+import re
 from collections.abc import Mapping, Sequence
 from typing import Any, Protocol, runtime_checkable
 
@@ -97,7 +99,103 @@ __all__ = [
     "extract_criteria_pins",
     "invalidate_drifted_results",
     "merge_criteria_pins",
+    "rebind_command",
+    "rebind_contract",
 ]
+
+
+def rebind_command(ticket_id: str) -> str:
+    """The command that rewrites a contract's acceptance ids from the live ticket (OMN-17372)."""
+    return (
+        "uv run python -m omnimarket.nodes.node_dod_verify rebind-criteria "
+        f"--ticket-id {ticket_id} --contract-path <contract.yaml> --write"
+    )
+
+
+def rebind_contract(contract: Mapping[str, Any], description: str) -> dict[str, Any]:
+    """A copy of ``contract`` whose requirements' acceptance ids are the live ticket's.
+
+    An id the ticket no longer carries is dropped, an id the ticket carries and the
+    contract lacks is added with the live text, and a kept id takes the live text.
+    Only ``requirements[].acceptance`` moves: a ``dod_evidence`` binding pins a hash a
+    second lane accepted, so it is never rewritten here and stays unproven until
+    re-accepted (a binding of a dropped id is retired with ``supersedes_ac_binding``).
+    """
+    live = criteria_by_label(description)
+    order = {label: index for index, label in enumerate(live)}
+    rebound = copy.deepcopy(dict(contract))
+    requirements = rebound.get("requirements")
+    if not isinstance(requirements, list):
+        requirements = []
+        rebound["requirements"] = requirements
+    seen: set[str] = set()
+    lists: list[list[Any]] = []
+    for requirement in requirements:
+        acceptance = (
+            requirement.get("acceptance") if isinstance(requirement, dict) else None
+        )
+        if not isinstance(acceptance, list):
+            continue
+        kept: list[Any] = []
+        for entry in acceptance:
+            raw = entry.get("id") if isinstance(entry, dict) else None
+            label = canonical_ac_label(raw) if isinstance(raw, str) else ""
+            if not label:
+                kept.append(entry)
+            elif label in live:
+                seen.add(label)
+                entry["id"] = label
+                entry["statement"] = live[label]
+                kept.append(entry)
+        acceptance[:] = kept
+        lists.append(acceptance)
+    missing = [label for label in live if label not in seen]
+    if missing and not lists:
+        block: list[Any] = []
+        requirements.append(
+            {
+                "id": "req-transcribed-acceptance-criteria",
+                "statement": "transcribed from the live ticket",
+                "acceptance": block,
+            }
+        )
+        lists.append(block)
+    for label in missing:
+        lists[0].append({"id": label, "statement": live[label]})
+    for acceptance in lists:
+        acceptance.sort(
+            key=lambda e: order.get(
+                canonical_ac_label(e["id"])
+                if isinstance(e, dict) and isinstance(e.get("id"), str)
+                else "",
+                len(order),
+            )
+        )
+    return rebound
+
+
+_LIST_LINE_RE = re.compile(r"^[ \t]*(?:[-*+]|\d+[.)])[ \t]+")
+_LABEL_THEN_WORD_RE = re.compile(
+    r"^[\s>*_+-]*(?:\*\*)?\s*(?:AC|DOD)[-_ .]?\d+[a-zA-Z]?\b[*_ \t]*[A-Za-z0-9]",
+    re.IGNORECASE,
+)
+
+
+def _without_prose_label_lines(description: str) -> str:
+    """``description`` with prose lines that merely open with a label blanked (OMN-26992).
+
+    ``AC10 is added. ...`` and ``AC12 narrows AC4. ...`` are amendment sentences, not
+    criteria; read as criteria they became a second text under AC10 and AC12. A list item
+    is never blanked, and a line that labels itself as a criterion puts a separator right
+    after the label (``AC10:``, ``AC10 --``, ``**AC10**``), so a word straight after the
+    label marks prose. The ported readers stay byte-identical to upstream; this runs first.
+    """
+    return "\n".join(
+        ""
+        if not _LIST_LINE_RE.match(line) and _LABEL_THEN_WORD_RE.match(line)
+        else line
+        for line in description.splitlines()
+    )
 
 
 @runtime_checkable
@@ -315,6 +413,7 @@ def _retired_criteria(
 
 def _variants_by_label(description: str) -> dict[str, list[str]]:
     """Every distinct normalised text per label, in reading order."""
+    description = _without_prose_label_lines(description)
     variants: dict[str, list[str]] = {}
 
     def add(text: str) -> None:
@@ -357,6 +456,7 @@ def compare_criteria(
     pins: ModelCriteriaPins, ticket_id: str, description: str
 ) -> tuple[tuple[ModelCriterionDrift, ...], ModelCriteriaAmendment | None]:
     """Every drift between the pins and the live description, and the amendment for it."""
+    description = _without_prose_label_lines(description)
     resolved = criteria_by_label(description)
     variants = _variants_by_label(description)
     live_hash = {label: criterion_hash(text) for label, text in resolved.items()}
@@ -493,6 +593,7 @@ def evaluate_criteria(
         changed_during_verification=revision != revision_after,
         revision_after=revision_after,
         known_labels=pins.known_labels,
+        live_labels=tuple(criteria_by_label(before.description)),
         retired_labels=retired_labels,
         retired_item_ids=retired_items,
     )

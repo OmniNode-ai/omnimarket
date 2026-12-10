@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "onex_version": "0.0.3",
+  "onex_version": "0.0.5",
   "commands": [
     {
       "name": "/config",
@@ -46,6 +46,11 @@
       "name": "/theme",
       "hint": "pick a colour theme",
       "text": "Pick a colour theme with a live preview."
+    },
+    {
+      "name": "/update",
+      "hint": "update onex",
+      "text": "Update onex; settings and login stay."
     },
     {
       "name": "/login",
@@ -287,6 +292,18 @@
           "does": "start or stop the stack"
         },
         {
+          "key": "ctrl+r",
+          "does": "restart the services"
+        },
+        {
+          "key": "l",
+          "does": "show each service's log"
+        },
+        {
+          "key": "delete",
+          "does": "remove the stack's data"
+        },
+        {
           "key": "enter",
           "does": "show the last start log"
         },
@@ -374,6 +391,27 @@
     }
   ],
   "changelog": [
+    {
+      "version": "0.0.5",
+      "summary": "Fixes for onex uninstall, on the latest OmniNode releases.",
+      "changes": [
+        "onex uninstall also switches off the Claude Code plugin when it was installed under its older name.",
+        "In a basic terminal, onex uninstall prints plain lines.",
+        "onex now installs omnibase-infra 0.38.99 and omnimarket 0.4.345, the latest releases."
+      ]
+    },
+    {
+      "version": "0.0.4",
+      "summary": "Install, update and remove onex in one line, and run your own stack in Docker.",
+      "changes": [
+        "A new one-line installer with a progress bar. It always installs the latest onex, and every detail goes to ~/.onex/install.log.",
+        "onex update brings onex up to date in place and keeps your settings. Inside the onex TUI, [[cmd:/update]] does the same.",
+        "onex uninstall removes onex. Add --all to remove your settings and sign-in too, or --dry-run to see what would go first.",
+        "onex stack runs your own OmniNode stack in Docker: start, stop, restart, status, logs and reset. The [[cmd:/docker]] page does the same.",
+        "Your stack's data stays across restarts, onex starts Docker for you when it is not running, and reset asks you to type reset first.",
+        "When a command fails, onex says what went wrong in one plain sentence with how to fix it."
+      ]
+    },
     {
       "version": "0.0.3",
       "summary": "A new layout for the onex TUI, and every page reworked.",
