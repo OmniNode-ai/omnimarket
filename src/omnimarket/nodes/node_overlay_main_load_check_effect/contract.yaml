@@ -28,6 +28,12 @@ standalone_handlers:
       name: HandlerOverlayRequiredCheck
       module: omnimarket.nodes.node_overlay_main_load_check_effect.handlers.handler_overlay_required_check
 
+env_dependencies:
+  OVERLAYS_PAIR_PR:
+    required: false
+    default: ""
+    description: "Number of the overlay-repo pull request that pairs with this push (read by the pre-push subcommand); empty names none"
+
 descriptor:
   node_archetype: effect
   runtime_profiles: [effects]

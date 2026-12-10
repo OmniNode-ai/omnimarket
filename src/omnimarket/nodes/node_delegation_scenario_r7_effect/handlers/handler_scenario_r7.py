@@ -201,6 +201,16 @@ class HandlerScenarioR7(ReadinessScenarioBase):
             and accepted[0].backend_id == inputs.answering_rung.backend_id,
             f"accepted {[(a.backend_id) for a in accepted]}",
         )
+        check(
+            "accepted_attempt_names_answering_model",
+            bool(accepted) and accepted[0].model_id == inputs.answering_rung.model_id,
+            f"model {accepted[0].model_id if accepted else None}, want {inputs.answering_rung.model_id}",
+        )
+        check(
+            "terminal_names_answering_model",
+            outcome.model_name == inputs.answering_rung.model_id,
+            f"terminal model {outcome.model_name}, want {inputs.answering_rung.model_id}",
+        )
         expected_host = inputs.expected_host(self._runtime)
         check(
             "accepted_attempt_names_serving_host",
