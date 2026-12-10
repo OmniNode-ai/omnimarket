@@ -231,7 +231,6 @@ src/omnimarket/nodes/node_skill_dispatch_engine_orchestrator/handlers/handler_di
 src/omnimarket/nodes/node_skill_hygiene_validate_compute/__main__.py
 src/omnimarket/nodes/node_skill_tree_read_effect/__main__.py
 src/omnimarket/nodes/node_slack_publish_effect/__main__.py
-src/omnimarket/nodes/node_standup_draft_check_compute/__main__.py
 src/omnimarket/nodes/node_task_execution_orchestrator/__main__.py
 src/omnimarket/nodes/node_ticket_contract_prerequisite_effect/__main__.py
 src/omnimarket/nodes/node_ticket_pipeline/__main__.py

@@ -17,6 +17,7 @@ import inspect
 
 import pytest
 from textual.screen import ModalScreen
+from textual.widgets import Input
 
 from omnimarket.nodes.node_onex_setup_effect import cli_tui
 from tests.unit.nodes.node_onex_setup_effect.dplus_support import (
@@ -78,3 +79,18 @@ async def test_question_mark_in_the_theme_picker_opens_its_keys() -> None:
         await settle(pilot)
         assert isinstance(made.screen, cli_tui.KeysScreen), type(made.screen)
         assert "keep the theme" in screen_text(made), screen_text(made)
+
+
+async def test_question_mark_in_the_reset_window_opens_the_keys_page() -> None:
+    """The reset window's typed word has focus; ? still opens the keys page and is
+    not typed into the word (AC166)."""
+    made = app(Backend())
+    async with made.run_test(size=(120, 40)) as pilot:
+        await start(pilot)
+        made.push_screen(cli_tui.ResetStackScreen())
+        await settle(pilot)
+        reset = made.screen
+        await pilot.press("question_mark")
+        await settle(pilot)
+        assert isinstance(made.screen, cli_tui.KeysScreen), type(made.screen)
+        assert reset.query_one("#reset-word", Input).value == ""

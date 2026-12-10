@@ -1,11 +1,18 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""Deterministic checks for plain-language Slack standup drafts."""
+"""Deterministic checks for plain-language Slack standup drafts.
+
+The rules of the standup draft gate: the Milestone paragraph first, no sprint names, no missed past goals, no component a
+non-engineer cannot place, groups of work only from the milestone's own work, the M4 sentence from the scheduled runs only,
+Still blocked read live (OMN-26999).
+"""
 
 from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from datetime import date
+from typing import Any
 
 from omnimarket.nodes.node_standup_draft_check_compute.models import (
     ModelStandupDraftCheckRequest,
@@ -13,8 +20,10 @@ from omnimarket.nodes.node_standup_draft_check_compute.models import (
     ModelStandupFinding,
 )
 
-MAX_WORDS, MAX_LINKS, MAX_REFS = 170, 3, 2
-MIN_THEMES, MAX_THEMES, MAX_THEME_WORDS, MAX_THEME_SENTENCES = 2, 5, 40, 2
+# OMN-26999: 200 words, not 170: every report now opens with the Milestone paragraph.
+MAX_WORDS, MAX_LINKS, MAX_REFS = 200, 3, 2
+# Zero groups is a report of a day when nothing moved on the milestone; at most five when a lot did.
+MAX_THEMES, MAX_THEME_WORDS, MAX_THEME_SENTENCES = 5, 40, 2
 # Internal wording a non-technical reader cannot use (whole words, any case).
 JARGON_WORDS = (
     "pytest",
@@ -64,6 +73,28 @@ JARGON_WORDS = (
     "schema",
     "payload",
     "endpoint",
+    # OMN-26999: component names a non-engineer cannot place.
+    "tool server",
+    "tool servers",
+    "delegation tools",
+    "delegation tool",
+    "protocol",
+    "protocols",
+    "MCP",
+    "dependency",
+    "dependencies",
+    "overlay",
+    "manifest",
+    "manifests",
+    "kubernetes",
+    "k8s",
+    *["docker"],
+    "container",
+    "containers",
+    "webhook",
+    "webhooks",
+    "helm",
+    "terraform",
 )
 PREAMBLE_OPENERS = (
     "today i ",
@@ -126,6 +157,111 @@ CODE_SHAPES = (
     ("identifier", re.compile(r"\b[a-z]+(?:_[a-z0-9]+)+\b")),
     ("command flag", re.compile(r"(?<!\w)--[a-z][\w-]+")),
 )
+COUNT_NUMBER_RE = re.compile(
+    r"\b(\d[\d,]*)\s+(?:[A-Za-z-]+\s+)?(?:changes?|fixes|updates|improvements)\b"
+)
+MONTHS = "Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec"
+DATE_RE = (
+    r"(?:\d{4}-\d{2}-\d{2}"
+    rf"|(?:{MONTHS})[a-z]*\.? \d{{1,2}}(?:, \d{{4}})?"
+    rf"|\d{{1,2}} (?:{MONTHS})[a-z]*(?:,? \d{{4}})?)"
+)
+MILESTONE_RE = re.compile(r"^\s*[*_]*Milestone:[*_]*\s+\S", re.IGNORECASE)
+# A date said as when ("by", "on", "target", "expected", "ready", "working", "date"). A date is never required (RULING
+# 2026-12-06T21:01:36Z, amended); one that is stated must be the recorded one and not past.
+WHEN_DATE_RE = re.compile(
+    rf"\b(?:by|on|date|due|target|expected|ready|working)\b[^.\n]{{0,24}}?\b({DATE_RE})",
+    re.IGNORECASE,
+)
+SPRINT_RE = re.compile(
+    r"\bsprints?\b|\bcustomer[- ]ready\b|\bzero to cloud\b|\bbeta ship\b|\bpost-beta hardening\b|\bm4 local beta\b",
+    re.IGNORECASE,
+)
+MISSED = r"(?:missed|miss|not (?:been )?met|wasn'?t met|was not met|did not meet|didn'?t meet|fell short|slipped|failed to meet|behind)"
+GOAL = r"(?:goal|deadline|commitment|target)"
+MISSED_GOAL_RE = re.compile(
+    rf"\b{GOAL}\b[^.\n]{{0,40}}?\b{MISSED}\b|\b{MISSED}\b[^.\n]{{0,40}}?\b{GOAL}\b",
+    re.IGNORECASE,
+)
+GOAL_DATE_RE = re.compile(
+    rf"\bgoal\b[^.\n]{{0,30}}?\b(?P<after>{DATE_RE})|\b(?P<before>{DATE_RE})\b[^.\n]{{0,30}}?\bgoal\b",
+    re.IGNORECASE,
+)
+STATE_WORKS = re.compile(r"\bworks\b|\bis working\b|\bare working\b", re.IGNORECASE)
+STATE_FAILS = re.compile(
+    r"does not work yet|not working yet|is not working|do(?:es)? not work",
+    re.IGNORECASE,
+)
+STATE_UNREAD = re.compile(r"cannot be read|could not be read|unread", re.IGNORECASE)
+ACTION_RE = re.compile(
+    r"\b(?:being|is being|are being|working on|fixing|building|in review|in progress|waiting|needs?|next)\b",
+    re.IGNORECASE,
+)
+# Product and place words that are capitalised mid-sentence but are not people.
+NOT_A_PERSON = frozenset(
+    [
+        "Claude",
+        "Code",
+        "Slack",
+        "Linear",
+        "GitHub",
+        "OmniNode",
+        "Omninode",
+        "Cloud",
+        "Dev",
+        "Mac",
+        "Monday",
+        "Tuesday",
+        "Wednesday",
+        "Thursday",
+        "Friday",
+        "Saturday",
+        "Sunday",
+        "Jan",
+        "Feb",
+        "Mar",
+        "Apr",
+        "May",
+        "Jun",
+        "Jul",
+        "Aug",
+        "Sep",
+        "Oct",
+        "Nov",
+        "Dec",
+        "January",
+        "February",
+        "March",
+        "April",
+        "June",
+        "July",
+        "August",
+        "September",
+        "October",
+        "November",
+        "December",
+        "Milestone",
+        "Still",
+        "Nothing",
+        "The",
+        "This",
+        "That",
+        "These",
+        "Those",
+        "Dashboard",
+        "Gateway",
+    ]
+)
+PERSON_CONTEXT_RE = re.compile(
+    r"(?:\b(?:from|by|ask|asks|asked|tell|tells|waiting on|waiting for|needs|give|gives|owner is)\s+(?P<before>[A-Z][a-z]{2,})\b)"
+    r"|(?:(?<=[a-z,;]\s)(?P<after>[A-Z][a-z]{2,})\s+(?:can|must|needs?|should|will|has to|is waiting)\b)"
+)
+PR_URL_RE = re.compile(r"github\.com/([\w.-]+)/([\w.-]+)/pull/(\d+)")
+M4_LINE_RE = re.compile(r"^\s*[*_]*M4 delegation:[*_]*\s*(.*)$", re.IGNORECASE)
+M4_BOARD_RE = re.compile(
+    r"\bboard\b|\bbuild tasks?\b|\btickets?\b|\bcleared\b|\bcriteria\b", re.IGNORECASE
+)
+NOT_GROUPS = ("still blocked", "m4 delegation", "milestone")
 
 
 @dataclass(frozen=True)
@@ -206,8 +342,309 @@ def jargon_found(text: str) -> list[str]:
     return [term for _, term in sorted(found)]
 
 
-def check(text: str) -> CheckResult:
-    """Check every rule in order; a failing draft is rewritten, never shown."""
+def _to_date(text: str, today: date | None) -> date | None:
+    """A date as the draft writes it (2026-12-10, Dec 10, 10 Dec); a missing year is today's, and unknown without today."""
+    iso = re.fullmatch(r"(\d{4})-(\d{2})-(\d{2})", text)
+    if iso:
+        try:
+            return date(int(iso[1]), int(iso[2]), int(iso[3]))
+        except ValueError:
+            return None
+    named = re.fullmatch(
+        rf"({MONTHS})[a-z]*\.? (\d{{1,2}})(?:, (\d{{4}}))?", text, re.IGNORECASE
+    ) or re.fullmatch(
+        rf"(\d{{1,2}}) ({MONTHS})[a-z]*(?:,? (\d{{4}}))?", text, re.IGNORECASE
+    )
+    if named is None:
+        return None
+    first, second, year = named.groups()
+    month, day = (first, second) if first.isalpha() else (second, first)
+    if year is None and today is None:
+        return None
+    try:
+        number = (
+            list(map(str.casefold, MONTHS.split("|"))).index(month[:3].casefold()) + 1
+        )
+        return date(
+            int(year) if year else (today.year if today else 0), number, int(day)
+        )
+    except ValueError:
+        return None
+
+
+def milestone_block(lines: list[str]) -> tuple[int | None, str]:
+    """The line number and text of the Milestone paragraph: its first line to the next blank line."""
+    for index, line in enumerate(lines):
+        if MILESTONE_RE.match(line):
+            block = []
+            for follow in lines[index:]:
+                if not follow.strip():
+                    break
+                block.append(follow)
+            return index + 1, "\n".join(block)
+    return None, ""
+
+
+def milestone_findings(
+    lines: list[str], first_n: int, facts: Any, today: date | None
+) -> list[tuple[bool, str, str]]:
+    """The lead of every report: the milestone line, its state and name. A date is optional; one stated must be true."""
+    at, block = milestone_block(lines)
+    shown = visible_text(block)
+    current = facts.get("current_milestone") if isinstance(facts, dict) else None
+    dates = [(m[1], _to_date(m[1], today)) for m in WHEN_DATE_RE.finditer(shown)]
+    out: list[tuple[bool, str, str]] = [
+        (
+            at is None,
+            "milestone-line",
+            "no 'Milestone: <name> ...' paragraph; every report opens with whether the milestone we are working toward works",
+        ),
+        (
+            at is not None and at != first_n,
+            "milestone-first",
+            f"the Milestone paragraph is at line {at}, but it must be the first thing in the report",
+        ),
+        (
+            at is not None
+            and today is not None
+            and any(d is not None and d < today for _, d in dates),
+            "milestone-past-date",
+            "a date that has already passed cannot be when the milestone will work; leave the date out",
+        ),
+    ]
+    if at is not None and isinstance(current, dict) and dates:
+        recorded = str((current.get("date") or {}).get("value") or "")
+        want = _to_date(recorded, today) if recorded else None
+        out.append(
+            (
+                want is None or any(d != want for _, d in dates),
+                "milestone-date",
+                f"the recorded date is {recorded}; the Milestone paragraph states another, so leave the date out or state that one"
+                if recorded
+                else "no date is recorded for this milestone, so a date in the report is a guess; leave it out",
+            )
+        )
+    if isinstance(facts, dict):
+        if not isinstance(current, dict):
+            out.append(
+                (
+                    True,
+                    "milestone-setting",
+                    "the facts sheet has no current_milestone section; rebuild it with standup_facts.py",
+                )
+            )
+        elif not current.get("configured"):
+            out.append(
+                (
+                    True,
+                    "milestone-setting",
+                    f"the milestone setting is missing or names no checks ({current.get('problem', 'no reason given')}); "
+                    "declare it in the standup_milestone overlay before any report",
+                )
+            )
+        elif at is not None:
+            name = str(current.get("name") or "")
+            overall = current.get("overall")
+            out.append(
+                (
+                    name.casefold() not in shown.casefold(),
+                    "milestone-name",
+                    f"the Milestone paragraph must name the milestone: {name!r}",
+                )
+            )
+            failing = bool(STATE_FAILS.search(shown))
+            wrong = {
+                "works": failing or not STATE_WORKS.search(shown),
+                "fails": not failing,
+                "unread": not STATE_UNREAD.search(shown),
+            }.get(str(overall), False)
+            say = {
+                "works": "'works'",
+                "fails": "'does not work yet'",
+                "unread": "'cannot be read'",
+            }.get(str(overall), "its state")
+            out.append(
+                (
+                    wrong,
+                    "milestone-state",
+                    f"the facts read the milestone as {overall}; the Milestone paragraph must say {say}",
+                )
+            )
+    return out
+
+
+def group_findings(
+    themes: list[tuple[int, re.Match[str]]], facts: Any
+) -> list[tuple[bool, str, str]]:
+    """Groups of work come only from the milestone's own work: no group counts more changes than are linked to it."""
+    if not isinstance(facts, dict) or not themes:
+        return []
+    work = facts.get("milestone_work")
+    linked = (
+        work.get("linked_changes")
+        if isinstance(work, dict) and work.get("read")
+        else None
+    )
+    if not isinstance(linked, int):
+        why = (
+            work.get("error")
+            if isinstance(work, dict)
+            else "the facts sheet has no milestone_work section"
+        )
+        return [
+            (
+                True,
+                "group-linked",
+                f"groups need the count of merged changes linked to the milestone, which the facts do not carry ({why or 'unread'}); "
+                "write no groups, or rebuild the facts with standup_facts.py",
+            )
+        ]
+    out: list[tuple[bool, str, str]] = [
+        (
+            linked == 0,
+            "group-linked",
+            "the facts list no merged change under the milestone's blocking work, so there are no groups to report; "
+            "the Milestone paragraph carries the report (factory work is not the beta)",
+        )
+    ]
+    for n, m in themes:
+        said = COUNT_NUMBER_RE.search(visible_text(m["body"]))
+        count = int(said[1].replace(",", "")) if said else 0
+        out.append(
+            (
+                linked > 0 and count > linked,
+                "group-linked",
+                f"line {n} ('{m['label']}') counts {count} changes but only {linked} merged changes are linked to the milestone's blocking work",
+            )
+        )
+    return out
+
+
+def m4_findings(lines: list[str], facts: Any) -> list[tuple[bool, str, str]]:
+    """The M4 delegation sentence quotes the scheduled runs' count and its time, never the board's (OMN-26999)."""
+    line = next((m for m in map(M4_LINE_RE.match, lines) if m), None)
+    if line is None or re.search(r"\bunread\b", line[1], re.IGNORECASE):
+        return []
+    body = visible_text(line[1])
+    out = [
+        (
+            bool(M4_BOARD_RE.search(body)),
+            "m4-board",
+            "the M4 sentence quotes only the scheduled runs' count; no board, ticket or build-task counts",
+        ),
+        (
+            not re.search(r"\b\d{1,2}:\d{2}\b", body),
+            "m4-time",
+            "the M4 sentence must give the time of the newest scheduled run (for example 14:00 UTC)",
+        ),
+    ]
+    m4 = facts.get("m4_delegation") if isinstance(facts, dict) else None
+    if isinstance(m4, dict) and m4.get("proofs_total"):
+        said = re.search(r"\b(\d+) of (\d+)\b", body)
+        want = (m4["proofs_green"], m4["proofs_total"])
+        out.append(
+            (
+                said is None or (int(said[1]), int(said[2])) != want,
+                "m4-count",
+                f"the scheduled runs read {want[0]} of {want[1]}; the M4 sentence must quote exactly that",
+            )
+        )
+    return out
+
+
+def blocked_findings(
+    lines: list[str], blocked_at: int | None, facts: Any
+) -> list[tuple[bool, str, str]]:
+    """Still blocked names only what a live reading shows is blocking, and a person only when a reading names them."""
+    if blocked_at is None:
+        return []
+    paragraph = "\n".join(lines[blocked_at:])
+    shown = re.sub(
+        r"^\W*still blocked:\s*", "", visible_text(paragraph), flags=re.IGNORECASE
+    )
+    named = {
+        str(person).casefold()
+        for blocker in (facts.get("blockers") if isinstance(facts, dict) else None)
+        or []
+        for person in blocker.get("named_people", [])
+    }
+    people = sorted(
+        {
+            (m["before"] or m["after"])
+            for m in PERSON_CONTEXT_RE.finditer(shown)
+            if (m["before"] or m["after"]) not in NOT_A_PERSON
+        }
+    )
+    stray = [p for p in people if not any(p.casefold() in n for n in named)]
+    out = [
+        (
+            bool(stray),
+            "blocked-person",
+            f"Still blocked names {', '.join(stray)}; name a person only when a live reading names them (a requested reviewer), otherwise say what is needed",
+        )
+    ]
+    if isinstance(facts, dict):
+        readings = {
+            (b["repo"].split("/")[-1], int(b["number"])): b
+            for b in facts.get("blockers") or []
+        }
+        for owner_repo_number in PR_URL_RE.finditer(paragraph):
+            repo, number = owner_repo_number[2], int(owner_repo_number[3])
+            reading = readings.get((repo, number))
+            out.append(
+                (
+                    reading is None,
+                    "blocked-unread",
+                    f"Still blocked names {repo}#{number} but no live reading of it is in the facts; run standup_facts.py --pr {repo}#{number}",
+                )
+            )
+            out.append(
+                (
+                    reading is not None and not reading["blocking"],
+                    "blocked-not-blocking",
+                    f"Still blocked names {repo}#{number} but its live reading says: {reading['reason'] if reading else ''}",
+                )
+            )
+    return out
+
+
+def sprint_and_goal_findings(
+    visible: str, today: date | None
+) -> list[tuple[bool, str, str]]:
+    """No sprint name, no missed goal and no past goal date: everybody knows, say what works instead."""
+    sprint = SPRINT_RE.search(visible)
+    missed = MISSED_GOAL_RE.search(visible)
+    past = next(
+        (
+            m
+            for m in GOAL_DATE_RE.finditer(visible)
+            if today is None
+            or (
+                (d := _to_date(m["after"] or m["before"], today)) is not None
+                and d < today
+            )
+        ),
+        None,
+    )
+    goal = missed or past
+    return [
+        (
+            sprint is not None,
+            "sprint",
+            f"a sprint name or planning label ({sprint[0] if sprint else ''!r}) means nothing to this reader; say what people can do",
+        ),
+        (
+            goal is not None,
+            "past-goal",
+            f"a missed past goal or a past goal date ({goal[0] if goal else ''!r}); everybody knows it, say what works and what is being done instead",
+        ),
+    ]
+
+
+def check(text: str, facts: Any = None, today: date | None = None) -> CheckResult:
+    """Check every rule in order; a failing draft is rewritten, never shown.
+
+    ``today`` is the caller's date, so the rules read no clock; with none, no date is judged past."""
     visible, lines = visible_text(text), text.splitlines()
     links = [_link_parts(m) for m in LINK_RE.finditer(text)]
     words, refs, found = len(visible.split()), _refs(text), jargon_found(text)
@@ -215,7 +652,7 @@ def check(text: str) -> CheckResult:
         (n, m)
         for n, line in enumerate(lines, 1)
         if (m := THEME_RE.match(line))
-        and not m["label"].casefold().startswith(("still blocked", "m4 delegation"))
+        and not m["label"].casefold().startswith(NOT_GROUPS)
     ]
     blocked_at = _still_blocked_index(lines)
     first, first_n = (
@@ -253,12 +690,15 @@ def check(text: str) -> CheckResult:
             "final paragraph must start with 'Still blocked:'; name what is blocked and who must act, or none",
         ),
         (
-            not MIN_THEMES <= len(themes) <= MAX_THEMES,
+            len(themes) > MAX_THEMES,
             "themes",
-            f"{len(themes)} grouped themes, need {MIN_THEMES} to {MAX_THEMES}; group the work by what it gives "
+            f"{len(themes)} grouped themes, at most {MAX_THEMES} (none when nothing moved on the milestone); group the work by what it gives "
             "people as '*Label:* one outcome sentence (about N changes).'",
         ),
     ]
+    out += milestone_findings(lines, first_n, facts, today)
+    out += sprint_and_goal_findings(visible, today)
+    out += m4_findings(lines, facts)
     for n, m in themes:
         shown = visible_text(m["body"])
         sentences = len(
@@ -284,6 +724,7 @@ def check(text: str) -> CheckResult:
                 f"line {n} ('{m['label']}') runs past one outcome sentence and a count",
             )
         )
+    out += group_findings(themes, facts)
     out.append(
         (
             bool(found),
@@ -316,6 +757,7 @@ def check(text: str) -> CheckResult:
             f"{refs} ticket or PR references, limit {MAX_REFS}; Linear holds the rest",
         ),
     ]
+    out += blocked_findings(lines, blocked_at, facts)
     findings = [Finding(rule, message) for hit, rule, message in out if hit]
     return CheckResult(not findings, words, len(themes), len(links), refs, findings)
 
@@ -353,6 +795,42 @@ def milestone_warnings(text: str, facts: object) -> list[str]:
     return warnings
 
 
+def milestone_path_warnings(text: str, facts: object) -> list[str]:
+    """Warn about a step of the milestone path the draft never names, a failing milestone with nothing said about what is
+    being done, and no groups on a day when milestone work merged."""
+    warnings: list[str] = []
+    current = facts.get("current_milestone") if isinstance(facts, dict) else None
+    if isinstance(current, dict):
+        for step in current.get("steps") or []:
+            if step.get("state") == "works":
+                continue
+            wanted = _content_words(str(step.get("name", "")))
+            if wanted and len(wanted & _content_words(text)) * 2 < len(wanted):
+                warnings.append(
+                    f"STANDUP-CHECK WARN milestone step absent from draft: {step.get('name')} ({step.get('state')})"
+                )
+        _, block = milestone_block(text.splitlines())
+        if (
+            current.get("overall") in ("fails", "unread")
+            and block
+            and not ACTION_RE.search(block)
+        ):
+            warnings.append(
+                "STANDUP-CHECK WARN the Milestone paragraph says what does not work but nothing about what is being done about it"
+            )
+    work = facts.get("milestone_work") if isinstance(facts, dict) else None
+    has_groups = any(
+        (m := THEME_RE.match(line)) and not m["label"].casefold().startswith(NOT_GROUPS)
+        for line in text.splitlines()
+    )
+    linked = work.get("linked_changes") if isinstance(work, dict) else None
+    if isinstance(linked, int) and linked and not has_groups:
+        warnings.append(
+            "STANDUP-CHECK WARN no groups of work, but the facts list merged changes under the milestone's blocking work"
+        )
+    return warnings
+
+
 def m4_delegation_warnings(text: str) -> list[str]:
     """Warn when no sentence says where M4 delegation stands."""
     if re.search(r"\bM4\s+delegation\b", visible_text(text), re.IGNORECASE):
@@ -366,9 +844,11 @@ class HandlerStandupDraftCheck:
     def handle(
         self, request: ModelStandupDraftCheckRequest
     ) -> ModelStandupDraftCheckResult:
+        today = date.fromisoformat(request.today) if request.today else None
         warnings = milestone_warnings(request.text, request.facts)
+        warnings += milestone_path_warnings(request.text, request.facts)
         warnings += m4_delegation_warnings(request.text)
-        result = check(request.text)
+        result = check(request.text, request.facts, today)
         return ModelStandupDraftCheckResult(
             ok=result.ok,
             words=result.words,

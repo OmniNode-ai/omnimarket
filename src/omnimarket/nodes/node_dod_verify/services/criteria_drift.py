@@ -45,6 +45,7 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import re
 from collections.abc import Mapping, Sequence
 from typing import Any, Protocol, runtime_checkable
 
@@ -171,6 +172,30 @@ def rebind_contract(contract: Mapping[str, Any], description: str) -> dict[str, 
             )
         )
     return rebound
+
+
+_LIST_LINE_RE = re.compile(r"^[ \t]*(?:[-*+]|\d+[.)])[ \t]+")
+_LABEL_THEN_WORD_RE = re.compile(
+    r"^[\s>*_+-]*(?:\*\*)?\s*(?:AC|DOD)[-_ .]?\d+[a-zA-Z]?\b[*_ \t]*[A-Za-z0-9]",
+    re.IGNORECASE,
+)
+
+
+def _without_prose_label_lines(description: str) -> str:
+    """``description`` with prose lines that merely open with a label blanked (OMN-26992).
+
+    ``AC10 is added. ...`` and ``AC12 narrows AC4. ...`` are amendment sentences, not
+    criteria; read as criteria they became a second text under AC10 and AC12. A list item
+    is never blanked, and a line that labels itself as a criterion puts a separator right
+    after the label (``AC10:``, ``AC10 --``, ``**AC10**``), so a word straight after the
+    label marks prose. The ported readers stay byte-identical to upstream; this runs first.
+    """
+    return "\n".join(
+        ""
+        if not _LIST_LINE_RE.match(line) and _LABEL_THEN_WORD_RE.match(line)
+        else line
+        for line in description.splitlines()
+    )
 
 
 @runtime_checkable
@@ -388,6 +413,7 @@ def _retired_criteria(
 
 def _variants_by_label(description: str) -> dict[str, list[str]]:
     """Every distinct normalised text per label, in reading order."""
+    description = _without_prose_label_lines(description)
     variants: dict[str, list[str]] = {}
 
     def add(text: str) -> None:
@@ -430,6 +456,7 @@ def compare_criteria(
     pins: ModelCriteriaPins, ticket_id: str, description: str
 ) -> tuple[tuple[ModelCriterionDrift, ...], ModelCriteriaAmendment | None]:
     """Every drift between the pins and the live description, and the amendment for it."""
+    description = _without_prose_label_lines(description)
     resolved = criteria_by_label(description)
     variants = _variants_by_label(description)
     live_hash = {label: criterion_hash(text) for label, text in resolved.items()}

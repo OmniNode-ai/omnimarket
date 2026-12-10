@@ -27,6 +27,9 @@ from omnimarket.nodes.node_delegation_check_transition_effect.adapters.gateway_r
 from omnimarket.nodes.node_delegation_check_transition_effect.adapters.inmemory_adapters import (
     InMemorySeenStore,
 )
+from omnimarket.nodes.node_delegation_check_transition_effect.adapters.ledger_rows import (
+    resolve_row_source,
+)
 from omnimarket.nodes.node_delegation_check_transition_effect.adapters.state_files import (
     FileDevBuildStore,
     FileSeenStore,
@@ -42,9 +45,6 @@ from omnimarket.nodes.node_delegation_check_transition_effect.protocols import (
     ProtocolProbeRunSource,
     ProtocolRegressionPublisher,
     ProtocolSeenStore,
-)
-from omnimarket.nodes.node_reading_writer_effect.adapters.ledger_adapters import (
-    build_row_source,
 )
 
 
@@ -78,7 +78,7 @@ def open_ports(
     replay: bool,
 ) -> Iterator[RegressionPorts]:
     """The ports of one scan; the bus opened for it is closed after it. A replay reads runs only up to ``now`` and keeps no seen record."""
-    rows = build_row_source(settings.ledger_read)
+    rows = resolve_row_source(settings.ledger_read)
     changes = CompositeChangeSource(
         [
             LedgerMarkerChangeSource(rows, settings.change_markers),

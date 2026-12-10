@@ -19,6 +19,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 import json
+import threading
 from collections.abc import Callable
 from datetime import date, datetime, timedelta
 from decimal import Decimal
@@ -38,7 +39,11 @@ from omnimarket.nodes.node_onex_setup_effect.cli_tui import (
 from omnimarket.nodes.node_onex_setup_effect.models.model_tui_usage import (
     ModelTuiUsage,
 )
-from tests.unit.nodes.node_onex_setup_effect.test_onex_tui import _root, _Runner
+from tests.unit.nodes.node_onex_setup_effect.test_onex_tui import (
+    _root,
+    _Runner,
+    stack_cli,
+)
 
 SECTIONS = ("config", "model", "delegation", "dashboard", "docker", "settings")
 THEMES = ("onex-dark", "onex-light")
@@ -227,6 +232,8 @@ class Backend(_Runner):
         code = self._code_for(argv)
         if code:
             return code, "", "the provider refused it"
+        if argv[:2] == ("stack", "start") and argv[:2] not in self._by_command:
+            return await stack_cli(argv)
         text = self._by_command.get(argv[:2], self._by_command.get(argv[:1], ""))
         return 0, text, ""
 
@@ -242,6 +249,62 @@ class Backend(_Runner):
         if err:
             emit(err)
         return code
+
+
+_STACK_CLI_LOCK = threading.Lock()
+
+
+class StackCliBackend(Backend):
+    """A runner whose ``onex stack ...`` commands are the real cli_stack commands, run
+    in-process with nothing about Docker stubbed here (the test patches the engine and
+    compose where it needs to). A thread, because a command runs its own event loop."""
+
+    async def capture(
+        self, argv: tuple[str, ...], stdin: str | None = None
+    ) -> tuple[int, str, str]:
+        if argv[:1] != ("stack",):
+            return await super().capture(argv, stdin)
+        import asyncio
+
+        from click.testing import CliRunner
+
+        from omnimarket.nodes.node_onex_setup_effect import cli_stack
+
+        self.calls.append(argv)
+        self.stdins.append(stdin)
+
+        def invoke() -> tuple[int, str, str]:
+            # CliRunner swaps sys.stdout for the whole process: one command at a time.
+            with _STACK_CLI_LOCK:
+                result = CliRunner().invoke(
+                    cli_stack.stack_group, list(argv[1:]), input=stdin
+                )
+            return result.exit_code, result.stdout, ""
+
+        return await asyncio.to_thread(invoke)
+
+
+class ExitsBackend(Backend):
+    """A runner that answers chosen commands with a chosen exit code and text, as the
+    real onex CLI does (a failed command prints its JSON and exits 1)."""
+
+    def __init__(
+        self,
+        exits: dict[tuple[str, ...], tuple[int, str]],
+        **kwargs: Any,
+    ) -> None:
+        super().__init__(**kwargs)
+        self.exits = exits
+
+    async def capture(
+        self, argv: tuple[str, ...], stdin: str | None = None
+    ) -> tuple[int, str, str]:
+        if argv[:2] in self.exits:
+            self.calls.append(argv)
+            self.stdins.append(stdin)
+            code, text = self.exits[argv[:2]]
+            return code, text, ""
+        return await super().capture(argv, stdin)
 
 
 class FixedSelectionTui(OnexTui):
