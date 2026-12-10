@@ -24,6 +24,14 @@ from omnimarket.nodes.node_dev_tag_pin_mover_compute.models.model_dev_tag_pin_se
     ModelPinSetResult,
     ModelPinSetSibling,
 )
+from omnimarket.nodes.node_dev_tag_pin_mover_compute.models.model_dev_tag_pin_supersede import (
+    EnumPinSupersedeVerdict,
+    ModelOpenPinPr,
+    ModelPinSupersedeClose,
+    ModelPinSupersedeKept,
+    ModelPinSupersedeRequest,
+    ModelPinSupersedeResult,
+)
 from omnimarket.nodes.node_dev_tag_pin_mover_compute.models.model_dev_tag_pin_train import (
     EnumTrainStatus,
     ModelResolveOutcome,
@@ -35,12 +43,14 @@ __all__ = [
     "EnumDevTagGreenVerdict",
     "EnumPinMoveRefusal",
     "EnumPinSetOutcome",
+    "EnumPinSupersedeVerdict",
     "EnumTrainStatus",
     "ModelDevTagCheckRun",
     "ModelDevTagGreenVerdictRequest",
     "ModelDevTagGreenVerdictResult",
     "ModelDevTagPinMoveRequest",
     "ModelDevTagPinMoveResult",
+    "ModelOpenPinPr",
     "ModelPinSetCandidate",
     "ModelPinSetConflict",
     "ModelPinSetHeldBack",
@@ -48,6 +58,10 @@ __all__ = [
     "ModelPinSetRequest",
     "ModelPinSetResult",
     "ModelPinSetSibling",
+    "ModelPinSupersedeClose",
+    "ModelPinSupersedeKept",
+    "ModelPinSupersedeRequest",
+    "ModelPinSupersedeResult",
     "ModelResolveOutcome",
     "ModelTrainReport",
 ]

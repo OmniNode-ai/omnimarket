@@ -14,6 +14,7 @@ summary: >-
   dispatch-process entrypoint, python -m omnimarket.nodes.node_remote_lane_effect.run_retention
   --script <request.json>, that builds the existing guarded host retention payload so the
   launcher no longer imports omnimarket into its system Python.
+delivers: ["AC2"]
 is_seam_ticket: false
 interface_change: true
 interfaces_touched: ["public_api"]
@@ -142,4 +143,41 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/ci/test_omn20266_ac_pins.py -q --no-cov -n 0 -p no:randomly"
+        cwd: "${OMNI_HOME}/omnimarket"
+  - id: "dod-omn20266-ac2-placement-skips-clone-less-host"
+    description: >-
+      Pool placement refuses a host whose capacity advertisement read its registry root and holds no writable clone of the
+      unit's repository (reason starts "clone"), places a host that holds one, and keeps a host that read no registry root
+      placeable. Covers the clone need of AC2 only; the venv revision, gh login and pytest needs and the per-host probe record
+      (AC1) and queue-status line (AC3) stay open. The test file is absent at the merge base, so the command fails there.
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/nodes/node_lab_work_unit_effect/test_placement_skips_parity_failed_host_clone_omn20266.py -q --no-cov -n 0 -p no:randomly"
+        cwd: "${OMNI_HOME}/omnimarket"
+  - id: "dod-omn20266-ac2-skips-host-without-gh-login"
+    description: >-
+      The host reader advertises the gh-login pseudo-tool only when gh auth status exits 0 (cached per tool), and pool placement
+      refuses a host that lacks it for a unit that declares it as a need. Covers the gh login need of AC2 only; the venv revision
+      and pytest needs, the per-host probe record (AC1) and the queue-status line (AC3) stay open. The test file is absent at
+      the merge base, so the command fails there.
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/nodes/node_lab_work_unit_effect/test_placement_skips_parity_failed_host_gh_login_omn20266.py -q --no-cov -n 0 -p no:randomly"
+        cwd: "${OMNI_HOME}/omnimarket"
+  - id: "dod-omn20266-host-introspection-declares-trigger"
+    description: >-
+      The host introspection announce node declares runtime_dispatch.on_demand (the command its host process runs and the owner),
+      and the repository's trigger declaration check finds no finding over its contract. Hosted check with no broker or lab
+      access. The host announcer carries the gh-login advertisement the AC2 admission reads, and the repository gate refuses its
+      contract without a typed trigger; the check keeps that announcer admissible and proves no other criterion. The test fails
+      at the merge base, where the contract declares no typed trigger.
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/unit/contracts/test_host_introspection_declares_on_demand_trigger_omn20266.py -q --no-cov -n 0 -p no:randomly"
         cwd: "${OMNI_HOME}/omnimarket"
