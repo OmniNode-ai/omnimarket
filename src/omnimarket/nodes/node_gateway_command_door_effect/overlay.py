@@ -8,10 +8,10 @@ from collections.abc import Mapping
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from omnimarket.handlers.node_overlay_reader import load_structured_overlay
-from omnimarket.nodes.node_gateway_batch_ingest_effect.models.model_batch_ingest import (
+from omnimarket.events.gateway_tenant import (
     ModelTenantBinding,
 )
+from omnimarket.handlers.node_overlay_reader import load_structured_overlay
 from omnimarket.nodes.node_gateway_batch_ingest_effect.overlay import (
     ModelClaimsOverlay,
 )
