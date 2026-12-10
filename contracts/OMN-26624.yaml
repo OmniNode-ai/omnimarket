@@ -4,6 +4,7 @@ title: The lane priority contract reads delegation check results, so a lane on a
 summary: node_lab_placement_compute's priority block declares red_checks (the delegation checks that count, the class a red one takes, and the ordered sources its result is read from); HandlerLabLanePriority resolves a lane whose ticket text or brief names a red declared check to that class, reports an unread or unreadable result and never reads it as green; the lab fill places a row naming a red check before every other row and reports a red check no row names.
 is_seam_ticket: false
 interface_change: false
+delivers: [AC1, AC2, AC3, AC4, AC5]
 interfaces_touched: []
 requirements:
 - id: req-omn26624-red-check-priority
