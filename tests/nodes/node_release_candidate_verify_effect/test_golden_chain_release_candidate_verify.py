@@ -110,5 +110,6 @@ def test_overlay_carries_the_four_admitted_launcher_templates() -> None:
         "pip-long-path",
         "pip-26",
         "pip-26-long-path",
+        "pipx-uv",
     ]
     assert all(t.installer_version for t in overlay.launcher_templates)

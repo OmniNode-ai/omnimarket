@@ -12,13 +12,20 @@ both success and failure, and never contains credential values.
 from __future__ import annotations
 
 import asyncio
+import base64
+import configparser
+import csv
+import email.parser
 import hashlib
+import importlib.metadata as importlib_metadata
+import io
 import itertools
 import json
 import os
 import pty
 import re
 import select
+import shlex
 import shutil
 import signal
 import subprocess
@@ -26,6 +33,7 @@ import sys
 import tarfile
 import threading
 import time
+import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -44,6 +52,21 @@ from omnimarket.nodes.node_onex_installer_render_compute.handlers.handler_onex_i
 )
 from omnimarket.nodes.node_onex_installer_render_compute.models.model_onex_installer import (
     ModelOnexInstallerRequest,
+)
+from omnimarket.nodes.node_release_candidate_verify_effect.handlers.verifier_installed_content import (
+    verify_installed,
+)
+from omnimarket.nodes.node_release_candidate_verify_effect.models.model_release_candidate_manifest import (
+    ModelManifestDashboardBundle,
+    ModelManifestDistribution,
+    ModelManifestPlugin,
+    ModelManifestPluginFile,
+    ModelManifestProtectedScript,
+    ModelManifestRecordEntry,
+    ModelReleaseCandidateManifest,
+)
+from omnimarket.nodes.node_release_candidate_verify_effect.models.model_release_candidate_overlay import (
+    ModelReleaseCandidateOverlay,
 )
 from tests.onex_cli import ONEX_ARGV
 
@@ -628,8 +651,9 @@ def test_customer_launchers_only(tmp_path: Path) -> None:
 
     Opt in with ONEX_TEST_ONEX_WHEEL (the built omninode-onex wheel); the
     distributions it pins resolve from PyPI. The control installs omnibase-core
-    the same way and must expose more than the customer launchers, which shows
-    the bin-directory read can see an extra launcher.
+    the same way: it must expose launchers of its own, which shows the
+    bin-directory read can see an extra launcher, and no onex, because since the
+    2026-11-25 amendment only omninode-onex declares onex.
     """
     supplied = os.environ.get("ONEX_TEST_ONEX_WHEEL")
     if not supplied:
@@ -697,7 +721,585 @@ def test_customer_launchers_only(tmp_path: Path) -> None:
     assert listed.returncode == 0, listed.stdout + listed.stderr
 
     control, _ = install("omnibase-core", "control")
-    assert control > {"onex"}, control
+    assert control, control
+    assert "onex" not in control, control
+
+
+# --------------------------------------------------------------------------
+# OMN-25070 AC1: the guide's install line builds nothing and never calls git.
+#
+# The line exactly as the install guide prints it on its /docs/install page.
+_AC1_GUIDE_LINE = "uv tool install --python 3.12 --no-build omninode-onex@latest"
+# A transitive dependency that nothing in the closure caps or pins (read on
+# omninode-onex 0.0.4: python-dateutil needs six, unbounded). If a release ever
+# caps it, the control below stops reaching the stub and fails saying so.
+_AC1_SOURCE_ONLY = "six"
+
+
+def _ac1_source_only_release(links: Path, name: str, sentinel: Path) -> None:
+    """A newer `name` published only as a source distribution.
+
+    Its build backend writes `sentinel` and fails, so any build of it shows.
+    """
+    source = links.parent / "sdist-src" / f"{name}-99.0.0"
+    (source / "backend").mkdir(parents=True)
+    (source / "pyproject.toml").write_text(
+        '[build-system]\nrequires = []\nbuild-backend = "stub_backend"\n'
+        'backend-path = ["backend"]\n'
+        f'[project]\nname = "{name}"\nversion = "99.0.0"\n'
+    )
+    (source / "backend" / "stub_backend.py").write_text(
+        "import pathlib\n"
+        "def _called(*args, **kwargs):\n"
+        f"    pathlib.Path({str(sentinel)!r}).write_text('called')\n"
+        "    raise SystemExit('the stub build backend was invoked')\n"
+        "build_wheel = build_sdist = _called\n"
+        "get_requires_for_build_wheel = get_requires_for_build_sdist = _called\n"
+        "prepare_metadata_for_build_wheel = _called\n"
+    )
+    with tarfile.open(links / f"{name}-99.0.0.tar.gz", "w:gz") as archive:
+        archive.add(source, arcname=source.name)
+
+
+@pytest.mark.release_proof
+def test_no_git_install(tmp_path: Path) -> None:
+    """AC1: the guide's line, as printed, installs only published wheels.
+
+    Into an empty HOME with no UV_NO_BUILD, it never calls git, leaves no .git
+    directory and gives an onex that runs. A newer release of a transitive
+    dependency published only as a source distribution is installed from a
+    wheel instead, or the line stops naming it. The control, the same line
+    without --no-build, reaches that release's build backend and fails.
+
+    Opt in with ONEX_TEST_ONEX_WHEEL (the candidate omninode-onex wheel); the
+    rest of the closure comes from PyPI. Run on each launch platform by
+    .github/workflows/onex-installer.yml.
+    """
+    supplied = os.environ.get("ONEX_TEST_ONEX_WHEEL")
+    if not supplied:
+        if os.environ.get("ONEX_E2E_REQUIRE_COMPLETE") == "1":
+            pytest.fail("The no-git install check requires ONEX_TEST_ONEX_WHEEL")
+        pytest.skip("The no-git install check requires ONEX_TEST_ONEX_WHEEL")
+    wheel = Path(supplied).resolve()
+    assert wheel.is_file()
+    uv = shutil.which(os.environ.get("ONEX_TEST_UV") or "uv")
+    assert uv, "uv is needed to run the guide's line"
+
+    links = tmp_path / "links"
+    links.mkdir()
+    # The candidate and the wheels built beside it, which it may pin before
+    # they are on PyPI; every other distribution comes from PyPI.
+    for built_wheel in wheel.parent.glob("*.whl"):
+        shutil.copy2(built_wheel, links / built_wheel.name)
+    built = tmp_path / "BUILD_BACKEND_CALLED"
+    _ac1_source_only_release(links, _AC1_SOURCE_ONLY, built)
+    stubs = tmp_path / "stubs"
+    stubs.mkdir()
+    git_calls = tmp_path / "GIT_CALLED"
+    git = stubs / "git"
+    git.write_text(f'#!/bin/sh\necho "$@" >> "{git_calls}"\nexit 1\n')
+    git.chmod(0o755)
+
+    def run_line(line: str, name: str) -> tuple[subprocess.CompletedProcess[str], Path]:
+        home = tmp_path / name
+        home.mkdir()
+        argv = shlex.split(line)
+        assert argv[0] == "uv", line
+        environment = {
+            "HOME": str(home),
+            "PATH": f"{stubs}{os.pathsep}{Path(uv).parent}{os.pathsep}"
+            + os.environ.get("PATH", "/usr/bin:/bin"),
+            "LANG": "C.UTF-8",
+        }
+        done = _run(
+            [uv, *argv[1:], "--find-links", str(links)],
+            environment,
+            home,
+            timeout=900,
+        )
+        return done, home
+
+    guide, home = run_line(_AC1_GUIDE_LINE, "guide")
+    assert not git_calls.exists(), git_calls.read_text()
+    assert not built.exists(), "the guide's line built a source distribution"
+    repositories = [p for p in home.rglob(".git") if p.is_dir()]
+    assert not repositories, repositories
+    if guide.returncode != 0:
+        # The other allowed outcome: it stops and names the dependency.
+        assert _AC1_SOURCE_ONLY in guide.stderr, guide.stderr
+        pytest.fail(f"the guide's line installed no onex: {guide.stderr[-2000:]}")
+    tools = home / ".local" / "share" / "uv" / "tools" / "omninode-onex"
+    installed = sorted(p.name for p in tools.rglob(f"{_AC1_SOURCE_ONLY}-*.dist-info"))
+    assert installed, f"{_AC1_SOURCE_ONLY} is not in the closure; pick another"
+    assert all("-99.0.0." not in name for name in installed), installed
+    onex = home / ".local" / "bin" / "onex"
+    ran = _run(
+        [str(onex), "--version"],
+        {"HOME": str(home), "PATH": "/usr/bin:/bin", "LANG": "en_US.UTF-8"},
+        home,
+    )
+    assert ran.returncode == 0, ran.stderr
+    assert ran.stdout.startswith("onex version "), ran.stdout
+
+    control_line = _AC1_GUIDE_LINE.replace(" --no-build", "")
+    assert control_line != _AC1_GUIDE_LINE
+    control, _ = run_line(control_line, "control")
+    assert built.exists(), (
+        f"the control never reached {_AC1_SOURCE_ONLY} 99.0.0's build backend: "
+        + control.stderr[-2000:]
+    )
+    assert control.returncode != 0, control.stdout
+    assert not git_calls.exists(), git_calls.read_text()
+
+
+# --------------------------------------------------------------------------
+# OMN-25070 AC3: one customer package, through uv and through pipx.
+#
+# The candidate manifest is built from the candidate wheels themselves (each
+# wheel's sha256, RECORD and entry points) and checked against the installed
+# environment by the M13 candidate checker (node_release_candidate_verify_effect),
+# plus the launcher owner, the == pins and the "no code of its own" rules here.
+_AC3_ALLOWLIST = {"onex"}
+
+
+def _ac3_record_hex(value: str) -> str:
+    if not value.startswith("sha256="):
+        return ""
+    digest = value.removeprefix("sha256=")
+    return base64.urlsafe_b64decode(digest + "=" * (-len(digest) % 4)).hex()
+
+
+def _ac3_wheel_facts(
+    wheel: Path,
+) -> tuple[str, str, str, list[tuple[str, str]], dict[str, dict[str, str]], list[str]]:
+    """Name, version, dist-info dir, RECORD lines, entry points and Requires-Dist of a wheel."""
+    with zipfile.ZipFile(wheel) as archive:
+        names = archive.namelist()
+        info = next(n.split("/")[0] for n in names if n.endswith(".dist-info/METADATA"))
+        metadata = email.parser.Parser().parsestr(
+            archive.read(f"{info}/METADATA").decode()
+        )
+        record = [
+            (row[0], _ac3_record_hex(row[1]))
+            for row in csv.reader(io.StringIO(archive.read(f"{info}/RECORD").decode()))
+            if row
+        ]
+        points: dict[str, dict[str, str]] = {}
+        if f"{info}/entry_points.txt" in names:
+            parser = configparser.ConfigParser(interpolation=None, delimiters=("=",))
+            parser.optionxform = str  # type: ignore[assignment,method-assign]
+            parser.read_string(archive.read(f"{info}/entry_points.txt").decode())
+            points = {s: dict(parser.items(s)) for s in parser.sections()}
+    return (
+        metadata["Name"],
+        metadata["Version"],
+        info,
+        record,
+        points,
+        metadata.get_all("Requires-Dist") or [],
+    )
+
+
+def _ac3_manifest(wheels: list[Path]) -> ModelReleaseCandidateManifest:
+    distributions = []
+    scripts = []
+    for wheel in wheels:
+        name, version, _, record, points, _ = _ac3_wheel_facts(wheel)
+        distributions.append(
+            ModelManifestDistribution(
+                name=name,
+                version=version,
+                wheel_filename=wheel.name,
+                wheel_sha256=hashlib.sha256(wheel.read_bytes()).hexdigest(),
+                record=tuple(
+                    ModelManifestRecordEntry(path=p, sha256=h) for p, h in record
+                ),
+                entry_points=points,
+            )
+        )
+        for script, target in points.get("console_scripts", {}).items():
+            scripts.append(
+                ModelManifestProtectedScript(name=script, owner=name, target=target)
+            )
+    unused = "0" * 64
+    return ModelReleaseCandidateManifest(
+        manifest_id="omn25070-ac3-candidate",
+        distributions=tuple(distributions),
+        protected_scripts=tuple(scripts),
+        # The plugin and dashboard checks are other verifiers; verify_installed reads neither.
+        plugin=ModelManifestPlugin(
+            version="unused",
+            omniclaude_commit="0000000",
+            files=(ModelManifestPluginFile(path="unused", sha256=unused),),
+        ),
+        dashboard_bundle=ModelManifestDashboardBundle(version="unused", sha256=unused),
+    )
+
+
+def _ac3_repack(wheel: Path, out_dir: Path, scripts: dict[str, str]) -> Path:
+    """The same wheel with its console_scripts replaced by `scripts` and its RECORD rewritten."""
+    with zipfile.ZipFile(wheel) as source:
+        names = source.namelist()
+        data = {n: source.read(n) for n in names}
+    info = next(n.split("/")[0] for n in names if n.endswith(".dist-info/METADATA"))
+    points_name, record_name = f"{info}/entry_points.txt", f"{info}/RECORD"
+    parser = configparser.ConfigParser(interpolation=None, delimiters=("=",))
+    parser.optionxform = str  # type: ignore[assignment,method-assign]
+    if points_name in data:
+        parser.read_string(data[points_name].decode())
+    parser.remove_section("console_scripts")
+    if scripts:
+        parser.add_section("console_scripts")
+        for script, target in scripts.items():
+            parser.set("console_scripts", script, target)
+    text = io.StringIO()
+    parser.write(text)
+    data[points_name] = text.getvalue().encode()
+    if points_name not in names:
+        names.insert(names.index(record_name), points_name)
+    lines = [
+        f"{n},sha256={base64.urlsafe_b64encode(hashlib.sha256(data[n]).digest()).rstrip(b'=').decode()},{len(data[n])}"
+        for n in names
+        if n != record_name
+    ]
+    data[record_name] = ("\n".join([*lines, f"{record_name},,"]) + "\n").encode()
+    out_dir.mkdir(parents=True, exist_ok=True)
+    out = out_dir / wheel.name
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as target_zip:
+        for n in names:
+            target_zip.writestr(n, data[n])
+    return out
+
+
+def _ac3_launcher_owners(prefix: Path) -> dict[str, list[tuple[str, str]]]:
+    """Every installed distribution that declares each allowlisted launcher, with its target."""
+    sites = list(prefix.glob("lib/python*/site-packages"))
+    assert len(sites) == 1, sites
+    owners: dict[str, list[tuple[str, str]]] = {}
+    for dist in importlib_metadata.distributions(path=[str(sites[0])]):
+        for point in dist.entry_points:
+            if point.group == "console_scripts" and point.name in _AC3_ALLOWLIST:
+                owners.setdefault(point.name, []).append(
+                    (dist.metadata["Name"], point.value)
+                )
+    return owners
+
+
+def _ac3_python(prefix: Path) -> str:
+    config = (prefix / "pyvenv.cfg").read_text()
+    found = re.search(r"^version(?:_info)?\s*=\s*(\S+)", config, re.MULTILINE)
+    assert found, config
+    return found.group(1)
+
+
+def _ac3_judge(
+    prefix: Path,
+    launcher: Path,
+    manifest: ModelReleaseCandidateManifest,
+    customer: str,
+) -> list[str]:
+    """Every AC3 rule the installed environment breaks, as sentences; empty when it holds."""
+    problems: list[str] = []
+    if not _ac3_python(prefix).startswith("3.12"):
+        problems.append(f"installed under Python {_ac3_python(prefix)}, not 3.12")
+    owners = _ac3_launcher_owners(prefix)
+    wanted = {s.name: s for s in manifest.protected_scripts}
+    for script in sorted(_AC3_ALLOWLIST):
+        declared = owners.get(script, [])
+        expected = wanted.get(script)
+        if len(declared) != 1:
+            problems.append(
+                f"{script} is declared by {len(declared)} distributions: {declared}"
+            )
+        elif expected is None or declared[0] != (expected.owner, expected.target):
+            problems.append(
+                f"{script} is declared as {declared[0]}, manifest {expected}"
+            )
+    if not launcher.exists():
+        problems.append(f"no {launcher.name} on PATH")
+    else:
+        overlay = ModelReleaseCandidateOverlay.model_validate(
+            yaml.safe_load(_AC3_OVERLAY.read_text())
+        )
+        findings, _, _ = verify_installed(manifest, overlay, str(prefix), str(launcher))
+        # AC3 checks files, versions, the launcher and its single owner (above).
+        # Uniqueness inside the onex.nodes and onex.cli groups is the M13
+        # candidate check's own rule, not AC3's, so its entry_point findings are
+        # left to that check.
+        problems.extend(
+            f"{f.kind}: {f.subject} {f.detail}"
+            for f in findings
+            if not str(f.kind).startswith("entry_point")
+        )
+    published = {d.name: d for d in manifest.distributions}
+    pins = {
+        re.split(r"[=<>!~ ;\[]", r, maxsplit=1)[0].lower().replace("_", "-"): r
+        for r in next(
+            (dist.metadata.get_all("Requires-Dist") or [])
+            for dist in importlib_metadata.distributions(
+                path=[str(next(prefix.glob("lib/python*/site-packages")))]
+            )
+            if dist.metadata["Name"] == customer
+        )
+    }
+    for name, dist in published.items():
+        if name == customer:
+            continue
+        key = name.lower().replace("_", "-")
+        if (
+            pins.get(key, "").replace(" ", "") != f"{name}=={dist.version}"
+            and pins.get(key, "").replace(" ", "").lower() != f"{key}=={dist.version}"
+        ):
+            problems.append(
+                f"{customer} pins {name} as {pins.get(key)!r}, manifest =={dist.version}"
+            )
+    code = [
+        e.path
+        for e in published[customer].record
+        if not e.path.split("/")[0].endswith(".dist-info")
+    ]
+    if code:
+        problems.append(f"{customer} carries files of its own: {code[:5]}")
+    return problems
+
+
+_AC3_OVERLAY = (
+    Path(__file__).resolve().parents[2]
+    / "src/omnimarket/nodes/node_release_candidate_verify_effect/overlay.default.yaml"
+)
+
+
+@pytest.mark.release_proof
+def test_one_package_uv_and_pipx(tmp_path: Path) -> None:
+    """AC3: uv and pipx each install omninode-onex under 3.12 with only onex on PATH.
+
+    Into an empty HOME whose default interpreter for uv and pipx is 3.11, with
+    AC1's source-only fixture beside the candidate. The install matches the
+    candidate manifest built from the wheels. Controls: a core that alone
+    declares onex leaves no onex on PATH; a core that declares it too breaks
+    the one-owner rule; pipx's uv backend without --python 3.12 fails.
+    """
+    supplied = os.environ.get("ONEX_TEST_ONEX_WHEEL")
+    if not supplied:
+        if os.environ.get("ONEX_E2E_REQUIRE_COMPLETE") == "1":
+            pytest.fail("The one-package check requires ONEX_TEST_ONEX_WHEEL")
+        pytest.skip("The one-package check requires ONEX_TEST_ONEX_WHEEL")
+    wheel = Path(supplied).resolve()
+    uv = shutil.which(os.environ.get("ONEX_TEST_UV") or "uv")
+    assert uv, "uv is needed"
+    customer, version, _, _, _, requires = _ac3_wheel_facts(wheel)
+
+    # The candidate: the customer wheel and the wheel of every distribution it pins.
+    links = tmp_path / "links"
+    links.mkdir()
+    for built in wheel.parent.glob("*.whl"):
+        shutil.copy2(built, links / built.name)
+    pinned = [
+        re.split(r"==", r.split(";")[0].replace(" ", ""), maxsplit=1) for r in requires
+    ]
+    assert pinned, requires
+    assert all(len(p) == 2 for p in pinned), requires
+    for name, pin in pinned:
+        normal = name.lower().replace("-", "_")
+        if not list(links.glob(f"{normal}-{pin}-*.whl")):
+            got = _run(
+                [
+                    uv,
+                    "tool",
+                    "run",
+                    "--from",
+                    "pip",
+                    "pip",
+                    "download",
+                    "--no-deps",
+                    "--only-binary=:all:",
+                    "--python-version",
+                    "3.12",
+                    "-d",
+                    str(links),
+                    f"{name}=={pin}",
+                ],
+                {
+                    "HOME": str(tmp_path),
+                    "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+                },
+                tmp_path,
+                timeout=300,
+            )
+            assert got.returncode == 0, got.stderr
+    candidate = [wheel] + [
+        next(links.glob(f"{name.lower().replace('-', '_')}-{pin}-*.whl"))
+        for name, pin in pinned
+    ]
+    manifest = _ac3_manifest(candidate)
+    built = tmp_path / "BUILD_BACKEND_CALLED"
+    _ac1_source_only_release(links, _AC1_SOURCE_ONLY, built)
+
+    # Python 3.11 as the default interpreter for uv and pipx.
+    pythons = tmp_path / "pythons"
+    base_env = {
+        "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+        "LANG": "C.UTF-8",
+        "UV_PYTHON_INSTALL_DIR": str(pythons),
+    }
+    got = _run(
+        [uv, "python", "install", "3.11"],
+        {**base_env, "HOME": str(tmp_path)},
+        tmp_path,
+        timeout=600,
+    )
+    assert got.returncode == 0, got.stderr
+    found = _run(
+        [uv, "python", "find", "3.11"], {**base_env, "HOME": str(tmp_path)}, tmp_path
+    )
+    python311 = found.stdout.strip()
+    assert found.returncode == 0, found.stderr
+    assert python311, found.stderr
+
+    def home_env(name: str, **extra: str) -> tuple[dict[str, str], Path]:
+        home = tmp_path / name
+        home.mkdir()
+        home.chmod(0o755)  # an empty home only its owner can change, as pipx requires
+        return {
+            **base_env,
+            "HOME": str(home),
+            "UV_PYTHON": python311,
+            "PIPX_DEFAULT_PYTHON": python311,
+            **extra,
+        }, home
+
+    # uv
+    env, home = home_env("uv")
+    done = _run(
+        [
+            uv,
+            "tool",
+            "install",
+            "--python",
+            "3.12",
+            "--no-build",
+            f"{customer}=={version}",
+            "--find-links",
+            str(links),
+        ],
+        env,
+        home,
+        timeout=900,
+    )
+    assert done.returncode == 0, done.stderr
+    bin_dir = home / ".local" / "bin"
+    assert {p.name for p in bin_dir.iterdir()} == _AC3_ALLOWLIST
+    assert not built.exists(), "the uv line built a source distribution"
+    prefix = home / ".local" / "share" / "uv" / "tools" / customer
+    assert _ac3_judge(prefix, bin_dir / "onex", manifest, customer) == []
+    ran = _run(
+        [str(bin_dir / "onex"), "--version"],
+        {"HOME": str(home), "PATH": "/usr/bin:/bin", "LANG": "en_US.UTF-8"},
+        home,
+    )
+    assert ran.returncode == 0, ran.stdout + ran.stderr
+    assert ran.stdout.startswith("onex version "), ran.stdout
+
+    # pipx, its pip backend, the line as written with the candidate's links added to its pip arguments
+    pipx_env, pipx_home = home_env("pipx")
+    pipx_env.update(
+        PIPX_HOME=str(pipx_home / "pipx"),
+        PIPX_BIN_DIR=str(pipx_home / "bin"),
+        PIPX_MAN_DIR=str(pipx_home / "man"),
+    )
+    # pipx refuses to save its metadata in a directory another account can
+    # change, so it runs with the usual single-user umask whatever the host's is.
+    pipx = ["/bin/sh", "-c", 'umask 022; exec "$0" "$@"', uv, "tool", "run", "pipx"]
+    done = _run(
+        [
+            *pipx,
+            "install",
+            "--python",
+            "3.12",
+            f"--pip-args=--only-binary=:all: --find-links {links}",
+            f"{customer}=={version}",
+        ],
+        pipx_env,
+        pipx_home,
+        timeout=900,
+    )
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert {p.name for p in (pipx_home / "bin").iterdir()} == _AC3_ALLOWLIST
+    assert not built.exists(), "the pipx line built a source distribution"
+    assert (
+        _ac3_judge(
+            pipx_home / "pipx" / "venvs" / customer,
+            pipx_home / "bin" / "onex",
+            manifest,
+            customer,
+        )
+        == []
+    )
+
+    # Control: pipx through its uv backend without --python 3.12 fails.
+    ctl_env, ctl_home = home_env("pipx-no-python", PIPX_DEFAULT_BACKEND="uv")
+    ctl_env.update(
+        PIPX_HOME=str(ctl_home / "pipx"),
+        PIPX_BIN_DIR=str(ctl_home / "bin"),
+        PIPX_MAN_DIR=str(ctl_home / "man"),
+    )
+    done = _run(
+        [
+            *pipx,
+            "install",
+            f"--pip-args=--only-binary=:all: --find-links {links}",
+            f"{customer}=={version}",
+        ],
+        ctl_env,
+        ctl_home,
+        timeout=900,
+    )
+    assert done.returncode != 0, (
+        "pipx without --python 3.12 installed under the 3.11 default"
+    )
+
+    # Controls on the launcher owner, with repacked wheels of the same versions.
+    core = next(p for p in candidate if p.name.startswith("omnibase_core-"))
+    target = manifest.protected_scripts[0].target
+    for case, customer_scripts, core_scripts in (
+        ("core-only", {}, {"onex": target}),
+        ("both", {"onex": target}, {"onex": target}),
+    ):
+        repacked = tmp_path / "repacked" / case
+        case_customer = _ac3_repack(wheel, repacked, customer_scripts)
+        case_core = _ac3_repack(core, repacked, core_scripts)
+        env, home = home_env(case)
+        done = _run(
+            [
+                uv,
+                "tool",
+                "install",
+                "--python",
+                "3.12",
+                "--no-build",
+                str(case_customer),
+                "--with",
+                str(case_core),
+                "--find-links",
+                str(links),
+            ],
+            env,
+            home,
+            timeout=900,
+        )
+        case_bin = home / ".local" / "bin"
+        case_prefix = home / ".local" / "share" / "uv" / "tools" / customer
+        if case == "core-only":
+            assert not (case_bin / "onex").exists(), "a core-only onex reached PATH"
+            assert (
+                done.returncode != 0
+                or not case_prefix.exists()
+                or _ac3_judge(case_prefix, case_bin / "onex", manifest, customer)
+            )
+        else:
+            assert done.returncode == 0, done.stderr
+            problems = _ac3_judge(case_prefix, case_bin / "onex", manifest, customer)
+            assert any("declared by 2 distributions" in p for p in problems), problems
 
 
 # --------------------------------------------------------------------------
