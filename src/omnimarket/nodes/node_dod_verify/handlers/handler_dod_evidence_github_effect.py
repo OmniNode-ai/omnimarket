@@ -598,8 +598,7 @@ class HandlerDodEvidenceGithubEffect(TicketLookup):
                 ModelGithubGatewayRequest(
                     operation=EnumGithubGatewayOperation.REPO_FILE,
                     repo=repo,
-                    head_sha=None if branch else sha,
-                    branch=branch,
+                    **({"branch": branch} if branch else {"head_sha": sha}),
                     file_path=path,
                 )
             )
