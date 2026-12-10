@@ -7994,7 +7994,9 @@ class DashboardScreen(_TabbedScreen[None]):
         if not self.has_class("-short") or self.focus_usage:
             # /metering opens on By model, whole: the panel above keeps its size.
             week.styles.min_height = None
-            self.query_one("#by-model").styles.min_height = None
+            # A screen swapped out mid-mount may not hold the panel yet.
+            for by_model in self.query("#by-model"):
+                by_model.styles.min_height = None
             return
         top = week.region.y + round(board.scroll_y) - board.content_region.y
         room = board.content_region.height - top

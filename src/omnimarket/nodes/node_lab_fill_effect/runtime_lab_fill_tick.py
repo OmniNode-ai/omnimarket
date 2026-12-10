@@ -31,18 +31,25 @@ import io
 import json
 import os
 import sys
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TextIO
 
 from omnibase_spi.contracts.services import ModelLaneHostPoolRequest
 
+from omnimarket.handlers.floor_projection.integration_rows import (
+    read_integration_publications,
+)
+from omnimarket.handlers.floor_projection.snapshot_source import (
+    ProtocolSnapshotSource,
+)
 from omnimarket.handlers.node_overlay_reader import (
     NodeOverlayError,
     NodeOverlayNotFoundError,
     load_structured_overlay,
 )
+from omnimarket.handlers.overlay_store.bus_opener import workspace_root
 from omnimarket.models.lab_fill.model_lab_fill_selection_overlay import (
     ModelLabFillSelectionOverlay,
 )
@@ -79,6 +86,7 @@ from omnimarket.nodes.node_lab_fill_effect.models.model_lab_fill_work_sources im
     ModelLabFillWorkSources,
 )
 from omnimarket.nodes.node_lab_fill_effect.protocols.local_lab_fill_live_work import (
+    SOURCE_INTEGRATION,
     LiveWorkRead,
     LiveWorkRows,
     LiveWorkSourceError,
@@ -205,14 +213,50 @@ def _resolved(sources: ModelLabFillWorkSources) -> ModelLabFillWorkSources:
     if watcher is not None:
         watcher = watcher.model_copy(update={"path": str(resolve_path(watcher.path))})
     return ModelLabFillWorkSources(
-        integration_ledger=file_source(sources.integration_ledger),
+        integration_rows=sources.integration_rows,
         pr_watcher=watcher,
         goal_tickets=file_source(sources.goal_tickets),
     )
 
 
+def _integration_publications(
+    overlay: ModelLabFillTickOverlay,
+    environ: Mapping[str, str],
+    snapshot_source: ProtocolSnapshotSource | None,
+) -> Sequence[bytes] | None:
+    """What the declared integration projection topic holds, read from the bus (None when the overlay declares none)."""
+    sources = overlay.work_sources
+    declared = None if sources is None else sources.integration_rows
+    if declared is None:
+        return None
+    try:
+        return read_integration_publications(
+            topic=declared.topic,
+            bus_lane=declared.bus_lane,
+            kafka_bootstrap=declared.kafka_bootstrap,
+            root=workspace_root(environ),
+            window_s=declared.read_window_s,
+            group_prefix="node_lab_fill_effect.integration_rows",
+            source=snapshot_source,
+        )
+    except Exception as exc:  # a broker that cannot be reached is the source's refusal, never an empty read
+        raise _RefusedError(
+            f"work-source:{SOURCE_INTEGRATION}",
+            f"{type(exc).__name__}: {str(exc)[:200]}",
+            _EXIT_INPUT_UNAVAILABLE,
+            _missing_line(
+                SOURCE_INTEGRATION,
+                age_s=None,
+                bound_s=declared.max_age_seconds,
+                absent=True,
+            ),
+        ) from exc
+
+
 def _read_work(
-    overlay: ModelLabFillTickOverlay, now: datetime
+    overlay: ModelLabFillTickOverlay,
+    now: datetime,
+    publications: Sequence[bytes] | None = None,
 ) -> tuple[LiveWorkRead, ...]:
     """The declared sources read in goal order; one that is declared and unreadable refuses the pass, naming it."""
     if overlay.work_sources is None:
@@ -221,11 +265,20 @@ def _read_work(
             "the overlay declares no work_sources",
             _EXIT_INPUT_UNAVAILABLE,
         )
+    if overlay.work_sources.integration_ledger is not None:
+        raise _RefusedError(
+            f"work-source:{SOURCE_INTEGRATION}",
+            "integration_ledger names a file on one host; declare integration_rows (the floor_integration_rows "
+            "projection on the bus) instead",
+            _EXIT_INPUT_UNAVAILABLE,
+            _missing_line(SOURCE_INTEGRATION, age_s=None, bound_s=None, absent=True),
+        )
     try:
         return read_live_work(
             _resolved(overlay.work_sources),
             (*overlay.mvp_repos, *overlay.process_repos),
             now=now.timestamp(),
+            integration_publications=publications,
         )
     except LiveWorkSourceError as exc:
         raise _RefusedError(
@@ -322,6 +375,7 @@ def run_once(
     clock: Callable[[], datetime],
     selector: HandlerLabFillSelect | None = None,
     ticker: HandlerLabFillTick | None = None,
+    snapshot_source: ProtocolSnapshotSource | None = None,
     plan_only: bool = False,
     stdout: TextIO,
     stderr: TextIO,
@@ -339,7 +393,9 @@ def run_once(
     now = clock()
     try:
         hosts = _hosts_from_snapshot(overlay, clock)
-        reads = _read_work(overlay, now)
+        reads = _read_work(
+            overlay, now, _integration_publications(overlay, environ, snapshot_source)
+        )
         rows = [row for read in reads for row in read.rows]
         holds = _select_holds(
             overlay, _candidates(rows), environ, now, selector, stderr
@@ -489,6 +545,7 @@ def main(
     clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     selector: HandlerLabFillSelect | None = None,
     ticker: HandlerLabFillTick | None = None,
+    snapshot_source: ProtocolSnapshotSource | None = None,
     stdout: TextIO | None = None,
     stderr: TextIO | None = None,
 ) -> int:
@@ -518,6 +575,7 @@ def main(
             clock=clock,
             selector=selector,
             ticker=ticker,
+            snapshot_source=snapshot_source,
             plan_only=args.plan,
             stdout=out,
             stderr=err,
