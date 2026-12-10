@@ -260,6 +260,14 @@ def _read_work(
             "the overlay declares no work_sources",
             _EXIT_INPUT_UNAVAILABLE,
         )
+    if overlay.work_sources.integration_ledger is not None:
+        raise _RefusedError(
+            f"work-source:{SOURCE_INTEGRATION}",
+            "integration_ledger names a file on one host; declare integration_rows (the floor_integration_rows "
+            "projection on the bus) instead",
+            _EXIT_INPUT_UNAVAILABLE,
+            _missing_line(SOURCE_INTEGRATION, age_s=None, bound_s=None, absent=True),
+        )
     try:
         return read_live_work(
             _resolved(overlay.work_sources),

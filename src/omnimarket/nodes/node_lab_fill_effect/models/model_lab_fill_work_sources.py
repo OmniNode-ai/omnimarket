@@ -65,20 +65,12 @@ class ModelLabFillWorkSources(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     integration_rows: ModelLabFillProjectionSource | None = None
+    # Retired: the ledger file of one host. The key still loads so an overlay that has not yet moved to integration_rows
+    # stays a document this model reads (the declared documents on their main branch are checked against this tree); the tick refuses the pass naming
+    # integration_rows while it is declared, and nothing reads the file.
+    integration_ledger: ModelLabFillWorkSource | None = None
     pr_watcher: ModelLabFillWatcherSource | None
     goal_tickets: ModelLabFillWorkSource | None
-
-    @model_validator(mode="before")
-    @classmethod
-    def _no_ledger_file(cls, data: object) -> object:
-        if isinstance(data, dict) and data.get("integration_ledger") is not None:
-            raise ValueError(
-                "integration_ledger names a file on one host; declare integration_rows (the floor_integration_rows "
-                "projection on the bus) instead"
-            )
-        if isinstance(data, dict) and "integration_ledger" in data:
-            data = {k: v for k, v in data.items() if k != "integration_ledger"}
-        return data
 
     @model_validator(mode="after")
     def _one_is_declared(self) -> ModelLabFillWorkSources:

@@ -152,16 +152,39 @@ def test_the_declared_source_is_read_through_the_publications_passed_in() -> Non
         read_live_work(sources, ("omnimarket",), now=NOW)
 
 
-def test_an_overlay_that_still_declares_the_ledger_file_is_refused() -> None:
-    with pytest.raises(ValueError, match="integration_rows"):
-        ModelLabFillWorkSources.model_validate(
-            {
-                "integration_ledger": {"path": "/x/ledger.md", "max_age_seconds": 5},
-                "integration_rows": None,
-                "pr_watcher": None,
-                "goal_tickets": source().model_dump(),
-            }
-        )
+def test_an_overlay_that_still_declares_the_ledger_file_loads_and_the_tick_refuses(
+    tmp_path: Path,
+) -> None:
+    """The declared document still names the file: it must load (the main-branch load check), the pass must refuse."""
+    declared = {
+        "integration_ledger": {"path": "/x/ledger.md", "max_age_seconds": 5},
+        "integration_rows": None,
+        "pr_watcher": None,
+        "goal_tickets": {"path": "/x/plans", "max_age_seconds": 5},
+    }
+    assert (
+        ModelLabFillWorkSources.model_validate(declared).integration_ledger is not None
+    )
+    env = write_unit(tmp_path, work_sources=declared)
+    write_snapshot(tmp_path)
+    ticker, runner, _ = _tick([_row(1)])
+    out, err = io.StringIO(), io.StringIO()
+    code = main(
+        ["--state-dir", str(tmp_path / "state")],
+        environ=env,
+        clock=clock_at(0),
+        selector=HandlerLabFillSelect(FakeLedgerRows()),
+        ticker=ticker,
+        snapshot_source=InMemorySnapshotSource(),
+        stdout=out,
+        stderr=err,
+    )
+    assert code == 69
+    assert err.getvalue().splitlines()[0] == (
+        "MISSING integration-rows age=absent bound=unknown"
+    )
+    assert "declare integration_rows" in err.getvalue()
+    assert runner.calls == []
 
 
 def test_the_plan_step_runs_on_a_host_with_no_markdown_file(tmp_path: Path) -> None:
