@@ -65,3 +65,52 @@ def test_another_refusal_still_fails_by_name() -> None:
         [sys.executable, "-c", REFUSED_OTHER], 30, 20000
     ).read(_query())
     assert read.error == "read-command-exit-1:ProjectionUnavailable"
+
+
+def test_ledger_read_halves_refused_window_and_returns_rows_in_order_without_duplicates() -> (
+    None
+):
+    """OMN-27273 AC1: the halves' rows come back merged, in stamp order, a row on the cut second once."""
+    read = CommandLedgerRowSource([sys.executable, "-c", SCRIPT], 30, 20000).read(
+        _query()
+    )
+    assert read.error is None
+    stamps = [row.raw.split(" | ")[0] for row in read.rows]
+    assert stamps == sorted(stamps)
+    assert len(stamps) == len(set(stamps)) == 24
+
+
+# Refuses every window over one second, so the cut stops at the smallest size and the refusal stands.
+ALWAYS_BOUND = (
+    "import sys\n"
+    "sys.stderr.write('Work-ledger read refused (WorkLedgerQueryError): the rows answer would be 2113864 bytes "
+    "against the bound of 917516 bytes\\n')\n"
+    "sys.exit(1)\n"
+)
+
+
+def test_ledger_read_smallest_window_refusal_names_the_window_not_an_empty_answer() -> (
+    None
+):
+    """OMN-27273 AC2: a window still refused at the smallest size is a typed error naming it, never rows or a hang."""
+    query = ModelLedgerQuery(
+        since=END - timedelta(seconds=1), until=END, row_type="CLAIM"
+    )
+    read = CommandLedgerRowSource([sys.executable, "-c", ALWAYS_BOUND], 30, 20000).read(
+        query
+    )
+    assert read.rows == ()
+    assert (
+        read.error
+        == "read-window-over-answer-bound:2026-12-10T17:59:59Z/2026-12-10T18:00:00Z"
+    )
+
+
+def test_ledger_read_smallest_window_refusal_after_the_splits_are_spent() -> None:
+    """The whole 24 h window refused at every size ends on a named window after the split budget, not a loop."""
+    read = CommandLedgerRowSource([sys.executable, "-c", ALWAYS_BOUND], 30, 20000).read(
+        _query()
+    )
+    assert read.rows == ()
+    assert read.error is not None
+    assert read.error.startswith("read-window-over-answer-bound:2026-12-")
