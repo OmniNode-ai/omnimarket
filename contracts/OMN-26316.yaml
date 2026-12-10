@@ -283,9 +283,10 @@ dod_evidence:
     check_value: uv run --frozen pytest tests/unit/work_ledger_bus/test_row_events_include_accepted_row.py tests/unit/work_ledger_bus/test_database_only_flip.py -q --no-cov -n 0 -p no:randomly
     cwd: .
 - id: dod-omn26316-session-record-bus-read
-  description: 'A session reader on a host with no session directory sees the lanes (from lane_work_workflow rows) and the session settings (from the overlay store record session_env.<lane>); a present directory still wins and a missing record still refuses. It binds none of the four acceptance criteria of the ticket: it is the session-files slice of the move onto the event bus.'
+  description: 'A session reader on a host with no session directory sees the lanes (from lane_work_workflow rows) and the session settings (from the overlay store record session_env.<lane>); a present directory still wins and a missing record still refuses. The only criterion it carries is AC3: it adds no health gate setting, boot guard file, compose file or wait setting; it proves none of AC1, AC2 or AC4. It is the session-files slice of the move onto the event bus.'
   source: manual
-  binds_ac: []
+  binds_ac:
+  - AC3
   checks:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/test_omn26316_session_record_bus.py tests/test_omn22468_session_files_port.py -q --no-cov -p no:randomly
@@ -308,9 +309,10 @@ dod_evidence:
     check_value: uv run --frozen pytest src/omnimarket/nodes/node_goal_scope_admission_compute/tests/test_goal_scope_store_only.py src/omnimarket/nodes/node_goal_scope_admission_compute/tests/test_goal_scope_overlay_settings_store.py -q --no-cov -n 0 -p no:randomly
     cwd: .
 - id: dod-omn26316-required-contexts-projection
-  description: 'The required-contexts projection and its read node: the branch-protection audit event carries each audited branch contexts and its time, the projection folds them newest-audit-wins, a host with no required-contexts file gets the contexts from the projection, an unknown repository is refused by name, and the factory floor reads them from the projection source in place of the shipped file. It binds none of the four acceptance criteria of the ticket (the runtime /health ones): it is the required-contexts cache item of the bus move ruled 2026-12-09T22:06:48Z.'
+  description: 'The required-contexts projection and its read node: the branch-protection audit event carries each audited branch contexts and its time, the projection folds them newest-audit-wins, a host with no required-contexts file gets the contexts from the projection, an unknown repository is refused by name, and the factory floor reads them from the projection source in place of the shipped file. The only criterion it carries is AC3: it adds no health gate setting, boot guard file, compose file or wait setting; it proves none of AC1, AC2 or AC4. It is the required-contexts cache item of the bus move ruled 2026-12-09T22:06:48Z.'
   source: manual
-  binds_ac: []
+  binds_ac:
+  - AC3
   checks:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_projection_required_contexts tests/nodes/node_required_contexts_read_compute tests/nodes/node_branch_protection_audit_effect/test_branch_protection_audit_required_contexts.py tests/nodes/node_factory_floor_effect/test_line_board_facts.py -q --no-cov -n 0 -p no:randomly
