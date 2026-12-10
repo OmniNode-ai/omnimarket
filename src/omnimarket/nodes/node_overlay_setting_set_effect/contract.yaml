@@ -81,6 +81,14 @@ settable_settings:
     document_model: "omnimarket.models.overlay_documents.model_claude_harness_tiers_overlay:ModelClaudeHarnessTiersOverlay"
     # The first record names the empty ``tiers`` mapping: a set under tiers.{backend} refuses a document with no mapping at its parent.
     first_document: {schema_version: 1, tiers: {}}
+  # OMN-24015: the smallest live topic listing that counts as a read for node_topic_required_absent_compute. The node's contract
+  # carries the default it starts from; the first record holds that default so a first set validates through the node's rule model.
+  - overlay_id: node_topic_required_absent_compute
+    loader_asserted: false
+    key: min_live_topics
+    path: min_live_topics
+    document_model: "omnimarket.models.model_topic_required_absent:ModelRequiredAbsentRule"
+    first_document: {min_live_topics: 10}
   # OMN-26043: the delegation responder chain every delegation check sends its task through, one list-valued row (local
   # responders, then openrouter, then claude). The row holds no secret: a local responder is a private http://<ipv4>:<port> base.
   - overlay_id: delegation_check_responders

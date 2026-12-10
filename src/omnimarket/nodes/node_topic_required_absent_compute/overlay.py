@@ -1,23 +1,62 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""The minimum live topic listing of the required-and-absent reading, read only from the deployment overlay."""
+"""The minimum live topic listing of the required-and-absent reading, read through the settings store.
 
-from collections.abc import Mapping
+The setting lives in the settings store (overlay id ``node_topic_required_absent_compute``, written with
+``node_overlay_setting_set_effect`` and read with ``node_overlay_store_read_effect``). The node ships no settings file.
+The contract's ``settings.defaults`` block is the value the node starts from when the store holds no document, and a
+stored key replaces its default. A store that cannot answer (no usable snapshot, a stale one) refuses: a guessed
+minimum would let a failed read pass as a read.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping
+from importlib import resources
+from typing import Any
+
+import yaml
 
 from omnimarket.handlers.node_overlay_reader import load_structured_overlay
 from omnimarket.models.model_topic_required_absent import ModelRequiredAbsentRule
+from omnimarket.nodes.node_overlay_store_read_effect.handlers.handler_overlay_store_read import (
+    OverlayAbsentError,
+)
+from omnimarket.nodes.node_overlay_store_read_effect.runtime_overlay_store_read import (
+    read_overlay,
+)
 
 NODE_NAME = "node_topic_required_absent_compute"
 
+ProtocolStoreDocumentReader = Callable[[str], Mapping[str, Any] | None]
+
+
+def contract_defaults() -> dict[str, Any]:
+    """The node's own defaults, from the ``settings.defaults`` block of its contract."""
+    text = (
+        resources.files(f"omnimarket.nodes.{NODE_NAME}")
+        .joinpath("contract.yaml")
+        .read_text(encoding="utf-8")
+    )
+    return dict(yaml.safe_load(text)["settings"]["defaults"])
+
+
+def read_store_document(overlay_id: str) -> Mapping[str, Any] | None:
+    """The settings store's document for ``overlay_id``, or None when the store holds none."""
+    try:
+        return dict(read_overlay(overlay_id).document)
+    except OverlayAbsentError:
+        return None
+
 
 def load_required_absent_rule(
-    environ: Mapping[str, str] | None = None,
+    reader: ProtocolStoreDocumentReader = read_store_document,
 ) -> ModelRequiredAbsentRule:
-    """Read the smallest live topic listing that counts as a read.
+    """The rule: the contract defaults with the stored document's keys laid over them.
 
-    The rule is a deployment fact: ``<root>/node_topic_required_absent_compute/overlay.yaml``
-    under a root named in ``ONEX_SKILL_OVERLAY_ROOTS``. There is no packaged fallback: when no
-    overlay exists the loader refuses with ``NodeOverlayNotFoundError`` rather than judge topics
-    against a guessed minimum.
+    ``reader`` returns the store's document for an overlay id, or None when the store holds none (the node then starts
+    from its defaults). A reader that raises ``NodeOverlayError`` (a stale or unreadable store) is not caught.
     """
-    return load_structured_overlay(NODE_NAME, ModelRequiredAbsentRule, environ)
+    document = reader(NODE_NAME)
+    merged = {**contract_defaults(), **(document or {})}
+    return load_structured_overlay(NODE_NAME, ModelRequiredAbsentRule, explicit=merged)

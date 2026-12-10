@@ -4,12 +4,9 @@
 
 from __future__ import annotations
 
-from pathlib import Path
-
 import pytest
 import yaml
 
-from omnimarket.handlers.node_overlay_reader import NodeOverlayNotFoundError
 from omnimarket.models.model_contract_topics import (
     ModelContractDocument,
     ModelContractTopicRequest,
@@ -30,11 +27,6 @@ from omnimarket.nodes.node_topic_required_absent_compute import (
 from omnimarket.nodes.node_topic_required_absent_compute.handlers.handler_topic_required_absent import (
     HandlerTopicRequiredAbsent,
 )
-from omnimarket.nodes.node_topic_required_absent_compute.overlay import (
-    NODE_NAME,
-    load_required_absent_rule,
-)
-from tests.node_overlay_support import install_node_overlay
 
 pytestmark = pytest.mark.unit
 
@@ -185,29 +177,6 @@ def test_determinism_reversed_input_equal_report() -> None:
     report_a = HandlerTopicRequiredAbsent().handle(request_a)
     report_b = HandlerTopicRequiredAbsent().handle(request_b)
     assert report_a == report_b
-
-
-def test_overlay_install_and_load(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    install_node_overlay(
-        monkeypatch,
-        tmp_path,
-        NODE_NAME,
-        {"min_live_topics": 5},
-    )
-    rule = load_required_absent_rule()
-    assert rule.min_live_topics == 5
-
-
-def test_overlay_missing_raises(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    install_node_overlay(
-        monkeypatch, tmp_path, "some-other-node", {"min_live_topics": 5}
-    )
-    with pytest.raises(NodeOverlayNotFoundError):
-        load_required_absent_rule()
 
 
 def test_node_entry_point_equals_handler() -> None:

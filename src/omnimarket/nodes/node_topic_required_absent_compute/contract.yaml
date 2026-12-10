@@ -71,6 +71,14 @@
       "onex.evt.omnimarket.topic-required-absent-read-completed.v1"
     ]
   },
+  "settings": {
+    "module": "omnimarket.nodes.node_topic_required_absent_compute.overlay",
+    "model": "omnimarket.models.model_topic_required_absent.ModelRequiredAbsentRule",
+    "store_overlay_id": "node_topic_required_absent_compute",
+    "defaults": {
+      "min_live_topics": 10
+    }
+  },
   "runtime_dispatch": {
     "command_topic": "onex.cmd.omnimarket.topic-required-absent-read-requested.v1"
   },
