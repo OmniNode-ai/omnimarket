@@ -8,7 +8,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
-from omnimarket.events.gateway_tenant import (
+from omnimarket.models.model_gateway_tenant import (
     ModelTenantBinding,
     ModelVerifiedClaims,
 )
