@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import os
 import socket
+import sys
 from collections.abc import Mapping
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -88,6 +89,46 @@ def find_node_overlay(
         if candidate.is_file():
             return candidate
     return None
+
+
+_REFUSED_ROOTS: set[tuple[str, str]] = set()
+
+
+def find_declared_overlay(
+    node_name: str, environ: Mapping[str, str] | None = None
+) -> Path | None:
+    """Return the first ``<root>/<node_name>/overlay.yaml`` under a root ``ONEX_SKILL_OVERLAY_ROOTS`` declares, or ``None``.
+
+    The resolver also offers the store root and the canonical overlay-store clones, and a stale copy there ranked ahead of the
+    declared roots (OMN-27098). A copy under a root that is not declared is never read; one line on stderr names each such
+    root, once per process.
+    """
+    env = os.environ if environ is None else environ
+    declared = [
+        Path(root).expanduser()
+        for root in env.get(OVERLAY_ROOTS_ENV, "").split(os.pathsep)
+        if root
+    ]
+    found = next(
+        (
+            c
+            for c in (root / node_name / OVERLAY_FILE_NAME for root in declared)
+            if c.is_file()
+        ),
+        None,
+    )
+    allowed = {str(root.resolve()) for root in declared}
+    for root in resolved_overlay_roots(env):
+        copy = Path(root) / node_name / OVERLAY_FILE_NAME
+        key = (node_name, str(copy))
+        if str(Path(root).resolve()) in allowed or not copy.is_file():
+            continue
+        if key not in _REFUSED_ROOTS:
+            _REFUSED_ROOTS.add(key)
+            sys.stderr.write(
+                f"{node_name}: refused overlay root {root} (holds {copy}, not declared in {OVERLAY_ROOTS_ENV})\n"
+            )
+    return found
 
 
 def pinned_overlay_root(
@@ -193,12 +234,16 @@ def load_structured_overlay[ModelT: BaseModel](
     file_env: str | None = None,
     missing_message: str | None = None,
     store: ProtocolOverlayStore | None = None,
+    declared_only: bool = False,
 ) -> ModelT:
     """Validate an explicit document, the injected store's document, a pinned file, or the first overlay, in order.
 
     ``store`` is the injected settings store (OMN-24052). When given, it is read after an explicit document and
     before any file: a store that holds the overlay wins, a store that holds no record of it leaves the files as
     the bootstrap fallback, and a store that does not answer refuses without trying a file.
+
+    ``declared_only`` reads the file only from a root ``ONEX_SKILL_OVERLAY_ROOTS`` declares and refuses, by name, a copy under
+    a root the resolver adds (OMN-27098).
 
     ``file_env`` names an environment variable containing a YAML file path. An
     unset or blank variable defers to ``<root>/<overlay_id>/overlay.yaml`` under
@@ -224,7 +269,15 @@ def load_structured_overlay[ModelT: BaseModel](
     else:
         env = os.environ if environ is None else environ
         pinned = env.get(file_env, "").strip() if file_env else ""
-        path = Path(pinned) if pinned else find_node_overlay(overlay_id, env)
+        path = (
+            Path(pinned)
+            if pinned
+            else (
+                find_declared_overlay(overlay_id, env)
+                if declared_only
+                else find_node_overlay(overlay_id, env)
+            )
+        )
         if path is None:
             if missing_message is not None:
                 raise NodeOverlayNotFoundError(missing_message)

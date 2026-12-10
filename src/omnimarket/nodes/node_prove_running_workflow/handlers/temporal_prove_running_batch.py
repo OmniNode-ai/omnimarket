@@ -202,7 +202,7 @@ class ProveRunningBatchWorkflow:
                         WORKFLOW_NAME,
                         child_plan.model_dump_json(),
                         id=child_id,
-                        id_reuse_policy=WorkflowIDReusePolicy.REJECT_DUPLICATE,
+                        id_reuse_policy=WorkflowIDReusePolicy.ALLOW_DUPLICATE_FAILED_ONLY,
                         task_queue=info.task_queue,
                         execution_timeout=DEFAULT_EXECUTION_TIMEOUT,
                         result_type=str,

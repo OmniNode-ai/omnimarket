@@ -15,6 +15,7 @@ from omnimarket.models.model_host_capacity_advertisement import (
 )
 from omnimarket.models.overlay_keys import ModelLabHostsTable
 from omnimarket.nodes.node_lab_work_unit_effect.protocols.local_host_reader import (
+    clone_writable_from_tools,
     cpu_temp_from_tools,
     disk_watermark_paged,
     draining_until_from_tools,
@@ -30,7 +31,12 @@ from ..models import (
     ModelLabPoolPlaceRequest,
     ModelPlacement,
 )
-from .handler_lab_placement import HandlerLabPlacement, HostTableError, load_host_table
+from .handler_lab_placement import (
+    HandlerLabPlacement,
+    HostTableError,
+    load_host_table,
+    repo_name,
+)
 
 
 def newest_per_host(
@@ -164,6 +170,16 @@ class HandlerLabPoolPlace:
                     reason = (
                         "run root: this host's lab-run runs directory is read-only, "
                         "so every unit's prepare step would fail there"
+                    )
+                elif (
+                    request.repo
+                    and clone_writable_from_tools(ad.tools, repo_name(request.repo))
+                    is False
+                ):
+                    reason = (
+                        f"clone: this host holds no writable clone of "
+                        f"{repo_name(request.repo)}, so a unit of that repo would "
+                        "fail in prepare or run stale code"
                     )
                 elif table is None or not table.eligible:
                     reason = "host table: " + (

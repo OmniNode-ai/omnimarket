@@ -207,60 +207,34 @@ externally_consumed_topics:
 
 # The cloud plane's tenant wire scope. Contract-declared, never env-sourced:
 # an env var here would be a second config authority over the one thing that
-# decides which tenants' hook lanes this ledger ingests, and a typo in it
-# would present as a healthy writer reading an empty topic set.
+# decides which tenants' hook lanes this ledger ingests.
 #
-# FAIL-CLOSED: an empty list is refused at startup rather than resolving to
-# zero subscriptions. A writer that subscribes to nothing reports Stable with
-# LAG 0 and is indistinguishable from a working one -- the exact silent-zero
-# class OMN-15797 records on this surface.
+# OMN-17427 / RULING 2026-12-04 (cloud hook capture for everyone on OmniNode,
+# content included, no opt-in): the writer covers EVERY tenant. It subscribes
+# by pattern to `tenant-<slug>.<canonical hook topic>` for the four classes in
+# `event_bus.subscribe_topics`, so a tenant's hook topics are read from the
+# moment they exist, with no contract change and no redeploy.
 #
-# KNOWN LIMITATION, stated rather than hidden: onboarding a second gateway
-# tenant is a contract change here, because a Kafka consumer cannot enumerate
-# tenant prefixes it was never told about and BaseProjectionRunner subscribes
-# to an explicit topic list, not a pattern. Declared-not-discovered is the
-# correct posture for a governed sink, but it does not scale to many tenants;
-# a pattern-subscribe seam is follow-up work, not something to fake here.
+# This replaces `tenant_slugs`, a list that held one canary tenant. Every
+# other team's hook topics were never read, so their sessions never reached
+# public.hook_events (the cloud-owner tenant's 614-event session was the
+# measured case). A list can only be extended by hand per tenant; a pattern
+# is the class fix. The pattern needs no "has this tenant any topics yet"
+# predicate -- a tenant without hook topics matches nothing -- which is what
+# kept the earlier derivation-from-the-registry idea from being safe.
+#
+# FAIL-CLOSED: `all_tenants` must be `true`. Anything else, including the
+# retired `tenant_slugs` key alone, is refused at startup rather than
+# resolving to a writer that subscribes to nothing and reports Stable with
+# LAG 0 (the silent-zero class OMN-15797 records on this surface).
+#
+# Row tenancy is unchanged and still comes from the wire topic alone: the
+# slug in the topic prefix is the row's `tenant_id` (cross-checked against the
+# gateway's own tenant tag), never anything the producer put in the payload.
 config:
   hook_ledger:
     cloud_wire_scope:
-      # The one attached gateway tenant on the onex-dev cloud plane today.
-      # This is the same slug the forwarder's own attached tenant identity
-      # carries, which is why the wire topics it produces resolve to it.
-      #
-      # OMN-17201: this was `beta-gateway-canary` and that tenant does not
-      # exist. The row in `omninode_cloud.public.tenants` reads
-      # `beta-gateway-canary-79afa7263852` (tenant_id
-      # 79afa726-3852-464f-b7a4-d4b8b9c75ee7) and every wire topic on
-      # `omninode-dev-msk` carries that full prefix -- read back live
-      # 2026-09-05, nine tenant-prefixed topics, all of them the long form.
-      # The short spelling resolved to four topics that have never existed on
-      # any broker, which is the silent-zero this block's own fail-closed note
-      # warns about: had the topics been provisioned under the short name the
-      # writer would have reported Ready and ingested nothing forever.
-      #
-      # The value is CHECKED, not merely retyped:
-      # tests/unit/nodes/node_projection_hook_ledger/
-      # test_hook_ledger_tenant_slug_omn17201.py resolves every slug declared
-      # here through the repo's record of reviewed tenant identities and
-      # asserts it lands on the tenant UUID whose wire topics were actually
-      # provisioned. Asserting equality with a second copy of the string would
-      # have passed on a wrong value copied twice.
-      #
-      # FOLLOW-UP, deliberately not done here (commented on OMN-17201): derive
-      # this from the tenant registry (`tenant_registry_mirror`, materialized
-      # by node_projection_tenant_registry from onex.tenant.events -- the same
-      # registry the topic provisioner reads a slug from) instead of declaring
-      # it. Two things block a one-PR derivation. The registry holds every
-      # tenant -- 51 on this plane -- and only this one has hook wire topics,
-      # so derivation without a "gateway-attached" predicate would subscribe to
-      # ~200 topics that do not exist and reproduce the crash-loop from the
-      # other side. And the slug is needed by `topics` before the runner holds
-      # a database connection, so a registry lookup is a BaseProjectionRunner
-      # lifecycle change, not a query. Gating an outage fix on either would be
-      # the wrong trade.
-      tenant_slugs:
-        - beta-gateway-canary-79afa7263852
+      all_tenants: true
 
 db_io:
   db_tables:
