@@ -43,13 +43,22 @@ A platform without MCP calls the command line from a shell.
 from __future__ import annotations
 
 import sys
+import time
 from pathlib import Path
 
 import click
 
+from omnimarket.nodes.node_agent_message_client_effect.handlers.handler_agent_hub_relay import (
+    AgentHubRelayRefusalError,
+    HandlerAgentHubRelay,
+)
 from omnimarket.nodes.node_agent_message_client_effect.handlers.handler_agent_message_send import (
     kind_names,
     platform_names,
+)
+from omnimarket.nodes.node_agent_message_client_effect.models.model_agent_hub_relay import (
+    ModelAgentHubRelayConfig,
+    ModelAgentHubRelayState,
 )
 from omnimarket.nodes.node_agent_message_client_effect.models.model_agent_message_request import (
     ModelAgentMessageReadRequest,
@@ -260,6 +269,132 @@ def read_command(
         _refuse(refusal, as_json=as_json)
         return
     click.echo(render_read(result, as_json=as_json))
+
+
+def _load_relay_state(path: Path) -> ModelAgentHubRelayState:
+    if not path.exists():
+        return ModelAgentHubRelayState()
+    return ModelAgentHubRelayState.model_validate_json(path.read_text(encoding="utf-8"))
+
+
+def _save_relay_state(path: Path, state: ModelAgentHubRelayState) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    scratch = path.with_suffix(path.suffix + ".tmp")
+    scratch.write_text(state.model_dump_json(indent=2), encoding="utf-8")
+    scratch.replace(path)
+
+
+@agent_message_group.command("relay-agent-hub")
+@click.option(
+    "--hub-url",
+    required=True,
+    help="The Agent Hub on this host; loopback only, for example http://127.0.0.1:18790.",
+)
+@click.option(
+    "--hub-token-file",
+    required=True,
+    type=click.Path(dir_okay=False, path_type=Path),
+    help="The hub's token file; read, never printed.",
+)
+@click.option("--channel", default="general", show_default=True)
+@click.option(
+    "--relay-handle",
+    default="onex-bus",
+    show_default=True,
+    help="The room handle the relay answers to and posts as.",
+)
+@click.option(
+    "--bus-sender",
+    default="",
+    help="The registered relay sender; defaults to $ONEX_LANE or $ONEX_AGENT_IDENTITY.",
+)
+@click.option("--bus-to", default="", help="The lane the room's messages go to.")
+@click.option(
+    "--bus-peer",
+    "bus_peers",
+    multiple=True,
+    help="A topic sender whose messages are posted into the room; defaults to --bus-to.",
+)
+@click.option("--thread", default="", help="The relay's conversation on the topic.")
+@click.option(
+    "--state-file",
+    required=True,
+    type=click.Path(dir_okay=False, path_type=Path),
+    help="Where the relay keeps its cursors between passes.",
+)
+@click.option(
+    "--interval",
+    default=0.0,
+    type=float,
+    help="Seconds between passes; 0 runs one pass and exits.",
+)
+@click.option(
+    "--passes",
+    default=0,
+    type=int,
+    help="With --interval, stop after this many passes; 0 runs until stopped.",
+)
+@with_bus_options
+@click.pass_context
+def relay_agent_hub_command(
+    ctx: click.Context,
+    hub_url: str,
+    hub_token_file: Path,
+    channel: str,
+    relay_handle: str,
+    bus_sender: str,
+    bus_to: str,
+    bus_peers: tuple[str, ...],
+    thread: str,
+    state_file: Path,
+    interval: float,
+    passes: int,
+    omnibase_path: Path | None,
+    bus: str,
+    bus_lane: str | None,
+    kafka_bootstrap: str | None,
+) -> None:
+    """Relay between a local Agent Hub room and the agent message topic (pilot, OMN-26583).
+
+    Prints one JSON line per pass: the event ids sent to the topic, the room sequence numbers
+    posted, senders left in the topic, and the read's unverified and rejection counts.
+    """
+    _remember_bus(
+        ctx,
+        omnibase_path=omnibase_path,
+        bus=bus,
+        bus_lane=bus_lane,
+        kafka_bootstrap=kafka_bootstrap,
+    )
+    from omnimarket.nodes.node_agent_message_client_effect.adapter_agent_hub_room import (
+        AgentHubRoomHttp,
+    )
+
+    config = ModelAgentHubRelayConfig(
+        channel=channel,
+        relay_handle=relay_handle,
+        bus_sender=bus_sender,
+        bus_to=bus_to,
+        bus_peers=bus_peers,
+        thread=thread,
+    )
+    done = 0
+    try:
+        room = AgentHubRoomHttp(hub_url, hub_token_file)
+        handler = HandlerAgentHubRelay(room, _runtime(ctx))
+        while True:
+            report = handler.relay_once(config, _load_relay_state(state_file))
+            _save_relay_state(state_file, report.state)
+            click.echo(report.model_dump_json(exclude={"state"}))
+            done += 1
+            if interval <= 0 or (passes and done >= passes):
+                return
+            time.sleep(interval)
+    except AgentHubRelayRefusalError as refusal:
+        click.echo(f"refused: relay: {refusal}", err=True)
+        sys.exit(refusal.exit_code)
+    except AgentMessageRefusalError as refusal:
+        _refuse(refusal, as_json=False)
 
 
 @agent_message_group.command("serve-mcp")
