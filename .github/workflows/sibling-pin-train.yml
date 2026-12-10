@@ -32,7 +32,16 @@ name: Sibling pin train
 # RULING 2026-11-09T21:54:25Z lane=orchestrator-31d9 (OMN-18594): downstream pins
 # move only when the downstream needs something new; run by workflow_dispatch.
 # The daily schedule (cron "41 6 * * *") is removed.
+# RULING 2026-12-02T12:26:10Z lane=orchestrator-31d9-swarm (OMN-25728) amends
+# that: every core, spi, infra and omnimemory change that reaches dev moves this
+# consumer to that dev version. Each producer's dev-merge-tag run sends a
+# repository_dispatch of type producer-dev-tag here. The train keeps one fixed
+# branch and one open PR (rolling update in place), and the concurrency group
+# below queues back-to-back tags so a stack of producer changes lands as the
+# one update at the newest tag.
 on:
+  repository_dispatch:
+    types: [producer-dev-tag]
   workflow_dispatch:
     inputs:
       dry_run:

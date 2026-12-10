@@ -87,12 +87,6 @@ def _model_class(path: str) -> type[BaseModel]:
     return value
 
 
-TEXT_NO_BUS_CLIENT = (
-    "the MCP tool-call dispatch was built without a bus client, so it cannot "
-    "publish the call"
-)
-
-
 def _error(text: str) -> ModelMcpToolDispatchResult:
     return ModelMcpToolDispatchResult(is_error=True, text=text)
 
@@ -106,8 +100,8 @@ class HandlerMcpToolCallDispatch:
         bus: ProtocolMcpBusClient | None = None,
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
-        # Constructs with no argument so the boot resolver can build it; a call
-        # without a bus client refuses by name instead of publishing nowhere.
+        # Constructs with no argument (the boot resolver needs that); a call without a bus
+        # client is refused by name in handle.
         self._admission = (
             admission if admission is not None else HandlerMcpToolCallAdmission()
         )
@@ -120,9 +114,8 @@ class HandlerMcpToolCallDispatch:
     async def handle(
         self, request: ModelMcpToolDispatchRequest
     ) -> ModelMcpToolDispatchResult:
-        bus = self._bus
-        if bus is None:
-            return _error(TEXT_NO_BUS_CLIENT)
+        if self._bus is None:
+            return _error("MCP tool dispatch was built without a bus client")
         try:
             listing = self._admission.handle(
                 ModelMcpToolCallRequest(
@@ -169,10 +162,10 @@ class HandlerMcpToolCallDispatch:
         )
 
         future: asyncio.Future[_Reply] = asyncio.get_running_loop().create_future()
-        route = await self._route_for(listing, bus)
+        route = await self._route_for(listing)
         route.pending[correlation_id] = future
         try:
-            await bus.publish(
+            await self._bus.publish(
                 listing.command_topic,
                 str(correlation_id).encode(),
                 envelope.model_dump_json().encode(),
@@ -206,9 +199,7 @@ class HandlerMcpToolCallDispatch:
             structured_content=result.model_dump(mode="json"),
         )
 
-    async def _route_for(
-        self, listing: ModelMcpToolListing, bus: ProtocolMcpBusClient
-    ) -> _Route:
+    async def _route_for(self, listing: ModelMcpToolListing) -> _Route:
         async with self._lock:
             current = self._current.get(listing.tool_name)
             if current is not None and current.key == _topics(listing):
@@ -217,6 +208,9 @@ class HandlerMcpToolCallDispatch:
                 self._retire(current)
             route = _Route(key=_topics(listing))
             _, completed, failed = route.key
+            bus = self._bus
+            if bus is None:
+                raise TypeError("MCP tool dispatch was built without a bus client")
             route.unsubscribes.append(
                 await bus.subscribe(completed, self._receiver(route, True))
             )

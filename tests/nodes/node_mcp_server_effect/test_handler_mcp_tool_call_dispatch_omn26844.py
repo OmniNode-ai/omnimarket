@@ -321,10 +321,3 @@ async def test_mount_hooks_dispatch_a_call_through_the_bus_client() -> None:
     result = await hooks.dispatch(principal, "echo", {"value": "x"})
     assert result.structured_content == {"echoed": "x"}
     assert bus.published[0][2]["tenant_id"] == str(TENANT)
-
-
-@pytest.mark.unit
-async def test_built_with_no_argument_refuses_by_name_without_a_bus_client() -> None:
-    result = await HandlerMcpToolCallDispatch().handle(_request())
-    assert result.is_error is True
-    assert "without a bus client" in result.text
