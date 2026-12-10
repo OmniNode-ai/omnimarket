@@ -76,6 +76,22 @@ def is_node_resolved_ref(api_key_ref: str | None) -> bool:
     return node_reference_for(api_key_ref) is not None
 
 
+def machine_store_declared(*, onex_home: Path | None = None) -> bool:
+    """Whether this machine's overlay names a secret store other than its own database (OMN-21148).
+
+    On such a machine every key lives in that store and is read by reference: the host-local
+    credential table is not a source, so a row in it is never routed and never answers a
+    reference. A machine with no ``secret_store`` block (a customer laptop) keeps its keys in
+    its own database, which is its store. An overlay that cannot be read counts as declared,
+    so a broken block refuses rather than falling back to a local copy.
+    """
+    provider = HandlerSecretStore(
+        onex_home=onex_home,
+        unconfigured_overlay=ModelSecretStoreOverlay(provider=LOCAL_PROVIDER),
+    ).configured_provider()
+    return provider != LOCAL_PROVIDER
+
+
 class NodeSecretStore:
     """Read-only ``ProtocolSecretStore`` over the secret store node's handler."""
 
@@ -138,4 +154,9 @@ class NodeSecretStore:
         del timeout_seconds
 
 
-__all__ = ["NodeSecretStore", "is_node_resolved_ref", "node_reference_for"]
+__all__ = [
+    "NodeSecretStore",
+    "is_node_resolved_ref",
+    "machine_store_declared",
+    "node_reference_for",
+]

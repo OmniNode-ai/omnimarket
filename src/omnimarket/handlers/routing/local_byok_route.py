@@ -94,7 +94,6 @@ from omnimarket.inference.provider_quota_state import (
     ModelProviderQuotaSnapshot,
     quota_block_for_backend,
 )
-from omnimarket.inference.secret_store_resolver import api_key_ref_available
 from omnimarket.models.model_catalog_entry import ModelCatalogEntry
 from omnimarket.nodes.node_model_setup_effect.connection_storage import (
     read_named_connections,
@@ -104,6 +103,9 @@ from omnimarket.nodes.node_model_setup_effect.models.model_endpoint_connection i
 )
 from omnimarket.nodes.node_model_setup_effect.models.model_model_setup_result import (
     ModelModelTestResult,
+)
+from omnimarket.nodes.node_secret_store_effect.handlers.delegation_key_store import (
+    machine_store_declared,
 )
 
 
@@ -191,8 +193,6 @@ def substitute_local_byok_route(
     )
     if route is None:
         return backend
-    if _local_row_shadows_store_ref(backend.secret_ref, route.secret_ref):
-        return backend
     return _keep_eval_arm_model(route, replaced=backend)
 
 
@@ -203,25 +203,23 @@ def local_install_ref(secret_ref: str | None) -> bool:
     )
 
 
-def _local_row_shadows_store_ref(store_ref: str | None, local_ref: str | None) -> bool:
-    """A host-local install row for a provider whose store reference resolves is never used (OMN-21148).
+def _local_row_is_a_source(local_ref: str) -> bool:
+    """Whether this machine's own install row may route; never on a machine that declares a store (OMN-21148).
 
-    The rung's own reference (``llm.<provider>.api_key``) is the store's declaration. When the
-    store answers it, a ``cred_localinstall_`` row of the host-local database is an undeclared
-    second source: it is ignored and reported by name (never a value), and the rung keeps the
-    store reference. With no store answer (a customer machine with no declared key) the row is
-    the install's own key and still routes.
+    A ``cred_localinstall_`` row is the install's own key, kept in the machine's database. On a
+    customer laptop that database is the machine's store, so the row routes. On a machine whose
+    overlay names a store, every key lives in that store and is read by reference: the row is a
+    host-local copy, so it is ignored, named in the log (never a value), and the rung keeps its own
+    store reference, which the store answers or refuses by name.
     """
-    if not local_install_ref(local_ref) or not store_ref:
-        return False
-    if not api_key_ref_available(store_ref):
-        return False
+    if not local_install_ref(local_ref) or not machine_store_declared():
+        return True
     logger.warning(
-        "LocalByokRoute: ignoring undeclared local credential row %s; the store resolves %s",
+        "LocalByokRoute: this machine reads keys from its declared secret store; "
+        "the host-local row %s is not a source and is ignored (OMN-21148)",
         local_ref,
-        store_ref,
     )
-    return True
+    return False
 
 
 def _keep_eval_arm_model(
@@ -316,7 +314,7 @@ def _registered_byok_route(
     """
     slug = byok.provider
     customer_ref = resolve_local_byok_credential_ref(slug, db_path=db_path)
-    if customer_ref is None:
+    if customer_ref is None or not _local_row_is_a_source(customer_ref):
         return None
     if not pinned and local_byok_key_test_failed(slug, db_path=db_path):
         logger.info(
