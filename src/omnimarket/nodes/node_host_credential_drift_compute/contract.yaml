@@ -1,0 +1,83 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# ONEX Node Contract - Host Credential Drift Compute (OMN-21148)
+#
+# Compares one host's declared local credential references with the cred_localinstall_ row names measured in its delegation
+# database and names each undeclared row. Pure: it writes, changes and deletes nothing, and never receives a credential value.
+name: node_host_credential_drift_compute
+contract_name: node_host_credential_drift_compute
+node_name: node_host_credential_drift_compute
+contract_version: {major: 1, minor: 0, patch: 0}
+node_version: {major: 1, minor: 0, patch: 0}
+node_type: compute
+lifecycle: experimental
+runtime_profiles: [effects]
+
+description: >
+  The drift read of a host's local credential rows. A host whose measured cred_localinstall_ references are all declared reads
+  working; each undeclared row reads not working and is named. A measurement of another host is answered with an error.
+
+handler_routing:
+  routing_strategy: payload_type_match
+  handlers:
+    - handler:
+        name: HandlerHostCredentialDrift
+        module: omnimarket.nodes.node_host_credential_drift_compute.handlers.handler_host_credential_drift
+      event_model:
+        name: ModelCredentialDriftCommand
+        module: omnimarket.nodes.node_host_credential_drift_compute.models.model_host_credential_drift
+
+handler:
+  module: omnimarket.nodes.node_host_credential_drift_compute.handlers.handler_host_credential_drift
+  class: HandlerHostCredentialDrift
+  input_model: omnimarket.nodes.node_host_credential_drift_compute.models.model_host_credential_drift.ModelCredentialDriftCommand
+  output_model: omnimarket.nodes.node_host_credential_drift_compute.models.model_host_credential_drift.ModelCredentialDriftResult
+
+descriptor:
+  node_archetype: compute
+  runtime_profiles: [effects]
+  purity: pure
+  idempotent: true
+  side_effects: []
+  timeout_ms: 10000
+
+input_model:
+  name: ModelCredentialDriftCommand
+  module: omnimarket.nodes.node_host_credential_drift_compute.models.model_host_credential_drift
+  description: A correlation id, the host's declared local references and the measured cred_localinstall_ reference names.
+output_model:
+  name: ModelCredentialDriftResult
+  module: omnimarket.nodes.node_host_credential_drift_compute.models.model_host_credential_drift
+  description: The verdict and one finding per undeclared row.
+
+terminal_event: onex.evt.omnimarket.host-credential-drift-run-completed.v1
+
+runtime_dispatch:
+  command_topic: onex.cmd.omnimarket.host-credential-drift-requested.v1
+  on_demand:
+    command: python -m omnimarket.nodes.node_host_credential_drift_compute
+    owner: OmniNode Platform Team
+
+topics:
+  host_credential_drift_requested: onex.cmd.omnimarket.host-credential-drift-requested.v1
+  host_credential_drift_run_completed: onex.evt.omnimarket.host-credential-drift-run-completed.v1
+
+event_bus:
+  subscribe_topics:
+    - onex.cmd.omnimarket.host-credential-drift-requested.v1
+  publish_topics:
+    - onex.evt.omnimarket.host-credential-drift-run-completed.v1
+
+broker_acl_grants:
+  - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.host-credential-drift-requested.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.host-credential-drift-requested.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.host-credential-drift-run-completed.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.host-credential-drift-run-completed.v1, operation: DESCRIBE}
+
+metadata:
+  transport_type: kafka
+
+externally_consumed_topics:
+  - onex.evt.omnimarket.host-credential-drift-run-completed.v1
