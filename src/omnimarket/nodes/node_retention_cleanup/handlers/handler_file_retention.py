@@ -34,6 +34,7 @@ import fnmatch
 import gzip
 import hashlib
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -43,10 +44,12 @@ import zlib
 from collections.abc import Iterator
 from contextlib import suppress
 from pathlib import Path
-from typing import IO, Literal
+from typing import IO, Literal, Protocol
 
 import yaml
 
+from omnimarket.handlers.ledger_rows_unreadable_error import LedgerRowsUnreadableError
+from omnimarket.handlers.ledger_rows_via_node import read_ledger_rows_range_via_node
 from omnimarket.nodes.node_retention_cleanup.handlers.handler_retention_references import (
     HandlerRetentionReferences,
 )
@@ -316,8 +319,40 @@ def _resolve(path: str) -> Path | None:
     return Path(expanded)
 
 
+_ROW_TOKEN = re.compile(r"[A-Za-z0-9_.-]+")
+
+
+class ProtocolRowsReader(Protocol):
+    """The bus rows loader's history-range read (``read_ledger_rows_range_via_node``)."""
+
+    def __call__(
+        self, reader: str, since: dt.datetime, until: dt.datetime | None = None
+    ) -> tuple[str, ...]: ...
+
+
+def _cited_in_rows(
+    rows_reader: ProtocolRowsReader,
+    reader: str,
+    units: list[_Unit],
+    now: dt.datetime,
+) -> frozenset[str]:
+    """The unit file names a ledger row cites, from the rows loader over the span the units cover."""
+    names = {file.name for unit in units for file in unit.files}
+    if not names:
+        return frozenset()
+    oldest = min(file.lstat().st_mtime for unit in units for file in unit.files)
+    since = dt.datetime.fromtimestamp(oldest, dt.UTC) - dt.timedelta(days=1)
+    cited: set[str] = set()
+    for row in rows_reader(reader, since, now):
+        cited.update(names.intersection(_ROW_TOKEN.findall(row)))
+    return frozenset(cited)
+
+
 class NodeFileRetention:
     """Retires aged files per the contract's ``file_retention`` entries."""
+
+    def __init__(self, rows_reader: ProtocolRowsReader | None = None) -> None:
+        self._rows_reader = rows_reader
 
     def handle(self, request: FileRetentionRequest) -> FileRetentionResult:
         host = request.host or default_host()
@@ -388,6 +423,24 @@ class NodeFileRetention:
                 bytes_after=before,
                 error=f"reference readers: {exc}",
             )
+        row_cited: frozenset[str] = frozenset()
+        if entry.ledger_rows_reader:
+            try:
+                row_cited = _cited_in_rows(
+                    self._rows_reader or read_ledger_rows_range_via_node,
+                    entry.ledger_rows_reader,
+                    units,
+                    request.now,
+                )
+            except (LedgerRowsUnreadableError, OSError) as exc:
+                return FileRetentionItemResult(
+                    name=entry.name,
+                    status="error",
+                    action=entry.action,
+                    bytes_before=before,
+                    bytes_after=before,
+                    error=f"ledger rows reader: {exc}",
+                )
         referenced = 0
         counts = {
             "units": 0,
@@ -403,8 +456,9 @@ class NodeFileRetention:
         }
         error = ""
         for unit in units:
-            if references is not None and any(
-                file.name in references.cited_names for file in unit.files
+            if any(file.name in row_cited for file in unit.files) or (
+                references is not None
+                and any(file.name in references.cited_names for file in unit.files)
             ):
                 referenced += 1
                 continue

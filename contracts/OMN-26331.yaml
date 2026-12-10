@@ -3,7 +3,7 @@ ticket_id: OMN-26331
 title: 'Ledger-file census group 3, slice: four group 3 files read and write the work ledger through the bus path, and their census rows are lowered'
 summary: 'node_plans_today_effect, node_owner_summary_effect and node_patch_apply_dispatch_effect read a window of work-ledger rows through node_ledger_rows_loader_effect (the bus-fed reader node) instead of the plugin''s file reader and a ledger file path; node_patch_apply_dispatch_effect and node_private_hosted_minutes_watch_effect append their STATUS rows over the bus append path (onex work-ledger append) instead of a ledger file path. Four census rows drop (the owner-summary entrypoint, the plans-today handler, the patch-apply CLI and the minutes-watch handler) and the repository count goes from 186 to 179. The other nine group 3 files are left with their rows and the reason for each is in the lane report.'
 is_seam_ticket: false
-delivers: [AC2]
+delivers: [AC2, AC3]
 interface_change: false
 interfaces_touched: []
 requirements:
@@ -122,3 +122,12 @@ dod_evidence:
         reason: "The live ticket no longer carries AC5 and nothing on it replaces it; the item stays and still runs."
         retired_by: "reacceptfix-0450"
         retired_at: "2026-12-09T05:22:27Z"
+  - id: dod-omn26331-retention-rows-bus
+    description: The ledger-detail retention entry keeps a unit a bus row cites and removes nothing on an unanswered read, and its contract names no ledger file. At the merge base the entry has no rows reader field and reads the ledger file path, so these fail.
+    source: manual
+    binds_ac:
+      - AC3
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/test_omn26331_retention_ledger_rows_bus.py tests/nodes/test_omn26210_detail_expiry.py tests/nodes/test_omn17427_file_retention.py -q --no-cov --tb=line
+        cwd: .
