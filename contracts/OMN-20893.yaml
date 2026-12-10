@@ -58,8 +58,6 @@ dod_evidence:
 - id: dod-omn20893-turn-budget-shipped-at-head
   description: 'AC4: the hook entry at the pushed head carries the turn-time reader the foreground guard asks (turn_tool_seconds).'
   source: manual
-  binds_ac:
-  - AC4
   checks:
   - check_type: command
     check_value: |-

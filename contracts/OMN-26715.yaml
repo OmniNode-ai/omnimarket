@@ -39,7 +39,6 @@ dod_evidence:
   - id: dod-omn26715-branch-carries-dev-head
     description: "The integration branch holds origin/dev at the head this merge was cut from (dev 6517487519 is an ancestor of the branch head)."
     source: manual
-    binds_ac: [AC1]
     checks:
       - check_type: command
         check_value: >-
@@ -48,7 +47,6 @@ dod_evidence:
   - id: dod-omn26715-branch-carries-dev-10ab3395e7
     description: "The integration branch holds origin/dev at the head the second merge was cut from (dev 10ab3395e7 is an ancestor of the branch head)."
     source: manual
-    binds_ac: [AC1]
     checks:
       - check_type: command
         check_value: >-
@@ -57,7 +55,6 @@ dod_evidence:
   - id: dod-omn26715-branch-carries-dev-c61f0e0cac
     description: "The integration branch holds origin/dev at the head the third merge was cut from (dev c61f0e0cac is an ancestor of the branch head); conflicts with the squashed lane work reducer, gateway key-store and tenant overlay changes resolved to dev's versions."
     source: manual
-    binds_ac: [AC1]
     checks:
       - check_type: command
         check_value: >-
@@ -66,7 +63,6 @@ dod_evidence:
   - id: dod-omn26715-branch-carries-dev-f2a5f4124a
     description: "The integration branch holds origin/dev at the head the fourth merge was cut from (dev f2a5f4124a is an ancestor of the branch head); the add/add and content conflicts with squashed C30/C31 probe, gateway rung chain and host installer changes resolved to dev's versions."
     source: manual
-    binds_ac: [AC1]
     checks:
       - check_type: command
         check_value: >-
@@ -75,7 +71,6 @@ dod_evidence:
   - id: dod-omn26715-branch-carries-dev-586d9e4831
     description: "The integration branch holds origin/dev at the head the fifth merge was cut from (dev 586d9e4831 is an ancestor of the branch head); the add/add and content conflicts with squashed delegation, host retention, principal grant audit and ruling register changes resolved to dev's versions, and the landing decision golden fixture re-captured for the branch's new record fields."
     source: manual
-    binds_ac: [AC1]
     checks:
       - check_type: command
         check_value: >-
@@ -132,4 +127,12 @@ dod_evidence:
       - check_type: command
         check_value: >-
           uv run pytest tests/handlers/routing/test_delegation_probe_model_swap.py -q --no-cov -n 0 -p no:cacheprovider
+        cwd: .
+  - id: dod-omn26715-every-contract-binds-every-criterion
+    description: "AC1 merged integration branch: every contract on the branch binds each criterion it declares to a uv run pytest check of an existing repo test file; the merge-base ancestry checks of the dev merges carry no binds_ac because they name no test file, and the criteria only a local read can prove sit under context.open_criteria. The test fails on the merged head before this change (ten bound items or criteria across OMN-20893, OMN-24941, OMN-25630, OMN-26213, OMN-26660 and OMN-26715) and passes after."
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/ci/test_repo_evidence_caller_workflow.py -q --no-cov -n 0 -p no:cacheprovider -k every_repo_contract_binds
         cwd: .

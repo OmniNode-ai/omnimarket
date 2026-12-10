@@ -6,31 +6,22 @@ is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
 requirements:
-- id: req-omn24941-ac1
-  statement: 'the pilot report gives a six-lane table with truly done or not, the agentest verdict with its evidence line, caught or missed, and a STATUS row'
-  acceptance:
-  - id: AC1
-    statement: 'AC1: a report with a table of six lanes (three truly done, three whose done the integration pass later read as not running, among them run484-1620 and run6021-1620) gives for each lane: truly done or not, the agentest verdict with its evidence line, and caught or missed, plus a STATUS row -- falsifier: `test -s <report path> && grep -c ''STATUS'' <report path>` prints at least 1 and the table has six lane rows'
-- id: req-omn24941-ac2
-  statement: 'the report names the pinned agentest commit and says its code was read before it ran in a venv in a scratch folder on h051'
-  acceptance:
-  - id: AC2
-    statement: 'AC2: the report names the pinned agentest commit (40 hex characters) and states that its code was read before it ran, and the venv sat in a scratch folder on h051 -- falsifier: `grep -E ''[0-9a-f]{40}'' <report path>` matches the pin and `ssh h051 pip list` outside the venv shows no agentest'
 - id: req-omn24941-ac3
   statement: 'a converter from our stream-json log to OTel GenAI spans exists with a test that fails when a tool result is dropped'
   acceptance:
   - id: AC3
     statement: 'AC3: a small converter from our stream-json log to OTel GenAI spans (tool calls, results, final message) exists, with a test that fails when a tool result is dropped -- falsifier: `uv run pytest <converter test path> -q` passes on the lane''s branch and fails with the result mapping removed'
-- id: req-omn24941-ac4
-  statement: 'the report says whether agentest catches false done claims well enough to become a check behind an effect node, names the node, and states what the converter would need to become'
-  acceptance:
-  - id: AC4
-    statement: 'AC4: the report says plainly whether agentest catches false done claims well enough to become a check on every lane''s result behind an effect node, names the node, and states what the converter would need to become -- falsifier: `grep -iE ''integrate (behind|via)'' <report path>` returns the verdict line and `grep -i ''converter would need'' <report path>` returns its section'
 - id: req-omn24941-ac5
   statement: 'the pilot changed no lane, runner, hook or prod; the converter goes in a draft pull request only, not handed off'
   acceptance:
   - id: AC5
     statement: 'AC5: the pilot changed no lane, runner, hook or prod; any converter kept goes in a draft pull request only, not handed off -- falsifier: `onex scm pr-list <repo>` shows the lane''s pull request as a draft and the ledger holds no handoff row for lane agentest-1915'
+context:
+  open_criteria:
+    AC1: "AC1: a report with a table of six lanes (three truly done, three whose done the integration pass later read as not running, among them run484-1620 and run6021-1620) gives for each lane: truly done or not, the agentest verdict with its evidence line, and caught or missed, plus a STATUS row -- falsifier: `test -s <report path> && grep -c 'STATUS' <report path>` prints at least 1 and the table has six lane rows"
+    AC2: "AC2: the report names the pinned agentest commit (40 hex characters) and states that its code was read before it ran, and the venv sat in a scratch folder on h051 -- falsifier: `grep -E '[0-9a-f]{40}' <report path>` matches the pin and `ssh h051 pip list` outside the venv shows no agentest"
+    AC4: "AC4: the report says plainly whether agentest catches false done claims well enough to become a check on every lane's result behind an effect node, names the node, and states what the converter would need to become -- falsifier: `grep -iE 'integrate (behind|via)' <report path>` returns the verdict line and `grep -i 'converter would need' <report path>` returns its section"
+  open_criteria_reason: "AC1, AC2 and AC4 are read from the pilot report in the lab scratch reports folder on the host that ran the pilot, which no hosted check can reach; they stay open on the ticket and the local Done gate items dod-omn24941-ac1, -ac2 and -ac4 read them."
 evidence_requirements:
 - kind: tests
   description: The converter node's tests pass at the pushed head.

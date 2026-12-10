@@ -35,13 +35,10 @@ requirements:
       - id: "AC4"
         statement: |-
           AC4: a regression test built from the recorded data (6486 DIRTY five times, decisions.jsonl rows, fixture path in the pull request) fails on the broken code and passes on the fix -- falsifier: uv run pytest tests/unit/nodes/node_pr_landing_decision_compute -k shared_red_6486 (omnimarket)
-  - id: "req-omn26213-ac5"
-    statement: |-
-      measurement read 2026-11-21: decisions.jsonl shows update_branch for 6265, 6291, 6346 and 6357, and omnimarket merges per hour are at or above the 11:10Z rate
-    acceptance:
-      - id: "AC5"
-        statement: |-
-          AC5: measurement read 2026-11-21: decisions.jsonl shows update_branch for 6265, 6291, 6346 and 6357, and omnimarket merges per hour are at or above the 11:10Z rate -- falsifier: grep -c update_branch ~/.local/state/omni/landing/decisions.jsonl shows no row for any of the four PRs, or the hourly merge count is below the 11:10Z rate
+context:
+  open_criteria:
+    AC5: "AC5: measurement read 2026-11-21: decisions.jsonl shows update_branch for 6265, 6291, 6346 and 6357, and omnimarket merges per hour are at or above the 11:10Z rate -- falsifier: grep -c update_branch ~/.local/state/omni/landing/decisions.jsonl shows no row for any of the four PRs, or the hourly merge count is below the 11:10Z rate"
+  open_criteria_reason: "AC5 is a measurement read on the launching host from its own controller decision log, which no hosted check can run; it stays open on the ticket and the local Done gate item dod-omn26213-ac5-measurement reads it."
 evidence_requirements:
   - kind: "tests"
     description: "The focused decision tests fail on the unfixed handler and pass on the fix."

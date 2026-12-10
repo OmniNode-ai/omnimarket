@@ -28,13 +28,10 @@ requirements:
       - id: "AC3"
         statement: |-
           AC3: the projection, render and mirror nodes subscribe to the accepted-row topic and no node subscribes to an old row topic except the republish rollback path -- falsifier: uv run pytest tests/unit/nodes/node_projection_work_ledger -k subscriptions_moved -q
-  - id: "req-omn25630-integrated-readback"
-    statement: |-
-      One row appended over the bus on the dev runtime is read from the accepted-row topic and from the projection with the same row_id.
-    acceptance:
-      - id: "AC4"
-        statement: |-
-          AC4: integrated: on the dev runtime on h201 one row appended over the bus is read from the accepted-row topic and from the projection with the same row_id -- falsifier: the reader node run on a lab host prints the row from both, read from its stdout
+context:
+  open_criteria:
+    AC4: "AC4: integrated: on the dev runtime on h201 one row appended over the bus is read from the accepted-row topic and from the projection with the same row_id -- falsifier: the reader node run on a lab host prints the row from both, read from its stdout"
+  open_criteria_reason: "AC4 is read on the dev runtime on h201 after the runtime carries this change, which no hosted check can run; it stays open on the ticket and the local Done gate item dod-omn25630-ac4-integrated reads it."
 evidence_requirements:
   - kind: "tests"
     description: "The three focused falsifiers of AC1 to AC3 and the emit, render and inbox spool tests they touch."
