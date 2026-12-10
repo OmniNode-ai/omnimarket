@@ -91,24 +91,56 @@ async def test_the_dashboard_key_says_how_it_went(
 
         await pilot.press("s")
         the_app.app_focus = False  # the user looks elsewhere while it runs
-        await pilot.pause(1.5)
+        word = "Failed" if fail else "Done"
+        # wait for the terminal notification, however loaded the runner is (a
+        # fixed pause read the screen before a starved timer had written it)
+        deadline = asyncio.get_running_loop().time() + 15.0
+        while f"]777;notify;onex;{word}: Dashboard start" not in "".join(written):
+            if asyncio.get_running_loop().time() >= deadline:
+                break
+            await pilot.pause(0.1)
         await sup.settle(pilot, 20)
 
         said = _toasts(the_app)
         assert ("✓" in said) is not fail, said
         assert said, "no toast"
         out = "".join(written)
-        word = "Failed" if fail else "Done"
         assert f"]777;notify;onex;{word}: Dashboard start" in out, repr(out)
 
 
+async def _chip_within(
+    the_app: OnexTui, pilot: Pilot[int], seconds: float = 6.0
+) -> list[str]:
+    """The chip once it is drawn, however loaded the runner is (a fixed pause
+    read the screen before a starved timer had fired, OMN-19998)."""
+    deadline = asyncio.get_running_loop().time() + seconds
+    while True:
+        await pilot.pause(0.1)
+        chips = [
+            sup.text_in(the_app, chip) for chip in the_app.screen.query("#job-chip")
+        ]
+        if chips or asyncio.get_running_loop().time() >= deadline:
+            return chips
+
+
+async def _no_chip_within(
+    the_app: OnexTui, pilot: Pilot[int], seconds: float = 12.0
+) -> bool:
+    deadline = asyncio.get_running_loop().time() + seconds
+    while the_app.screen.query("#job-chip"):
+        if asyncio.get_running_loop().time() >= deadline:
+            return False
+        await pilot.pause(0.1)
+    return True
+
+
 async def test_a_slow_dashboard_start_has_a_chip() -> None:
-    the_app = sup.app(_Dashboard(delay=1.5))
+    the_app = sup.app(_Dashboard(delay=5.0))
     async with the_app.run_test(size=(120, 34)) as pilot:
         await sup.start(pilot)
         await sup.command(pilot, "dashboard")
         await pilot.press("s")
-        assert await _chip_after_a_while(the_app, pilot)
+        assert await _chip_within(the_app, pilot)
 
 
 async def test_a_slow_delegation_switch_spins_on_its_running_step() -> None:
@@ -130,14 +162,14 @@ async def test_a_slow_delegation_switch_spins_on_its_running_step() -> None:
 
 
 async def test_a_slow_task_has_a_chip_at_the_right_of_the_bottom_line() -> None:
-    the_app = sup.app(_Dashboard(delay=1.5))
+    the_app = sup.app(_Dashboard(delay=5.0))
     async with the_app.run_test(size=(120, 34)) as pilot:
         await sup.start(pilot)
         for key in "hi":
             await pilot.press(key)
         await pilot.press("enter")
 
-        chips = await _chip_after_a_while(the_app, pilot)
+        chips = await _chip_within(the_app, pilot)
 
         assert chips, "no job chip while a task runs"
         frames = tui_design().spinner.frames
@@ -145,8 +177,7 @@ async def test_a_slow_task_has_a_chip_at_the_right_of_the_bottom_line() -> None:
         chip = the_app.screen.query_one("#job-chip")
         bottom = the_app.screen.query_one("#status")
         assert chip.region.y == bottom.region.bottom - 1, (chip.region, bottom.region)
-        await pilot.pause(2.0)
-        assert not the_app.screen.query("#job-chip")
+        assert await _no_chip_within(the_app, pilot), "the chip outlived the task"
 
 
 @pytest.mark.parametrize("words", ["Testing [/x] now", "Removing [bold] model"])

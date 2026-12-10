@@ -3,6 +3,7 @@ ticket_id: OMN-26583
 title: A command-line and an MCP client let any agent platform send and read agent messages, proven between a Claude lane and a Codex session
 summary: The node_agent_message_client_effect node provides onex agent-message send and read and a stdio MCP server with a send tool and a read tool, both calling the same two handlers; a Claude lane and a Codex session exchange a message through the topic on dev.
 is_seam_ticket: false
+delivers: [AC1]
 interface_change: true
 interfaces_touched:
 - public_api
@@ -98,3 +99,50 @@ dod_evidence:
               sys.exit(0)
           time.sleep(float(os.environ.get("PROOF_POLL_SECONDS", "3")))
       sys.exit(1)'
+- id: dod-omn26583-agent-hub-relay
+  binds_ac:
+  - AC4
+  description: 'The Agent Hub relay moves a room message that mentions the relay handle to the agent message topic as the one registered sender, posts a topic message from a named peer into the room, leaves other senders in the topic, relays nothing on the first pass, and refuses a hub that is not on a loopback address.'
+  source: manual
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/cli/test_agent_hub_relay.py -q -m unit -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn26583-hub-seam-guard-tag
+  binds_ac:
+  - AC4
+  description: 'The loopback Agent Hub adapter marks its one urllib.request.urlopen call with the Imperative Contract Guard per-line boundary tag, so the guard reports no live freestanding violation for it; the test fails on an untagged call.'
+  source: manual
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/cli/test_agent_hub_relay.py -k "boundary_tag or untagged" -q -m unit -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn26583-hub-relay-sends-as-registered-sender
+  binds_ac:
+  - AC1
+  description: 'AC1: the Agent Hub relay sends a room message to the agent message topic through the same send handler as the command line, as the one registered sender; the relay tests fail when that send path is removed.'
+  source: manual
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/cli/test_agent_hub_relay.py -q -m unit -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn26583-criteria-reaccept
+  description: "Retires the bindings of criteria the live ticket no longer carries; the check is the one of dod-omn26583-ac1"
+  source: manual
+  checks:
+    - check_type: "test_passes"
+      check_value: "uv run pytest tests/cli/test_agent_message_cli.py -q -m unit -n 0 --no-cov -p no:cacheprovider"
+      cwd: "."
+  supersedes_ac_binding:
+    - item: "dod-omn26583-agent-hub-relay"
+      label: "AC4"
+      reason_kind: "no_longer_applicable"
+      reason: "The live ticket no longer carries AC4 and nothing on it replaces it; the item stays and still runs."
+      retired_by: "q-reacc7515-1035c"
+      retired_at: "2026-12-09T10:42:04Z"
+    - item: "dod-omn26583-hub-seam-guard-tag"
+      label: "AC4"
+      reason_kind: "no_longer_applicable"
+      reason: "The live ticket no longer carries AC4 and nothing on it replaces it; the item stays and still runs."
+      retired_by: "q-reacc7515-1035c"
+      retired_at: "2026-12-09T10:42:04Z"

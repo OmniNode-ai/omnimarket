@@ -27,6 +27,9 @@ event_bus:
   publish_topics: []
 runtime_dispatch:
   external_trigger: Direct Python invocation, or python -m omnimarket.nodes.node_linear_snapshot_effect from the plans-today skill's first step and the session-start hook's note.
+  on_demand:
+    command: uv run python -m omnimarket.nodes.node_linear_snapshot_effect
+    owner: OmniNode Platform Team
 descriptor:
   node_archetype: effect
   purity: effectful

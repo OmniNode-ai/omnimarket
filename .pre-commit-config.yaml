@@ -264,7 +264,7 @@ repos:
   # shared baseline at omnibase_core/src/omnibase_core/validation/baselines/canonical_inference_baseline.json;
   # baseline is burn-down only. Suppression: # canonical-inference-ok: <reason>
   - repo: https://github.com/OmniNode-ai/omnibase_core
-    rev: 940d2f2ab44d2f455a607926674b90ecbc9b74ba # pragma: allowlist secret
+    rev: 6b3bad5d94763853c17b93c155378ca310fe4f55 # pragma: allowlist secret
     hooks:
       - id: check-canonical-inference
         require_serial: true
@@ -1990,6 +1990,17 @@ repos:
         entry: uv run pytest tests/test_dod_verify_every_criterion_bound.py -q -p no:randomly --no-cov
         files: ^(src/omnimarket/nodes/node_dod_verify/|tests/test_dod_verify_every_criterion_bound\.py$|tests/unit/nodes/node_dod_verify/omn_20858_ticket_reader\.py$)
         pass_filenames: false
+        stages: [pre-commit]
+
+      # OMN-20032: a new or changed dod_evidence item must bind a criterion the contract
+      # lists. Check-only against HEAD. SYNC with the ci.yml lint step
+      # "dod_evidence items bind a listed criterion (OMN-20032)".
+      - id: dod-evidence-binds-listed-criterion
+        name: dod_evidence items bind a listed criterion (OMN-20032)
+        language: system
+        entry: uv run python -m omnimarket.nodes.node_dod_evidence_binds_check_compute --base-ref HEAD
+        files: ^contracts/OMN-[0-9]+\.yaml$
+        require_serial: true
         stages: [pre-commit]
 
       # OMN-17427: the repo-evidence caller pins the receipt-gate reusable that
