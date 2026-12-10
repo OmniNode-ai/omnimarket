@@ -22,6 +22,14 @@ from omnimarket.nodes.node_automation_liveness_watchdog_effect.handlers.alert_ch
     AlertChannelAlarmSender,
 )
 from omnimarket.nodes.node_lab_alarm_deliver_effect.protocols import LedgerAppendError
+from omnimarket.nodes.node_lab_state_alarm_effect.handlers.channels import (
+    AlarmSendRefusedError,
+)
+from omnimarket.nodes.node_lab_state_alarm_effect.handlers.slack_api import (
+    Http,
+    build_slack_api,
+    urllib_http,
+)
 from omnimarket.nodes.node_receipt_gate_pin_friction_ledger_effect.adapters import (
     BusLaneLedgerAppender,
 )
@@ -35,6 +43,46 @@ class ChannelFromLibrary:
 
     def send(self, *, category: str, text: str) -> ModelAlarmSendReceipt:
         return self._sender.send(episode_id=uuid4(), category=category, text=text)
+
+
+class ChannelFromSlackApi:
+    """Posts with ``chat.postMessage`` and returns the Slack timestamp the API answers with.
+
+    The alert-channel library's ``alert_channel_alarm`` returns 0 on a delivered post and prints no timestamp, so the
+    library sender can only answer with the constant exit-0 reference, never the Slack timestamp the digest records. The credentials resolve the way the library's
+    alarm class resolves them: the environment first, then the named keys of ``OMNIBASE_OPERATOR_ENV_FILE`` (default
+    ``~/.omnibase/.env``), read and never sourced.
+    """
+
+    def __init__(
+        self,
+        timeout_seconds: float,
+        *,
+        environ: Mapping[str, str] | None = None,
+        http: Http = urllib_http,
+    ) -> None:
+        env = dict(os.environ if environ is None else environ)
+        env.setdefault(
+            "OMNIBASE_OPERATOR_ENV_FILE",
+            str(Path(env.get("HOME", "~")).expanduser() / ".omnibase" / ".env"),
+        )
+        self._api = build_slack_api(
+            environ=env,
+            token_ref="SLACK_BOT_TOKEN",
+            channel_ref="SLACK_CHANNEL_ID",
+            env_file_env="OMNIBASE_OPERATOR_ENV_FILE",
+            timeout_s=max(1, int(timeout_seconds)),
+            http=http,
+        )
+
+    def send(self, *, category: str, text: str) -> ModelAlarmSendReceipt:
+        try:
+            stamp = self._api.post(text)
+        except AlarmSendRefusedError as exc:
+            return ModelAlarmSendReceipt(
+                delivered=False, failure=f"{category}: {exc}"[:200]
+            )
+        return ModelAlarmSendReceipt(delivered=True, message_ref=stamp)
 
 
 class BusLedger:
@@ -111,4 +159,9 @@ class FileDeliveryState:
         os.replace(temp, self._path)
 
 
-__all__ = ["BusLedger", "ChannelFromLibrary", "FileDeliveryState"]
+__all__ = [
+    "BusLedger",
+    "ChannelFromLibrary",
+    "ChannelFromSlackApi",
+    "FileDeliveryState",
+]

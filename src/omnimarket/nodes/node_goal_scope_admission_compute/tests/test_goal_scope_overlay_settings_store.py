@@ -113,7 +113,7 @@ def test_a_store_record_without_a_document_refuses_and_never_falls_through(
         load_goal_ticket_rule(env(tmp_path, store=file_root), store=store)
 
 
-def test_an_empty_store_reads_the_file_root_then_the_plugin_path(
+def test_an_empty_store_refuses_and_never_reads_the_file_root_or_plugin_path(
     tmp_path: Path,
 ) -> None:
     file_root = tmp_path / "files"
@@ -124,19 +124,12 @@ def test_an_empty_store_reads_the_file_root_then_the_plugin_path(
         GOAL_RULE_OVERLAY_ID,
         rule_text("OMN-2"),
     )
-    empty = InMemoryOverlayStore()
-    from_files = load_goal_ticket_rule(environ, store=empty)
-    assert from_files is not None
-    assert from_files.roots == {"OMN-1"}
-    no_files = tmp_path / "no-files"
-    no_files.mkdir()
-    from_plugin = load_goal_ticket_rule(
-        {**environ, "ONEX_SKILL_OVERLAY_ROOTS": str(no_files)}, store=empty
-    )
-    assert from_plugin is not None
-    assert from_plugin.roots == {"OMN-2"}
-    bare = tmp_path / "bare"
-    assert load_goal_ticket_rule(env(bare, store=no_files), store=empty) is None
+    with pytest.raises(GoalScopeOverlayError, match=SETTINGS_STORE_SOURCE):
+        load_goal_ticket_rule(environ, store=InMemoryOverlayStore())
+    # Control: with no store injected the files still answer.
+    control = load_goal_ticket_rule(environ)
+    assert control is not None
+    assert control.roots == {"OMN-1"}
 
 
 def test_with_no_store_given_the_files_are_read_as_before(tmp_path: Path) -> None:
