@@ -38,7 +38,7 @@ from omnimarket.nodes.node_delegation_events_defect_scan_effect.models.model_def
 from omnimarket.nodes.node_delegation_events_defect_scan_effect.overlay import (
     NODE_NAME,
     ModelDefectScanEffectOverlay,
-    load_overlay,
+    load_declared_overlay,
     load_scan_overlay,
 )
 from omnimarket.nodes.node_reading_writer_effect.adapters.ledger_adapters import (
@@ -64,7 +64,7 @@ def build_handler(
 
 
 def _run(write: bool) -> int:
-    overlay = load_overlay()
+    overlay = load_declared_overlay()
     scan_overlay = load_scan_overlay()
     environ = os.environ  # ONEX_FLAG_EXEMPT: variable names are declared by the overlay
     handler = build_handler(overlay, scan_overlay, environ, write)
@@ -89,7 +89,7 @@ def _schedule(action: str) -> int:
     home = Path.home()
     if action == "uninstall":
         return schedule_module.uninstall(schedule, home=home)
-    overlay = load_overlay()
+    overlay = load_declared_overlay()
     environ = os.environ  # ONEX_FLAG_EXEMPT: variable names are declared by the overlay
     registry_root = environ[
         "OMNI_HOME"
