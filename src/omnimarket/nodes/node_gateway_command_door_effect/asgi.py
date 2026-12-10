@@ -19,6 +19,9 @@ import yaml
 
 from omnimarket.handlers.node_overlay_reader import NodeOverlayNotFoundError
 from omnimarket.nodes.node_gateway_batch_ingest_effect.claims_jwks import LabJwksClaims
+from omnimarket.nodes.node_gateway_batch_ingest_effect.models.model_batch_ingest import (
+    ModelTenantBinding,
+)
 from omnimarket.nodes.node_gateway_batch_ingest_effect.protocols.protocol_tenant_bindings import (
     ProtocolTenantBindings,
 )
@@ -51,12 +54,16 @@ def mount_ceiling() -> tuple[str, int]:
     return str(mount["path_prefix"]), int(mount["max_body_bytes"])
 
 
-class OverlayBindings:
+class OverlayBindings(ProtocolTenantBindings):
     def __init__(self, overlay: ModelCommandDoorOverlay) -> None:
         self._by_id = {t.tenant_id: t for t in overlay.tenants}
+        self._by_slug = {t.tenant_slug: t for t in overlay.tenants}
 
-    def binding_for(self, tenant_id: str) -> Any:
+    def binding_for(self, tenant_id: str) -> ModelTenantBinding | None:
         return self._by_id.get(tenant_id)
+
+    def holder_of_slug(self, tenant_slug: str) -> ModelTenantBinding | None:
+        return self._by_slug.get(tenant_slug)
 
 
 async def _respond(send: _Send, response: ModelDoorResponse) -> None:
@@ -151,14 +158,8 @@ class CommandDoorApp:
         def one(name: str) -> str:
             return str(query.get(name, [""])[0])
 
-        if method == "GET" and route == "/pull":
-            try:
-                wait = float(one("wait") or 0)
-            except ValueError:
-                return _error(422, "wait-invalid")
-            return await self._handler.pull(claims, one("runtime_id"), wait)
         if method == "GET":
-            return await self._handler.get_result(claims, one("command_id"))
+            return await self._get_routes()[route](claims, one)
         body = await self._read_body(receive)
         if body is None:
             return _error(413, "body-too-large")
@@ -166,9 +167,26 @@ class CommandDoorApp:
             document = json.loads(body)
         except ValueError:
             return _error(400, "json-invalid")
-        if route == "/send":
-            return await self._handler.send(claims, document)
-        return await self._handler.post_result(claims, document)
+        post_routes = {
+            "/send": self._handler.send,
+            "/result": self._handler.post_result,
+        }
+        return await post_routes[route](claims, document)
+
+    def _get_routes(
+        self,
+    ) -> dict[str, Callable[[Any, Any], Awaitable[ModelDoorResponse]]]:
+        async def pull(claims: Any, one: Any) -> ModelDoorResponse:
+            try:
+                wait = float(one("wait") or 0)
+            except ValueError:
+                return _error(422, "wait-invalid")
+            return await self._handler.pull(claims, one("runtime_id"), wait)
+
+        async def result(claims: Any, one: Any) -> ModelDoorResponse:
+            return await self._handler.get_result(claims, one("command_id"))
+
+        return {"/pull": pull, "/result": result}
 
     async def _read_body(self, receive: _Receive) -> bytes | None:
         body = bytearray()
@@ -210,10 +228,13 @@ def create_app(
     except NodeOverlayNotFoundError:
         return UnconfiguredApp()
     prefix, ceiling = mount_ceiling()
+    resolved_bindings: ProtocolTenantBindings = (
+        bindings if bindings is not None else OverlayBindings(loaded)
+    )
     return CommandDoorApp(
         overlay=loaded,
         claims=claims or LabJwksClaims(loaded.claims),
-        bindings=bindings or OverlayBindings(loaded),
+        bindings=resolved_bindings,
         path_prefix=prefix,
         mount_max_body_bytes=ceiling,
     )
