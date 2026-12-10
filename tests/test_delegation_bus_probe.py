@@ -97,7 +97,7 @@ def test_probe_id_codec_ignores_any_other_id() -> None:
 def test_green_terminal_reads_pass_and_the_projection_keeps_it() -> None:
     request = HandlerDelegationBusProbeTrigger().handle(_tick(_T0))
     assert request is not None
-    result = HandlerDelegationBusProbeJudge(environ={"ONEX_BUILD_SHA": "abc"}).handle(
+    result = HandlerDelegationBusProbeJudge(build_sha="abc").handle(
         _good(request.correlation_id)
     )
     assert result is not None
@@ -143,9 +143,7 @@ def test_known_bad_terminal_reads_fail_with_its_reason(
     topic: str, payload: dict, reason: str
 ) -> None:
     cid = encode_probe_correlation_id(_T0)
-    result = HandlerDelegationBusProbeJudge(environ={}).handle(
-        _terminal(topic, cid, **payload)
-    )
+    result = HandlerDelegationBusProbeJudge().handle(_terminal(topic, cid, **payload))
     assert result is not None
     assert result.outcome == "FAIL"
     assert reason in result.reasons
@@ -154,7 +152,7 @@ def test_known_bad_terminal_reads_fail_with_its_reason(
 
 def test_a_terminal_that_is_not_a_probe_is_ignored() -> None:
     assert (
-        HandlerDelegationBusProbeJudge(environ={}).handle(
+        HandlerDelegationBusProbeJudge().handle(
             _terminal(_COMPLETED, uuid4(), content="pong", quality_passed=True)
         )
         is None
@@ -174,3 +172,16 @@ def test_wiring_request_topic_is_served_and_result_topic_is_folded() -> None:
     # The judge's result has a consumer: the projection the beta board reads.
     assert judge["terminal_event"] in projection["event_bus"]["subscribe_topics"]
     assert trigger["probe_schedule"]["probe_interval_seconds"] == 900
+
+
+def test_wiring_topics_are_the_declared_literals() -> None:
+    trigger = _contract("node_delegation_bus_probe_trigger_effect")
+    judge = _contract("node_delegation_bus_probe_judge_effect")
+    assert trigger["terminal_event"] == "onex.cmd.omnibase-infra.delegation-request.v1"
+    assert trigger["event_bus"]["publish_topics"] == [
+        "onex.cmd.omnibase-infra.delegation-request.v1"
+    ]
+    assert judge["terminal_event"] == "onex.evt.omnibase-infra.board-probe-result.v1"
+    assert judge["event_bus"]["publish_topics"] == [
+        "onex.evt.omnibase-infra.board-probe-result.v1"
+    ]

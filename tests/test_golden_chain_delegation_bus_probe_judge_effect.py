@@ -21,7 +21,7 @@ pytestmark = pytest.mark.unit
 
 def test_known_good_passes_and_known_bad_fails() -> None:
     cid = str(encode_probe_correlation_id(datetime(2026, 12, 9, 22, 30, tzinfo=UTC)))
-    judge = HandlerDelegationBusProbeJudge(environ={})
+    judge = HandlerDelegationBusProbeJudge()
 
     def terminal(topic: str, content: str) -> ModelDelegationBusProbeTerminal:
         return ModelDelegationBusProbeTerminal.model_validate(

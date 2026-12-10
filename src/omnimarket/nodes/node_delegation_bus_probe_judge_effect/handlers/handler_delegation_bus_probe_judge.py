@@ -11,8 +11,6 @@ board's freshness reading of the projection is what turns that silence red.
 
 from __future__ import annotations
 
-import os
-from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from uuid import UUID
@@ -36,11 +34,10 @@ def _rules(contract_path: Path) -> dict[str, object]:
 class HandlerDelegationBusProbeJudge:
     """Over the terminal, the contract's probe_rules and the build sha it is given."""
 
-    def __init__(self, *, environ: Mapping[str, str] | None = None) -> None:
+    def __init__(self, *, build_sha: str = "unknown") -> None:
         rules = _rules(_CONTRACT_PATH)
         self._rules = rules
-        env = os.environ if environ is None else environ
-        self._sha = (env.get("ONEX_BUILD_SHA") or "unknown").strip() or "unknown"
+        self._sha = build_sha.strip() or "unknown"
 
     def handle(
         self, request: ModelDelegationBusProbeTerminal
