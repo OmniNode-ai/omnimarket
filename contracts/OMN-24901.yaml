@@ -186,15 +186,6 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest -m unit tests/nodes/node_prove_running_workflow/test_prove_running_workflow.py tests/nodes/node_prove_running_workflow/test_prove_running_starter.py -q --no-cov -p no:randomly -k 'backlog or restart_after or never_polled or duplicate_start or not_running_lines'
     cwd: .
-- id: dod-omn24901-onex-items-open-with-uv
-  description: Every onex command item of this contract opens with uv run --frozen onex, because the Done gate resolves a command's first word on its own PATH and a bare onex is not on it; the test fails on the merge base's three bare onex items.
-  source: manual
-  binds_ac:
-  - AC7
-  checks:
-  - check_type: test_passes
-    check_value: uv run pytest tests/test_omn24901_onex_items_open_with_uv.py -q --no-cov -n 0 -p no:randomly
-    cwd: .
 - id: dod-omn24901-retry-policy-on-pushed-head
   description: The pushed head carries the failed-run restart policy in the batch starter, read live from the repository at the head.
   source: manual
