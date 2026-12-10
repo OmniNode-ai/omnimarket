@@ -64,9 +64,9 @@ def build_handler(
 
 
 def _run(write: bool) -> int:
-    overlay = load_declared_overlay()
-    scan_overlay = load_scan_overlay()
     environ = os.environ  # ONEX_FLAG_EXEMPT: variable names are declared by the overlay
+    overlay = load_declared_overlay(environ)
+    scan_overlay = load_scan_overlay()
     handler = build_handler(overlay, scan_overlay, environ, write)
     now = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     result = handler.handle(
@@ -89,8 +89,8 @@ def _schedule(action: str) -> int:
     home = Path.home()
     if action == "uninstall":
         return schedule_module.uninstall(schedule, home=home)
-    overlay = load_declared_overlay()
     environ = os.environ  # ONEX_FLAG_EXEMPT: variable names are declared by the overlay
+    overlay = load_declared_overlay(environ)
     registry_root = environ[
         "OMNI_HOME"
     ]  # ONEX_FLAG_EXEMPT: the registry root the unit runs from

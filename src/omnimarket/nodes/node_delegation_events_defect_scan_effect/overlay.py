@@ -9,7 +9,6 @@ beside this one. Nothing here has a default: an absent key refuses the load and 
 
 from __future__ import annotations
 
-import os
 from collections.abc import Mapping
 from typing import TYPE_CHECKING
 
@@ -76,11 +75,10 @@ def load_overlay(
 
 
 def load_declared_overlay(
-    environ: Mapping[str, str] | None = None,
+    environ: Mapping[str, str],
 ) -> ModelDefectScanEffectOverlay:
     """The overlay as the process's declared settings store holds it, else the file."""
-    env = os.environ if environ is None else environ
-    return load_overlay(env, store=resolve_declared_overlay_store(env))
+    return load_overlay(environ, store=resolve_declared_overlay_store(environ))
 
 
 def load_scan_overlay(
