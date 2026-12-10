@@ -15,7 +15,13 @@ LOCK = Path(__file__).resolve().parents[1] / "uv.lock"
 # multidict SFTY-20261005-09094 affects >=6.7.0,<=6.9.0
 # mako SFTY-20261005-32026 affects <=1.4.1
 # websockets SFTY-20261030-22035 affects <17.4 (OMN-26984: the Dependency Security Scan red on every pull request)
-FLOORS = {"multidict": (6, 9, 1), "mako": (1, 4, 2), "websockets": (17, 4, 0)}
+# sqlparse SFTY-20261019-51597 affects <=0.6.0 (OMN-26316: the Dependency Security Scan red on this branch)
+FLOORS = {
+    "multidict": (6, 9, 1),
+    "mako": (1, 4, 2),
+    "websockets": (17, 4, 0),
+    "sqlparse": (0, 6, 1),
+}
 
 
 def _locked_version(name: str) -> tuple[int, ...]:
