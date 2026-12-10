@@ -214,10 +214,11 @@ class HandlerScenarioR8(ReadinessScenarioBase):
         self,
         lane: ProtocolR8Lane,
         before: ModelTotals,
+        synthetic: ModelRunRow,
         organic: ModelRunRow,
         inputs: ModelR8Inputs,
-    ) -> tuple[ModelTotals, ModelRunRow]:
-        """The totals once they have caught up with the Runs list, with the organic row read after them.
+    ) -> tuple[ModelTotals, ModelRunRow, ModelRunRow]:
+        """The totals once they have caught up with the Runs list, with the synthetic and organic rows read after them.
 
         The metering summary refreshes on an interval, so the Runs list can hold the organic control while the totals
         still read the old figures. A total that is still below the organic run's own value is lag and is read again; a
@@ -226,29 +227,37 @@ class HandlerScenarioR8(ReadinessScenarioBase):
         The organic row is read again after each totals read: the Runs list shows 0.0 saved for an organic run until the
         savings projection writes its estimate row, while the totals include the estimate the moment it lands, so a row
         read before the totals can be older than they are. A row read after them is never older.
+
+        The projection also writes a run's row before it classifies it from the terminal event's provenance: until then the
+        synthetic row reads organic and the totals count it (runs up by two). The synthetic row is read again with the organic
+        one, and a synthetic row not yet labelled synthetic is read again until the wait runs out. A synthetic row labelled
+        synthetic and counted fails without waiting; one that stays unlabelled fails after the wait.
         """
         quantum = inputs.quantum()
         deadline = self._monotonic() + inputs.wait_timeout_seconds
+        was_unclassified = False
         while True:
             after = lane.read_totals()
-            organic = next(
-                (
-                    r
-                    for r in lane.read_runs()
-                    if r.correlation_id == organic.correlation_id
-                ),
-                organic,
-            )
+            listed = {r.correlation_id: r for r in lane.read_runs()}
+            organic = listed.get(organic.correlation_id, organic)
+            synthetic = listed.get(synthetic.correlation_id, synthetic)
+            unclassified = synthetic.traffic_class != inputs.synthetic.traffic_class
+            # The totals just read can predate the classification the row now shows, so one more read follows it.
             behind = (
-                after.runs - before.runs < 1
-                or after.tokens - before.tokens < organic.tokens
-                or (after.spend_usd - before.spend_usd).quantize(quantum)
-                < organic.cost_usd.quantize(quantum)
-                or (after.savings_usd - before.savings_usd).quantize(quantum)
-                < organic.saved_usd.quantize(quantum)
+                unclassified
+                or was_unclassified
+                or (
+                    after.runs - before.runs < 1
+                    or after.tokens - before.tokens < organic.tokens
+                    or (after.spend_usd - before.spend_usd).quantize(quantum)
+                    < organic.cost_usd.quantize(quantum)
+                    or (after.savings_usd - before.savings_usd).quantize(quantum)
+                    < organic.saved_usd.quantize(quantum)
+                )
             )
+            was_unclassified = unclassified
             if not behind or self._monotonic() >= deadline:
-                return after, organic
+                return after, synthetic, organic
             self._sleep(inputs.poll_interval_seconds)
 
     def _scenario(self, assertions: list[str]) -> str:
@@ -309,8 +318,8 @@ class HandlerScenarioR8(ReadinessScenarioBase):
         synthetic_row, organic_row = rows[synthetic_id], rows[organic_id]
 
         try:
-            after, organic_row = self._read_settled_totals(
-                lane, before, organic_row, inputs
+            after, synthetic_row, organic_row = self._read_settled_totals(
+                lane, before, synthetic_row, organic_row, inputs
             )
             check("totals_read_after", True)
         except LaneReadError as exc:
