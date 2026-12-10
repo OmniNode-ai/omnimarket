@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""A limit-bounded rows query reads only the newest rows from the store (OMN-27234).
+"""A limit-bounded rows query reads only the newest rows from the store (OMN-27272).
 
 ``onex ledger query rows --limit 1`` used to read the whole bounded window (59k to 141k rows on
 dev), parse it, and cut the last row, so it queued behind every other window read of the one
@@ -10,6 +10,8 @@ rows in the store. The fixture ledger is 140k rows; the reader counts every row 
 
 from __future__ import annotations
 
+import threading
+import time
 from datetime import datetime, timedelta
 
 import pytest
@@ -104,7 +106,7 @@ def _ask(ledger: _BigLedger, **fields: object):
 
 
 @pytest.mark.parametrize("limit", [1, 25])
-def test_limit_reads_only_the_newest_rows(limit: int) -> None:
+def test_limit_bounded_rows_query_reads_only_the_newest_rows(limit: int) -> None:
     ledger = _BigLedger()
     result = _ask(ledger, limit=limit)
     assert ledger.returned <= limit
@@ -114,9 +116,37 @@ def test_limit_reads_only_the_newest_rows(limit: int) -> None:
     ]
 
 
-def test_filtered_limit_still_reads_the_window() -> None:
+def test_limit_bounded_rows_query_filtered_still_reads_the_window() -> None:
     """Positive control: a lane filter is not narrowed by the newest-rows read, so it reads the window."""
     ledger = _BigLedger()
     result = _ask(ledger, limit=1, lane="lane-3")
     assert ledger.returned > 1
     assert len(result.rows) == 1
+
+
+def test_limit_bounded_rows_query_answers_under_three_seconds_beside_a_heavy_reader() -> (
+    None
+):
+    """A limit=1 query answers inside the bound while a lane-filtered query reads the whole window in a loop."""
+    ledger = _BigLedger()
+    stop = threading.Event()
+    heavy_reads: list[int] = []
+
+    def heavy() -> None:
+        while not stop.is_set():
+            _ask(ledger, limit=1, lane="lane-3")
+            heavy_reads.append(1)
+
+    reader = threading.Thread(target=heavy, daemon=True)
+    reader.start()
+    try:
+        while not heavy_reads:
+            time.sleep(0.01)
+        started = time.monotonic()
+        result = _ask(ledger, limit=1)
+        elapsed = time.monotonic() - started
+    finally:
+        stop.set()
+        reader.join(timeout=30)
+    assert len(result.rows) == 1
+    assert elapsed < 3.0
