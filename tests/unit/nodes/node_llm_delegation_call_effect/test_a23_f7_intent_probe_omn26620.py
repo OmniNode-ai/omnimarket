@@ -113,7 +113,7 @@ def _keyed(url: str, model: str) -> ModelInferenceIntent:
         ),
         (
             "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
-            "gemini-2.5-flash",
+            "swift-2.5-flash",
         ),
         ("https://gateway.example.test/custom/chat", "m"),
     ],

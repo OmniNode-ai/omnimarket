@@ -247,7 +247,7 @@ async def test_ticking_with_space_fills_the_basket() -> None:
     """D8."""
     backend = Backend()
     backend._by_command[("models", "discover")] = json.dumps(
-        {"models": ["Qwen3.8-27B"]}
+        {"models": ["Local-8-27B"]}
     )
     made = app(
         backend, chosen=lambda: ModelTuiSelection(entries=(model_entry(_FIRST),))

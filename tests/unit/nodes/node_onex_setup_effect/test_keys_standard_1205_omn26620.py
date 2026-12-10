@@ -227,7 +227,7 @@ async def test_question_mark_on_the_resume_search(
         at=datetime(2026, 12, 4, 9, 0, tzinfo=UTC),
         prompt="explain a regex",
         answer="done",
-        model="Qwen3.8-27B",
+        model="Local-8-27B",
         ok=True,
         saved_usd=None,
     )

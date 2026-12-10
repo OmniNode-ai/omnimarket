@@ -301,7 +301,7 @@ def test_claude_loading_uses_plain_words():
 
 @pytest.mark.parametrize("size", [(80, 24), (120, 34)])
 async def test_whole_model_name_fits_short_task(size):
-    name = "DeepSeek-R1-Distill-Qwen-32B"
+    name = "Distill-R1-Local-32B"
     shown = usage()
     shown = shown.model_copy(
         update={

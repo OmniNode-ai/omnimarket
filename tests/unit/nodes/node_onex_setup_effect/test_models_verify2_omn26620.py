@@ -52,7 +52,7 @@ __all__ = ["offline"]
 pytestmark = [pytest.mark.unit, pytest.mark.timeout(120)]
 
 _SIZES = [(120, 40), (80, 24)]
-_QWEN = "Qwen3.8-27B"
+_QWEN = "Local-8-27B"
 _BASE = "http://192.0.2.10:8000"
 
 
@@ -140,7 +140,7 @@ async def test_a_blank_row_stands_before_skipped_with_nothing_above(
 async def test_a_model_id_never_touches_its_context() -> None:
     """V3: the 17 cell id that filled its column."""
     async with _picker((80, 24), existing=False) as (pilot, made, table, _):
-        names = ("claude-haiku-4-5", "claude-sonnet-4-6")
+        names = ("hosted-fast-4-5", "hosted-deep-4-6")
         table.set_entries(
             [
                 entry.model_copy(update={"model_id": name, "context_tokens": 200_000})

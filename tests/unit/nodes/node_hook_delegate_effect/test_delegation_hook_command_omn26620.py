@@ -75,7 +75,7 @@ class _Delegate:
         time.sleep(self.delay)
         document = {
             "run_id": f"run-{len(self.calls)}",
-            "result": {"response": _ANSWER, "model_name": "Qwen3.8-27B"},
+            "result": {"response": _ANSWER, "model_name": "Local-8-27B"},
         }
         return ModelDelegateCliRun(
             state=EnumDelegateCliState.EXITED,

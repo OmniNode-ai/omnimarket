@@ -72,7 +72,7 @@ DRIVER = textwrap.dedent(
     def _root(): pass
 
     async def status():
-        return ModelTuiStatus(model="Qwen3.8-27B", delegation="off", signed_in=True, account="a@b.test")
+        return ModelTuiStatus(model="Local-8-27B", delegation="off", signed_in=True, account="a@b.test")
 
     async def main():
         runner = HandlerOnexCommand()

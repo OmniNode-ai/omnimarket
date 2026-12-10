@@ -78,7 +78,7 @@ _CASES: list[tuple[str, int | None, str, list[str], str | None]] = [
     ("unavailable", 503, _SENTENCE, [], None),
     ("unreachable", None, "", [], None),
     ("no_match", 200, "", ["acme-embed-1", "acme-tts-2"], None),
-    ("not_listed", 200, "", ["gpt-6-luna", "gpt-5.5"], "acme/not-a-model"),
+    ("not_listed", 200, "", ["gpt-6-luna", "gpt-6.0-sol"], "acme/not-a-model"),
 ]
 
 

@@ -46,8 +46,8 @@ pytestmark = pytest.mark.unit
 
 #: models.dev as the fixture states it: no test reaches the network.
 _MODELS_DEV = {
-    ("openrouter", "qwen/qwen3.8-27b"): {
-        "name": "Qwen3.8 27B",
+    ("openrouter", "labs/local-8-27b"): {
+        "name": "Local 8 27B",
         "tool_call": True,
         "reasoning": True,
         "attachment": False,
@@ -284,7 +284,7 @@ class _SetupFailureRunner(_Runner):
 
 
 async def _status() -> ModelTuiStatus:
-    return ModelTuiStatus(model="Qwen3.8-27B", delegation="off")
+    return ModelTuiStatus(model="Local-8-27B", delegation="off")
 
 
 def _app(runner: _Runner) -> OnexTui:
@@ -332,7 +332,7 @@ async def test_slash_opens_a_filtered_palette_and_escape_closes_it() -> None:
 
 async def test_enter_runs_the_named_cli_command_and_shows_its_output() -> None:
     """F2."""
-    runner = _Runner(["openrouter  ready  qwen/qwen3.8-27b"])
+    runner = _Runner(["openrouter  ready  labs/local-8-27b"])
     app = _app(runner)
     async with app.run_test() as pilot:
         for key in "/doctor":
@@ -340,7 +340,7 @@ async def test_enter_runs_the_named_cli_command_and_shows_its_output() -> None:
         await pilot.press("enter")
         await pilot.pause()
         assert _commands(runner) == [("doctor",)]
-        assert "qwen/qwen3.8-27b" in _log_text(app)
+        assert "labs/local-8-27b" in _log_text(app)
 
 
 _SETUP_REPORT = json.dumps(
@@ -362,7 +362,7 @@ _SETUP_REPORT = json.dumps(
                 "step": "models",
                 "status": "success",
                 "changed": True,
-                "evidence": {"local": "llama3.2; backend=local-url; tested_at=now"},
+                "evidence": {"local": "other3.2; backend=local-url; tested_at=now"},
             },
         ]
     },
@@ -376,7 +376,7 @@ _DELEGATED = json.dumps(
         "run_id": "175dde92-4151-4d52-ac68-aca5e4042afd",
         "result": {
             "status": "completed",
-            "model_name": "Qwen3.8-27B",
+            "model_name": "Local-8-27B",
             "response": "A receipt proves the run happened.",
             "metrics": {
                 "total_tokens": 2257,
@@ -401,7 +401,7 @@ async def test_plain_text_is_delegated_and_its_receipt_reaches_the_status_bar() 
         assert _commands(runner) == [("delegate", "hello", "--json")]
         text = _log_text(app)
         assert "A receipt proves the run happened." in text
-        assert "Qwen3.8-27B" in text
+        assert "Local-8-27B" in text
         assert "2.3k tokens" in text
         assert "6.7 s" in text
         assert "saved $0.0104" in text
@@ -472,7 +472,7 @@ async def test_status_bar_shows_the_model_and_delegation() -> None:
     async with app.run_test() as pilot:
         await pilot.pause()
         status = str(app.query_one("#status").render())
-        assert "Qwen3.8-27B" in status
+        assert "Local-8-27B" in status
         assert "delegation off" in status
         assert "~/" not in status
 
@@ -567,7 +567,7 @@ async def test_config_finds_server_models_and_saves_the_ticked_ones(
 ) -> None:
     """Server provider: the list loads on its own; ticked ones are set up here."""
     monkeypatch.chdir(tmp_path)
-    found = json.dumps({"status": "ready", "models": ["llama3.2", "qwen3:8b"]})
+    found = json.dumps({"status": "ready", "models": ["other3.2", "local3:8b"]})
     runner = _Runner(
         [],
         by_command={
@@ -585,10 +585,10 @@ async def test_config_finds_server_models_and_saves_the_ticked_ones(
         assert ("models", "discover", "--url", _OLLAMA_DEFAULT, "--json") in (
             runner.calls
         )
-        assert [e.model_id for e in _found(app).entries] == ["llama3.2", "qwen3:8b"]
-        _tick(app, "llama3.2", "qwen3:8b")
+        assert [e.model_id for e in _found(app).entries] == ["other3.2", "local3:8b"]
+        _tick(app, "other3.2", "local3:8b")
         assert runner.terminal_calls == []
-        assert [e.model_id for e in _found(app).ticked] == ["llama3.2", "qwen3:8b"]
+        assert [e.model_id for e in _found(app).ticked] == ["other3.2", "local3:8b"]
         await _press(pilot, app, "save")
         for _ in range(6):
             await pilot.pause()
@@ -601,13 +601,13 @@ async def test_config_finds_server_models_and_saves_the_ticked_ones(
             "--url",
             _OLLAMA_DEFAULT,
             "--model",
-            "llama3.2",
+            "other3.2",
             "--model",
-            "qwen3:8b",
+            "local3:8b",
             "--json",
         )
         text = _log_text(app)
-        assert "Ready: Local Model · llama3.2, qwen3:8b" in text
+        assert "Ready: Local Model · other3.2, local3:8b" in text
         assert "Welcome To OmniNode Delegation Onboarding" not in text
 
 
@@ -622,8 +622,8 @@ def _hosted_listing(
     seen: list[tuple[str, str]] = []
     models = [
         ModelByokListedModel(
-            id="qwen/qwen3.8-27b",
-            name="Qwen: Qwen3.8 27B",
+            id="labs/local-8-27b",
+            name="Local: Local 8 27B",
             context_tokens=131072,
             input_usd_per_million=0.15,
             output_usd_per_million=0.6,
@@ -654,7 +654,7 @@ async def test_config_takes_several_providers_and_keeps_keys_out_of_argv_and_log
     """Hosted provider: key, then its models with full details; a second provider too."""
     monkeypatch.chdir(tmp_path)
     list_models, seen = _hosted_listing()
-    found = json.dumps({"status": "ready", "models": ["llama3.2"]})
+    found = json.dumps({"status": "ready", "models": ["other3.2"]})
     runner = _Runner([], by_command={("models", "discover"): found})
     app = OnexTui(
         root=_root, runner=runner, load_status=_status, list_models=list_models
@@ -672,7 +672,7 @@ async def test_config_takes_several_providers_and_keeps_keys_out_of_argv_and_log
         await _wait_for_models(pilot)
         assert seen == [("openrouter", "sk-or-secret-value")]
         rows = {e.model_id: e for e in _found(app).entries}
-        qwen = rows["qwen/qwen3.8-27b"]
+        qwen = rows["labs/local-8-27b"]
         # The provider's own context and price win; models.dev fills the rest.
         assert qwen.context_tokens == 131072
         assert str(qwen.input_usd_per_million) == "0.15"
@@ -682,16 +682,16 @@ async def test_config_takes_several_providers_and_keeps_keys_out_of_argv_and_log
         assert qwen.max_output_tokens == 32768
         free = rows["openrouter/free"]
         assert free.output_usd_per_million is None  # not stated: never shown as free
-        _tick(app, "qwen/qwen3.8-27b")
+        _tick(app, "labs/local-8-27b")
         assert app.screen._add_current()  # as Save does, per provider
         screen.query_one("#provider").value = "local"
         await _wait_for_models(pilot)
-        await _wait_for_row(pilot, app, "llama3.2")
-        _tick(app, "llama3.2")
+        await _wait_for_row(pilot, app, "other3.2")
+        _tick(app, "other3.2")
         assert app.screen._add_current()  # as Save does, per provider
         basket = str(screen.query_one("#basket").render())
-        assert "◈ qwen/qwen3.8-27b" in basket  # OMN-26620: no provider prefix
-        assert "◈ llama3.2" in basket
+        assert "◈ labs/local-8-27b" in basket  # OMN-26620: no provider prefix
+        assert "◈ other3.2" in basket
         await _press(pilot, app, "save")
         await pilot.pause()
         for _ in range(6):
@@ -709,7 +709,7 @@ async def test_wait_for_models_waits_for_a_listing_slower_than_the_fixed_pause(
     """W1: the helper waits on the listing worker, not a fixed 1.2 s.
 
     On a loaded CI runner the worker ended after the fixed pause, so a test went
-    on with an empty table (``KeyError: 'llama3.2'``, ``Tick at least one model
+    on with an empty table (``KeyError: 'other3.2'``, ``Tick at least one model
     first``) while passing alone.
     """
     from omnimarket.handlers.routing.byok_model_listing import (
@@ -772,10 +772,10 @@ async def test_a_long_list_is_searchable_and_ticks_survive_searching() -> None:
         await pilot.pause()
         assert [e.model_id for e in table.ticked] == [
             "vendor/model-07",
-            "qwen/qwen3.8-27b",
+            "labs/local-8-27b",
         ]
         assert app.screen._add_current()  # as Save does, per provider
-        assert "◈ vendor/model-07  ◈ qwen/qwen3.8-27b" in str(
+        assert "◈ vendor/model-07  ◈ labs/local-8-27b" in str(
             screen.query_one("#basket").render()
         )
 
@@ -896,17 +896,17 @@ def _selected_rows(*, connection: bool) -> dict[tuple[str, ...], str]:
             {
                 "provider": "openrouter",
                 "set_up": True,
-                "models": ["qwen/qwen3.8-27b"],
-                "last_test": {"model": "qwen/qwen3.8-27b", "status": "passed"},
+                "models": ["labs/local-8-27b"],
+                "last_test": {"model": "labs/local-8-27b", "status": "passed"},
             },
-            {"provider": "ollama", "set_up": True, "models": ["llama3.2"]},
+            {"provider": "ollama", "set_up": True, "models": ["other3.2"]},
         )
     )
     named = {
         "connection_id": "lab-server",
         "provider": "openai_compatible",
         "url": "http://127.0.0.1:8085",
-        "models": ["Qwen3.8-27B"],
+        "models": ["Local-8-27B"],
         "native_messages": True,
     }
     listing = {"status": "ready", "connections": [named] if connection else []}
@@ -948,7 +948,7 @@ async def test_delegation_hook_mode_runs_the_design_commands_on_and_off() -> Non
     async def follows() -> ModelTuiStatus:
         switched = [c[1] for c in runner.calls if c[:1] == ("delegation",)]
         on = [s for s in switched if s in ("on", "off")][-1:] == ["on"]
-        return ModelTuiStatus(model="Qwen3.8-27B", delegation="hook" if on else "off")
+        return ModelTuiStatus(model="Local-8-27B", delegation="hook" if on else "off")
 
     app = OnexTui(root=_root, runner=runner, load_status=follows)
     async with app.run_test(size=(140, 44)) as pilot:
@@ -1010,14 +1010,14 @@ async def test_model_lists_set_up_models_and_makes_the_choice_first() -> None:
             {
                 "provider": "local",
                 "set_up": True,
-                "models": ["llama3.2", "qwen3:8b"],
+                "models": ["other3.2", "local3:8b"],
                 "tried_first": True,
-                "first_model": "llama3.2",
+                "first_model": "other3.2",
                 "local_models": [
                     {"model": name, "base_url": f"http://192.0.2.10:{port}"}
                     | {"backend_id": f"local-{port}"}
                     | {"last_test": {"model": name, "status": "passed"}}
-                    for name, port in (("llama3.2", 8000), ("qwen3:8b", 8001))
+                    for name, port in (("other3.2", 8000), ("local3:8b", 8001))
                 ],
             },
         )
@@ -1030,17 +1030,17 @@ async def test_model_lists_set_up_models_and_makes_the_choice_first() -> None:
         await pilot.pause()
         await pilot.pause()
         table = app.screen.query_one("#models")
-        assert [e.model_id for e in table.entries] == ["llama3.2", "qwen3:8b"]
+        assert [e.model_id for e in table.entries] == ["other3.2", "local3:8b"]
         # AC73: the pick is row 1.
         first = [str(c) for c in table.query_one(DataTable).get_row_at(0)]
-        assert first[:2] == ["1", "llama3.2 on 192.0.2.10:8000"], first
+        assert first[:2] == ["1", "other3.2 on 192.0.2.10:8000"], first
         assert table.query_one(DataTable).has_focus
         await pilot.press("down", "enter")
         for _ in range(6):
             await pilot.pause()
         url = ("--url", "http://192.0.2.10:8001")
-        assert _actions(runner)[-1] == ("models", "first", "local", "qwen3:8b", *url)
-        said = "qwen3:8b on 192.0.2.10:8001 is now tried first (Local Model)"
+        assert _actions(runner)[-1] == ("models", "first", "local", "local3:8b", *url)
+        said = "local3:8b on 192.0.2.10:8001 is now tried first (Local Model)"
         assert said in " ".join(_log_text(app).split())
         # AC75: no Auto key on this page.
         # amendment 16 AC63: o (Auto) is gone; it runs nothing.
@@ -1076,7 +1076,7 @@ async def test_the_table_says_when_a_provider_list_has_expired(
     monkeypatch.setattr(model_catalog, "_onex_home", lambda: tmp_path)
     configured = tui_design().model_table.listing_expired
     rows = json.dumps(
-        {"provider": "openrouter", "set_up": True, "models": ["qwen/qwen3.8-27b"]}
+        {"provider": "openrouter", "set_up": True, "models": ["labs/local-8-27b"]}
     )
 
     async def shown_row() -> str:
@@ -1104,7 +1104,7 @@ async def test_the_table_says_when_a_provider_list_has_expired(
             outcome="listed",
             models=(
                 ModelByokListedModel(
-                    id="qwen/qwen3.8-27b", name="Qwen listed", context_tokens=16_000
+                    id="labs/local-8-27b", name="Qwen listed", context_tokens=16_000
                 ),
             ),
         )
@@ -1308,7 +1308,7 @@ async def test_a_failed_setup_step_shows_its_fix_and_no_ready_line(
         }
     )
     del failed  # a refused add prints its reason on stderr, as the CLI does
-    found = json.dumps({"status": "ready", "models": ["llama3.2"]})
+    found = json.dumps({"status": "ready", "models": ["other3.2"]})
     runner = _Runner(
         [],
         code=1,
@@ -1319,13 +1319,13 @@ async def test_a_failed_setup_step_shows_its_fix_and_no_ready_line(
     async with app.run_test(size=(120, 50)) as pilot:
         await _open_config(pilot, app)
         await _wait_for_models(pilot)
-        _tick(app, "llama3.2")
+        _tick(app, "other3.2")
         await _press(pilot, app, "save")
         for _ in range(6):
             await pilot.pause()
         text = _log_text(app)
         assert (
-            "llama3.2 were not added: start Ollama, then run /config again"  # no "Error: " (plain_reason)
+            "other3.2 were not added: start Ollama, then run /config again"  # no "Error: " (plain_reason)
             in text
         )
         assert "Ready:" not in text
@@ -1377,7 +1377,7 @@ async def test_save_stays_on_screen_with_a_long_list_and_ctrl_s_saves(
         assert hint.region.height == 1
         assert hint.region.bottom <= 30
         assert str(hint.render()) == tui_design().words["hint_add_models"]
-        _tick(app, "qwen/qwen3.8-27b")
+        _tick(app, "labs/local-8-27b")
         await pilot.pause()
         await pilot.press("ctrl+s")
         await pilot.pause()
@@ -1453,10 +1453,10 @@ async def test_model_names_each_local_model_by_the_server_that_runs_it() -> None
         {
             "provider": "local",
             "set_up": True,
-            "models": ["Qwen3.8-27B", "saluki:latest"],
+            "models": ["Local-8-27B", "saluki:latest"],
             "local_models": [
                 {
-                    "model": "Qwen3.8-27B",
+                    "model": "Local-8-27B",
                     "base_url": "http://vllm.test:8000",
                     "backend_id": "local-url",
                 },
@@ -1480,7 +1480,7 @@ async def test_model_names_each_local_model_by_the_server_that_runs_it() -> None
                     capabilities={"Tools": "yes"},
                 )
             }
-        return {"Qwen3.8-27B": ModelLocalServerDetails(server="vLLM")}
+        return {"Local-8-27B": ModelLocalServerDetails(server="vLLM")}
 
     app = OnexTui(
         root=_root,
@@ -1495,7 +1495,7 @@ async def test_model_names_each_local_model_by_the_server_that_runs_it() -> None
         await pilot.pause()
         assert sorted(asked) == [
             ("http://ollama.test:11434", ("saluki:latest",)),
-            ("http://vllm.test:8000", ("Qwen3.8-27B",)),
+            ("http://vllm.test:8000", ("Local-8-27B",)),
         ]
         grid = app.screen.query_one("#models").query_one(DataTable)
         # OMN-26620: the Model tab names the server in the model cell.
@@ -1505,10 +1505,10 @@ async def test_model_names_each_local_model_by_the_server_that_runs_it() -> None
             if str(grid.get_row_at(i)[1])
         }
         ollama = next(v for k, v in cells.items() if "saluki:latest" in k)
-        vllm = next(v for k, v in cells.items() if "Qwen3.8-27B" in k)
+        vllm = next(v for k, v in cells.items() if "Local-8-27B" in k)
         assert "saluki:latest on ollama.test:11434" in ollama[1].replace("\n", " ")
         assert "Ollama" in ollama[2], ollama
-        assert "Qwen3.8-27B on vllm.test:8000" in vllm[1].replace("\n", " ")
+        assert "Local-8-27B on vllm.test:8000" in vllm[1].replace("\n", " ")
         # Review R6: the context is in Details, for the row under the cursor.
         said = {}
         for at in range(grid.row_count):
@@ -1519,7 +1519,7 @@ async def test_model_names_each_local_model_by_the_server_that_runs_it() -> None
             shown = str(app.screen.query_one("#model-text").render())
             said[str(grid.get_row_at(at)[1]).split()[0]] = " ".join(shown.split())
         assert "Context 41k tokens" in said["saluki:latest"], said
-        assert "Context Not measured" in said["Qwen3.8-27B"], said
+        assert "Context Not measured" in said["Local-8-27B"], said
         assert not any("?" in c for row in cells.values() for c in row)
         assert isinstance(grid.get_row_at(0)[1], Text)
 
@@ -1590,7 +1590,7 @@ class _HeldDiscoverRunner(_Runner):
         if argv[:2] == ("models", "discover"):
             self.calls.append(argv)
             await self.release.wait()
-            return 0, json.dumps({"status": "ready", "models": ["llama3.2"]}), ""
+            return 0, json.dumps({"status": "ready", "models": ["other3.2"]}), ""
         return await super().capture(argv, stdin)
 
 

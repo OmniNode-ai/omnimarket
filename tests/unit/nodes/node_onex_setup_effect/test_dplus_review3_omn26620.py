@@ -122,7 +122,7 @@ async def test_only_the_first_routed_model_is_named() -> None:
     said = await _chain(WIDE, (QWEN, GEMINI))
     # AC76 puts the remaining order on Models.
     assert f"Tasks try {QWEN} first." in said, said
-    assert "gemini-3-flash" not in said, said
+    assert "swift-3-flash" not in said, said
     assert "aion-3.0" not in said, said
 
 

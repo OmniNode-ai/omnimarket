@@ -6,7 +6,7 @@ Two lab hosts serve the same model (vLLM on one, llama.cpp on the other).
 Failure modes, each caught below:
 
   FM1  /model, /config and /delegation crashed on open: both rows had the key
-       ``local\\tQwen3.8-27B`` and the table refused the second (DuplicateKey).
+       ``local\\tLocal-8-27B`` and the table refused the second (DuplicateKey).
   FM10 both rows showed the provider's one test, not their own server's.
   FM11 picking the second server's row sent ``models first local MODEL`` with no
        URL, so the CLI could not tell which server was meant.
@@ -40,7 +40,7 @@ from tests.unit.nodes.node_onex_setup_effect.test_onex_tui import (
 
 pytestmark = pytest.mark.unit
 
-_MODEL = "Qwen3.8-27B"
+_MODEL = "Local-8-27B"
 _VLLM = "http://vllm.test:8000"
 _LLAMA = "http://llama.test:8000"
 _OLLAMA = "http://ollama.test:11434"
@@ -339,7 +339,7 @@ async def test_a_delegated_task_does_not_change_the_model_shown_as_first() -> No
         for _ in range(10):
             await pilot.pause()
         status = str(app.query_one("#status").render())
-        assert "Qwen3.8-27B first" in status
+        assert "Local-8-27B first" in status
         assert "last run other-model" in status
 
 
@@ -522,7 +522,7 @@ async def test_saving_delegation_keeps_delegation_open_and_shows_the_outcome() -
 async def test_saving_config_keeps_config_open_and_shows_the_outcome() -> None:
     """W5."""
 
-    found = json.dumps({"status": "ready", "models": ["llama3.2"]})
+    found = json.dumps({"status": "ready", "models": ["other3.2"]})
     report = json.dumps(
         {"observations": [{"step": "models", "status": "success", "changed": True}]}
     )
@@ -951,7 +951,7 @@ def _record_toasts(
 async def test_saving_a_model_pops_up_done(monkeypatch: pytest.MonkeyPatch) -> None:
     """X1."""
 
-    found = json.dumps({"status": "ready", "models": ["llama3.2"]})
+    found = json.dumps({"status": "ready", "models": ["other3.2"]})
     report = json.dumps(
         {"observations": [{"step": "models", "status": "success", "changed": True}]}
     )
@@ -1004,7 +1004,7 @@ async def test_a_failed_remove_pops_up_failed_with_the_reason(
 async def test_a_failed_save_keeps_the_chosen_models_for_a_retry() -> None:
     """Y1 (operator 2026-11-13): a save that setup refused cleared every tick,
     so the user had to find and tick each model again."""
-    found = json.dumps({"status": "ready", "models": ["gemma3:1b", "qwen3.5:0.8b"]})
+    found = json.dumps({"status": "ready", "models": ["gemma3:1b", "local3.5:0.8b"]})
     _refused = json.dumps(
         {
             "observations": [
@@ -1035,7 +1035,7 @@ async def test_a_failed_save_keeps_the_chosen_models_for_a_retry() -> None:
         await _settle(pilot)
         basket = str(app.screen.query_one("#basket").render())
         assert "gemma3:1b" in basket
-        assert "qwen3.5:0.8b" in basket
+        assert "local3.5:0.8b" in basket
         assert "were not added: the server did not answer" in str(
             app.screen.query_one("#note").render()
         )
@@ -1067,10 +1067,10 @@ def _results(*rows: tuple[str, str, str | None]) -> str:
 
 async def test_an_add_whose_test_failed_is_reported_as_not_saved() -> None:
     """Z1, Z2."""
-    found = json.dumps({"status": "ready", "models": ["gemma3:1b", "qwen3.5:0.8b"]})
+    found = json.dumps({"status": "ready", "models": ["gemma3:1b", "local3.5:0.8b"]})
     added = _results(
         ("gemma3:1b", "passed", None),
-        ("qwen3.5:0.8b", "failed", "WEAK_OUTPUT: the response was cut off"),
+        ("local3.5:0.8b", "failed", "WEAK_OUTPUT: the response was cut off"),
     )
     runner = _Runner(
         [],
@@ -1104,13 +1104,13 @@ async def test_an_add_whose_test_failed_is_reported_as_not_saved() -> None:
         note = str(screen.query_one("#note").render())
         # OMN-26620 AC52: a failed add saves nothing, so no model reads as added.
         assert (
-            "Nothing was saved: qwen3.5:0.8b did not pass its test: "
+            "Nothing was saved: local3.5:0.8b did not pass its test: "
             "the response was cut off" in " ".join(note.split())
         )
         assert "gemma3:1b ready" not in note
         assert "was added" not in note
         # Not stored, so still chosen for a retry.
-        assert "qwen3.5:0.8b" in str(screen.query_one("#basket").render())
+        assert "local3.5:0.8b" in str(screen.query_one("#basket").render())
         # Z2: the tab said what it was doing, model by model.
         assert any("each is tested with one real delegation" in s for s in seen)
         assert any("1 of 2 tested" in s for s in seen)

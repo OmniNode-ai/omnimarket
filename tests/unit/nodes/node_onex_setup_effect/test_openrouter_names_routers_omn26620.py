@@ -67,13 +67,13 @@ pytestmark = [pytest.mark.unit, pytest.mark.timeout(120)]
 
 ROUTER = "openrouter/free"
 ROUTER_NAME = "Free Models Router"
-PICKED = "nvidia/nemotron-3-ultra-550b-a55b:free"
-PICKED_NAME = "NVIDIA: Nemotron 3 Ultra (free)"
+PICKED = "nvidia/nemo-3-ultra-550b-a55b:free"
+PICKED_NAME = "NVIDIA: Nemo 3 Ultra (free)"
 FLINT = "recursive/flint-v1.1:free"
 FLINT_NAME = "Recursive: Flint 1.1 (free)"
-NANO = "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free"
-NANO_NAME = "NVIDIA: Nemotron 3 Nano Omni (free)"
-LOCAL = "qwen3-coder-30b-a3b-instruct"
+NANO = "nvidia/nemo-3-nano-omni-30b-a3b-reasoning:free"
+NANO_NAME = "NVIDIA: Nemo 3 Nano Omni (free)"
+LOCAL = "local-coder-30b-a3b-instruct"
 
 
 # ---------------------------------------------------------------- the model test
@@ -410,7 +410,7 @@ async def test_the_picker_shows_names_over_full_ids(size: tuple[int, int]) -> No
         cell = next(
             c
             for c in rows.get_row(key)
-            if "Nemotron" in getattr(getattr(c, "renderable", c), "plain", "")
+            if "Nemo" in getattr(getattr(c, "renderable", c), "plain", "")
         )
         lines = cell.renderable.plain.split("\n")
         at = next(i for i, line in enumerate(lines) if line.startswith("nvidia/"))

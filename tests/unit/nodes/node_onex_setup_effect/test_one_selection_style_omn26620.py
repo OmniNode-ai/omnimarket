@@ -77,7 +77,7 @@ def _rows_with_a_failure() -> dict[tuple[str, ...], str]:
     """openrouter's last test failed; ollama is set up."""
     rows = _selected_rows(connection=False)
     listed = [json.loads(line) for line in rows[("models", "list")].splitlines()]
-    listed[0]["last_test"] = {"model": "qwen/qwen3.8-27b", "status": "failed"}
+    listed[0]["last_test"] = {"model": "labs/local-8-27b", "status": "failed"}
     rows[("models", "list")] = "\n".join(json.dumps(row) for row in listed)
     return rows
 
@@ -164,7 +164,7 @@ async def _found(pilot, app) -> _Selected:
     await settle(pilot, 14)
     app.screen.query_one("#found").focus_rows()
     await settle(pilot)
-    return _table_row(app, "#mt-rows", "qwen/qwen3.8-27b")
+    return _table_row(app, "#mt-rows", "labs/local-8-27b")
 
 
 async def _pick(pilot, app) -> _Selected:
@@ -174,11 +174,11 @@ async def _pick(pilot, app) -> _Selected:
     grid = app.screen.query_one("#mt-rows", DataTable)
     grid.move_cursor(
         row=next(
-            i for i, key in enumerate(grid.rows) if "qwen/qwen3.8-27b" in str(key.value)
+            i for i, key in enumerate(grid.rows) if "labs/local-8-27b" in str(key.value)
         )
     )
     await settle(pilot)
-    return _table_row(app, "#mt-rows", "qwen3.8-27b")
+    return _table_row(app, "#mt-rows", "local-8-27b")
 
 
 async def _theme_picker(pilot, app) -> _Selected:

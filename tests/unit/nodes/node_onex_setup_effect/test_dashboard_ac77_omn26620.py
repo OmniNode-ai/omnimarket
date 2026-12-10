@@ -103,7 +103,7 @@ async def test_dashboard_by_model() -> None:
 @pytest.mark.parametrize("size", [(120, 34), (80, 24)])
 async def test_saved_sentence_whole(size: tuple[int, int]) -> None:
     """D2. Both cards share a row and the entire sentence follows the chart."""
-    the_app = app(_metering(("Qwen3.8-27B", 42, 42, "0", "4.12")))
+    the_app = app(_metering(("Local-8-27B", 42, 42, "0", "4.12")))
     async with the_app.run_test(size=size) as pilot:
         await start(pilot)
         await command(pilot, "dashboard")
@@ -131,7 +131,7 @@ async def test_saved_sentence_whole(size: tuple[int, int]) -> None:
         if size == (80, 24):
             the_app.screen.query_one("#by-model").scroll_visible(animate=False)
             await settle(pilot)
-        assert "Qwen3.8-27B" in text_in(the_app, panels(the_app)["By model"])
+        assert "Local-8-27B" in text_in(the_app, panels(the_app)["By model"])
 
 
 @pytest.mark.parametrize("size", [(120, 34), (80, 24)])

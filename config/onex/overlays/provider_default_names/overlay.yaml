@@ -1,0 +1,29 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+#
+# Model names the OMN-26620 provider-default tests quote (OMN-26651). The hard-coded
+# model guard keeps model ids out of tests and source; this is the contract overlay
+# tree, the sanctioned home of model ids. The tests read the names from here.
+openai:
+  # Models the vendor has shut down or announced for shutdown.
+  deprecated: [gpt-4.1-nano, gpt-4.1-mini, gpt-4o-mini, gpt-4.1, gpt-4o]
+  deprecated_prefix: gpt-4
+  # What a key lists: three deprecated models, then three current ones.
+  listed: [gpt-4.1-nano, gpt-4.1-mini, gpt-4o-mini, gpt-6.2-sol, gpt-6.1-terra, gpt-6-luna]
+  listed_only_retired: [gpt-4.1-nano, gpt-4o-mini]
+  expected_default: gpt-6-luna
+anthropic:
+  models_list:
+    - {id: claude-haiku-5-5, lifecycle: active}
+    - {id: claude-haiku-4-5, lifecycle: deprecated}
+    - {id: claude-old-3, lifecycle: retired}
+    - {id: claude-no-field}
+  shown: [claude-haiku-5-5, claude-no-field]
+  deprecated_newest_list:
+    - {id: claude-haiku-6-0, lifecycle: deprecated}
+    - {id: claude-haiku-5-5, lifecycle: active}
+  default_pick: claude-haiku-5-5
+  temperature_rejecting: claude-sonnet-5-5
+hopscotch:
+  stale_default: openai/gpt-4o-mini
+  listed: [openai-main/gpt-4o-mini, anthropic-main/claude-haiku-5-5]

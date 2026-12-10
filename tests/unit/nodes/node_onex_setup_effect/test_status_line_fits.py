@@ -1,5 +1,5 @@
 """OMN-26620: the status line at 80 columns after a task (end-to-end pass
-2026-11-26): it read "... last run Qwen3.8-27B $0.0000 · run" and stopped
+2026-11-26): it read "... last run Local-8-27B $0.0000 · run" and stopped
 mid-part, because the last run was added whether it fitted or not.
 
   S1  a part of the status line is cut instead of shortened or left out.
@@ -21,7 +21,7 @@ from tests.unit.nodes.node_onex_setup_effect.test_onex_tui import (
 
 pytestmark = pytest.mark.timeout(60)
 
-_SHORT = "last run Qwen3.8-27B on a-long-server-name:8000 $0.0000"
+_SHORT = "last run Local-8-27B on a-long-server-name:8000 $0.0000"
 _LAST = f"{_SHORT} · run f2cdecb0"
 
 
@@ -49,7 +49,7 @@ async def test_the_last_run_shows_whole_shortened_or_not_at_all(width: int) -> N
             assert _LAST in line, line
 
 
-@pytest.mark.parametrize("first", ["Qwen3.8-27B", None], ids=["named-first", "auto"])
+@pytest.mark.parametrize("first", ["Local-8-27B", None], ids=["named-first", "auto"])
 async def test_paused_home_bar_keeps_last_cost_at_80_columns(first: str | None) -> None:
     """S2. The measured zero belongs to the run that just answered hello."""
 
@@ -74,7 +74,7 @@ async def test_paused_home_bar_keeps_last_cost_at_80_columns(first: str | None) 
 @pytest.mark.parametrize(
     "model",
     [
-        "lmstudio-community/Qwen2.5-Coder-32B-Instruct-GGUF",
+        "lmstudio-community/Local-Coder-32B-Instruct-GGUF",
         "registry/" + "界" * 60,
     ],
 )

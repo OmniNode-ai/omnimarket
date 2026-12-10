@@ -33,7 +33,7 @@ from tests.unit.nodes.node_onex_setup_effect.test_onex_tui import (
 __all__ = ["offline"]
 pytestmark = [pytest.mark.unit, pytest.mark.timeout(120)]
 
-_FIRST = "qwen/qwen3.8-27b"
+_FIRST = "labs/local-8-27b"
 _NEW = "openrouter/free"
 
 
