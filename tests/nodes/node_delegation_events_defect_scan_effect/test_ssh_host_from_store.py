@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any
 
 import pytest
@@ -29,7 +30,7 @@ STORED_HOST = "ops@dev-lane.example"
 
 
 def _document(**events_source: Any) -> dict[str, Any]:
-    document = yaml.safe_load(OVERLAY_FILE.read_text(encoding="utf-8"))
+    document: dict[str, Any] = yaml.safe_load(OVERLAY_FILE.read_text(encoding="utf-8"))
     document["events_source"].update(events_source)
     return document
 
@@ -40,13 +41,16 @@ class _Store:
     def __init__(self, document: dict[str, Any]) -> None:
         self._document = document
 
+    async def write_version(self, record: Mapping[str, Any]) -> bool:
+        return False
+
     async def read_current(self, overlay_id: str) -> dict[str, Any] | None:
         assert overlay_id == NODE_NAME
         return {"document": self._document}
 
 
 def test_defect_scan_ssh_host_the_store_declares_the_dev_lane_host() -> None:
-    overlay = load_overlay({}, store=_Store(_document(ssh_host=STORED_HOST)))  # type: ignore[arg-type]
+    overlay = load_overlay({}, store=_Store(_document(ssh_host=STORED_HOST)))
     runner = FakeRunner(answer([db_row()]))
     read = SshPostgresDefectEventSource(overlay.events_source, {}, runner).read(86400)
     assert read.error is None
@@ -55,7 +59,7 @@ def test_defect_scan_ssh_host_the_store_declares_the_dev_lane_host() -> None:
 
 
 def test_defect_scan_ssh_host_without_the_setting_refuses_naming_it() -> None:
-    overlay = load_overlay({}, store=_Store(_document()))  # type: ignore[arg-type]
+    overlay = load_overlay({}, store=_Store(_document()))
     runner = FakeRunner(answer([]))
     read = SshPostgresDefectEventSource(overlay.events_source, {}, runner).read(86400)
     assert read.error is not None
@@ -66,7 +70,7 @@ def test_defect_scan_ssh_host_without_the_setting_refuses_naming_it() -> None:
 
 
 def test_defect_scan_ssh_host_variable_still_serves_a_bootstrap_host() -> None:
-    overlay = load_overlay({}, store=_Store(_document()))  # type: ignore[arg-type]
+    overlay = load_overlay({}, store=_Store(_document()))
     runner = FakeRunner(answer([db_row()]))
     environ = {"TEST_RUNTIME_SSH_HOST": "boot@host.example"}
     read = SshPostgresDefectEventSource(overlay.events_source, environ, runner).read(
