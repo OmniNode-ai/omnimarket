@@ -23,12 +23,17 @@ class RequiredContextsRefusedError(LookupError):
 
 
 class HandlerRequiredContextsRead:
-    def __init__(self, source: ProtocolRequiredContextsSource) -> None:
+    def __init__(self, source: ProtocolRequiredContextsSource | None = None) -> None:
+        # Optional so the runtime can construct the handler at boot; the source
+        # is bound before the first read and a read without one is refused.
         self._source = source
 
     def handle(
         self, request: ModelRequiredContextsQuery
     ) -> ModelRequiredContextsAnswer:
+        if self._source is None:
+            msg = "no required-contexts source is bound to the handler"
+            raise RuntimeError(msg)
         rows = self._source.read_rows()
         of_repo = [row for row in rows if row.repo == request.repo]
         if not of_repo:
