@@ -162,14 +162,14 @@ async def test_tab_shows_each_services_state_and_refreshes_after_start_and_stop(
         await pilot.press("x")
         for _ in range(8):
             await pilot.pause()
-        assert ("stack", "stop") not in runner.calls
+        assert ("stack", "stop", "--json") not in runner.calls
         await pilot.press("s")
         for _ in range(8):
             await pilot.pause()
         await pilot.press("tab", "enter")  # AC40: stopping asks first
         for _ in range(8):
             await pilot.pause()
-        assert ("stack", "stop") in runner.calls
+        assert ("stack", "stop", "--json") in runner.calls
         after_stop = sum(1 for call in runner.calls if call[:2] == status)
         assert after_stop > reads
         # Start runs Compose itself; test_docker_omn26620 proves it, mocked.

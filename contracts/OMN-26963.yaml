@@ -10,6 +10,18 @@ interface_change: false
 interfaces_touched: []
 context:
   ac_binding_provenance:
+    dod-omn26963-c11-trigger:
+      - label: AC1
+        criterion_hash: "168072c1bf1870e4eab80016bf299e8a8b579606ffbecd017fbd649f85e9bccb"
+        proposed_by: lane=q-lg7546-0905c
+    dod-omn26963-c12-trigger:
+      - label: AC1
+        criterion_hash: "168072c1bf1870e4eab80016bf299e8a8b579606ffbecd017fbd649f85e9bccb"
+        proposed_by: lane=q-lg7546-0905c
+    dod-omn26963-c11-c12-seam-output-model:
+      - label: AC1
+        criterion_hash: "168072c1bf1870e4eab80016bf299e8a8b579606ffbecd017fbd649f85e9bccb"
+        proposed_by: lane=q-lg7546-0905c
     dod-omn26963-c16-trigger:
       - label: AC1
         criterion_hash: "168072c1bf1870e4eab80016bf299e8a8b579606ffbecd017fbd649f85e9bccb"
@@ -65,6 +77,7 @@ dod_evidence:
   - id: dod-omn26963-c11-trigger
     description: "The C11 negative-paths check has a scheduled trigger (supports AC1 and AC2; binds no criterion, the C16 item holds the AC1 pin). A pytest case runs the trigger node against fixtures and asserts the published command carries exactly the consumer's request fields on the consumer's topic, that a missing input publishes nothing and exits 3, and that the host installer declares the unit; the tests fail at origin/dev (the node is absent: six collection errors)."
     source: manual
+    binds_ac: [AC1]
     checks:
       - check_type: test_passes
         check_value: uv run pytest tests/unit/nodes/node_c11_check_trigger_effect tests/test_golden_chain_c11_check_trigger_effect.py -q --no-cov -p no:cacheprovider
@@ -72,9 +85,18 @@ dod_evidence:
   - id: dod-omn26963-c12-trigger
     description: "The C12 provider-catalogue check has a scheduled trigger (supports AC1 and AC2; binds no criterion, the C16 item holds the AC1 pin). A pytest case runs the trigger node against fixtures and asserts the published command carries exactly the consumer's request fields on the consumer's topic, that a missing input publishes nothing and exits 3, and that the host installer declares the unit; the tests fail at origin/dev (the node is absent: six collection errors)."
     source: manual
+    binds_ac: [AC1]
     checks:
       - check_type: test_passes
         check_value: uv run pytest tests/unit/nodes/node_c12_check_trigger_effect tests/test_golden_chain_c12_check_trigger_effect.py -q --no-cov -p no:cacheprovider
+        cwd: .
+  - id: dod-omn26963-c11-c12-seam-output-model
+    description: "The C11 and C12 trigger contracts name the command they publish as their output model, so the seam field gate pairs it with the omnibase_infra consumer's request (supports AC1; binds no criterion). A pytest case resolves each contract's producer model, asserts it is the command, and validates that command as the consumer's request; the producer-model cases fail with the output model still the tick result."
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/unit/nodes/node_c11_check_trigger_effect/test_c11_seam_output_model.py tests/unit/nodes/node_c12_check_trigger_effect/test_c12_seam_output_model.py -q --no-cov -p no:cacheprovider
         cwd: .
   - id: dod-omn26963-arch-lint-topic-digits
     description: "The architectural lint's contract-topic rule accepts digits in a topic name, as every canonical topic validator does; a topic with a digit passes and a malformed one is still flagged. Supports AC1 (the C16 command topic is fixed by the merged consumer)."

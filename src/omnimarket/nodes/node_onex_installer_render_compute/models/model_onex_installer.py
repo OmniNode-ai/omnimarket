@@ -3,7 +3,8 @@
 """Request and result of node_onex_installer_render_compute (OMN-25070).
 
 The request carries every value the customer installer pins: the customer
-package and its version, the Python it installs under, the launchers it must
+package (never its version: the installer reads the latest from the package
+index), the Python it installs under, the launchers it must
 leave on PATH, the uv release it bootstraps with the sha256 of each
 platform archive, and the download and support URLs. Each field is checked here, so a malformed release input is
 refused before any script text exists.
@@ -22,15 +23,16 @@ UV_TARGETS: tuple[str, ...] = (
     "aarch64-unknown-linux-gnu",
 )
 
-_PACKAGE = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
-_VERSION = re.compile(r"^[0-9]+(\.[0-9]+)*((\.post|\.dev|a|b|rc)[0-9]+)*$")
-_NUMERIC_VERSION = re.compile(r"^[0-9]+(\.[0-9]+)+$")
-_PYTHON = re.compile(r"^3\.[0-9]+$")
-_LAUNCHER = re.compile(r"^[a-z][a-z0-9-]*$")
-_SHA256 = re.compile(r"^[0-9a-f]{64}$")
+_PACKAGE = re.compile(r"^[a-z0-9][a-z0-9._-]*\Z")
+_NUMERIC_VERSION = re.compile(r"^[0-9]+(\.[0-9]+)+\Z")
+_PYTHON = re.compile(r"^3\.[0-9]+\Z")
+#: A release version safe to write into the script: digits first, then letters, digits, . + -.
+_PINNED_VERSION = re.compile(r"^[0-9][0-9A-Za-z.+-]*\Z")
+_LAUNCHER = re.compile(r"^[a-z][a-z0-9-]*\Z")
+_SHA256 = re.compile(r"^[0-9a-f]{64}\Z")
 # An https URL with no trailing slash, no quote, no space and no shell
 # expansion, so it can sit inside a double-quoted Bash assignment.
-_HTTPS_URL = re.compile(r"^https://[A-Za-z0-9.-]+(/[A-Za-z0-9._~-]+)*$")
+_HTTPS_URL = re.compile(r"^https://[A-Za-z0-9.-]+(/[A-Za-z0-9._~-]+)*\Z")
 
 
 class ModelOnexInstallerRequest(BaseModel):
@@ -39,7 +41,6 @@ class ModelOnexInstallerRequest(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid", from_attributes=True)
 
     package: str = Field(description="Customer package name on PyPI.")
-    version: str = Field(description="Exact version the installer installs.")
     python: str = Field(description="Python minor version, for example 3.12.")
     launchers: tuple[str, ...] = Field(
         description="Commands the install must leave on PATH."
@@ -54,8 +55,25 @@ class ModelOnexInstallerRequest(BaseModel):
     uv_download_base_url: str = Field(
         description="Base of the uv release downloads, without a trailing slash."
     )
+    index_url: str = Field(
+        description="Package index JSON API base the latest version is read from."
+    )
+    docs_url: str = Field(
+        description="Where the installer sends a customer to read more."
+    )
+    install_url: str = Field(
+        description="The address the installer is served from, for its help text."
+    )
     support_url: str = Field(
         description="Where the installer tells a customer to report a failure."
+    )
+    version: str | None = Field(
+        default=None,
+        description=(
+            "The version installed when no --version is given. Only a packaging that"
+            " ships one exact wheel sets it (the APR installer, OMN-25636). The onex"
+            " installer sets none, so it installs the index's latest (OMN-25070 AC28)."
+        ),
     )
 
     @field_validator("package")
@@ -65,18 +83,18 @@ class ModelOnexInstallerRequest(BaseModel):
             raise ValueError(f"package {value!r} is not a valid distribution name")
         return value
 
-    @field_validator("version")
-    @classmethod
-    def _version(cls, value: str) -> str:
-        if not _VERSION.match(value):
-            raise ValueError(f"version {value!r} is not a release version")
-        return value
-
     @field_validator("python")
     @classmethod
     def _python(cls, value: str) -> str:
         if not _PYTHON.match(value):
             raise ValueError(f"python {value!r} is not a 3.x minor version")
+        return value
+
+    @field_validator("version")
+    @classmethod
+    def _version(cls, value: str | None) -> str | None:
+        if value is not None and not _PINNED_VERSION.match(value):
+            raise ValueError(f"version {value!r} is not a release version")
         return value
 
     @field_validator("launchers")
@@ -95,7 +113,9 @@ class ModelOnexInstallerRequest(BaseModel):
             raise ValueError(f"uv version {value!r} is not numeric")
         return value
 
-    @field_validator("uv_download_base_url", "support_url")
+    @field_validator(
+        "uv_download_base_url", "index_url", "docs_url", "install_url", "support_url"
+    )
     @classmethod
     def _https_url(cls, value: str) -> str:
         if not _HTTPS_URL.match(value):

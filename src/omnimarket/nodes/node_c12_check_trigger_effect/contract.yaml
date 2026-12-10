@@ -34,10 +34,12 @@ input_model:
   name: ModelC12CheckTriggerRequest
   module: omnimarket.nodes.node_c12_check_trigger_effect.models.model_c12_check_trigger
   description: The container and timeouts the unit's environment file names.
+# The message this node puts on the bus is the command, so the contract names it (the seam field gate reads the producer's model
+# here); the tick's own result (ModelC12CheckTriggerResult: whether the bus accepted it, the topic and the event id) is local.
 output_model:
-  name: ModelC12CheckTriggerResult
+  name: ModelC12CheckCommand
   module: omnimarket.nodes.node_c12_check_trigger_effect.models.model_c12_check_trigger
-  description: Whether the bus accepted the command, the topic and the event id.
+  description: The command published on the check topic, in the consumer's request shape.
 
 event_bus:
   subscribe_topics: []
