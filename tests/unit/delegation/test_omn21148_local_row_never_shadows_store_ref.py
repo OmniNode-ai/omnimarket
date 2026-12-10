@@ -61,8 +61,9 @@ class _StoreHolding:
         self.read: list[str] = []
 
     async def get_secret(self, key: str) -> str | None:
+        # The node reads a declared reference under its contract folder; the key is the last segment.
         self.read.append(key)
-        return self.values.get(key)
+        return self.values.get(key.rsplit("/", 1)[-1])
 
     async def set_secret(self, key: str, value: str) -> bool:
         return False
@@ -183,7 +184,8 @@ def test_store_miss_refuses_naming_the_store_reference_and_never_reads_the_local
     assert str(node_reference_for(_STORE_REF)) in message
     assert "placeholder-local-copy" not in message
     assert "onex secret set" not in message
-    assert store.read == [_STORE_REF]
+    assert len(store.read) == 1
+    assert store.read[0].endswith(f"/{_STORE_REF}")
 
 
 def test_store_answer_is_the_value_used(
