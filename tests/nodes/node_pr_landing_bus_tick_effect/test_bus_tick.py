@@ -386,3 +386,12 @@ def test_a_request_older_than_the_bound_is_not_served() -> None:
     clock.advance(601)
 
     assert host.unanswered() == ()
+
+
+def test_the_tick_topics_are_the_ones_the_contract_declares() -> None:
+    assert TOPICS.request == "onex.cmd.omnimarket.pr-landing-bus-tick-requested.v1"
+    assert TOPICS.completed == "onex.evt.omnimarket.pr-landing-bus-tick-completed.v1"
+    assert TOPICS.failed == "onex.evt.omnimarket.pr-landing-bus-tick-failed.v1"
+    assert TOPICS.state == "onex.evt.omnimarket.pr-landing-bus-tick-state-recorded.v1"
+    assert TOPICS.lease == "onex.evt.omnimarket.pr-landing-bus-tick-lease-recorded.v1"
+    assert TOPICS.facts == "onex.evt.omnimarket.pr-landing-tick-facts-recorded.v1"
