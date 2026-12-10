@@ -17,6 +17,7 @@ import pytest
 from omnimarket.models.model_delegation_scenario import EnumScenarioConclusion
 from omnimarket.nodes.node_delegation_scenario_r8_effect.handlers.adapter_r8_lane import (
     InMemoryLane,
+    ModelSendRequest,
     ModelTotals,
 )
 from omnimarket.nodes.node_delegation_scenario_r8_effect.handlers.handler_scenario_r8 import (
@@ -33,12 +34,12 @@ pytestmark = pytest.mark.unit
 class LaggingTotalsLane(InMemoryLane):
     """Runs and tokens are counted at once; spend and savings read the old figure for ``lag_reads`` reads after a send."""
 
-    def __init__(self, *, lag_reads: int | None, **kwargs: object) -> None:
-        super().__init__(**kwargs)  # type: ignore[arg-type]
+    def __init__(self, *, lag_reads: int | None) -> None:
+        super().__init__()
         self._lag_reads = lag_reads
         self._reads_since_send = 0
 
-    def send(self, request):  # type: ignore[no-untyped-def]
+    def send(self, request: ModelSendRequest) -> str:
         self._reads_since_send = 0
         return super().send(request)
 
