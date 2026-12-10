@@ -91,10 +91,6 @@ handler_routing:
       handler:
         name: HandlerMcpToolCallAdmission
         module: omnimarket.nodes.node_mcp_server_effect.handlers.handler_mcp_tool_call_admission
-    - operation: dispatch_tool_call
-      handler:
-        name: HandlerMcpToolCallDispatch
-        module: omnimarket.nodes.node_mcp_server_effect.handlers.handler_mcp_tool_call_dispatch
     - operation: read_registrations
       handler:
         name: HandlerMcpRegistryProjectionRows
