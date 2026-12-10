@@ -27,7 +27,8 @@ class ProtocolJobLogReader(Protocol):
     """Read one job's log through the gateway's job-log cache.
 
     ``cache_only=True`` probes the cache and raises :class:`JobLogCacheMissError` on a
-    miss, making no GitHub call. ``cache_only=False`` downloads the log into the cache
+    miss, making no GitHub call. ``offset_bytes`` and ``length_bytes`` read one window of the log
+    instead of its tail (a record is built from the log's pages, OMN-23832). ``cache_only=False`` downloads the log into the cache
     when it is absent. Any other failure raises and is recorded against the run.
     """
 
@@ -40,6 +41,8 @@ class ProtocolJobLogReader(Protocol):
         *,
         cache_only: bool,
         tail_bytes: int | None = None,
+        offset_bytes: int | None = None,
+        length_bytes: int | None = None,
     ) -> ModelJobLogTailResult: ...
 
 

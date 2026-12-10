@@ -116,11 +116,16 @@ def test_every_dependency_is_pinned_exactly() -> None:
     # pinned distribution; omninode-claude 0.28.1 carries the --developer-hooks
     # plugin (omniclaude #3374).
     assert "omninode-claude==0.28.1" in dependencies
-    assert "omnibase-core==0.47.90" in dependencies
-    assert "omnibase-infra==0.38.96" in dependencies
+    # Amended 2026-12-09 (OMN-25070): omnibase-core 0.47.91, the release that frees `onex uninstall`.
+    assert "omnibase-core==0.47.91" in dependencies
+    # Amended 2026-12-09 (OMN-25070, onex 0.0.4): the latest omnibase-infra and
+    # omninode-memory releases on PyPI, and the 0.0.4 version.
+    # Amended 2026-12-10 (OMN-25070, onex 0.0.5): omnibase-infra 0.38.99, the
+    # latest on PyPI, and the 0.0.5 version.
+    assert "omnibase-infra==0.38.99" in dependencies
     assert "omnibase-spi==0.23.16" in dependencies
-    assert "omninode-memory==0.18.18" in dependencies
-    assert _project()["version"] == "0.0.3"
+    assert "omninode-memory==0.18.19" in dependencies
+    assert _project()["version"] == "0.0.5"
     requirements = [Requirement(str(item)) for item in dependencies]
     assert {r.name for r in requirements} == PINNED_DISTRIBUTIONS
     for requirement in requirements:
@@ -434,3 +439,36 @@ def test_the_omnimarket_pin_carries_the_onex_003_code() -> None:
     assert len(spec) == 1, spec
     assert spec[0].operator == "==", spec
     assert Version(spec[0].version) >= ONEX_003_CODE_RELEASE, spec[0].version
+
+
+# Amended 2026-12-09 (OMN-25070, onex 0.0.4): omnimarket 0.4.344 is the release
+# cut after omnimarket#7504 (the onex stack) and omnimarket#7536 (this installer,
+# update and uninstall work) merge; dev declares 0.4.344 and PyPI's latest is
+# 0.4.343, which carries neither. An onex 0.0.4 that pins an older omnimarket
+# installs the 0.0.3 code under the 0.0.4 name.
+ONEX_004_CODE_RELEASE = Version("0.4.344")
+
+
+@pytest.mark.unit
+def test_the_omnimarket_pin_carries_the_onex_004_code() -> None:
+    pins = {Requirement(r).name: Requirement(r) for r in _project()["dependencies"]}
+    spec = list(pins["omnimarket"].specifier)
+    assert len(spec) == 1, spec
+    assert spec[0].operator == "==", spec
+    assert Version(spec[0].version) >= ONEX_004_CODE_RELEASE, spec[0].version
+
+
+# Amended 2026-12-10 (OMN-25070, onex 0.0.5): omnimarket 0.4.345 is the first
+# release carrying omnimarket#7588 (uninstall and installer review notes);
+# 0.4.344 does not. An onex
+# 0.0.5 that pins an older omnimarket installs the 0.0.4 code under the 0.0.5 name.
+ONEX_005_CODE_RELEASE = Version("0.4.345")
+
+
+@pytest.mark.unit
+def test_the_omnimarket_pin_carries_the_onex_005_code() -> None:
+    pins = {Requirement(r).name: Requirement(r) for r in _project()["dependencies"]}
+    spec = list(pins["omnimarket"].specifier)
+    assert len(spec) == 1, spec
+    assert spec[0].operator == "==", spec
+    assert Version(spec[0].version) >= ONEX_005_CODE_RELEASE, spec[0].version

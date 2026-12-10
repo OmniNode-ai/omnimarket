@@ -1649,6 +1649,19 @@ repos:
         pass_filenames: false
         stages: [pre-commit]
 
+      # OMN-24286: a node migration that turns ROW LEVEL SECURITY on must create
+      # its own policy in the same file. omnibase_infra's Rule A judges each
+      # vendored file's own bytes, so a file that relies on an earlier file's
+      # policy is refused there after merge. SYNC with ci.yml step "Node
+      # migration RLS policy gate".
+      - id: node-migration-rls-policy
+        name: Node migration RLS policy gate
+        language: system
+        entry: uv run python -m omnimarket.nodes.node_migration_rls_policy_check_compute.runtime_migration_rls_policy_check
+        files: ^(src/omnimarket/nodes/.*/migrations/.*\.sql|src/omnimarket/nodes/node_migration_rls_policy_check_compute/.*\.py)$
+        pass_filenames: false
+        stages: [pre-commit]
+
       # OMN-13290: backend secret-ref / credential-ref discipline gate. Fails if a
       # literal credential value (PEM key, service-account JSON, bearer/api-key)
       # lands in routing-authority config, or if an authenticated cloud backend
@@ -1990,6 +2003,17 @@ repos:
         entry: uv run pytest tests/test_dod_verify_every_criterion_bound.py -q -p no:randomly --no-cov
         files: ^(src/omnimarket/nodes/node_dod_verify/|tests/test_dod_verify_every_criterion_bound\.py$|tests/unit/nodes/node_dod_verify/omn_20858_ticket_reader\.py$)
         pass_filenames: false
+        stages: [pre-commit]
+
+      # OMN-20032: a new or changed dod_evidence item must bind a criterion the contract
+      # lists. Check-only against HEAD. SYNC with the ci.yml lint step
+      # "dod_evidence items bind a listed criterion (OMN-20032)".
+      - id: dod-evidence-binds-listed-criterion
+        name: dod_evidence items bind a listed criterion (OMN-20032)
+        language: system
+        entry: uv run python -m omnimarket.nodes.node_dod_evidence_binds_check_compute --base-ref HEAD
+        files: ^contracts/OMN-[0-9]+\.yaml$
+        require_serial: true
         stages: [pre-commit]
 
       # OMN-17427: the repo-evidence caller pins the receipt-gate reusable that
