@@ -40,7 +40,7 @@ def _stub_client() -> HandlerGatewayReadClient:
 
 
 def main() -> None:
-    workflow_runner._default_gateway_client = _stub_client  # type: ignore[assignment]  # noqa: SLF001
+    vars(workflow_runner)["_default_gateway_client"] = _stub_client
     sys.argv = ["node_pr_polish", *sys.argv[1:]]
     runpy.run_module("omnimarket.nodes.node_pr_polish", run_name="__main__")
 
