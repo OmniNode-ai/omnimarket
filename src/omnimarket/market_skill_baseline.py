@@ -647,38 +647,6 @@ def _smoke_pr_lifecycle_orchestrator() -> ModelCommandResult:
     )
 
 
-# OMN-27153: pr_polish reads PR head facts through the GitHub gateway node. The
-# smoke runs the real CLI in a child process with the gateway route replaced by a
-# recorded answer, so no bus lane or token is needed.
-_PR_POLISH_GATEWAY_BOOTSTRAP = """
-import runpy
-import sys
-
-from omnimarket.handlers.scm.handler_gateway_read_client import (
-    HandlerGatewayReadClient,
-)
-from omnimarket.models.model_github_gateway_io import ModelMergedPrResult
-from omnimarket.nodes.node_pr_polish import workflow_runner
-
-
-def _route(request):
-    return ModelMergedPrResult(
-        repo=request.repo,
-        pr_number=request.pr_number or 0,
-        state="open",
-        merged=False,
-        head_sha="deadbeefdeadbeefdeadbeefdeadbeefdeadbeef",
-        head_ref="feature/market-baseline",
-        base_ref="main",
-    )
-
-
-workflow_runner._default_gateway_client = lambda: HandlerGatewayReadClient(_route)
-sys.argv = ["node_pr_polish", *sys.argv[1:]]
-runpy.run_module("omnimarket.nodes.node_pr_polish", run_name="__main__")
-"""
-
-
 def _smoke_pr_polish() -> ModelCommandResult:
     with tempfile.TemporaryDirectory(prefix="market-skill-pr-polish-") as tmp:
         tmp_path = Path(tmp)
@@ -688,7 +656,7 @@ def _smoke_pr_polish() -> ModelCommandResult:
         command = [
             sys.executable,
             "-m",
-            "omnimarket.nodes.node_pr_polish",
+            "omnimarket.nodes.node_pr_polish.smoke_gateway_bootstrap",
             "--repo",
             "OmniNode-ai/omnimarket",
             "--pr-number",
@@ -732,12 +700,7 @@ exit 1
         }
         with _fake_bin_scripts(scripts) as bin_dir:
             completed = _run_command(
-                command=[
-                    sys.executable,
-                    "-c",
-                    _PR_POLISH_GATEWAY_BOOTSTRAP,
-                    *command[3:],
-                ],
+                command=command,
                 env={
                     "PATH": f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}",
                     "ONEX_STATE_DIR": str(tmp_path / "state"),
