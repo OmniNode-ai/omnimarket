@@ -3,7 +3,7 @@
 # This file is the machine-readable registry of all intentional
 # leaked-literal exemptions in this repo.
 #
-# Governance: knowledge-base-internal:reference/omnimarket-leaked-literals-gate.md
+# Governance: the gate script below is the authority for this file.
 # Gate script: scripts/validation/check_leaked_literals.sh
 #
 # Format:
@@ -49,7 +49,7 @@ exemptions:
   - file: tests/test_emergency_bypass_parser.py
     type: file_level
     ticket: OMN-10580
-    reason: uses jonahgabriel as synthetic actor in bypass-parser test corpus
+    reason: uses a synthetic actor name in bypass-parser test corpus
 
   - file: tests/unit/config/test_settings.py
     type: file_level
@@ -89,7 +89,7 @@ exemptions:
   - file: tests/test_session_bootstrap_rev7.py
     type: file_level
     ticket: OMN-10580
-    reason: asserts /Users/jonah does NOT appear in prompts; literal appears in assertion string
+    reason: asserts a developer home path does NOT appear in prompts; literal appears in assertion string
 
   - file: tests/test_model_router_routes_to_local_first.py
     type: file_level
@@ -179,12 +179,12 @@ exemptions:
     ticket: OMN-10580
     reason: env-var fallback to lab Postgres; override via POSTGRES_HOST / POSTGRES_PORT
 
-  - file: src/omnimarket/nodes/node_baseline_capture/handlers/probes/probe_kafka_topics.py
+  - file: src/omnimarket/nodes/node_baseline_probe_capture/handlers/probes/probe_kafka_topics.py
     type: per_line
     ticket: OMN-10580
     reason: env-var fallback to lab Redpanda admin; override via REDPANDA_ADMIN_HOST
 
-  - file: src/omnimarket/nodes/node_baseline_capture/handlers/probes/probe_system_health.py
+  - file: src/omnimarket/nodes/node_baseline_probe_capture/handlers/probes/probe_system_health.py
     type: per_line
     ticket: OMN-10580
     reason: env-var fallbacks to lab service endpoints; overrideable per env var

@@ -5216,7 +5216,7 @@
       "partitioning": [],
       "producer": "node_projection_delegation",
       "readers": [
-        "node_baseline_capture",
+        "node_baseline_probe_capture",
         "node_c30_claude_code_plugin_probe_effect",
         "node_database_sweep",
         "node_delegate_skill_orchestrator",
@@ -11142,7 +11142,7 @@
       "partitioning": [],
       "producer": "node_projection_session_outcome",
       "readers": [
-        "node_baseline_capture",
+        "node_baseline_probe_capture",
         "node_projection_baselines",
         "node_projection_delegation",
         "node_projection_live_events",

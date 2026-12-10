@@ -16,7 +16,7 @@ import logging
 import os
 
 from omnimarket.handlers.node_timeouts_reader import load_node_timeouts
-from omnimarket.nodes.node_baseline_capture.models.model_baseline import (
+from omnimarket.nodes.node_baseline_probe_capture.models.model_baseline import (
     ModelDbRowCountSnapshot,
     ProbeSnapshotItem,
 )
@@ -43,7 +43,7 @@ class ProbeDbRowCounts:
 
     name: str = "db_row_counts"
 
-    async def collect(self, omni_home: str) -> list[ProbeSnapshotItem]:
+    async def collect(self, workspace_root: str) -> list[ProbeSnapshotItem]:
         """Query Postgres for row counts using asyncpg.
 
         Reads OMNIBASE_INFRA_DB_URL from environment. Returns empty list on failure.
@@ -71,7 +71,7 @@ class ProbeDbRowCounts:
         try:
             conn = await asyncpg.connect(
                 db_url,
-                timeout=load_node_timeouts("node_baseline_capture").get(
+                timeout=load_node_timeouts("node_baseline_probe_capture").get(
                     "db_connect_timeout_seconds"
                 ),
             )

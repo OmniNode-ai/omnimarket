@@ -4,7 +4,7 @@
 
 A dev-HEAD redeploy crash-looped the runtime at boot with
 ``CLASS_NOT_FOUND (HANDLER_LOADER_011)`` because
-``node_baseline_capture/contract.yaml`` named a handler ``probe_db_row_counts``
+``node_baseline_probe_capture/contract.yaml`` named a handler ``probe_db_row_counts``
 that does not exist in its module — the real symbol is ``ProbeDbRowCounts``.
 OMN-12408's fail-loud (merged 2026-06-23) correctly crashes on this instead of
 silently skipping the contract, which blocked the whole dev runtime boot.

@@ -7,14 +7,14 @@ import os
 import time
 
 from omnimarket.handlers.node_timeouts_reader import load_node_timeouts
-from omnimarket.nodes.node_baseline_capture.models.model_baseline import (
+from omnimarket.nodes.node_baseline_probe_capture.models.model_baseline import (
     ModelServiceHealthSnapshot,
     ProbeSnapshotItem,
 )
 
 logger = logging.getLogger(__name__)
 
-_TIMEOUT_S: float = load_node_timeouts("node_baseline_capture").get(
+_TIMEOUT_S: float = load_node_timeouts("node_baseline_probe_capture").get(
     "system_health_timeout_seconds"
 )
 
@@ -69,7 +69,7 @@ class ProbeSystemHealth:
 
     name: str = "system_health"
 
-    async def collect(self, omni_home: str) -> list[ProbeSnapshotItem]:
+    async def collect(self, workspace_root: str) -> list[ProbeSnapshotItem]:
         """Collect service health snapshots using httpx with 3s timeout.
 
         Returns list with healthy=False entries for unreachable services.

@@ -9,7 +9,7 @@ from collections.abc import Sequence
 from datetime import UTC, datetime
 
 from omnimarket.handlers.node_timeouts_reader import load_node_timeouts
-from omnimarket.nodes.node_baseline_capture.models.model_baseline import (
+from omnimarket.nodes.node_baseline_probe_capture.models.model_baseline import (
     ModelGitHubPRSnapshot,
     ProbeSnapshotItem,
 )
@@ -25,7 +25,6 @@ _DEFAULT_OMNINODE_REPOS = (
     "OmniNode-ai/omniintelligence",
     "OmniNode-ai/omnimemory",
     "OmniNode-ai/omnimarket",
-    "OmniNode-ai/omniweb",
 )
 
 
@@ -40,7 +39,7 @@ class ProbeGitHubPRs:
             raise TypeError("repos must be a sequence of repo names, not a string")
         self._repos = tuple(repos) if repos is not None else _DEFAULT_OMNINODE_REPOS
 
-    async def collect(self, omni_home: str) -> list[ProbeSnapshotItem]:
+    async def collect(self, workspace_root: str) -> list[ProbeSnapshotItem]:
         """Collect open PRs using gh CLI.
 
         Returns an empty list on any failure — probe errors are non-fatal.
@@ -66,7 +65,7 @@ class ProbeGitHubPRs:
                     ],
                     capture_output=True,
                     text=True,
-                    timeout=load_node_timeouts("node_baseline_capture").get(
+                    timeout=load_node_timeouts("node_baseline_probe_capture").get(
                         "github_prs_timeout_seconds"
                     ),
                 )

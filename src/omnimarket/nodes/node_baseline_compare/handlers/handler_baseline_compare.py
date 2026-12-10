@@ -15,12 +15,15 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
-from omnimarket.nodes.node_baseline_capture.handlers.handler_baseline_capture import (
+from omnimarket.nodes.node_baseline_compare.container.container_baseline_compare import (
+    build_handler_baseline_capture,
+)
+from omnimarket.nodes.node_baseline_probe_capture.handlers.handler_baseline_capture import (
     HandlerBaselineCapture,
     ModelBaselineCaptureRequest,
     ProbeProtocol,
 )
-from omnimarket.nodes.node_baseline_capture.models.model_baseline import (
+from omnimarket.nodes.node_baseline_probe_capture.models.model_baseline import (
     BaselineProbeType,
     ModelBaselineDelta,
     ModelBaselineSnapshot,
@@ -38,16 +41,13 @@ from omnimarket.nodes.node_baseline_capture.models.model_baseline import (
     ModelServiceHealthSnapshot,
     ProbeSnapshotItem,
 )
-from omnimarket.nodes.node_baseline_compare.container.container_baseline_compare import (
-    build_handler_baseline_capture,
-)
 
 logger = logging.getLogger(__name__)
 
 _DEFAULT_OUTPUT_BASE = ".onex_state/baselines"
 
 
-def _default_omni_home() -> str:
+def _default_workspace_root() -> str:
     """Resolve the workspace root from the operator environment."""
     import os
 
@@ -71,9 +71,9 @@ class ModelBaselineCompareRequest(BaseModel):
         default=None,
         description="Probe names to compare. None = compare all probes present in baseline.",
     )
-    omni_home: str = Field(
-        default_factory=_default_omni_home,
-        description="Root path of the omni_home workspace. Defaults to OMNI_HOME.",
+    workspace_root: str = Field(
+        default_factory=_default_workspace_root,
+        description="Root path of the workspace. Defaults to OMNI_HOME.",
     )
     baseline_path: str | None = Field(
         default=None,
@@ -382,14 +382,14 @@ class HandlerBaselineCompare:
         if request.baseline_path is not None:
             return Path(request.baseline_path)
         return (
-            Path(request.omni_home)
+            Path(request.workspace_root)
             / _DEFAULT_OUTPUT_BASE
             / f"{request.baseline_id}.json"
         )
 
     def _resolve_report_path(self, request: ModelBaselineCompareRequest) -> Path:
         return (
-            Path(request.omni_home)
+            Path(request.workspace_root)
             / _DEFAULT_OUTPUT_BASE
             / f"{request.baseline_id}.delta.json"
         )
@@ -455,7 +455,7 @@ class HandlerBaselineCompare:
             capture_request = ModelBaselineCaptureRequest(
                 baseline_id=f"{request.baseline_id}__current",
                 probes=probes_to_compare,
-                omni_home=request.omni_home,
+                workspace_root=request.workspace_root,
                 dry_run=True,  # Don't write the current snapshot
             )
             capture_result = await self._capture_handler.handle(capture_request)
