@@ -10,11 +10,16 @@ from pathlib import Path
 from typing import Protocol
 
 from omnimarket.handlers.ledger_rows_unreadable_error import LedgerRowsUnreadableError
+from omnimarket.handlers.ledger_rows_via_node import read_ledger_rows_range_via_node
 from omnimarket.nodes.node_retention_cleanup.handlers.handler_retention_references import (
     HandlerRetentionReferences,
 )
 from omnimarket.nodes.node_retention_cleanup.models.model_file_retention import (
     FileRetentionEntry,
+)
+from omnimarket.nodes.node_retention_cleanup.models.model_retention_ledger_rows import (
+    ModelRetentionLedgerRowsRequest,
+    ModelRetentionLedgerRowsResult,
 )
 from omnimarket.nodes.node_retention_cleanup.models.model_retention_references import (
     ModelRetentionReferencesRequest,
@@ -32,24 +37,32 @@ class ProtocolRowsReader(Protocol):
     ) -> tuple[str, ...]: ...
 
 
-def cited_in_ledger_rows(
-    rows_reader: ProtocolRowsReader,
-    reader: str,
-    files: list[Path],
-    now: dt.datetime,
-) -> tuple[frozenset[str], str]:
-    """Return (cited names, error): rows from a day before the oldest file to now."""
-    names = {file.name for file in files}
-    if not reader or not names:
-        return frozenset(), ""
-    try:
-        oldest = min(file.lstat().st_mtime for file in files)
-        since = dt.datetime.fromtimestamp(oldest, dt.UTC) - dt.timedelta(days=1)
-        rows = rows_reader(reader, since, now)
-    except (LedgerRowsUnreadableError, OSError) as exc:
-        return frozenset(), f"ledger rows reader: {exc}"
-    cited = {n for row in rows for n in names.intersection(_ROW_TOKEN.findall(row))}
-    return frozenset(cited), ""
+class HandlerRetentionLedgerRows:
+    """Find the unit file names the bus rows loader's rows cite.
+
+    Reads rows from a day before the oldest file to ``now``; an unanswered read
+    returns an error and no names, so the caller removes nothing.
+    """
+
+    def __init__(self, rows_reader: ProtocolRowsReader | None = None) -> None:
+        self._rows_reader = rows_reader
+
+    def handle(
+        self, request: ModelRetentionLedgerRowsRequest
+    ) -> ModelRetentionLedgerRowsResult:
+        files = [Path(file) for file in request.files]
+        names = {file.name for file in files}
+        if not request.reader or not names:
+            return ModelRetentionLedgerRowsResult()
+        rows_reader = self._rows_reader or read_ledger_rows_range_via_node
+        try:
+            oldest = min(file.lstat().st_mtime for file in files)
+            since = dt.datetime.fromtimestamp(oldest, dt.UTC) - dt.timedelta(days=1)
+            rows = rows_reader(request.reader, since, request.now)
+        except (LedgerRowsUnreadableError, OSError) as exc:
+            return ModelRetentionLedgerRowsResult(error=f"ledger rows reader: {exc}")
+        cited = {n for row in rows for n in names.intersection(_ROW_TOKEN.findall(row))}
+        return ModelRetentionLedgerRowsResult(cited_names=frozenset(cited))
 
 
 def cited_names(
@@ -70,8 +83,12 @@ def cited_names(
             )
         except OSError as exc:
             return frozenset(), None, f"reference readers: {exc}"
-    rows, error = cited_in_ledger_rows(
-        rows_reader, entry.ledger_rows_reader, files, now
+    rows = HandlerRetentionLedgerRows(rows_reader).handle(
+        ModelRetentionLedgerRowsRequest(
+            reader=entry.ledger_rows_reader,
+            files=tuple(str(file) for file in files),
+            now=now,
+        )
     )
-    cited = rows | (references.cited_names if references else frozenset())
-    return frozenset(cited), references, error
+    cited = rows.cited_names | (references.cited_names if references else frozenset())
+    return frozenset(cited), references, rows.error

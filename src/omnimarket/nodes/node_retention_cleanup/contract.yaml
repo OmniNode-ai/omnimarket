@@ -41,6 +41,13 @@ handler_routing:
       event_model:
         name: ModelRetentionReferencesRequest
         module: omnimarket.nodes.node_retention_cleanup.models.model_retention_references
+    - operation: retention_cleanup.ledger_rows
+      handler:
+        name: HandlerRetentionLedgerRows
+        module: omnimarket.nodes.node_retention_cleanup.handlers.handler_retention_ledger_rows
+      event_model:
+        name: ModelRetentionLedgerRowsRequest
+        module: omnimarket.nodes.node_retention_cleanup.models.model_retention_ledger_rows
     # Whole-tree cache removal (OMN-19998), called by NodeRetentionCleanup on each run.
     - operation: retention_cleanup.cache_trees
       handler:

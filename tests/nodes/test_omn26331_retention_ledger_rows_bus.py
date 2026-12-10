@@ -105,3 +105,39 @@ def test_an_unanswered_rows_read_removes_nothing(
     assert [i.status for i in result.items] == ["error"], result
     assert "rows" in result.items[0].error
     assert unit.exists()
+
+
+def _rows_citing_detail(
+    reader: str, since: dt.datetime, until: dt.datetime | None = None
+) -> tuple[str, ...]:
+    return (f"{reader} row cites detail-abc.txt",)
+
+
+def test_rows_handler_is_bound_by_the_node_contract_and_answers_from_rows(
+    tmp_path: Path,
+) -> None:
+    import yaml
+
+    from omnimarket.nodes.node_retention_cleanup.handlers.handler_retention_ledger_rows import (
+        HandlerRetentionLedgerRows,
+    )
+    from omnimarket.nodes.node_retention_cleanup.models.model_retention_ledger_rows import (
+        ModelRetentionLedgerRowsRequest,
+    )
+
+    routed = {
+        h["handler"]["name"]
+        for h in yaml.safe_load(_CONTRACT.read_text(encoding="utf-8"))[
+            "handler_routing"
+        ]["handlers"]
+    }
+    assert "HandlerRetentionLedgerRows" in routed
+
+    unit = _old(tmp_path / "detail-abc.txt", 10)
+    result = HandlerRetentionLedgerRows(_rows_citing_detail).handle(
+        ModelRetentionLedgerRowsRequest(
+            reader="retention-cleanup", files=(str(unit),), now=NOW
+        )
+    )
+    assert result.cited_names == frozenset({"detail-abc.txt"})
+    assert result.error == ""

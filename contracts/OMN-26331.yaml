@@ -131,3 +131,12 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run pytest tests/nodes/test_omn26331_retention_ledger_rows_bus.py tests/nodes/test_omn26210_detail_expiry.py tests/nodes/test_omn17427_file_retention.py -q --no-cov --tb=line
         cwd: .
+  - id: dod-omn26331-retention-rows-handler-bound
+    description: The retention rows reader is a handler the node contract binds, so the canonical file shape ratchet accepts it. At the previous head the handler module sat in the node's handlers directory with no contract binding and the ratchet refused it, so the contract binding test fails there.
+    source: manual
+    binds_ac:
+      - AC3
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/test_omn26331_retention_ledger_rows_bus.py -q --no-cov --tb=line -k rows_handler_is_bound
+        cwd: .
