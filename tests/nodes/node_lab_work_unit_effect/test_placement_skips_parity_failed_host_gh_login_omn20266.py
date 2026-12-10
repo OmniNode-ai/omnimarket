@@ -10,6 +10,7 @@ that lacks it.
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 import pytest
 
@@ -43,7 +44,7 @@ def _ad(tools: tuple[str, ...]) -> ModelHostCapacityAdvertisement:
     )
 
 
-def _place(ad: ModelHostCapacityAdvertisement, need: tuple[str, ...]):  # type: ignore[no-untyped-def]
+def _place(ad: ModelHostCapacityAdvertisement, need: tuple[str, ...]) -> Any:
     table = ModelLabHostsTable(hosts=(ModelLabHostRow(name="pool-a", target="pool-a"),))
     return HandlerLabPoolPlace(environ={}, down_hosts=lambda: ()).handle(
         ModelLabPoolPlaceRequest(

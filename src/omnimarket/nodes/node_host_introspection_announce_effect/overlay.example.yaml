@@ -3,7 +3,7 @@
 cadence_seconds: 30
 probe_timeout_seconds: 10
 # Tools the capacity reading looks for on the PATH (the account tools below must be among them):
-capacity_tools: [git, uv, gh, claude, claude-login, codex, docker]
+capacity_tools: [git, uv, gh, gh-login, claude, claude-login, codex, docker]
 # The capacity reading's worker pool; the slot cap stays the capacity effect's to compute:
 max_units: 1
 runtimes:
