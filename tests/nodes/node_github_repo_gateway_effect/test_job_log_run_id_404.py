@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""OMN-19998: a job-log 404 on a run id names the run's jobs instead of "not cached".
+"""OMN-27139: a job-log 404 on a run id names the run's jobs instead of "not cached".
 
 red_facts rows carry run ids; ``job-log`` with one answered ``job log not cached:
 HTTP 404``, which lanes read as an unreadable log. A 404 on an id that is a run id of

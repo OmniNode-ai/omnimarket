@@ -192,7 +192,7 @@ def test_job_log_fill_of_a_missing_log_is_a_typed_not_found_and_caches_nothing(
     transport = RecordedGatewayTransport(
         [
             BytesExchange(get(PATH), 404, b"Not Found", 64 * 1024 * 1024, "window"),
-            # OMN-19998: a 404 is checked against the run ids of the repo; this is none.
+            # OMN-27139: a 404 is checked against the run ids of the repo; this is none.
             JsonExchange(
                 get(
                     f"/repos/{REPO}/actions/runs/{JOB}/jobs?filter=all&per_page=100&page=1"

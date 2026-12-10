@@ -259,7 +259,9 @@ def test_shadow_parity_is_byte_identical_for_every_event_type(
     # the delegation check probe's run event, held byte-identical by the same
     # assertion: 109 -> 110. OMN-26318 registers the ledger-file census daily
     # record event, held byte-identical by the same assertion: 110 -> 111.
-    assert len(event_types) == 114, (
+    # OMN-26905 registers delegation.harness.attempt.recorded, held
+    # byte-identical by the same assertion: 114 -> 115.
+    assert len(event_types) == 115, (
         f"registry drifted to {len(event_types)} event types; update the "
         "expected parity count deliberately, do not auto-follow it"
     )
@@ -308,7 +310,8 @@ def test_shadow_parity_is_byte_identical_for_every_event_type(
     # 113 -> 114: OMN-26318's ledger_file_census.daily_record fans out to exactly one topic.
     # 114 -> 116: OMN-19966's two probe run events each fan out to exactly one topic.
     # 116 -> 117: OMN-25630's work.ledger.row_accepted fans out to exactly one topic.
-    assert total_old == total_new == 117
+    # 117 -> 118: OMN-26905's delegation.harness.attempt.recorded fans out to exactly one topic.
+    assert total_old == total_new == 118
     enriched = sum(
         1
         for msgs in new_by_event.values()
@@ -319,7 +322,7 @@ def test_shadow_parity_is_byte_identical_for_every_event_type(
     keyed = sum(1 for msgs in new_by_event.values() for m in msgs if m.key is not None)
     # 65 -> 70: every published record is unconditionally enriched, so this
     # count tracks total_new exactly (OMN-17019 C9 registry growth).
-    assert enriched == 117, f"only {enriched}/117 new-path messages were enriched"
+    assert enriched == 118, f"only {enriched}/118 new-path messages were enriched"
     # 2 of the 67 registered events declare no partition_key_field; the daemon
     # publishes those with a null key, so 68 is the correct non-null count.
     # All five OMN-17019 obligation kinds declare partition_key_field:
@@ -350,7 +353,8 @@ def test_shadow_parity_is_byte_identical_for_every_event_type(
     # 110 -> 111: OMN-26318's ledger_file_census.daily_record is published keyed (host).
     # 111 -> 113: OMN-19966 publishes the C30 and C31 probe run events keyed (criterion).
     # 113 -> 114: OMN-25630's work.ledger.row_accepted is published keyed (ledger_id).
-    assert keyed == 114, f"only {keyed}/114 new-path messages carried a partition key"
+    # 114 -> 115: OMN-26905's delegation.harness.attempt.recorded is published keyed (request_id).
+    assert keyed == 115, f"only {keyed}/115 new-path messages carried a partition key"
 
 
 # ---------------------------------------------------------------------------
