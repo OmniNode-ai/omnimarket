@@ -32,6 +32,11 @@ def _schedule(arguments: Sequence[str]) -> int:
     parser.add_argument("--python", default=sys.executable)
     parser.add_argument("--omni-root", default=os.environ.get("OMNI_HOME", ""))
     parser.add_argument("--overlay", default=os.environ.get(OVERLAY_ENV, ""))
+    parser.add_argument(
+        "--workspace-root",
+        default=os.environ.get("ONEX_WORKSPACE_CONFIG_ROOT", ""),
+        help="the workspace config root that holds the lane declaration the bus opener reads; unset, the registry root",
+    )
     parser.add_argument("--path-env", default=os.environ.get("PATH", ""))
     args = parser.parse_args(list(arguments))
     scheduler = ReadbackScheduler(schedule=load_schedule(), home=Path.home())
@@ -52,6 +57,7 @@ def _schedule(arguments: Sequence[str]) -> int:
             overlay_file=Path(args.overlay).resolve(),
             overlay_env=OVERLAY_ENV,
             path_env=args.path_env,
+            workspace_root=Path(args.workspace_root) if args.workspace_root else None,
             dry_run=args.verb == "dry-run",
         )
     sys.stdout.write(result.stdout)

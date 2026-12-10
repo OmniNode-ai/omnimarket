@@ -16,7 +16,7 @@ from pathlib import Path
 import yaml
 from pydantic import BaseModel, ConfigDict, Field
 
-NODE_MODULE = __package__.rsplit(".", 2)[0]
+NODE_MODULE = __package__.rsplit(".", 1)[0]
 CONTRACT_PATH = Path(__file__).resolve().parents[1] / "contract.yaml"
 _SAFE_PATH = re.compile(r"^[A-Za-z0-9_@+=:,./~-]+$")
 
@@ -80,6 +80,7 @@ def render_systemd(
     overlay_file: Path,
     overlay_env: str,
     path_env: str,
+    workspace_root: Path | None = None,
 ) -> tuple[str, str]:
     """The systemd user service and timer text."""
     state = _safe(omni_root / schedule.state_directory, "state directory")
@@ -93,6 +94,7 @@ def render_systemd(
         f"TimeoutStartSec={schedule.timeout_seconds}\n"
         f"Environment={overlay_env}={_safe(overlay_file, 'overlay file')}\n"
         f"Environment=OMNI_HOME={_safe(omni_root, 'registry root')}\n"
+        f"Environment=ONEX_WORKSPACE_CONFIG_ROOT={_safe(workspace_root or omni_root, 'workspace root')}\n"
         f"Environment=PATH={_safe(path_env, 'path')}\n"
         f"WorkingDirectory={_safe(omni_root, 'registry root')}\n"
         f"ExecStart={_safe(python, 'interpreter')} -m {NODE_MODULE} readback --publish --host {_safe(observer_host, 'host')}\n"
@@ -136,6 +138,7 @@ class ReadbackScheduler:
         overlay_file: Path,
         overlay_env: str,
         path_env: str,
+        workspace_root: Path | None = None,
         dry_run: bool = False,
     ) -> ModelScheduleResult:
         try:
@@ -147,6 +150,7 @@ class ReadbackScheduler:
                 overlay_file=overlay_file,
                 overlay_env=overlay_env,
                 path_env=path_env,
+                workspace_root=workspace_root,
             )
         except ValueError as exc:
             return ModelScheduleResult(exit_code=1, stderr=f"{exc}\n")

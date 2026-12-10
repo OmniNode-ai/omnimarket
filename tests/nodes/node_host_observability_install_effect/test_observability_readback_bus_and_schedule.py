@@ -169,6 +169,13 @@ def test_contract_declares_the_topic_and_the_every_minute_schedule() -> None:
         ).read_text(encoding="utf-8")
     )
     assert readback_topic() in contract["externally_consumed_topics"]
+    granted = {
+        (grant["name"], grant["operation"])
+        for entry in contract["broker_acl_grants"]
+        for grant in entry["grants"]
+    }
+    assert (readback_topic(), "WRITE") in granted
+    assert (readback_topic(), "DESCRIBE") in granted
     assert load_schedule().cadence.on_calendar == "*-*-* *:*:00"
 
 
@@ -208,8 +215,12 @@ def test_install_writes_a_timer_that_runs_the_readback_with_publish_then_uninsta
     unit_dir = tmp_path / "home/.config/systemd/user"
     service = (unit_dir / "onex-host-observability-readback.service").read_text()
     timer = (unit_dir / "onex-host-observability-readback.timer").read_text()
-    assert "readback --publish --host host-a" in service
+    assert (
+        "-m omnimarket.nodes.node_host_observability_install_effect readback --publish --host host-a"
+        in service
+    )
     assert "Environment=EXAMPLE_OVERLAY_ENV=" in service
+    assert f"Environment=ONEX_WORKSPACE_CONFIG_ROOT={tmp_path / 'root'}\n" in service
     assert "OnCalendar=*-*-* *:*:00" in timer
     assert ["systemctl", "--user", "enable", "--now", scheduler.timer_name] in run.calls
     removed = scheduler.uninstall()

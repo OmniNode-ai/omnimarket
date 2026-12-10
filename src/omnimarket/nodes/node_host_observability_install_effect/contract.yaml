@@ -47,6 +47,12 @@ published_events:
 externally_consumed_topics:
   - onex.evt.omnimarket.host-observability-readback.v1
 
+broker_acl_grants:
+  - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.host-observability-readback.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.host-observability-readback.v1, operation: DESCRIBE}
+
 # The node's own every-minute readback, installed by `schedule install --host <observer>`, removed by `schedule uninstall`.
 # A readback is read-only: it asks Prometheus and publishes one event naming each lab_hosts row's state and reading age.
 schedule:
