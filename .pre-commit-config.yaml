@@ -2723,7 +2723,7 @@ repos:
         entry: uv run python -m omnimarket.nodes.node_public_boundary_check_compute --base-ref origin/dev
         language: system
         pass_filenames: false
-        always_run: true
+        files: ^(src/|docs/|scripts/|tests/|README\.md$|CLAUDE\.md$)
 
       - id: arch-unimported-handler-check
         name: "Arch: unimported-handler check (SYNC ci.yml lint step, OMN-10821)"
