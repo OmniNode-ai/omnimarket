@@ -116,6 +116,8 @@ shortcuts:
   - {path: [resume], action: resume, help: "Go back to a past task and read its answer."}
   - {path: [settings], action: settings, help: "Your account, look and notifications."}
   - {path: [theme], action: themes, help: Pick a colour theme with a live preview.}
+  # /update runs onex update's own handler (OMN-25070 amendment 6, AC33).
+  - {path: [update], action: update, help: "Update onex; settings and login stay."}
   - {path: [login], action: login, help: "Sign in to OmniNode in your browser, or with a code."}
   - {path: [logout], action: logout, help: Sign out of OmniNode on this computer.}
   - {path: [debug], action: debug, help: "Show or hide the debug drawer: the running task's log lines and steps (also F2)."}
@@ -136,6 +138,7 @@ customer_commands:
   - [resume]
   - [settings]
   - [theme]
+  - [update]
   - [login]
   - [logout]
   - [clear]
@@ -621,6 +624,7 @@ words:
   update_target_unread: "Could not read onex {target} from the package index. Check the version and your connection, then run onex update again. Nothing was changed."
   update_install_failed_kept: "uv could not install onex {target}, and onex {now} is still installed. Check your connection, then run onex update again."
   update_install_failed_gone: "uv could not install onex {target}, and no onex is installed now. Run the installer again: {line}"
+  update_details_log: "Details: ~/.onex/{log}"
   update_added_package_unsupported: "The package {package} was added to onex from a local or git source, which an update would lose. Remove it first, then add it again after the update."
   update_socks_proxy: "onex update cannot use your SOCKS proxy, and nothing was changed. Unset the variable that sets it (ALL_PROXY, all_proxy, HTTPS_PROXY or https_proxy), or update with the installer: {line}"
   update_uv_too_old: "The uv on your PATH is older than {minimum}. Run the installer to update onex: {line}"
@@ -1587,6 +1591,29 @@ words:
   delegation_failed: "delegation failed: {reason}"
   no_answer: "no answer"
   task_running: "a task is still running: esc or ctrl+c cancels it"
+  # /update and the daily notice (OMN-25070 amendment 6, AC33): the words of
+  # onex update and the installer.
+  update_available: "onex {version} is available. Type /update to update."
+  update_installed: "Installed version: onex {version}."
+  # The question reads as the mock-up's terminal line: "Update to onex X? [Y/n]",
+  # Y and n being the two keys (Enter is Y); the answer stays in the output.
+  update_question: "Update to onex {version}? ["
+  update_key_yes: "Y"
+  update_key_no: "/n"
+  update_key_close: "]"
+  update_answered_yes: "Update to onex {version}? [Y/n] y"
+  update_answered_no: "Update to onex {version}? [Y/n] n"
+  update_not_now: "Nothing was changed."
+  update_updating: "Updating onex to version: {version}"
+  # One bar, redrawn in place while uv runs; it only moves forward.
+  update_bar_cell: "■"
+  update_bar_label: " {percent}%"
+  update_done: "Updated to onex {version}. Your settings and login stay."
+  update_current: "Version {version} already installed"
+  update_ahead: "onex {installed} is newer than {target}; nothing was changed."
+  update_restart: "Restart onex to use it."
+  update_restart_now: "[R] Restart now"
+  update_restart_later: "[L] Later"
   task_cancelled: "cancelled after {seconds}s"
   unreadable_command: "could not read that command: {error}"
   exit_code: "exit {code}"
@@ -1971,6 +1998,10 @@ icons:
       nerd: "\uf1fc"
       fallback: "◐"
       ascii: "t"
+    cmd_update:
+      nerd: "\uf019"
+      fallback: "↓"
+      ascii: "u"
     cmd_login:
       nerd: "\uf090"
       fallback: "→"
@@ -2040,7 +2071,7 @@ palette:
   more: "↓ {count} more"
   themes_title: Themes
   themes_help: Pick a colour theme
-  icon_commands: [config, model, delegation, dashboard, docker, doctor, resume, settings, theme, login, logout, clear, help, quit]
+  icon_commands: [config, model, delegation, dashboard, docker, doctor, resume, settings, theme, update, login, logout, clear, help, quit]
   hints:
     config: providers, keys and models
     model: pick the model to try first
@@ -2051,6 +2082,7 @@ palette:
     resume: go back to a past task
     settings: account, look and notifications
     theme: pick a colour theme
+    update: update onex
     login: sign in to OmniNode
     logout: sign out of OmniNode
     clear: clear the screen
@@ -2167,6 +2199,15 @@ messages:
 # and code, and the test checks onex has them. Older entries name commands onex no
 # longer has in plain words, never as markers.
 changelog:
+  - version: "0.0.4"
+    summary: Install, update and remove onex in one line, and run your own stack in Docker.
+    changes:
+      - "A new one-line installer with a progress bar. It always installs the latest onex, and every detail goes to ~/.onex/install.log."
+      - "onex update brings onex up to date in place and keeps your settings. Inside the onex TUI, [[cmd:/update]] does the same."
+      - "onex uninstall removes onex. Add --all to remove your settings and sign-in too, or --dry-run to see what would go first."
+      - "onex stack runs your own OmniNode stack in Docker: start, stop, restart, status, logs and reset. The [[cmd:/docker]] page does the same."
+      - "Your stack's data stays across restarts, onex starts Docker for you when it is not running, and reset asks you to type reset first."
+      - "When a command fails, onex says what went wrong in one plain sentence with how to fix it."
   - version: "0.0.3"
     summary: A new layout for the onex TUI, and every page reworked.
     changes:
