@@ -44,15 +44,33 @@ class ModelOwnedInstall(BaseModel):
 
 
 class ModelHookInstallSilenceSettings(BaseModel):
-    """The overlay document: the installs we own and the windows. Every field is a deployment decision."""
+    """The settings in force: the contract's defaults with each value the settings store holds laid over them.
+
+    ``installs`` defaults to none (the machines we own are a deployment decision, set in the store); with none declared
+    the effect judges nothing.
+    """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    installs: tuple[ModelOwnedInstall, ...] = Field(min_length=1)
+    installs: tuple[ModelOwnedInstall, ...] = ()
     required_kinds: tuple[ModelHookInstallRequiredKind, ...] = Field(min_length=1)
     lookback_minutes: PositiveInt
-    quiet_minutes: PositiveInt = 30
+    quiet_minutes: PositiveInt
     check_interval_seconds: PositiveInt
+
+
+class ModelHookInstallSilenceOverlay(BaseModel):
+    """The document the settings store keeps for this node: each key optional, an absent key keeps the contract's default."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    installs: tuple[ModelOwnedInstall, ...] | None = None
+    required_kinds: tuple[ModelHookInstallRequiredKind, ...] | None = Field(
+        default=None, min_length=1
+    )
+    lookback_minutes: PositiveInt | None = None
+    quiet_minutes: PositiveInt | None = None
+    check_interval_seconds: PositiveInt | None = None
 
 
 class ModelHookInstallSilenceResult(BaseModel):
