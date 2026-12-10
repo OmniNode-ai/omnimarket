@@ -158,7 +158,7 @@ dod_evidence:
     check_value: uv run --frozen pytest tests/unit/nodes/node_ruling_register_effect/test_total_timeout_and_command_prefix.py -q --no-cov -n 0 -p no:randomly
     cwd: .
 - id: dod-omn26316-live-criteria-bound
-  description: 'The contract declares the live AC1 to AC4 word for word and binds each label by item; the test reads the contract against the ticket body and fails when a requirement is reworded or a label is unbound. It proves the alignment of the contract with the ticket, not the criteria themselves: the startup health answer (AC1 to AC3) is delivered by omnibase_infra#6131 and the live read of AC4 by omnibase_infra#6437, each proven by the contract of that repository. The contract-only test cannot fail at the merge base on its own (the hosted control applies the contract with the tests), so the check also runs the run-budget tests and the accepted-row journal test, which need this change''s product code and fail at the merge base.'
+  description: 'The contract declares the live AC1 to AC4 word for word and binds each label by item; the test reads the contract against the ticket body and fails when a requirement is reworded or a label is unbound. It proves the alignment of the contract with the ticket, not the criteria themselves: the startup health answer (AC1 to AC3) is delivered by omnibase_infra#6131 and the live read of AC4 by omnibase_infra#6437, each proven by the contract of that repository. The contract-only test cannot fail at the merge base on its own (the hosted control applies the contract with the tests), so the check also runs the run-budget tests the accepted-row journal test and the lane report bus relay test, which need this change''s product code and fail at the merge base.'
   source: manual
   binds_ac:
   - AC1
@@ -167,7 +167,7 @@ dod_evidence:
   - AC4
   checks:
   - check_type: test_passes
-    check_value: uv run --frozen pytest tests/contracts/test_omn26316_contract_matches_ticket_criteria.py tests/nodes/node_ticket_closer_scheduled_effect/test_overlay_run_budget.py tests/unit/work_ledger_bus/test_row_events_include_accepted_row.py -q --no-cov -n 0 -p no:randomly
+    check_value: uv run --frozen pytest tests/contracts/test_omn26316_contract_matches_ticket_criteria.py tests/nodes/node_ticket_closer_scheduled_effect/test_overlay_run_budget.py tests/unit/work_ledger_bus/test_row_events_include_accepted_row.py tests/nodes/node_lane_report_relay_effect/test_report_bus_relay.py -q --no-cov -n 0 -p no:randomly
     cwd: .
 - id: dod-omn26316-runtime-dispatch-budget
   description: 'The runtime tick handlers finish inside the runtime dispatch deadline: the budget is the declared deadline less 10 percent, the lab-work sender caps a whole send at it, the convergence units start no host after the start window, and the ticket closer starts no candidate whose verify and write could end past the budget. The same tests fail without the budget module (it does not exist at origin/dev).'
