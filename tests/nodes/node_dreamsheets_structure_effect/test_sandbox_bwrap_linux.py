@@ -180,9 +180,8 @@ def test_environment_is_the_allowlist(
         "environment",
         inside(launcher, layout, probe),
         control,
-        # PWD is bwrap's own: it sets PWD=/work after --chdir, after
-        # --clearenv/--unsetenv are applied, so no flag removes it. It names
-        # a sandbox path, nothing from the host.
+        # PWD=/work: bwrap sets it after --chdir whatever the flags; the
+        # launcher declares it too. A sandbox path, nothing from the host.
         "HOME,LANG,LD_LIBRARY_PATH,PATH,PWD,TMPDIR",
     )
 

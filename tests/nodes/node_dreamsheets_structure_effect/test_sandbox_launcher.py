@@ -55,7 +55,8 @@ def test_profile_isolates_everything(tmp_path: Path) -> None:
     )
 
     env = mounts(argv, "--setenv")
-    assert set(env) == {"PATH", "HOME", "TMPDIR", "LANG", "LD_LIBRARY_PATH"}
+    assert set(env) == {"PATH", "HOME", "TMPDIR", "LANG", "LD_LIBRARY_PATH", "PWD"}
+    assert env["PWD"] == "/work"
     assert env["HOME"] == "/home/s"
     assert env["TMPDIR"] == "/work/tmp"
     assert launcher.environment(layout) == {"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"}

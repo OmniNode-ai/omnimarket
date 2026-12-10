@@ -209,6 +209,9 @@ class BwrapDreamsheetsLauncher:
             # The AppImage bundles webkit/gtk; the binary links them but the
             # headless path never initializes them. Prefer the bundled copies.
             "LD_LIBRARY_PATH": "/opt/ds/usr/lib",
+            # bwrap sets PWD itself after --chdir, overriding --unsetenv, so it
+            # is always present: declare it so this dict IS the environment.
+            "PWD": "/work",
         }
 
 
