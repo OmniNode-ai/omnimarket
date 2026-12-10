@@ -1184,6 +1184,11 @@ jobs:
       # 'migration-base-before-view'.
       - name: Migration base-before-view gate
         run: uv run python scripts/ci/check_migration_base_before_view.py
+      # OMN-24286: a node migration that enables row level security must create
+      # its own policy in the same file (omnibase_infra Rule A). SYNC with
+      # pre-commit hook 'node-migration-rls-policy'.
+      - name: Node migration RLS policy gate
+        run: uv run python -m omnimarket.nodes.node_migration_rls_policy_check_compute.runtime_migration_rls_policy_check
       # OMN-12959: FSM terminal-state invariant. Watchdog topic literals
       # (workflow-timeout/unroutable/stalled) may only live in the canonical
       # omnimarket.events.topics registry (omnimarket.events.watchdog imports
