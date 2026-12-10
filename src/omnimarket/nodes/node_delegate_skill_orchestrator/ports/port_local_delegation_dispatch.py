@@ -4363,12 +4363,6 @@ class LocalDelegationDispatchPort:
                         else None
                     ),
                     "secret_ref": result.secret_ref,
-                    # OMN-27099: the ordered-credential slot that answered and every slot
-                    # tried, by number and outcome; a key value has no field.
-                    "credential_slot": result.credential_slot,
-                    "credential_slots_tried": [
-                        a.model_dump(mode="json") for a in result.credential_slots_tried
-                    ],
                     "delegated_to": backend.endpoint_ref,
                     "model_name": attributed_model_id,
                     "quality_gate_passed": True,
@@ -4741,12 +4735,6 @@ class LocalDelegationDispatchPort:
                         else None
                     ),
                     "secret_ref": result.secret_ref,
-                    # OMN-27099: the ordered-credential slot that answered and every slot
-                    # tried, by number and outcome; a key value has no field.
-                    "credential_slot": result.credential_slot,
-                    "credential_slots_tried": [
-                        a.model_dump(mode="json") for a in result.credential_slots_tried
-                    ],
                     "delegated_to": backend.endpoint_ref,
                     "model_name": backend.model_id,
                     "quality_gate_passed": False,
