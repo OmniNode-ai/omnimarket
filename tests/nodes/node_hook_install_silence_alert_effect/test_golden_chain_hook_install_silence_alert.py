@@ -262,3 +262,19 @@ def test_postgres_reader_refuses_rows_with_no_actor_instead_of_reading_every_ins
     reader = _postgres([("h101", None, "SessionStart", NOW)])
     with pytest.raises(RuntimeError, match="carry no actor"):
         reader.read(NOW)
+
+
+def test_contract_declares_its_result_topic_as_an_explicit_sink() -> None:
+    from pathlib import Path
+
+    import yaml
+
+    topic = "onex.evt.omnimarket.hook-install-silence-checked.v1"
+    contract_path = (
+        Path(__file__).resolve().parents[3]
+        / "src/omnimarket/nodes/node_hook_install_silence_alert_effect/contract.yaml"
+    )
+    contract = yaml.safe_load(contract_path.read_text())
+    assert contract["terminal_event"] == topic
+    assert topic in contract["event_bus"]["publish_topics"]
+    assert topic in contract["externally_consumed_topics"]

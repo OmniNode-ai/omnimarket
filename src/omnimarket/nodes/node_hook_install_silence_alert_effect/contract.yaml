@@ -59,3 +59,7 @@ event_bus:
 metadata:
   ticket: OMN-26658
   transport_type: database
+# Explicit SINK declaration (contract topic graph closure): the per-check result
+# leaves the ONEX node graph here; the alert itself goes through the lab alarm delivery effect.
+externally_consumed_topics:
+  - onex.evt.omnimarket.hook-install-silence-checked.v1
