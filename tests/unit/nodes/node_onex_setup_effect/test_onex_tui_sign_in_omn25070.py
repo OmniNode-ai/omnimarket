@@ -73,6 +73,8 @@ _CUSTOMER = [
     "/resume",
     "/settings",
     "/theme",
+    # Amended 2026-12-08 (OMN-25070 amendment 6, AC33): /update after /theme.
+    "/update",
     "/login",
     "/logout",
     "/clear",

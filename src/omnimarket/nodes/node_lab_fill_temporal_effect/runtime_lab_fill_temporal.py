@@ -45,8 +45,18 @@ def load_config() -> dict[str, object]:
 
 
 def build_plan(
-    cfg: dict[str, object], *, task_queue: str, python: str, registry_root: str
+    cfg: dict[str, object],
+    *,
+    task_queue: str,
+    python: str,
+    registry_root: str,
+    overlay_roots: str,
 ) -> ModelLabFillTemporalPlan:
+    if not overlay_roots:
+        raise ValueError(
+            "the lab fill steps need the overlay roots the host's lab-fill tick unit carries "
+            "(ONEX_SKILL_OVERLAY_ROOTS): without them the tick loads work sources the host does not hold"
+        )
     return ModelLabFillTemporalPlan(
         task_queue=task_queue,
         plan_argv=(python, "-m", TICK_MODULE, "--plan"),
@@ -55,20 +65,27 @@ def build_plan(
         retry_initial_seconds=int(cast(int, cfg["retry_initial_seconds"])),
         activity_timeout_seconds=int(cast(int, cfg["activity_timeout_seconds"])),
         step_env={
-            key: str(value).format(registry_root=registry_root)
+            key: str(value).format(
+                registry_root=registry_root, overlay_roots=overlay_roots
+            )
             for key, value in cast(dict[str, object], cfg["step_environment"]).items()
         },
     )
 
 
 def run_once(
-    cfg: dict[str, object], *, registry_root: str, runner: StepRunner = run_step
+    cfg: dict[str, object],
+    *,
+    registry_root: str,
+    overlay_roots: str,
+    runner: StepRunner = run_step,
 ) -> ModelLabFillRunResult:
     plan = build_plan(
         cfg,
         task_queue=str(cfg["task_queue"]),
         python=sys.executable,
         registry_root=registry_root,
+        overlay_roots=overlay_roots,
     )
     return HandlerLabFillRun(runner=runner).handle(plan)
 
@@ -160,11 +177,16 @@ def main(argv: list[str] | None = None) -> int:
         p.add_argument("--task-queue", default=str(cfg["task_queue"]))
         p.add_argument("--workflow-id", default=None)
         p.add_argument("--registry-root", default="")
+        p.add_argument("--overlay-roots", default="")
     args = ap.parse_args(argv)
     if args.verb == "run":
         if not args.registry_root:
             ap.error("run needs --registry-root")
-        result = run_once(cfg, registry_root=args.registry_root)
+        if not args.overlay_roots:
+            ap.error("run needs --overlay-roots")
+        result = run_once(
+            cfg, registry_root=args.registry_root, overlay_roots=args.overlay_roots
+        )
         sys.stdout.write(result.launch_output + "\n")
         return 0
     if args.verb == "worker":
@@ -178,11 +200,14 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if not args.registry_root:
         ap.error("schedule needs --registry-root")
+    if not args.overlay_roots:
+        ap.error("schedule needs --overlay-roots")
     plan = build_plan(
         cfg,
         task_queue=args.task_queue,
         python=sys.executable,
         registry_root=args.registry_root,
+        overlay_roots=args.overlay_roots,
     )
     sys.stdout.write(
         asyncio.run(
