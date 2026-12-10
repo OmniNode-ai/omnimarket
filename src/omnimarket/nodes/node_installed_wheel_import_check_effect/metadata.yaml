@@ -1,0 +1,21 @@
+name: node_installed_wheel_import_check_effect
+version: "1.0.0"
+description: "Reads the built wheel, the shipped source and a clean-venv import probe for the installed-wheel import check."
+omnibase_core_compat: ">=0.40.0,<1.0.0"
+entry_points:
+  onex.nodes:
+    node_installed_wheel_import_check_effect: "omnimarket.nodes.node_installed_wheel_import_check_effect"
+capabilities:
+  standalone: true
+  full_runtime: false
+  requires_network: false
+  requires_repo: true
+  side_effect_class: filesystem_read
+dependencies:
+  - "omnibase_core>=0.40.0"
+authors: ["OmniNode Platform Team"]
+license: "MIT"
+tags: ["effect", "validation", "packaging"]
+pack: "core"
+display_name: "Installed Wheel Import Check Effect"
+node_role: "effect"

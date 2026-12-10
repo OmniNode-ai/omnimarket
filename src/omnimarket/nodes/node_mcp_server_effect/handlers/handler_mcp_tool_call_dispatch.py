@@ -96,11 +96,15 @@ class HandlerMcpToolCallDispatch:
 
     def __init__(
         self,
-        admission: HandlerMcpToolCallAdmission,
-        bus: ProtocolMcpBusClient,
+        admission: HandlerMcpToolCallAdmission | None = None,
+        bus: ProtocolMcpBusClient | None = None,
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
-        self._admission = admission
+        # Constructs with no argument (the boot resolver needs that); a call without a bus
+        # client is refused by name in handle.
+        self._admission = (
+            admission if admission is not None else HandlerMcpToolCallAdmission()
+        )
         self._bus = bus
         self._now = now
         self._current: dict[str, _Route] = {}
@@ -110,6 +114,8 @@ class HandlerMcpToolCallDispatch:
     async def handle(
         self, request: ModelMcpToolDispatchRequest
     ) -> ModelMcpToolDispatchResult:
+        if self._bus is None:
+            return _error("MCP tool dispatch was built without a bus client")
         try:
             listing = self._admission.handle(
                 ModelMcpToolCallRequest(
@@ -202,11 +208,14 @@ class HandlerMcpToolCallDispatch:
                 self._retire(current)
             route = _Route(key=_topics(listing))
             _, completed, failed = route.key
+            bus = self._bus
+            if bus is None:
+                raise TypeError("MCP tool dispatch was built without a bus client")
             route.unsubscribes.append(
-                await self._bus.subscribe(completed, self._receiver(route, True))
+                await bus.subscribe(completed, self._receiver(route, True))
             )
             route.unsubscribes.append(
-                await self._bus.subscribe(failed, self._receiver(route, False))
+                await bus.subscribe(failed, self._receiver(route, False))
             )
             self._current[listing.tool_name] = route
             return route
