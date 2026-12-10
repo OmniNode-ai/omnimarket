@@ -34,6 +34,16 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/nodes/node_auth_provision_effect/test_golden_chain_auth_provision.py -q --no-cov -k 'lost or concurrent or second_sign_in'"
         cwd: "."
+  - id: "dod-omn22160-overlay-settings-declared"
+    description: >-
+      node_auth_provision_effect answers for every top-level setting of its overlay example through overlay.store_refs in its
+      contract, so the overlay required check needs no overlay file for it (settings live in the store; ruling 2026-12-10T12:18:31Z).
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_auth_provision_effect/test_overlay_contract_settings.py -q --no-cov"
+        cwd: "."
   - id: "dod-omn22160-integration-proof"
     description: >-
       The pushed head ran both nodes' tests on a lab host through the lab work runner and exited 0. Hosted CI cannot reach

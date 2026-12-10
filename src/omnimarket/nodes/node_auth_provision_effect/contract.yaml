@@ -67,6 +67,11 @@ http_route:
 overlay:
   node: node_auth_provision_effect
   roots_env: ONEX_SKILL_OVERLAY_ROOTS
+  store_refs:
+    - secret_resolver_config_path
+    - identity
+    - database
+    - keycloak
 capabilities:
   - name: "auth_provision.provision"
     description: "Serve POST /v1/auth/provision."
