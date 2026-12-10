@@ -53,6 +53,11 @@ DISK_WATERMARK_PAGE_TOOL = "disk-watermark:page"
 #: reading ``false``. A host whose directory does not exist yet advertises none (unread, never ``false``). It rides ``tools`` for the same
 #: reason the lane guard does.
 RUN_ROOT_WRITABLE_TOOL_PREFIX = "run-root-writable:"
+#: Pseudo-tools ``clone-root:read`` and ``clone-writable:<repo>:true|false`` (OMN-20266): the host read its registry root and found, per
+#: git clone under it, whether the clone accepts a new entry for this user. Placement refuses a unit whose repo has no writable clone
+#: on a host that read its root; a host that advertises no marker (unread) stays placeable. They ride ``tools`` for the same reason the lane guard does.
+CLONE_ROOT_READ_TOOL = "clone-root:read"
+CLONE_WRITABLE_TOOL_PREFIX = "clone-writable:"
 #: A pseudo-tool ``draining-until:<UTC ISO-8601 with trailing Z, seconds precision>`` carrying the moment a host's drain mark expires (OMN-24489).
 #: Present only while a mark is in force; a host with no mark advertises none. It rides ``tools`` for the same reason the lane guard does: a caller on an older
 #: omnimarket still parses the advertisement instead of dropping the host.
@@ -96,6 +101,35 @@ def read_run_root_writable(run_root: Path) -> bool | None:
     if not run_root.is_dir():
         return None
     return os.access(run_root, os.W_OK | os.X_OK)
+
+
+def clone_writable_from_tools(tools: Iterable[str], repo: str) -> bool | None:
+    """Whether the host holds a writable clone of ``repo`` (name without owner); None when it did not read its registry root."""
+    names = list(tools)
+    if CLONE_ROOT_READ_TOOL not in names:
+        return None
+    return f"{CLONE_WRITABLE_TOOL_PREFIX}{repo}:true" in names
+
+
+def read_clone_tools(registry_root: Path | None) -> list[str]:
+    """The clone pseudo-tools of ``registry_root``: empty when the directory does not exist (unread), else the marker plus one
+    ``clone-writable:<repo>:true|false`` per git clone directly under it."""
+    if registry_root is None or not registry_root.is_dir():
+        return []
+    tools = [CLONE_ROOT_READ_TOOL]
+    for entry in sorted(registry_root.iterdir()):
+        if entry.is_dir() and (entry / ".git").exists():
+            writable = os.access(entry, os.W_OK | os.X_OK)
+            tools.append(
+                f"{CLONE_WRITABLE_TOOL_PREFIX}{entry.name}:{str(writable).lower()}"
+            )
+    return tools
+
+
+def default_registry_root() -> Path | None:
+    """The registry root of this host: ``$OMNI_HOME``; None (unread) when the host sets none."""
+    configured = os.environ.get("OMNI_HOME")
+    return Path(configured) if configured else None
 
 
 def default_run_root() -> Path:
@@ -403,6 +437,8 @@ class LocalHostReader:
 
 __all__ = [
     "CLAUDE_LOGIN_TOOL",
+    "CLONE_ROOT_READ_TOOL",
+    "CLONE_WRITABLE_TOOL_PREFIX",
     "CPU_TEMP_TOOL_PREFIX",
     "DISK_WATERMARK_PAGE_TOOL",
     "LANE_GUARD_TOOL_PREFIX",
@@ -411,12 +447,15 @@ __all__ = [
     "HostReading",
     "LocalHostReader",
     "ProtocolHostReader",
+    "clone_writable_from_tools",
     "cpu_temp_from_tools",
+    "default_registry_root",
     "default_run_root",
     "disk_watermark_paged",
     "draining_until_from_tools",
     "installed_lane_guards",
     "linux_cpu_temp_c",
+    "read_clone_tools",
     "read_run_root_writable",
     "run_root_writable_from_tools",
     "running_lanes_from_tools",
