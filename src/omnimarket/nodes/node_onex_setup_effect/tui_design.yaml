@@ -718,6 +718,11 @@ words:
   stack_restarted: "The stack restarted."
   stack_logs_failed: "Couldn't read the service log. Check the stack is running, then try again."
   stack_logs_empty: "No log lines yet."
+  # onex stack status: no services, or why the stack could not be read (review w3-rev2 note 2).
+  stack_status_no_services: "The self-hosted stack has no services yet. Start it from /docker in onex."
+  stack_status_unavailable: "Docker is not running or not installed."
+  stack_status_permission: "Docker refused access. Check your permission to use Docker."
+  stack_status_unreadable: "The stack could not be read. Run docker compose version to check Docker."
   stack_reset_warning: "This removes the task history and events kept on this computer. It cannot be undone."
   stack_reset_prompt: "Type reset to remove them"
   stack_reset_kept: "Nothing was removed."
@@ -2243,6 +2248,12 @@ messages:
 # and code, and the test checks onex has them. Older entries name commands onex no
 # longer has in plain words, never as markers.
 changelog:
+  - version: "0.0.5"
+    summary: Fixes for onex uninstall, on the latest OmniNode releases.
+    changes:
+      - "onex uninstall also switches off the Claude Code plugin when it was installed under its older name."
+      - "In a basic terminal, onex uninstall prints plain lines."
+      - "onex now installs omnibase-infra 0.38.99 and omnimarket 0.4.345, the latest releases."
   - version: "0.0.4"
     summary: Install, update and remove onex in one line, and run your own stack in Docker.
     changes:

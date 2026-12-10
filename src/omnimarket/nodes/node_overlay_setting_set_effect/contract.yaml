@@ -81,6 +81,14 @@ settable_settings:
     document_model: "omnimarket.models.overlay_documents.model_claude_harness_tiers_overlay:ModelClaudeHarnessTiersOverlay"
     # The first record names the empty ``tiers`` mapping: a set under tiers.{backend} refuses a document with no mapping at its parent.
     first_document: {schema_version: 1, tiers: {}}
+  # OMN-24015: the smallest live topic listing that counts as a read for node_topic_required_absent_compute. The node's contract
+  # carries the default it starts from; the first record holds that default so a first set validates through the node's rule model.
+  - overlay_id: node_topic_required_absent_compute
+    loader_asserted: false
+    key: min_live_topics
+    path: min_live_topics
+    document_model: "omnimarket.models.model_topic_required_absent:ModelRequiredAbsentRule"
+    first_document: {min_live_topics: 10}
   # OMN-26043: the delegation responder chain every delegation check sends its task through, one list-valued row (local
   # responders, then openrouter, then claude). The row holds no secret: a local responder is a private http://<ipv4>:<port> base.
   - overlay_id: delegation_check_responders
@@ -198,6 +206,32 @@ settable_settings:
     key: max_alarm_latency_seconds
     path: max_alarm_latency_seconds
     document_model: "omnimarket.models.overlay_documents.model_build_delegation_checks_overlay:ModelBuildDelegationChecksOverlay"
+  # OMN-23776: the ticket hand-edit alarm's operational settings. Each key is optional in the document; one the store does not hold takes
+  # the node's contract default (settings_defaults). The node reads them from the store on every sweep and keeps no settings file.
+  - overlay_id: node_ticket_hand_edit_alarm_effect
+    loader_asserted: false
+    key: check_interval_seconds
+    path: check_interval_seconds
+    document_model: "omnimarket.models.overlay_documents.model_ticket_hand_edit_alarm_overlay:ModelTicketHandEditAlarmOverlay"
+    first_document: {schema_version: 1}
+  - overlay_id: node_ticket_hand_edit_alarm_effect
+    loader_asserted: false
+    key: initial_lookback_seconds
+    path: initial_lookback_seconds
+    document_model: "omnimarket.models.overlay_documents.model_ticket_hand_edit_alarm_overlay:ModelTicketHandEditAlarmOverlay"
+    first_document: {schema_version: 1}
+  - overlay_id: node_ticket_hand_edit_alarm_effect
+    loader_asserted: false
+    key: max_pages
+    path: max_pages
+    document_model: "omnimarket.models.overlay_documents.model_ticket_hand_edit_alarm_overlay:ModelTicketHandEditAlarmOverlay"
+    first_document: {schema_version: 1}
+  - overlay_id: node_ticket_hand_edit_alarm_effect
+    loader_asserted: false
+    key: node_actor_id
+    path: node_actor_id
+    document_model: "omnimarket.models.overlay_documents.model_ticket_hand_edit_alarm_overlay:ModelTicketHandEditAlarmOverlay"
+    first_document: {schema_version: 1}
   # OMN-26521: the floor fill's live seam keys (the pool snapshot file and its read-at record, the ticket deadline, the andon stop queue
   # directory). Each is optional in the overlay: a seam whose key is absent answers UNKNOWN naming it. A declared setting holds no secret.
   - overlay_id: node_floor_fill_orchestrator
@@ -404,6 +438,42 @@ settable_settings:
     key: local_endpoints.backends.{backend}.placement
     path: local_endpoints/backends/[backend_id={backend}]/placement
     document_model: "omnimarket.models.delegation.model_delegation_routing_overlay:ModelDelegationRoutingOverlay"
+  # OMN-27062: the dev batch ingest door's tenant registry (node_gateway_batch_ingest_effect). ``tenants`` is the whole list of
+  # tenant_id / tenant_slug / status rows, validated against the whole door overlay, so a repeated id or slug or a slug outside the
+  # grammar is refused with nothing written. A binding holds ids and slugs only, never a token. The record already exists (the door's
+  # overlay), so no first document is declared.
+  - overlay_id: node_gateway_batch_ingest_effect
+    loader_asserted: false
+    key: tenants
+    path: tenants
+    document_model: "omnimarket.nodes.node_gateway_batch_ingest_effect.overlay:ModelBatchIngestOverlay"
+  # OMN-18925: the C15 and C28 check triggers' probe values, in the store in place of the unit's environment file
+  # (ONEX_C15_PROBE_URL, ONEX_C15_TENANT, ONEX_C28_COMPOSE_PROJECT, ONEX_C28_BASE_URL). None of them is a secret.
+  - overlay_id: node_c15_check_trigger_effect
+    loader_asserted: false
+    key: probe_url
+    path: probe_url
+    document_model: "omnimarket.models.overlay_documents.model_c15_check_trigger_overlay:ModelC15CheckTriggerOverlay"
+    first_document: {}
+  - overlay_id: node_c15_check_trigger_effect
+    loader_asserted: false
+    key: tenant
+    path: tenant
+    document_model: "omnimarket.models.overlay_documents.model_c15_check_trigger_overlay:ModelC15CheckTriggerOverlay"
+    first_document: {}
+  - overlay_id: node_c28_check_trigger_effect
+    loader_asserted: false
+    key: compose_project
+    path: compose_project
+    document_model: "omnimarket.models.overlay_documents.model_c28_check_trigger_overlay:ModelC28CheckTriggerOverlay"
+    first_document: {}
+  - overlay_id: node_c28_check_trigger_effect
+    loader_asserted: false
+    key: base_url
+    path: base_url
+    document_model: "omnimarket.models.overlay_documents.model_c28_check_trigger_overlay:ModelC28CheckTriggerOverlay"
+    first_document: {}
+
 
   # OMN-26868: the goal scope overlay's pull request lists, read by the landing controller and the throughput tick. A set of one list is
   # validated against the whole document, so a malformed reference (not <repo>#<n>) or a wrong type is refused with nothing written. The
