@@ -4,7 +4,7 @@
 
 Builds a disposable schema carrying the table, retargets the writer's real statement at it and applies audits through
 the real asyncpg adapter: a stand-in database cannot catch a column-type mismatch (a datetime bound as text, a JSON
-column bound as a list). Skipped, as the host disk projection's proof is, when INTEGRATION_POSTGRES_PASSWORD is unset.
+column bound as a list). The pure fold lives in the writer module, so this path covers both. Skipped, as the host disk projection's proof is, when INTEGRATION_POSTGRES_PASSWORD is unset.
 """
 
 from __future__ import annotations

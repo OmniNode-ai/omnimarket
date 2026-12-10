@@ -49,6 +49,9 @@ event_bus:
   publish_topics: []
 runtime_dispatch:
   external_trigger: "Direct Python invocation of the handler by a reader (ruling mechanisms, queue status, merge pulse, landing github, the remote-lane shipper, cut facts) with a repository and a branch."
+  on_demand:
+    command: uv run python -c "from omnimarket.nodes.node_required_contexts_read_compute.handlers.handler_required_contexts_read import HandlerRequiredContextsRead"
+    owner: OmniNode Platform Team
 descriptor:
   runtime_profiles: []
   node_archetype: compute

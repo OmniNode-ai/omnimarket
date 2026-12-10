@@ -17,12 +17,10 @@ from typing import TYPE_CHECKING, Any
 import yaml
 
 from omnimarket.models.model_projection_request import ModelProjectionRequest
-from omnimarket.nodes.node_projection_required_contexts.handlers.handler_projection_required_contexts import (
-    HandlerProjectionRequiredContexts,
-)
 from omnimarket.nodes.node_projection_required_contexts.models import (
     ModelRequiredContextsAuditEvent,
     ModelRequiredContextsProjectionApplied,
+    ModelRequiredContextsProjectionResult,
     ModelRequiredContextsRow,
 )
 from omnimarket.projection.runner import BaseProjectionRunner, MessageMeta
@@ -47,6 +45,26 @@ _UPSERT = f"""
     WHERE {TABLE_REQUIRED_CONTEXTS}.audited_at < EXCLUDED.audited_at
     RETURNING repo, branch, audited_at, audit_count, projection_cursor
 """
+
+
+class HandlerProjectionRequiredContexts:
+    """Folds one audit event into one row per repository and branch it read."""
+
+    def handle(
+        self, request: ModelRequiredContextsAuditEvent
+    ) -> ModelRequiredContextsProjectionResult:
+        return ModelRequiredContextsProjectionResult(
+            audited_at=request.audited_at,
+            rows=tuple(
+                ModelRequiredContextsRow(
+                    repo=entry.repo,
+                    branch=entry.branch,
+                    contexts=entry.contexts,
+                    audited_at=request.audited_at,
+                )
+                for entry in request.required_contexts
+            ),
+        )
 
 
 def _params(row: ModelRequiredContextsRow) -> tuple[Any, ...]:

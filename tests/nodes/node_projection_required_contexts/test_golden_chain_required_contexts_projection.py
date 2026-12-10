@@ -6,15 +6,15 @@ from __future__ import annotations
 
 import asyncio
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 from pydantic import ValidationError
 
-from omnimarket.nodes.node_projection_required_contexts.handlers.handler_projection_required_contexts import (
-    HandlerProjectionRequiredContexts,
-)
 from omnimarket.nodes.node_projection_required_contexts.handlers.handler_required_contexts_writer import (
+    HandlerProjectionRequiredContexts,
     RequiredContextsProjectionWriter,
 )
 from omnimarket.nodes.node_projection_required_contexts.models import (
@@ -65,3 +65,14 @@ def test_trap_the_pure_fold_alone_writes_no_rows() -> None:
         )
     )
     assert db.rows == {}
+
+
+def test_the_contract_publishes_the_applied_event_the_golden_chain_returns() -> None:
+    contract_path = (
+        Path(__file__).resolve().parents[3]
+        / "src/omnimarket/nodes/node_projection_required_contexts/contract.yaml"
+    )
+    contract = yaml.safe_load(contract_path.read_text())
+    applied_topic = "onex.evt.omnimarket.projection-required-contexts-applied.v1"
+    assert applied_topic in contract["event_bus"]["publish_topics"]
+    assert contract["terminal_event"] == applied_topic
