@@ -148,7 +148,7 @@ inputs:
     read_by: [node_factory_floor_effect]
     steps: [factory_floor]
     producer: the queue-status tick
-    replacement: {node: node_projection_pr_state, topic: onex.snapshot.projection.required-contexts.v1, status: new}
+    replacement: {node: node_projection_required_contexts, topic: onex.snapshot.projection.required-contexts.v1, status: new}
     ticket: NEED-CHILD-TICKET:floor-required-contexts-projection
   - id: limits_mirrors
     order: 11

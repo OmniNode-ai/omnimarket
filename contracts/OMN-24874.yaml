@@ -53,6 +53,15 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/unit/delegation/test_omn24874_tenant_overlay_terminal_cost.py -q --no-cov -n 0 -p no:randomly
     cwd: .
+- id: dod-omn24874-r8-totals-settle-after-runs-list
+  description: Hosted proxy for AC1. R8 reads the totals again until spend and savings reach the organic run's own values (or the wait runs out), so a metering summary that refreshes after the Runs list does not fail a good run; a lane whose spend never rises still fails and a counted synthetic run fails without waiting. Fails at the merge base (the first read after the Runs list is judged).
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_delegation_scenario_r8_effect/test_totals_settle_after_runs_list.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
 - id: dod-omn24874-max-tokens-reaches-provider
   description: The request's max_tokens below the request default reaches the inference intent (3 stays 3), bounded by the routing decision's declared ceiling; a default or generous request posts the ceiling. Fails at the merge base, which posts the ceiling for a 3-token request.
   source: manual
@@ -223,6 +232,15 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_delegation_scenario_r8_effect/test_bus_request_retries_late_responder.py tests/nodes/node_delegation_scenario_r8_effect/test_responder_presence.py tests/unit/handlers/scm/test_scm_consumer_diagnostics.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn24874-totals-count-run-without-estimate-row
+  description: Hosted proxy for AC1. The tenant totals read spend and savings from savings_estimates only, so a counted run with no estimate row raised the run and token totals and left spend and savings at zero while the Runs list showed its cost and saving. The totals now add cost_usd and cost_savings_usd of a counted run that has no estimate row, and count a run with an estimate row once. Runs against real Postgres; fails at the merge base for the run with no estimate row.
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/test_omn24874_tenant_totals_real_postgres.py -q --no-cov -n 0 -p no:randomly
     cwd: .
 - id: dod-omn24874-ac3-ac4-ac5-pinned
   description: AC3, AC4 and AC5 are readings of a deployment, an alarm run and the ledger, taken by the unbound local_done_gate items dod-omn24874-ac3-running-revision, dod-omn24874-ac4-alarm-ledger-row and dod-omn24874-ac5-clean-verdict-row, which a hosted run cannot execute and the hosted gate refuses to see bound. This item pins the three live criteria at their live hash so the criteria-drift check sees every live criterion bound; it is not proof that any of them holds. The cost fix is omnimarket#6335 (merged) and the alarm is omnimarket#6353 (merged); the live readings stay open until the dev runtime and h053 run a dev-merge tag that holds them and the CLEAN rows exist. The hosted shape test fails when a live criterion has no pin at its hash or a pinned criterion has no local reading named for it.
