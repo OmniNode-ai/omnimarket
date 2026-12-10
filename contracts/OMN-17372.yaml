@@ -14,7 +14,7 @@ dod_evidence:
   description: A contract declaring AC5 AC6 AC7 against a ticket carrying AC1 AC2 AC3 AC5 is refused with the live ids, the contract edit and the rebind command, and the rebind subcommand rewrites the contract to the live ids.
   source: manual
   checks:
-  - check_type: test_passes
+  - check_type: command
     check_value: uv run pytest tests/unit/nodes/node_dod_verify/test_omn_17372_criteria_rebind.py -q --no-cov -n 0 -p no:randomly
     cwd: .
 - id: dod-omn17372-integration-proof
