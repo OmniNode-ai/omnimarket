@@ -74,6 +74,12 @@ handler_routing:
       handler:
         name: "HandlerDevTagGreenVerdict"
         module: "omnimarket.nodes.node_dev_tag_pin_mover_compute.handlers.handler_dev_tag_green_verdict"
+    # OMN-25728: one open pin update per consumer per package set; older ones
+    # close as superseded, and the update is held while a producer stack lands.
+    - operation: "supersede_dev_tag_pin_prs"
+      handler:
+        name: "HandlerDevTagPinSupersede"
+        module: "omnimarket.nodes.node_dev_tag_pin_mover_compute.handlers.handler_dev_tag_pin_supersede"
 
 event_bus:
   subscribe_topics: []
@@ -81,6 +87,9 @@ event_bus:
 
 runtime_dispatch:
   external_trigger: "The pin-move tick invokes the local node module per consumer when a sibling's newest dev tag is ahead of the consumer's pin."
+  on_demand:
+    command: uv run python -m omnimarket.nodes.node_dev_tag_pin_mover_compute --help
+    owner: OmniNode Platform Team
 
 descriptor:
   node_archetype: compute

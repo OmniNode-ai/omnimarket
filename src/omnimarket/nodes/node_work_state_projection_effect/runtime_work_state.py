@@ -33,6 +33,7 @@ from omnimarket.handlers.commitment_rows import (
 from omnimarket.handlers.floor_projection import publish_with_overlay
 from omnimarket.handlers.node_overlay_reader import (
     NodeOverlayError,
+    find_declared_overlay,
     find_node_overlay,
     load_structured_overlay,
 )
@@ -114,9 +115,18 @@ def _env_path(env: Mapping[str, str], name: str) -> Path | None:
 
 
 def _read_yaml_overlay(
-    overlay_id: str, file_env: str, env: Mapping[str, str]
+    overlay_id: str,
+    file_env: str,
+    env: Mapping[str, str],
+    *,
+    declared_only: bool = False,
 ) -> dict[str, Any] | None:
-    path = _env_path(env, file_env) or find_node_overlay(overlay_id, env)
+    """The overlay mapping; ``declared_only`` reads only the roots the host declares (the goal's ticket rule, OMN-27098)."""
+    path = _env_path(env, file_env) or (
+        find_declared_overlay(overlay_id, env)
+        if declared_only
+        else find_node_overlay(overlay_id, env)
+    )
     if path is None or not path.is_file():
         return None
     data = yaml.safe_load(path.read_text(encoding="utf-8"))
@@ -327,7 +337,9 @@ def build_request(
     declaration = _read_yaml_overlay(goal_cfg["overlay_id"], goal_cfg["file_env"], env)
     if declaration is None:
         unread.append(f"scope:{goal_cfg['overlay_id']} overlay absent")
-    ticket_rule = _read_yaml_overlay(rule_cfg["overlay_id"], rule_cfg["file_env"], env)
+    ticket_rule = _read_yaml_overlay(
+        rule_cfg["overlay_id"], rule_cfg["file_env"], env, declared_only=True
+    )
     ts_cfg = rt["ticket_scope_overlay"]
     ticket_scope = _read_yaml_overlay(ts_cfg["overlay_id"], ts_cfg["file_env"], env)
     scope = scope_from_declaration(declaration or {}, ticket_rule, ticket_scope)
