@@ -4,7 +4,7 @@
 
 omnimemory#757 moved omnimemory's own core pin to dev-20261129034636-6b3bad5d9476,
 the core tag omnimarket pins. The dev merge tag of that change is
-dev-20261208050331-f30683f19eb5. Until omnimarket named that tag, uv saw two
+dev-20261209104941-09830d9ac799. Until omnimarket named that tag, uv saw two
 URLs for omnibase-core and the git-dependency resolves of the dev-tag lineage
 tests failed. Both the pin and the lock must name the new tag.
 
