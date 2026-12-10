@@ -14,6 +14,7 @@ import logging
 import re
 from collections.abc import Callable
 
+from omnimarket.models.model_github_gateway_io import ModelRepoFileResult
 from omnimarket.nodes.node_dod_verify.handlers.dod_evidence_local_source import (
     DodEvidenceLocalSource,
     canonical_clone,
@@ -30,9 +31,6 @@ from omnimarket.nodes.node_dod_verify.models.model_durable_evidence_gate import 
 )
 from omnimarket.nodes.node_dod_verify.services.repo_contract_from_gateway import (
     repo_contract_from_gateway,
-)
-from omnimarket.nodes.node_github_repo_gateway_effect.models.model_gateway_io import (
-    ModelRepoFileResult,
 )
 
 logger = logging.getLogger(__name__)
