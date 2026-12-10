@@ -454,7 +454,11 @@ def test_no_sibling_projection_runner_claims_in_process_dispatch() -> None:
     # transition receipt, and it calls its pure fold in process.
     # OMN-24286: the runtime dispatches ExperimentResultProjectionWriter once
     # per recorded experiment-arm result. The writer calls the fold in process.
+    # RequiredContextsProjectionWriter (OMN-26316) is
+    # node_projection_required_contexts' only DB writer, dispatched once per
+    # consumed audit event by runtime auto-wiring.
     assert declared == {
+        "RequiredContextsProjectionWriter",
         "AgentActionsProjectionWriter",
         "AlertChannelLivenessProjectionWriter",
         "AutomationLivenessProjectionWriter",

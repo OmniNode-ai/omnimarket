@@ -1,0 +1,72 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+#
+# ONEX Node Contract
+# Node: NodeRequiredContextsReadCompute (OMN-26316)
+#
+# Answers the required status-check contexts of one repository and branch from the required-contexts projection. An
+# unknown repository, or an unknown branch of a known one, is refused by name. No file on any host feeds it.
+#
+name: "node_required_contexts_read_compute"
+contract_name: "node_required_contexts_read_compute"
+node_name: "node_required_contexts_read_compute"
+lifecycle: experimental
+node_type: "COMPUTE_GENERIC"
+contract_version:
+  major: 0
+  minor: 1
+  patch: 0
+node_version:
+  major: 0
+  minor: 1
+  patch: 0
+description: >
+  Read node of the required-contexts projection: per repository and branch, the newest required contexts the
+  branch-protection audit read, with the audit time. Refuses an unknown repository by name.
+input_model:
+  name: "ModelRequiredContextsQuery"
+  module: "omnimarket.nodes.node_required_contexts_read_compute.models.model_required_contexts_query"
+  description: "A repository and a branch."
+output_model:
+  name: "ModelRequiredContextsAnswer"
+  module: "omnimarket.nodes.node_required_contexts_read_compute.models.model_required_contexts_query"
+  description: "The contexts and the audit time they were read at."
+handler:
+  module: "omnimarket.nodes.node_required_contexts_read_compute.handlers.handler_required_contexts_read"
+  class: "HandlerRequiredContextsRead"
+  input_model: "omnimarket.nodes.node_required_contexts_read_compute.models.model_required_contexts_query.ModelRequiredContextsQuery"
+  output_model: "omnimarket.nodes.node_required_contexts_read_compute.models.model_required_contexts_query.ModelRequiredContextsAnswer"
+handler_routing:
+  routing_strategy: "operation_match"
+  default_handler: "omnimarket.nodes.node_required_contexts_read_compute.handlers.handler_required_contexts_read:HandlerRequiredContextsRead"
+  handlers:
+    - operation: "read_required_contexts"
+      handler:
+        name: "HandlerRequiredContextsRead"
+        module: "omnimarket.nodes.node_required_contexts_read_compute.handlers.handler_required_contexts_read"
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+runtime_dispatch:
+  external_trigger: "Direct Python invocation of the handler by a reader (ruling mechanisms, queue status, merge pulse, landing github, the remote-lane shipper, cut facts) with a repository and a branch."
+  on_demand:
+    command: uv run python -c "from omnimarket.nodes.node_required_contexts_read_compute.handlers.handler_required_contexts_read import HandlerRequiredContextsRead"
+    owner: OmniNode Platform Team
+descriptor:
+  runtime_profiles: []
+  node_archetype: compute
+  purity: pure
+  idempotent: true
+  timeout_ms: 5000
+replay:
+  deterministic: true
+metadata:
+  transport_type: local
+  description: "Required contexts per repository and branch, from the projection."
+  author: "OmniNode Team"
+  license: "MIT"
+  created: "2026-12-09"
+  ticket: "OMN-26316"
+  tags:
+    - compute
+    - required-contexts
