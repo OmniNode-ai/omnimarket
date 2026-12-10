@@ -34,15 +34,6 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/nodes/node_auth_provision_effect/test_golden_chain_auth_provision.py -q --no-cov -k 'lost or concurrent or second_sign_in'"
         cwd: "."
-  - id: "dod-omn22160-whoami-own-tenant-only"
-    description: >-
-      GET /v1/whoami, served by node_whoami_read_effect, answers the caller's own resolved tenant, never another's, and
-      refuses an unknown caller with 401.
-    source: "manual"
-    checks:
-      - check_type: "test_passes"
-        check_value: "uv run pytest tests/nodes/node_whoami_read_effect -q --no-cov"
-        cwd: "."
   - id: "dod-omn22160-integration-proof"
     description: >-
       The pushed head ran both nodes' tests on a lab host through the lab work runner and exited 0. Hosted CI cannot reach
