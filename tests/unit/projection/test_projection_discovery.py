@@ -1039,7 +1039,11 @@ class TestOmn15800ExposureParity:
         # 88 after OMN-26708: onex.snapshot.projection.lane-work.workflow.v1 and
         # onex.snapshot.projection.lane-work.terminal.v1, the lane work
         # projection's two exposures, bus-backed with its writer in the same change.
-        assert len(topic_map) == 88
+        # 89 after OMN-26663: onex.snapshot.projection.lab.alerts.v1, one row
+        # per lab alert source and subject, bus-backed with its writer in the
+        # same change.
+        assert len(topic_map) == 89
+        assert "onex.snapshot.projection.lab.alerts.v1" in topic_map
         assert "onex.snapshot.projection.done-items.v1" in topic_map
         assert "onex.snapshot.projection.floor-integration-rows.v1" in topic_map
         for liveness_topic in (
