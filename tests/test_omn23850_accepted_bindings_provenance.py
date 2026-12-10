@@ -121,3 +121,17 @@ def test_the_pinning_item_runs_the_bound_landing_command_cases() -> None:
         "tests/nodes/node_merge_sweep_plan_compute/test_merge_sweep_landing_commands.py"
         in command
     )
+
+
+def test_the_pinning_item_does_not_load_the_carried_root_conftest() -> None:
+    """The control runs the check at the merged fix with newer test files carried in.
+
+    The carried tests/conftest.py imports modules the fix's tree predates, so a check that loads it
+    fails at the fix for an import, not for the landing commands, and the control reads that as the
+    check failing at the fix. The landing-command cases need no root fixture, so the item runs with
+    --noconftest.
+    """
+    document = _document()
+    (item,) = [e for e in document["dod_evidence"] if e["id"] == BOUND_ID]
+    (check,) = item["checks"]
+    assert "--noconftest" in check["check_value"].split()
