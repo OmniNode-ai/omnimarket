@@ -198,6 +198,24 @@ settable_settings:
     key: max_alarm_latency_seconds
     path: max_alarm_latency_seconds
     document_model: "omnimarket.models.overlay_documents.model_build_delegation_checks_overlay:ModelBuildDelegationChecksOverlay"
+  # How the delegation check regression scan reads the work ledger. The dev store held route command, whose command hides the runtime's
+  # broker login (ProtocolConfigurationError every tick, an OSError out of the scan); the setting sets the whole route, e.g. route bus.
+  # A declared setting holds no secret: the route names the variable of its command, never a value.
+  - overlay_id: node_delegation_check_transition_effect
+    loader_asserted: false
+    key: ledger_read
+    path: ledger_read
+    document_model: "omnimarket.nodes.node_delegation_check_transition_effect.models.model_regression:ModelRegressionSettings"
+  # The store holds no record of this overlay (the deployment's document is served from a file today), so a first record is a whole
+  # document: the value is the deployment's own overlay (its registry root and watched checks stay out of this public contract),
+  # validated against the same model; once the record exists ledger_read above sets one key of it.
+  - overlay_id: node_delegation_check_transition_effect
+    loader_asserted: false
+    key: overlay
+    path: overlay
+    document_model: "omnimarket.nodes.node_delegation_check_transition_effect.models.model_regression:ModelRegressionSettings"
+    first_document: {}
+    whole_document: true
   # OMN-26521: the floor fill's live seam keys (the pool snapshot file and its read-at record, the ticket deadline, the andon stop queue
   # directory). Each is optional in the overlay: a seam whose key is absent answers UNKNOWN naming it. A declared setting holds no secret.
   - overlay_id: node_floor_fill_orchestrator
