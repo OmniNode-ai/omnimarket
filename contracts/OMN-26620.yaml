@@ -8,7 +8,7 @@ summary: "The onex Textual TUI shows a header of at most four lines, task cards,
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
-delivers: [AC2, AC3, AC4, AC5, AC6, AC7, AC8, AC13]
+delivers: [AC2, AC3, AC4, AC5, AC6, AC7, AC8, AC13, AC158, AC160, AC161, AC162, AC163, AC164, AC171, AC172]
 requirements:
 - id: req-omn26620-tui-refresh
   statement: "The onex TUI header, task cards, footer, themes, icons and status seeding are driven by tui_design.yaml with no new literal in code."
@@ -29,6 +29,25 @@ requirements:
     statement: 'AC8: no new colour, word or glyph is written in code, with a planted-word positive control; Falsifier: tests/unit/nodes/node_onex_setup_effect/test_literal_scan.py::test_literal_scan_positive_control'
   - id: AC13
     statement: 'AC13: any code copied from an open-source project is MIT, Apache-2.0 or BSD licensed, keeps its licence header, and is listed with its source, licence and commit in THIRD_PARTY_NOTICES; Falsifier: a test fails when a copied file has no notice line, no licence header, or a licence other than these three'
+- id: req-omn26620-docker-stack
+  statement: 'onex stack keeps its data, starts, restarts, shows logs, resets and fails in one plain sentence, and every direct Docker engine call lives in node_docker_engine_effect.'
+  acceptance:
+  - id: AC158
+    statement: 'AC158: the self-hosted stack keeps its database and events across a stop and a start: compose.yaml names two volumes and stop never removes them; Falsifier: tests/unit/nodes/node_onex_setup_effect/test_stack_commands_omn26620_a24.py::test_ac158_compose_names_a_volume_for_each_service_store'
+  - id: AC160
+    statement: 'AC160: onex stack stop --docker and the Also quit Docker choice ask before they act, name the other containers that stop, and quit Docker only after the stack stopped; on Linux they run nothing; the plain stop never quits Docker; Falsifier: tests/unit/nodes/node_onex_setup_effect/test_stack_commands_omn26620_a24.py::test_ac160_stop_docker_asks_and_cancel_quits_nothing'
+  - id: AC161
+    statement: 'AC161: onex stack start, stop, restart, status, logs and reset exist and run the same compose arguments as the /docker keys; ctrl+r restarts without asking; Falsifier: tests/unit/nodes/node_onex_setup_effect/test_stack_commands_omn26620_a24.py::test_ac161_every_command_exists'
+  - id: AC162
+    statement: 'AC162: onex stack logs and the l key show a service recent log lines under onex names, with the line cap held and Docker off said in one plain line; Falsifier: tests/unit/nodes/node_onex_setup_effect/test_stack_commands_omn26620_a24.py::test_ac162_logs_names_the_service_and_caps_lines'
+  - id: AC163
+    statement: 'AC163: onex stack reset and the delete key remove only the stack two named volumes, and only after the exact typed word reset or --yes; anything else removes nothing; Falsifier: tests/unit/nodes/node_onex_setup_effect/test_stack_commands_omn26620_a24.py::test_ac163_reset_with_the_word_removes_only_the_stack_volumes'
+  - id: AC164
+    statement: 'AC164: every stack command failure is one plain onex sentence with the fix, and docker own text, a path or an error code is never shown; Falsifier: tests/unit/nodes/node_onex_setup_effect/test_stack_commands_omn26620_a24.py::test_ac164_a_failed_command_shows_one_plain_line_never_docker_text'
+  - id: AC171
+    statement: 'AC171: every direct Docker engine call lives in node_docker_engine_effect and cli_stack.py names no engine command; Falsifier: tests/unit/nodes/node_onex_setup_effect/test_docker_engine_effect_omn26620_a26.py::test_ac171_cli_stack_names_no_engine_command'
+  - id: AC172
+    statement: 'AC172: the effect-bypass scanner contract sanctions the node_docker_engine_effect paths for docker_admin; Falsifier: tests/unit/nodes/node_onex_setup_effect/test_docker_engine_effect_omn26620_a26.py::test_ac172_the_scanner_sanctions_the_node'
 evidence_requirements:
 - kind: tests
   description: The twelve OMN-26620 test files pass.
@@ -278,54 +297,6 @@ dod_evidence:
       check_value: "uv run pytest tests/unit/nodes/node_onex_setup_effect/test_header.py::test_header_no_taller_than_four_lines tests/unit/nodes/node_onex_setup_effect/test_header.py::test_tips_only_on_first_launch tests/unit/nodes/node_onex_setup_effect/test_start_screen_compact.py::test_the_start_screen_is_the_compact_header tests/unit/nodes/node_onex_setup_effect/test_start_screen_compact.py::test_the_tips_show_on_the_first_launch_only -q -n 0 --no-cov -p no:cacheprovider"
       cwd: "."
   supersedes_ac_binding:
-    - item: "dod-omn26620-ac158"
-      label: "AC158"
-      reason_kind: "no_longer_applicable"
-      reason: "The live ticket no longer carries AC158 and nothing on it replaces it; the item stays and still runs."
-      retired_by: "q-reaccept7504-1925cx"
-      retired_at: "2026-12-09T19:57:30Z"
-    - item: "dod-omn26620-ac160"
-      label: "AC160"
-      reason_kind: "no_longer_applicable"
-      reason: "The live ticket no longer carries AC160 and nothing on it replaces it; the item stays and still runs."
-      retired_by: "q-reaccept7504-1925cx"
-      retired_at: "2026-12-09T19:57:30Z"
-    - item: "dod-omn26620-ac161"
-      label: "AC161"
-      reason_kind: "no_longer_applicable"
-      reason: "The live ticket no longer carries AC161 and nothing on it replaces it; the item stays and still runs."
-      retired_by: "q-reaccept7504-1925cx"
-      retired_at: "2026-12-09T19:57:30Z"
-    - item: "dod-omn26620-ac162"
-      label: "AC162"
-      reason_kind: "no_longer_applicable"
-      reason: "The live ticket no longer carries AC162 and nothing on it replaces it; the item stays and still runs."
-      retired_by: "q-reaccept7504-1925cx"
-      retired_at: "2026-12-09T19:57:30Z"
-    - item: "dod-omn26620-ac163"
-      label: "AC163"
-      reason_kind: "no_longer_applicable"
-      reason: "The live ticket no longer carries AC163 and nothing on it replaces it; the item stays and still runs."
-      retired_by: "q-reaccept7504-1925cx"
-      retired_at: "2026-12-09T19:57:30Z"
-    - item: "dod-omn26620-ac164"
-      label: "AC164"
-      reason_kind: "no_longer_applicable"
-      reason: "The live ticket no longer carries AC164 and nothing on it replaces it; the item stays and still runs."
-      retired_by: "q-reaccept7504-1925cx"
-      retired_at: "2026-12-09T19:57:30Z"
-    - item: "dod-omn26620-ac171"
-      label: "AC171"
-      reason_kind: "no_longer_applicable"
-      reason: "The live ticket no longer carries AC171 and nothing on it replaces it; the item stays and still runs."
-      retired_by: "q-reaccept7504-1925cx"
-      retired_at: "2026-12-09T19:57:30Z"
-    - item: "dod-omn26620-ac172"
-      label: "AC172"
-      reason_kind: "no_longer_applicable"
-      reason: "The live ticket no longer carries AC172 and nothing on it replaces it; the item stays and still runs."
-      retired_by: "q-reaccept7504-1925cx"
-      retired_at: "2026-12-09T19:57:30Z"
     - item: "dod-omn26620-ac166"
       label: "AC166"
       reason_kind: "no_longer_applicable"
