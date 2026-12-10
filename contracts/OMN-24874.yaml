@@ -233,6 +233,24 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_delegation_scenario_r8_effect/test_bus_request_retries_late_responder.py tests/nodes/node_delegation_scenario_r8_effect/test_responder_presence.py tests/unit/handlers/scm/test_scm_consumer_diagnostics.py -q --no-cov -n 0 -p no:randomly
     cwd: .
+- id: dod-omn24874-totals-count-run-without-estimate-row
+  description: Hosted proxy for AC1. The tenant totals read spend and savings from savings_estimates only, so a counted run with no estimate row raised the run and token totals and left spend and savings at zero while the Runs list showed its cost and saving. The totals now add cost_usd and cost_savings_usd of a counted run that has no estimate row, and count a run with an estimate row once. Runs against real Postgres; fails at the merge base for the run with no estimate row.
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/test_omn24874_tenant_totals_real_postgres.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn24874-r8-organic-row-read-after-totals
+  description: Hosted proxy for AC1. The Runs list shows 0.0 saved for the organic run until the savings projection writes its estimate row, while the totals include the estimate as soon as it lands, so R8 read the row once before the totals and failed savings_total_rose_by_organic_saved with savings up and the run saved 0.0. R8 now reads the organic row again after each totals read and judges the totals against that row. A lane whose row catches up passes; a lane whose row stays 0.0 while the totals rose still fails. Fails at the merge base for the lane whose row catches up.
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_delegation_scenario_r8_effect/test_organic_row_saved_settles.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
 - id: dod-omn24874-ac3-ac4-ac5-pinned
   description: AC3, AC4 and AC5 are readings of a deployment, an alarm run and the ledger, taken by the unbound local_done_gate items dod-omn24874-ac3-running-revision, dod-omn24874-ac4-alarm-ledger-row and dod-omn24874-ac5-clean-verdict-row, which a hosted run cannot execute and the hosted gate refuses to see bound. This item pins the three live criteria at their live hash so the criteria-drift check sees every live criterion bound; it is not proof that any of them holds. The cost fix is omnimarket#6335 (merged) and the alarm is omnimarket#6353 (merged); the live readings stay open until the dev runtime and h053 run a dev-merge tag that holds them and the CLEAN rows exist. The hosted shape test fails when a live criterion has no pin at its hash or a pinned criterion has no local reading named for it.
   source: manual

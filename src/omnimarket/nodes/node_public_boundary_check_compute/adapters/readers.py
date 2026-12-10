@@ -39,6 +39,14 @@ def effective_base(root: Path, base_ref: str) -> str:
     """The ref this change is measured against: the merge base with HEAD, or the merge's own side."""
     if base_ref == "HEAD" and resolves(root, "MERGE_HEAD"):
         return "MERGE_HEAD"
+    # Merging the moved base into a branch: what the base tip carries is not this change.
+    if (
+        resolves(root, "MERGE_HEAD")
+        and resolves(root, base_ref)
+        and _git(root, "merge-base", "--is-ancestor", base_ref, "MERGE_HEAD").returncode
+        == 0
+    ):
+        return "MERGE_HEAD"
     # A hosted pull-request checkout is a merge commit whose first parent is the base branch tip.
     # When the base moved past the recorded base ref, what that tip carries is not this change.
     parents = _git(root, "rev-list", "--parents", "-n", "1", "HEAD").stdout.split()

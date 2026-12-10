@@ -66,7 +66,14 @@ def _terminal(request: ModelGithubGatewayRequest) -> ModelNotFoundResult:
 
 def test_job_log_404_terminalizes_not_found_with_status(tmp_path, monkeypatch):
     transport = RecordedGatewayTransport(
-        [BytesExchange(get(LOG_PATH), 404, NOT_FOUND, 64 * 1024 * 1024, "window")]
+        [
+            BytesExchange(get(LOG_PATH), 404, NOT_FOUND, 64 * 1024 * 1024, "window"),
+            # OMN-27139: a 404 is checked against the run ids of the repo; this is none.
+            JsonExchange(
+                run_jobs_request(REPO, JOB),
+                json_response({"message": "Not Found"}, status=404),
+            ),
+        ]
     )
     _wire(monkeypatch, tmp_path, transport)
     result = _terminal(
