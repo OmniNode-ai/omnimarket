@@ -40,7 +40,6 @@ RENDERER_NODE = "omnimarket/nodes/node_onex_installer_render_compute/"
 MARKET_PACKAGE_FILES = {"omnimarket/__init__.py", "omnimarket/nodes/__init__.py"}
 CUSTOMER_INSTALLER_CONFIG = {
     "package": "omninode-onex",
-    "version": ONEX_VERSION,
     "python": "3.12",
     "launchers": ["onex", "omni-agent"],
     "uv_version": "0.13.1",
@@ -52,6 +51,9 @@ CUSTOMER_INSTALLER_CONFIG = {
         "aarch64-unknown-linux-gnu": "0" * 64,
     },
     "uv_download_base_url": "https://github.com/astral-sh/uv/releases/download",
+    "index_url": "https://pypi.org/pypi",
+    "docs_url": "https://omninode.ai/docs",
+    "install_url": "https://omninode.ai/install.sh",
     "support_url": "https://omninode.ai/support",
 }
 
@@ -317,7 +319,8 @@ class SlimInstallerIntegrationTests(unittest.TestCase):
         case_root.mkdir()
         result = self._run_installer(case_root)
         assert result.returncode == 0, result.stderr
-        assert "Installed: onex prototype fixture" in result.stderr
+        install_log = (case_root / "home/.onex/install.log").read_text()
+        assert "Installed: onex prototype fixture" in install_log, install_log
 
         tool_bin = case_root / "tool-bin"
         assert (tool_bin / "onex").is_file()

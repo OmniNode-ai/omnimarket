@@ -68,3 +68,10 @@ dod_evidence:
       - check_type: "command"
         check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-24330 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/work_ledger_bus/test_lane_principal.py -q --no-cov -n 0 -p no:randomly"
         cwd: "."
+  - id: "dod-omn24330-boot-resolvable-on-merged-dev"
+    description: "The handler routing boot test passes at the head with dev merged in, where the previous head failed it on the MCP tool-call dispatch entry (the failing control, hosted Tests split 2). It binds no acceptance criterion."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/test_handler_routing_boot_resolvable.py -q --no-cov -n 0 -p no:randomly"
+        cwd: "."
