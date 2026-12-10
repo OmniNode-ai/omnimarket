@@ -3,7 +3,7 @@ ticket_id: OMN-24286
 title: Record experiment results as typed events and show them on the evals projection
 summary: Adds a typed experiment-arm result event, a record node that refuses a result whose counts, interval, latency order or engine break a rule, and a projection node that keeps one row per arm and measurement time on a tenant table and serves it on a bus-backed snapshot topic for the evals dashboard. Routing and every existing projection are unchanged.
 is_seam_ticket: true
-delivers: [AC1, AC2, AC3, AC5, AC6]
+delivers: [AC1, AC2, AC3]
 interface_change: true
 interfaces_touched:
 - events
@@ -97,19 +97,15 @@ dod_evidence:
     check_value: uv run pytest tests/ci/test_check_node_migration_rls_policy.py -q -n 0
     cwd: .
 - id: dod-omn24286-latest-core-smoke-host-sibling
-  description: 'AC5: the host-sibling resolver and its smoke tests are present at the head and absent at the merge base.'
+  description: 'AC5 (unbound: a test-only change has no merge-base failure to control): the host-sibling resolver and its smoke tests are present at the head and absent at the merge base.'
   source: manual
-  binds_ac:
-  - AC5
   checks:
   - check_type: command
     check_value: grep -q 'def _sibling_dir' tests/ci/latest_core_smoke.py && grep -q 'def test_bare_sibling_import_of_a_host_script_module_resolves' tests/ci/test_latest_core_smoke.py
     cwd: .
 - id: dod-omn24286-delegation-scroll-test-polls
-  description: 'AC6: the scroll test polls through _scrolled_within, absent at the merge base, the scroll test file is run by the evidence_requirements command.'
+  description: 'AC6 (unbound: a test-only change has no merge-base failure to control): the scroll test polls through _scrolled_within, absent at the merge base, the scroll test file is run by the evidence_requirements command.'
   source: manual
-  binds_ac:
-  - AC6
   checks:
   - check_type: command
     check_value: grep -q '_scrolled_within(the_app, pilot, "#recent")' tests/unit/nodes/node_onex_setup_effect/test_delegation_ac76_omn26620.py
