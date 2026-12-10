@@ -378,11 +378,7 @@ class NodeFileRetention:
         before = sum(u.bytes for u in units)
         cited, references, cite_error = HandlerRetentionLedgerRows(
             self._rows_reader or read_ledger_rows_range_via_node
-        ).cited_names(
-            entry,
-            [file for unit in units for file in unit.files],
-            request.now,
-        )
+        ).cited_names(entry, [f for u in units for f in u.files], request.now)
         if cite_error:
             return FileRetentionItemResult(
                 name=entry.name,
