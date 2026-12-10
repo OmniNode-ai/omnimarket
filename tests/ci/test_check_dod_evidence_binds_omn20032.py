@@ -255,3 +255,78 @@ def test_merge_commit_judges_only_the_pull_request_change_not_a_moved_base(
     git("commit", "-qam", "dev moves on")
     git("merge", "-q", "--no-ff", "-m", "merge", "pr")
     assert chk.main(["--root", str(tmp_path), "--base-ref", "base"]) == 0
+
+
+def test_merge_in_progress_judges_the_staged_merge_against_the_merged_in_side(
+    tmp_path: Path,
+) -> None:
+    # The pre-commit hook runs with --base-ref HEAD while ``git merge origin/dev`` waits for its
+    # commit: the contracts dev brought in are dev's, not this branch's change (OMN-20032).
+    import subprocess
+
+    def git(*a: str) -> None:
+        subprocess.run(
+            ["git", "-C", str(tmp_path), *a],
+            check=True,
+            capture_output=True,
+            env=scrub_git_location_env(os.environ),
+        )
+
+    git("init", "-q", "-b", "dev")
+    git("config", "user.email", "t@example.com")
+    git("config", "user.name", "t")
+    contracts = tmp_path / "contracts"
+    contracts.mkdir()
+    (contracts / "OMN-1.yaml").write_text(_text(_doc("OMN-22525")), "utf-8")
+    git("add", ".")
+    git("commit", "-q", "-m", "base")
+    git("checkout", "-q", "-b", "pr")
+    (tmp_path / "other.txt").write_text("pr", "utf-8")
+    git("add", ".")
+    git("commit", "-q", "-m", "pr change")
+    git("checkout", "-q", "dev")
+    moved = _doc("OMN-22525")
+    _first_bound(moved)["binds_ac"] = []
+    (contracts / "OMN-1.yaml").write_text(_text(moved), "utf-8")
+    git("commit", "-qam", "dev moves on")
+    git("checkout", "-q", "pr")
+    git("merge", "-q", "--no-commit", "--no-ff", "dev")
+    assert chk.main(["--root", str(tmp_path), "--base-ref", "HEAD"]) == 0
+
+
+def test_merge_in_progress_still_refuses_the_branchs_own_unbound_item(
+    tmp_path: Path,
+) -> None:
+    # Control: a branch's own unbound item staged alongside the merge is still refused.
+    import subprocess
+
+    def git(*a: str) -> None:
+        subprocess.run(
+            ["git", "-C", str(tmp_path), *a],
+            check=True,
+            capture_output=True,
+            env=scrub_git_location_env(os.environ),
+        )
+
+    git("init", "-q", "-b", "dev")
+    git("config", "user.email", "t@example.com")
+    git("config", "user.name", "t")
+    contracts = tmp_path / "contracts"
+    contracts.mkdir()
+    (contracts / "OMN-1.yaml").write_text(_text(_doc("OMN-22525")), "utf-8")
+    git("add", ".")
+    git("commit", "-q", "-m", "base")
+    git("checkout", "-q", "-b", "pr")
+    (tmp_path / "other.txt").write_text("pr", "utf-8")
+    git("add", ".")
+    git("commit", "-q", "-m", "pr change")
+    git("checkout", "-q", "dev")
+    (tmp_path / "dev.txt").write_text("dev", "utf-8")
+    git("add", ".")
+    git("commit", "-q", "-m", "dev moves on")
+    git("checkout", "-q", "pr")
+    git("merge", "-q", "--no-commit", "--no-ff", "dev")
+    bad = _doc("OMN-22525")
+    _first_bound(bad)["binds_ac"] = []
+    (contracts / "OMN-1.yaml").write_text(_text(bad), "utf-8")
+    assert chk.main(["--root", str(tmp_path), "--base-ref", "HEAD"]) == 1

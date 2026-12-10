@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "omnimarket"
-version = "0.4.341"
+version = "0.4.344"
 description = "OmniMarket - Portable ONEX workflow package registry"
 authors = [
     {name = "OmniNode.ai", email = "contact@omninode.ai"}
@@ -157,7 +157,7 @@ dependencies = [
     # OMN-26115: floor raised 0.47.60 -> 0.47.74, the first release without
     # omnibase_core.cli.cli_run_node.run_node_in_process (core#2335 removed it) and with
     # ModelRunNodeHosted.run, which the onex setup CLI calls. Raised in BOTH places.
-    "omnibase-core>=0.47.75,<0.48.0",
+    "omnibase-core>=0.47.91,<0.48.0",
     # OMN-23518: floor raised 0.23.3 -> 0.23.15, the release whose notes list the lane process
     # wire models (omnibase_spi CHANGELOG v0.23.15, "Included Since v0.23.14": ProtocolLaneProcessRunner
     # and lane process wire models) the floor fill orchestrator imports from
@@ -252,7 +252,8 @@ dependencies = [
     # declaration shape the contract topic graph reads), so omnimarket's golden
     # chains resolve a topic through the one fixture in omnibase_infra. 0.38.75
     # also carries migration 0003 (infra#5036), so the dev-tag git source is gone.
-    "omnibase-infra>=0.38.75,<0.39.0",
+    # The shared MCP HTTP mount needs mcp_tool_bus_route and create_mounted_app.
+    "omnibase-infra>=0.38.90,<0.39.0",
     "click>=8.1.0",
     "pydantic>=2.12.5,<3.0.0",
     "pydantic-settings>=2.0.0,<3.0.0",
@@ -268,6 +269,8 @@ dependencies = [
     "python-dateutil>=2.9.0",
     "psycopg2-binary>=2.9.10",
     "httpx>=0.27.0",
+    "mcp>=2.3.0,<3",
+    "psutil>=7.2.1",
     "anthropic>=0.25.0",
     "omninode-memory>=0.18.0,<0.19.0",
     "radon>=6.0.1",
@@ -380,6 +383,10 @@ node_agent_inbox_spool = "omnimarket.nodes.node_agent_inbox_spool"
 node_agent_learning_retrieval_effect = "omnimarket.nodes.node_agent_learning_retrieval_effect"
 node_agent_message_client_effect = "omnimarket.nodes.node_agent_message_client_effect"
 node_agent_message_effect = "omnimarket.nodes.node_agent_message_effect"
+node_agent_performance_review_finish_orchestrator = "omnimarket.nodes.node_agent_performance_review_finish_orchestrator"
+node_agent_performance_review_form_effect = "omnimarket.nodes.node_agent_performance_review_form_effect"
+node_agent_performance_review_start_orchestrator = "omnimarket.nodes.node_agent_performance_review_start_orchestrator"
+node_agent_performance_review_store_effect = "omnimarket.nodes.node_agent_performance_review_store_effect"
 node_agent_review_cloud_rung_effect = "omnimarket.nodes.node_agent_review_cloud_rung_effect"
 node_agent_review_dispatch_orchestrator = "omnimarket.nodes.node_agent_review_dispatch_orchestrator"
 node_agent_review_gate_accept_effect = "omnimarket.nodes.node_agent_review_gate_accept_effect"
@@ -399,6 +406,7 @@ node_architecture_discovery_orchestrator = "omnimarket.nodes.node_architecture_d
 node_architecture_graph_populate_effect = "omnimarket.nodes.node_architecture_graph_populate_effect"
 node_architecture_graph_query_effect = "omnimarket.nodes.node_architecture_graph_query_effect"
 node_ask_done_check_effect = "omnimarket.nodes.node_ask_done_check_effect"
+node_ask_done_check_schedule_compute = "omnimarket.nodes.node_ask_done_check_schedule_compute"
 node_ask_state_compute = "omnimarket.nodes.node_ask_state_compute"
 node_ask_state_effect = "omnimarket.nodes.node_ask_state_effect"
 node_ast_node_analyzer = "omnimarket.nodes.node_ast_node_analyzer"
@@ -449,7 +457,9 @@ node_bus_binding_reducer = "omnimarket.nodes.node_bus_binding_reducer"
 node_bus_login_exposure_effect = "omnimarket.nodes.node_bus_login_exposure_effect"
 node_bus_login_exposure_scheduled_effect = "omnimarket.nodes.node_bus_login_exposure_scheduled_effect"
 node_bus_model_seam_check_effect = "omnimarket.nodes.node_bus_model_seam_check_effect"
+node_c15_check_trigger_effect = "omnimarket.nodes.node_c15_check_trigger_effect"
 node_c16_check_trigger_effect = "omnimarket.nodes.node_c16_check_trigger_effect"
+node_c28_check_trigger_effect = "omnimarket.nodes.node_c28_check_trigger_effect"
 node_c30_claude_code_plugin_probe_effect = "omnimarket.nodes.node_c30_claude_code_plugin_probe_effect"
 node_c31_local_dashboard_parity_probe_effect = "omnimarket.nodes.node_c31_local_dashboard_parity_probe_effect"
 node_c32_auth_boundary_probe_effect = "omnimarket.nodes.node_c32_auth_boundary_probe_effect"
@@ -1276,6 +1286,7 @@ node_pr_title_check_compute = "omnimarket.nodes.node_pr_title_check_compute"
 node_pr_watch_orchestrator = "omnimarket.nodes.node_pr_watch_orchestrator"
 node_pr_watcher_closure_reconcile_effect = "omnimarket.nodes.node_pr_watcher_closure_reconcile_effect"
 node_prepush_preflight_effect = "omnimarket.nodes.node_prepush_preflight_effect"
+node_prepush_snapshot_prune_effect = "omnimarket.nodes.node_prepush_snapshot_prune_effect"
 node_principal_grant_audit_effect = "omnimarket.nodes.node_principal_grant_audit_effect"
 node_private_hosted_minutes_watch_effect = "omnimarket.nodes.node_private_hosted_minutes_watch_effect"
 node_process_health_compute = "omnimarket.nodes.node_process_health_compute"
@@ -1519,6 +1530,7 @@ node_session_post_mortem = "omnimarket.nodes.node_session_post_mortem"
 node_session_resume_compute = "omnimarket.nodes.node_session_resume_compute"
 node_session_stall_alarm_compute = "omnimarket.nodes.node_session_stall_alarm_compute"
 node_session_stall_alarm_effect = "omnimarket.nodes.node_session_stall_alarm_effect"
+node_settings_store_acl_apply_effect = "omnimarket.nodes.node_settings_store_acl_apply_effect"
 node_settings_store_provision_effect = "omnimarket.nodes.node_settings_store_provision_effect"
 node_shadow_review_effect = "omnimarket.nodes.node_shadow_review_effect"
 node_shared_blocker_escalation_compute = "omnimarket.nodes.node_shared_blocker_escalation_compute"
@@ -1545,6 +1557,7 @@ node_stall_responder_compute = "omnimarket.nodes.node_stall_responder_compute"
 node_stall_responder_scheduled_effect = "omnimarket.nodes.node_stall_responder_scheduled_effect"
 node_standalone_service_redeploy_effect = "omnimarket.nodes.node_standalone_service_redeploy_effect"
 node_standup_draft_check_compute = "omnimarket.nodes.node_standup_draft_check_compute"
+node_standup_milestone_effect = "omnimarket.nodes.node_standup_milestone_effect"
 node_standup_retrospective_compute = "omnimarket.nodes.node_standup_retrospective_compute"
 node_start_admission_effect = "omnimarket.nodes.node_start_admission_effect"
 node_start_path_census_compute = "omnimarket.nodes.node_start_path_census_compute"
@@ -1664,6 +1677,7 @@ node_wip_gate_reducer = "omnimarket.nodes.node_wip_gate_reducer"
 node_wire_consumer_pin_compute = "omnimarket.nodes.node_wire_consumer_pin_compute"
 node_work_classify_compute = "omnimarket.nodes.node_work_classify_compute"
 node_work_intent_classify_effect = "omnimarket.nodes.node_work_intent_classify_effect"
+node_work_ledger_accepted_row_relay_effect = "omnimarket.nodes.node_work_ledger_accepted_row_relay_effect"
 node_work_ledger_append_effect = "omnimarket.nodes.node_work_ledger_append_effect"
 node_work_ledger_bus_mirror = "omnimarket.nodes.node_work_ledger_bus_mirror"
 node_work_ledger_copy_effect = "omnimarket.nodes.node_work_ledger_copy_effect"
@@ -1671,6 +1685,8 @@ node_work_ledger_delegation_mirror = "omnimarket.nodes.node_work_ledger_delegati
 node_work_ledger_emit_effect = "omnimarket.nodes.node_work_ledger_emit_effect"
 node_work_ledger_file_census_effect = "omnimarket.nodes.node_work_ledger_file_census_effect"
 node_work_ledger_file_mode_replay_effect = "omnimarket.nodes.node_work_ledger_file_mode_replay_effect"
+node_work_ledger_graph_compute = "omnimarket.nodes.node_work_ledger_graph_compute"
+node_work_ledger_graph_query_effect = "omnimarket.nodes.node_work_ledger_graph_query_effect"
 node_work_ledger_host_mirror_effect = "omnimarket.nodes.node_work_ledger_host_mirror_effect"
 node_work_ledger_landing_mirror = "omnimarket.nodes.node_work_ledger_landing_mirror"
 node_work_ledger_no_file_readings_effect = "omnimarket.nodes.node_work_ledger_no_file_readings_effect"
@@ -1681,9 +1697,11 @@ node_work_ledger_reducer_compute = "omnimarket.nodes.node_work_ledger_reducer_co
 node_work_ledger_reducer_scheduled_effect = "omnimarket.nodes.node_work_ledger_reducer_scheduled_effect"
 node_work_ledger_render_effect = "omnimarket.nodes.node_work_ledger_render_effect"
 node_work_ledger_republish_compute = "omnimarket.nodes.node_work_ledger_republish_compute"
+node_work_ledger_republish_old_topics_effect = "omnimarket.nodes.node_work_ledger_republish_old_topics_effect"
 node_work_ledger_runtime_inventory_effect = "omnimarket.nodes.node_work_ledger_runtime_inventory_effect"
 node_work_ledger_seam_counter_compute = "omnimarket.nodes.node_work_ledger_seam_counter_compute"
 node_work_ledger_seq_gap_effect = "omnimarket.nodes.node_work_ledger_seq_gap_effect"
+node_work_ledger_snapshot_compute = "omnimarket.nodes.node_work_ledger_snapshot_compute"
 node_work_progress_alert_effect = "omnimarket.nodes.node_work_progress_alert_effect"
 node_work_progress_compute = "omnimarket.nodes.node_work_progress_compute"
 node_work_state_panel_reducer = "omnimarket.nodes.node_work_state_panel_reducer"
@@ -1691,6 +1709,7 @@ node_work_state_projection_compute = "omnimarket.nodes.node_work_state_projectio
 node_work_state_projection_effect = "omnimarket.nodes.node_work_state_projection_effect"
 node_work_state_projection_scheduled_effect = "omnimarket.nodes.node_work_state_projection_scheduled_effect"
 node_worker_memory_admission_compute = "omnimarket.nodes.node_worker_memory_admission_compute"
+node_worker_spawn_preflight_compute = "omnimarket.nodes.node_worker_spawn_preflight_compute"
 node_worker_stall_recovery = "omnimarket.nodes.node_worker_stall_recovery"
 node_workflow_baseline_compare_compute = "omnimarket.nodes.node_workflow_baseline_compare_compute"
 node_workflow_comparison_compute = "omnimarket.nodes.node_workflow_comparison_compute"
@@ -1733,6 +1752,8 @@ onex-branch-prune = "omnimarket.nodes.node_branch_prune_effect.runtime_branch_pr
 onex-handoff-check = "omnimarket.nodes.node_handoff_check_effect.runtime_handoff_check_cli:main"
 
 [project.entry-points."onex.cli"]
+mcp-server = "omnimarket.nodes.node_mcp_server_effect.runtime_local_mcp:mcp_server_group"
+performance-review = "omnimarket.nodes.node_agent_performance_review_form_effect.cli:performance_review_group"
 market = "omnimarket.cli.market:market"
 # OMN-23413: the full-screen terminal UI over the onex CLI.
 tui = "omnimarket.nodes.node_onex_setup_effect.cli_tui:tui_command"
@@ -1851,10 +1872,15 @@ lab = "omnimarket.nodes.node_lab_claude_token_effect.cli:lab_group"
 trajectory-eval = "omnimarket.nodes.node_trajectory_evaluation_effect.cli:trajectory_eval_group"
 # `onex update` -- update the customer install in place (node_onex_update_effect).
 update = "omnimarket.nodes.node_onex_update_effect.cli:update_command"
+# OMN-25070 AC34: `onex uninstall` removes onex itself. omnibase_core's package remover is
+# `onex uninstall-package`, so this name is free.
+uninstall = "omnimarket.nodes.node_onex_uninstall_effect.cli:uninstall_command"
 
 # onex --help reads each command's one-line help from this table instead of importing the
 # command (OMN-26615). Keep it equal to the command's own help; the drift test enforces it.
 [project.entry-points."onex.cli.help"]
+mcp-server = "Serve a trusted composed ONEX profile over stdio."
+performance-review = "Manage local performance-review settings and the review service."
 market = "Discover and install ONEX market packages."
 tui = "Open the full-screen onex terminal UI."
 metering = "Read this install's own delegation metering and savings."
@@ -1890,6 +1916,7 @@ trajectory-eval = "Publish trajectory evaluation commands by hand."
 login = "Sign in to OmniNode in your browser, or with a code over ssh."
 logout = "Sign out of OmniNode on this computer and at the sign-in server."
 update = "Update onex in place; your settings and login stay."
+uninstall = "Remove onex; --all also removes settings, --dry-run shows what would go."
 
 [project.entry-points."onex.config"]
 validate = "omnimarket.nodes.node_onex_setup_effect.cli_configuration:validate_command"
@@ -1978,7 +2005,9 @@ omnimarket = "omnimarket.handlers.bus_binding.node_contract_overlay_resolver:Nod
 # OMN-26635: infra moves to dev-20261125090037-c2bc2ccf8f10, which carries omnibase_infra#6274 (the runtime account's grants on the four overlay store write tables, so the local topology resolves the overlay_store_revision write binding); the core pin is unchanged.
 # OMN-26706: infra moves to dev-20261128050503-277c1f2fe0b2, the earliest infra dev tag that locks the core tag below (dev-20261127051535-94ed7507315d, which carries the lane work types, omnibase_core#2381); the two tags move together.
 # OMN-26781: infra moves to dev-20261130193341-306a044050b5, the first infra dev tag that carries the MCP mount and tool adapter (omnibase_infra#6323) the MCP server node loads at runtime boot; it locks the core tag below, which is unchanged.
-omnibase-infra ={ git = "https://github.com/OmniNode-ai/omnibase_infra.git", tag = "dev-20261130193341-306a044050b5" }
+# OMN-26961: infra moves on to dev-20261206180148-e216c16caf18, which descends from 306a044050b5 (it keeps the MCP mount) and locks the core tag below.
+# OMN-23172: infra moves to dev-20261209124653-0f9a35bea049, the first infra dev tag that carries omnibase_infra#6610 (the gateway store compose wrapper imports runtime_host_store_env as a package member; the tag before it fails the Latest Core Smoke with ModuleNotFoundError). It locks core dev-20261208172827-e5ce777be567 (0.47.91) and omnimemory moves to dev-20261209104941-09830d9ac799, which locks the same core tag; the three tags move together.
+omnibase-infra ={ git = "https://github.com/OmniNode-ai/omnibase_infra.git", tag = "dev-20261209124653-0f9a35bea049" }
 # OMN-21478, RULINGs 2026-10-16T07:34:18Z and 2026-10-16T09:35:49Z: core, spi and
 # memory are read from their dev merge tags too, as infra is, and the
 # Internal Sibling Pins check (internal-sibling-pins.yml) refuses any other form.
@@ -1993,11 +2022,13 @@ omnibase-infra ={ git = "https://github.com/OmniNode-ai/omnibase_infra.git", tag
 # OMN-26286: core moves to dev-20261120075721-2a9efbda3548 (core 0.47.76), the tag omnibase_infra dev-20261120235610-e1c7b1f075d2 (omnibase_infra#6116) and omnimemory dev-20261120144838-db14a337f1ab both lock.
 # OMN-26706: core moves to dev-20261127051535-94ed7507315d, which carries the lane work types (omnibase_core#2381) and is the core tag infra dev-20261128050503-277c1f2fe0b2 locks.
 # OMN-26615: core moves to dev-20261129034636-6b3bad5d9476 (core 0.47.82.dev6), the tag omnibase_infra dev locks, and infra to dev-20261129072310-5e0a666bc857 (infra 0.38.88, which locks that same core tag), so the two tags move together. The core span carries omnibase_core#2369, the entry-point metadata reader the onex.cli.help entries omnimarket#6828 declared need, and omnibase_core#2386's overlay_pr_needed lane work event kind.
-omnibase-core = { git = "https://github.com/OmniNode-ai/omnibase_core.git", tag = "dev-20261129034636-6b3bad5d9476" }
+# OMN-26961: core moves to dev-20261206152635-2c741fd4bdc5 (0.47.90), a core tag that carries the optional delivers list of ModelTicketContract (omnibase_core#2428).
+omnibase-core = { git = "https://github.com/OmniNode-ai/omnibase_core.git", tag = "dev-20261208172827-e5ce777be567" }
 omnibase-spi = { git = "https://github.com/OmniNode-ai/omnibase_spi.git", tag = "dev-20261108170744-52946639a23a" }
 # OMN-26286: omnimemory moves to dev-20261120144838-db14a337f1ab, which locks the core tag above (omnibase-core dev-20261120075721-2a9efbda3548).
 # OMN-26615: omnimemory moves to dev-20261202100933-83d95419c354, which locks the core tag above (omnibase-core dev-20261129034636-6b3bad5d9476, omnimemory#757); the tag it replaces locked dev-20261120075721-2a9efbda3548 and uv refused the two as conflicting URLs for omnibase-core.
-omninode-memory = { git = "https://github.com/OmniNode-ai/omnimemory.git", tag = "dev-20261202100933-83d95419c354" }
+# OMN-26961: omnimemory moves to dev-20261208050331-f30683f19eb5, the first omnimemory dev tag that locks the core tag above (dev-20261206152635-2c741fd4bdc5); the tag before it locked dev-20261205023958-9acdcef5dcf8 and uv refused the two as conflicting URLs for omnibase-core. It carries omnimemory#759 (supabase dropped so websockets 17.4 locks).
+omninode-memory = { git = "https://github.com/OmniNode-ai/omnimemory.git", tag = "dev-20261209104941-09830d9ac799" }
 # OMN-13878: omnibase-core now resolves from PyPI (its git-source override was
 # removed). The version-range overrides below already target the released
 # artifacts: core>=0.46.7,<0.47.0.
@@ -2144,7 +2175,7 @@ override-dependencies = [
     # OMN-26115: floor raised 0.47.60 -> 0.47.74, the first release without
     # omnibase_core.cli.cli_run_node.run_node_in_process (core#2335 removed it) and with
     # ModelRunNodeHosted.run, which the onex setup CLI calls. Raised in BOTH places.
-    "omnibase-core>=0.47.75,<0.48.0",
+    "omnibase-core>=0.47.91,<0.48.0",
     # OMN-23518: floor raised 0.23.3 -> 0.23.15, the release whose notes list the lane process
     # wire models (omnibase_spi CHANGELOG v0.23.15, "Included Since v0.23.14": ProtocolLaneProcessRunner
     # and lane process wire models) the floor fill orchestrator imports from
@@ -2209,7 +2240,8 @@ override-dependencies = [
     # declaration shape the contract topic graph reads), so omnimarket's golden
     # chains resolve a topic through the one fixture in omnibase_infra. 0.38.75
     # also carries migration 0003 (infra#5036), so the dev-tag git source is gone.
-    "omnibase-infra>=0.38.75,<0.39.0",
+    # The shared MCP HTTP mount needs mcp_tool_bus_route and create_mounted_app.
+    "omnibase-infra>=0.38.90,<0.39.0",
     # OMN-26984: websockets SFTY-20261030-22035 affects <17.4. realtime 2.31.0 (supabase, via omninode-memory) declares websockets<16, which
     # made the patched release unlockable and the dated exception in config/safety-policy.yml expired on 2026-12-06. The override decides
     # the resolve for that transitive consumer; the exception is not extended.

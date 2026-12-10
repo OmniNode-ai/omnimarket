@@ -4,7 +4,7 @@ inputs:
 - path: src/omnimarket/nodes/node_exemplar_registry_reconcile_compute/handlers/handler_exemplar_registry_reconcile.py
   sha256: 9f9251ddf97b4b075770859047c3e54f21d3d6c8bfa7b3c4885088d8ed953374
 - path: tests/nodes/node_exemplar_registry_reconcile_compute/test_sampled_revocation.py
-  sha256: 016df6727e5be50c40d470d0409ef0a7ed8fbf38768c28141601b6750438f215
+  sha256: f457ad76e4c5b3f7a27a23f1aa99c41a577d2b1b2e5d031b87847dc844df10c2
 - path: src/omnimarket/configs/work_contracts/history/dod-OMN-21090-18.json
   sha256: 9e2ae0929243cc51fd3a4cbff4407438436dc209ac5ec7580318e602c5af6ae0
 - path: src/omnimarket/configs/work_contracts/history/dod-OMN-21090-18.base.txt
@@ -32,7 +32,7 @@ acceptance:
     - '{answer}'
     environment:
       path: uv.lock
-      sha256: ff94ce664f452ffe17abce6ee28afc695f85905c8537e399d437635671b07bbc
+      sha256: 059c0f52d02ad026d25a5ebdad71afa1d2e37d9e0042a24e5ce241a1faff2caa
     expected_exit: 0
     ticket: OMN-21090
     evidence_id: dod-omn21090-ac4-sampled-exemplar-revocation

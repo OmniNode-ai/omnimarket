@@ -147,3 +147,12 @@ dod_evidence:
       - check_type: test_passes
         check_value: env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/handlers/bus_binding/test_bus_binding_outbox_refused_wired.py -q --no-cov --tb=line -k the_replay_settles_the_two_recorded_rows_and_appends_nothing
         cwd: .
+  - id: dod-omn21959-actor-recovery-backoff-provisioning
+    description: AC3 replays a TimeoutError row followed by a healthy read through the actor (resolved after doubling backoff, outbox replayed once), a never-healthy read (one emitted row after all attempts), and the no-identity row (one provisioning MSG per machine, no queue row, no retry).
+    source: manual
+    binds_ac:
+      - AC3
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_bus_binding_reducer/test_bus_binding_exception_actor_recovery.py -q --no-cov --tb=line
+        cwd: .

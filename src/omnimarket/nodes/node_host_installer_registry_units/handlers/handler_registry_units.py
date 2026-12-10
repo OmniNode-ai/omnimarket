@@ -44,6 +44,7 @@ from omnimarket.handlers.rules_unit_roots import (
     pinned_plugin_cache_version,
     under_worktrees,
 )
+from omnimarket.handlers.venv_build_aside import fingerprint, refresh_aside
 from omnimarket.models.overlay_keys import ModelLabHostsTable
 from omnimarket.nodes.node_host_installer_registry_units.handlers.dev_host_unit import (
     Applier,
@@ -742,7 +743,14 @@ class HandlerRegistryUnits:
         rendered = [
             f"{name}={value}" for name, value in self.environment(request, unit).items()
         ]
-
+        # OMN-19998: ``uv run`` syncs <project>/.venv in place, and a process importing mid-sync fails with
+        # ModuleNotFoundError. A project with a lock gets its environment built beside the live one and swapped in; the
+        # probe then runs against it without syncing.
+        managed = fingerprint(project, python) is not None
+        if managed:
+            failed = refresh_aside(self.run, uv, python, project)
+            if failed is not None:
+                return failed
         live = canonical and (project / ".venv" / "bin" / "python").exists()
 
         def check(argv: list[str]) -> subprocess.CompletedProcess[str]:
@@ -753,7 +761,7 @@ class HandlerRegistryUnits:
                     uv,
                     "run",
                     "--frozen",
-                    *(["--no-sync"] if live else []),
+                    *(["--no-sync"] if managed or live else []),
                     "--python",
                     python,
                     "--project",
@@ -1217,6 +1225,48 @@ class HandlerRegistryUnits:
             )
         return f"EnvironmentFile=-{self.systemd_value(path)}"
 
+    def store_reader(
+        self, request: ModelRegistryUnitsRequest, unit: dict[str, Any]
+    ) -> str:
+        """The words that start the unit's program through the host store reader, else an empty string (OMN-27054).
+
+        A unit declaring ``store_environment`` takes the names it asks for from store keys under the host prefix and
+        starts its program only when every name answers; it carries no value and no environment file, so one that
+        declares both is refused. The prefix is the request's ``host_name`` upper-cased, and an install naming none is
+        refused rather than guessed.
+        """
+        store = unit.get("store_environment")
+        if not store:
+            return ""
+        if unit.get("environment_file"):
+            raise ValueError(
+                f"{unit['label']} declares store_environment and an environment_file; the store names replace the file"
+            )
+        prefix = re.sub(r"[^A-Z0-9]+", "_", request.host_name.upper()).strip("_")
+        if not prefix:
+            raise ValueError(
+                f"{unit['label']} reads its settings from store keys under the host prefix: the request names no host_name"
+            )
+        words = [
+            str(store["interpreter"]),
+            str(store["reader"]).replace("{registry_root}", request.registry_root),
+            f"{request.home}/{store['identity_file']}",
+            "--folder",
+            str(store["folder"]),
+            "--timeout-seconds",
+            str(store["timeout_s"]),
+            *(
+                f"{name}={str(key).replace('{host_prefix}', prefix)}"
+                for name, key in store["names"].items()
+            ),
+            "--",
+        ]
+        if any(
+            not NAME.fullmatch(w.split("=")[0]) for w in words[7:-1]
+        ) or PLACEHOLDER.search(" ".join(words)):
+            raise ValueError(f"{unit['label']} store_environment names are malformed")
+        return " ".join(f'"{self.systemd_value(w)}"' for w in words) + " "
+
     def kill_mode(self, unit: dict[str, Any]) -> str:
         """The KillMode line of a systemd unit that declares one, else nothing.
 
@@ -1322,6 +1372,7 @@ class HandlerRegistryUnits:
         service = service.replace(
             "__ENVIRONMENT_FILE__", self.environment_file(request, unit)
         )
+        service = service.replace("__STORE_READER__", self.store_reader(request, unit))
         service = service.replace(
             "__KILL_MODE__", self.kill_mode(unit) + self.cpu_quota(unit)
         )

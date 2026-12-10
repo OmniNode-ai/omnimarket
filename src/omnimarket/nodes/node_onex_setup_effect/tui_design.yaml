@@ -116,8 +116,11 @@ shortcuts:
   - {path: [resume], action: resume, help: "Go back to a past task and read its answer."}
   - {path: [settings], action: settings, help: "Your account, look and notifications."}
   - {path: [theme], action: themes, help: Pick a colour theme with a live preview.}
+  # /update runs onex update's own handler (OMN-25070 amendment 6, AC33).
+  - {path: [update], action: update, help: "Update onex; settings and login stay."}
   - {path: [login], action: login, help: "Sign in to OmniNode in your browser, or with a code."}
   - {path: [logout], action: logout, help: Sign out of OmniNode on this computer.}
+  - {path: [debug], action: debug, help: "Show or hide the debug drawer: the running task's log lines and steps (also F2)."}
   - {path: [clear], action: clear, help: Clear the output.}
   - {path: [help], action: help, help: Show keys and how commands work.}
   - {path: [quit], action: quit, help: Leave the TUI.}
@@ -135,6 +138,7 @@ customer_commands:
   - [resume]
   - [settings]
   - [theme]
+  - [update]
   - [login]
   - [logout]
   - [clear]
@@ -539,6 +543,96 @@ tabs:
 # Every word the /config, /model and /delegation screens show; {name} parts
 # are filled in. The screens hold no sentence of their own (OMN-23413 AC27).
 words:
+  # OMN-26620 amendment 25 (AC167, AC170): the onex CLI's plain failure sentences, said by
+  # omnimarket.handlers.cli_failure. Each says what is wrong, then the fix; the raw text goes to
+  # ~/.onex/logs/onex.log. One block per command group, each under its own marker line.
+  cli_failed_try_doctor: "That did not work. Run onex doctor to see why, then try again."
+  cli_failed_read_file: "onex could not read {file}. Check that it is there and readable, then try again."
+  # a25 words: settings and plugins
+  settings_value_not_json: 'The value you gave onex CLI is not JSON. Write it as JSON, for example ["a"] or true, then run the command again.'
+  settings_unknown_key: "onex CLI cannot set {key} for the overlay {overlay}. Run onex settings list to see the settings it can set."
+  settings_value_not_mapping: "The setting {key} takes a mapping of settings. Give it as a JSON object, then run the command again."
+  settings_no_value: "The store holds no value of {key} for the overlay {overlay}. Run onex settings list to see what is set."
+  settings_setter_failed: "The setting was not changed. Run onex doctor to check the bus and the store, then try again."
+  settings_overlay_file_shape: "The setting was saved, but the local overlay file for {overlay} does not hold settings by name. Fix that file, then run the command again."
+  settings_overlay_file_unusable: "The setting was saved, but onex CLI could not read or rewrite its local overlay file. Check that the file is valid and writable, then run the command again."
+  settings_store_unreachable: "onex CLI could not read the settings store. Run onex doctor to check the bus and the store, then try again."
+  settings_bootstrap_unnamed: "onex CLI does not know the host's bootstrap file. Name it with --bootstrap-file or ONEX_BOOTSTRAP_FILE, or set bootstrap_file in the node_settings_store_provision_effect overlay."
+  settings_bootstrap_unreadable: "onex CLI could not use the host's bootstrap file. Check that it is there, readable, and holds only binding names, then try again."
+  settings_seed_failed: "onex CLI could not seed the settings store. Run onex doctor to check the bus and the store, then run the seed again."
+  settings_intake_missing: "The intake file has no value for {binding}. Add a {binding}= line to the intake file, then run the command again."
+  settings_intake_unreadable: "onex CLI could not read the intake file you named. Check that it is there and readable, then try again."
+  settings_file_not_written: "onex CLI could not write the file you named. Check that its folder is there and writable, then try again."
+  plugins_registry_invalid: "onex CLI could not read the plugin manifests or the setup_plugins section of ~/.onex/config.yaml. Run onex doctor to see why, fix what it names, then try again."
+  plugins_unknown: "onex CLI has no plugin called {plugin}. Run onex plugins list to see the plugins you have."
+  plugins_change_refused: "onex CLI could not turn {plugin} {state}. Run onex plugins list to see its state and what it needs, then try again."
+  plugins_selection_invalid: "That plugin choice is not valid. Run onex plugins list and name one of the plugins it shows."
+  plugins_command_invalid: "The plugin {plugin} has a command onex CLI cannot load. Update or reinstall the plugin, or turn it off with onex plugins disable {plugin}."
+  plugins_package_name: "onex CLI installs a Python capability package or wheel. Name one, and use that host's own installer for source checkouts and other plugin formats."
+  plugins_no_capability: "The installed package declares no onex.setup capability, so no plugin was turned on. Remove the package with onex plugins uninstall, or install one that has a capability."
+  plugins_builtin_uninstall: "Built-in capabilities cannot be uninstalled separately. Turn {plugin} off with onex plugins disable {plugin}."
+  plugins_package_shared: "That package also owns the plugins {siblings}. Turn them off with onex plugins disable, then remove the package with onex plugins uninstall."
+  plugins_removal_failed: "onex CLI turned the plugin off but could not remove its package. Remove it with onex plugins uninstall, or run onex doctor to see why."
+  # a25 words: secret and model keys
+  secret_bus_lane_failed: "The onex CLI could not open the bus lane {lane}. Set KAFKA_BOOTSTRAP_SERVERS or fix the host's ledger_bus_lane, then try again."
+  secret_bus_opener_changed: "The onex CLI could not open its bus lane because this onex CLI is out of date. Update onex, then try again."
+  secret_reader_not_configured: "The onex CLI has no reader set up for captured secrets on this computer. Add a captured_secret_store block to ~/.onex/config.yaml, then try again."
+  secret_captured_request_invalid: "The onex CLI could not use that reference or accessor. Give a reference and an accessor name, then try again."
+  secret_credentials_file_refused: "The onex CLI could not use ~/.onex/credentials.json. Check that it is valid and run chmod 600 ~/.onex/credentials.json, then try again."
+  secret_review_gateway_options: "The onex CLI could not use those review-gateway options. Check --model, --bind and the other options, then try again."
+  secret_catalog_not_recorded: "The onex CLI stored the key as {ref}, but could not record it in this computer's catalog. Run the same onex secret register-tenant-key command again so the review gateway on this host can see it."
+  secret_captured_not_configured: "The onex CLI has no writer set up for captured secrets on this computer. Add a captured_secret_store block to ~/.onex/config.yaml, then try again."
+  secret_captured_misconfigured: "The onex CLI could not use the captured_secret_store settings. Check ~/.onex/config.yaml, run chmod 600 ~/.onex/credentials.json, then try again."
+  secret_captured_unreachable: "The onex CLI could not reach the secret store. Check your network connection, then try again."
+  secret_captured_login_refused: "The onex CLI could not sign in to the secret store. Check the writer settings in ~/.onex/config.yaml, then try again."
+  secret_captured_write_failed: "The onex CLI could not save the value to the secret store. Run onex doctor to see why, then try again."
+  model_key_plan_barred: "Nothing was stored. {reason}"
+  model_key_pending_unreadable: "The onex CLI could not read the Credentials-page updates saved in {file}. Nothing was applied or dropped. Inspect the file, and remove it only if the page already shows what it should."
+  model_key_pending_not_applied: "The onex CLI could not apply the Credentials-page updates waiting in {file}. They are kept. Run onex secret list again once the store is readable."
+  model_key_page_not_updated_saved: "{ref} is {done}, but the onex CLI could not update the Credentials page. The update is saved in {file}; run onex secret list to apply it."
+  model_key_page_not_updated_lost: "{ref} is {done}, but the onex CLI could not update the Credentials page, and could not save the update to {file} either. Set or delete the key again so the page shows it correctly."
+  # a25 words: model setup
+  model_setup_overlay_unreadable: "onex could not read {file}. Check that it is there and readable, then run the command again."
+  model_setup_overlay_invalid: "onex cannot understand {file}. Fix it or move it aside, then run the command again."
+  model_setup_overlay_edit_by_hand: "onex cannot change {file} without altering its other entries. Add the local-url backend to it by hand, then run the command again."
+  model_setup_overlay_unbound: "BIFROST_CONTRACT_PATH is set without BIFROST_OVERLAY_PATH, so delegation reads no overlay file and a local model written to {file} would never be called. Set BIFROST_OVERLAY_PATH to the overlay file to write, then run the command again. Nothing was changed."
+  model_setup_default_unavailable: "onex CLI has no usable default model for {provider}: {setting} is missing or broken in <root>/{node}/overlay.yaml under ONEX_SKILL_OVERLAY_ROOTS, and {env} is not set. Fix that overlay, or choose a model yourself: onex models add {provider} --model <model id>."
+  model_setup_overlay_unwritable: "onex CLI could not write {file}. Check that you can write to it, then run the command again."
+  # a25 words: metering, local and dashboard
+  metering_store_missing: "onex has no delegation records yet, so there is nothing to report. Run onex delegate once to create them, then try again."
+  metering_store_unreadable: "onex could not read its delegation records, so no metering can be reported. Run onex doctor to see why, then try again."
+  local_identity_absent: "This install has no tenant identity yet. Run onex local init once to create it."
+  local_identity_malformed: "This install's recorded tenant identity is not valid. Run onex local init --tenant-id with the identity your existing records carry."
+  local_identity_conflict: "This install already has a tenant identity, and it cannot be changed. Run onex local init without --tenant-id to keep it."
+  local_tenant_id_not_uuid: "The --tenant-id you gave is not a UUID. Run onex local init --tenant-id again with a UUID, or leave --tenant-id out."
+  lane_file_differs: "A different runtime lane file is already in place at {file}, and onex local init does not overwrite it. Move that file aside, then run onex local init again."
+  lane_file_readable_by_others: "The runtime lane file {file} can be read by other users, and onex only reads a private file. Run chmod 600 {file}, then run onex local init again."
+  lane_config_unreadable: "onex could not read {file}. Check that it is valid, or move it aside, then run onex local init again."
+  lane_config_source_taken: "{file} already selects another source for the overlay, and onex local init will not change it. Remove its config_source line, then run onex local init again."
+  dashboard_bind_format: "The dashboard bind setting must look like host:port, for example 127.0.0.1:8080. Fix dashboard.bind in your overlay file, then start the dashboard again."
+  dashboard_bind_port: "The dashboard bind port must be a number from 0 to 65535. Fix dashboard.bind in your overlay file, then start the dashboard again."
+  dashboard_bind_reserved: "The dashboard cannot use port {port}, because another onex service owns it. Choose a different port in dashboard.bind, then start the dashboard again."
+  dashboard_bind_host: "The dashboard can only listen on this computer. Set dashboard.bind to a local address such as 127.0.0.1:8080, then start the dashboard again."
+  local_store_unreadable: "onex could not read or write its tenant identity records. Run onex doctor to see why, then run onex local init again."
+  dashboard_overlay_unreadable: "The dashboard settings file could not be read. Check that it is valid YAML text, then start the dashboard again."
+  # a25 words: setup and update
+  setup_runtime_failed: "onex setup could not finish its steps. Run onex doctor to see why, then run onex setup again."
+  update_installed_elsewhere: "uv finished, but this onex is still {now}, because the new version went to a different place. Run the installer again: {line}"
+  update_new_install_broken: "onex {target} was installed, but one of its commands cannot start. Run the installer again to repair it: {line}"
+  update_not_a_release: "The version you named is not a release version. Run onex update --to with a version such as 0.0.4, or leave --to out for the latest."
+  update_latest_unread: "Could not read the latest onex version from the package index. Check your connection, then run onex update again. Nothing was changed."
+  update_target_unread: "Could not read onex {target} from the package index. Check the version and your connection, then run onex update again. Nothing was changed."
+  update_install_failed_kept: "uv could not install onex {target}, and onex {now} is still installed. Check your connection, then run onex update again."
+  update_install_failed_gone: "uv could not install onex {target}, and no onex is installed now. Run the installer again: {line}"
+  update_details_log: "Details: ~/.onex/{log}"
+  update_added_package_unsupported: "The package {package} was added to onex from a local or git source, which an update would lose. Remove it first, then add it again after the update."
+  update_socks_proxy: "onex update cannot use your SOCKS proxy, and nothing was changed. Unset the variable that sets it (ALL_PROXY, all_proxy, HTTPS_PROXY or https_proxy), or update with the installer: {line}"
+  update_uv_too_old: "The uv on your PATH is older than {minimum}. Run the installer to update onex: {line}"
+  update_uv_missing: "uv was not found. Run the installer to update onex: {line}"
+  update_not_ours: "This onex was not installed by the onex installer, so onex update leaves it as it is. Update it the way you installed it, or remove it and run: {line}"
+  # a25 words: stack stop
+  stack_stop_failed: "The stack did not stop. Check that Docker is running, then run onex stack stop again."
+  # a25 words: end
   answered_in: "answered in {seconds} s"
   # /resume (OMN-26620 AC32).
   page_resume: Resume
@@ -1487,8 +1581,39 @@ words:
   button_stop: Stop
   # A task typed on the main screen.
   delegating: "delegating…"
+  # The debug drawer (OMN-19998): the delegate command's own log lines and,
+  # once it ends, the receipt's attempts.
+  debug_title: "Debug · F2 or /debug hides"
+  debug_empty: "Nothing yet: the command has not written a line."
+  debug_log_line: "+{seconds}s  {line}"
+  debug_step_status: "{step} · {seconds}s"
+  debug_attempt: "attempt {n}: {backend} ({model}) {kind} → {decision}: {reason}"
+  delegation_failed: "delegation failed: {reason}"
   no_answer: "no answer"
   task_running: "a task is still running: esc or ctrl+c cancels it"
+  # /update and the daily notice (OMN-25070 amendment 6, AC33): the words of
+  # onex update and the installer.
+  update_available: "onex {version} is available. Type /update to update."
+  update_installed: "Installed version: onex {version}."
+  # The question reads as the mock-up's terminal line: "Update to onex X? [Y/n]",
+  # Y and n being the two keys (Enter is Y); the answer stays in the output.
+  update_question: "Update to onex {version}? ["
+  update_key_yes: "Y"
+  update_key_no: "/n"
+  update_key_close: "]"
+  update_answered_yes: "Update to onex {version}? [Y/n] y"
+  update_answered_no: "Update to onex {version}? [Y/n] n"
+  update_not_now: "Nothing was changed."
+  update_updating: "Updating onex to version: {version}"
+  # One bar, redrawn in place while uv runs; it only moves forward.
+  update_bar_cell: "■"
+  update_bar_label: " {percent}%"
+  update_done: "Updated to onex {version}. Your settings and login stay."
+  update_current: "Version {version} already installed"
+  update_ahead: "onex {installed} is newer than {target}; nothing was changed."
+  update_restart: "Restart onex to use it."
+  update_restart_now: "[R] Restart now"
+  update_restart_later: "[L] Later"
   task_cancelled: "cancelled after {seconds}s"
   unreadable_command: "could not read that command: {error}"
   exit_code: "exit {code}"
@@ -1658,6 +1783,7 @@ keys:
       - ["tab", "complete a command"]
       - ["alt+↑↓", "move between answers"]
       - ["c", "copy the answer you moved to"]
+      - ["f2", "show or hide the debug drawer"]
       - ["esc", "close the / menu, or stop a task"]
   - title: Providers
     page: config
@@ -1872,6 +1998,10 @@ icons:
       nerd: "\uf1fc"
       fallback: "◐"
       ascii: "t"
+    cmd_update:
+      nerd: "\uf019"
+      fallback: "↓"
+      ascii: "u"
     cmd_login:
       nerd: "\uf090"
       fallback: "→"
@@ -1941,7 +2071,7 @@ palette:
   more: "↓ {count} more"
   themes_title: Themes
   themes_help: Pick a colour theme
-  icon_commands: [config, model, delegation, dashboard, docker, doctor, resume, settings, theme, login, logout, clear, help, quit]
+  icon_commands: [config, model, delegation, dashboard, docker, doctor, resume, settings, theme, update, login, logout, clear, help, quit]
   hints:
     config: providers, keys and models
     model: pick the model to try first
@@ -1952,6 +2082,7 @@ palette:
     resume: go back to a past task
     settings: account, look and notifications
     theme: pick a colour theme
+    update: update onex
     login: sign in to OmniNode
     logout: sign out of OmniNode
     clear: clear the screen
@@ -2068,6 +2199,15 @@ messages:
 # and code, and the test checks onex has them. Older entries name commands onex no
 # longer has in plain words, never as markers.
 changelog:
+  - version: "0.0.4"
+    summary: Install, update and remove onex in one line, and run your own stack in Docker.
+    changes:
+      - "A new one-line installer with a progress bar. It always installs the latest onex, and every detail goes to ~/.onex/install.log."
+      - "onex update brings onex up to date in place and keeps your settings. Inside the onex TUI, [[cmd:/update]] does the same."
+      - "onex uninstall removes onex. Add --all to remove your settings and sign-in too, or --dry-run to see what would go first."
+      - "onex stack runs your own OmniNode stack in Docker: start, stop, restart, status, logs and reset. The [[cmd:/docker]] page does the same."
+      - "Your stack's data stays across restarts, onex starts Docker for you when it is not running, and reset asks you to type reset first."
+      - "When a command fails, onex says what went wrong in one plain sentence with how to fix it."
   - version: "0.0.3"
     summary: A new layout for the onex TUI, and every page reworked.
     changes:
