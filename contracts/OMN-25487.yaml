@@ -122,6 +122,8 @@ dod_evidence:
 - id: dod-omn25487-closer-tick-budget-cursor
   description: 'The scheduled closer tick stops at its budget (a slow verify ends the tick early) and the next tick resumes at the tickets the last tick did not start; the dev tick ran 920 to 1013 s against the 600 s runtime dispatch deadline.'
   source: manual
+  binds_ac:
+  - AC3
   checks:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_ticket_closer_scheduled_effect/test_tick_budget_cursor.py -q --no-cov -m unit -p no:randomly

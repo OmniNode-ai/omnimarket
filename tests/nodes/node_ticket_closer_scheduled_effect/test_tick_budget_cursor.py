@@ -11,7 +11,7 @@ start come first on the next tick (a cursor over the candidate list, reset once 
 
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 import pytest
 
@@ -50,7 +50,7 @@ class _Source:
             for n in range(1, count + 1)
         ]
 
-    def candidates(self, now, limit):  # type: ignore[no-untyped-def]
+    def candidates(self, now: datetime, limit: int) -> list[ModelCloserCandidate]:
         return list(self.found)
 
 
