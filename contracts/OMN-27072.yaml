@@ -8,7 +8,7 @@ summary: >-
   holds (a new bus route in its overlay, the default) in place of the platform's ledger query command, which hides that
   login and ended every tick with ProtocolConfigurationError. A reader that cannot be configured refuses by naming the
   setting it lacks.
-delivers: ["AC1", "AC2"]
+delivers: ["AC3"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -21,6 +21,12 @@ requirements:
         statement: "AC1: a red-first test built from the recorded ProtocolConfigurationError text of the scan (fixture path under the omnimarket node tests) fails on main and passes once the scan resolves its ledger reader configuration -- falsifier: uv run pytest tests -q -k check_change_scan_ledger_read"
       - id: "AC2"
         statement: "AC2: when the ledger reader setting is absent the scan refuses with an error that names the setting, and never prints the bare ProtocolConfigurationError -- falsifier: uv run pytest tests -q -k check_change_scan_missing_ledger_setting"
+  - id: "req-omn27072-defect-scan-ssh-host"
+    statement: >-
+      The delegation_events defect scan resolves the dev lane host from the settings store, or refuses naming the setting it lacks.
+    acceptance:
+      - id: "AC3"
+        statement: "AC3: the delegation_events defect scan reads events_source.ssh_host from its overlay through the settings store and, with neither it nor the bootstrap variable, refuses naming both -- falsifier: uv run pytest tests/nodes/node_delegation_events_defect_scan_effect/test_ssh_host_from_store.py -q"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -63,9 +69,10 @@ dod_evidence:
     description: >-
       The delegation_events defect scan reads the dev lane host from the events_source.ssh_host setting of its overlay as the
       settings store holds it, keeps the named variable as the bootstrap route, and with neither refuses naming the overlay
-      setting and the variable (it read ssh-host-variable-unset on the dev lane host). It binds no acceptance criterion; the
+      setting and the variable (it read ssh-host-variable-unset on the dev lane host). It binds AC3; the
       Lab line of the pull request carries the scan's run on a lab host.
     source: "manual"
+    binds_ac: ["AC3"]
     execution_scope: "local_done_gate"
     checks:
       - check_type: "test_passes"
