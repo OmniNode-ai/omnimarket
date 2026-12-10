@@ -43,6 +43,8 @@ _SET = {
     "resume": ("↺", "\uf1da", "r"),  # AC32
     "settings": ("≣", "", "s"),
     "theme": ("◐", "", "t"),
+    # Amended 2026-12-08 (OMN-25070 amendment 6, AC33): /update after /theme.
+    "update": ("↓", "\uf019", "u"),
     "login": ("→", "", ">"),
     "logout": ("←", "", "<"),
     "clear": ("⌫", "", "-"),
@@ -69,7 +71,8 @@ def test_every_customer_command_has_icon_in_each_mode(mode: str) -> None:
     """CI1."""
     names = _names()
     # AC48: /metering is no longer listed; it opens the Dashboard's Usage panel.
-    assert len(names) == 14
+    # Amended 2026-12-08 (OMN-25070 amendment 6, AC33): /update after /theme.
+    assert len(names) == 15
     icons = _icons(_MODES[mode])
     assert set(icons) == set(names), set(names) - set(icons)
     column = list(_MODES).index(mode)
@@ -106,7 +109,7 @@ async def _ready() -> ModelTuiStatus:
 async def test_palette_names_aligned(
     mode: str, size: tuple[int, int], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """CI4: all 14 /names start in one cell column, each after its own icon."""
+    """CI4: all 15 /names start in one cell column, each after its own icon."""
     design = tui_design()
     switched = design.model_copy(
         update={"icons": design.icons.model_copy(update={"mode": mode})}
@@ -119,7 +122,8 @@ async def test_palette_names_aligned(
         await settle(pilot)
         palette = app.query_one("#palette", OptionList)
         # AC48: /metering is no longer listed; it opens the Dashboard's Usage panel.
-        assert palette.option_count == 14
+        # Amended 2026-12-08 (OMN-25070 amendment 6, AC33): /update after /theme.
+        assert palette.option_count == 15
         columns: dict[str, int] = {}
         for at in range(palette.option_count):
             option = palette.get_option_at_index(at)
