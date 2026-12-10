@@ -81,3 +81,12 @@ dod_evidence:
   checks:
   - check_type: command
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26624 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lab_placement_compute/test_red_check_priority.py tests/nodes/node_lab_fill_effect/test_red_check_order_lab_fill.py -q --no-cov
+- id: dod-omn26624-ac3-fill-order-and-narrowed-selection
+  description: 'AC3: the lab fill red-check order holds with the placement contract declaring only the lab-work runner as its caller, and the remote-lane placement change still selects a narrowed test set (test_red_check_order_lab_fill.py, test_pr_code_change_is_narrowed)'
+  source: manual
+  binds_ac:
+  - AC3
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_lab_fill_effect/test_red_check_order_lab_fill.py tests/ci/test_queue_run_once_omn19998.py -k "red_check or narrowed" -q -n 0 --no-cov -p no:cacheprovider -p no:randomly
+    cwd: .
