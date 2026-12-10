@@ -64,31 +64,29 @@ class HandlerRetentionLedgerRows:
         cited = {n for row in rows for n in names.intersection(_ROW_TOKEN.findall(row))}
         return ModelRetentionLedgerRowsResult(cited_names=frozenset(cited))
 
-
-def cited_names(
-    entry: FileRetentionEntry,
-    files: list[Path],
-    now: dt.datetime,
-    rows_reader: ProtocolRowsReader,
-) -> tuple[frozenset[str], ModelRetentionReferencesResult | None, str]:
-    """Return (cited names, reference reader snapshot, error) for one retention entry."""
-    references = None
-    if entry.reference_paths:
-        try:
-            references = HandlerRetentionReferences().handle(
-                ModelRetentionReferencesRequest(
-                    patterns=entry.reference_paths,
-                    names=tuple(file.name for file in files),
+    def cited_names(
+        self, entry: FileRetentionEntry, files: list[Path], now: dt.datetime
+    ) -> tuple[frozenset[str], ModelRetentionReferencesResult | None, str]:
+        """Return (cited names, reference reader snapshot, error) for one retention entry."""
+        references = None
+        if entry.reference_paths:
+            try:
+                references = HandlerRetentionReferences().handle(
+                    ModelRetentionReferencesRequest(
+                        patterns=entry.reference_paths,
+                        names=tuple(file.name for file in files),
+                    )
                 )
+            except OSError as exc:
+                return frozenset(), None, f"reference readers: {exc}"
+        rows = self.handle(
+            ModelRetentionLedgerRowsRequest(
+                reader=entry.ledger_rows_reader,
+                files=tuple(str(file) for file in files),
+                now=now,
             )
-        except OSError as exc:
-            return frozenset(), None, f"reference readers: {exc}"
-    rows = HandlerRetentionLedgerRows(rows_reader).handle(
-        ModelRetentionLedgerRowsRequest(
-            reader=entry.ledger_rows_reader,
-            files=tuple(str(file) for file in files),
-            now=now,
         )
-    )
-    cited = rows.cited_names | (references.cited_names if references else frozenset())
-    return frozenset(cited), references, rows.error
+        cited = rows.cited_names | (
+            references.cited_names if references else frozenset()
+        )
+        return frozenset(cited), references, rows.error

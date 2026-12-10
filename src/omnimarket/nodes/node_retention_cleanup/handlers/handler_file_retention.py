@@ -49,8 +49,8 @@ import yaml
 
 from omnimarket.handlers.ledger_rows_via_node import read_ledger_rows_range_via_node
 from omnimarket.nodes.node_retention_cleanup.handlers.handler_retention_ledger_rows import (
+    HandlerRetentionLedgerRows,
     ProtocolRowsReader,
-    cited_names,
 )
 from omnimarket.nodes.node_retention_cleanup.handlers.handler_retention_references import (
     HandlerRetentionReferences,
@@ -376,11 +376,12 @@ class NodeFileRetention:
         cutoff = (request.now - dt.timedelta(days=entry.keep_days)).timestamp()
         units = _units(root, entry)
         before = sum(u.bytes for u in units)
-        cited, references, cite_error = cited_names(
+        cited, references, cite_error = HandlerRetentionLedgerRows(
+            self._rows_reader or read_ledger_rows_range_via_node
+        ).cited_names(
             entry,
             [file for unit in units for file in unit.files],
             request.now,
-            self._rows_reader or read_ledger_rows_range_via_node,
         )
         if cite_error:
             return FileRetentionItemResult(
