@@ -137,6 +137,15 @@ class ModelObservabilityAlerts(_Frozen):
     reading_stale_minutes: int = Field(gt=0)
 
 
+class ModelObservabilityPublish(_Frozen):
+    """Where the scheduled readback is published: the bus, its lane and the timeout of one publication."""
+
+    bus: Literal["inmemory", "kafka"]
+    bus_lane: NonEmptyStr
+    kafka_bootstrap: NonEmptyStr | None = None
+    timeout_s: float = Field(gt=0)
+
+
 class ModelObservabilityOverlay(_Frozen):
     ticket: NonEmptyStr
     observer_host: NonEmptyStr
@@ -155,6 +164,8 @@ class ModelObservabilityOverlay(_Frozen):
     prometheus: ModelObservabilityPrometheus
     grafana: ModelObservabilityGrafana
     alerts: ModelObservabilityAlerts
+    # Unset: a readback prints and publishes nothing. Set: a readback run with publish puts its result on the bus.
+    publish: ModelObservabilityPublish | None = None
 
     @model_validator(mode="after")
     def _observer_is_a_target(self) -> ModelObservabilityOverlay:
