@@ -114,13 +114,13 @@ dod_evidence:
     check_value: uv run --frozen pytest tests/ci/test_nightly_record_schedule.py tests/test_handler_routing_boot_resolvable.py tests/unit/nodes/node_onex_setup_effect/test_fast_keys.py tests/unit/cli/test_local_recheck_omn26620.py tests/unit/cli/test_omn17099_register_tenant_key.py -q --no-cov -n 0 -p no:randomly
     cwd: .
 - id: dod-omn26270-workflow-escalates
-  description: 'AC2, for this change: a diff of only the nightly workflow file (a non-data file under .github) still takes the full suite (reason test_infrastructure) and is never narrowed by the data-only rule, under the shipped adjacency file. The AC5 bindings of the two nightly items are retired below because the live ticket no longer carries AC5; those items stay and still run.'
+  description: 'AC2, for this change: a diff of only the nightly workflow file (a non-data file under .github) still takes the full suite (reason test_infrastructure) and is never narrowed by the data-only rule, under the shipped adjacency file. The same check also runs the nightly shard budget test, so the full suite this escalation takes completes inside its shard budget: the workflow_yaml test alone passes at the merge base, and the budget test file is absent there. The AC5 bindings of the two nightly items are retired below because the live ticket no longer carries AC5; those items stay and still run.'
   source: manual
   binds_ac:
   - AC2
   checks:
   - check_type: test_passes
-    check_value: uv run --frozen pytest tests/nodes/node_test_selection_selector_compute/test_data_only_selection.py -q --no-cov -n 0 -p no:randomly -k "workflow_yaml"
+    check_value: uv run --frozen pytest tests/nodes/node_test_selection_selector_compute/test_data_only_selection.py -q --no-cov -n 0 -p no:randomly -k "workflow_yaml or shard_budget or matrix_lists or later_run or collect_is_followed" tests/ci/test_nightly_full_suite_shard_budget.py
     cwd: .
   supersedes_ac_binding:
     - item: "dod-omn26270-nightly-shard-budget"
