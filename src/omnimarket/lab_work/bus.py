@@ -78,6 +78,7 @@ DEFAULT_TOOLS = (
     "git",
     "uv",
     "gh",
+    "gh-login",
     "claude",
     "claude-login",
     "crush",
