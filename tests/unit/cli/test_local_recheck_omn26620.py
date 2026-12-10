@@ -17,6 +17,9 @@ Failure modes:
 from __future__ import annotations
 
 import json
+import socket
+import struct
+import sys
 import threading
 import time
 from collections.abc import Iterator
@@ -71,26 +74,50 @@ class _Server:
         self.models: list[str] = [_A, _B]
         self.asked: list[str] = []
         self.delay = 0.0
+        self.release = (
+            threading.Event()
+        )  # set at teardown: no handler outlives its test
         server = self
 
         class Handler(BaseHTTPRequestHandler):
             def do_GET(self) -> None:
                 server.asked.append(self.path)
-                time.sleep(server.delay)
+                server.release.wait(server.delay)
                 body = json.dumps(
                     {"object": "list", "data": [{"id": m} for m in server.models]}
                 ).encode()
-                self.send_response(200)
-                self.send_header("Content-Type", "application/json")
-                self.send_header("Content-Length", str(len(body)))
-                self.end_headers()
-                self.wfile.write(body)
+                try:
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                except (BrokenPipeError, ConnectionResetError):
+                    return  # the client timed out and left: that is the case under test
 
             def log_message(self, *_args: object) -> None:
                 return
 
-        self.http = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        class Quiet(ThreadingHTTPServer):
+            def handle_error(self, request: Any, client_address: Any) -> None:
+                """A client that timed out and left is the point of a slow server."""
+                if not isinstance(sys.exc_info()[1], ConnectionError):
+                    super().handle_error(request, client_address)
+
+        self.http = Quiet(("127.0.0.1", 0), Handler)
         self.base = f"http://127.0.0.1:{self.http.server_address[1]}"
+
+
+@pytest.fixture(autouse=True)
+def _a_person_is_signed_in(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The Models page is behind the sign-in screen for an install that asks for one
+    (the omninode-onex launcher is installed in CI, OMN-19998), and this machine's own
+    sign-in is never read: the page opens for a signed-in person, as in
+    tests/unit/nodes/node_onex_setup_effect/conftest.py."""
+    from omnimarket.nodes.node_onex_setup_effect import cli_tui
+
+    monkeypatch.setattr(cli_tui, "signed_in_account", lambda: "person@example.test")
+    monkeypatch.setattr(cli_tui, "sign_in_required", lambda: True, raising=False)
 
 
 @pytest.fixture
@@ -101,6 +128,7 @@ def fake() -> Iterator[_Server]:
     try:
         yield server
     finally:
+        server.release.set()
         server.http.shutdown()
         server.http.server_close()
 
@@ -374,3 +402,34 @@ def test_the_app_rechecks_with_the_routers_own_check(
     _declare(state, "http://127.0.0.1:9", failed_at=_NOW)
     assert app().recheck_local() == ()
     assert asked == [True]
+
+
+def test_a_client_that_hung_up_leaves_nothing_on_stderr(
+    fake: _Server, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A slow reply to a client that left must not print into a later test.
+
+    The handler thread outlives the test that started it; its traceback went to
+    whatever stderr the next test held, and a CLI test read it as output.
+    """
+    fake.delay = 0.3
+    host, port = fake.http.server_address[:2]
+    with socket.create_connection((str(host), port)) as client:
+        client.sendall(b"GET /v1/models HTTP/1.1\r\nHost: x\r\n\r\n")
+        client.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+    time.sleep(0.8)
+    assert capfd.readouterr().err == ""
+
+
+def test_a_client_that_left_leaves_nothing_on_stderr(
+    fake: _Server, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A client that timed out and closed before the slow answer must not make
+    the handler thread print a BrokenPipeError traceback later, into whichever
+    test's captured stderr is open then (Tests (Split 1/20), 2026-12-09: it
+    landed in a CliRunner output)."""
+    fake.delay = 0.5
+    with socket.create_connection(("127.0.0.1", fake.http.server_address[1])) as sock:
+        sock.sendall(b"GET /v1/models HTTP/1.1\r\nHost: x\r\n\r\n")
+    time.sleep(1.5)
+    assert capsys.readouterr().err == ""

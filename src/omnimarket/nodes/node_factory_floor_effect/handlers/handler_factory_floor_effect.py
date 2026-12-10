@@ -25,6 +25,7 @@ from omnimarket.models.model_factory_floor_input import (
     ModelFloorCloudAccount,
     ModelFloorLedgerRow,
     ModelFloorLimitsFacts,
+    ModelFloorRequiredContexts,
     ModelFloorSelection,
     ModelFloorSourceHealth,
     ModelFloorSourceReads,
@@ -112,6 +113,9 @@ from omnimarket.protocols.protocol_merged_running_count_reader import (
 )
 from omnimarket.protocols.protocol_merged_running_evidence_reader import (
     ProtocolMergedRunningEvidenceReader,
+)
+from omnimarket.protocols.protocol_required_contexts_source import (
+    ProtocolRequiredContextsSource,
 )
 
 NODE_NAME = "node_factory_floor_effect"
@@ -217,8 +221,10 @@ class HandlerFactoryFloorEffect:
         merged_running: ProtocolMergedRunningCountReader | None = None,
         source_cache: CachedSourceReader | None = None,
         ledger_projection_read: ProjectionReadFactory | None = None,
+        required_contexts_source: ProtocolRequiredContextsSource | None = None,
     ) -> None:
         self._merged_running = merged_running
+        self._required_contexts_source = required_contexts_source
         self._source_cache = source_cache
         # Binds the work ledger reader when the overlay's ledger_projection block asks for the projection read; called only then.
         self._ledger_projection_read = ledger_projection_read
@@ -260,6 +266,36 @@ class HandlerFactoryFloorEffect:
             return self._merged_running.read(now), ""
         except (OSError, ValueError, KeyError, LookupError, RuntimeError) as exc:
             return None, f"{type(exc).__name__}: {exc}"
+
+    def _read_required_contexts(
+        self, path: Path
+    ) -> tuple[tuple[ModelFloorRequiredContexts, ...] | None, str, datetime | None]:
+        """The contexts, why not, and when they were read (OMN-26316).
+
+        A bound projection source answers in place of the shipped file, which is then never opened: a host with no file
+        gets the same answer as the host that wrote one. With no source bound the saved map is read as before.
+        """
+        source = self._required_contexts_source
+        if source is None:
+            contexts, cause = self._optional_read(
+                lambda: load_required_contexts(path), path
+            )
+            return contexts, cause, _file_time(path)
+        try:
+            rows = source.read_rows()
+        except (OSError, ValueError, KeyError, LookupError, RuntimeError) as exc:
+            return (
+                None,
+                f"required-contexts projection unread: {type(exc).__name__}: {exc}",
+                None,
+            )
+        found = tuple(
+            ModelFloorRequiredContexts(
+                repo=row.repo, contexts=row.contexts, read_at=row.audited_at
+            )
+            for row in sorted(rows, key=lambda r: (r.repo, r.branch))
+        )
+        return found, "", max((row.audited_at for row in rows), default=None)
 
     @staticmethod
     def _optional_read[T](
@@ -329,6 +365,7 @@ class HandlerFactoryFloorEffect:
                 rt.goal_ticket_rule_overlay_id,
                 ModelGoalTicketRoots,
                 file_env=rt.goal_ticket_rule_file_env,
+                declared_only=True,
             ).ticket_roots
         except NodeOverlayError:
             scope_roots = ()
@@ -440,9 +477,8 @@ class HandlerFactoryFloorEffect:
             unresolved_cause = ""
         except SourceRefusedError as exc:
             ledger_unresolved, unresolved_cause = None, str(exc)
-        required_contexts, required_cause = self._optional_read(
-            lambda: load_required_contexts(home / src.required_contexts_relpath),
-            home / src.required_contexts_relpath,
+        required_contexts, required_cause, required_read_at = (
+            self._read_required_contexts(home / src.required_contexts_relpath)
         )
         goal_path = Path(kb_value) / rt.goal_relpath
         goal_rows, goal_cause = self._optional_read(
@@ -558,7 +594,7 @@ class HandlerFactoryFloorEffect:
                 source="required_contexts",
                 now=now,
                 max_age_min=bars.required_contexts,
-                read_at=_file_time(home / src.required_contexts_relpath),
+                read_at=required_read_at,
                 count=len(required_contexts) if required_contexts is not None else None,
                 cause=required_cause,
             ),

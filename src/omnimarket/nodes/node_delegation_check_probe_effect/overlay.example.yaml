@@ -27,3 +27,6 @@ fall_through:
   key_env: ONEX_CHECK_FALLTHROUGH_KEY
   # The provider model id the customer chooses for the key (required for the leg to run; absent, it reads PRECONDITION-ABSENT).
   model: <provider model id>
+# The cloud dev check target (python -m omnimarket.nodes.node_delegation_check_probe_effect.runtime_delegation_check_probe_tick ... --check-target cloud_dev)
+# reads its own two store rows and never the lab's: delegation_check_gateway_cloud_dev (same shape as the gateway row, plus the
+# tenant's chosen_provider and chosen_model; an https address may omit the port) and delegation_check_responders_cloud_dev (cloud tiers only).

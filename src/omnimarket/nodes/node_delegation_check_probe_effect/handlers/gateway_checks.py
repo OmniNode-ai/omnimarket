@@ -611,7 +611,8 @@ def _dying_clauses(s: _Session, *, prefix: str) -> tuple[ModelCheckClause, ...]:
             _clause(
                 prefix,
                 False,
-                f"the run reads {state!r}, not failed: a dead run is indistinguishable from one still running",
+                f"the run reads {state!r} and never reached a terminal state within the run budget: "
+                "a dead run reads failed, never published",
             ),
         )
     typed = receipt is not None
