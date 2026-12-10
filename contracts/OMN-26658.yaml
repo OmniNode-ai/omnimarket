@@ -121,3 +121,10 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/validation/test_canary_score_reducer_handler_routing.py tests/test_no_cross_node_reach_in.py tests/unit/scripts/test_application_relation_inventory.py -q --no-cov
     cwd: .
+- id: dod-omn26658-result-topic-sink
+  description: Runs the contract test that the install silence alert node names its result topic as an explicit sink, and the state coverage gate over the changed nodes.
+  source: manual
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_hook_install_silence_alert_effect/test_golden_chain_hook_install_silence_alert.py -k explicit_sink -q --no-cov
+    cwd: .
