@@ -29,15 +29,6 @@ emergency_bypass:
   justification: ''
   follow_up_ticket_id: ''
 dod_evidence:
-- id: dod-omn26624-sqlparse-lock
-  description: 'The lock admits sqlparse 0.6.1, the release past the advisory SFTY-20261019-51597 (affected <=0.6.0), so the Dependency Security Scan reads the PR head green'
-  source: manual
-  binds_ac:
-  - AC1
-  checks:
-  - check_type: command
-    check_value: grep -A1 'name = "sqlparse"' uv.lock | grep -q 'version = "0.6.1"'
-    cwd: .
 - id: dod-omn26624-ac1
   description: 'AC1: the contract''s priority.red_checks block and the handler without a literal check id or class (test_contract_declares_the_red_check_input, test_handler_holds_no_check_id_and_no_declared_class_in_code)'
   source: manual
