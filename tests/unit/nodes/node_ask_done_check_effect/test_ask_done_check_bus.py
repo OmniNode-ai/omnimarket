@@ -4,7 +4,7 @@
 
 The contract maps the command topic to a subscription and the two result topics to publications, with
 the broker grants they need. The handler the contract names is built with no arguments, as the runtime
-builds it: with no overlay, or no floor URL, it answers every ask UNKNOWN and appends nothing; with a
+builds it: with no overlay it answers every ask UNKNOWN and appends nothing; with a
 deployment it hands the request to the checking handler.
 """
 
@@ -124,14 +124,36 @@ def test_no_overlay_reads_every_ask_unknown_and_appends_nothing() -> None:
     assert verdict.ask_id == ASK
 
 
-def test_an_overlay_whose_floor_url_is_not_set_reads_unknown_and_names_the_variable() -> (
-    None
-):
-    env = {"ONEX_ASK_DONE_CHECK_OVERLAY": str(EXAMPLE)}
-    [verdict] = HandlerAskDoneCheckBus(environ=env).handle(_request()).verdicts
+def test_a_floor_ask_with_no_floor_url_reads_unknown_and_names_the_variable() -> None:
+    env = {
+        "ONEX_ASK_DONE_CHECK_OVERLAY": str(EXAMPLE),
+        "ONEX_LEDGER_BUS_READ_COMMAND": "true",
+        "ONEX_LEDGER_BUS_APPEND_COMMAND": "true",
+        "ONEX_LEDGER_HOST_NAME": "h053",
+    }
+    [verdict] = (
+        HandlerAskDoneCheckBus(environ=env)
+        .handle(_request(check="floor:piece=1", write=False))
+        .verdicts
+    )
     assert verdict.verdict is EnumCheckVerdict.UNKNOWN
     assert "ONEX_FLOOR_JSON_URL" in verdict.reason
     assert verdict.written == "no"
+
+
+def test_a_row_ask_runs_with_no_floor_url_set() -> None:
+    """The standing ask is a row check: a deployment with no floor URL must still run it, not fail the whole request."""
+    env = {
+        "ONEX_ASK_DONE_CHECK_OVERLAY": str(EXAMPLE),
+        "ONEX_LEDGER_BUS_READ_COMMAND": "true",
+        "ONEX_LEDGER_BUS_APPEND_COMMAND": "true",
+        "ONEX_LEDGER_HOST_NAME": "h053",
+    }
+    result = HandlerAskDoneCheckBus(environ=env).handle(_request(write=False))
+    assert result.terminal_failure_cause is None
+    [verdict] = result.verdicts
+    assert "ONEX_FLOOR_JSON_URL" not in verdict.reason
+    assert not verdict.reason.startswith("deployment-unreadable")
 
 
 def test_a_deployment_hands_the_request_to_the_checking_handler() -> None:

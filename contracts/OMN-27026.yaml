@@ -70,3 +70,14 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/contracts/test_omn27026_contract_pins_ac2.py -q --no-cov -n 0 -p no:randomly
     cwd: .
+- id: dod-omn27026-ac1-row-ask-needs-no-floor-url
+  description: The scheduled standing ask is a ledger row check, so the effect builds without a floor URL and answers it; before this change a deployment without the floor URL variable refused the whole request as deployment-unreadable and the runtime re-routed every scheduled run to ask-done-check-failed. A floor ask with no floor URL still reads UNKNOWN naming the variable.
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_ask_done_check_effect/test_ask_done_check_bus.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+delivers:
+- AC1
