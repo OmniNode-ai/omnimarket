@@ -215,7 +215,7 @@ class ModelScmAnswer(BaseModel):
     node: EnumScmNode
     operation: str
     repo: str
-    source: Literal["watcher", "clone", "bus"]
+    source: Literal["watcher", "clone", "bus", "record"]
     outcome: Literal["completed", "failed"]
     watcher_tick: str | None = None
     bus: ModelScmBusReceipt | None = None
