@@ -7096,7 +7096,7 @@ class DockerPanel(Panel):
         self.styles.padding = tui_design().docker.panel_padding
 
 
-class StopStackScreen(ModalScreen[bool]):
+class StopStackScreen(ModalScreen[str]):
     """The one question before the self-hosted stack stops (OMN-26620 AC40);
     Cancel holds the keyboard, so Enter on a slip keeps it running."""
 
@@ -7118,21 +7118,131 @@ class StopStackScreen(ModalScreen[bool]):
 
     def compose(self) -> ComposeResult:
         with Vertical(id="stop-box"):
+            from omnimarket.nodes.node_onex_setup_effect import cli_stack
+
+            quits = cli_stack.docker_can_quit()
             yield Static(_say("docker_stop_question"), id="stop-question")
+            # Amendment 24 (AC160): quitting Docker is a choice that says what it stops;
+            # on Linux onex runs nothing and names the command.
+            note = "docker_quit_note" if quits else "stack_docker_quit_linux"
+            yield Static(Text(_say(note), style=_style("muted")), id="stop-docker-note")
             with Horizontal(id="stop-buttons"):
                 yield Button(_say("button_cancel"), id="stop-cancel")
                 yield Button(_say("button_stop"), id="stop-yes")
+                if quits:
+                    yield Button(_say("button_quit_docker"), id="stop-docker")
 
     def on_mount(self) -> None:
         self.query_one("#stop-box").border_title = _say("docker_stop_title")
         self.query_one("#stop-cancel", Button).focus()
 
     def action_keep(self) -> None:
-        self.dismiss(False)
+        self.dismiss("")
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         event.stop()
-        self.dismiss(event.button.id == "stop-yes")
+        # The choice: "" keeps the stack, "stop" stops it, "docker" quits Docker too.
+        self.dismiss(
+            {"stop-yes": "stop", "stop-docker": "docker"}.get(event.button.id or "", "")
+        )
+
+
+class _ResetWord(Input):
+    """The reset window's typed word: ? opens the keys page, as in every window
+    (AC166). The word to type, reset, never needs a ?."""
+
+    def check_consume_key(self, key: str, character: str | None) -> bool:
+        if key == "question_mark":
+            return False
+        return super().check_consume_key(key, character)
+
+
+class ResetStackScreen(ModalScreen[bool]):
+    """Remove the stack's data (OMN-26620 AC163): only the exact typed word
+    removes it; anything else, or Esc, keeps it."""
+
+    CSS = """
+    ResetStackScreen { align: center middle; background: $background 60%; }
+    ResetStackScreen #reset-box { width: 64; max-width: 100%; height: auto; border: round $error; border-title-color: $error; border-title-style: bold; padding: 1 2; background: $panel; }
+    ResetStackScreen #reset-question, ResetStackScreen #reset-hint { height: auto; }
+    ResetStackScreen #reset-hint { margin-top: 1; }
+    ResetStackScreen #reset-word { margin-top: 1; }
+    """
+    BINDINGS = [
+        Binding("escape", "keep", show=False),
+        Binding("question_mark", "keys", priority=True, show=False),
+    ]
+
+    def action_keys(self) -> None:
+        self.app.push_screen(KeysScreen(page="docker"))
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="reset-box"):
+            yield Static(_say("stack_reset_warning"), id="reset-question")
+            yield Static(
+                Text(_say("docker_reset_say"), style=_style("muted")), id="reset-hint"
+            )
+            yield _ResetWord(id="reset-word")
+
+    def on_mount(self) -> None:
+        self.query_one("#reset-box").border_title = _say("docker_reset_title")
+        self.query_one("#reset-word", Input).focus()
+
+    def action_keep(self) -> None:
+        self.dismiss(False)
+
+    def on_input_submitted(self, event: Input.Submitted) -> None:
+        event.stop()
+        from omnimarket.nodes.node_onex_setup_effect.cli_stack import RESET_WORD
+
+        self.dismiss(event.value == RESET_WORD)
+
+
+class StackLogScreen(ModalScreen[None]):
+    """Each service's recent log lines, through `onex stack logs` (OMN-26620 AC162)."""
+
+    CSS = """
+    StackLogScreen { align: center top; padding-top: 1; background: $background; }
+    StackLogScreen #service-logs { width: 90%; max-width: 110; height: 1fr; margin-bottom: 1; border: round $border; border-title-color: $accent; padding: 0 1; }
+    StackLogScreen #service-logs-text { height: auto; }
+    """
+    BINDINGS = [
+        Binding("escape", "close", show=False),
+        Binding("question_mark", "keys", show=False),
+    ]
+
+    def compose(self) -> ComposeResult:
+        with VerticalScroll(id="service-logs"):
+            yield Static("", id="service-logs-text")
+
+    def on_mount(self) -> None:
+        self.query_one("#service-logs").border_title = _say("docker_logs_title")
+        self.run_worker(self._read(), group="service-logs", exclusive=True)
+
+    async def _read(self) -> None:
+        from omnimarket.nodes.node_onboarding_clean_vm_walk_effect.handlers.receipt_redaction import (
+            redact,
+        )
+
+        app = cast(OnexTui, self.app)
+        code, out = await app.docker_logs()
+        shown = Text()
+        if code:
+            shown.append(_say("docker_logs_failed"), style=_style("muted"))
+        else:
+            names = set(tui_design().docker.names.values())
+            for line in redact(Text.from_ansi(out).plain).strip().splitlines():
+                if shown:
+                    shown.append("\n")
+                shown.append(line, style=_style("accent") if line in names else None)
+        with contextlib.suppress(NoMatches):
+            self.query_one("#service-logs-text", Static).update(shown)
+
+    def action_close(self) -> None:
+        self.dismiss(None)
+
+    def action_keys(self) -> None:
+        self.app.push_screen(KeysScreen(page="docker"))
 
 
 class _AnswerKey(Static):
@@ -7381,6 +7491,11 @@ class DockerScreen(_TabbedScreen[None]):
         Binding("r", "refresh_stack", show=False),
         Binding("s", "toggle_stack", _say("button_start"), show=False),
         Binding("enter", "show_log", _say("docker_log_title"), show=False),
+        # Amendment 24: ctrl+r restarts (t tests a model elsewhere); delete keeps its
+        # meaning everywhere, remove: here the stack's data (AC29).
+        Binding("ctrl+r", "restart_stack", show=False),
+        Binding("l", "service_logs", show=False),
+        Binding("delete", "remove", show=False),
     ]
 
     def __init__(self, selection: ModelTuiSelection) -> None:
@@ -7564,18 +7679,22 @@ class DockerScreen(_TabbedScreen[None]):
                 self.workers.cancel_group(self, "docker-state")
                 # The stack may have changed externally since this page opened.
                 await self._read_state()
-                if app.docker_problem:
-                    self._note("")
-                    return
-                # Stopping asks first (AC40); Cancel holds the keyboard.
-                if self._up and not await app.push_screen_wait(StopStackScreen()):
-                    return
+                # Docker not running is no stop here: `onex stack start` starts it
+                # first on macOS and names the command elsewhere (amendment 24, AC159).
+                choice = ""
+                if self._up:
+                    # Stopping asks first (AC40); Cancel holds the keyboard.
+                    choice = await app.push_screen_wait(StopStackScreen())
+                    if not choice:
+                        return
                 stopping = self._up
                 self._note("")
                 slow = self._step(1, stopping=stopping)
                 try:
                     result = await (
-                        app.docker_stop() if stopping else app.docker_start()
+                        app.docker_stop(quit_docker=choice == "docker")
+                        if stopping
+                        else app.docker_start()
                     )
                     slow.stop()
                     slow = self._step(2, stopping=stopping)
@@ -7613,6 +7732,51 @@ class DockerScreen(_TabbedScreen[None]):
     def action_show_log(self) -> None:
         app = cast(OnexTui, self.app)
         self.app.push_screen(DockerLogScreen(app.docker_log, app.docker_note))
+
+    def action_service_logs(self) -> None:
+        self.app.push_screen(StackLogScreen())
+
+    def action_restart_stack(self) -> None:
+        self._stack_action("restart")
+
+    def action_remove(self) -> None:
+        if self._busy:
+            return
+
+        async def ask() -> None:
+            if await cast(OnexTui, self.app).push_screen_wait(ResetStackScreen()):
+                self._stack_action("reset")
+
+        self.run_worker(ask(), group="docker-ask")
+
+    def _stack_action(self, name: str) -> None:
+        """Restart or reset through `onex stack` (AC161), its outcome in onex's words."""
+        if self._busy:
+            return
+        self._busy = True
+
+        async def act() -> None:
+            app = cast(OnexTui, self.app)
+            try:
+                self.workers.cancel_group(self, "docker-state")
+                self._note("")
+                slow = _slow_job(
+                    self,
+                    f"job_docker_{name}",
+                    lambda: self.query_one("#docker-action", Static),
+                )
+                try:
+                    result = await app.docker_action(name)
+                finally:
+                    slow.stop()
+                await self._read_state()
+                self._note(result)
+            except Exception as error:
+                self._problem(error)
+            finally:
+                self._busy = False
+
+        self.run_worker(act(), group="docker-action")
 
     def action_cancel(self) -> None:
         self._close()
@@ -12930,29 +13094,32 @@ class OnexTui(ToastApp):
         from omnimarket.nodes.node_onboarding_clean_vm_walk_effect.handlers.receipt_redaction import (
             redact,
         )
-        from omnimarket.nodes.node_onex_setup_effect import cli_stack
 
         words = tui_design().docker
         started = time.monotonic()
-        code, err, out = await cli_stack.start_stack()
-        output = "\n".join(part.strip() for part in (out, err) if part.strip())
+        # `onex stack start` starts Docker first where it can (amendment 24, AC159).
+        code, out, _err = await self._runner.capture(tuple(words.start))
+        report = _last_json_object(out) or {}
+        if report.get("ok") is not True:
+            code = code or 1
+        # The cause in onex's words, never docker's (f35, item 1; AC164), with
+        # this page's own key, as before amendment 24.
         note = words.started
-        if code:  # the cause in onex's words, never docker's (f35, item 1)
-            note = cli_stack.start_cause(output) or self._docker_failure(
-                code, err, words.failed
-            )
+        if code:
+            cause, problem = report.get("cause"), report.get("problem")
+            if isinstance(cause, str) and cause:
+                note = cause
+            elif problem in ("permission", "unavailable"):
+                note = _say(f"docker_{problem}")
+            else:
+                note = words.failed
+        output = report.get("log")
+        output = output.strip() if isinstance(output, str) else ""
         self.docker_log = redact(Text.from_ansi(output).plain) if output else note
         self.docker_note = note
         self._toast(note, ok=not code)
         self._notify_desktop(_say("notify_docker_start"), ok=not code, started=started)
         return Text(note, style=_style("warning" if code else "success"))
-
-    @staticmethod
-    def _docker_failure(code: int, error: str, fallback: str) -> str:
-        from omnimarket.nodes.node_onex_setup_effect.cli_stack import engine_problem
-
-        problem = engine_problem(code, error)
-        return _say(f"docker_{problem}") if problem else fallback
 
     async def docker_state(self) -> tuple[tuple[str, str], ...]:
         """Read the service list, availability and start time together."""
@@ -12987,18 +13154,63 @@ class OnexTui(ToastApp):
         self.refresh_shell()
         return self._stack_last
 
-    async def docker_stop(self) -> Text:
-        """Stop the stack without replacing the last start log."""
+    async def docker_stop(self, *, quit_docker: bool = False) -> Text:
+        """Stop the stack without replacing the last start log; with
+        ``quit_docker`` Docker Desktop is quit too (amendment 24, AC160)."""
         words = tui_design().docker
         started = time.monotonic()
-        code, out, err = await self._runner.capture(tuple(words.stop))
-        self._notify_desktop(_say("notify_docker_stop"), ok=not code, started=started)
-        if code:
-            reason = self._docker_failure(code, err or out, _say("docker_stop_failed"))
+        argv = words.stop_docker if quit_docker else words.stop
+        code, out, _err = await self._runner.capture(tuple(argv))
+        # `onex stack stop --json` says what happened in onex's words: its note
+        # (a failed quit of Docker says so, not "did not stop") and its problem.
+        report = _last_json_object(out) or {}
+        ok = not code and report.get("ok") is True
+        said, problem = report.get("note"), report.get("problem")
+        self._notify_desktop(_say("notify_docker_stop"), ok=ok, started=started)
+        if not ok:
+            if problem in ("permission", "unavailable"):
+                reason = _say(f"docker_{problem}")
+            elif isinstance(said, str) and said:
+                reason = said
+            else:
+                reason = _say("docker_stop_failed")
             self._toast(reason, ok=False)
             return Text(reason, style=_style("warning"))
-        self._toast(words.stopped, ok=True)
-        return Text(words.stopped, style=_style("success"))
+        done = said if isinstance(said, str) and said else words.stopped
+        self._toast(done, ok=True)
+        return Text(done, style=_style("success"))
+
+    async def docker_action(self, name: str) -> Text:
+        """Restart or reset the stack through `onex stack` (amendment 24, AC161).
+        A failure is onex's own sentence; docker's text is never shown (AC164)."""
+        words = tui_design().docker
+        argv = {"restart": words.restart, "reset": words.reset}[name]
+        code, out, _err = await self._runner.capture(tuple(argv))
+        report = _last_json_object(out) or {}
+        ok = not code and report.get("ok") is True
+        said, problem, cause = (
+            report.get("note"),
+            report.get("problem"),
+            report.get("cause"),
+        )
+        done = {"restart": "stack_restarted", "reset": "stack_reset_done"}[name]
+        if ok:
+            note = said if isinstance(said, str) and said else _say(done)
+        elif isinstance(cause, str) and cause:
+            note = cause
+        elif problem in ("permission", "unavailable"):
+            note = _say(f"docker_{problem}")
+        else:
+            # The key's own sentence: it names the key that retries (AC164).
+            note = _say(f"docker_{name}_failed")
+        self._toast(note, ok=ok)
+        return Text(note, style=_style("success" if ok else "warning"))
+
+    async def docker_logs(self) -> tuple[int, str]:
+        """`onex stack logs`: its exit code and the lines of both services, each
+        under its onex name (AC162)."""
+        code, out, _err = await self._runner.capture(tuple(tui_design().docker.logs))
+        return code, out
 
     async def dashboard_state(self) -> dict[str, object]:
         """`onex dashboard status --json`: the dashboard's real state. The first

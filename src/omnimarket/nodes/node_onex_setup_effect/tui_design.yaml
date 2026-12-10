@@ -521,7 +521,13 @@ docker:
   title: Self-hosted stack
   panel_padding: [1, 2]
   status: [stack, status, --json]
-  stop: [stack, stop]
+  stop: [stack, stop, --json]
+  # Amendment 24 (AC161): every /docker key runs one of these onex stack commands.
+  start: [stack, start, --json]
+  stop_docker: [stack, stop, --docker, --yes, --json]
+  restart: [stack, restart, --json]
+  logs: [stack, logs]
+  reset: [stack, reset, --yes, --json]
   # AC78
   names: {postgres: Database, redpanda: Event bus}
   started: "The stack is starting."
@@ -699,6 +705,42 @@ words:
   docker_starting: "○ Starting"
   docker_unreadable: "Couldn't read the stack. Open Docker Desktop, then press s to retry."
   docker_stop_failed: "The stack did not stop. Open Docker Desktop, then press s to retry."
+  # Amendment 24 (AC159-AC164): the onex stack commands and the /docker keys.
+  stack_docker_missing: "Docker isn't installed. Get it at https://www.docker.com/get-started, then try again."
+  stack_docker_permission: "Docker refused access. Ask for access to Docker, then try again."
+  stack_docker_off: "Docker isn't running. Start Docker, then try again."
+  stack_docker_start_linux: "Docker isn't running. Start it with sudo systemctl start docker, then try again."
+  stack_docker_starting: "Starting Docker. This can take a minute."
+  stack_docker_timeout: "Docker did not start within 2 minutes. Open Docker Desktop, then try again."
+  stack_no_compose: "Docker Compose is missing. Install it from https://docs.docker.com/compose/install/, then try again."
+  stack_start_failed: "The stack did not start. Try again."
+  stack_restart_failed: "The stack did not restart. Try again."
+  stack_restarted: "The stack restarted."
+  stack_logs_failed: "Couldn't read the service log. Check the stack is running, then try again."
+  stack_logs_empty: "No log lines yet."
+  # onex stack status: no services, or why the stack could not be read (review w3-rev2 note 2).
+  stack_status_no_services: "The self-hosted stack has no services yet. Start it from /docker in onex."
+  stack_status_unavailable: "Docker is not running or not installed."
+  stack_status_permission: "Docker refused access. Check your permission to use Docker."
+  stack_status_unreadable: "The stack could not be read. Run docker compose version to check Docker."
+  stack_reset_warning: "This removes the task history and events kept on this computer. It cannot be undone."
+  stack_reset_prompt: "Type reset to remove them"
+  stack_reset_kept: "Nothing was removed."
+  stack_reset_failed: "The stack's data was not removed. Try again."
+  stack_reset_done: "The stack's data is removed. The next start begins empty."
+  stack_docker_quit_question: "Quitting Docker also stops every other container on this computer. Quit Docker?"
+  stack_docker_quit_kept: "Nothing was stopped."
+  stack_docker_quit_linux: "To stop Docker too, run sudo systemctl stop docker."
+  stack_docker_quit_failed: "Docker did not quit. Quit it from the Docker menu."
+  stack_docker_quit_done: "Docker is quitting."
+  button_quit_docker: "Also quit Docker"
+  docker_quit_note: "Also quit Docker stops every other container on this computer too."
+  docker_restart_failed: "The stack did not restart. Open Docker Desktop, then press ctrl+r to retry."
+  docker_reset_failed: "The stack's data was not removed. Press delete to retry."
+  docker_logs_title: "Service logs"
+  docker_logs_failed: "Couldn't read this log. Docker may not be running."
+  docker_reset_title: "Remove the stack's data?"
+  docker_reset_say: "Type reset and press enter, or esc to keep it."
   docker_running: "● Running"
   docker_running_since: "● Running since {time}"
   docker_stopped: "○ Stopped"
@@ -1018,6 +1060,8 @@ words:
   hint_delegation_tasks_no_models: "enter open task · esc back · ? keys"
   hint_dashboard_running: "enter open in browser · s stop · r refresh · esc back · ? keys"
   hint_dashboard_stopped: "s start · r refresh · esc back · ? keys"
+  # Amendment 24 (AC161, operator 2026-12-08): the hint line stays; ctrl+r, l and
+  # delete are listed on the ? keys page (AC29 allows five hints).
   hint_docker_stopped: "s start · r refresh · enter show log · esc back · ? keys"
   hint_docker_running: "s stop · r refresh · enter show log · esc back · ? keys"
   hint_settings: "esc back · ? keys"
@@ -1082,6 +1126,8 @@ words:
   job_saving: "saving"
   job_removing: "removing"
   job_docker_start: "starting"
+  job_docker_restart: "restarting"
+  job_docker_reset: "removing the data"
   job_docker_stop: "stopping"
   docker_step_check: "Check Docker"
   docker_step_start: "Start the services"
@@ -1828,6 +1874,9 @@ keys:
     page: docker
     rows:
       - ["s", "start or stop the stack"]
+      - ["ctrl+r", "restart the services"]
+      - ["l", "show each service's log"]
+      - ["delete", "remove the stack's data"]
       - ["enter", "show the last start log"]
       - ["r", "refresh the stack status"]
   - title: Settings

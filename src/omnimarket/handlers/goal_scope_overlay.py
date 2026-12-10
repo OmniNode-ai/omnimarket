@@ -173,10 +173,15 @@ def _read_store_document(
 
     A record that holds no document refuses; it is never read as an absent overlay.
     """
-    record = asyncio.run(store.read_current(overlay_id))
+    where = f"{SETTINGS_STORE_SOURCE}: overlay {overlay_id}"
+    try:
+        record = asyncio.run(store.read_current(overlay_id))
+    except Exception as exc:
+        raise GoalScopeOverlayError(
+            f"{where} is unreadable ({type(exc).__name__})"
+        ) from None
     if record is None:
         return None
-    where = f"{SETTINGS_STORE_SOURCE}: overlay {overlay_id}"
     return _checked_keys(record.get("document"), where, keys), where
 
 
@@ -207,7 +212,7 @@ def load_goal_ticket_rule(
 ) -> ModelGoalTicketRule | None:
     """The goal's ticket rule, the settings store first; ``None`` when no ``goal_scope_ticket_rule`` document is held anywhere.
 
-    The order is the injected ``store``, then the overlay file root, then the plugin path. Raises :class:`GoalScopeOverlayError`
+    With an injected ``store`` the store alone answers and a store with no record or one that cannot be read refuses by name; with none, the overlay file root then the plugin path. Raises :class:`GoalScopeOverlayError`
     naming the key and the path or overlay id when a document is present and wrong, whichever source holds it.
     """
     read = (
@@ -215,6 +220,12 @@ def load_goal_ticket_rule(
         if store is None
         else _read_store_document(store, GOAL_RULE_OVERLAY_ID, _RULE_KEYS)
     )
+    if read is None and store is not None:
+        # A host given the store answers from it alone: no file root and no plugin clone copy is an input (OMN-26316).
+        raise GoalScopeOverlayError(
+            f"{SETTINGS_STORE_SOURCE}: overlay {GOAL_RULE_OVERLAY_ID} holds no record; "
+            "seed it through node_overlay_setting_set_effect"
+        )
     if read is None:
         found = find_goal_overlay(GOAL_RULE_OVERLAY_ID, environ)
         if found is None:

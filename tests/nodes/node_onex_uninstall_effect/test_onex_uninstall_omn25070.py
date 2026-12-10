@@ -370,3 +370,51 @@ def test_uninstall_package_stays_reachable_by_name(machine: Machine) -> None:
     result = _onex(machine, "uninstall-package", "--help")
     assert result.exit_code == 0, result.output
     assert "No such command" not in result.output, result.output
+
+
+# Review follow-ups (w7-r5 findings 4 and 5, still open at w7-r6) ---------------
+
+
+def test_onex_uninstall_turns_off_the_older_onex_delegation_plugin_name(
+    machine: Machine,
+) -> None:
+    """A Claude Code that still has the plugin under its older name,
+    onex-delegation@onex-delegation-local, sends every prompt to onex; uninstall
+    must switch delegation off first, as it does for onex@omninode-tools."""
+    (machine.claude / "settings.json").write_text(
+        json.dumps({"enabledPlugins": {"onex-delegation@onex-delegation-local": True}})
+        + "\n"
+    )
+    result = machine.run("-y")
+    assert result.exit_code == 0, result.output
+    events = machine.events()
+    assert "onex delegation off --json" in events, events
+    assert events.index("onex delegation off --json") < events.index(
+        "uv tool uninstall omninode-onex"
+    ), events
+
+
+def test_onex_uninstall_does_not_match_another_plugin_that_starts_with_onex(
+    machine: Machine,
+) -> None:
+    """Only the onex plugin's own names count: a plugin called onexample is not it."""
+    (machine.claude / "settings.json").write_text(
+        json.dumps({"enabledPlugins": {"onexample@somewhere": True}}) + "\n"
+    )
+    (machine.state / "delegation.fails").touch()
+    result = machine.run("-y")
+    assert result.exit_code == 0, result.output
+    assert "onex delegation off --json" not in machine.events()
+
+
+def test_a_dumb_terminal_is_no_terminal_for_uninstall(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """TERM=dumb cannot show the question, so uninstall needs -y there, the same
+    rule onex update follows (OMN-25070 0.0.4, B2)."""
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
+    monkeypatch.setenv("TERM", "xterm-256color")
+    assert uninstall_cli._a_person_is_there() is True
+    monkeypatch.setenv("TERM", "dumb")
+    assert uninstall_cli._a_person_is_there() is False
