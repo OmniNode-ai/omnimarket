@@ -122,6 +122,31 @@ emergency_bypass:
   follow_up_ticket_id: ''
 context:
   ac_binding_provenance:
+    dod-omn25070-installer-opencode:
+      - label: AC25
+        criterion_hash: 87eb584c16f9d3ece1b14ad3b2268768ad73eee3bcfc361a5e8cc7c0fd91407c
+        proposed_by: claude-c986ee6c
+      - label: AC27
+        criterion_hash: 60b59d8ce7c13df5e834038feeb0f44bf20ba2e3f2a05b765e4273e0289d2a1d
+        proposed_by: claude-c986ee6c
+      - label: AC28
+        criterion_hash: 11c692b4b0c2b4ddc2272f814fb631ad7a8dcd555d365b97f06f52f4dae6b538
+        proposed_by: claude-c986ee6c
+      - label: AC29
+        criterion_hash: e26f26f7e5e68af1ec227b9e8f4896d1f1878e8753c9ae33b6fdab4f22cb8396
+        proposed_by: claude-c986ee6c
+      - label: AC30
+        criterion_hash: 7704ad6e4ef33bc3a960999729ca85df40c9d4e066f7155db70de3b584a3202b
+        proposed_by: claude-c986ee6c
+      - label: AC31
+        criterion_hash: 0070f442343f24ed31ebd66e33b42da801ea5ae1ccc6a0ebe8d95d16f380a887
+        proposed_by: claude-c986ee6c
+      - label: AC32
+        criterion_hash: 0f40877e3d741af20c7b80dd1711e9af7c247a2f17476c04d351c1d7419742a8
+        proposed_by: claude-c986ee6c
+      - label: AC33
+        criterion_hash: e062668996b297e95da3c1e361d217e9893c88a79e52902ef9cbdb931dc54421
+        proposed_by: claude-c986ee6c
     dod-omn25070-live-criteria-pinned:
       - label: AC1
         criterion_hash: ebc61c6d64c8a8685fee131645945206b67d20faeddf751ccabe22e21053feb9
@@ -297,25 +322,26 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest -q --no-cov tests/unit/local_deployment/test_store_read_recovers_hot_journal_omn25070.py
         cwd: ${OMNI_HOME}/omnimarket
-  - id: dod-omn25070-onex-003-pins-latest-releases
-    description: omninode-onex 0.0.3 pins the latest omnibase-core (0.47.90), omnibase-infra (0.38.96),
-      omnibase-spi (0.23.16), omninode-memory (0.18.18), omninode-claude (0.28.1) and omnimarket (0.4.340, the first
-      release with omnimarket#7450) with ==, and the package
-      test names each pin and the 0.0.3 version; it replaces the 0.0.2 item (omnimarket==0.4.335) and keeps its store-read test. Fails at the merge base, where onex is 0.0.2 with the older pins.
+  - id: dod-omn25070-onex-004-pins-latest-releases
+    description: omninode-onex 0.0.4 pins the latest omnibase-core (0.47.91), omnibase-infra (0.38.98),
+      omnibase-spi (0.23.16), omninode-memory (0.18.19), omninode-claude (0.28.1) and omnimarket (0.4.344, the release
+      cut after omnimarket#7504 and omnimarket#7536) with ==, and the package test names each pin and the 0.0.4
+      version; it replaces the 0.0.3 item (omnimarket==0.4.340) and keeps its store-read test. Fails at the merge base,
+      where onex is 0.0.3 with the older pins.
     source: manual
     binds_ac: [AC2]
     checks:
       - check_type: command
-        check_value: grep -qF '"omnibase-infra==0.38.96"' packages/omninode-onex/pyproject.toml
+        check_value: grep -qF '"omnibase-infra==0.38.98"' packages/omninode-onex/pyproject.toml
         cwd: ${OMNI_HOME}/omnimarket
       - check_type: command
-        check_value: grep -qE '^version = "0\.0\.3"$' packages/omninode-onex/pyproject.toml
+        check_value: grep -qE '^version = "0\.0\.4"$' packages/omninode-onex/pyproject.toml
         cwd: ${OMNI_HOME}/omnimarket
       - check_type: command
-        check_value: grep -qF '"omnimarket==0.4.340"' packages/omninode-onex/pyproject.toml
+        check_value: grep -qF '"omnimarket==0.4.344"' packages/omninode-onex/pyproject.toml
         cwd: ${OMNI_HOME}/omnimarket
       - check_type: test_passes
-        check_value: uv run --frozen pytest -q --no-cov tests/ci/test_omninode_onex_package_omn25070.py -k "every_dependency_is_pinned_exactly or carries_the_onex_003_code or carries_the_store_read_fix"
+        check_value: uv run --frozen pytest -q --no-cov tests/ci/test_omninode_onex_package_omn25070.py -k "every_dependency_is_pinned_exactly or carries_the_onex_004_code or carries_the_store_read_fix"
         cwd: ${OMNI_HOME}/omnimarket
   - id: dod-omn25070-c17-install-without-onex-named
     description: The scheduled C17 check reads an install line that exits 0 but links no onex as one named cause on the install
@@ -327,6 +353,28 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest -q --no-cov tests/nodes/node_delegation_check_probe_effect/test_c17_surface_collector.py -k puts_no_onex
         cwd: ${OMNI_HOME}/omnimarket
+  - id: dod-omn25070-installer-opencode
+    description: The opencode-style installer, onex update and the onex TUI /update of amendment 6 (2026-12-08).
+      The first check runs the installer screen, bar, latest-version, PATH-line, case-screen and log tests
+      (AC25, AC27 to AC31), the second the onex update screen (AC32), the third the TUI /update (AC33), and the
+      fourth reads no drift between these pins and the live criteria. At the merge base
+      ddcfb920709e1dca6f37bb4cf08a73807550e6e9 the first two select no test and the third file does not exist,
+      so each fails there. AC26, AC34 and AC35 are bound by the change that finishes each.
+    source: manual
+    binds_ac: [AC25, AC27, AC28, AC29, AC30, AC31, AC32, AC33]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/e2e/test_setup_packaged_journey.py -q --no-cov -k "installer_screen_matches_mockup or installer_bar_keeps_moving or installer_follows_index_latest or installer_path_line or installer_case_screens or installer_log_and_verbose"
+        cwd: ${OMNI_HOME}/omnimarket
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_onex_update_effect/test_onex_update_command_omn25070.py -q --no-cov -k onex_update_screen_and_behaviour
+        cwd: ${OMNI_HOME}/omnimarket
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_onex_setup_effect/test_tui_update_command_omn25070.py -q --no-cov
+        cwd: ${OMNI_HOME}/omnimarket
+      - check_type: test_passes
+        check_value: uv run --frozen pytest -q --no-cov tests/ci/test_omn25070_contract_matches_ticket_criteria.py
+        cwd: ${OMNI_HOME}/omnimarket
   - id: dod-omn25070-a8-sign-in-every-command
     description: Amendment 8 (2026-12-08), every onex command needs a sign-in. The check runs the launcher tests
       (AC36 to AC40, and the real-process case that stops a signed-out onex delegate, the behaviour AC41 shows with
@@ -337,6 +385,22 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest -q --no-cov tests/nodes/node_onex_sign_in_effect/test_launcher_sign_in_a8_omn25070.py tests/ci/test_omn25070_contract_matches_ticket_criteria.py
+        cwd: ${OMNI_HOME}/omnimarket
+  - id: dod-omn25070-004-review-followups
+    description: The 0.0.4 review notes left open at merge (w7-r5 findings 4 and 5, w3-rev9). onex uninstall
+      switches delegation off first when Claude Code has the plugin under its older onex-delegation name, and
+      matches no other plugin; it treats TERM=dumb as no terminal, as onex update does; and every value the
+      installer writes into its script (package, Python, launchers, versions, checksums, URLs) must match whole,
+      so a value ending in a newline is refused. At the merge base the two -k selections pick no test, so each
+      check fails there.
+    source: manual
+    binds_ac: [AC4]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest -q --no-cov tests/nodes/node_onex_installer_render_compute/test_render_onex_installer_omn25070.py -k trailing_newline
+        cwd: ${OMNI_HOME}/omnimarket
+      - check_type: test_passes
+        check_value: uv run --frozen pytest -q --no-cov tests/nodes/node_onex_uninstall_effect/test_onex_uninstall_omn25070.py -k "older_onex_delegation or another_plugin_that_starts or dumb_terminal_is_no_terminal_for_uninstall"
         cwd: ${OMNI_HOME}/omnimarket
   - id: dod-omn25070-live-criteria-pinned
     description: The contract pins the live criteria AC1, AC6 and AC7 by hash and retires its claims of AC8, AC9, AC12

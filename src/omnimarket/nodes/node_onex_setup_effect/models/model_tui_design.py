@@ -29,6 +29,7 @@ EnumTuiAction = Literal[
     "docker",
     "metering",
     "themes",
+    "update",
     "resume",
     "settings",
     "login",
@@ -491,6 +492,12 @@ class ModelTuiDocker(BaseModel):
     #: The stack's per-service state read, and the stop command (OMN-26689).
     status: tuple[str, ...] = Field(min_length=1)
     stop: tuple[str, ...] = Field(min_length=1)
+    #: The other `onex stack` commands the /docker keys run (OMN-26620 AC161).
+    start: tuple[str, ...] = Field(min_length=1)
+    stop_docker: tuple[str, ...] = Field(min_length=1)
+    restart: tuple[str, ...] = Field(min_length=1)
+    logs: tuple[str, ...] = Field(min_length=1)
+    reset: tuple[str, ...] = Field(min_length=1)
     names: dict[str, str]
     started: str
     stopped: str
