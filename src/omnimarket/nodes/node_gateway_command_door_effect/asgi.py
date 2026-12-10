@@ -17,10 +17,10 @@ from urllib.parse import parse_qs
 
 import yaml
 
-from omnimarket.events.gateway_tenant import (
+from omnimarket.handlers.node_overlay_reader import NodeOverlayNotFoundError
+from omnimarket.models.model_gateway_tenant import (
     ModelTenantBinding,
 )
-from omnimarket.handlers.node_overlay_reader import NodeOverlayNotFoundError
 from omnimarket.nodes.node_gateway_batch_ingest_effect.claims_jwks import LabJwksClaims
 from omnimarket.nodes.node_gateway_batch_ingest_effect.protocols.protocol_tenant_bindings import (
     ProtocolTenantBindings,

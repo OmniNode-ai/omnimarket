@@ -9,7 +9,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
-from omnimarket.events.gateway_tenant import (
+from omnimarket.models.model_gateway_tenant import (
     ModelVerifiedClaims,
 )
 from omnimarket.nodes.node_gateway_batch_ingest_effect.protocols.protocol_tenant_bindings import (
