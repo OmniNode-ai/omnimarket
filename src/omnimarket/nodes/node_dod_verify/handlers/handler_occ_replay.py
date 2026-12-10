@@ -76,6 +76,7 @@ from omnimarket.nodes.node_dod_verify.services.occ_replay import (
     OCC_WRITER_AUTHORS,
     carried_evidence_ids,
     classify_writer_app_exemption,
+    is_contract_only_diff,
     is_test_only_diff,
     is_test_side,
     must_fail_control_line,
@@ -470,7 +471,8 @@ class HandlerOccReplay:
             if is_test_side(path) or path in cited:
                 _git(base_tree, "checkout", head, "--", path)
                 test_paths += int(is_test_side(path))
-        if test_paths == 0:
+        contract_only = is_contract_only_diff(paths, tickets)
+        if test_paths == 0 and not contract_only:
             return "control refused: no test-side change"
         # The control varies the product tree, not the sibling dependency. Both
         # sides use the PR head's declarations and the same merge-time cutoff.
@@ -498,6 +500,7 @@ class HandlerOccReplay:
                 head_results.get(ticket),
                 carried_ids=carried_evidence_ids(head_contract, base_contract),
                 test_only=test_only,
+                contract_only=contract_only,
                 at_merge_base=True,
             )
             (dod / f"base-{ticket}.control.txt").write_text(

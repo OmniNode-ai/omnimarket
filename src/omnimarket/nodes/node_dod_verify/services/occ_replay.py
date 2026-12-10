@@ -109,6 +109,12 @@ def is_test_only_diff(paths: Sequence[str], tickets: Sequence[str]) -> bool:
     return has_tests
 
 
+def is_contract_only_diff(paths: Sequence[str], tickets: Sequence[str]) -> bool:
+    """Every path is a cited contract: the PR only binds evidence (OMN-20515)."""
+    cited = {f"contracts/{ticket}.yaml" for ticket in tickets}
+    return bool(paths) and all(path in cited for path in paths)
+
+
 def carried_evidence_ids(head_contract: object, base_contract: object) -> set[str]:
     """dod_evidence ids whose item is unchanged from the merge base's contract."""
 
@@ -149,6 +155,7 @@ def must_fail_control_line(
     carried_ids: set[str],
     test_only: bool,
     at_merge_base: bool,
+    contract_only: bool = False,
 ) -> str:
     """The first line receipt-gate.yml writes to ``base-<ticket>.control.txt``.
 
@@ -174,7 +181,7 @@ def must_fail_control_line(
     other = [
         check for check in own if check.get("status") not in {"failed", "verified"}
     ]
-    if test_only and at_merge_base and not other:
+    if (test_only or contract_only) and at_merge_base and not other:
         head_checks = (
             head_result.get("checks")
             if isinstance(head_result, dict) and head_result.get("status") == "verified"
@@ -192,6 +199,13 @@ def must_fail_control_line(
             )
             for check in own
         ):
+            if contract_only and not test_only:
+                return (
+                    "passed: IMPOSSIBLE CONTRACT_ONLY_BIND (contract_only_bind); "
+                    "the diff only binds tests to an already-merged fix, so the "
+                    "bound tests pass at the merge base and the head verifies "
+                    "every own bound check"
+                )
             return (
                 "passed: IMPOSSIBLE TEST_ONLY_DIFF (test_only_diff); coverage-only "
                 "evidence, no earlier product behaviour to control"
