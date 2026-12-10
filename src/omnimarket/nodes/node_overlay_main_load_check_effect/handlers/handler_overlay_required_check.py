@@ -11,7 +11,11 @@ Detection (the rule and its blind spots are stated in the pull request that adds
 - a contract with a top-level ``overlay:`` block requires an overlay, named by ``overlay.node`` (else the directory name);
 - a node directory holding ``overlay.example.yaml`` (the shape every node that reads an overlay ships) requires one named by
   the directory;
-- ``overlay.required: false`` in the contract declares the overlay optional and the node is not judged.
+- ``overlay.required: false`` in the contract declares the overlay optional and the node is not judged;
+- (OMN-23963) a node with an example file whose every top-level setting is a contract default (``overlay.defaults``, a mapping
+  keyed by setting) or a settings store reference (``overlay.store_refs``, a list of setting names) needs no overlay file: settings
+  go in overlay files only to bootstrap or as default contract parameters, the rest lives in the store. One setting with neither keeps
+  the requirement, and an example that cannot be read as a mapping of settings keeps it too.
 
 What it reads (OMN-26490): overlays main (the bootstrap source) and, when a host names one, the host's snapshot of the settings
 store: ``<root>/<overlay id>/overlay.yaml`` with its stamp, the layout ``node_overlay_store_read_effect`` writes and the runtime
@@ -74,15 +78,59 @@ def overlay_requirement(node_dir: Path) -> ModelOverlayRequirement | None:
             ) from None
         if isinstance(raw, dict) and isinstance(raw.get("overlay"), dict):
             block = raw["overlay"]
-    has_example = (node_dir / EXAMPLE_FILE_NAME).is_file()
+    example = node_dir / EXAMPLE_FILE_NAME
+    has_example = example.is_file()
     if block is None and not has_example:
         return None
     named = (block or {}).get("node")
+    uncovered = _uncovered_settings(example, block) if has_example else ()
+    covered = has_example and block is not None and _covers_example(example, block)
     return ModelOverlayRequirement(
         node=node_dir.name,
         overlay_id=named if isinstance(named, str) and named else node_dir.name,
-        required=(block or {}).get("required") is not False,
+        required=(block or {}).get("required") is not False and not covered,
         source="contract_block" if block is not None else "example_file",
+        uncovered_settings=uncovered,
+    )
+
+
+def _example_settings(example: Path) -> tuple[str, ...] | None:
+    """The top-level setting names of the example file, or ``None`` when it is not a non-empty mapping."""
+    try:
+        raw = yaml.safe_load(example.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, yaml.YAMLError):
+        return None
+    if not isinstance(raw, dict) or not raw:
+        return None
+    return tuple(str(key) for key in raw)
+
+
+def _declared_settings(block: dict[object, object] | None) -> frozenset[str]:
+    """Settings the contract answers for: the keys of ``overlay.defaults`` and the names in ``overlay.store_refs``."""
+    declared: set[str] = set()
+    defaults = (block or {}).get("defaults")
+    if isinstance(defaults, dict):
+        declared.update(str(key) for key in defaults)
+    refs = (block or {}).get("store_refs")
+    if isinstance(refs, list):
+        declared.update(ref for ref in refs if isinstance(ref, str) and ref)
+    return frozenset(declared)
+
+
+def _uncovered_settings(
+    example: Path, block: dict[object, object] | None
+) -> tuple[str, ...]:
+    settings = _example_settings(example)
+    if settings is None:
+        return ()
+    declared = _declared_settings(block)
+    return tuple(name for name in settings if name not in declared)
+
+
+def _covers_example(example: Path, block: dict[object, object]) -> bool:
+    """True only when the example is a readable mapping of settings and the contract answers for every one."""
+    return _example_settings(example) is not None and not _uncovered_settings(
+        example, block
     )
 
 
@@ -164,6 +212,16 @@ def owner_of(node_dir: Path, first_commit_subject: Callable[[str], str]) -> str:
         return owner.strip()
     match = _TICKET.search(first_commit_subject(node_dir.name))
     return f"{UNOWNED} ({match.group(0)})" if match else UNOWNED
+
+
+def _uncovered_phrase(requirement: ModelOverlayRequirement) -> str:
+    if not requirement.uncovered_settings:
+        return ""
+    return (
+        "settings with neither a contract default (overlay.defaults) nor a store reference (overlay.store_refs): "
+        + ", ".join(requirement.uncovered_settings)
+        + "; "
+    )
 
 
 class HandlerOverlayRequiredCheck:
@@ -263,6 +321,7 @@ class HandlerOverlayRequiredCheck:
                     detail=(
                         f"{requirement.node} requires the overlay {requirement.overlay_id} (detected from its "
                         f"{requirement.source}) and overlays main has no {looked_for}; "
+                        f"{_uncovered_phrase(requirement)}"
                         f"{store_reading(command.store_snapshot_root)}. Either merge the overlay "
                         f"first, or name the merged overlays pull request that adds it in the pull request body "
                         f"(a merged overlays pull request, as overlays#<number>)."

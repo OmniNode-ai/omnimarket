@@ -1294,6 +1294,91 @@ units:
       ONEX_WORKSPACE_CONFIG_ROOT: "{workspace_config_root}"
     evidence_file: .local/state/omni/c12-provider-catalogue-check/last-run.json
     state_directory: .onex_state/c12-provider-catalogue-check
+  # The landing bus tick's pass (node_pr_landing_bus_tick_effect, OMN-19998, trigger declared by OMN-27144), every 120 s on each host
+  # that serves the tick: a systemd user service and timer. One pass reads the open tick requests from the bus and the host that
+  # takes the tick's lease serves it; every other host leaves it, so the unit is installed on every capable host with the same
+  # overlay. The overlay (observe mode, scope, lease) is the node's under ONEX_SKILL_OVERLAY_ROOTS and the host's name is the
+  # unit's ONEX_HOST_NAME (the install's ledger host name), the variable the overlay's host_env names. The 115 s run limit is under the 120 s interval and
+  # over the 20 s bus read; a pass with no open request ends at once, and a served tick that outlasts the limit is ended by the
+  # unit and its lease (ttl 120 s) expires, so any host retakes it.
+  landing-bus-tick-pass-systemd:
+    platform: systemd
+    kind: registry_module_tick
+    label: onex-landing-bus-tick-pass
+    template: templates/onex-registry-module-tick.service.tmpl
+    timer_template: templates/onex-registry-module-tick.timer.tmpl
+    schedule:
+      start_interval: 120
+      run_timeout_s: 115
+      run_at_load: false
+      description: every 120 s
+    registry_project: omnimarket
+    tick_no_sync: true
+    probe_argv: ["--probe"]
+    interpreter_candidates:
+      - /usr/bin/python3.12
+      - /usr/bin/python3.13
+      - /usr/local/bin/python3.13
+    module: omnimarket.nodes.node_pr_landing_bus_tick_effect.runtime_bus_tick
+    entry_file: src/omnimarket/nodes/node_pr_landing_bus_tick_effect/runtime_bus_tick.py
+    project_path_override:
+      request_field: project_path
+      requires: clean git checkout that carries entry_file
+    environment_path_overrides:
+      - ONEX_SKILL_OVERLAY_ROOTS
+    environment_refuse_worktree_paths: [ONEX_SKILL_OVERLAY_ROOTS]
+    environment_append_roots:
+      ONEX_SKILL_OVERLAY_ROOTS:
+        - "{home}/.local/state/onex/overlay-store"
+    environment:
+      ONEX_SKILL_OVERLAY_ROOTS: "{overlays_root}"
+      OMNIBASE_PATH: "{registry_root}"
+      ONEX_WORKSPACE_CONFIG_ROOT: "{workspace_config_root}"
+    environment_inputs:
+      ONEX_HOST_NAME: ledger_host_name
+    required_environment_inputs: [ONEX_HOST_NAME]
+    evidence_file: .local/state/omni/landing-bus-tick-pass/last-run.json
+    state_directory: .onex_state/landing-bus-tick-pass
+  # The landing bus tick's request producer (OMN-27144): every 300 s, the cadence of the landing controller's own tick, one
+  # request for a tick of the overlay's scope on onex.cmd.omnimarket.pr-landing-bus-tick-requested.v1, which the pass units
+  # read. It serves nothing. The installer gives a unit no extra argument, so the unit runs the request module, which is the
+  # node's runtime with --request fixed. The request is older than request_max_age_seconds (600) after two missed ticks and is
+  # then ignored by every pass. Install it on one host.
+  landing-bus-tick-request-systemd:
+    platform: systemd
+    kind: registry_module_tick
+    label: onex-landing-bus-tick-request
+    template: templates/onex-registry-module-tick.service.tmpl
+    timer_template: templates/onex-registry-module-tick.timer.tmpl
+    schedule:
+      start_interval: 300
+      run_timeout_s: 55
+      run_at_load: false
+      description: every 300 s
+    registry_project: omnimarket
+    tick_no_sync: true
+    probe_argv: ["--probe"]
+    interpreter_candidates:
+      - /usr/bin/python3.12
+      - /usr/bin/python3.13
+      - /usr/local/bin/python3.13
+    module: omnimarket.nodes.node_pr_landing_bus_tick_effect.runtime_bus_tick_request
+    entry_file: src/omnimarket/nodes/node_pr_landing_bus_tick_effect/runtime_bus_tick_request.py
+    project_path_override:
+      request_field: project_path
+      requires: clean git checkout that carries entry_file
+    environment_path_overrides:
+      - ONEX_SKILL_OVERLAY_ROOTS
+    environment_refuse_worktree_paths: [ONEX_SKILL_OVERLAY_ROOTS]
+    environment_append_roots:
+      ONEX_SKILL_OVERLAY_ROOTS:
+        - "{home}/.local/state/onex/overlay-store"
+    environment:
+      ONEX_SKILL_OVERLAY_ROOTS: "{overlays_root}"
+      OMNIBASE_PATH: "{registry_root}"
+      ONEX_WORKSPACE_CONFIG_ROOT: "{workspace_config_root}"
+    evidence_file: .local/state/omni/landing-bus-tick-request/last-run.json
+    state_directory: .onex_state/landing-bus-tick-request
   # The C31 local dashboard parity probe (node_c31_local_dashboard_parity_probe_effect, OMN-19966), once a day on a Linux lab host:
   # a systemd user service and timer. One run seeds a measured fixture delegation in a scratch HOME, starts the real `onex dashboard`
   # there, reads the served Runs exposure and Overview's savings figure with the session bearer token and compares them with
