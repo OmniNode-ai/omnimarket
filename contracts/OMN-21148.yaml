@@ -2,7 +2,7 @@ schema_version: 1.0.0
 ticket_id: OMN-21148
 title: "On a machine that declares a secret store, the Claude token pool reads each token from the store by reference"
 summary: "On a machine whose overlay names a secret store, the Claude token pool reads a label's token by its store reference (secret://onex/claude_oauth/<label>, the contract's claude_oauth namespace) and never from the host-local credential table. A store miss refuses naming the store reference although a local copy exists, and an add stores nothing on the machine. A machine with no secret_store block keeps its own table. Removing the host-local copies is a later step through onex secret delete, after this change lands and runs. The other criteria of the ticket are not part of this change."
-delivers: []
+delivers: [AC6]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
