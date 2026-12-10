@@ -5,7 +5,7 @@
 The setting lives in the settings store (overlay id ``node_topic_required_absent_compute``, written with
 ``node_overlay_setting_set_effect`` and read with ``node_overlay_store_read_effect``). The node ships no settings file.
 The contract's ``settings.defaults`` block is the value the node starts from when the store holds no document, and a
-stored key replaces its default. A store that cannot answer (no usable snapshot, a stale one) refuses: a guessed
+stored key replaces its default. A stale record refuses: a guessed
 minimum would let a failed read pass as a read.
 """
 
@@ -17,10 +17,13 @@ from typing import Any
 
 import yaml
 
-from omnimarket.handlers.node_overlay_reader import load_structured_overlay
+from omnimarket.handlers.node_overlay_reader import (
+    NodeOverlayError,
+    load_structured_overlay,
+)
 from omnimarket.models.model_topic_required_absent import ModelRequiredAbsentRule
 from omnimarket.nodes.node_overlay_store_read_effect.handlers.handler_overlay_store_read import (
-    OverlayAbsentError,
+    OverlayStaleError,
 )
 from omnimarket.nodes.node_overlay_store_read_effect.runtime_overlay_store_read import (
     read_overlay,
@@ -42,10 +45,16 @@ def contract_defaults() -> dict[str, Any]:
 
 
 def read_store_document(overlay_id: str) -> Mapping[str, Any] | None:
-    """The settings store's document for ``overlay_id``, or None when the store holds none."""
+    """The settings store's document for ``overlay_id``, or None when this host's store serves none.
+
+    No usable snapshot, or an overlay the host's store does not keep, reads as no document (the node starts from its
+    defaults). A stale record is refused: it is a store that answered too long ago, not an empty store.
+    """
     try:
         return dict(read_overlay(overlay_id).document)
-    except OverlayAbsentError:
+    except OverlayStaleError:
+        raise
+    except NodeOverlayError:
         return None
 
 
@@ -55,7 +64,7 @@ def load_required_absent_rule(
     """The rule: the contract defaults with the stored document's keys laid over them.
 
     ``reader`` returns the store's document for an overlay id, or None when the store holds none (the node then starts
-    from its defaults). A reader that raises ``NodeOverlayError`` (a stale or unreadable store) is not caught.
+    from its defaults). A reader that raises (a stale record) is not caught.
     """
     document = reader(NODE_NAME)
     merged = {**contract_defaults(), **(document or {})}
