@@ -17,6 +17,7 @@ Failure modes:
 from __future__ import annotations
 
 import json
+import sys
 import threading
 import time
 from collections.abc import Iterator
@@ -63,6 +64,22 @@ _B = "llama-3.3-8b"
 _NOW = datetime(2026, 12, 4, 12, 0, tzinfo=UTC)
 
 
+class _QuietHTTPServer(ThreadingHTTPServer):
+    """A server whose handler threads stay quiet when the client already left.
+
+    The default error hook prints the traceback of a ``BrokenPipeError`` to
+    ``sys.stderr`` from the handler thread, which lands in whatever test is
+    running (and capturing output) when a slow answer finally goes out.
+    """
+
+    daemon_threads = True
+
+    def handle_error(self, request: object, client_address: object) -> None:
+        if isinstance(sys.exc_info()[1], ConnectionError):
+            return
+        super().handle_error(request, client_address)  # type: ignore[arg-type]
+
+
 class _Server:
     """A local model server: its listed models, how slow, and what was asked."""
 
@@ -88,7 +105,7 @@ class _Server:
             def log_message(self, *_args: object) -> None:
                 return
 
-        self.http = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.http = _QuietHTTPServer(("127.0.0.1", 0), Handler)
         self.base = f"http://127.0.0.1:{self.http.server_address[1]}"
 
 
