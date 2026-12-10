@@ -72,14 +72,22 @@ class HandlerAgentMessageSend:
 
     def __init__(
         self,
-        node: ProtocolAgentMessageNode,
+        node: ProtocolAgentMessageNode | None = None,
         *,
         clock: Callable[[], datetime] = _utc_now,
         new_message_id: Callable[[], str] = _new_message_id,
     ) -> None:
-        self._node = node
+        self._node_or_none = node
         self._clock = clock
         self._new_message_id = new_message_id
+
+    @property
+    def _node(self) -> ProtocolAgentMessageNode:
+        if self._node_or_none is None:
+            raise RuntimeError(
+                "HandlerAgentMessageSend was built without an agent message node"
+            )
+        return self._node_or_none
 
     def handle(
         self, request: ModelAgentMessageSendRequest
