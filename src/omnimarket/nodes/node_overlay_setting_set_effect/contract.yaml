@@ -387,6 +387,26 @@ settable_settings:
     key: local_endpoints.backends.{backend}.placement
     path: local_endpoints/backends/[backend_id={backend}]/placement
     document_model: "omnimarket.models.delegation.model_delegation_routing_overlay:ModelDelegationRoutingOverlay"
+
+  # OMN-26868: the goal scope overlay's pull request lists, read by the landing controller and the throughput tick. A set of one list is
+  # validated against the whole document, so a malformed reference (not <repo>#<n>) or a wrong type is refused with nothing written. The
+  # goal_scope record is not listed by the loader, so the live-age bound does not apply; a set needs the record to exist, and no first
+  # document is declared, since the document's ruling has no default. The rows hold no secret: the lists are pull request references.
+  - overlay_id: goal_scope
+    loader_asserted: false
+    key: prerequisite_prs
+    path: prerequisite_prs
+    document_model: "omnimarket.models.overlay_documents.model_goal_scope_overlay:ModelGoalScopeOverlay"
+  - overlay_id: goal_scope
+    loader_asserted: false
+    key: in_scope_prs
+    path: in_scope_prs
+    document_model: "omnimarket.models.overlay_documents.model_goal_scope_overlay:ModelGoalScopeOverlay"
+  - overlay_id: goal_scope
+    loader_asserted: false
+    key: paused_prs
+    path: paused_prs
+    document_model: "omnimarket.models.overlay_documents.model_goal_scope_overlay:ModelGoalScopeOverlay"
 config:
   # The live record the set builds on must have been loaded within this many seconds: the loader asserts every overlay
   # each cycle, so an older record means the read did not reach the newest one, and a set built on it would replace newer settings.
