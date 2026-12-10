@@ -82,6 +82,7 @@ WHY THE FILES ARE THE POINT
 from __future__ import annotations
 
 import json
+import os
 import socket
 import sys
 import uuid
@@ -115,6 +116,9 @@ from omnimarket.cloud.transport_cloud_delegation import (
     TransportCloudDelegation,
 )
 from omnimarket.inference.task_class_authority import load_task_class_authority
+from omnimarket.nodes.node_onex_sign_in_effect.handlers.sign_in_settings import (
+    read_sign_in_settings,
+)
 
 __all__ = ["cloud_group"]
 
@@ -328,6 +332,18 @@ def _read_key_file(path: Path) -> str:
     return key
 
 
+class _MachineCredentialMissing(click.ClickException):
+    """No machine credential and no API key: the typed refusal, naming both ways to sign in."""
+
+    reason = "no_machine_credential"
+
+
+def _api_key_from_environment() -> str | None:
+    """The API key in the one variable the sign-in node's contract names, or None."""
+    value = os.environ.get(read_sign_in_settings().cloud_delegate_api_key_env_var, "")
+    return value.strip() or None
+
+
 def _resolve_credential(
     *,
     onex_home: Path | None,
@@ -350,15 +366,29 @@ def _resolve_credential(
             )
         return base_url, SecretStr(_read_key_file(api_key_file))
 
+    env_key = _api_key_from_environment()
+    if env_key is not None:
+        if base_url is None:
+            raise _fail(
+                "an API key is set in the environment but no base URL. Pass "
+                "--base-url (or set $ONEX_API_BASE_URL) — there is no default "
+                "gateway origin."
+            )
+        return base_url, SecretStr(env_key)
+
     try:
         _migrate_once(onex_home)
         credential = _store(onex_home).load_read_credential()
     except ModelOnexError as exc:
-        # The canonical store's own remediation names 'onex auth login', which
-        # is the operator's entry point. A customer on this command needs the
-        # command they were given, so the customer form leads and the store's
-        # own detail is kept rather than paraphrased away.
-        raise _fail(f"{exc} ({_CLOUD_LOGIN_REMEDIATION})") from exc
+        # The store's own detail is kept; the refusal then names both ways to
+        # sign in: the machine credential of 'onex auth login' / 'onex cloud
+        # login', or the API key variable the sign-in node's contract names.
+        variable = read_sign_in_settings().cloud_delegate_api_key_env_var
+        raise _MachineCredentialMissing(
+            f"{exc} No machine credential and no API key: either run "
+            f"'onex auth login' (or: {_CLOUD_LOGIN_REMEDIATION}), or set "
+            f"${variable} to an onxk_ API key."
+        ) from exc
 
     if not isinstance(credential, ModelGatewayApiKeyCredential):
         raise _fail(
