@@ -2,6 +2,7 @@ schema_version: 1.0.0
 ticket_id: OMN-25629
 title: The reducer's guards replay the last 14 days of ledger rows and the logged refusals, and every verdict matches the file judge's
 summary: The work-ledger reducer node gains a window_replay operation and its command form. Every row the live judge accepted in the last N days is re-judged with the ledger as it stood before the row and must be accepted, and every request the serve refused in the same window is re-judged against the ledger at its time and must be refused under the rule name the file judge gave. The command prints differences=<n> and exits non-zero when the list is not empty; a planted guard break shows a non-empty list.
+delivers: [AC1]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -77,6 +78,15 @@ dod_evidence:
   checks:
   - check_type: command
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-25629 --kind test -- sh -c 'uv run --frozen python -m omnimarket.nodes.node_work_ledger_reducer_compute --ledger "$REPLAY_LEDGER_FILE" --archive-dir "$REPLAY_LEDGER_ARCHIVE" --days 14 | tee /dev/stderr | grep -q "^differences=0 "'
+    cwd: .
+- id: dod-omn25629-replay-host-independent
+  description: The window replay judges with the judging host's disk reads off and indexes cited RULING rows. The three cases fail at the merge base.
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/unit/nodes/node_work_ledger_reducer_compute/test_window_replay.py -k "citing_a_ruling or judging_hosts or one_worktree_spelled" -q --no-cov -n 0 -p no:randomly
     cwd: .
 - id: dod-omn25629-ac3-accepted-20261206t1945z
   description: Second-lane accepted binding for AC3. The failing control with an altered guard lists differences, and the command run with a planted guard break prints a non-empty difference count and exits non-zero. Both tests fail at the parent of the implementing merge, where the test module is absent.

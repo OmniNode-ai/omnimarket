@@ -157,7 +157,7 @@ dependencies = [
     # OMN-26115: floor raised 0.47.60 -> 0.47.74, the first release without
     # omnibase_core.cli.cli_run_node.run_node_in_process (core#2335 removed it) and with
     # ModelRunNodeHosted.run, which the onex setup CLI calls. Raised in BOTH places.
-    "omnibase-core>=0.47.75,<0.48.0",
+    "omnibase-core>=0.47.91,<0.48.0",
     # OMN-23518: floor raised 0.23.3 -> 0.23.15, the release whose notes list the lane process
     # wire models (omnibase_spi CHANGELOG v0.23.15, "Included Since v0.23.14": ProtocolLaneProcessRunner
     # and lane process wire models) the floor fill orchestrator imports from
@@ -632,6 +632,8 @@ node_delegation_admission_compute = "omnimarket.nodes.node_delegation_admission_
 node_delegation_answer_gate_compute = "omnimarket.nodes.node_delegation_answer_gate_compute"
 node_delegation_arm_compare_compute = "omnimarket.nodes.node_delegation_arm_compare_compute"
 node_delegation_availability_report_compute = "omnimarket.nodes.node_delegation_availability_report_compute"
+node_delegation_bus_probe_judge_effect = "omnimarket.nodes.node_delegation_bus_probe_judge_effect"
+node_delegation_bus_probe_trigger_effect = "omnimarket.nodes.node_delegation_bus_probe_trigger_effect"
 node_delegation_check_probe_effect = "omnimarket.nodes.node_delegation_check_probe_effect"
 node_delegation_check_regression_effect = "omnimarket.nodes.node_delegation_check_regression_effect"
 node_delegation_check_transition_effect = "omnimarket.nodes.node_delegation_check_transition_effect"
@@ -734,6 +736,7 @@ node_dispatch_worker = "omnimarket.nodes.node_dispatch_worker"
 node_dispatch_worker_execution_effect = "omnimarket.nodes.node_dispatch_worker_execution_effect"
 node_dod_closeout_sweep_compute = "omnimarket.nodes.node_dod_closeout_sweep_compute"
 node_dod_criteria_check_effect = "omnimarket.nodes.node_dod_criteria_check_effect"
+node_dod_evidence_binds_check_compute = "omnimarket.nodes.node_dod_evidence_binds_check_compute"
 node_dod_sweep_orchestrator = "omnimarket.nodes.node_dod_sweep_orchestrator"
 node_dod_verify = "omnimarket.nodes.node_dod_verify"
 node_done_items_compute = "omnimarket.nodes.node_done_items_compute"
@@ -935,6 +938,7 @@ node_host_thermal_guard_effect = "omnimarket.nodes.node_host_thermal_guard_effec
 node_host_thermal_hold_report_effect = "omnimarket.nodes.node_host_thermal_hold_report_effect"
 node_host_thermal_observe_effect = "omnimarket.nodes.node_host_thermal_observe_effect"
 node_host_tree_install_effect = "omnimarket.nodes.node_host_tree_install_effect"
+node_host_unreadable_resolve_compute = "omnimarket.nodes.node_host_unreadable_resolve_compute"
 node_hostile_reviewer_orchestrator = "omnimarket.nodes.node_hostile_reviewer_orchestrator"
 node_hourly_tick_decision_compute = "omnimarket.nodes.node_hourly_tick_decision_compute"
 node_hourly_tick_effect = "omnimarket.nodes.node_hourly_tick_effect"
@@ -953,6 +957,8 @@ node_install_request_decision_compute = "omnimarket.nodes.node_install_request_d
 node_install_request_effect = "omnimarket.nodes.node_install_request_effect"
 node_install_request_owed_compute = "omnimarket.nodes.node_install_request_owed_compute"
 node_install_superset_guard_effect = "omnimarket.nodes.node_install_superset_guard_effect"
+node_installed_wheel_import_check_compute = "omnimarket.nodes.node_installed_wheel_import_check_compute"
+node_installed_wheel_import_check_effect = "omnimarket.nodes.node_installed_wheel_import_check_effect"
 node_integration_projection_compute = "omnimarket.nodes.node_integration_projection_compute"
 node_integration_reading_publish_effect = "omnimarket.nodes.node_integration_reading_publish_effect"
 node_integration_sweep_orchestrator = "omnimarket.nodes.node_integration_sweep_orchestrator"
@@ -1557,6 +1563,7 @@ node_stall_responder_compute = "omnimarket.nodes.node_stall_responder_compute"
 node_stall_responder_scheduled_effect = "omnimarket.nodes.node_stall_responder_scheduled_effect"
 node_standalone_service_redeploy_effect = "omnimarket.nodes.node_standalone_service_redeploy_effect"
 node_standup_draft_check_compute = "omnimarket.nodes.node_standup_draft_check_compute"
+node_standup_milestone_effect = "omnimarket.nodes.node_standup_milestone_effect"
 node_standup_retrospective_compute = "omnimarket.nodes.node_standup_retrospective_compute"
 node_start_admission_effect = "omnimarket.nodes.node_start_admission_effect"
 node_start_path_census_compute = "omnimarket.nodes.node_start_path_census_compute"
@@ -1872,6 +1879,9 @@ lab = "omnimarket.nodes.node_lab_claude_token_effect.cli:lab_group"
 trajectory-eval = "omnimarket.nodes.node_trajectory_evaluation_effect.cli:trajectory_eval_group"
 # `onex update` -- update the customer install in place (node_onex_update_effect).
 update = "omnimarket.nodes.node_onex_update_effect.cli:update_command"
+# OMN-25070 AC34: `onex uninstall` removes onex itself. omnibase_core's package remover is
+# `onex uninstall-package`, so this name is free.
+uninstall = "omnimarket.nodes.node_onex_uninstall_effect.cli:uninstall_command"
 
 # onex --help reads each command's one-line help from this table instead of importing the
 # command (OMN-26615). Keep it equal to the command's own help; the drift test enforces it.
@@ -1913,6 +1923,7 @@ trajectory-eval = "Publish trajectory evaluation commands by hand."
 login = "Sign in to OmniNode in your browser, or with a code over ssh."
 logout = "Sign out of OmniNode on this computer and at the sign-in server."
 update = "Update onex in place; your settings and login stay."
+uninstall = "Remove onex; --all also removes settings, --dry-run shows what would go."
 
 [project.entry-points."onex.config"]
 validate = "omnimarket.nodes.node_onex_setup_effect.cli_configuration:validate_command"
@@ -2171,7 +2182,7 @@ override-dependencies = [
     # OMN-26115: floor raised 0.47.60 -> 0.47.74, the first release without
     # omnibase_core.cli.cli_run_node.run_node_in_process (core#2335 removed it) and with
     # ModelRunNodeHosted.run, which the onex setup CLI calls. Raised in BOTH places.
-    "omnibase-core>=0.47.75,<0.48.0",
+    "omnibase-core>=0.47.91,<0.48.0",
     # OMN-23518: floor raised 0.23.3 -> 0.23.15, the release whose notes list the lane process
     # wire models (omnibase_spi CHANGELOG v0.23.15, "Included Since v0.23.14": ProtocolLaneProcessRunner
     # and lane process wire models) the floor fill orchestrator imports from

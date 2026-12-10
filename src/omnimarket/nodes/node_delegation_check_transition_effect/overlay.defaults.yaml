@@ -19,9 +19,11 @@ runs_per_check: 40
 gateway_timeout_seconds: 60
 bus_lane: dev
 dev_runtime_lane: dev
+# The scan runs inside the runtime and reads the ledger over the bus with the runtime's own login (KAFKA_SASL_*): the
+# platform's `ledger query` command hides that login and refused every tick with ProtocolConfigurationError (OMN-27072).
 ledger_read:
-  route: command
-  command_env: ONEX_LEDGER_BUS_READ_COMMAND
+  route: bus
+  bus_lane: dev
   timeout_seconds: 120
   row_limit: 20000
 checks:
