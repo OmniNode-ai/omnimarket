@@ -36,6 +36,7 @@ from omnimarket.nodes.node_mcp_server_effect.models.model_mcp_tool_dispatch impo
 from omnimarket.nodes.node_mcp_server_effect.models.model_mcp_tools_list import (
     EnumMcpAccessClass,
     EnumMcpRegistrationState,
+    ModelMcpGrant,
     ModelMcpOverlay,
     ModelMcpRegistryRow,
     ModelMcpToolEntry,
@@ -147,6 +148,7 @@ def _request(value: str = "x") -> ModelMcpToolDispatchRequest:
         tenant_id=TENANT,
         agent_id=AGENT,
         overlay=ModelMcpOverlay(allowed_tools=frozenset({"echo"})),
+        grant=ModelMcpGrant(tool_names=frozenset({"echo"})),
     )
 
 
@@ -321,3 +323,12 @@ async def test_mount_hooks_dispatch_a_call_through_the_bus_client() -> None:
     result = await hooks.dispatch(principal, "echo", {"value": "x"})
     assert result.structured_content == {"echoed": "x"}
     assert bus.published[0][2]["tenant_id"] == str(TENANT)
+
+
+async def test_handler_built_with_no_arguments_refuses_by_name_without_a_bus_client() -> (
+    None
+):
+    """The boot resolver builds the handler from injectable params alone (no bus client)."""
+    result = await HandlerMcpToolCallDispatch().handle(_request())
+    assert result.is_error
+    assert result.text == "MCP tool dispatch was built without a bus client"

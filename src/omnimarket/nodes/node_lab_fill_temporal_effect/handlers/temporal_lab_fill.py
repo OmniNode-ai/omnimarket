@@ -10,6 +10,7 @@ not retried) and a start-to-close timeout; the schedule starts each run with an 
 
 from __future__ import annotations
 
+import re
 from datetime import timedelta
 
 from temporalio import activity, workflow
@@ -27,6 +28,12 @@ with workflow.unsafe.imports_passed_through():
 
 WORKFLOW_NAME = "LabFillWorkflow"
 LAB_FILL_STEP = "lab_fill_step"
+# The tick's exit for an input that was unavailable, and the line it writes first naming the source (``age=absent`` when
+# nothing exists to age: the declared file is not on this host). An absent source no retry can bring back, so the step ends
+# as a named skip; a stale one (an age) still fails the attempt and is retried.
+EXIT_INPUT_UNAVAILABLE = 69
+SKIPPED_PREFIX = "SKIPPED source="
+_ABSENT_SOURCE = re.compile(r"^MISSING (\S+) age=absent\b", re.MULTILINE)
 
 
 @activity.defn(name=LAB_FILL_STEP)
@@ -42,6 +49,10 @@ async def lab_fill_step(
         heartbeat=lambda: activity.heartbeat(step_key),
         extra_env=env,
     )
+    if result.exit_code == EXIT_INPUT_UNAVAILABLE:
+        absent = _ABSENT_SOURCE.search(result.error)
+        if absent is not None:
+            return f"{SKIPPED_PREFIX}{absent.group(1)}"
     if result.exit_code != 0:
         raise RuntimeError(f"step {step_key} exited {result.exit_code}: {result.error}")
     return result.output
@@ -82,6 +93,9 @@ class LabFillWorkflow:
                     result_type=str,
                 )
             )
+            if outputs[0].startswith(SKIPPED_PREFIX):
+                outputs.append("")
+                break
         return ModelLabFillRunResult(
             workflow_id=wf_id, plan_output=outputs[0], launch_output=outputs[1]
         ).model_dump_json()
