@@ -82,10 +82,6 @@ from omnimarket.nodes.node_projection_tenant_credentials.handlers.handler_tenant
     apply_credential_registered,
     apply_credential_revoked,
 )
-from omnimarket.nodes.node_secret_store_effect.handlers.delegation_key_store import (
-    machine_store_declared,
-    node_reference_for,
-)
 from omnimarket.projection.credential_publisher import (
     ModelCredentialRegisteredEvent,
 )
@@ -557,16 +553,7 @@ def store_key(
     ``onex models add`` and the dashboard so all three store a key the same way:
     plan and model resolved first, the key stored and registered by the local
     secret store effect, and its credential events folded into the local store.
-
-    OMN-21148: a machine whose overlay names a secret store keeps no key of its
-    own, so nothing is stored here and the refusal names the store reference.
     """
-    if machine_store_declared():
-        raise ModelKeyRefusedError(
-            f"This machine reads keys from its declared secret store, so {secret_ref} "
-            "is not stored on it. Put the value in the store (store reference "
-            f"{node_reference_for(secret_ref) or secret_ref}). Nothing was stored."
-        )
     store = LocalByokCredentialStore()
     provider = _offered_provider(secret_ref)
     plan, detected_model = resolve_plan(provider, value, plan_option, echo)

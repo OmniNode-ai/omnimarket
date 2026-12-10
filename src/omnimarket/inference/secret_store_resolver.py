@@ -62,7 +62,7 @@ from omnimarket.models.secret_store.model_secret_resolution_error import (
 from omnimarket.nodes.node_secret_store_effect.handlers.delegation_key_store import (
     NodeSecretStore,
     is_node_resolved_ref,
-    node_reference_for,
+    store_only_refusal,
 )
 from omnimarket.tenant_credential_ref import (
     is_tenant_credential_ref,
@@ -916,24 +916,13 @@ async def _resolve_ref_value(
     if not required:
         return None, None
 
-    if store_only and source is EnumSecretSource.LANE_SECRET_STORE:
-        # OMN-21148: this machine's overlay names a store, so the store is the only
-        # source. No copy on this machine is consulted, and the fix is a store write.
-        raise LocalSecretNotRegisteredError(
-            f"Secret reference {api_key_ref!r} is declared by the routing "
-            "authority but this machine's declared secret store holds no value "
-            f"for it (store reference {node_reference_for(api_key_ref)}). Put the "
-            "value in the store; no copy on this machine is consulted."
-        )
     if store_only:
         raise LocalSecretNotRegisteredError(
-            f"Secret reference {api_key_ref!r} is declared by the routing "
-            "authority but this machine's secret store holds no value "
-            f"for it. Register it with: {local_secret_remediation(api_key_ref)} "
-            "(the value is read from stdin, never from an argument). "
-            "Environment variables are not consulted for a provider "
-            "credential: a key in the environment authenticates calls on "
-            "whoever's account owns it, without the reference ever saying so."
+            store_only_refusal(
+                api_key_ref,
+                declared_store=source is EnumSecretSource.LANE_SECRET_STORE,
+                remediation=local_secret_remediation(api_key_ref),
+            )
         )
 
     fallback_note = (

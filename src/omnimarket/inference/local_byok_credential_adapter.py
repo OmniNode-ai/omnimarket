@@ -544,27 +544,6 @@ def registered_local_byok_providers(
     return providers if registration_order else tuple(sorted(providers))
 
 
-def local_install_credential_refs(*, db_path: Path | None = None) -> tuple[str, ...]:
-    """Return the ``cred_localinstall_`` reference NAMES held in the local database, sorted (OMN-21148).
-
-    Names only, never a value: the host credential drift read compares them with what the
-    settings store declares.
-    """
-    resolved_path = db_path if db_path is not None else default_evidence_db_path()
-    if not resolved_path.is_file():
-        return ()
-    conn = open_local_credentials(resolved_path)
-    try:
-        rows = conn.execute(
-            f"SELECT secret_ref FROM {LOCAL_CREDENTIAL_TABLE} "
-            "WHERE secret_ref LIKE ? ESCAPE '\\' ORDER BY secret_ref",
-            (f"cred\\_{LOCAL_INSTALL_TENANT_ID}\\_%",),
-        ).fetchall()
-    finally:
-        conn.close()
-    return tuple(str(row["secret_ref"]) for row in rows)
-
-
 #: The last pinned test of each provider, written by ``onex models add`` and
 #: ``onex models test`` beside the local credential database (OMN-20817).
 LOCAL_MODEL_TESTS_FILE: Final = "model_tests.json"

@@ -54,6 +54,32 @@ _PROVIDER_NAMESPACE = "provider"
 _DECLARED_PROVIDER_REF = re.compile(r"^llm\.[A-Za-z0-9_-]+\.[A-Za-z0-9_]+$")
 
 
+def store_only_refusal(
+    api_key_ref: str, *, declared_store: bool, remediation: str
+) -> str:
+    """The refusal for a reference the only allowed source holds no value for (OMN-21148).
+
+    On a machine whose overlay declares a store, no copy on the machine is consulted and the
+    fix is a store write under the store reference; elsewhere the local remediation applies.
+    """
+    prefix = (
+        f"Secret reference {api_key_ref!r} is declared by the routing authority but "
+    )
+    if declared_store:
+        return (
+            f"{prefix}this machine's declared secret store holds no value for it "
+            f"(store reference {node_reference_for(api_key_ref)}). Put the value in the "
+            "store; no copy on this machine is consulted."
+        )
+    return (
+        f"{prefix}this machine's secret store holds no value for it. Register it with: "
+        f"{remediation} (the value is read from stdin, never from an argument). "
+        "Environment variables are not consulted for a provider credential: a key in "
+        "the environment authenticates calls on whoever's account owns it, without the "
+        "reference ever saying so."
+    )
+
+
 def node_reference_for(api_key_ref: str | None) -> str | None:
     """The ``secret://onex`` reference the node resolves ``api_key_ref`` by, or ``None``.
 

@@ -216,8 +216,7 @@ def _local_row_is_a_source(local_ref: str) -> bool:
         return True
     logger.warning(
         "LocalByokRoute: this machine reads keys from its declared secret store; "
-        "the host-local row %s is not a source and is ignored (OMN-21148)",
-        local_ref,
+        "a host-local credential row is not a source and is ignored (OMN-21148)"
     )
     return False
 

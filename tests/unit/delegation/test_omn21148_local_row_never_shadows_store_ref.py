@@ -152,7 +152,8 @@ def test_stale_local_row_is_ignored_on_a_store_machine(
     # The rung keeps the store's reference whether or not the store answers it today.
     assert routed.secret_ref == _STORE_REF
     assert routed.backend_id == "cloud-openrouter"
-    assert stale in caplog.text
+    assert "host-local credential row is not a source" in caplog.text
+    assert stale not in caplog.text
     assert substitute_any_registered_byok_route(_house_rung(), db_path=db) == (
         _house_rung()
     )
@@ -206,7 +207,9 @@ def test_no_key_is_written_to_a_store_machine(
 ) -> None:
     _declare_store(monkeypatch, tmp_path)
     with pytest.raises(model_keys.ModelKeyRefusedError) as refused:
-        model_keys.store_key(_STORE_REF, "placeholder-key", force=True)
+        model_keys.store_key(
+            _STORE_REF, "placeholder-key", force=True, model_option="placeholder/model"
+        )
     assert str(node_reference_for(_STORE_REF)) in str(refused.value)
     assert asyncio.run(LocalByokCredentialStore().get_secret(_STORE_REF)) is None
 

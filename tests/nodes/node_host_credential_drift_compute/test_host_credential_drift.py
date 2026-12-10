@@ -11,12 +11,14 @@ import yaml
 
 import omnimarket.nodes.node_host_credential_drift_compute as node_package
 from omnimarket.inference.local_byok_credential_adapter import (
-    local_install_credential_refs,
     register_local_byok_credential,
 )
 from omnimarket.nodes.node_host_credential_drift_compute.handlers.handler_host_credential_drift import (
     HOST_MISMATCH,
     HandlerHostCredentialDrift,
+)
+from omnimarket.nodes.node_host_credential_drift_compute.handlers.measure_local_refs import (
+    local_install_credential_refs,
 )
 from omnimarket.nodes.node_host_credential_drift_compute.models.model_host_credential_drift import (
     EnumCredentialDriftVerdict,
@@ -73,3 +75,8 @@ def test_contract_wires_the_requested_topic_to_the_terminal_event() -> None:
         topics["host_credential_drift_requested"]
     ]
     assert contract["terminal_event"] == topics["host_credential_drift_run_completed"]
+
+    assert (
+        contract["terminal_event"]
+        == "onex.evt.omnimarket.host-credential-drift-run-completed.v1"
+    )
