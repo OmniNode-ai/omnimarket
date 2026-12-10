@@ -12,6 +12,13 @@
 # it. The binary location and its pinned sha256 are the HOST's configuration
 # (ONEX_DREAMSHEETS_APPIMAGE_ROOT, ONEX_DREAMSHEETS_BINARY_SHA256), never a
 # request field: a caller names a document, not a program to run.
+#
+# Host setup (Linux, x86_64): `bubblewrap` and `libegl1` installed; DreamSheets
+# >= 0.2.10 (earlier AppImages need glibc 2.43), extracted with
+# `--appimage-extract`. The pin is the EXTRACTED binary's hash,
+# `sha256sum <root>/usr/bin/dreamsheets-desktop`, not the AppImage's.
+# Verified 2026-12-10 on Ubuntu 24.04 with Dreamsheets_0.2.10_amd64.AppImage
+# (sha256 20d1fd7378f14c7296c4a3faa8c58b596ad80807c9b42e9ec557b8d658f36da9).
 name: "node_dreamsheets_structure_effect"
 lifecycle: experimental
 node_type: "EFFECT_GENERIC"

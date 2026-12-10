@@ -9,6 +9,10 @@ control fails proves nothing, so the control is asserted first.
 
 Set ``ONEX_DREAMSHEETS_CAPABILITY_REPORT=<file>`` to also write the results
 as JSON: that file is the Phase 1 capability report.
+
+The probes run ``/usr/bin/python3`` with only ``/usr`` mounted, so on the
+host it must resolve inside ``/usr``: a link through ``/etc/alternatives``
+breaks every probe. Link it to the versioned ``python3.X`` first.
 """
 
 from __future__ import annotations
@@ -176,7 +180,10 @@ def test_environment_is_the_allowlist(
         "environment",
         inside(launcher, layout, probe),
         control,
-        "HOME,LANG,LD_LIBRARY_PATH,PATH,TMPDIR",
+        # PWD is bwrap's own: it sets PWD=/work after --chdir, after
+        # --clearenv/--unsetenv are applied, so no flag removes it. It names
+        # a sandbox path, nothing from the host.
+        "HOME,LANG,LD_LIBRARY_PATH,PATH,PWD,TMPDIR",
     )
 
 
