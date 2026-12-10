@@ -27,6 +27,9 @@ event_bus:
   publish_topics: []
 runtime_dispatch:
   external_trigger: python -m omnimarket.nodes.node_standup_milestone_effect, one JSON request on stdin, from the standup skill's facts script.
+  on_demand:
+    command: uv run python -m omnimarket.nodes.node_standup_milestone_effect
+    owner: OmniNode Platform Team
 descriptor:
   node_archetype: effect
   purity: effectful

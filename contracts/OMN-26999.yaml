@@ -66,6 +66,13 @@ dod_evidence:
       - check_type: "command"
         check_value: "uv run python -c \"from importlib.metadata import entry_points; names={e.name for e in entry_points(group='onex.nodes')}; assert 'node_standup_milestone_effect' in names\""
         cwd: "${OMNI_HOME}/omnimarket"
+  - id: "dod-omn26999-trigger-declared"
+    description: "The milestone reader and the Linear snapshot node each declare the on-demand command that runs them, and the repository's own trigger declaration check finds both declarations."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/contracts/test_standup_milestone_nodes_declare_on_demand_trigger_omn26999.py -q --no-cov"
+        cwd: "${OMNI_HOME}/omnimarket"
   - id: "dod-omn26999-deploy-probe"
     description: "Deploy probe. GitHub serves the milestone effect node's handler and the ancestry reader at the checked-out HEAD. It fails at the merge base, which has neither, and needs only GitHub access and Python on the hosted runner."
     source: "manual"
