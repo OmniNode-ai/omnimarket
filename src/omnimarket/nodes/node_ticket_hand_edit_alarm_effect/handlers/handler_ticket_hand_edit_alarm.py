@@ -23,6 +23,7 @@ from pathlib import Path
 from uuid import UUID, uuid4
 
 import yaml
+from omnibase_spi.protocols.storage import ProtocolOverlayStore
 
 from omnimarket.config.service_endpoints import service_endpoint_url
 from omnimarket.handlers.node_overlay_reader import NodeOverlayError
@@ -84,7 +85,7 @@ class _SourceUnreadError(Exception):
 
 
 class HandlerTicketHandEditAlarm:
-    """Reads the overlay, the store and Linear at evaluation time, never at wiring time."""
+    """Reads the settings store, the write record and Linear at evaluation time, never at wiring time."""
 
     def __init__(
         self,
@@ -94,6 +95,7 @@ class HandlerTicketHandEditAlarm:
         reader: ProtocolLinearIssueReader | None = None,
         clock: Callable[[], float] | None = None,
         contract_path: Path | None = None,
+        settings_store: ProtocolOverlayStore | None = None,
     ) -> None:
         self._contract_path = contract_path or _CONTRACT_PATH
         self._slack_topic = contract_topic(
@@ -109,6 +111,7 @@ class HandlerTicketHandEditAlarm:
         self._publisher = event_publisher
         self._database = database
         self._reader = reader
+        self._settings_store = settings_store
         self._clock = clock or time.time
         self._store: TicketHandEditStore | None = None
         self._last_swept_at: float | None = None
@@ -148,7 +151,7 @@ class HandlerTicketHandEditAlarm:
     ) -> ModelTicketHandEditResult:
         epoch = self._clock()
         try:
-            settings = load_settings()
+            settings = load_settings(store=self._settings_store)
         except NodeOverlayError as exc:
             logger.error("Ticket hand-edit alarm refused: %s", exc)
             return ModelTicketHandEditResult(

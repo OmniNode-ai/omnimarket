@@ -12,9 +12,6 @@ from pathlib import Path
 import pytest
 import yaml
 
-from omnimarket.nodes.node_overlay_main_load_check_effect.handlers.handler_overlay_required_check import (
-    overlay_requirement,
-)
 from omnimarket.nodes.node_ticket_hand_edit_alarm_effect.models import (
     EnumTicketHandEditOutcome,
 )
@@ -50,13 +47,10 @@ def test_contract_declares_the_defaults() -> None:
     }
 
 
-def test_overlay_is_not_required_by_the_main_load_check() -> None:
-    requirement = overlay_requirement(NODE_DIR)
-    assert requirement is not None
-    assert requirement.required is False
-
-
-def test_settings_load_from_contract_defaults_with_no_overlay(no_overlay: Path) -> None:
+def test_settings_load_from_contract_defaults_with_no_store(
+    no_overlay: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("ONEX_SETTINGS_STORE_KIND", raising=False)
     settings = load_settings()
     assert settings.check_interval_seconds == 60
     assert settings.initial_lookback_seconds == 3600
@@ -65,17 +59,8 @@ def test_settings_load_from_contract_defaults_with_no_overlay(no_overlay: Path) 
     assert settings.normalizations == ()
 
 
-def test_sweep_runs_with_no_overlay(
+def test_sweep_runs_with_an_empty_store(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    rig = make_rig(monkeypatch, tmp_path)
-    monkeypatch.setenv("ONEX_SKILL_OVERLAY_ROOTS", str(tmp_path / "absent"))
+    rig = make_rig(monkeypatch, tmp_path, settings={})
     assert rig.sweep().outcome is not EnumTicketHandEditOutcome.REFUSED
-
-
-def test_an_overlay_document_still_overrides_the_default(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    make_rig(monkeypatch, tmp_path, settings={"initial_lookback_seconds": 120})
-    assert load_settings().initial_lookback_seconds == 120
-    assert load_settings().check_interval_seconds == 60

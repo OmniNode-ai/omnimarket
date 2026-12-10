@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
@@ -13,6 +14,7 @@ from typing import Any
 import pytest
 from pydantic import SecretStr
 
+from omnimarket.handlers.overlay_store.store_in_memory import InMemoryOverlayStore
 from omnimarket.models.model_ticket_contract_render import (
     EnumTicketContractRenderOperation,
     ModelTicketContractRenderRequest,
@@ -21,6 +23,7 @@ from omnimarket.models.model_ticket_contract_written import (
     ModelTicketContractWritten,
     ticket_content_sha256,
 )
+from omnimarket.models.overlay_store import ModelOverlayStoreRecord, document_digest
 from omnimarket.nodes.node_ticket_contract_render_compute import (
     NodeTicketContractRenderCompute,
 )
@@ -41,7 +44,6 @@ from omnimarket.nodes.node_ticket_hand_edit_alarm_effect.models import (
     ModelTicketHandEditSweepTrigger,
 )
 from omnimarket.projection.protocol_database import InmemoryDatabaseAdapter
-from tests.node_overlay_support import install_node_overlay
 from tests.nodes.node_ticket_contract_render_compute.contract_fixtures import (
     fixture_contracts,
 )
@@ -209,13 +211,29 @@ class Rig:
         return self.database.query(table, None)
 
 
+def seeded_store(document: dict[str, object]) -> InMemoryOverlayStore:
+    """A settings store holding the node's overlay document, as a set through the settings node leaves it."""
+    body: dict[str, Any] = {"schema_version": 1, **document}
+    store = InMemoryOverlayStore()
+    record = ModelOverlayStoreRecord(
+        overlay_id=NODE,
+        digest=document_digest(body),
+        document=body,
+        source_ref="test",
+        loaded_by="test",
+        loaded_at=datetime(2026, 12, 10, tzinfo=UTC),
+    )
+    asyncio.run(store.write_version(record.model_dump(mode="json")))
+    return store
+
+
 def make_rig(
     monkeypatch: pytest.MonkeyPatch,
     root: Path,
     *,
     settings: dict[str, object] | None = None,
 ) -> Rig:
-    install_node_overlay(monkeypatch, root, NODE, settings or SETTINGS)
+    store = seeded_store({**SETTINGS, **(settings or {})})
     monkeypatch.setattr(
         handler_ticket_hand_edit_alarm,
         "resolve_api_key_loop_safe",
@@ -226,6 +244,10 @@ def make_rig(
     reader = Reader()
     clock = Clock()
     handler = HandlerTicketHandEditAlarm(
-        event_publisher=publisher, database=database, reader=reader, clock=clock
+        event_publisher=publisher,
+        database=database,
+        reader=reader,
+        clock=clock,
+        settings_store=store,
     )
     return Rig(handler, publisher, database, reader, clock)
