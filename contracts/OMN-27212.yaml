@@ -6,6 +6,9 @@ summary: >-
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+delivers:
+  - AC1
+  - AC2
 requirements:
   - id: req-omn27212-full-payload
     statement: The four hook topics publish the full payload, with no redaction or digest.
