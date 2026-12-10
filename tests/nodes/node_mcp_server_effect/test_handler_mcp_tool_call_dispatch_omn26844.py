@@ -36,6 +36,7 @@ from omnimarket.nodes.node_mcp_server_effect.models.model_mcp_tool_dispatch impo
 from omnimarket.nodes.node_mcp_server_effect.models.model_mcp_tools_list import (
     EnumMcpAccessClass,
     EnumMcpRegistrationState,
+    ModelMcpGrant,
     ModelMcpOverlay,
     ModelMcpRegistryRow,
     ModelMcpToolEntry,
@@ -147,6 +148,7 @@ def _request(value: str = "x") -> ModelMcpToolDispatchRequest:
         tenant_id=TENANT,
         agent_id=AGENT,
         overlay=ModelMcpOverlay(allowed_tools=frozenset({"echo"})),
+        grant=ModelMcpGrant(tool_names=frozenset({"echo"})),
     )
 
 
