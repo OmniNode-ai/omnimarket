@@ -79,7 +79,10 @@ class HandlerMcpToolsList:
             for tool in row.tools:
                 if tool.tool_name not in allowed:
                     continue
-                if not _grants(request, tool.tool_name, tool.access_class):
+                access_class = tool.access_class
+                if access_class is None or not _grants(
+                    request, tool.tool_name, access_class
+                ):
                     continue
                 if tool.tool_name in listed or tool.tool_name in ambiguous:
                     listed.pop(tool.tool_name, None)
@@ -95,6 +98,7 @@ class HandlerMcpToolsList:
                     command_topic=tool.command_topic,
                     completed_topic=tool.completed_topic,
                     failed_topic=tool.failed_topic,
+                    access_class=access_class,
                 )
         return listed, frozenset(ambiguous)
 

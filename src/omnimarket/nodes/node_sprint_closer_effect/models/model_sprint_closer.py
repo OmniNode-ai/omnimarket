@@ -104,6 +104,10 @@ class ModelTicketOutcome(BaseModel):
     commented: bool = False
     state_set: str | None = None
     dry_run: bool = True
+    error: str | None = Field(
+        default=None,
+        description="Why the ticket activity failed after its last attempt; the ticket keeps its state.",
+    )
 
 
 class ModelSprintCloserPlan(BaseModel):

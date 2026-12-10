@@ -46,7 +46,14 @@ def _host(
             "$CHANNEL", str(channel)
         )
     )
-    return options.model_copy(update={"alert_lib": lib, "host_id": name, **declared})
+    return options.model_copy(
+        update={
+            "alert_lib": lib,
+            "host_id": name,
+            "dispatch_command": ("true",),
+            **declared,
+        }
+    )
 
 
 def _fire(options: ModelSilentFailureAlarmOptions, at) -> tuple[str, ...]:
@@ -128,6 +135,8 @@ def test_installer_document_carries_host_id_and_sender_and_loads_as_options(
         _request,
     )
 
+    # The unit declares a brew python the hosted runner does not have; the sibling module's autouse
+    # fixture makes that interpreter present, and this test imports its helpers without it.
     monkeypatch.setattr(
         "omnimarket.nodes.node_host_installer_registry_units.handlers.handler_registry_units.interpreter_present",
         lambda _path: True,

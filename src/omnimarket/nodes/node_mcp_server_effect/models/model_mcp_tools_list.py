@@ -23,6 +23,10 @@ class EnumMcpRegistrationState(StrEnum):
     ACK_TIMED_OUT = "ack_timed_out"
 
 
+# The access classes of a tool are the shared core enum; dev-era callers use this name.
+EnumMcpAccessClass = EnumMcpToolAccessClass
+
+
 class ModelMcpToolEntry(BaseModel):
     """One exposed operation, the fields of a contract ``mcp.tools`` entry.
 
@@ -134,6 +138,7 @@ class ModelMcpToolListing(BaseModel):
     command_topic: str
     completed_topic: str
     failed_topic: str
+    access_class: EnumMcpToolAccessClass = EnumMcpToolAccessClass.WRITE
 
 
 class ModelMcpToolsListResult(BaseModel):
