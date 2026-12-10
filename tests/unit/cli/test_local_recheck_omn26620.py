@@ -93,6 +93,18 @@ class _Server:
         self.base = f"http://127.0.0.1:{self.http.server_address[1]}"
 
 
+@pytest.fixture(autouse=True)
+def _a_person_is_signed_in(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The Models page is behind the sign-in screen for an install that asks for one
+    (the omninode-onex launcher is installed in CI, OMN-19998), and this machine's own
+    sign-in is never read: the page opens for a signed-in person, as in
+    tests/unit/nodes/node_onex_setup_effect/conftest.py."""
+    from omnimarket.nodes.node_onex_setup_effect import cli_tui
+
+    monkeypatch.setattr(cli_tui, "signed_in_account", lambda: "person@example.test")
+    monkeypatch.setattr(cli_tui, "sign_in_required", lambda: True, raising=False)
+
+
 @pytest.fixture
 def fake() -> Iterator[_Server]:
     server = _Server()
