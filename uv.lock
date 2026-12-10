@@ -10,8 +10,8 @@ resolution-markers = [
 
 [manifest]
 overrides = [
-    { name = "omnibase-core", git = "https://github.com/OmniNode-ai/omnibase_core.git?tag=dev-20261206152635-2c741fd4bdc5" },
-    { name = "omnibase-infra", git = "https://github.com/OmniNode-ai/omnibase_infra.git?tag=dev-20261206180148-e216c16caf18" },
+    { name = "omnibase-core", git = "https://github.com/OmniNode-ai/omnibase_core.git?tag=dev-20261208172827-e5ce777be567" },
+    { name = "omnibase-infra", git = "https://github.com/OmniNode-ai/omnibase_infra.git?tag=dev-20261209124653-0f9a35bea049" },
     { name = "omnibase-spi", git = "https://github.com/OmniNode-ai/omnibase_spi.git?tag=dev-20261108170744-52946639a23a" },
     { name = "websockets", specifier = ">=17.4" },
 ]
@@ -3063,8 +3063,8 @@ wheels = [
 
 [[package]]
 name = "omnibase-core"
-version = "0.47.90"
-source = { git = "https://github.com/OmniNode-ai/omnibase_core.git?tag=dev-20261206152635-2c741fd4bdc5#2c741fd4bdc5856efda988ed03b38ed6661354b3" }
+version = "0.47.91"
+source = { git = "https://github.com/OmniNode-ai/omnibase_core.git?tag=dev-20261208172827-e5ce777be567#e5ce777be5673e1a46fcdbf358c6ab46ff8dc11b" }
 dependencies = [
     { name = "blake3" },
     { name = "click" },
@@ -3085,8 +3085,8 @@ dependencies = [
 
 [[package]]
 name = "omnibase-infra"
-version = "0.38.95"
-source = { git = "https://github.com/OmniNode-ai/omnibase_infra.git?tag=dev-20261206180148-e216c16caf18#e216c16caf186f1bfea250f2cfcd7efb5e9d92d3" }
+version = "0.38.99"
+source = { git = "https://github.com/OmniNode-ai/omnibase_infra.git?tag=dev-20261209124653-0f9a35bea049#0f9a35bea049a30d44e391b203048c176f6cba2a" }
 dependencies = [
     { name = "a2a-sdk" },
     { name = "aiofiles" },
@@ -3152,7 +3152,7 @@ dependencies = [
 
 [[package]]
 name = "omnimarket"
-version = "0.4.344"
+version = "0.4.345"
 source = { editable = "." }
 dependencies = [
     { name = "aiokafka" },
@@ -3237,10 +3237,10 @@ requires-dist = [
     { name = "httpx", specifier = ">=0.27.0" },
     { name = "jsonschema", specifier = ">=4.18.0" },
     { name = "mcp", specifier = ">=2.3.0,<3" },
-    { name = "omnibase-core", git = "https://github.com/OmniNode-ai/omnibase_core.git?tag=dev-20261206152635-2c741fd4bdc5" },
-    { name = "omnibase-infra", git = "https://github.com/OmniNode-ai/omnibase_infra.git?tag=dev-20261206180148-e216c16caf18" },
+    { name = "omnibase-core", git = "https://github.com/OmniNode-ai/omnibase_core.git?tag=dev-20261208172827-e5ce777be567" },
+    { name = "omnibase-infra", git = "https://github.com/OmniNode-ai/omnibase_infra.git?tag=dev-20261209124653-0f9a35bea049" },
     { name = "omnibase-spi", git = "https://github.com/OmniNode-ai/omnibase_spi.git?tag=dev-20261108170744-52946639a23a" },
-    { name = "omninode-memory", git = "https://github.com/OmniNode-ai/omnimemory.git?tag=dev-20261208050331-f30683f19eb5" },
+    { name = "omninode-memory", git = "https://github.com/OmniNode-ai/omnimemory.git?tag=dev-20261209104941-09830d9ac799" },
     { name = "packaging", specifier = ">=24.0" },
     { name = "pixeltable-pgserver", specifier = ">=0.4.0" },
     { name = "psutil", specifier = ">=7.2.1" },
@@ -3282,8 +3282,8 @@ parity = [{ name = "mutmut", specifier = ">=3.3,<4" }]
 
 [[package]]
 name = "omninode-memory"
-version = "0.18.18"
-source = { git = "https://github.com/OmniNode-ai/omnimemory.git?tag=dev-20261208050331-f30683f19eb5#f30683f19eb54774c6013c5161ac3e537a87af43" }
+version = "0.18.19"
+source = { git = "https://github.com/OmniNode-ai/omnimemory.git?tag=dev-20261209104941-09830d9ac799#09830d9ac799658812267d312a55e350a0a34cc0" }
 dependencies = [
     { name = "aiohttp" },
     { name = "alembic" },
@@ -5254,11 +5254,11 @@ wheels = [
 
 [[package]]
 name = "sqlparse"
-version = "0.6.0"
+version = "0.6.1"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/5f/d3/3f06a1006f2261d1342aefb3c71eed02f5d4ca5bdbecd86ebc12ad38306e/sqlparse-0.6.0.tar.gz", hash = "sha256:113c35c75365ab9cc9c7231d68c6428fb11c085fc8e9eb1ad659b7ddbf6cd2b9", size = 178477, upload-time = "2026-08-13T19:16:06.396Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/7e/e0/361c764ea58cc1a75f7b4b424a74b08449db8bfa5e9199c7275999fdd1b9/sqlparse-0.6.1.tar.gz", hash = "sha256:ca722573f848ff2d30e40ea30f53a104b7dea7635ea9285891263eb2c58fb6e7", size = 182236, upload-time = "2026-11-01T18:06:45.951Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/d9/50/f00935da0ec7cbf325f8dc4f772ae46fbc7b672dd62876e73f0a94adda57/sqlparse-0.6.0-py3-none-any.whl", hash = "sha256:b861c0288ce2fa56209a9a6412d2e066ac664b3873b89c26c9d8415e8e32996f", size = 50070, upload-time = "2026-08-13T19:16:04.062Z" },
+    { url = "https://files.pythonhosted.org/packages/df/ff/2fee788e82e75be8f210c65c5d103bf44c880e3769c884652a4cd911b8ba/sqlparse-0.6.1-py3-none-any.whl", hash = "sha256:3be5a72d04c873d690d7c6dedd33d6fae2ef82759881ceec02fc2efd0cba564f", size = 51200, upload-time = "2026-11-01T18:06:47.434Z" },
 ]
 
 [[package]]

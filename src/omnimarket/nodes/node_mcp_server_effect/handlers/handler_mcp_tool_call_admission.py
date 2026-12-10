@@ -34,12 +34,16 @@ class HandlerMcpToolCallAdmission:
         )
 
     def handle(self, request: ModelMcpToolCallRequest) -> ModelMcpToolCallAdmission:
-        listing = self._tools_list.handle(
+        listed, ambiguous = self._tools_list.resolve(
             ModelMcpToolsListRequest(overlay=request.overlay, grant=request.grant)
         )
-        for tool in listing.tools:
-            if tool.tool_name == request.tool_name:
-                return ModelMcpToolCallAdmission(route=tool)
+        if request.tool_name in ambiguous:
+            raise McpServerRefusalError(
+                EnumMcpServerRefusal.TOOL_NAME_AMBIGUOUS,
+                f"tool {request.tool_name!r} is exposed by more than one eligible node",
+            )
+        if request.tool_name in listed:
+            return ModelMcpToolCallAdmission(route=listed[request.tool_name])
         raise McpServerRefusalError(
             EnumMcpServerRefusal.TOOL_NOT_LISTED,
             f"tool {request.tool_name!r} is not in this caller's list",

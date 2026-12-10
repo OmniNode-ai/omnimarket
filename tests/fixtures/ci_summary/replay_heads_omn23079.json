@@ -7,9 +7,10 @@
     {
       "pr": 5375,
       "sha": "0b0c45e11276ab22ac5d8c90a83d50783d73e2c6",
-      "verdicts": {"pull_request:": {"exit": 0, "layers": [0, 0, 0], "report_sha256": "4802f6fec2be626340d38c9338e7b33c7d8618cb7ea208c99c1b1260dec8774b"}, "merge_group:": {"exit": 0, "layers": [0, 0, 0], "report_sha256": "c324be0c484a0a9f51f545162b8686fdd747e42531c24f501b22d6c1a5c768de"}, "push:dev": {"exit": 1, "layers": [1, 0, 0], "report_sha256": "1a1375961eaa9e30244a41b0650455c15a3cdaa560a6b2f2dcfcd8abf9c8f668"}},
+      "verdicts": {"pull_request:": {"exit": 0, "layers": [0, 0, 0], "report_sha256": "4bb531cd36cfe4f74661913afdc5136000a42199301a6ec80ad6b9cfbdb3ec5f"}, "merge_group:": {"exit": 0, "layers": [0, 0, 0], "report_sha256": "85b45a9695d31247df661d2dcdd4f08077d3bd4de070f5eb650aed64ef1fa3f5"}, "push:dev": {"exit": 1, "layers": [1, 0, 0], "report_sha256": "180212886ef29e617fcd34a80e47b7660997caa797d7f4b0a3708be9a61304c4"}},
       "check_runs": [
         {"name": "Latest Core Smoke", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T02:21:18Z", "started_at": "2026-11-08T02:21:18Z", "id": 128699999001},
+        {"name": "Installed Wheel Imports", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T02:21:18Z", "started_at": "2026-11-08T02:21:18Z", "id": 128699999100},
         {"name": "Node Trigger Declaration Check", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T02:21:18Z", "started_at": "2026-11-08T02:21:18Z", "id": 128699999101},
         {"name": "AC1 exact revision row on PostgreSQL 16", "status": "completed", "conclusion": "skipped", "completed_at": "2026-11-08T02:21:18Z", "started_at": "2026-11-08T02:21:18Z", "id": 128601453810},
         {"name": "Aislop Sweep (strict, PR diff)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T02:24:17Z", "started_at": "2026-11-08T02:24:17Z", "id": 128601996635},
@@ -172,9 +173,10 @@
     {
       "pr": 5382,
       "sha": "808536f285661b93bf3604681e0a282d550aa160",
-      "verdicts": {"pull_request:": {"exit": 2, "layers": [2, 2, 0], "report_sha256": "fab495aa46ef679807456716250e79e0bf2abf111907e8754f6f7b3a253e2b67"}, "merge_group:": {"exit": 2, "layers": [2, 2, 0], "report_sha256": "8c735230327773a2449b79e784a7f84f1da575433a9c063b818f75c8f94cc90a"}, "push:dev": {"exit": 1, "layers": [1, 2, 0], "report_sha256": "a3735a8634046e8df6132d8064e536855eeb8a47057621a6f286b9b93d45b45a"}},
+      "verdicts": {"pull_request:": {"exit": 2, "layers": [2, 2, 0], "report_sha256": "21594525ecda45a127b411de006a8bc9de8b283687a5c8a3d9c219649e62458b"}, "merge_group:": {"exit": 2, "layers": [2, 2, 0], "report_sha256": "32c2155684bf662e8b147f142501fce0a27ce753fb6deafb1357a05cafd5c320"}, "push:dev": {"exit": 1, "layers": [1, 2, 0], "report_sha256": "cf465614ba4d918eeb8b1d30e39e149db52fd18d923c6fe58a78bbe2b8b0d866"}},
       "check_runs": [
         {"name": "Latest Core Smoke", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:51:48Z", "started_at": "2026-11-08T04:51:48Z", "id": 128699999002},
+        {"name": "Installed Wheel Imports", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:51:48Z", "started_at": "2026-11-08T04:51:48Z", "id": 128699999101},
         {"name": "Node Trigger Declaration Check", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:51:48Z", "started_at": "2026-11-08T04:51:48Z", "id": 128699999102},
         {"name": "AC1 exact revision row on PostgreSQL 16", "status": "completed", "conclusion": "skipped", "completed_at": "2026-11-08T04:51:48Z", "started_at": "2026-11-08T04:51:48Z", "id": 128632429137},
         {"name": "Architectural Compliance Lint", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:52:17Z", "started_at": "2026-11-08T04:52:17Z", "id": 128632468497},
@@ -282,9 +284,10 @@
     {
       "pr": 5383,
       "sha": "f0ff9238311b32bdc791e7b50cc4ae601507f927",
-      "verdicts": {"pull_request:": {"exit": 2, "layers": [2, 2, 0], "report_sha256": "9a84562f805f4dee395d1cb151db9481d470f9c8ef349ef2472a8f8d25bc0b84"}, "merge_group:": {"exit": 2, "layers": [2, 2, 0], "report_sha256": "a7edab4c63792faa840ed7fdec8592634ec1b965b9360e6dbb9fe70dfd4b6309"}, "push:dev": {"exit": 1, "layers": [1, 0, 0], "report_sha256": "59762f61385b7b25da5ac868f4e52ba0db9339042562010e46c72b99a3d80b74"}},
+      "verdicts": {"pull_request:": {"exit": 2, "layers": [2, 2, 0], "report_sha256": "cb5785594a6eae46b412bb822f534b17e2d5414ac418bc1f378135872ab0f9fd"}, "merge_group:": {"exit": 2, "layers": [2, 2, 0], "report_sha256": "262d08d42839b49b2d261fa05c8b33a0741eef4e8c3be5e48101bc9b2689bcbd"}, "push:dev": {"exit": 1, "layers": [1, 0, 0], "report_sha256": "f6854dfeacde7d806ffb3e717a68b3602b8476062616ef08cba506ef47138476"}},
       "check_runs": [
         {"name": "Latest Core Smoke", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:45:43Z", "started_at": "2026-11-08T04:45:43Z", "id": 128699999003},
+        {"name": "Installed Wheel Imports", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:45:43Z", "started_at": "2026-11-08T04:45:43Z", "id": 128699999102},
         {"name": "Node Trigger Declaration Check", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:45:43Z", "started_at": "2026-11-08T04:45:43Z", "id": 128699999103},
         {"name": "AC1 exact revision row on PostgreSQL 16", "status": "completed", "conclusion": "skipped", "completed_at": "2026-11-08T04:45:43Z", "started_at": "2026-11-08T04:45:43Z", "id": 128631228834},
         {"name": "Aislop Sweep (strict, PR diff)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:47:54Z", "started_at": "2026-11-08T04:47:54Z", "id": 128631545714},
@@ -422,9 +425,10 @@
     {
       "pr": 5384,
       "sha": "6a0dde94e04bedeeec651f9a2f152b51e58f2cb7",
-      "verdicts": {"pull_request:": {"exit": 2, "layers": [2, 2, 0], "report_sha256": "8b3c24551c29246075d72d94079f7398db35020e3fb2dbad227860f6c75a5e00"}, "merge_group:": {"exit": 2, "layers": [2, 2, 0], "report_sha256": "5b55e5fe3a65ae0a9429773e5e01707c2ac3ec5399117283c7ee4249fa21a1d8"}, "push:dev": {"exit": 2, "layers": [2, 2, 0], "report_sha256": "225e13cd5a6cef05f1c07fc99b33250967e9348c8a0e1656087b430662457439"}},
+      "verdicts": {"pull_request:": {"exit": 2, "layers": [2, 2, 0], "report_sha256": "a24c81bcb8310489254dd578fe4725d127db6be87075a0ea83d3355a2095d96b"}, "merge_group:": {"exit": 2, "layers": [2, 2, 0], "report_sha256": "01d9ee25b930ef3f7e072002baa74b7435071977baca8564bf4b12e856f269b7"}, "push:dev": {"exit": 2, "layers": [2, 2, 0], "report_sha256": "aa30e9d3980266a76eb145fa863c954ae607ba37ebd0290b90ff2f4f583dd98e"}},
       "check_runs": [
         {"name": "Latest Core Smoke", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:53:03Z", "started_at": "2026-11-08T04:53:03Z", "id": 128699999004},
+        {"name": "Installed Wheel Imports", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:53:03Z", "started_at": "2026-11-08T04:53:03Z", "id": 128699999103},
         {"name": "Node Trigger Declaration Check", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:53:03Z", "started_at": "2026-11-08T04:53:03Z", "id": 128699999104},
         {"name": "AC1 exact revision row on PostgreSQL 16", "status": "completed", "conclusion": "skipped", "completed_at": "2026-11-08T04:53:03Z", "started_at": "2026-11-08T04:53:03Z", "id": 128632668388},
         {"name": "Architectural Compliance Lint", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:53:26Z", "started_at": "2026-11-08T04:53:26Z", "id": 128632692280},
@@ -508,9 +512,10 @@
     {
       "pr": 5385,
       "sha": "bb637ecedd986e136442d0112323b1bce505432a",
-      "verdicts": {"pull_request:": {"exit": 2, "layers": [2, 2, 0], "report_sha256": "44ef58d1c0746bd34f4ceb577b5d0f3ded9f927347a09982f161d8adcb7c8a9b"}, "merge_group:": {"exit": 2, "layers": [2, 2, 0], "report_sha256": "8b9fabdb48adc2f69ed26b5d08235f3e137b53be6e7a8aa82179abe7719019ba"}, "push:dev": {"exit": 1, "layers": [1, 0, 0], "report_sha256": "689cdf6c9e5a1c03f4b533b06f5aa03fc45a16dc5b7d97b198935ef5d8ee8cae"}},
+      "verdicts": {"pull_request:": {"exit": 2, "layers": [2, 2, 0], "report_sha256": "b68fb457f8f10f830ad8ee551714313833c742345f2d46d0f6763d29f5e15d02"}, "merge_group:": {"exit": 2, "layers": [2, 2, 0], "report_sha256": "6e40bc0d77afebc04814f1201f5351383f7ef34065f85781fab0efb9a8ca7d9d"}, "push:dev": {"exit": 1, "layers": [1, 0, 0], "report_sha256": "b1d8c1ad8a198d50c406211753dcf882207f9f2ebf3b0442f864ac7754df5e49"}},
       "check_runs": [
         {"name": "Latest Core Smoke", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:47:16Z", "started_at": "2026-11-08T04:47:16Z", "id": 128699999005},
+        {"name": "Installed Wheel Imports", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:47:16Z", "started_at": "2026-11-08T04:47:16Z", "id": 128699999104},
         {"name": "Node Trigger Declaration Check", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:47:16Z", "started_at": "2026-11-08T04:47:16Z", "id": 128699999105},
         {"name": "AC1 exact revision row on PostgreSQL 16", "status": "completed", "conclusion": "skipped", "completed_at": "2026-11-08T04:47:16Z", "started_at": "2026-11-08T04:47:16Z", "id": 128631541593},
         {"name": "Aislop Sweep (strict, PR diff)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:50:24Z", "started_at": "2026-11-08T04:50:24Z", "id": 128632031835},
@@ -667,9 +672,10 @@
     {
       "pr": 5386,
       "sha": "afcf58c713b910e950c14d4669b80d46011eeace",
-      "verdicts": {"pull_request:": {"exit": 1, "layers": [1, 0, 0], "report_sha256": "6d20b988598153e23c9d63f982781372bc45883c7d2544a032f9f87a745975a9"}, "merge_group:": {"exit": 1, "layers": [1, 0, 0], "report_sha256": "54dc6c1d9442525363b866268dc92da756a1c41dfac85d268a940fc4cfba30ed"}, "push:dev": {"exit": 1, "layers": [1, 0, 0], "report_sha256": "8daade5cfc02fa35ebd37f10b83e9bf528cc603d8a6b29b2308a4893af37a6fe"}},
+      "verdicts": {"pull_request:": {"exit": 1, "layers": [1, 0, 0], "report_sha256": "01a13cf4a0ccdd6b2e4eadf12077f36d4ec9472dde137fa3808f1b7a0bae0b09"}, "merge_group:": {"exit": 1, "layers": [1, 0, 0], "report_sha256": "1414d098906d0a09c4a5775ea1c8529429b2064b43be22eaf48cf603e7fc444c"}, "push:dev": {"exit": 1, "layers": [1, 0, 0], "report_sha256": "3c989f5cf6b9281f0f0e00b3900ad1f6c86ef0e837609ac6169b47177037b389"}},
       "check_runs": [
         {"name": "Latest Core Smoke", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T03:46:22Z", "started_at": "2026-11-08T03:46:22Z", "id": 128699999006},
+        {"name": "Installed Wheel Imports", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T03:46:22Z", "started_at": "2026-11-08T03:46:22Z", "id": 128699999105},
         {"name": "Node Trigger Declaration Check", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T03:46:22Z", "started_at": "2026-11-08T03:46:22Z", "id": 128699999106},
         {"name": "AC1 exact revision row on PostgreSQL 16", "status": "completed", "conclusion": "skipped", "completed_at": "2026-11-08T03:46:22Z", "started_at": "2026-11-08T03:46:22Z", "id": 128619273518},
         {"name": "Aislop Sweep (strict, PR diff)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T03:48:51Z", "started_at": "2026-11-08T03:48:51Z", "id": 128619656276},
@@ -831,9 +837,10 @@
     {
       "pr": 5387,
       "sha": "3089a0191b93e6e73129090a539051d3f1893382",
-      "verdicts": {"pull_request:": {"exit": 1, "layers": [1, 1, 0], "report_sha256": "63fc5b95589183411dd66bf3713d857b00de9bbc0cca03fc38cac3c1b60673d9"}, "merge_group:": {"exit": 1, "layers": [1, 1, 0], "report_sha256": "da7a75bb5bec68148403c0bdc03190a1917ad4edc78496e530fa25ee5d18a650"}, "push:dev": {"exit": 1, "layers": [1, 0, 0], "report_sha256": "a9bf6ce09aa5f5e23e49c8eafc5ca3c7bebdd6b8e5b3e502cf5e3855ca8bf893"}},
+      "verdicts": {"pull_request:": {"exit": 1, "layers": [1, 1, 0], "report_sha256": "070747629229a4d9a5b32c7f24e5841406eba86b1712f1c554037d6474c11b2d"}, "merge_group:": {"exit": 1, "layers": [1, 1, 0], "report_sha256": "cbe5a32ed24f9891815f4de389c5ab5e834703f426769d736834eea0f4ef58d9"}, "push:dev": {"exit": 1, "layers": [1, 0, 0], "report_sha256": "e9fb5e5f7e8419b1020ca57c6b9b1970a1b7e485461f9aa38acc883d1135b9e5"}},
       "check_runs": [
         {"name": "Latest Core Smoke", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T03:53:39Z", "started_at": "2026-11-08T03:53:39Z", "id": 128699999007},
+        {"name": "Installed Wheel Imports", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T03:53:39Z", "started_at": "2026-11-08T03:53:39Z", "id": 128699999106},
         {"name": "Node Trigger Declaration Check", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T03:53:39Z", "started_at": "2026-11-08T03:53:39Z", "id": 128699999107},
         {"name": "AC1 exact revision row on PostgreSQL 16", "status": "completed", "conclusion": "skipped", "completed_at": "2026-11-08T03:53:39Z", "started_at": "2026-11-08T03:53:39Z", "id": 128620718211},
         {"name": "Aislop Sweep (strict, PR diff)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T03:57:18Z", "started_at": "2026-11-08T03:57:18Z", "id": 128621301995},
@@ -996,9 +1003,10 @@
     {
       "pr": 5388,
       "sha": "96516f0fb24f479eb24e1e72da4913afdc0b7c3d",
-      "verdicts": {"pull_request:": {"exit": 2, "layers": [2, 0, 0], "report_sha256": "9b0281f86a32e6601f7577c2fcf54d2d19933e04304426b64d33c204b1972ec3"}, "merge_group:": {"exit": 2, "layers": [2, 0, 0], "report_sha256": "b254dc97cb8bb0c2a30042f08a1f0c353d2af31e37526de8b1abd418d12cdc59"}, "push:dev": {"exit": 1, "layers": [1, 0, 0], "report_sha256": "a461b4a2b54c3ea390c29bf7b0add87b765160524543da902e46b80775b83e61"}},
+      "verdicts": {"pull_request:": {"exit": 2, "layers": [2, 0, 0], "report_sha256": "af4881fe5b3871acaf857c2b97fd2f9ed24848152743bf8f26be67e326ef1274"}, "merge_group:": {"exit": 2, "layers": [2, 0, 0], "report_sha256": "94ddbb658b5f767d5a51f385b7722eb46f49aefe503f820e83fa5ec0e6cbe0a2"}, "push:dev": {"exit": 1, "layers": [1, 0, 0], "report_sha256": "0131661dfe9577e010a55c305371d077e8e183dfdd233433f52ad86c2cc6014b"}},
       "check_runs": [
         {"name": "Latest Core Smoke", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:11:26Z", "started_at": "2026-11-08T04:11:26Z", "id": 128699999008},
+        {"name": "Installed Wheel Imports", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:11:26Z", "started_at": "2026-11-08T04:11:26Z", "id": 128699999107},
         {"name": "Node Trigger Declaration Check", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:11:26Z", "started_at": "2026-11-08T04:11:26Z", "id": 128699999108},
         {"name": "AC1 exact revision row on PostgreSQL 16", "status": "completed", "conclusion": "skipped", "completed_at": "2026-11-08T04:11:26Z", "started_at": "2026-11-08T04:11:26Z", "id": 128624302580},
         {"name": "Aislop Sweep (strict, PR diff)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:14:15Z", "started_at": "2026-11-08T04:14:15Z", "id": 128624794593},
@@ -1141,9 +1149,10 @@
     {
       "pr": 5389,
       "sha": "331d81e5857a04e9cc89d3c497649bf0847070b7",
-      "verdicts": {"pull_request:": {"exit": 2, "layers": [2, 2, 0], "report_sha256": "ef7b424d144fa33574c91d517283ab32c6ef87cd9bd1cd3811cab8bbcd368f53"}, "merge_group:": {"exit": 2, "layers": [2, 2, 0], "report_sha256": "aedb1e8c5aff223330c4c9c21c03c63e8306de7057b10953a2aba034efb16cc8"}, "push:dev": {"exit": 1, "layers": [1, 2, 0], "report_sha256": "ede56eb1a1eb216c3459cd7284b5769197d8758e7e53d7c862b5b274c6fe65b0"}},
+      "verdicts": {"pull_request:": {"exit": 2, "layers": [2, 2, 0], "report_sha256": "a775eddc52d8888febe62516232891a33ad807b036325d91b55b53f08075918c"}, "merge_group:": {"exit": 2, "layers": [2, 2, 0], "report_sha256": "f60e155b4b52f635eee10e417dee8bc2371e7b4bf78314bfe4b17f34e0493468"}, "push:dev": {"exit": 1, "layers": [1, 2, 0], "report_sha256": "3d9e3b84b2273b0a22cb8179830c61764cdbe0cb797d79825777af8b96ea838f"}},
       "check_runs": [
         {"name": "Latest Core Smoke", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:53:45Z", "started_at": "2026-11-08T04:53:45Z", "id": 128699999009},
+        {"name": "Installed Wheel Imports", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:53:45Z", "started_at": "2026-11-08T04:53:45Z", "id": 128699999108},
         {"name": "Node Trigger Declaration Check", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:53:45Z", "started_at": "2026-11-08T04:53:45Z", "id": 128699999109},
         {"name": "AC1 exact revision row on PostgreSQL 16", "status": "completed", "conclusion": "skipped", "completed_at": "2026-11-08T04:53:45Z", "started_at": "2026-11-08T04:53:45Z", "id": 128632805016},
         {"name": "Architectural Compliance Lint", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:54:10Z", "started_at": "2026-11-08T04:54:10Z", "id": 128632831327},
@@ -1250,9 +1259,10 @@
     {
       "pr": 5390,
       "sha": "bee0521217f19edf949d2199c84d76cd21689d90",
-      "verdicts": {"pull_request:": {"exit": 1, "layers": [1, 1, 0], "report_sha256": "bbe3c0c311cb4fd7e50e336801781da8022bf7f419134dc4db6abbebd52872a1"}, "merge_group:": {"exit": 1, "layers": [1, 1, 0], "report_sha256": "685e3d7c58981c2411064a1d61d96a1e25f58aade4ce6bb09e2473d726646acf"}, "push:dev": {"exit": 1, "layers": [1, 0, 0], "report_sha256": "fd6fe90012875e014c7cb73ed9ccfe2787c68258ca3f12491e7202186ea42cbe"}},
+      "verdicts": {"pull_request:": {"exit": 1, "layers": [1, 1, 0], "report_sha256": "a7be2fde8733437099dcbeb6ad48625bf119f9922da41a89e879c8391c814e01"}, "merge_group:": {"exit": 1, "layers": [1, 1, 0], "report_sha256": "255594ab384e66a1c3525e0a972c5e33f8593f0ac20ba474b1e77e76af684b9f"}, "push:dev": {"exit": 1, "layers": [1, 0, 0], "report_sha256": "8ea05c0bd87effd1ae83b213708887452f22fc189b3d9547d3aac78a5f63ac54"}},
       "check_runs": [
         {"name": "Latest Core Smoke", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:20:55Z", "started_at": "2026-11-08T04:20:55Z", "id": 128699999010},
+        {"name": "Installed Wheel Imports", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:20:55Z", "started_at": "2026-11-08T04:20:55Z", "id": 128699999109},
         {"name": "Node Trigger Declaration Check", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:20:55Z", "started_at": "2026-11-08T04:20:55Z", "id": 128699999110},
         {"name": "AC1 exact revision row on PostgreSQL 16", "status": "completed", "conclusion": "skipped", "completed_at": "2026-11-08T04:20:55Z", "started_at": "2026-11-08T04:20:55Z", "id": 128626262060},
         {"name": "Aislop Sweep (strict, PR diff)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:25:30Z", "started_at": "2026-11-08T04:25:30Z", "id": 128627104963},
@@ -1411,9 +1421,10 @@
     {
       "pr": 5391,
       "sha": "7101e23cf733189b1ff5e1d20a85192a3cff366e",
-      "verdicts": {"pull_request:": {"exit": 1, "layers": [1, 2, 0], "report_sha256": "4984b50ef3754f1a3b936865a775f342166f5ad2595c19f7bc5e57839ab9e626"}, "merge_group:": {"exit": 1, "layers": [1, 2, 0], "report_sha256": "5566ea7d0dac81cbc93d7cdbeaafcfcf415786b409ebba4f0f8424026f7626bb"}, "push:dev": {"exit": 1, "layers": [1, 2, 0], "report_sha256": "d0bc899936a9a30c4e1864a43e09074619201041e3d7fc10d338466497c9b905"}},
+      "verdicts": {"pull_request:": {"exit": 1, "layers": [1, 2, 0], "report_sha256": "04fa31071362a48eb0db9e10cab66bb5e7e83a3906be5f9f8dbc47de20d81d84"}, "merge_group:": {"exit": 1, "layers": [1, 2, 0], "report_sha256": "53a4ff7a3f5debb31a83ae3175e001a877fae0a1c27eac85a5791a044bb07d5d"}, "push:dev": {"exit": 1, "layers": [1, 2, 0], "report_sha256": "aab5e05e28176d52ad449d9b42d9ca5dc96d1b80caf1c789f3041d139c5a3c5c"}},
       "check_runs": [
         {"name": "Latest Core Smoke", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:39:44Z", "started_at": "2026-11-08T04:39:44Z", "id": 128699999011},
+        {"name": "Installed Wheel Imports", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:39:44Z", "started_at": "2026-11-08T04:39:44Z", "id": 128699999110},
         {"name": "Node Trigger Declaration Check", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:39:44Z", "started_at": "2026-11-08T04:39:44Z", "id": 128699999111},
         {"name": "AC1 exact revision row on PostgreSQL 16", "status": "completed", "conclusion": "skipped", "completed_at": "2026-11-08T04:39:44Z", "started_at": "2026-11-08T04:39:44Z", "id": 128630057022},
         {"name": "Aislop Sweep (strict, PR diff)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:41:22Z", "started_at": "2026-11-08T04:41:22Z", "id": 128630287785},
@@ -1555,9 +1566,10 @@
     {
       "pr": 5392,
       "sha": "36ef6b9dd813cfdfd272f87ad177c8dee69e3ae3",
-      "verdicts": {"pull_request:": {"exit": 1, "layers": [1, 2, 0], "report_sha256": "3963a8a5386ee462fa600aca0a64c3fecd787f7a2bf38fb991a3021bb9e20546"}, "merge_group:": {"exit": 1, "layers": [1, 2, 0], "report_sha256": "6d05b2e78d3083a2ece8bde14b8fc641eba2f8b1af414db04219ba4595b36535"}, "push:dev": {"exit": 1, "layers": [1, 2, 0], "report_sha256": "400590a9e86dcfe23b896d6a115e52fec0b2adc5438406a156183ef7ca6eab88"}},
+      "verdicts": {"pull_request:": {"exit": 1, "layers": [1, 2, 0], "report_sha256": "110abe02df6150b146ebe79382f222ae81e5975ee1e395836ffc26ec12eb3e98"}, "merge_group:": {"exit": 1, "layers": [1, 2, 0], "report_sha256": "1082915079350478bb58fc1e0706d863ac4e0a8f1efbcf8a33a45dc8cfb93a3d"}, "push:dev": {"exit": 1, "layers": [1, 2, 0], "report_sha256": "a4006565ea43da6b9d2805c7c76b9960f57acf2fad0d7393a93dcb4455ef261a"}},
       "check_runs": [
         {"name": "Latest Core Smoke", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:44:30Z", "started_at": "2026-11-08T04:44:30Z", "id": 128699999012},
+        {"name": "Installed Wheel Imports", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:44:30Z", "started_at": "2026-11-08T04:44:30Z", "id": 128699999111},
         {"name": "Node Trigger Declaration Check", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:44:30Z", "started_at": "2026-11-08T04:44:30Z", "id": 128699999112},
         {"name": "AC1 exact revision row on PostgreSQL 16", "status": "completed", "conclusion": "skipped", "completed_at": "2026-11-08T04:44:30Z", "started_at": "2026-11-08T04:44:30Z", "id": 128630985447},
         {"name": "Aislop Sweep (strict, PR diff)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:47:00Z", "started_at": "2026-11-08T04:47:00Z", "id": 128631351149},

@@ -11,10 +11,12 @@ the environment variable the contract names.
 from __future__ import annotations
 
 import asyncio
+import time
 from collections.abc import Callable, Mapping, Sequence
 from importlib import resources
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 import yaml
 from omnibase_infra.errors import InfraConnectionError, InfraTimeoutError
@@ -37,6 +39,27 @@ from omnimarket.nodes.node_delegation_scenario_r8_effect.handlers.adapter_r8_lan
     BusRequest,
     ModelTenantReadAnswer,
 )
+
+#: A tenant read is repeated when its terminal does not come in time: the dev runtime's consumers leave their groups while it
+#: redeploys, and a command sent into that gap is answered minutes late (h053 reads 2026-12-09: 60 s to 4396 s). The read
+#: changes nothing, so a repeat is safe. Between attempts the request waits for the responders to be back.
+READ_RETRIES = 2
+RESPONDER_POLL_SECONDS = 5.0
+RESPONDER_POLLS = 60
+
+
+def no_terminal_detail(exc: BaseException, timeout_s: float) -> str:
+    """The cause a request that got no terminal reports: a bare timeout says it timed out and after how long.
+
+    A bare ``TimeoutError`` has an empty message, so the class name alone read like a transport fault. A timeout with
+    its own message keeps that message; any other exception keeps its message or its class name.
+    """
+    message = str(exc)
+    if message:
+        return message
+    if isinstance(exc, (TimeoutError, InfraTimeoutError)):
+        return f"timed out after {timeout_s:g} s waiting for a terminal ({type(exc).__name__})"
+    return type(exc).__name__
 
 
 def load_node_topics(package: str) -> ModelScmTopics:
@@ -83,7 +106,10 @@ def build_responder_probe(
                     evidence = await diagnose_scm_timeout(
                         opened, node_name, command_topic
                     )
-                    if evidence.reason == "no_consumer_for_topic":
+                    if evidence.reason in (
+                        "no_consumer_for_topic",
+                        "consumer_group_rebalancing",
+                    ):
                         return False
             return True
 
@@ -119,14 +145,43 @@ def build_bus_request(
     delegations_node: str,
     workspace_env: str,
     environment: Mapping[str, str],
+    responders_present: Callable[[], bool] | None = None,
+    sleep: Callable[[float], None] = time.sleep,
 ) -> BusRequest:
-    """The callable the lane injects: it opens the bus and publishes one tenant read command."""
+    """The callable the lane injects: it opens the bus and publishes one tenant read command.
+
+    A read with no terminal in time is sent again (``READ_RETRIES`` times) once the responders are back, with a new
+    correlation id so a late answer to the first command is never taken for the second's.
+    """
+    if responders_present is None:
+        responders_present = build_responder_probe(
+            overlay,
+            nodes=(savings_node, delegations_node),
+            workspace_env=workspace_env,
+            environment=environment,
+        )
     topics = {
         EnumTenantReadKind.SAVINGS: load_node_topics(savings_node),
         EnumTenantReadKind.DELEGATIONS: load_node_topics(delegations_node),
     }
 
     def request(
+        command: ModelTenantReadCommand, timeout_s: float
+    ) -> ModelTenantReadAnswer:
+        answer = request_once(command, timeout_s)
+        for _ in range(READ_RETRIES):
+            if not answer.no_terminal:
+                break
+            for _poll in range(RESPONDER_POLLS):
+                if responders_present():
+                    break
+                sleep(RESPONDER_POLL_SECONDS)
+            answer = request_once(
+                command.model_copy(update={"correlation_id": uuid4()}), timeout_s
+            )
+        return answer
+
+    def request_once(
         command: ModelTenantReadCommand, timeout_s: float
     ) -> ModelTenantReadAnswer:
         omnibase_path = environment.get(workspace_env, "").strip()
@@ -156,7 +211,8 @@ def build_bus_request(
         ) as exc:
             return ModelTenantReadAnswer(
                 completed=False,
-                reason=f"no tenant read terminal: {str(exc) or type(exc).__name__}",
+                no_terminal=True,
+                reason=f"no tenant read terminal: {no_terminal_detail(exc, timeout_s)}",
             )
         payload = terminal.payload
         if terminal.failed:

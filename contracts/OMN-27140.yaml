@@ -1,0 +1,32 @@
+schema_version: 1.0.0
+ticket_id: OMN-27140
+title: "The Lab proof record has one writer and one parser on the receipt model"
+summary: "node_lab_proof_record_compute writes the Lab proof line and parses it back through one function pair on the receipt model, so a written line parses to the same record and a prose or hand-edited line is refused."
+delivers: [AC1]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn27140-lab-proof-record
+    statement: The Lab proof line is written and parsed by one function pair on the receipt model, and a written line parses back to the same record.
+    acceptance:
+      - id: AC1
+        statement: 'AC1: the Lab proof line is written and parsed by one function pair on the receipt model, and a written line parses back to the same record -- falsifier: the round-trip test added by omnimarket#7134 fails at the merge base'
+evidence_requirements:
+  - kind: tests
+    description: The Lab proof record test file passes at the pushed head.
+    command: uv run --frozen pytest tests/test_lab_proof_record.py -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn27140-lab-proof-record-round-trip
+    description: "The writer's own output for a head is accepted by the parser at that head and parses back to the same record; the five prose Lab bodies, a record with a missing, renamed or short-head field, and a FAIL status are refused."
+    source: manual
+    binds_ac:
+      - AC1
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/test_lab_proof_record.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
