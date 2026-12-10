@@ -3,6 +3,10 @@ ticket_id: OMN-26625
 title: omnimarket test fixtures that only feed a file ledger move to the in-memory bus fixture, in batches of at most 25 files
 summary: The omnimarket census files that are test fixtures only feeding a file ledger move onto the in-memory ledger row reader the context source tests already use, at most 25 files per pull request, and the census ratchet is lowered in the same pull request.
 is_seam_ticket: false
+delivers:
+- AC1
+- AC2
+- AC3
 interface_change: false
 interfaces_touched: []
 requirements:
@@ -27,7 +31,7 @@ emergency_bypass:
   follow_up_ticket_id: ''
 dod_evidence:
 - id: dod-omn26625-census-count
-  description: The census over this tree passes against the lowered ratchet, with state ok and the omnimarket count equal to its ratchet row (104, below the 105 recorded before this batch and the 106 before the first). This is the hosted reading of AC4; the lab-host reading is the unbound local_done_gate item below and the PR's Lab line.
+  description: The census over this tree passes against the lowered ratchet, with state ok and the omnimarket count equal to its ratchet row (79, below the 82 recorded before this batch). This is the hosted reading of AC4; the lab-host reading is the unbound local_done_gate item below and the PR's Lab line.
   source: manual
   binds_ac:
   - AC1
@@ -35,7 +39,7 @@ dod_evidence:
   - AC4
   checks:
   - check_type: command
-    check_value: ONEX_LEDGER_CENSUS_ROOT="$(dirname "$PWD")" uv run python -m omnimarket.nodes.node_work_ledger_file_census_effect --packaged-overlay --repos omnimarket --directory "omnimarket=$PWD" --per-file | grep -q 'CENSUS omnimarket counted state=ok files=104 ' && uv run pytest tests/unit/nodes/node_work_ledger_file_census_effect/test_all_repositories_census.py -q --no-cov -n 0 -p no:randomly
+    check_value: ONEX_LEDGER_CENSUS_ROOT="$(dirname "$PWD")" uv run python -m omnimarket.nodes.node_work_ledger_file_census_effect --packaged-overlay --repos omnimarket --directory "omnimarket=$PWD" --per-file | grep -q 'CENSUS omnimarket counted state=ok files=79 ' && uv run pytest tests/unit/nodes/node_work_ledger_file_census_effect/test_all_repositories_census.py -q --no-cov -n 0 -p no:randomly
     cwd: .
 - id: dod-omn26625-moved-tests-green
   description: The moved test files (the work-state context source, the dropped-work audit tick and the relay golden chain) pass on the in-memory ledger.
@@ -44,7 +48,17 @@ dod_evidence:
   - AC3
   checks:
   - check_type: command
-    check_value: "grep -qE '^  omnimarket: 104$' src/omnimarket/nodes/node_work_ledger_file_census_effect/ratchet.yaml && uv run pytest tests/unit/nodes/node_context_source_work_state_effect tests/unit/nodes/node_dropped_work_audit_scheduled_effect tests/test_golden_chain_relay_effect.py -q --no-cov -n 0 -p no:randomly"
+    check_value: "grep -qE '^  omnimarket: 79$' src/omnimarket/nodes/node_work_ledger_file_census_effect/ratchet.yaml && uv run pytest tests/unit/nodes/node_context_source_work_state_effect tests/unit/nodes/node_dropped_work_audit_scheduled_effect tests/test_golden_chain_relay_effect.py -q --no-cov -n 0 -p no:randomly"
+    cwd: .
+- id: dod-omn26625-batch3-census-79
+  description: 'Batch 3: the three moved test files (fold-memo tiers on the in-memory reader, the session projection pack and the reconcile bus cycle with no ledger path variable) pass, and the ratchet row for omnimarket reads 79, lowered from 82 with the census node --lower.'
+  source: manual
+  binds_ac:
+  - AC2
+  - AC3
+  checks:
+  - check_type: command
+    check_value: "grep -qE '^  omnimarket: 79$' src/omnimarket/nodes/node_work_ledger_file_census_effect/ratchet.yaml && uv run pytest tests/unit/nodes/node_context_source_ledger_effect/test_ledger_fold_memo_omn21099.py tests/nodes/node_context_pack_orchestrator/test_session_source_projection_pack.py tests/nodes/node_ledger_reconcile_orchestrator/test_bus_cycle.py -q --no-cov -n 0 -p no:randomly"
     cwd: .
 - id: dod-omn26625-hosted-deploy-check
   description: 'Deploy check the hosted runner can run: the census node module is packaged and the ratchet file is present. This binds no criterion by itself.'
