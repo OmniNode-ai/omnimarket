@@ -2,6 +2,7 @@ schema_version: 1.0.0
 ticket_id: OMN-20413
 title: the deploy-gate check reads the cited ticket from the pull request title as well as its body
 summary: omnimarket's deploy-gate ran the pinned omniclaude deploy-gate action, which reads the cited ticket only from the pull request body, while repo-evidence / dod-verify reads it from the title. A runtime pull request whose title names its ticket and whose head carries that ticket's contracts/OMN-<n>.yaml with a deploy probe was refused with "cites no OMN-XXXX ticket". The workflow now runs the same validator, at the same omniclaude pin and in the same default report mode, with the title and the body.
+delivers: [AC9]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -41,6 +42,11 @@ requirements:
     acceptance:
       - id: AC8
         statement: 'AC8: the census counts 186 files against the ratchet row of 186 -- falsifier: uv run pytest tests/unit/validators/test_ledger_file_census.py -q --no-cov -k at_or_under_its_ratchet_row fails at the base head with ratchet-grew omnimarket=188>186'
+  - id: req-omn20413-slack-publish-result-declared
+    statement: The slack publish effect contract declares ModelSlackPublishResult in published_events.
+    acceptance:
+      - id: AC9
+        statement: 'AC9: published_events names ModelSlackPublishResult on onex.evt.omnimarket.slack-published.v1 -- falsifier: uv run pytest tests/test_slack_publish_effect_published_events.py -q fails at the merge base and passes on the change'
 evidence_requirements:
   - kind: tests
     description: The deploy-gate run step hands the validator the title and the body, and the validator stays at its pin and mode.
@@ -141,3 +147,19 @@ dod_evidence:
         cwd: .
     binds_ac:
       - AC8
+  - id: dod-omn20413-ac9-slack-publish-result-declared
+    description: "AC9: the slack publish effect contract declares ModelSlackPublishResult in published_events."
+    source: manual
+    binds_ac: [AC9]
+    checks:
+      - check_type: test_passes
+        check_value: env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/test_slack_publish_effect_published_events.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn20413-integration-proof
+    description: On a lab host, at the pushed sha, the published-events test passes outside the lane's own tree.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-20413 --kind test -- uv run --frozen pytest tests/test_slack_publish_effect_published_events.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
