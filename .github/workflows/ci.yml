@@ -613,10 +613,16 @@ jobs:
           echo "OK: No node-level topics.py files found."
       - name: ONCP node metadata dependency scope
         run: uv run python scripts/ci/check_node_metadata_dependencies.py
-      # OMN-27154: no new lab machinery or lab host name in this public repository;
-      # SYNC with pre-commit hook 'lab-boundary'.
-      - name: Lab boundary gate
-        run: uv run python scripts/ci/check_lab_boundary.py
+      # OMN-27154: no new lab machinery or lab host name in this public repository.
+      # Judges only what the pull request adds against its base; the self-tests run
+      # beside it so a clean pass is never vacuous. SYNC with pre-commit hook 'lab-boundary'.
+      - name: Lab boundary gate (OMN-27154)
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: uv run python -m omnimarket.nodes.node_public_boundary_check_compute --base-ref "$BASE_SHA"
+      - name: Lab boundary gate self-tests (OMN-27154)
+        run: uv run pytest tests/ci/test_public_boundary_check_omn27154.py -q -n 0 -p no:randomly --no-cov
       # OMN-14762 (F-18): keep the authoritative coverage-json invocation
       # (pytest-cov, config-driven) aligned with the shadow aggregator's
       # `coverage json -i` so a missing C-extension source can never red one gate

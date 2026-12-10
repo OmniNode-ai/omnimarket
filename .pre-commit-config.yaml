@@ -2717,10 +2717,10 @@ repos:
         stages: [manual]
 
       # OMN-27154: no new lab machinery or lab host name in this public repository.
-      # Pure `git grep` + `git ls-files` scan; no network. CI: ci.yml 'Lab boundary gate'.
+      # Judges what the working tree adds against origin/dev; no network. CI: ci.yml 'Lab boundary gate (OMN-27154)'.
       - id: lab-boundary
         name: "Lab boundary: no lab host name or new lab-only node (SYNC ci.yml)"
-        entry: uv run python scripts/ci/check_lab_boundary.py
+        entry: uv run python -m omnimarket.nodes.node_public_boundary_check_compute --base-ref origin/dev
         language: system
         pass_filenames: false
         always_run: true
