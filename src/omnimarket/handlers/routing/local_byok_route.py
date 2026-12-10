@@ -81,6 +81,7 @@ from omnimarket.handlers.routing.routing_tiers_path import (
     load_delegation_routing_overlay,
 )
 from omnimarket.inference.local_byok_credential_adapter import (
+    LOCAL_INSTALL_TENANT_ID,
     local_byok_key_test_failed,
     local_model_tests_path,
     registered_local_byok_providers,
@@ -93,6 +94,7 @@ from omnimarket.inference.provider_quota_state import (
     ModelProviderQuotaSnapshot,
     quota_block_for_backend,
 )
+from omnimarket.inference.secret_store_resolver import api_key_ref_available
 from omnimarket.models.model_catalog_entry import ModelCatalogEntry
 from omnimarket.nodes.node_model_setup_effect.connection_storage import (
     read_named_connections,
@@ -189,7 +191,37 @@ def substitute_local_byok_route(
     )
     if route is None:
         return backend
+    if _local_row_shadows_store_ref(backend.secret_ref, route.secret_ref):
+        return backend
     return _keep_eval_arm_model(route, replaced=backend)
+
+
+def local_install_ref(secret_ref: str | None) -> bool:
+    """Whether ``secret_ref`` is a ``cred_localinstall_`` row of this machine's delegation database."""
+    return bool(secret_ref) and str(secret_ref).startswith(
+        f"cred_{LOCAL_INSTALL_TENANT_ID}_"
+    )
+
+
+def _local_row_shadows_store_ref(store_ref: str | None, local_ref: str | None) -> bool:
+    """A host-local install row for a provider whose store reference resolves is never used (OMN-21148).
+
+    The rung's own reference (``llm.<provider>.api_key``) is the store's declaration. When the
+    store answers it, a ``cred_localinstall_`` row of the host-local database is an undeclared
+    second source: it is ignored and reported by name (never a value), and the rung keeps the
+    store reference. With no store answer (a customer machine with no declared key) the row is
+    the install's own key and still routes.
+    """
+    if not local_install_ref(local_ref) or not store_ref:
+        return False
+    if not api_key_ref_available(store_ref):
+        return False
+    logger.warning(
+        "LocalByokRoute: ignoring undeclared local credential row %s; the store resolves %s",
+        local_ref,
+        store_ref,
+    )
+    return True
 
 
 def _keep_eval_arm_model(
