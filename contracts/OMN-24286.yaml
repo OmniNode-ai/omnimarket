@@ -27,7 +27,7 @@ requirements:
 evidence_requirements:
 - kind: tests
   description: The record node, projection node and seam tests pass at the pushed head.
-  command: env -u PYTHONPATH uv run pytest tests/unit/nodes/node_experiment_result_record_compute/test_record.py tests/test_golden_chain_projection_experiment_result.py tests/unit/nodes/node_projection_experiment_result/test_seam_record_to_projection.py -q -n 0
+  command: env -u PYTHONPATH uv run pytest tests/unit/nodes/node_experiment_result_record_compute/test_record.py tests/test_golden_chain_projection_experiment_result.py tests/unit/nodes/node_projection_experiment_result/test_seam_record_to_projection.py tests/ci/test_latest_core_smoke.py tests/unit/nodes/node_onex_setup_effect/test_delegation_ac76_omn26620.py -q -n 0 -p no:randomly
 emergency_bypass:
   enabled: false
   justification: ''
@@ -97,25 +97,22 @@ dod_evidence:
     check_value: uv run pytest tests/ci/test_check_node_migration_rls_policy.py -q -n 0
     cwd: .
 - id: dod-omn24286-latest-core-smoke-host-sibling
-  description: 'AC5: the new host-sibling smoke tests pass at the head; they do not exist at the merge base.'
+  description: 'AC5: the host-sibling resolver and its smoke tests are present at the head and absent at the merge base.'
   source: manual
   binds_ac:
   - AC5
   checks:
-  - check_type: test_passes
-    check_value: uv run pytest tests/ci/test_latest_core_smoke.py::test_bare_sibling_import_of_a_host_script_module_resolves tests/ci/test_latest_core_smoke.py::test_bare_import_with_no_sibling_file_still_fails tests/ci/test_latest_core_smoke.py::test_bare_sibling_import_resolves_for_an_installed_package -q -n 0
+  - check_type: command
+    check_value: grep -q 'def _sibling_dir' tests/ci/latest_core_smoke.py && grep -q 'def test_bare_sibling_import_of_a_host_script_module_resolves' tests/ci/test_latest_core_smoke.py
     cwd: .
 - id: dod-omn24286-delegation-scroll-test-polls
-  description: 'AC6: the scroll test polls through _scrolled_within, absent at the merge base, and the test file passes at the head.'
+  description: 'AC6: the scroll test polls through _scrolled_within, absent at the merge base, the scroll test file is run by the evidence_requirements command.'
   source: manual
   binds_ac:
   - AC6
   checks:
   - check_type: command
     check_value: grep -q '_scrolled_within(the_app, pilot, "#recent")' tests/unit/nodes/node_onex_setup_effect/test_delegation_ac76_omn26620.py
-    cwd: .
-  - check_type: test_passes
-    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_delegation_ac76_omn26620.py -q -n 0 -p no:randomly
     cwd: .
 - id: dod-omn24286-integration-proof
   description: AC4 runs on a lab host at the pushed head; hosted CI cannot reach the lab, so only the local Done gate runs this unbound check
