@@ -16,6 +16,7 @@ from collections.abc import Callable
 
 from omnimarket.nodes.node_dod_verify.handlers.dod_evidence_local_source import (
     DodEvidenceLocalSource,
+    canonical_clone,
 )
 from omnimarket.nodes.node_dod_verify.models.model_dod_evidence_github_lookup import (
     EnumDodEvidenceGithubOperation,
@@ -26,6 +27,12 @@ from omnimarket.nodes.node_dod_verify.models.model_durable_evidence_gate import 
     EnumRepoContractReadStatus,
     ModelRepoContractRead,
     ModelTicketMergedPr,
+)
+from omnimarket.nodes.node_dod_verify.services.repo_contract_from_gateway import (
+    repo_contract_from_gateway,
+)
+from omnimarket.nodes.node_github_repo_gateway_effect.models.model_gateway_io import (
+    ModelRepoFileResult,
 )
 
 logger = logging.getLogger(__name__)
@@ -42,6 +49,8 @@ class TicketLookup:
     _local: DodEvidenceLocalSource
 
     _merged_pr_facts: Callable[[str, int], ModelTicketMergedPr | str | None]
+
+    gateway_repo_file: Callable[..., ModelRepoFileResult | str]
 
     def _dispatch_ticket_lookup(
         self, command: ModelDodEvidenceGithubLookupCommand
@@ -68,8 +77,13 @@ class TicketLookup:
         merge commit or merge time is unreadable leaves the list unresolved.
         """
         ticket_id = command.ticket_id or ""
-        repos = self._local.product_repositories()
-        if repos is None:
+        # The repositories come from the registry list (the watcher's ``repos``
+        # table), joined with whatever clones this process holds: a repository
+        # whose clone the runtime image lacks is still searched, through the
+        # watcher's merge records and the GitHub read path.
+        registry = self._local.registry_repositories()
+        clones = self._local.product_repositories()
+        if registry is None and clones is None:
             logger.warning("merged PRs of %s unresolved: no $OMNI_HOME", ticket_id)
             return ModelDodEvidenceGithubLookupResultEvent(
                 correlation_id=command.correlation_id,
@@ -77,10 +91,17 @@ class TicketLookup:
                 resolved=False,
                 detail="no canonical clone root ($OMNI_HOME) to search",
             )
+        repos = sorted({*(registry or []), *(clones or [])})
         pattern = ticket_token_pattern(ticket_id)
         merged: list[ModelTicketMergedPr] = []
+        unsearched: list[str] = []
         for repo in repos:
-            for candidate in self._local.merged_pr_candidates(repo, ticket_id, pattern):
+            candidates = self._local.merged_pr_candidates(repo, ticket_id, pattern)
+            if not candidates and canonical_clone(repo) is None:
+                # No clone and no watcher record: nothing says the ticket did not
+                # merge here, so this is not an absence.
+                unsearched.append(repo)
+            for candidate in candidates:
                 number = candidate.get("number")
                 if not isinstance(number, int) or number <= 0:
                     continue
@@ -95,6 +116,22 @@ class TicketLookup:
                     )
                 if pr is not None:
                     merged.append(pr)
+        if not merged and unsearched:
+            detail = (
+                f"no merged pull request for {ticket_id} is recorded by the PR "
+                "watcher, and no clone is readable for registry repositor"
+                f"{'y' if len(unsearched) == 1 else 'ies'} "
+                f"{', '.join(unsearched)}; install a read-only clone under "
+                "$OMNI_HOME for each (or extend the watcher's merge window) so "
+                "the search can answer."
+            )
+            logger.warning("merged PRs of %s unresolved: %s", ticket_id, detail)
+            return ModelDodEvidenceGithubLookupResultEvent(
+                correlation_id=command.correlation_id,
+                operation=command.operation,
+                resolved=False,
+                detail=detail,
+            )
         return ModelDodEvidenceGithubLookupResultEvent(
             correlation_id=command.correlation_id,
             operation=command.operation,
@@ -108,6 +145,16 @@ class TicketLookup:
         repo = command.repo or ""
         ticket_id = command.ticket_id or ""
         sha, read = self._local.default_branch_contract(repo, ticket_id)
+        if read is None:
+            # No readable clone: read the file on the default branch through the
+            # GitHub read path, which needs none.
+            branch = self._local.default_branch_name(repo)
+            if branch:
+                path = f"contracts/{ticket_id}.yaml"
+                read = repo_contract_from_gateway(
+                    self.gateway_repo_file(repo, "", path, branch=branch)
+                )
+                sha = branch
         if read is None:
             read = ModelRepoContractRead(
                 status=EnumRepoContractReadStatus.ERROR,

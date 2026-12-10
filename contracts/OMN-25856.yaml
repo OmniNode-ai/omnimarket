@@ -431,3 +431,12 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_ticket_closer_scheduled_effect/test_omn_25856_budgeted_verify_does_not_starve_tail.py tests/nodes/node_ticket_closer_scheduled_effect/test_tick_budget_cursor.py -q --no-cov -n 0 -p no:randomly
     cwd: .
+- id: dod-omn25856-registry-repositories
+  description: The hosted Done gate searches the registry's repositories, not the clones its image carries. A registry repository with no readable clone and no watcher record is REPO_CONTRACT_UNRESOLVED naming the repository and what to install, never CONTRACT_MISSING; a merged pull request the watcher recorded outside the image has its contract read at the merge commit, or on the default branch by branch name, through the gateway read path and its checks run. The first and second tests fail on the code before the change; the gateway test reads a branch head with no commit.
+  source: manual
+  binds_ac:
+  - AC4
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_dod_verify/test_omn25856_registry_repositories.py tests/unit/nodes/node_github_repo_gateway_effect/test_repo_file.py -q --no-cov -n 0 -p no:randomly
+    cwd: .

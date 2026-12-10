@@ -589,7 +589,7 @@ class HandlerDodEvidenceGithubEffect(TicketLookup):
         return result
 
     def gateway_repo_file(
-        self, repo: str, sha: str, path: str
+        self, repo: str, sha: str, path: str, *, branch: str | None = None
     ) -> ModelRepoFileResult | str:
         """One file's text at one commit from the gateway, or a string saying
         why it is unreadable."""
@@ -598,7 +598,8 @@ class HandlerDodEvidenceGithubEffect(TicketLookup):
                 ModelGithubGatewayRequest(
                     operation=EnumGithubGatewayOperation.REPO_FILE,
                     repo=repo,
-                    head_sha=sha,
+                    head_sha=None if branch else sha,
+                    branch=branch,
                     file_path=path,
                 )
             )
