@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import threading
 import time
+from collections import Counter
 from datetime import datetime, timedelta
 
 import pytest
@@ -56,6 +57,7 @@ class _BigLedger:
     def __init__(self) -> None:
         self.rows = [_row(i) for i in range(ROWS)]
         self.returned = 0
+        self.returned_by_thread: Counter[int] = Counter()
 
     def read_rows(
         self, *, since: datetime | None, until: datetime
@@ -66,6 +68,7 @@ class _BigLedger:
             if r.row_ts <= until and (since is None or r.row_ts >= since)
         )
         self.returned += len(out)
+        self.returned_by_thread[threading.get_ident()] += len(out)
         return out
 
     def read_newest_rows(
@@ -77,6 +80,7 @@ class _BigLedger:
             if r.row_ts <= until and (since is None or r.row_ts >= since)
         )
         self.returned += len(out)
+        self.returned_by_thread[threading.get_ident()] += len(out)
         return out
 
     def read_parity_receipts(
@@ -142,11 +146,16 @@ def test_limit_bounded_rows_query_answers_under_three_seconds_beside_a_heavy_rea
     try:
         while not heavy_reads:
             time.sleep(0.01)
+        asking = threading.get_ident()
+        before = ledger.returned_by_thread[asking]
         started = time.monotonic()
         result = _ask(ledger, limit=1)
         elapsed = time.monotonic() - started
+        read_by_the_query = ledger.returned_by_thread[asking] - before
     finally:
         stop.set()
         reader.join(timeout=30)
     assert len(result.rows) == 1
+    # the heavy reader's rows are counted on its own thread: the limit=1 query itself reads one row, never the window
+    assert read_by_the_query <= 1
     assert elapsed < 3.0
