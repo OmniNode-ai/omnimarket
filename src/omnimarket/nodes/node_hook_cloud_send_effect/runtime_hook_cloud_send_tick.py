@@ -15,6 +15,7 @@ import argparse
 import json
 import logging
 import os
+import subprocess
 import sys
 import time
 from datetime import UTC, datetime
@@ -45,7 +46,32 @@ from omnimarket.nodes.node_hook_cloud_send_effect.handlers.handler_hook_cloud_se
 )
 
 DEFAULT_BUDGET_SECONDS = 200.0
+# The launchd wrapper kills the process at 280 s from launch (exit 124, no last-run.json). On a loaded Mac the
+# imports and the settings read alone took 150 s (measured 2026-12-09, load 85), so the drain budget, which
+# starts after them, outran the kill. The tick also stops starting cycles once this long has passed since launch.
+DEFAULT_HARD_DEADLINE_SECONDS = 200.0
 STATUS_FILENAME = ".status.json"
+
+
+def _process_create_time() -> float:
+    """Wall-clock launch of this process from ``ps`` (``lstart``), which macOS and Linux both print."""
+    out = subprocess.run(
+        ["ps", "-o", "lstart=", "-p", str(os.getpid())],
+        capture_output=True,
+        text=True,
+        timeout=10,
+        check=True,
+    ).stdout
+    return datetime.strptime(" ".join(out.split()), "%a %b %d %H:%M:%S %Y").timestamp()
+
+
+def _launch_monotonic() -> float:
+    """The monotonic reading of this process's launch, so import and settings time count against the deadline."""
+    try:
+        age = time.time() - _process_create_time()
+    except (OSError, ValueError, subprocess.SubprocessError):
+        age = 0.0
+    return time.monotonic() - max(age, 0.0)
 
 
 def write_status(
@@ -89,6 +115,7 @@ def run_tick(
     spool_dir: Path,
     budget_s: float,
     *,
+    hard_deadline: float | None = None,
     source: HookCloudSettingsSource | None = None,
     handler: HandlerHookCloudSend | None = None,
 ) -> dict[str, object]:
@@ -105,6 +132,8 @@ def run_tick(
     last_state = EnumHookCloudSendState.IDLE
     backoff = 0.0
     while time.monotonic() - started < budget_s:
+        if hard_deadline is not None and time.monotonic() >= hard_deadline:
+            break
         outcome = handler.drain_once(settings)
         write_status(spool, settings, source.source, outcome)
         totals["cycles"] += 1
@@ -126,7 +155,9 @@ def run_tick(
             settings.backoff_max_seconds,
             max(settings.backoff_initial_seconds, backoff * 2),
         )
-        if time.monotonic() - started + backoff >= budget_s:
+        if time.monotonic() - started + backoff >= budget_s or (
+            hard_deadline is not None and time.monotonic() + backoff >= hard_deadline
+        ):
             break
         time.sleep(backoff)
     return {
@@ -140,17 +171,25 @@ def run_tick(
 
 
 def main(argv: list[str] | None = None) -> int:
+    launched = _launch_monotonic()
     parser = argparse.ArgumentParser(prog="runtime_hook_cloud_send_tick")
     parser.add_argument("--omni-home", type=Path, default=None)
     parser.add_argument("--state-dir", type=Path, required=True)
     parser.add_argument("--budget-seconds", type=float, default=DEFAULT_BUDGET_SECONDS)
+    parser.add_argument(
+        "--hard-deadline-seconds", type=float, default=DEFAULT_HARD_DEADLINE_SECONDS
+    )
     args = parser.parse_args(argv)
     logging.basicConfig(
         level=logging.INFO,
         format="%(asctime)s %(levelname)s %(name)s %(message)s",
         stream=sys.stderr,
     )
-    summary = run_tick(default_spool_dir(os.environ), args.budget_seconds)
+    summary = run_tick(
+        default_spool_dir(os.environ),
+        args.budget_seconds,
+        hard_deadline=launched + args.hard_deadline_seconds,
+    )
     args.state_dir.mkdir(parents=True, exist_ok=True)
     (args.state_dir / "last-run.json").write_text(
         json.dumps(summary, sort_keys=True) + "\n", encoding="utf-8"
