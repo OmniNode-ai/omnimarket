@@ -381,7 +381,10 @@ def test_gates_unchanged_over_the_changed_file_list() -> None:
     triggers = workflow.get("on", workflow.get(True))
     # RULING 2026-11-09T21:54:25Z lane=orchestrator-31d9 (OMN-18594): the daily
     # schedule is off; workflow_dispatch only, so no pull_request context is minted.
-    assert set(triggers) == {"workflow_dispatch"}
+    # OMN-25728: a producer dev tag sends repository_dispatch; still no pull_request.
+    assert set(triggers) == {"workflow_dispatch", "repository_dispatch"}
+    assert triggers["repository_dispatch"]["types"] == ["producer-dev-tag"]
+    assert "pull_request" not in triggers
     assert "schedule" not in triggers
     assert triggers["workflow_dispatch"]["inputs"]["dry_run"]["type"] == "boolean"
     head, _, _ = workflow_text.partition("\non:\n")
@@ -401,4 +404,6 @@ def test_gates_unchanged_over_the_changed_file_list() -> None:
         "run_dev_tag_pin_train",
         # OMN-22497: the pure green verdict the train's oracle calls.
         "judge_dev_tag_green",
+        # OMN-25728: older open pin updates close as superseded.
+        "supersede_dev_tag_pin_prs",
     ]

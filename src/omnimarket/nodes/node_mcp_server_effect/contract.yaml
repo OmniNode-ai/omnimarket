@@ -17,7 +17,10 @@ description: >
   (one eligibility rule: ACTIVE, exposed, overlay allows, and the caller's grant
   names the tool when one is carried) and returns the owning node's declared
   command and reply route; a tool the caller cannot see refuses by one name,
-  tool_not_listed. Transport and the bus dispatch itself are the infra server's.
+  tool_not_listed. HandlerMcpToolCallDispatch re-reads that admission on every call, publishes the command with the
+  server's correlation id and a deadline through a swappable bus client, and returns the node's
+  typed reply.
+  Transport is the infra server's.
 node_type: effect
 lifecycle: experimental
 input_model:
@@ -88,6 +91,12 @@ handler_routing:
       handler:
         name: HandlerMcpToolCallAdmission
         module: omnimarket.nodes.node_mcp_server_effect.handlers.handler_mcp_tool_call_admission
+    # http_app builds HandlerMcpToolCallDispatch with its admission and bus client; it also
+    # constructs with no argument (the boot resolver needs that) and refuses a call without a bus.
+    - operation: dispatch_tool_call
+      handler:
+        name: HandlerMcpToolCallDispatch
+        module: omnimarket.nodes.node_mcp_server_effect.handlers.handler_mcp_tool_call_dispatch
     - operation: read_registrations
       handler:
         name: HandlerMcpRegistryProjectionRows
