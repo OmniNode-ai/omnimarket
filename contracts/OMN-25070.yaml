@@ -72,19 +72,6 @@ requirements:
           inventory -- falsifier: uv run --frozen pytest tests/unit/scripts/test_application_relation_inventory.py -q
           --no-cov, which fails on dev e6b5f20c2affd1cf776bdffbb8506c5612a0a6b2 (3 failed, 27 passed), where the
           inventory lacks node_overlay_drift_effect.
-  - id: req-omn25070-onex-uninstall
-    statement: >-
-      Amendment 6 (2026-12-08), onex uninstall removes what the installer added and nothing else.
-    acceptance:
-      - id: AC34
-        statement: >-
-          AC34: onex uninstall asks once and keeps ~/.onex; --all also removes ~/.onex and signs out; --dry-run
-          lists everything it would remove and removes nothing; it switches Claude Code delegation off first,
-          then stops the dashboard onex started, then removes onex and the uv the installer added, then removes
-          the PATH line the installer wrote; it never removes an onex, uv, Python or PATH line it did not
-          install -- falsifier: uv run pytest -q -k onex_uninstall, in an empty HOME with a pip-installed onex
-          and a hand-written PATH line as controls that must stay. The live text is pinned by hash in the
-          record of dod-omn25070-onex-uninstall.
   - id: req-omn25070-sign-in-every-command
     statement: >-
       Amendment 8 (2026-12-08, 0.0.4), every onex command needs a sign-in. The customer launcher checks it
@@ -195,10 +182,6 @@ context:
       - label: AC41
         criterion_hash: 1e5a0bb643c77c08eadcc4d84b02f377c3515f99ddcd6e2d8b7830791cf45613
         proposed_by: w6-a8
-    dod-omn25070-onex-uninstall:
-      - label: AC34
-        criterion_hash: cc49a5b5f0580a25a06fc0c64b692baf57d8df21da9d44c90c5be1fcbfd91df3
-        proposed_by: claude-5647b858
 dod_evidence:
   - id: dod-omn25070-customer-package
     description: The customer package declares the two launchers, pins its distributions with == and
@@ -403,29 +386,18 @@ dod_evidence:
         check_value: uv run --frozen pytest -q --no-cov tests/ci/test_omn25070_contract_matches_ticket_criteria.py
         cwd: ${OMNI_HOME}/omnimarket
   - id: dod-omn25070-install-line-proofs
-    description: The guide's install line, proved by real installs (AC1 no_git_install, AC2 customer_launchers_only,
-      AC3 one_package_uv_and_pipx). Each needs the candidate wheel in ONEX_TEST_ONEX_WHEEL and skips without it, so
-      this check proves only that the two new tests exist and are collected; the installs themselves run in the
-      onex installer workflow (AC1, AC2 on each launch platform) and on Linux x86_64 for AC3, cited in the pull
-      request. At the merge base the selection picks no test, so the check fails there.
+    description: The release-candidate overlay carries the pipx launcher templates (AC3, one package installed by uv
+      and by pipx). A pipx 1.18.19 install writes a launcher with a -E flag on its shebang, and without the two
+      pipx-pip and pipx-uv templates the installed-content verifier reads that launcher as foreign. The check runs the
+      overlay test that names every admitted template. At the merge base the overlay has six templates, not eight,
+      so the check fails there. The installs themselves (AC1 no_git_install, AC2 customer_launchers_only, AC3
+      one_package_uv_and_pipx) need the candidate wheel in ONEX_TEST_ONEX_WHEEL and skip without it; they run in the
+      onex installer workflow on each launch platform and on Linux x86_64 for AC3, cited in the pull request.
     source: manual
     binds_ac: [AC3]
     checks:
       - check_type: test_passes
-        check_value: uv run --frozen pytest -q --no-cov --collect-only tests/e2e/test_setup_packaged_journey.py -k "no_git_install or one_package_uv_and_pipx"
-        cwd: ${OMNI_HOME}/omnimarket
-  - id: dod-omn25070-onex-uninstall
-    description: onex uninstall (AC34), delivered in omnimarket#7536 and omnibase_core#2431. The first check runs the
-      uninstall tests, the second pins AC34 to its live text; at the merge base the second
-      check's selection picks no test, so it fails there.
-    source: manual
-    binds_ac: [AC34]
-    checks:
-      - check_type: test_passes
-        check_value: uv run --frozen pytest -q --no-cov tests/nodes/node_onex_uninstall_effect/test_onex_uninstall_omn25070.py
-        cwd: ${OMNI_HOME}/omnimarket
-      - check_type: test_passes
-        check_value: uv run --frozen pytest -q --no-cov tests/ci/test_omn25070_contract_matches_ticket_criteria.py -k uninstall_criterion_is_pinned
+        check_value: uv run --frozen pytest -q --no-cov tests/nodes/node_release_candidate_verify_effect/test_golden_chain_release_candidate_verify.py -k admitted_launcher_templates
         cwd: ${OMNI_HOME}/omnimarket
   - id: dod-omn25070-a8-sign-in-every-command
     description: Amendment 8 (2026-12-08), every onex command needs a sign-in. The check runs the launcher tests

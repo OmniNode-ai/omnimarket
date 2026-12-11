@@ -886,6 +886,13 @@ def _ac3_record_hex(value: str) -> str:
     return base64.urlsafe_b64decode(digest + "=" * (-len(digest) % 4)).hex()
 
 
+class _CaseKeptConfigParser(configparser.ConfigParser):
+    """A ConfigParser that keeps the case of option names (entry point names are case-sensitive)."""
+
+    def optionxform(self, optionstr: str) -> str:
+        return optionstr
+
+
 def _ac3_wheel_facts(
     wheel: Path,
 ) -> tuple[str, str, str, list[tuple[str, str]], dict[str, dict[str, str]], list[str]]:
@@ -903,8 +910,7 @@ def _ac3_wheel_facts(
         ]
         points: dict[str, dict[str, str]] = {}
         if f"{info}/entry_points.txt" in names:
-            parser = configparser.ConfigParser(interpolation=None, delimiters=("=",))
-            parser.optionxform = str  # type: ignore[assignment,method-assign]
+            parser = _CaseKeptConfigParser(interpolation=None, delimiters=("=",))
             parser.read_string(archive.read(f"{info}/entry_points.txt").decode())
             points = {s: dict(parser.items(s)) for s in parser.sections()}
     return (
@@ -960,8 +966,7 @@ def _ac3_repack(wheel: Path, out_dir: Path, scripts: dict[str, str]) -> Path:
         data = {n: source.read(n) for n in names}
     info = next(n.split("/")[0] for n in names if n.endswith(".dist-info/METADATA"))
     points_name, record_name = f"{info}/entry_points.txt", f"{info}/RECORD"
-    parser = configparser.ConfigParser(interpolation=None, delimiters=("=",))
-    parser.optionxform = str  # type: ignore[assignment,method-assign]
+    parser = _CaseKeptConfigParser(interpolation=None, delimiters=("=",))
     if points_name in data:
         parser.read_string(data[points_name].decode())
     parser.remove_section("console_scripts")
