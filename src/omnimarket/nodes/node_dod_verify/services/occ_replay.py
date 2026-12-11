@@ -115,6 +115,15 @@ def is_contract_only_diff(paths: Sequence[str], tickets: Sequence[str]) -> bool:
     return bool(paths) and all(path in cited for path in paths)
 
 
+def control_checkout_paths(
+    changed: Sequence[str], tickets: Sequence[str]
+) -> tuple[list[str], int]:
+    """Paths the control copies onto the base tree, and how many are test-side."""
+    cited = {f"contracts/{ticket}.yaml" for ticket in tickets}
+    keep = [p for p in changed if p and (is_test_side(p) or p in cited)]
+    return keep, sum(is_test_side(p) for p in keep)
+
+
 def carried_evidence_ids(head_contract: object, base_contract: object) -> set[str]:
     """dod_evidence ids whose item is unchanged from the merge base's contract."""
 

@@ -91,3 +91,19 @@ def test_non_bind_only_diff_with_passing_control_is_still_always_pass() -> None:
     )
     assert line.startswith("refused:")
     assert "always-pass" in line
+
+
+def test_control_checkout_paths_keeps_tests_and_cited_contracts() -> None:
+    """The base-tree checkout set is the test-side paths plus the cited contracts."""
+    from omnimarket.nodes.node_dod_verify.services.occ_replay import (
+        control_checkout_paths,
+    )
+
+    paths, test_count = control_checkout_paths(
+        ["src/omnimarket/x.py", "tests/test_x.py", _CONTRACT, "contracts/OMN-1.yaml"],
+        _TICKETS,
+    )
+    assert paths == ["tests/test_x.py", _CONTRACT]
+    assert test_count == 1
+    assert control_checkout_paths([_CONTRACT], _TICKETS) == ([_CONTRACT], 0)
+    assert control_checkout_paths(["src/omnimarket/x.py"], _TICKETS) == ([], 0)
