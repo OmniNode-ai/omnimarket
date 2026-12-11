@@ -60,6 +60,7 @@ class Receipt:
     run: str
     flipped: int
     reason: str
+    deferred: int = 0
 
 
 @dataclass(frozen=True)
@@ -114,8 +115,13 @@ def read_receipts(ledger_rows: Sequence[str]) -> list[Receipt]:
             continue
         if count is None or not count.isdecimal():
             raise ValueError(f"malformed closer completion at {row.stamp}")
+        deferred = row.token("deferred")
         receipt = Receipt(
-            row.stamp, run, int(count), row.value("top_deferral_reason") or "unknown"
+            row.stamp,
+            run,
+            int(count),
+            row.value("top_deferral_reason") or "unknown",
+            int(deferred) if deferred and deferred.isdecimal() else 0,
         )
         if run not in runs or receipt.stamp >= runs[run].stamp:
             runs[run] = receipt
@@ -202,6 +208,29 @@ def held_reason_counts(summary: ModelRunSummary) -> dict[str, int]:
     return dict(sorted(counts.items(), key=lambda kv: (-kv[1], kv[0])))
 
 
+def is_read_failure(receipts: Sequence[Receipt], summary: ModelRunSummary) -> bool:
+    """OMN-20521: a run that selected nothing after a deferred backlog read nothing it should
+    have. The backlog is this run's deferred count or the previous run's (a run that read no
+    candidates also reports no deferral). A dry run is never judged."""
+    if summary.selected or not summary.apply:
+        return False
+    previous = [r for r in receipts if r.run != summary.run_key]
+    return summary.deferred_count > 0 or bool(previous and previous[-1].deferred > 0)
+
+
+def read_failure_row(
+    summary: ModelRunSummary, stamp: str, previous_deferred: int
+) -> str:
+    """The STATUS row of a read-failure run: the closer ran and read no candidate."""
+    return (
+        f"{stamp} | STATUS | lane={LANE} | run={summary.run_key} | "
+        f"actor=launchd:{LANE} | ticket=OMN-20521 | state=read-failure | exit=1 | "
+        f"selected=0 | deferred={summary.deferred_count} | "
+        f"previous_deferred={previous_deferred} | "
+        "this run selected no ticket after a deferred backlog: a read failure, not a clean run"
+    )
+
+
 def zero_flip_reading(
     summary: ModelRunSummary, stamp: str
 ) -> ModelDodCloseoutZeroFlipReading | None:
@@ -261,7 +290,13 @@ def completion_rows(
     common = f"lane={LANE} | run={run} | actor=launchd:{LANE}"
     health = f"zero_flip_streak={length} | top_deferral_reason={reason}"
     rows: list[str] = []
-    reading = zero_flip_reading(summary, stamp)
+    failure = is_read_failure(receipts, summary)
+    previous = [r for r in receipts if r.run != run]
+    if failure:
+        rows.append(
+            read_failure_row(summary, stamp, previous[-1].deferred if previous else 0)
+        )
+    reading = None if failure else zero_flip_reading(summary, stamp)
     if reading is not None:
         rows.append(zero_flip_row(reading))
     friction = "none"
@@ -274,6 +309,7 @@ def completion_rows(
         )
     rows.append(
         f"{stamp} | TERMINAL | {common} | ticket=OMN-17427 | worktree=none | "
+        f"{'outcome=read-failure | ' if failure else ''}"
         f"selected={len(summary.selected)} | flipped={flipped} | "
         f"open={len(summary.open)} | deferred={summary.deferred_count} | "
         f"held={len(summary.held_for_amendment)} | {health} | friction={friction} | "

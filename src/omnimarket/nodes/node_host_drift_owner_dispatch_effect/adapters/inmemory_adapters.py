@@ -32,12 +32,15 @@ class InMemoryLiveLanes:
     ) -> None:
         self.covered_causes = covered_causes
         self.covered_lanes = covered_lanes
+        self.stopped_blockers: dict[str, str] = {}
         self.asked: list[tuple[str, ...]] = []
 
     def read(self, cause_keys: tuple[str, ...]) -> ModelLiveLanes:
         self.asked.append(cause_keys)
         return ModelLiveLanes(
-            covered_causes=self.covered_causes, covered_lanes=self.covered_lanes
+            covered_causes=self.covered_causes,
+            covered_lanes=self.covered_lanes,
+            stopped_blockers=dict(self.stopped_blockers),
         )
 
 
