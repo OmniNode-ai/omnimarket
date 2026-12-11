@@ -17,7 +17,7 @@ from __future__ import annotations
 import json
 import shlex
 import sys
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -43,6 +43,7 @@ from omnimarket.nodes.node_lane_host_pool_snapshot_effect.models.model_pool_snap
     EnumPoolSnapshotFailureReason,
     EnumPoolSnapshotStatus,
     ModelPoolSnapshotFailedEvent,
+    ModelPoolSnapshotResult,
 )
 from omnimarket.nodes.node_lane_host_pool_snapshot_effect.models.model_pool_snapshot_overlay import (
     ModelPoolSnapshotOverlay,
@@ -351,8 +352,8 @@ def test_error_a_timeout_with_no_last_good_record_still_fails_lanes_unread() -> 
 
 
 def _timed_out_pass(
-    store: InMemoryPoolSnapshotStore, at: object
-) -> tuple[EnumPoolSnapshotStatus, object]:
+    store: InMemoryPoolSnapshotStore, at: datetime
+) -> ModelPoolSnapshotResult:
     h = handler(
         ads=(
             advertisement("h1", advertised_at=at),
@@ -367,8 +368,7 @@ def _timed_out_pass(
         ScriptedPointRead(ModelPointAnswer(error="read-command-failed:TimeoutExpired")),
         6,
     )
-    result = h.handle(pool_request())
-    return result.status, result
+    return h.handle(pool_request())
 
 
 def test_golden_a_hung_open_claims_read_past_the_snapshot_bound_still_writes_from_the_last_good_claims() -> (
@@ -379,11 +379,12 @@ def test_golden_a_hung_open_claims_read_past_the_snapshot_bound_still_writes_fro
     store = InMemoryPoolSnapshotStore()
     _previous_record(store, T0)
     late = T0 + timedelta(seconds=overlay().snapshot_max_age_seconds + 1)
-    status, result = _timed_out_pass(store, late)
-    assert status is EnumPoolSnapshotStatus.WRITTEN
-    by_host = {row.host: row for row in result.record.hosts}  # type: ignore[attr-defined]
+    result = _timed_out_pass(store, late)
+    assert result.status is EnumPoolSnapshotStatus.WRITTEN
+    assert result.record is not None
+    by_host = {row.host: row for row in result.record.hosts}
     assert by_host["h1"].running_lanes == 2
-    assert "last-good-open-claims" in result.record.provenance  # type: ignore[attr-defined]
+    assert "last-good-open-claims" in result.record.provenance
 
 
 def test_error_the_last_good_claims_are_carried_only_for_the_open_claims_bound_across_fallback_writes() -> (
@@ -397,12 +398,11 @@ def test_error_the_last_good_claims_are_carried_only_for_the_open_claims_bound_a
     # Each fallback write refreshes read_at, never the claims' own read time.
     while (at - T0).total_seconds() + step <= bound:
         at += timedelta(seconds=step)
-        status, _ = _timed_out_pass(store, at)
-        assert status is EnumPoolSnapshotStatus.WRITTEN
+        assert _timed_out_pass(store, at).status is EnumPoolSnapshotStatus.WRITTEN
     at += timedelta(seconds=step)
-    status, result = _timed_out_pass(store, at)
-    assert status is EnumPoolSnapshotStatus.FAILED
-    assert result.failure_reason is EnumPoolSnapshotFailureReason.LANES_UNREAD  # type: ignore[attr-defined]
+    result = _timed_out_pass(store, at)
+    assert result.status is EnumPoolSnapshotStatus.FAILED
+    assert result.failure_reason is EnumPoolSnapshotFailureReason.LANES_UNREAD
 
 
 def test_failing_control_a_non_timeout_answer_error_is_not_masked_by_the_last_good_claims() -> (
