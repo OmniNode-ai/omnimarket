@@ -101,6 +101,15 @@ def merge_pages(
     )
 
 
+# The query node's answer-bound refusal ("... against the bound of N bytes") and the bus session's
+# own words for it ("answer over the bound").
+_OVER_BOUND = re.compile(r"against the bound of|over[ -]the[ -]bound", re.I)
+
+
+def _is_over_bound(error: str) -> bool:
+    return _OVER_BOUND.search(error) is not None
+
+
 def _token(text: str) -> str:
     """A reason cell: lower-case words joined by hyphens, bounded."""
     out = "".join(c if c.isalnum() else "-" for c in text.lower())
@@ -235,7 +244,11 @@ class HandlerWorkLedgerReader:
             and self._overlay.range_max_pages is not None
         ):
             max_pages = self._overlay.range_max_pages
-        for _ in range(max_pages):
+        page_size = self._overlay.page_size_by_query.get(
+            request.query, self._overlay.page_size
+        )
+        # A refused page is read again smaller and does not count against max_pages: the page budget counts answers.
+        while len(pages) < max_pages:
             page = self._read.read(
                 ModelPointQuery(
                     query="rows" if is_rows else request.query.value,
@@ -255,15 +268,22 @@ class HandlerWorkLedgerReader:
                     ),
                     kinds=request.kinds,
                     term=request.term,
-                    page_size=self._overlay.page_size_by_query.get(
-                        request.query, self._overlay.page_size
-                    ),
+                    page_size=page_size,
                     cursor=cursor,
                     lines_only=self._overlay.rows_lines_only and is_rows,
                 )
             )
             if page.error is not None:
-                return page
+                if not _is_over_bound(page.error):
+                    return page
+                # The node refused this page for its answer bound (OMN-27273): read the same cursor again at half
+                # the page size, and keep the smaller size for the pages after it, so no answer passes the bound.
+                if page_size <= 1:
+                    return ModelPointAnswer(
+                        error="page-over-answer-bound-at-page-size-1"
+                    )
+                page_size //= 2
+                continue
             pages.append(page)
             cursor = page.next_cursor
             if cursor is None:

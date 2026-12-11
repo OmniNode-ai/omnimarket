@@ -8,7 +8,7 @@ summary: >-
   host keeps its snapshot until the ring receipt source says the new digest passed on the ring host. An absent or
   unreadable receipt source holds the snapshot, and a host with no snapshot takes the version it finds. The receipt
   writer on the ring host (AC3) and the lab settings that turn the ring on (AC4) are separate changes.
-delivers: ["AC1", "AC2", "AC5"]
+delivers: ["AC1", "AC2", "AC3", "AC5"]
 is_seam_ticket: false
 interface_change: true
 interfaces_touched: ["protocols"]
@@ -21,6 +21,8 @@ requirements:
         statement: "AC1: an overlay read policy may name a ring host, and a host that is not the ring host keeps its snapshot of that overlay until the ring receipt source says the new digest passed on the ring host, with its reading naming the held and the waiting digest -- falsifier: uv run pytest tests/unit/nodes/node_overlay_store -k ring fails when a non-ring host snapshot changes to a digest with no ring receipt"
       - id: "AC2"
         statement: "AC2: the ring host takes a new digest at once, and a host with no snapshot at all takes it -- falsifier: uv run pytest tests/unit/nodes/node_overlay_store -k ring fails when the ring host keeps the old digest after a refresh"
+      - id: "AC3"
+        statement: "AC3: the ring host writes a passing receipt only after a placement probe and a lab-run against the new digest pass there, and writes a refusal naming the error when either fails -- falsifier: a pytest fixture built from the 00:52Z stub rows (two retired hosts with no target) produces a passing receipt"
       - id: "AC5"
         statement: "AC5: a receipt source that cannot be read holds the snapshot, so a host fails toward its last good table -- falsifier: uv run pytest tests/unit/nodes/node_overlay_store -k ring fails when the receipt source raises and the snapshot changes"
 evidence_requirements: []
@@ -39,6 +41,18 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/unit/nodes/node_overlay_store/test_overlay_ring_hold.py -q --no-cov"
+        cwd: "."
+  - id: "dod-omn27316-ring-receipt-writer-tests"
+    description: >-
+      The ring receipt writer refuses the 00:52Z stub-row table (two retired hosts with no target) and runs no lab-run
+      against it, passes a good table only after the placement probe and the lab-run, and the bus receipt source
+      passes only a passing receipt of the ring host.
+    source: "manual"
+    execution_scope: "hosted_and_local"
+    binds_ac: ["AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/nodes/node_overlay_store/test_overlay_ring_receipt_writer.py -q --no-cov"
         cwd: "."
   - id: "dod-omn27316-integration-proof"
     description: >-

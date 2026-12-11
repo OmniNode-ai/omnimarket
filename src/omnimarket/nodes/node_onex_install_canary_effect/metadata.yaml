@@ -1,0 +1,23 @@
+name: node_onex_install_canary_effect
+version: "0.1.0"
+description: "Runs the public onex install line in an empty customer home, signs in, delegates to a stub model and checks the run"
+omnibase_core_compat: ">=0.39.0,<1.0.0"
+entry_points:
+  onex.nodes:
+    node_onex_install_canary_effect: "omnimarket.nodes.node_onex_install_canary_effect"
+capabilities:
+  standalone: true
+  full_runtime: false
+  requires_network: true
+  requires_repo: false
+  requires_secrets: false
+  requires_docker: false
+  side_effect_class: filesystem_write
+dependencies:
+  - "omnibase_core>=0.39.0"
+authors: ["OmniNode Platform Team"]
+license: "MIT"
+tags: ["effect", "release", "installer", "canary", "OMN-25070"]
+pack: "pipeline"
+display_name: "onex Install Canary"
+node_role: "effect"
