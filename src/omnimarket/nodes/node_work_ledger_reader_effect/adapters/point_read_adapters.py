@@ -251,6 +251,27 @@ def _config_root_declared(declared: str | None) -> Iterator[None]:
         os.environ.pop(_CONFIG_ROOT_ENV, None)
 
 
+@contextlib.contextmanager
+def _sasl_identity_declared(environ: Mapping[str, str]) -> Iterator[None]:
+    """Put the mapping's SASL identity in the process environment while the lane config is built.
+
+    The infra lane config reads the identity from the process environment only, so an identity the caller holds in a
+    mapping is invisible to it. Names the process already sets win, and every name added is removed again.
+    """
+    added = [
+        name
+        for name in _SASL_ENVIRONMENT
+        if environ.get(name, "").strip() and name not in os.environ
+    ]
+    for name in added:
+        os.environ[name] = environ[name].strip()
+    try:
+        yield
+    finally:
+        for name in added:
+            os.environ.pop(name, None)
+
+
 def resolve_bus_session_config(
     route: ModelBusSessionReadRoute, environ: Mapping[str, str]
 ) -> ModelKafkaEventBusConfig:
@@ -268,7 +289,8 @@ def resolve_bus_session_config(
         raise ValueError("Work-ledger queries are enabled for the dev lane only")
     with _config_root_declared(route.workspace_config_root):
         selection, transport = resolve_lane_binding(route.bus_lane, environ=environ)
-    config = lane_event_bus_config(selection, transport)
+    with _sasl_identity_declared(environ):
+        config = lane_event_bus_config(selection, transport)
     if transport is None:
         username, password = (
             environ.get(name, "").strip() for name in _SASL_ENVIRONMENT
