@@ -26,11 +26,38 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run pytest tests/unit/nodes/node_build_loop_orchestrator/test_observe_dry_run_start.py -q
+        cwd: .
     binds_ac:
       - AC1
+  - id: dod-omn21035-ac3-accepted-20261204t0945z
+    description: 'AC3: an observe-mode dry-run start dispatches no build, fills no ticket and writes nothing to Linear or GitHub, and a test refuses the opposite. The bound test closes every socket connect and subprocess spawn for an observe dry-run start, requires zero calls to the close-out, ticket-fill, classify and dispatch sub-handlers, and runs a full-mode control that reaches them. The start runs through RuntimeLocal as deployed, so with the merged fix 886690e966 reverted the run raises TypeError and the test fails; the test directory is also absent at the merge base.'
+    source: manual
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_build_loop_orchestrator -q -k observe --no-cov
+        cwd: .
+    binds_ac:
+      - AC3
+  - id: dod-omn21035-ac2-seam-tests-20261205t1900z
+    description: 'AC2 in-process seam: the observe dry-run start through RuntimeLocal, the dispatch callback and the verifier-completed route each have a test that fails with the merged fix 886690e966 reverted (handle() parameter named command: TypeError). Bound as proposed only; the lab-bus run of AC1 and acceptance of this binding are not claimed here.'
+    source: manual
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_build_loop_orchestrator -q --no-cov
+        cwd: .
+    binds_ac:
+      - AC2
   - id: dod-omn21035-deploy-probe
     description: Deploy probe. The build loop orchestrator handler at the checked-out commit passes the start model to _to_loop_command under the name request, which RuntimeLocal binds; the probe reads the handler from GitHub at that commit and exits nonzero on a tree without the rename, so it fails at the merge base.
     source: manual
     checks:
       - check_type: command
         check_value: "gh api \"repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_build_loop_orchestrator/handlers/handler_build_loop_orchestrator.py?ref=$(git rev-parse HEAD)\" --jq .content | base64 -d | grep -c '^        loop_command = self._to_loop_command(request)$'"
+        cwd: .
+context:
+  ac_binding_provenance:
+    dod-omn21035-ac3-accepted-20261204t0945z:
+      - label: AC3
+        criterion_hash: 4f2b06e9c59f3e9a6d339c563ed2a9e8a6123564b80762fc1486000c6618c170
+        proposed_by: lane=dod-closeout-bind-2026-12-04T0945Z-c2
+        accepted_by: lane=dod-closeout-accept-2026-12-04T0945Z-c2

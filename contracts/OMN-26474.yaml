@@ -5,6 +5,38 @@ summary: "A new node, node_tenant_api_key_effect, registers a gateway key by the
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn26474-ac1:
+    - label: AC1
+      criterion_hash: f0665caeda7806759fe39d2899fccfd3b8c37eafd451ea6afe3001eee6d8fc4b
+      proposed_by: lane=dod-closeout-bind-2026-12-08T1545Z-c3
+      accepted_by: lane=dod-closeout-accept-2026-12-08T1545Z-c3
+      accepted_at: '2026-12-08T16:22:27Z'
+    dod-omn26474-ac2-payload:
+    - label: AC2
+      criterion_hash: 439528bedf3ac277aab0f508f5b34829e5869c1072476f6e47a8b3e551ffd633
+      proposed_by: lane=dod-closeout-bind-2026-12-08T1545Z-c3
+      accepted_by: lane=dod-closeout-accept-2026-12-08T1545Z-c3
+      accepted_at: '2026-12-08T16:22:27Z'
+    dod-omn26474-ac3-tests:
+    - label: AC3
+      criterion_hash: 98a006fddd877ebb8fc1a991747920c9cbbc594fc358a1e2711ffa9ffdf94b5c
+      proposed_by: lane=dod-closeout-bind-2026-12-08T1545Z-c3
+      accepted_by: lane=dod-closeout-accept-2026-12-08T1545Z-c3
+      accepted_at: '2026-12-08T16:22:27Z'
+    dod-omn26474-ac4:
+    - label: AC4
+      criterion_hash: 49465405edd6b87d6835d22f63d9fe96acd6d5a79054e3b1067c353479572e28
+      proposed_by: lane=dod-closeout-bind-2026-12-08T1545Z-c3
+      accepted_by: lane=dod-closeout-accept-2026-12-08T1545Z-c3
+      accepted_at: '2026-12-08T16:22:27Z'
+    dod-omn26474-ac5:
+    - label: AC5
+      criterion_hash: 6af0dab25a274e2eb37f1e6e5e736d80df9eacc5182de4a099c6a1318985f87d
+      proposed_by: lane=dod-closeout-bind-2026-12-08T1545Z-c3
+      accepted_by: lane=dod-closeout-accept-2026-12-08T1545Z-c3
+      accepted_at: '2026-12-08T16:22:27Z'
 requirements:
 - id: req-omn26474-register-revoke-and-expiry
   statement: Gateway keys are registered and revoked by digest through a node, and the resolver refuses an expired key and a key of a tenant that is not active.
@@ -89,3 +121,13 @@ dod_evidence:
   checks:
   - check_type: command
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26474 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/nodes/node_tenant_api_key_effect tests/nodes/node_workflow_gateway_effect -q --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn26474-api-keys-http-routes
+  description: 'POST, GET and DELETE /v1/api-keys are served by node_tenant_api_keys_http on the same tenant credentials as POST /v1/workflows: create stores the digest only and returns the key once, list carries no secret material, revoke is tenant-scoped, and another tenant key id answers 404 with no row changed.'
+  source: manual
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_tenant_api_keys_http tests/integration/onex_api_fold -q -n 0 --no-cov -p no:cacheprovider --tb=short
+    cwd: .

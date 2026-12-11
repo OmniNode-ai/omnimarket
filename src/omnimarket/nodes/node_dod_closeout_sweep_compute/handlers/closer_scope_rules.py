@@ -25,6 +25,7 @@ from omnimarket.nodes.node_dod_closeout_sweep_compute.handlers.closer_examined_r
     held_for_unchanged_rejection,
     next_memory,
     with_examined_state,
+    with_refusals,
 )
 
 _TEXT_SHA = re.compile(r"^[0-9a-f]{16}$")
@@ -125,6 +126,7 @@ def with_text_state(
                     _js_or(r.get("held_text_sha") if r else None, "")
                 ),
                 "waiting_on": waiting_on if _strings(waiting_on) else [],
+                "text_error": _js_string(_js_or(r.get("error") if r else None, "")),
             }
         )
     return out
@@ -179,6 +181,9 @@ def pr_gate(row: Mapping[str, Any], overlay: ModelCloseoutScopeOverlay) -> str:
     unread = _js_or(row.get("pr_error"), row.get("error"))
     if _js_truthy(unread):
         return f"PR state unread: {_js_string(unread)}"
+    text_unread = row.get("text_error")
+    if _js_truthy(text_unread):
+        return f"text state unread: {_js_string(text_unread)}"
     state = _js_string(_js_or(row.get("state"), "")).strip().lower()
     if state not in overlay.eligible_states:
         return "not started"
@@ -355,6 +360,7 @@ def scope_examined_memory(
     overlay: ModelCloseoutScopeOverlay,
     examined: Mapping[str, Mapping[str, Any]],
     now: str,
+    refusals: Sequence[Mapping[str, Any]] = (),
 ) -> dict[str, dict[str, Any]]:
     """The memory after this selection: each selected ticket examined ``now`` over what was
     recorded, for the tickets in scope only (OMN-23282)."""
@@ -362,7 +368,8 @@ def scope_examined_memory(
     picked = select_candidates(merged, limit, overlay)["selected"]
     by_id = {r["id"]: r for r in merged}
     update = examined_update([by_id[i] for i in picked], now)
-    return next_memory(examined, [r["id"] for r in merged], update)
+    memory = next_memory(examined, [r["id"] for r in merged], update)
+    return with_refusals(memory, refusals, merged)
 
 
 def scope_bundle(

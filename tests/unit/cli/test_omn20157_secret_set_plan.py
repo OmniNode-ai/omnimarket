@@ -133,7 +133,8 @@ def test_a_coding_plan_only_key_is_refused_with_the_typed_code_and_stores_nothin
     result = _run(["set", _GLM_REF])
 
     assert result.exit_code != 0
-    assert "BYOK_CODING_PLAN_NOT_PERMITTED" in result.output
+    assert "BYOK_CODING_PLAN_NOT_PERMITTED" not in result.output
+    assert "Coding Plan" in result.output
     assert "general API key" in result.output
     assert "Nothing was stored" in result.output
     assert _KEY not in result.output
@@ -152,7 +153,8 @@ def test_a_detector_that_names_the_coding_plan_is_still_refused(
     result = _run(["set", _GLM_REF])
 
     assert result.exit_code != 0
-    assert "BYOK_CODING_PLAN_NOT_PERMITTED" in result.output
+    assert "BYOK_CODING_PLAN_NOT_PERMITTED" not in result.output
+    assert "Coding Plan" in result.output
     assert resolve_local_byok_credential_ref("glm") is None
 
 
@@ -168,7 +170,8 @@ def test_naming_the_coding_plan_is_refused_without_any_network_probe(
 
     assert result.exit_code != 0
     assert calls == [], "--plan must send the key nowhere"
-    assert "BYOK_CODING_PLAN_NOT_PERMITTED" in result.output
+    assert "BYOK_CODING_PLAN_NOT_PERMITTED" not in result.output
+    assert "Coding Plan" in result.output
     assert "general API key" in result.output
     assert asyncio.run(LocalByokCredentialStore().list_keys()) == []
 

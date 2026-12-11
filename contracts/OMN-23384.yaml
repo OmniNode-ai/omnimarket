@@ -51,3 +51,12 @@ dod_evidence:
   - check_type: command
     check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-23384 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lab_run_spill_effect tests/nodes/node_lab_disk_watermark_effect -q --no-cov -p no:randomly'
     cwd: .
+- id: dod-omn23384-run-root-writable-placement
+  description: Runs the run-root placement tests. A host whose lab-run runs directory is read-only advertises run-root-writable:false and pool placement refuses it; a writable host is placed and a host with no runs directory yet reads unknown and stays placeable. At the merge base the pseudo-tool is absent, so the test file fails to import there.
+  source: manual
+  binds_ac:
+  - AC3
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_lab_work_unit_effect/test_run_root_writable_placement_omn23384.py -q --no-cov -p no:randomly
+    cwd: .

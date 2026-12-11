@@ -180,7 +180,6 @@ scripts/delegation_terminal_join.py
 scripts/demo_market_cli_outputs.sh
 scripts/dtl/run_delegated_test_loop.py
 scripts/generate_adapter.py
-scripts/generate_adapters.py
 scripts/generate_application_relation_inventory.py
 scripts/generate_catalog.py
 scripts/generate_env_example.py

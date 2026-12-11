@@ -21,7 +21,7 @@ import math
 import os
 import threading
 import time
-from collections.abc import Callable, Mapping, MutableMapping
+from collections.abc import Callable, Collection, Mapping, MutableMapping
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from pathlib import Path
@@ -31,7 +31,10 @@ from uuid import uuid4
 from omnibase_core.models.dispatch.model_handler_output import ModelHandlerOutput
 
 from omnimarket.handlers.node_overlay_reader import load_structured_overlay
-from omnimarket.models.model_github_gateway_io import ModelJobLogTailResult
+from omnimarket.models.model_github_gateway_io import (
+    MAX_LOG_TAIL_BYTES,
+    ModelJobLogTailResult,
+)
 from omnimarket.nodes.node_github_repo_gateway_effect.handlers.handler_github_repo_gateway import (
     cache_policy,
 )
@@ -59,6 +62,7 @@ from omnimarket.nodes.node_job_log_filler_effect.models.model_job_log_filler imp
 from omnimarket.nodes.node_job_log_filler_effect.protocols.protocol_job_log_reader import (
     JobLogCacheMissError,
     JobLogNotFoundError,
+    ProtocolBatchProbe,
     ProtocolJobLogReader,
 )
 
@@ -99,6 +103,42 @@ def build_reader(
     )
 
 
+def _record_text(
+    reader: ProtocolJobLogReader,
+    run: ModelMergeRelevantRun,
+    tail: ModelJobLogTailResult,
+    overlay: ModelJobLogFillerOverlay,
+) -> str:
+    """The log the record is built from: the end of the log in cache-only windows, not just its last one.
+
+    A job with a service container ends its log with that container's output, so the last window
+    alone holds none of the failing step (OMN-23832). The windows are read from the cache the fill
+    just wrote, so no GitHub read is made; a window that cannot be read leaves the tail as it was.
+    """
+    if tail.start_offset == 0:
+        return tail.text
+    start = max(0, tail.total_bytes - overlay.red_facts_max_log_bytes)
+    if start >= tail.start_offset:
+        return tail.text
+    parts: list[str] = []
+    offset = start
+    try:
+        while offset < tail.total_bytes:
+            length = min(MAX_LOG_TAIL_BYTES, tail.total_bytes - offset)
+            window = reader.read(
+                run.repo,
+                run.job_id,
+                cache_only=True,
+                offset_bytes=offset,
+                length_bytes=length,
+            )
+            parts.append(window.text)
+            offset += length
+    except Exception:
+        return tail.text
+    return "".join(parts)
+
+
 def read_watcher_state(overlay: ModelJobLogFillerOverlay) -> Mapping[str, Any]:
     path = os.environ.get(overlay.watcher_state_env, "").strip()
     if not path:
@@ -110,35 +150,53 @@ def read_watcher_state(overlay: ModelJobLogFillerOverlay) -> Mapping[str, Any]:
     return state
 
 
+def read_owned_prs(overlay: ModelJobLogFillerOverlay) -> frozenset[str]:
+    """The ``owner/name#number`` pull requests holding a live CLAIM or a handoff, from the file the overlay names.
+
+    An unset overlay key, an unset variable or an unreadable file is no ownership ordering, never a failed pass.
+    """
+    if overlay.owned_prs_file_env is None:
+        return frozenset()
+    path = os.environ.get(overlay.owned_prs_file_env, "").strip()
+    if not path:
+        return frozenset()
+    try:
+        raw = json.loads(Path(path).read_text(encoding="utf-8"))
+        return frozenset(str(x).lower() for x in raw)
+    except (OSError, ValueError, TypeError):
+        return frozenset()
+
+
 def select_merge_relevant_runs(
     state: Mapping[str, Any],
     overlay: ModelJobLogFillerOverlay,
     repos: tuple[str, ...] = (),
+    owned: Collection[str] = (),
 ) -> tuple[list[ModelMergeRelevantRun], int]:
     """The runs that decide a merge, and how many pull requests had a stale CI record.
 
-    Open, non-draft pull requests in the overlay's classes whose CI record is of their
-    current head. Per job name the latest completed attempt's id is the one read: the
+    Open pull requests, drafts included, whose CI record is of their current head. A red job
+    is read whatever the pull request's class or draft state, because a lane reading its own
+    draft's red logs is the reader the cache serves; named jobs stay limited to the overlay's
+    classes. Per job name the latest completed attempt's id is the one read: the
     watcher keeps the job id of each name in ``ci.detail``.
 
     The list is ordered for the per-pass cap: red jobs before named ones, and within each the
-    most recently completed first. A backlog of old reds (a first pass over every open pull
+    most recently completed first. Within red jobs, those of a pull request in ``owned`` (a live CLAIM or a
+    handoff: a lane is about to read that log) come before the rest. A backlog of old reds (a first pass over every open pull
     request) therefore never holds a fresh failure behind it; the fresh failure is filled in
     the pass after it appears.
     """
     wanted = {r.lower() for r in repos}
     ranked: list[tuple[int, str, ModelMergeRelevantRun]] = []
+    owned_keys = {o.lower() for o in owned}
     stale = 0
     for record in (state.get("prs") or {}).values():
         facts = record.get("facts") or {}
         ci = record.get("ci")
-        if (
-            record.get("cls") not in overlay.pr_classes
-            or facts.get("state") != "OPEN"
-            or facts.get("draft")
-            or not ci
-        ):
+        if facts.get("state") != "OPEN" or not ci:
             continue
+        in_classes = record.get("cls") in overlay.pr_classes
         repo = f"{overlay.github_owner}/{facts['repo']}"
         if wanted and repo.lower() not in wanted:
             continue
@@ -157,7 +215,7 @@ def select_merge_relevant_runs(
                 EnumJobLogFillReason.RED
                 if name in red
                 else EnumJobLogFillReason.NAMED
-                if name in overlay.always_job_names
+                if in_classes and name in overlay.always_job_names
                 else None
             )
             if reason is None:
@@ -176,8 +234,11 @@ def select_merge_relevant_runs(
                     ),
                 )
             )
-    # Stable two-key order: newest completion first, then red before named.
+    # Stable order: newest completion first, then owned before unowned, then red before named.
     ranked.sort(key=lambda item: item[1], reverse=True)
+    ranked.sort(
+        key=lambda item: f"{item[2].repo}#{item[2].pr_number}".lower() not in owned_keys
+    )
     ranked.sort(key=lambda item: item[0])
     return [run for _, _, run in ranked], stale
 
@@ -198,7 +259,9 @@ class HandlerJobLogFiller:
         not_found: MutableMapping[int, ModelJobLogHold] | None = None,
         clock: Callable[[], float] = time.time,
         record_store: RedFactsStore | None = None,
+        owned_reader: Callable[[], Collection[str]] | None = None,
     ) -> None:
+        self._owned_reader = owned_reader
         self._record_store = record_store
         self._held: MutableMapping[int, float] = {} if held is None else held
         self._not_found: MutableMapping[int, ModelJobLogHold] = (
@@ -254,7 +317,14 @@ class HandlerJobLogFiller:
                 stale_skipped=0,
                 error=f"{type(exc).__name__}: {exc}"[-2000:],
             )
-        runs, stale = select_merge_relevant_runs(state, overlay, request.repos)
+        owned = self._owned_reader() if self._owned_reader else read_owned_prs(overlay)
+        runs, stale = select_merge_relevant_runs(state, overlay, request.repos, owned)
+        owned_first = sum(
+            1
+            for r in runs
+            if r.reason is EnumJobLogFillReason.RED
+            and f"{r.repo}#{r.pr_number}".lower() in {o.lower() for o in owned}
+        )
         cap = min(
             overlay.max_reads_per_pass, request.max_reads or overlay.max_reads_per_pass
         )
@@ -333,7 +403,7 @@ class HandlerJobLogFiller:
                         head_sha=run.head_sha,
                         job_name=run.job_name,
                         job_id=run.job_id,
-                        text=log.text,
+                        text=_record_text(reader, run, log, overlay),
                         total_bytes=log.total_bytes,
                         cache_path=reader.cache_path,
                         overlay=overlay,
@@ -346,7 +416,9 @@ class HandlerJobLogFiller:
                 with lock:
                     records_failed += 1
 
-        def work(run: ModelMergeRelevantRun) -> ModelJobLogFillItem | None:
+        def work(
+            run: ModelMergeRelevantRun, probed_miss: bool = False
+        ) -> ModelJobLogFillItem | None:
             nonlocal live_reads, deferred, budget_exhausted
             tail = overlay.red_facts_tail_bytes if needs_record(run) else None
             with lock:
@@ -354,21 +426,22 @@ class HandlerJobLogFiller:
                     budget_exhausted = True
                     deferred += 1
                     return None
-            try:
-                cached = reader.read(
-                    run.repo, run.job_id, cache_only=True, tail_bytes=tail
-                )
-                if tail is not None:
-                    record(run, cached)
-                return ModelJobLogFillItem(
-                    run=run,
-                    outcome=EnumJobLogFillOutcome.ALREADY_CACHED,
-                    total_bytes=cached.total_bytes,
-                )
-            except JobLogCacheMissError:
-                pass
-            except Exception as exc:
-                return self._failed(run, exc)
+            if not probed_miss:
+                try:
+                    cached = reader.read(
+                        run.repo, run.job_id, cache_only=True, tail_bytes=tail
+                    )
+                    if tail is not None:
+                        record(run, cached)
+                    return ModelJobLogFillItem(
+                        run=run,
+                        outcome=EnumJobLogFillOutcome.ALREADY_CACHED,
+                        total_bytes=cached.total_bytes,
+                    )
+                except JobLogCacheMissError:
+                    pass
+                except Exception as exc:
+                    return self._failed(run, exc)
             with lock:
                 if live_reads >= cap:
                     deferred += 1
@@ -398,8 +471,62 @@ class HandlerJobLogFiller:
                 total_bytes=filled.total_bytes,
             )
 
+        def probe_batch(
+            batch: list[ModelMergeRelevantRun],
+        ) -> tuple[list[ModelJobLogFillItem], list[ModelMergeRelevantRun]]:
+            """One round trip for the batch: hits become items, misses go on to a fill."""
+            nonlocal deferred, budget_exhausted
+            assert isinstance(reader, ProtocolBatchProbe)
+            with lock:
+                if self._clock() >= deadline:
+                    budget_exhausted = True
+                    deferred += len(batch)
+                    return [], []
+            tails = {
+                r.job_id: overlay.red_facts_tail_bytes if needs_record(r) else None
+                for r in batch
+            }
+            try:
+                found = reader.probe_many(
+                    [(r.repo, r.job_id, tails[r.job_id]) for r in batch]
+                )
+            except Exception as exc:
+                return [self._failed(r, exc) for r in batch], []
+            hits: list[ModelJobLogFillItem] = []
+            misses: list[ModelMergeRelevantRun] = []
+            for r in batch:
+                got = found.get(r.job_id)
+                if got is None:
+                    misses.append(r)
+                    continue
+                if tails[r.job_id] is not None:
+                    record(r, got)
+                hits.append(
+                    ModelJobLogFillItem(
+                        run=r,
+                        outcome=EnumJobLogFillOutcome.ALREADY_CACHED,
+                        total_bytes=got.total_bytes,
+                    )
+                )
+            return hits, misses
+
         with ThreadPoolExecutor(max_workers=overlay.reader_concurrency) as pool:
-            items.extend(i for i in pool.map(work, to_probe) if i is not None)
+            if isinstance(reader, ProtocolBatchProbe):
+                size = overlay.probe_batch_size
+                batches = [
+                    to_probe[i : i + size] for i in range(0, len(to_probe), size)
+                ]
+                to_fill: list[ModelMergeRelevantRun] = []
+                for hits, misses in pool.map(probe_batch, batches):
+                    items.extend(hits)
+                    to_fill.extend(misses)
+                items.extend(
+                    i
+                    for i in pool.map(lambda r: work(r, True), to_fill)
+                    if i is not None
+                )
+            else:
+                items.extend(i for i in pool.map(work, to_probe) if i is not None)
         # What this pass confirmed held is remembered, what it did not is forgotten, and a job no longer
         # in play is dropped, so the memo never outgrows the open pull requests.
         confirmed = {
@@ -449,6 +576,7 @@ class HandlerJobLogFiller:
             stale_skipped=stale,
             records_written=records_written,
             records_failed=records_failed,
+            owned_first=owned_first,
             items=tuple(items),
         )
 
@@ -475,6 +603,7 @@ __all__ = [
     "HandlerJobLogFiller",
     "build_reader",
     "load_overlay",
+    "read_owned_prs",
     "read_watcher_state",
     "select_merge_relevant_runs",
 ]

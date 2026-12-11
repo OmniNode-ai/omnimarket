@@ -1,5 +1,5 @@
 """The /docker tab (OMN-26689): listed from tui_design.yaml, one plain sentence
-when Docker is missing or stopped, Start runs the setup command the design names."""
+when Docker is missing or stopped, Start uses the shipped Compose project."""
 
 from __future__ import annotations
 
@@ -44,31 +44,40 @@ async def test_docker_is_in_the_palette_and_the_tab_bar_from_the_design(
             await pilot.pause()
         labels = [spec.label.strip() for spec in design.tabs]
         assert "Docker" in labels
+        # Tabs on top (operator 2026-12-04).
         assert app.screen.query_one("#tab-docker") is not None
 
 
 @pytest.mark.parametrize(
     ("stderr", "cause"),
     [
-        ("docker: command not found", "not installed"),
+        ("docker: command not found", "Docker isn't running."),
         (
             "Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?",
-            "not running",
+            "Docker isn't running.",
         ),
     ],
 )
 async def test_start_names_the_cause_without_raw_error_text(
-    stderr: str, cause: str
+    stderr: str, cause: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """AC2."""
-    runner = _Runner([], code=1, errors=stderr)
+    """AC2. AC78 gives both unavailable states the same plain fix."""
+
+    # AC78 reads the stack before start; Docker can disappear between the two.
+    from omnimarket.nodes.node_onex_setup_effect import cli_stack
+
+    async def failed(cmd):
+        return 1, stderr, ""
+
+    monkeypatch.setattr(cli_stack, "run_compose", failed)
+    runner = _Runner([], by_command={("stack", "status"): '{"stack":[]}'})
     app = _app(runner)
     async with app.run_test(size=(120, 40)) as pilot:
         await _type(pilot, "/docker")
         await pilot.press("enter")
         for _ in range(8):
             await pilot.pause()
-        app.screen.query_one("#xstart").press()
+        await pilot.press("s")
         for _ in range(8):
             await pilot.pause()
         note = str(app.screen.query_one("#xnote").render())
@@ -84,30 +93,7 @@ _STACK = (
 )
 
 
-async def test_start_runs_setup_with_the_shipped_files_and_none_typed() -> None:
-    """AC3: the exact argv the runner received."""
-    runner = _Runner([], code=0)
-    app = _app(runner)
-    async with app.run_test(size=(120, 40)) as pilot:
-        await _type(pilot, "/docker")
-        await pilot.press("enter")
-        for _ in range(8):
-            await pilot.pause()
-        app.screen.query_one("#xstart").press()
-        for _ in range(8):
-            await pilot.pause()
-    assert (
-        "setup",
-        "--path",
-        "docker",
-        "--no-interactive",
-        "--compose-file",
-        str(_STACK / "compose.yaml"),
-        "--topology-file",
-        str(_STACK / "topology.yaml"),
-    ) in runner.calls
-
-
+# AC78 now verifies the real executable boundary in test_stopped_stack_invokes_shipped_compose.
 def test_the_shipped_topology_is_valid_and_selects_a_local_service() -> None:
     from omnibase_core.models.core.model_deployment_topology import (
         ModelDeploymentTopology,
@@ -160,23 +146,30 @@ async def test_tab_shows_each_services_state_and_refreshes_after_start_and_stop(
     app = _app(runner)
     async with app.run_test(size=(120, 40)) as pilot:
         await _open_docker(app, pilot)
-        shown = str(app.screen.query_one("#xstate").render())
-        for name, state in (
-            ("postgres", "running"),
-            ("redpanda", "starting"),
-            ("worker", "exited"),
+        # AC78 uses plain service names and s stops an already running stack.
+        shown = str(app.screen.query_one("#docker-services").render())
+        for row in (
+            "Database  ● Ready",
+            "Event bus  ○ Not tested",
+            "Worker  ○ Stopped",
         ):
-            assert name in shown
-            assert state in shown
+            name, state = row.split("  ", 1)
+            assert any(name in line and state in line for line in shown.splitlines())
         reads = sum(1 for call in runner.calls if call[:2] == status)
         assert reads >= 1
-        app.screen.query_one("#xstart").press()
+        # amendment 16 AC63: x no longer stops; s stops a running stack and
+        # starts a stopped one.
+        await pilot.press("x")
         for _ in range(8):
             await pilot.pause()
-        after_start = sum(1 for call in runner.calls if call[:2] == status)
-        assert after_start > reads
-        app.screen.query_one("#xstop").press()
+        assert ("stack", "stop", "--json") not in runner.calls
+        await pilot.press("s")
         for _ in range(8):
             await pilot.pause()
-        assert ("stack", "stop") in runner.calls
-        assert sum(1 for call in runner.calls if call[:2] == status) > after_start
+        await pilot.press("tab", "enter")  # AC40: stopping asks first
+        for _ in range(8):
+            await pilot.pause()
+        assert ("stack", "stop", "--json") in runner.calls
+        after_stop = sum(1 for call in runner.calls if call[:2] == status)
+        assert after_stop > reads
+        # Start runs Compose itself; test_docker_omn26620 proves it, mocked.

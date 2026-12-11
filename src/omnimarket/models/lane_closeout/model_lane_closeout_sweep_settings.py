@@ -18,6 +18,10 @@ class ModelLaneCloseoutSweepSettings(BaseModel):
     runs_root: str = Field(
         description="Directory holding each launched lane's run directory and its .ctx context directory."
     )
+    extra_runs_roots: tuple[str, ...] = Field(
+        default=(),
+        description="More run roots the sweep scans beside runs_root, for a host whose runner writes lane run directories to more than one root (a launcher's work root on another volume). Each root is read and closed out the same way.",
+    )
     worktrees_dir: str = Field(
         description="Directory under the registry root holding one directory per lane."
     )

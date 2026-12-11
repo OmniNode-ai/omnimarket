@@ -6,6 +6,18 @@ is_seam_ticket: true
 interface_change: true
 interfaces_touched:
 - topics
+context:
+  ac_binding_provenance:
+    dod-omn24283-ac2:
+    - label: AC2
+      criterion_hash: 128bb11caecc5febd033510748395bff4c0ddc69b6eedbda450ff0b2efa3e56f
+      proposed_by: lane=dod-closeout-bind-2026-12-03T2145Z-c1
+      accepted_by: lane=dod-closeout-accept-2026-12-03T2145Z-c1
+    dod-omn24283-ac3:
+    - label: AC3
+      criterion_hash: 81c7cde48270948d7884ef14a6aecc1ebc5cc88a4c6fd78f8468d554f5221370
+      proposed_by: lane=dod-closeout-bind-2026-12-03T2145Z-c1
+      accepted_by: lane=dod-closeout-accept-2026-12-03T2145Z-c1
 requirements:
 - id: req-omn24283-reader-over-the-bus
   statement: The reader's engine order is asked of node_delegation_routing_order_compute over the bus, with every value from the node's overlay and contract and no default order on any failure.
@@ -35,6 +47,15 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/unit/handlers/test_delegation_routing_order_reader_bus.py -q -n 0 --no-cov -p no:cacheprovider -k "golden or equals_the_nodes_own or changed_overlay"
+    cwd: .
+- id: dod-omn24283-ac1-whole-file
+  description: 'AC1: the whole reader bus test file passes, which is the falsifier the criterion names; the older AC1 item selects a subset that injects the bus opener in every test.'
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/handlers/test_delegation_routing_order_reader_bus.py -q -n 0 --no-cov -p no:cacheprovider
     cwd: .
 - id: dod-omn24283-ac2
   description: 'AC2: the error chain tests pass: no node, no bus, a malformed answer, an invalid overlay and a chain not opening on the lab tier.'
@@ -70,3 +91,4 @@ dod_evidence:
   checks:
   - check_type: command
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-24283 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/handlers/test_delegation_routing_order_reader_bus.py tests/unit/handlers/test_delegation_routing_order_reader.py -q --no-cov
+    cwd: .

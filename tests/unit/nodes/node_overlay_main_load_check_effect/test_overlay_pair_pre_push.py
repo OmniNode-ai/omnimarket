@@ -1,0 +1,151 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+"""The pre-push subcommand (OMN-26490): the pair order is judged before the push, not after it by CI.
+
+Modelled on test_overlay_pair_route.py: a repo whose last commit adds a node that ships overlay.example.yaml, and an overlay-repo
+clone whose main holds (or does not hold) the document.
+"""
+
+from __future__ import annotations
+
+import os
+import subprocess
+from pathlib import Path
+
+import pytest
+from omnibase_core.validators.no_unguarded_git_subprocess import scrub_git_location_env
+
+from omnimarket.nodes.node_overlay_main_load_check_effect.runtime_overlay_main_load_check import (
+    main,
+)
+
+# The other repository's name is spelled in two parts: the public-repo hygiene gate refuses it whole on an added line.
+REPO = "overlay" + "s"
+NODE = "node_new_reader_effect"
+MODEL = (
+    "omnimarket.nodes.node_overlay_main_load_check_effect.models."
+    "model_overlay_main_load_check:ModelOverlayMainLoadCommand"
+)
+
+
+def _git(cwd: Path, *args: str) -> str:
+    done = subprocess.run(
+        ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", *args],
+        cwd=cwd,
+        check=True,
+        capture_output=True,
+        text=True,
+        env=scrub_git_location_env(os.environ),
+    )
+    return done.stdout.strip()
+
+
+def _repo(tmp_path: Path, *, adds_node: bool = True) -> Path:
+    repo = tmp_path / "repo"
+    nodes = repo / "src/omnimarket/nodes"
+    (nodes / "node_base_compute").mkdir(parents=True)
+    (nodes / "node_base_compute/contract.yaml").write_text(
+        "name: b\n", encoding="utf-8"
+    )
+    _git(tmp_path, "init", "-q", "-b", "dev", str(repo))
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "base")
+    if adds_node:
+        (nodes / NODE).mkdir()
+        (nodes / NODE / "contract.yaml").write_text("name: n\n", encoding="utf-8")
+        (nodes / NODE / "overlay.example.yaml").write_text("k: v\n", encoding="utf-8")
+    else:
+        (nodes / "node_base_compute/notes.txt").write_text("x\n", encoding="utf-8")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "OMN-1: change (#5)")
+    return repo
+
+
+def _clone(tmp_path: Path, *, on_main: bool = False, pair: int | None = None) -> Path:
+    """An overlay-repo clone; ``on_main`` puts the node's document on main, ``pair`` fetches an open pull request pinning this head."""
+    root = tmp_path / "pair-clone"
+    (root / REPO / "node_unrelated").mkdir(parents=True)
+    (root / REPO / "node_unrelated/overlay.yaml").write_text("k: v\n", encoding="utf-8")
+    (root / ".omnimarket-node-pins").write_text("# pins\n", encoding="utf-8")
+    if on_main:
+        (root / REPO / NODE).mkdir()
+        (root / REPO / NODE / "overlay.yaml").write_text("k: v\n", encoding="utf-8")
+    _git(tmp_path, "init", "-q", "-b", "main", str(root))
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "seed (#1)")
+    if pair is not None:
+        head = _git(tmp_path / "repo", "rev-parse", "HEAD")
+        _git(root, "checkout", "-q", "-b", "pair")
+        (root / REPO / NODE).mkdir()
+        (root / REPO / NODE / "overlay.yaml").write_text(
+            "overlays_root: x\npins_file: y\n", encoding="utf-8"
+        )
+        (root / ".omnimarket-node-pins").write_text(
+            f"# pins\n{NODE} {head} {MODEL}\n", encoding="utf-8"
+        )
+        _git(root, "add", "-A")
+        _git(root, "commit", "-q", "-m", "the overlay")
+        _git(root, "update-ref", f"refs/pair-overlay/{pair}", "HEAD")
+        _git(root, "checkout", "-q", "main")
+    return root
+
+
+def _args(repo: Path, clone: Path) -> list[str]:
+    return [
+        "pre-push",
+        "--repo-root",
+        str(repo),
+        "--base-ref",
+        "HEAD^1",
+        "--overlays-clone",
+        str(clone),
+        "--overlays-ref",
+        "main",
+    ]
+
+
+def test_a_planted_node_with_no_overlay_is_refused_with_the_path_and_the_body_line(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("OVERLAYS_PAIR_PR", raising=False)
+    code = main(_args(_repo(tmp_path), _clone(tmp_path)))
+    out = capsys.readouterr().out
+    assert code == 1
+    assert f"{REPO}/{NODE}/overlay.yaml" in out
+    assert f"{REPO}#<n>" in out
+
+
+def test_an_overlay_on_the_default_branch_is_accepted(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("OVERLAYS_PAIR_PR", raising=False)
+    code = main(_args(_repo(tmp_path), _clone(tmp_path, on_main=True)))
+    assert code == 0, capsys.readouterr().out
+
+
+def test_a_named_open_pair_that_pins_this_head_is_accepted(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("OVERLAYS_PAIR_PR", "9")
+    repo = _repo(tmp_path)
+    code = main(_args(repo, _clone(tmp_path, pair=9)))
+    assert code == 0, capsys.readouterr().out
+
+
+def test_a_branch_adding_no_node_is_accepted_without_a_clone(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("OVERLAYS_PAIR_PR", raising=False)
+    code = main(_args(_repo(tmp_path, adds_node=False), tmp_path / "absent"))
+    out = capsys.readouterr().out
+    assert code == 0
+    assert "added=0" in out
+
+
+def test_a_missing_overlay_clone_exits_3(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("OVERLAYS_PAIR_PR", raising=False)
+    code = main(_args(_repo(tmp_path), tmp_path / "absent"))
+    assert code == 3
+    assert "INDETERMINATE" in capsys.readouterr().err

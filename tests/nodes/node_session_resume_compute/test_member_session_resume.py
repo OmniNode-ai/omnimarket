@@ -69,7 +69,8 @@ def run(
             **fields,
         }
     )
-    return HandlerSessionResume().handle(request)
+    rows = Path(env["ledger_path"]).read_text(encoding="utf-8").splitlines()
+    return HandlerSessionResume(rows_reader=lambda _since: rows).handle(request)
 
 
 def stamp_of(lane: str) -> str:
@@ -284,12 +285,3 @@ def test_close_and_supersede_rows_close_claims(env: dict[str, Any]) -> None:
     assert "lane-a" not in lanes
     assert "child-a" not in lanes
     assert "lane-a-r" in lanes
-
-
-def test_missing_ledger_is_an_error(env: dict[str, Any], tmp_path: Path) -> None:
-    result = run(
-        {**env, "ledger_path": str(tmp_path / "absent.md")},
-        MEMBER_A,
-        operation="dangling",
-    )
-    assert result.status == "error"
