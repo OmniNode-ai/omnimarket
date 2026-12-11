@@ -2,6 +2,8 @@ schema_version: 1.0.0
 ticket_id: OMN-20413
 title: the deploy-gate check reads the cited ticket from the pull request title as well as its body
 summary: omnimarket's deploy-gate ran the pinned omniclaude deploy-gate action, which reads the cited ticket only from the pull request body, while repo-evidence / dod-verify reads it from the title. A runtime pull request whose title names its ticket and whose head carries that ticket's contracts/OMN-<n>.yaml with a deploy probe was refused with "cites no OMN-XXXX ticket". The workflow now runs the same validator, at the same omniclaude pin and in the same default report mode, with the title and the body.
+delivers:
+  - AC9
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -41,6 +43,11 @@ requirements:
     acceptance:
       - id: AC8
         statement: 'AC8: the census counts 186 files against the ratchet row of 186 -- falsifier: uv run pytest tests/unit/validators/test_ledger_file_census.py -q --no-cov -k at_or_under_its_ratchet_row fails at the base head with ratchet-grew omnimarket=188>186'
+  - id: req-omn20413-blocked-head-hold
+    statement: A landing worker that ends blocked at a head holds that head, naming the red checks and the reason, and no new worker is dispatched there until the head or its red set changes.
+    acceptance:
+      - id: AC9
+        statement: 'AC9: two consecutive blocked results at one head with the same red set produce zero further dispatches and one hold row, and a changed head or red set dispatches again -- falsifier: uv run pytest tests/unit/nodes/node_pr_landing_decision_compute/test_landing_blocked_head_hold.py -q fails at the merge base'
 evidence_requirements:
   - kind: tests
     description: The deploy-gate run step hands the validator the title and the body, and the validator stays at its pin and mode.
@@ -141,3 +148,12 @@ dod_evidence:
         cwd: .
     binds_ac:
       - AC8
+  - id: dod-omn20413-ac9-blocked-head-hold
+    description: The landing decision node records a blocked worker result with its head and red set and dispatches no further worker at that head while both are unchanged; the hold row names the red checks and the reason, and a new head or red set dispatches again.
+    source: manual
+    checks:
+      - check_type: test_passes
+        check_value: env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/unit/nodes/node_pr_landing_decision_compute/test_landing_blocked_head_hold.py -q --no-cov -p no:randomly
+        cwd: .
+    binds_ac:
+      - AC9
