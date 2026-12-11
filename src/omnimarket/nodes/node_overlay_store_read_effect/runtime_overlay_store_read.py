@@ -256,7 +256,10 @@ def read_overlay(
     an overlay whose policy refuses.
     """
     env = os.environ if environ is None else environ
-    overlay = load_structured_overlay(NODE, ModelOverlayStoreReadOverlay, env)
+    # The reader mirrors the store: its own overlay is a bootstrap pointer, read from the file only.
+    overlay = load_structured_overlay(
+        NODE, ModelOverlayStoreReadOverlay, env, store=None
+    )
     return HandlerOverlayStoreRead(
         store=InMemoryOverlayStore(),
         snapshot=_snapshot(overlay),
@@ -332,7 +335,9 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     env = os.environ
     try:
-        overlay = load_structured_overlay(NODE, ModelOverlayStoreReadOverlay, env)
+        overlay = load_structured_overlay(
+            NODE, ModelOverlayStoreReadOverlay, env, store=None
+        )
         handler = build_handler(overlay, env, kafka_bootstrap=args.kafka_bootstrap)
     except NodeOverlayError as exc:
         sys.stderr.write(f"{NODE}: {exc}\n")
