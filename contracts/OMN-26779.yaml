@@ -1,0 +1,74 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-26779"
+title: "Lab GPU purchase check: read-only inspection of the HP Gen9, HP Gen8 and 4090 hosts for two Radeon PRO V620 cards"
+summary: >-
+  Acceptance for OMN-26779. The deliverable is three read-only inspection reports under the registry's .claude_scratch/reports,
+  one per host (h053 HP Gen9, h051 HP Gen8, h202 RTX 4090 desktop). Both criteria are read from those files by the local Done gate,
+  because hosted CI holds no copy of the reports.
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn26779-host-inspection-reports"
+    statement: >-
+      Each of the three hosts has a read-only inspection report that separates what a command observed from what needs a photo or label.
+    acceptance:
+      - id: "AC1"
+        statement: >-
+          AC1: each of the three hosts has a read-only inspection report naming its product identity, CPUs, memory, PCIe slots with widths and occupancy, and power supply details -- falsifier: ls .claude_scratch/reports shows no report for one of the three hosts
+      - id: "AC2"
+        statement: >-
+          AC2: each report separates what was observed by command from what needs a photo or label -- falsifier: grep -L "NOT REMOTELY OBSERVABLE" on the three reports lists a report
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn26779-one-report-per-host"
+    description: >-
+      AC1: a report exists for each of h053, h051 and h202, and each names its product identity, CPU, memory, PCIe slots and power
+      supplies. The check fails when a report file is missing or lacks one of those headings.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: >-
+          for h in h053 h051 h202; do f=$(ls .claude_scratch/reports/q-tkt26779-*-$h-*.md | head -1) && test -n "$f" &&
+          grep -q "Product" "$f" && grep -q "CPU" "$f" && grep -q "Memory" "$f" && grep -q "PCIe" "$f" && grep -q "Power suppl" "$f" || exit 1; done
+        cwd: "${OMNI_HOME}"
+  - id: "dod-omn26779-observed-vs-not-observable"
+    description: >-
+      AC2: grep -L for NOT REMOTELY OBSERVABLE over the three reports lists none. The check fails when a report file is missing or any is listed.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: >-
+          set -- .claude_scratch/reports/q-tkt26779-*-h053-*.md .claude_scratch/reports/q-tkt26779-*-h051-*.md
+          .claude_scratch/reports/q-tkt26779-*-h202-*.md; test "$#" -eq 3 && test -f "$1" && test -f "$2" && test -f "$3" &&
+          test -z "$(grep -L 'NOT REMOTELY OBSERVABLE' "$1" "$2" "$3")"
+        cwd: "${OMNI_HOME}"
+  - id: "dod-omn26779-ac1-bound-to-local-report-check"
+    description: >-
+      AC1: the contract binds AC1 to the local Done gate item that reads the three host reports, and no local_done_gate item carries
+      binds_ac (the hosted verifier refuses one). Hosted CI holds no copy of the reports, so this reads the contract; the reports
+      themselves are read by dod-omn26779-one-report-per-host in the local Done gate. Fails when AC1 loses its binding.
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/ci/test_omn26779_contract_binding.py -q --no-cov"
+        cwd: "."
+  - id: "dod-omn26779-ac2-bound-to-local-report-check"
+    description: >-
+      AC2: the contract binds AC2 to the local Done gate item that greps the three host reports for NOT REMOTELY OBSERVABLE, and
+      every local item reads a path under .claude_scratch/reports. Fails when AC2 loses its binding or a local item reads another path.
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/ci/test_omn26779_contract_binding.py::test_local_items_read_reports_under_claude_scratch_reports -q --no-cov"
+        cwd: "."

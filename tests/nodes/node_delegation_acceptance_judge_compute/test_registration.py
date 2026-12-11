@@ -4,7 +4,6 @@
 
 import json
 import subprocess
-import sys
 import tomllib
 from importlib import import_module
 from pathlib import Path
@@ -23,6 +22,7 @@ from tests.nodes.node_delegation_acceptance_judge_compute.builders import (
     entry,
     reply,
 )
+from tests.onex_cli import ONEX_ARGV
 
 pytestmark = pytest.mark.unit
 
@@ -58,9 +58,6 @@ def test_node_is_an_entry_point_in_pyproject() -> None:
 
 def test_node_runs_under_onex_node_from_a_request_file(tmp_path: Path) -> None:
     """The skill drives the node with ``onex node``; no command line of its own exists."""
-    onex = Path(sys.executable).parent / "onex"
-    if not onex.is_file():
-        pytest.skip(f"no onex entry point beside {sys.executable}")
     request = tmp_path / "request.json"
     request.write_text(
         json.dumps(
@@ -75,7 +72,7 @@ def test_node_runs_under_onex_node_from_a_request_file(tmp_path: Path) -> None:
     )
     proc = subprocess.run(
         [
-            str(onex),
+            *ONEX_ARGV,
             "node",
             NODE,
             "--input",

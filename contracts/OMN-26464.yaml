@@ -12,6 +12,7 @@ summary: >-
   gateway submit path's status update so a late published cannot overwrite a terminal. This pull request owns the
   writer and the guard; AC2 and AC6 are read back by the orchestrator on the running dev runtime after the node is
   wired and the runtime is rolled. AC1, AC3, AC4 and AC5 are not served by this change.
+delivers: [AC3]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -33,6 +34,11 @@ requirements:
   acceptance:
   - id: AC1
     statement: 'AC1: one workflow batch is accepted by POST /v1/gateway/batch-ingest and its receipt, read back through the tenant''s own read path, names the model that answered -- falsifier: the receipt read returns no model name or a 4xx/5xx'
+- id: req-omn26464-undeclared-zero-trace
+  statement: A submission whose workflow_type is not declared is refused before the store admit and the publish, so the refused request's id is in no store row and on no topic.
+  acceptance:
+  - id: AC3
+    statement: "AC3: a POST /v1/workflows with an undeclared workflow_type is refused with zero dispatch, no row in the gateway store and no message on onex.cmd.omnibase-infra.delegation-request.v1 for that request -- falsifier: a gateway store row or a topic message carries the refused request's id"
 evidence_requirements:
 - kind: tests
   description: The terminal writer unit tests and the store SQL tests pass at the pushed head.
@@ -106,4 +112,13 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_gateway_batch_ingest_effect/test_discovery_on_dev_packages.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26464-ac3-undeclared-zero-trace
+  description: 'AC3: through the mounted workflow gateway an undeclared workflow_type answers 400, the in-memory store holds no row and records no admit, set_status or rate-limit call, nothing is published on any topic, and the refused correlation id appears in no store call and not in the response; a declared type run as control leaves one row and one message.'
+  source: manual
+  binds_ac:
+  - AC3
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_workflow_gateway_effect/test_undeclared_type_zero_trace_omn26464.py -q --no-cov -n 0 -p no:randomly
     cwd: .

@@ -40,7 +40,6 @@ RENDERER_NODE = "omnimarket/nodes/node_onex_installer_render_compute/"
 MARKET_PACKAGE_FILES = {"omnimarket/__init__.py", "omnimarket/nodes/__init__.py"}
 CUSTOMER_INSTALLER_CONFIG = {
     "package": "omninode-onex",
-    "version": ONEX_VERSION,
     "python": "3.12",
     "launchers": ["onex", "omni-agent"],
     "uv_version": "0.13.1",
@@ -52,6 +51,9 @@ CUSTOMER_INSTALLER_CONFIG = {
         "aarch64-unknown-linux-gnu": "0" * 64,
     },
     "uv_download_base_url": "https://github.com/astral-sh/uv/releases/download",
+    "index_url": "https://pypi.org/pypi",
+    "docs_url": "https://omninode.ai/docs",
+    "install_url": "https://omninode.ai/install.sh",
     "support_url": "https://omninode.ai/support",
 }
 
@@ -87,8 +89,15 @@ def _write_synthetic_core(path: Path) -> Path:
         b"    else:\n"
         b"        print('synthetic core command')\n"
         b"    return 0\n"
+        b"cli.list_commands = lambda ctx: ['prototype']\n"
+        b"cli.get_command = lambda ctx, name: cli\n"
+    )
+    # The installer loads every listed command through click, as real core allows.
+    click = (
+        b"class Context:\n    def __init__(self, command, info_name):\n        pass\n"
     )
     files = {
+        "click/__init__.py": click,
         "omnibase_core/__init__.py": b'"""Synthetic test dependency."""\n',
         "omnibase_core/cli/__init__.py": b'"""Synthetic CLI."""\n',
         "omnibase_core/cli/cli_commands.py": module,
@@ -110,6 +119,16 @@ def _write_synthetic_core(path: Path) -> Path:
         for name, content in sorted(files.items()):
             archive.writestr(name, content)
     return path
+
+
+def _path_entries_without_launchers() -> list[str]:
+    """PATH without any onex already on it (the test venv's own, a developer's),
+    which the installer rightly refuses to install beside."""
+    return [
+        entry
+        for entry in os.environ.get("PATH", "").split(os.pathsep)
+        if not any((Path(entry) / name).exists() for name in ("onex", "omni-agent"))
+    ]
 
 
 class SlimInstallerIntegrationTests(unittest.TestCase):
@@ -246,6 +265,11 @@ class SlimInstallerIntegrationTests(unittest.TestCase):
     def _install_env(self, case_root: Path) -> dict[str, str]:
         uv = shutil.which("uv")
         assert uv is not None
+        # uv's own folder can hold an onex too (~/.local/bin), so link uv alone.
+        uv_only = case_root / "uv-only"
+        uv_only.mkdir(parents=True, exist_ok=True)
+        if not (uv_only / "uv").exists():
+            (uv_only / "uv").symlink_to(uv)
         env = os.environ.copy()
         env.update(
             {
@@ -261,7 +285,9 @@ class SlimInstallerIntegrationTests(unittest.TestCase):
                 "UV_OFFLINE": "1",
                 "UV_PYTHON_DOWNLOADS": "never",
                 "ONEX_INSTALL_FIND_LINKS": str(self.wheelhouse),
-                "PATH": f"{Path(uv).parent}{os.pathsep}{env.get('PATH', '')}",
+                "PATH": os.pathsep.join(
+                    [str(uv_only), *_path_entries_without_launchers()]
+                ),
                 "SHELL": "/bin/bash",
             }
         )
@@ -293,7 +319,8 @@ class SlimInstallerIntegrationTests(unittest.TestCase):
         case_root.mkdir()
         result = self._run_installer(case_root)
         assert result.returncode == 0, result.stderr
-        assert "Installed: onex prototype fixture" in result.stderr
+        install_log = (case_root / "home/.onex/install.log").read_text()
+        assert "Installed: onex prototype fixture" in install_log, install_log
 
         tool_bin = case_root / "tool-bin"
         assert (tool_bin / "onex").is_file()
@@ -328,7 +355,7 @@ class SlimInstallerIntegrationTests(unittest.TestCase):
             timeout=30,
         )
         assert loaded.returncode == 0, loaded.stderr
-        assert loaded.stdout.splitlines() == ["mcp-stdio", "performance-review"]
+        assert loaded.stdout.splitlines() == ["mcp-server", "performance-review"]
         assert not (case_root / "home/.local").exists()
 
     def test_rendered_installer_preserves_preexisting_onex(self) -> None:

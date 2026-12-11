@@ -1,0 +1,38 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# Redpanda profile of node_pr_landing_bus_tick_effect (OMN-19998): the shape of the overlay a serving host deploys
+# (node_pr_landing_bus_tick_effect/overlay.yaml under an overlay root). Every host that serves the tick carries the same
+# file: the broker and its client transport resolve from the lane declaration under workspace_root, never from this file.
+backend: redpanda
+scope: OmniNode-ai/omnimemory
+# observe: the tick decides and records, and never writes to GitHub. This runtime refuses true.
+act_enabled: false
+fair_share: true
+host_env: ONEX_HOST_NAME
+bus_lane: dev
+workspace_root: $OMNIBASE_PATH
+read_timeout_seconds: 20
+# the snapshot step records facts every 60 s; 900 s is its own staleness bound
+facts_max_age_seconds: 900
+facts_tail_records: 8
+state_tail_records: 16
+# below the dev broker's payload limit of 1,048,588 bytes
+state_max_bytes: 900000
+request_max_age_seconds: 600
+request_tail_records: 32
+lease:
+  kind: landing-tick
+  caller: landing-bus-tick
+  # the deadline of one tick: a host that dies holds the tick this long, then any host retakes it
+  ttl_seconds: 120
+  tail_records: 32
+  config:
+    key_pattern: "^landing-tick:[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"
+    release_rule: expiry
+    operations_enabled: [acquire, release]
+    max_ttl_seconds: 900
+    max_now_skew_seconds: 300
+    admitted_callers: [landing-bus-tick]
+    retain_receipts: false
+    max_receipts_per_subject: 1
+    outcome_ref_pattern: "^$"

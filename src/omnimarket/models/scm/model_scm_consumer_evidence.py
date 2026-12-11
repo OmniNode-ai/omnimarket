@@ -13,6 +13,7 @@ class ModelScmConsumerEvidence(BaseModel):
     reason: Literal[
         "no_consumer_for_topic",
         "consumer_present_no_terminal",
+        "consumer_group_rebalancing",
         "consumer_evidence_unreadable",
     ]
     command_topic: str

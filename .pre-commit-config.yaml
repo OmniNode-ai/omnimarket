@@ -161,13 +161,6 @@ repos:
       - id: precommit-interpreter-resolution
         require_serial: true
         always_run: true
-      # OMN-16344 release-identity gate: no packaged-source change on a published
-      # version without a bump. pass_filenames hands the hook the staged paths that
-      # match its files filter, which is what the local hook's --staged did; CI keeps
-      # the PR-base comparison (ci.yml job 'release-identity-gate').
-      - id: check-release-identity
-        require_serial: true
-        pass_filenames: true
       # OMN-18790 skip-count ratchet selftest. The data file is this repo's
       # config/skip_count_baseline.yaml; the CI job 'skip-count-ratchet' reads it
       # with --baseline. The files filter keeps the local hook's triggers except the
@@ -185,6 +178,16 @@ repos:
       - id: exposed-identifier-gate
         require_serial: true
         args: [--mode, blocking, --denylist, scripts/validation/exposed_identifiers_denylist.json]
+  # OMN-26770: the core dev-merge tag that adds --context. Commits use branch context.
+  # The CI gate reads this pin and selects release context for a release ref or PR.
+  # pass_filenames hands the hook staged paths. The args replace the defaults, so --root stays.
+  - repo: https://github.com/OmniNode-ai/omnibase_core
+    rev: dev-20261128144606-8aae578540c3
+    hooks:
+      - id: check-release-identity
+        args: [--root, ., --context, branch]
+        require_serial: true
+        pass_filenames: true
   # OMN-19998: a public workflow selects no lab runner. No baseline: a job still on the
   # lab has a typed route packaged with this core, and the routes only shrink. CI twin:
   # the last steps of job public-runner-placement in .github/workflows/ci.yml read this rev.
@@ -261,7 +264,7 @@ repos:
   # shared baseline at omnibase_core/src/omnibase_core/validation/baselines/canonical_inference_baseline.json;
   # baseline is burn-down only. Suppression: # canonical-inference-ok: <reason>
   - repo: https://github.com/OmniNode-ai/omnibase_core
-    rev: 940d2f2ab44d2f455a607926674b90ecbc9b74ba # pragma: allowlist secret
+    rev: 6b3bad5d94763853c17b93c155378ca310fe4f55 # pragma: allowlist secret
     hooks:
       - id: check-canonical-inference
         require_serial: true
@@ -314,7 +317,7 @@ repos:
   # The canonical-file-shape hook runs the node_canonical_file_shape_check_compute entry
   # (hook id unchanged), pinned to an omnibase_core dev-merge tag. Its own block below.
   - repo: https://github.com/OmniNode-ai/omnibase_core
-    rev: dev-20261029151319-6e0a5eee541a
+    rev: dev-20261102220633-94e1a6ca2a62
     hooks:
       - id: canonical-file-shape
         args: [--rules, file-shape]
@@ -1646,6 +1649,19 @@ repos:
         pass_filenames: false
         stages: [pre-commit]
 
+      # OMN-24286: a node migration that turns ROW LEVEL SECURITY on must create
+      # its own policy in the same file. omnibase_infra's Rule A judges each
+      # vendored file's own bytes, so a file that relies on an earlier file's
+      # policy is refused there after merge. SYNC with ci.yml step "Node
+      # migration RLS policy gate".
+      - id: node-migration-rls-policy
+        name: Node migration RLS policy gate
+        language: system
+        entry: uv run python -m omnimarket.nodes.node_migration_rls_policy_check_compute.runtime_migration_rls_policy_check
+        files: ^(src/omnimarket/nodes/.*/migrations/.*\.sql|src/omnimarket/nodes/node_migration_rls_policy_check_compute/.*\.py)$
+        pass_filenames: false
+        stages: [pre-commit]
+
       # OMN-13290: backend secret-ref / credential-ref discipline gate. Fails if a
       # literal credential value (PEM key, service-account JSON, bearer/api-key)
       # lands in routing-authority config, or if an authenticated cloud backend
@@ -1989,6 +2005,17 @@ repos:
         pass_filenames: false
         stages: [pre-commit]
 
+      # OMN-20032: a new or changed dod_evidence item must bind a criterion the contract
+      # lists. Check-only against HEAD. SYNC with the ci.yml lint step
+      # "dod_evidence items bind a listed criterion (OMN-20032)".
+      - id: dod-evidence-binds-listed-criterion
+        name: dod_evidence items bind a listed criterion (OMN-20032)
+        language: system
+        entry: uv run python -m omnimarket.nodes.node_dod_evidence_binds_check_compute --base-ref HEAD
+        files: ^contracts/OMN-[0-9]+\.yaml$
+        require_serial: true
+        stages: [pre-commit]
+
       # OMN-17427: the repo-evidence caller pins the receipt-gate reusable that
       # refuses a verifier below 0.4.303, so a partly bound contract is refused here
       # as in every repository (ruling 2026-10-10T11:04:11Z). Check-only. SYNC with
@@ -2213,6 +2240,17 @@ repos:
         stages: [pre-commit]
 
 
+      # OMN-26490: a node pull request stays red on Overlay Main Load when the overlay-repo pair is made after the push. This asks before
+      # the push what CI asks after it: the node directories the push adds (against origin/dev) must have <overlay repo>/<id>/overlay.yaml
+      # on the overlay repo default branch, or OVERLAYS_PAIR_PR must name the pair. No overlay-repo clone on this host exits 3.
+      - id: overlay-pair-pre-push
+        name: Added nodes have their overlay or a named pair (OMN-26490)
+        language: system
+        entry: bash -c 'uv run --frozen python -m omnimarket.nodes.node_overlay_main_load_check_effect pre-push --base-ref origin/dev --overlays-clone "${OVERLAYS_CLONE:-}"'
+        always_run: true
+        pass_filenames: false
+        stages: [pre-push]
+
       - id: ticket-contract-prerequisite
         name: Ticket contract at pushed head (OMN-20864)
         language: system
@@ -2288,6 +2326,23 @@ repos:
         language: system
         pass_filenames: false
         files: ^(src/omnimarket/(models/(model_work_ledger_bus_mirror_request\.py|work_ledger_append/)|nodes/(node_work_ledger_bus_mirror/|node_lab_work_unit_effect/|node_work_ledger_append_effect/)|lab_work/|work_ledger_bus/)|tests/unit/(nodes/node_work_ledger_bus_mirror/|work_ledger_bus/)|tests/ci/test_lab_work_receipt_gates\.py|contracts/OMN-20278\.yaml|\.pre-commit-config\.yaml|\.github/workflows/ci\.yml)
+        stages: [pre-commit]
+
+      # OMN-25856: paired with the integration-proof and criteria checks in ci.yml.
+      - id: closer-lab-work-checks
+        name: Closer lab-work integration-proof commands
+        entry: uv run --frozen pytest tests/ci/test_omn25856_lab_work_checks_bus_lane.py -q --no-cov -n 0 -p no:randomly
+        language: system
+        pass_filenames: false
+        files: ^(contracts/OMN-\d+\.yaml$|src/omnimarket/(lab_work|nodes/node_lab_work_unit_effect)/|tests/ci/test_omn25856_lab_work_checks_bus_lane\.py$|\.pre-commit-config\.yaml$|\.github/workflows/ci\.yml$)
+        stages: [pre-commit]
+
+      - id: closer-criteria-bindings
+        name: Closer criteria bindings
+        entry: uv run --frozen pytest tests/unit/contracts/test_omn25856_criteria_bindings_current.py -q --no-cov -n 0 -p no:randomly
+        language: system
+        pass_filenames: false
+        files: ^(contracts/OMN-(25912|26121|26678)\.yaml$|src/omnimarket/nodes/node_dod_verify/|tests/unit/contracts/(test_omn25856_criteria_bindings_current\.py$|fixtures_omn25856/)|\.pre-commit-config\.yaml$|\.github/workflows/ci\.yml$)
         stages: [pre-commit]
 
       - id: work-ledger-principal-auth
@@ -2684,6 +2739,15 @@ repos:
         pass_filenames: false
         always_run: true
         stages: [manual]
+
+      # OMN-27154: no new lab machinery or lab host name in this public repository.
+      # Judges what the working tree adds against origin/dev; no network. CI: ci.yml 'Lab boundary gate (OMN-27154)'.
+      - id: lab-boundary
+        name: "Lab boundary: no lab host name or new lab-only node (SYNC ci.yml)"
+        entry: uv run python -m omnimarket.nodes.node_public_boundary_check_compute --base-ref origin/dev
+        language: system
+        pass_filenames: false
+        files: ^(src/|docs/|scripts/|tests/|README\.md$|CLAUDE\.md$)
 
       - id: arch-unimported-handler-check
         name: "Arch: unimported-handler check (SYNC ci.yml lint step, OMN-10821)"

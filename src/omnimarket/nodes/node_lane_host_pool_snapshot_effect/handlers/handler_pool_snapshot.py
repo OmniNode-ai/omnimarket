@@ -25,6 +25,9 @@ from omnimarket.models.model_host_capacity_advertisement import (
     ModelHostCapacityAdvertisement,
 )
 from omnimarket.models.overlay_keys import ModelLabHostRow
+from omnimarket.nodes.node_lab_work_unit_effect.protocols.local_host_reader import (
+    draining_until_from_tools,
+)
 from omnimarket.nodes.node_lane_host_pool_snapshot_effect.handlers.pool_snapshot_ports import (
     InMemoryHostAccountsSource,
     InMemoryHostAdvertisementSource,
@@ -33,7 +36,11 @@ from omnimarket.nodes.node_lane_host_pool_snapshot_effect.handlers.pool_snapshot
     InMemoryPoolSnapshotStore,
     InMemoryRunningLanesSource,
 )
+from omnimarket.nodes.node_lane_host_pool_snapshot_effect.handlers.pool_snapshot_refusals import (
+    ACCOUNTS_UNREAD_PREFIX,
+)
 from omnimarket.nodes.node_lane_host_pool_snapshot_effect.handlers.snapshot_errors import (
+    PoolSnapshotReadTimedOutError,
     PoolSnapshotSourceError,
 )
 from omnimarket.nodes.node_lane_host_pool_snapshot_effect.models.model_pool_snapshot import (
@@ -111,6 +118,7 @@ def build_pool_snapshot(
         running_lanes = lanes.get(row.name, 0)
 
         refusal: str | None = None
+        accounts_unread = False
         if away:
             refusal = f"away: {away_reason}"
         elif ad is None:
@@ -119,14 +127,23 @@ def build_pool_snapshot(
             refusal = f"advertisement-stale: {int(_age_seconds(ad, read_at))}s > {overlay.advertisement_max_age_seconds}s"
         elif ad.capacity_refusal:
             refusal = f"capacity: {ad.capacity_refusal}"
+        elif (
+            until := draining_until_from_tools(ad.tools)
+        ) is not None and read_at < until:
+            refusal = f"draining: until {until.strftime('%Y-%m-%dT%H:%M:%SZ')}"
         elif acc and acc.unread_reason:
-            refusal = f"accounts-unread: {acc.unread_reason}"
+            refusal = f"{ACCOUNTS_UNREAD_PREFIX}: {acc.unread_reason}"
+            accounts_unread = True
         elif not accounts_usable:
             refusal = "no-usable-account"
         elif row.contributor and not row.lane_ready:
             refusal = f"lane-not-ready: {row.lane_not_ready_reason or 'not ready'}"
 
-        if refusal is not None:
+        free_slots: int | None
+        if accounts_unread:
+            # The accounts read failed: the host's free slots are unknown. Zero would read as a full host.
+            free_slots = None
+        elif refusal is not None:
             free_slots = 0
         else:
             free_slots = max(0, declared_slots - running_lanes)
@@ -143,6 +160,7 @@ def build_pool_snapshot(
                 away_reason=away_reason,
                 refusal=refusal,
                 advertised_at=ad.advertised_at if ad else None,
+                accounts_unread=accounts_unread,
             )
         )
 
@@ -171,7 +189,9 @@ def build_pool_snapshot(
                 engines=engines,
                 lane_admission_refusal=refusal,
                 codex_refusal=None,
-                lane_slots=free_slots,
+                # The shared reading model holds an integer: an unread host publishes 0 here and the marker is its
+                # unread-accounts admission refusal, which every reader already treats as no lane on this host.
+                lane_slots=free_slots or 0,
                 lane_cap=declared_slots,
                 placed=running_lanes,
                 rank_free=rank_free,
@@ -285,8 +305,19 @@ class HandlerPoolSnapshot:
                     "host table is empty",
                 )
 
+            lanes_source_name = self._lanes_source.name
             try:
                 lanes = lanes_read.result()
+            except PoolSnapshotReadTimedOutError as exc:
+                # One timed-out open-claims read keeps the last good open claims, the previous record's per-host counts, while that
+                # record is still inside the freshness bound; with none, the pass ends failed as before (OMN-27381).
+                last_good = self._last_good_lanes(read_at)
+                if last_good is None:
+                    return self._fail(
+                        request, EnumPoolSnapshotFailureReason.LANES_UNREAD, str(exc)
+                    )
+                lanes = last_good
+                lanes_source_name = f"{lanes_source_name}(last-good-open-claims)"
             except PoolSnapshotSourceError as exc:
                 return self._fail(
                     request, EnumPoolSnapshotFailureReason.LANES_UNREAD, str(exc)
@@ -308,13 +339,14 @@ class HandlerPoolSnapshot:
             read_at=read_at,
             max_age_seconds=self._overlay.snapshot_max_age_seconds,
             hosts=host_rows,
-            free_slots_total=sum(r.free_slots for r in host_rows),
+            free_slots_total=sum(r.free_slots or 0 for r in host_rows),
+            unread_hosts=tuple(r.host for r in host_rows if r.accounts_unread),
             snapshot_path=self._overlay.snapshot_path or "",
             provenance=" + ".join(
                 [
                     self._advertisement_source.name,
                     self._host_table_source.name,
-                    self._lanes_source.name,
+                    lanes_source_name,
                     self._accounts_source.name,
                 ]
             ),
@@ -346,6 +378,19 @@ class HandlerPoolSnapshot:
             status=EnumPoolSnapshotStatus.WRITTEN,
             record=record,
         )
+
+    def _last_good_lanes(self, read_at: datetime) -> dict[str, int] | None:
+        """The previous record's running lanes per host when it is within the freshness bound, else None."""
+        try:
+            previous = self._store.read_record()
+        except PoolSnapshotSourceError:
+            return None
+        if previous is None:
+            return None
+        age = (read_at - previous.read_at).total_seconds()
+        if age < 0 or age > self._overlay.snapshot_max_age_seconds:
+            return None
+        return {row.host: row.running_lanes for row in previous.hosts}
 
     def _publish(self, topic: str, event: BaseModel) -> str | None:
         """Publish through the injected transport; the error text when it refuses, else None."""

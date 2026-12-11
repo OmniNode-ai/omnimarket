@@ -5,6 +5,14 @@ summary: The private overlay repository's CI loads each overlay document through
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn24024-ac1-accepted-20261202t0945z:
+      - label: AC1
+        criterion_hash: f5f0a38c7eb67ff2f7c322138bcc30fe0e7665f726ca96514770a7b9a9403d64
+        proposed_by: lane=dod-closeout-bind-2026-12-02T0945Z-c3
+        accepted_by: lane=dod-closeout-accept-2026-12-02T0945Z-c3
+        accepted_at: '2026-12-02T10:08:40Z'
 requirements:
 - id: req-omn24024-llm-endpoints-overlay-model
   statement: The shared code holds a model that accepts the llm_endpoints overlay document and refuses each malformed form listed in its test.
@@ -47,3 +55,13 @@ dod_evidence:
   checks:
   - check_type: command
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-24024 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/models/test_llm_endpoints_overlay_document_omn24017.py -q --no-cov -p no:randomly
+    cwd: .
+- id: dod-omn24024-ac1-accepted-20261202t0945z
+  description: 'Accepted binding by an independent lane: AC1 re-run at origin/dev ba0679c1 passed (13 passed); at the parent of 6590e02f the model module does not exist.'
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/models/test_llm_endpoints_overlay_document_omn24017.py -q -p no:randomly --no-cov
+    cwd: .

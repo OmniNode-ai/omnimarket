@@ -39,15 +39,24 @@ async def _rows(
     listing = rows_by_command or _selected_rows(connection=False)
     app = _app(_Runner([], by_command=listing))
     async with app.run_test(size=size) as pilot:
-        await _type(pilot, command)
+        await _type(pilot, "/model" if command == "+" else command)
         await pilot.press("enter")
         for _ in range(10):
             await pilot.pause(0.05)
+        if command == "+":  # the Model tab's add-models screen (OMN-26688)
+            await app.open_add_models()
+            for _ in range(10):
+                await pilot.pause(0.05)
         rows = [
             "".join(segment.text for segment in strip)
             for strip in app.screen._compositor.render_strips()
         ]
-        last = app.screen.query_one(panel).region.bottom - 2 if panel else -1
+        last = -1
+        if panel:
+            box = app.screen.query_one(panel)
+            # AC22 (D+): the page has no frame, and its hint line sits under it.
+            hints = app.screen.query("#hint")
+            last = hints.first().region.y if hints else box.region.bottom - 2
         empty = False
         if probe:
             widget = app.screen.query_one(probe)
@@ -64,26 +73,21 @@ def _row_with(rows: list[str], *words: str) -> int | None:
 
 @pytest.mark.parametrize("size", _SIZES)
 async def test_config_footer_is_one_row_at_the_bottom(size: tuple[int, int]) -> None:
-    """L1."""
-    rows, last, _ = await _rows("/config", size, "#form")
-    hints = _row_with(rows, "tab next · space tick · ctrl+s save · esc close")
-    buttons = _row_with(rows, "Save", "Cancel")
-    assert hints is not None, "\n".join(rows)
-    assert buttons is not None, "\n".join(rows)
-    # one row when it fits; in a narrow window the hints sit right above the buttons
-    assert buttons == last, (buttons, last)
-    assert hints in (last, last - 1), (hints, last)
+    """L1. Review R9: the hint line alone; Save and Cancel are keys."""
+    rows, last, _ = await _rows("+", size, "#form")
+    hints = _row_with(rows, tui_design().words["hint_add_models"])
+    assert hints == last, (hints, last, "\n".join(rows))
 
 
 async def test_config_none_yet_is_not_green() -> None:
     """L2."""
-    _, _, ok = await _rows("/config", (140, 46), probe="#basket")
+    _, _, ok = await _rows("+", (140, 46), probe="#basket")
     assert ok
 
 
 @pytest.mark.parametrize("size", _SIZES)
-async def test_model_hints_and_auto_share_the_bottom_row(size: tuple[int, int]) -> None:
-    """L3. Use Auto shows only with a model pinned first, so one is pinned."""
+async def test_model_hint_is_the_bottom_row(size: tuple[int, int]) -> None:
+    """L3, with a model pinned first. Auto's key is gone (amendment 16 AC63)."""
     pinned = json.dumps(
         {
             "provider": "local",
@@ -96,10 +100,11 @@ async def test_model_hints_and_auto_share_the_bottom_row(size: tuple[int, int]) 
     rows, last, _ = await _rows(
         "/model", size, "#pick", rows_by_command={("models", "list"): pinned}
     )
-    row = _row_with(rows, "esc close", "Auto")
+    row = _row_with(rows, tui_design().words["hint_model"])
     assert row is not None, "\n".join(rows)
     assert row == last, (row, last)
-    assert _row_with(rows, "Your models") is not None
+    # AC73: the panel is "Order".
+    assert _row_with(rows, "─ Order") is not None
 
 
 @pytest.mark.parametrize("size", _SIZES)
@@ -107,17 +112,16 @@ async def test_delegation_is_boxed_with_one_footer_row(size: tuple[int, int]) ->
     """L4."""
     rows, last, _ = await _rows("/delegation", size, "#deleg")
     words = tui_design().words
-    title = _row_with(rows, tui_design().delegation.title)
-    assert title is not None
-    assert "╭" in rows[title - 1], rows[title - 1]  # the state box opens above it
-    assert _row_with(rows, words["order_title"]) is not None
-    row = _row_with(rows, "esc close", "Save", "Cancel")
+    # Review R8: the "Claude Code" panel holds the one switch; no count of one.
+    assert _row_with(rows, "─ Claude Code") is not None
+    assert _row_with(rows, words["order_title"]) is None  # no models table
+    row = _row_with(rows, "space turn", "? keys")
     assert row is not None, "\n".join(rows)
     assert row == last, (row, last)
 
 
 async def test_dashboard_says_what_it_is() -> None:
-    """L5."""
+    """L5. Page 05 (D+): the page's subtitle says it."""
     rows, _, _ = await _rows("/dashboard", (140, 46))
-    about = tui_design().words["dashboard_about"]
-    assert about.split(".")[0] in " ".join(" ".join(rows).split())
+    # AC77 names what the figures measure in the page head.
+    assert "what delegation saved you" in " ".join(" ".join(rows).split())

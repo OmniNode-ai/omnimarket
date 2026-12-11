@@ -60,3 +60,26 @@ dod_evidence:
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-24294 --kind test -- env PYTHONDONTWRITEBYTECODE=1
       uv run --frozen pytest tests/nodes/node_source_read_cache_effect/test_backend_valkey_unexpected_error.py tests/nodes/node_source_read_cache_effect/test_backend_valkey_adapter.py
       -q --no-cov
+    cwd: .
+- id: dod-omn24294-bindings-accepted
+  description: Runs the reading that requires the accepted bindings of AC1 and AC2 under context.ac_binding_provenance to carry the hash of the criterion statement as the contract declares it. It fails at the merge base, where the contract holds no accepted binding.
+  source: manual
+  binds_ac:
+  - AC1
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/ci/test_omn24294_contract_acceptance.py -q --no-cov
+    cwd: .
+context:
+  ac_binding_provenance:
+    dod-omn24294-ac1:
+    - label: AC1
+      criterion_hash: fd02a4675c38364dcd2aeb44d0ff149e130c93ec51857354903531e5c57a4d0d
+      proposed_by: lane=dod-closeout-bind-2026-12-03T2345Z-c0
+      accepted_by: lane=dod-closeout-accept-2026-12-03T2345Z-c0
+    dod-omn24294-ac2:
+    - label: AC2
+      criterion_hash: be03ab641772fcc775b2b778d17abd536d81eae2d6654b1097110823e8307849
+      proposed_by: lane=dod-closeout-bind-2026-12-03T2345Z-c0
+      accepted_by: lane=dod-closeout-accept-2026-12-03T2345Z-c0

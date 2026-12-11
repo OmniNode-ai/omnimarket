@@ -31,8 +31,8 @@ requirements:
   - id: req-omn25104-onex-carries-1118
     statement: The customer onex package installs the omnimarket release that serves OmniDash v1.1.18.
     acceptance:
-      - id: AC10
-        statement: 'AC10: omninode-onex 0.0.1.post2 pins omnimarket 0.4.333 or later, the first release carrying the OmniDash v1.1.18 pin, and its installer names the same version -- falsifier: the onex dashboard pin test fails on the 0.0.1.post1 package that pins omnimarket 0.4.324'
+      - id: AC16
+        statement: 'AC16: omninode-onex 0.0.1.post2 pins omnimarket 0.4.333 or later, the first release carrying the OmniDash v1.1.18 pin, and its installer names the same version -- falsifier: the onex dashboard pin test fails on the 0.0.1.post1 package that pins omnimarket 0.4.324'
 evidence_requirements:
   - kind: tests
     description: The done-items compute and projection writer cases.
@@ -184,12 +184,48 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run pytest tests/projection/test_dashboard_bundle_pin_omn23212.py -q -p no:randomly
         cwd: .
-  - id: dod-omn25104-ac10-onex-carries-1118
-    description: AC10 the onex package pins omnimarket 0.4.333 or later under a new version that its installer names; it fails on the 0.0.1.post1 package.
+  - id: dod-omn25104-ac16-onex-carries-1118
+    description: AC16 the onex package pins omnimarket 0.4.333 or later under a new version that its installer names; it fails on the 0.0.1.post1 package.
     source: manual
     binds_ac:
-      - AC10
+      - AC16
     checks:
       - check_type: test_passes
         check_value: uv run pytest tests/ci/test_onex_pins_dashboard_1118_omn25104.py -q -p no:randomly
+        cwd: .
+  - id: dod-omn25104-ac8-release-1118-pinned
+    description: AC8 the pin names OmniDash v1.1.18, its published asset and sha256, which exist only once the signed tag and release assets do. The pin test fails on the v1.1.17 pin. omnidash's own release-version test runs in omnidash's contract.
+    source: manual
+    binds_ac:
+      - AC8
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/projection/test_dashboard_bundle_pin_omn23212.py -q -n 0 -p no:randomly --no-cov -k names_v1_1_18
+        cwd: .
+  - id: dod-omn25104-ac6-ac10-status-chips-in-bundle
+    description: AC6 and AC10 the pinned bundle carries the Overview status chips with their Not measured state and no Work summary row; the rendered layout is proven by omnidash's Playwright specs in omnidash's contract.
+    source: manual
+    binds_ac:
+      - AC6
+      - AC10
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/contracts/test_omn25104_pinned_bundle_carries_overview_work.py -q -n 0 -p no:randomly --no-cov -k 'status_chips or work_summary'
+        cwd: .
+  - id: dod-omn25104-ac15-divider-in-bundle
+    description: AC15 the pinned bundle carries the divider that parts the Done and Running figures from the run facts.
+    source: manual
+    binds_ac:
+      - AC15
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/contracts/test_omn25104_pinned_bundle_carries_overview_work.py -q -n 0 -p no:randomly --no-cov -k divider
+        cwd: .
+  - id: dod-omn25104-lab-read-bundle-pin
+    description: The pinned-bundle and onex pin tests run on a lab host at the pushed head; hosted CI cannot reach the lab, so only the local Done gate runs this unbound check.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: uv run onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-25104-bundle --kind test -- uv run --frozen pytest tests/contracts/test_omn25104_pinned_bundle_carries_overview_work.py tests/contracts/test_omn25104_deleted_criteria_retired.py -q --no-cov
         cwd: .

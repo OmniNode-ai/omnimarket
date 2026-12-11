@@ -22,7 +22,8 @@ description: >
   the dev gateway C11 negative paths, C12 provider catalogue, C15 chain, C16 receipt identity, C28 consumer flow, C29 customer
   key, C30 plugin delegation) and publish the run (run id, trigger, verdict PASS, FAIL, NOT_MEASURED, PRECONDITION-ABSENT or ERROR, conclusion success only
   for PASS, every graded clause, the responder chain tried and the responder chosen) on the result topic. A task that never
-  reached a local responder reads NOT_MEASURED with cause lab-model; a FAIL carries cause product.
+  reached a local responder reads NOT_MEASURED with cause lab-model; a timeout of the gateway workflow status poll reads NOT_MEASURED with cause
+  gateway-status-timeout; a FAIL carries cause product.
 input_model:
   name: ModelDelegationCheckRequest
   module: omnimarket.nodes.node_delegation_check_probe_effect.models.model_delegation_check_probe
@@ -80,6 +81,23 @@ gateway_row:
   checks: [C11, C12, C13, C14, C15, C16, C17, C28, C29, C30]
   gateway_only_checks: [C11, C12, C15, C16, C28, C29, C30]
   tenant_source_node: node_dev_proof_tenant_token_effect
+# The check targets (OMN-27115): the tick's --check-target picks which pair of store rows it reads; the default is the lab. A target's
+# rows are read only for that target, so running the checks against cloud dev never reads or changes the lab rows.
+check_targets:
+  lab:
+    gateway_overlay_id: delegation_check_gateway
+    responders_overlay_id: delegation_check_responders
+  cloud_dev:
+    gateway_overlay_id: delegation_check_gateway_cloud_dev
+    responders_overlay_id: delegation_check_responders_cloud_dev
+# The chain fall-through leg of C13 and C14 (OMN-26043): the scheduled runs send one more task with the local rung marked unusable for
+# that run only, and read that OpenRouter answered and the attempts were recorded. secret_ref is the secret store reference the OpenRouter
+# tier reads its key through on dev (a reference, never a value); key_env is only the NAME the key rides under into the clean machine.
+# The node's overlay may carry its own fall_through block, which answers first.
+fall_through:
+  checks: [C13, C14]
+  secret_ref: llm.openrouter.api_key
+  key_env: ONEX_CHECK_FALLTHROUGH_KEY
 # The tick publishes the run record on the result topic under the runtime's broker login.
 broker_acl_grants:
   - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"

@@ -41,6 +41,9 @@ def good_reads() -> dict[EnumRead, ModelStateRead]:
         EnumRead.TICKET: fresh(state="In Progress"),
         EnumRead.PLAN_TASK: fresh(),
         EnumRead.OWNER: fresh(),
+        EnumRead.PRECONDITION_LANE: fresh(outcome="handed-off"),
+        EnumRead.PRECONDITION_RULING: fresh(found=True),
+        EnumRead.TICKET_CRITERIA: fresh(criteria=("AC1", "AC2")),
     }
 
 
@@ -58,6 +61,9 @@ def request(
             plan_task="plan-1/task-3",
             pr=PR,
             expected_head=HEAD,
+            precondition_lane="lane-pre",
+            precondition_ruling="2026-01-01T00:00:00Z",
+            delivers=("AC2",),
         ),
         reads=good_reads() if reads is None else reads,
         policy=policy(environ),

@@ -262,7 +262,9 @@ def test_on_stops_before_installing_when_the_shell_mask_keeps_it_off(
     code, doc, switched = _run(monkeypatch, tmp_path, claude, "on")
     assert code == 1
     assert doc["status"] == "not_ready"
-    assert "ONEX_HOOKS_MASK" in str(doc["fix"])
+    # Amended 2026-12-06 (OMN-26620, operator: plain plugin words): the variable goes to the log.
+    assert "ONEX_HOOKS_MASK" not in str(doc["fix"])
+    assert "A setting in your shell keeps delegation off." in str(doc["fix"])
     assert "claude-hooks" not in claude.applied
     assert switched == []
 
@@ -324,7 +326,8 @@ def test_on_reports_the_steps_it_applied_as_changed(tmp_path, monkeypatch):
     code, doc, _switched = _run(monkeypatch, tmp_path, claude, "on")
     assert code == 0
     changed = {o["step"]: o["changed"] for o in doc["observations"]}
-    assert changed == {"claude-plugin": False, "claude-hooks": True}
+    # AC99 has one component, already enabled in this fixture.
+    assert changed == {"claude-plugin": False}
 
 
 @pytest.mark.parametrize("command", ["on", "off"])
@@ -343,13 +346,18 @@ def test_a_failing_switch_is_reported_not_raised(tmp_path, monkeypatch, command)
     from click.testing import CliRunner
 
     monkeypatch.setattr(cli_delegation, "HandlerSetupClaude", claude.make)
+    # AC95 checks saved models before changing the hook.
+    monkeypatch.setattr(cli_delegation, "_has_runnable_model", lambda: True)
     monkeypatch.setattr(cli_delegation, "_switch", failing_switch)
     monkeypatch.setenv("HOME", str(tmp_path))
     result = CliRunner().invoke(cli_delegation.delegation_group, [command, "--json"])
     assert result.exception is None or isinstance(result.exception, SystemExit)
     assert result.exit_code == 1
     doc = json.loads(result.output.strip().splitlines()[-1])
-    assert "onex hooks" in str(doc["fix"])
+    # AC95 gives a plain fix for either direction.
+    assert doc["fix"] == (
+        "The delegation switch could not be saved. Check that your onex settings are writable and try again."
+    )
 
 
 def test_a_refused_off_leads_with_the_removals_fix(tmp_path, monkeypatch):
@@ -361,5 +369,6 @@ def test_a_refused_off_leads_with_the_removals_fix(tmp_path, monkeypatch):
     claude.remove_error = True
     code, doc, switched = _run(monkeypatch, tmp_path, claude, "off")
     assert code == 1
-    assert switched == [("off",)]
-    assert "hook removal was refused" in str(doc["fix"])
+    # AC95 catches a signed-out account before any mutation.
+    assert switched == []
+    assert "Open Claude Code and sign in" in str(doc["fix"])

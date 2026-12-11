@@ -32,6 +32,14 @@ def state_key(row: Mapping[str, Any]) -> str:
     return f"{text if isinstance(text, str) else ''}|{commented}|{contract is True}"
 
 
+def refusal_state(row: Mapping[str, Any]) -> str:
+    """What a recorded refusal was made against: the description hash and the contract state. A
+    refusal stays unchanged while both read the same, whether or not a comment was ever posted
+    for it (OMN-20521)."""
+    text = row.get("text_sha")
+    return f"{text if isinstance(text, str) else ''}|{row.get('has_contract') is True}"
+
+
 def _entry(memory: Mapping[str, Mapping[str, Any]], ticket: Any) -> Mapping[str, Any]:
     entry = memory.get(ticket) if isinstance(ticket, str) else None
     return entry if isinstance(entry, Mapping) else {}
@@ -65,6 +73,8 @@ def with_examined_state(
                 **row,
                 "last_examined_at": max(commented, examined_at),
                 "examined_unchanged": unchanged,
+                "refusal_unchanged": bool(entry.get("refusal"))
+                and entry.get("refusal_state") == refusal_state(row),
             }
         )
     return out
@@ -78,6 +88,8 @@ def held_for_unchanged_rejection(
     waiting_on = row.get("waiting_on")
     if isinstance(waiting_on, list) and waiting_on:
         return False
+    if row.get("refusal_unchanged") is True:
+        return True
     unchanged = row.get("examined_unchanged")
     return (
         isinstance(unchanged, int)
@@ -114,3 +126,25 @@ def next_memory(
     merged = {ticket: dict(entry) for ticket, entry in memory.items() if ticket in keep}
     merged.update({ticket: dict(entry) for ticket, entry in update.items()})
     return dict(sorted(merged.items()))
+
+
+def with_refusals(
+    memory: Mapping[str, Mapping[str, Any]],
+    refusals: Sequence[Mapping[str, Any]],
+    rows: Sequence[Mapping[str, Any]],
+) -> dict[str, dict[str, Any]]:
+    """The memory with each refusal the run reached recorded against the state it was
+    made at (OMN-20521). A refusal for a ticket outside the scope is ignored; a refusal with no
+    signature records nothing."""
+    by_id = {r["id"]: r for r in rows}
+    out = {ticket: dict(entry) for ticket, entry in memory.items()}
+    for refusal in refusals:
+        ticket, signature = refusal.get("id"), refusal.get("signature")
+        if not isinstance(ticket, str) or ticket not in by_id:
+            continue
+        if not isinstance(signature, str) or not signature:
+            continue
+        entry = out.setdefault(ticket, {})
+        entry["refusal"] = signature
+        entry["refusal_state"] = refusal_state(by_id[ticket])
+    return dict(sorted(out.items()))

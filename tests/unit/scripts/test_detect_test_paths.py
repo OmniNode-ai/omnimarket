@@ -49,6 +49,19 @@ _REMOTE_LANE_HANDLER = (
 )
 
 
+# A node whose contract change narrows with room to spare. node_remote_lane_compute stopped being one:
+# its import closure plus the contract-triggered paths summed to 1801.96 recorded seconds against the
+# selector's 1800 s bound, so every contract change there took the full suite and the two tests that
+# need the narrowed path failed on dev. A node nothing else imports keeps the margin as tests are added.
+_NARROWING_CONTRACT = "src/omnimarket/nodes/node_merge_sweep_effect/contract.yaml"
+# The same node's handler, for the tests that assert the narrowed path on a handler change; the
+# remote-lane compute handler's selection sat 0.7 s under the bound and tipped over with added tests.
+_NARROWING_HANDLER = (
+    "src/omnimarket/nodes/node_merge_sweep_effect/handlers/"
+    "handler_merge_sweep_lane_run.py"
+)
+
+
 def _adjacency_with_unit_rule(tmp_path: Path, enabled: bool) -> Path:
     """A copy of the shipped adjacency with the unit file-scoped rule switched on or off."""
     document = yaml.safe_load(ADJACENCY_PATH.read_text())
@@ -435,6 +448,40 @@ def test_real_existing_root_test_file_selects_itself_not_malformed_path() -> Non
     assert not any(p.endswith(".py/") for p in sel.selected_paths)
 
 
+def test_narrowing_fixture_contract_leaves_headroom_under_the_weight_bound() -> None:
+    """The fixture for the contract-change tests must sit well under the bound, not at its edge.
+
+    The two tests that follow assert the narrowed path; a fixture within a few seconds of
+    narrowed_bound_seconds flips to the full suite when one test is added to the tree.
+    """
+    from omnimarket.nodes.node_test_selection_selector_compute.handlers.handler_test_selection_selector import (
+        HandlerTestSelectionSelector,
+    )
+    from omnimarket.nodes.node_test_selection_selector_compute.models.model_test_selection_selector import (
+        ModelSelectorRequest,
+    )
+
+    sel = compute_selection(
+        changed_files=[_NARROWING_CONTRACT],
+        adjacency_path=ADJACENCY_PATH,
+        ref_name="jonah/feature",
+        event_name="pull_request",
+        feature_flag_enabled=True,
+    )
+    assert sel.is_full_suite is False
+    policy = load_policy()
+    decision = HandlerTestSelectionSelector(None, policy).handle(
+        ModelSelectorRequest(
+            selected_paths=tuple(sel.selected_paths), repo_root=str(REPO_ROOT)
+        )
+    )
+    assert decision.estimated_seconds is not None
+    assert decision.estimated_seconds <= policy.narrowed_bound_seconds / 2, (
+        f"{_NARROWING_CONTRACT} narrows to {decision.estimated_seconds:.0f} s of "
+        f"{policy.narrowed_bound_seconds} s; pick a node with more headroom"
+    )
+
+
 def test_contract_change_still_selects_the_repo_wide_gate_dir() -> None:
     """OMN-15639: narrowing must never drop tests/gates/.
 
@@ -446,10 +493,12 @@ def test_contract_change_still_selects_the_repo_wide_gate_dir() -> None:
     This is the RED that wiring closes.
     """
     # OMN-23719: node_dispatch_worker reaches tests/conftest.py through the import
-    # graph, so its change now takes the full suite; this node's change narrows.
+    # graph, so its change now takes the full suite; this node's change narrows with room
+    # under the narrowed bound (node_remote_lane_compute's contract sat 3 seconds
+    # under it and tipped over when a change added test files).
     sel = compute_selection(
         changed_files=[
-            "src/omnimarket/nodes/node_remote_lane_compute/contract.yaml",
+            _NARROWING_CONTRACT,
         ],
         adjacency_path=ADJACENCY_PATH,
         ref_name="jonah/feature",
@@ -477,7 +526,7 @@ def test_node_change_still_selects_the_cross_node_reach_in_test() -> None:
     """
     sel = compute_selection(
         changed_files=[
-            "src/omnimarket/nodes/node_remote_lane_compute/handlers/handler_remote_lane_placement.py",
+            _NARROWING_HANDLER,
         ],
         adjacency_path=ADJACENCY_PATH,
         ref_name="jonah/feature",
@@ -504,7 +553,7 @@ def test_node_change_still_selects_the_contract_binding_test() -> None:
     """
     sel = compute_selection(
         changed_files=[
-            "src/omnimarket/nodes/node_remote_lane_compute/handlers/handler_remote_lane_placement.py",
+            _NARROWING_HANDLER,
         ],
         adjacency_path=ADJACENCY_PATH,
         ref_name="jonah/feature",
@@ -533,7 +582,7 @@ def test_node_contract_change_selects_the_node_inventory_test() -> None:
     """
     sel = compute_selection(
         changed_files=[
-            "src/omnimarket/nodes/node_remote_lane_compute/contract.yaml",
+            _NARROWING_CONTRACT,
         ],
         adjacency_path=ADJACENCY_PATH,
         ref_name="jonah/feature",
@@ -555,7 +604,7 @@ def test_node_handler_change_does_not_select_the_node_inventory_test() -> None:
     inventory test's recorded time is not added to every narrowed selection."""
     sel = compute_selection(
         changed_files=[
-            "src/omnimarket/nodes/node_remote_lane_compute/handlers/handler_remote_lane_placement.py",
+            _NARROWING_HANDLER,
         ],
         adjacency_path=ADJACENCY_PATH,
         ref_name="jonah/feature",
@@ -1290,7 +1339,7 @@ def test_real_node_change_narrows_under_the_bound() -> None:
     # The red this closes: on dev a one-node change summed tests/nodes/ (1800.75 s)
     # past the 1800 s bound and took the full-suite matrix.
     sel = compute_selection(
-        [_REMOTE_LANE_HANDLER], ADJACENCY_PATH, ref_name="omn-23719-x"
+        [_NARROWING_HANDLER], ADJACENCY_PATH, ref_name="omn-23719-x"
     )
     assert sel.is_full_suite is False
     assert "tests/nodes/" not in sel.selected_paths
