@@ -545,7 +545,9 @@ find_uv() {
     UV=""
     found="$(command -v uv 2>/dev/null || true)"
     if [ -n "$found" ]; then
-        version="$("$found" --version 2>/dev/null </dev/null | awk '{print $2}')"
+        # A uv that cannot report its version is skipped, not fatal: under
+        # pipefail its failed pipeline would end the installer with no message.
+        version="$("$found" --version 2>/dev/null </dev/null | awk '{print $2}')" || version=""
         if [ -n "$version" ] && version_ge "$version" "$UV_MIN_VERSION"; then
             log "Using uv $version from $found"
             UV="$found"

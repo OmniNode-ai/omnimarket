@@ -67,6 +67,8 @@ class ModelLiveLanes(_Frozen):
 
     covered_causes: tuple[str, ...]
     covered_lanes: tuple[str, ...]
+    #: Cause key -> the blocker text of the newest lane for that cause that stopped (a blocked TERMINAL), OMN-27384.
+    stopped_blockers: dict[str, str] = {}
 
 
 class ModelPlaceOutcome(_Frozen):
