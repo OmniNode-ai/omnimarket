@@ -19,10 +19,14 @@ import click
 import yaml
 
 from omnimarket.models.work_ledger_append import ModelAppendIfAbsentPolicy
+from omnimarket.nodes.node_work_ledger_append_effect.adapters.ledger_export import (
+    export_watermark_path,
+)
 from omnimarket.nodes.node_work_ledger_append_effect.handlers.handler_work_ledger_append_effect import (
     HandlerWorkLedgerAppendEffect,
 )
 from omnimarket.nodes.node_work_ledger_append_effect.protocols import (
+    LocalLedgerAppendCommand,
     LocalLedgerAppendLock,
     LocalLedgerFile,
     ProtocolLedgerAppendRunner,
@@ -60,6 +64,8 @@ def local_serve_handler(
 ) -> HandlerWorkLedgerAppendEffect:
     """The handler on a local ledger file, its check-then-append step under a flock beside it."""
     policy = load_append_if_absent_policy()
+    if isinstance(runner, LocalLedgerAppendCommand):
+        runner.guard_export(export_watermark_path(ledger))
     return HandlerWorkLedgerAppendEffect(
         runner,
         LocalLedgerFile(ledger),
