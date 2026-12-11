@@ -90,7 +90,9 @@ def _serve(
         writer_principals=("developer",),
         operator_principal="operator",
         fence=LedgerFlipFence(),
-        bus_store=store if store is not None else InMemoryBusLedgerStore(head=1),
+        bus_store=store
+        if store is not None
+        else InMemoryBusLedgerStore(head=1, head_row=PRIOR_ROW),
         bus_judge=InMemoryBusLedgerJudge(),
     )
 
@@ -114,6 +116,19 @@ def _send(
     return serve.handle(request, writer_principal="developer")
 
 
+def _reaches_table(path: Path, store: InMemoryBusLedgerStore):  # type: ignore[no-untyped-def]
+    """The emit journal's job: every row the file judge took reaches the table before the handover goes on."""
+
+    def check(text: str | None) -> str | None:
+        assert text is not None
+        last = text.strip().splitlines()[-1]
+        if last != PRIOR_ROW:
+            store.append(uuid4(), 1, last)
+        return None
+
+    return check
+
+
 def _in_file(path: Path, request: ModelWorkLedgerAppendRequest) -> int:
     return path.read_text(encoding="utf-8").count(f"req={request.request_id}")
 
@@ -123,7 +138,7 @@ def test_flip_no_file_append_returns_seq_and_the_reader_reads_it_back(
 ) -> None:
     path = _ledger(tmp_path)
     runner = _FileRunner(path)
-    store = InMemoryBusLedgerStore(head=1)
+    store = InMemoryBusLedgerStore(head=1, head_row=PRIOR_ROW)
     serve = _serve(path, runner, store)
 
     before_flip = _send(serve, _request(text="before the flip"))
@@ -132,15 +147,18 @@ def test_flip_no_file_append_returns_seq_and_the_reader_reads_it_back(
     assert before_flip.ledger_seq is None
     assert "ledger_seq" not in before_flip.model_dump(mode="json")
 
-    flip = serve.flip_to_bus(drain_timeout_s=5)
+    flip = serve.flip_to_bus(
+        drain_timeout_s=5, handover_check=_reaches_table(path, store)
+    )
     assert flip.flipped is True
+    assert flip.fence_seq == 2  # the pre-flip row reached the table as seq 2
     assert serve.mode is EnumLedgerAppendMode.BUS
     file_at_flip = path.read_bytes()
 
     probe = _request(text="probe after the flip")
     receipt = _send(serve, probe)
     assert receipt.status is EnumWorkLedgerAppendStatus.ACCEPTED
-    assert receipt.ledger_seq == 2
+    assert receipt.ledger_seq == 3
     assert receipt.ledger_lines == []
     assert runner.calls == 1  # the one append before the flip
     assert path.read_bytes() == file_at_flip
@@ -203,7 +221,7 @@ def test_fenced_handover_in_flight_retries_new_commands_and_lands_the_in_flight_
     path = _ledger(tmp_path)
     runner = _FileRunner(path)
     runner.gate = threading.Event()
-    store = InMemoryBusLedgerStore(head=1)
+    store = InMemoryBusLedgerStore(head=1, head_row=PRIOR_ROW)
     serve = _serve(path, runner, store)
 
     in_flight = _request(text="in flight at the handover")
@@ -215,7 +233,11 @@ def test_fenced_handover_in_flight_retries_new_commands_and_lands_the_in_flight_
     assert runner.entered.wait(5)
 
     flips = []
-    flipper = threading.Thread(target=lambda: flips.append(serve.flip_to_bus(10)))
+    flipper = threading.Thread(
+        target=lambda: flips.append(
+            serve.flip_to_bus(10, handover_check=_reaches_table(path, store))
+        )
+    )
     flipper.start()
     _wait_for(lambda: serve.mode is EnumLedgerAppendMode.FENCED)
 
@@ -242,7 +264,7 @@ def test_fenced_handover_in_flight_retries_new_commands_and_lands_the_in_flight_
     # The command that was told to retry now lands on the bus, once.
     retried = _send(serve, arrived)
     assert retried.status is EnumWorkLedgerAppendStatus.ACCEPTED
-    assert retried.ledger_seq == 2
+    assert retried.ledger_seq == 3
     assert _in_file(path, arrived) == 0
 
     # Nothing is doubled: the in-flight request answers from the file, the retried one from the bus.
@@ -252,7 +274,7 @@ def test_fenced_handover_in_flight_retries_new_commands_and_lands_the_in_flight_
     assert store.lookup(in_flight.request_id) is None
     replay_retried = _send(serve, arrived)
     assert replay_retried.status is EnumWorkLedgerAppendStatus.DUPLICATE
-    assert replay_retried.ledger_seq == 2
+    assert replay_retried.ledger_seq == 3
     assert store.text().count(f"req={arrived.request_id}") == 1
     assert runner.calls == 1
 
@@ -288,7 +310,7 @@ def test_rollback_without_file_recreate_restarts_the_file_judge_on_the_file_as_i
 ) -> None:
     path = _ledger(tmp_path)
     runner = _FileRunner(path)
-    store = InMemoryBusLedgerStore(head=1)
+    store = InMemoryBusLedgerStore(head=1, head_row=PRIOR_ROW)
     serve = _serve(path, runner, store)
     assert serve.flip_to_bus(drain_timeout_s=5).flipped is True
     file_at_flip = path.read_bytes()

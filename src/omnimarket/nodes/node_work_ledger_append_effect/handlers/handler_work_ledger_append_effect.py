@@ -159,6 +159,8 @@ class HandlerWorkLedgerAppendEffect:
         self._bus_judge = bus_judge
         self._bus_accepted = bus_accepted
         self._flip_file_sha256: str | None = None
+        # Accepted requests whose row events did not reach the sink; the handover drains them (OMN-19609).
+        self._unpublished: list[ModelBusAppend] = []
         # OMN-23152: the judge records each row it accepts, with the sequence it gave, so the emit
         # gate can refuse a row the judge never saw. A bare construction records nothing.
         self._acceptance_recorder = acceptance_recorder
@@ -636,7 +638,8 @@ class HandlerWorkLedgerAppendEffect:
                 self._bus_accepted.accepted(landed)
             except (
                 Exception
-            ):  # the database holds the row; a lost event shows as a parity gap
+            ):  # the database holds the row; the handover drains it through fence_seq
+                self._unpublished.append(landed)
                 logger.exception(
                     "work-ledger request %s: accepted rows not handed on",
                     request.request_id,
@@ -719,6 +722,22 @@ class HandlerWorkLedgerAppendEffect:
                     reason=f"handover refused, the serve stays on the file: {why}",
                     in_flight_at_start=in_flight,
                 )
+
+        # Nothing is in flight and the file's rows are in the table: its highest committed ledger_seq is final.
+        fence_seq = self._bus_store.committed_head()
+        refusal = self._drain_outbox_through(fence_seq) or self._last_row_refusal(
+            text, fence_seq
+        )
+        if refusal is not None:
+            self._fence.settle(prior)
+            return ModelFlipResult(
+                flipped=False,
+                mode=prior,
+                reason=f"handover refused, the serve stays on the file: {refusal}",
+                in_flight_at_start=in_flight,
+                fence_seq=fence_seq,
+            )
+        drained = self._drained
         self._flip_file_sha256 = (
             None if text is None else hashlib.sha256(text.encode("utf-8")).hexdigest()
         )
@@ -729,7 +748,46 @@ class HandlerWorkLedgerAppendEffect:
             reason="drained; new appends land on the bus",
             in_flight_at_start=in_flight,
             file_sha256=self._flip_file_sha256,
+            fence_seq=fence_seq,
+            outbox_drained=drained,
         )
+
+    _drained = 0
+
+    def _drain_outbox_through(self, fence_seq: int) -> str | None:
+        """Publish every accepted request at or below ``fence_seq`` that the sink has not got; a reason or None."""
+        self._drained = 0
+        pending = [u for u in self._unpublished if max(u.ledger_seqs) <= fence_seq]
+        if pending and self._bus_accepted is None:
+            return f"{len(pending)} accepted request(s) are unpublished and no sink is bound to drain them"
+        for landed in pending:
+            assert self._bus_accepted is not None
+            try:
+                self._bus_accepted.accepted(landed)
+            except Exception as exc:
+                return (
+                    f"the outbox did not drain through fence_seq {fence_seq}: request "
+                    f"{landed.request_id} is unpublished ({type(exc).__name__})"
+                )
+            self._unpublished.remove(landed)
+            self._drained += 1
+        return None
+
+    def _last_row_refusal(self, text: str | None, fence_seq: int) -> str | None:
+        """The file's last row and the table's row at fence_seq must be the same row."""
+        if text is None or fence_seq == 0 or self._bus_store is None:
+            return None
+        blocks = _file_row_blocks(text)
+        if not blocks:
+            return None
+        file_last = hashlib.sha256(blocks[-1].encode("utf-8")).hexdigest()
+        table_last = self._bus_store.row_id_at(fence_seq)
+        if table_last != file_last:
+            return (
+                f"the file's last row ({file_last[:12]}) is not the table's row at fence_seq "
+                f"{fence_seq} ({(table_last or 'none')[:12]}); export the file up to fence_seq first"
+            )
+        return None
 
     def rollback_to_file(self, drain_timeout_s: float) -> ModelRollbackResult:
         """Restart the file judge on the file as it stands. The file is never written here.
@@ -799,6 +857,16 @@ class HandlerWorkLedgerAppendEffect:
                         row_id=row_id, ledger_seq=seq, request_id=request.request_id
                     )
                 )
+
+
+def _file_row_blocks(text: str) -> list[str]:
+    blocks: list[list[str]] = []
+    for line in text.splitlines():
+        if _ROW_START.match(line):
+            blocks.append([line])
+        elif blocks and line.strip():
+            blocks[-1].append(line)
+    return ["\n".join(b).strip() for b in blocks]
 
 
 def _row_count(text: str) -> int:

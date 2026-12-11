@@ -15,6 +15,12 @@ from typing import Protocol
 from pydantic import BaseModel, ConfigDict
 
 WRITE_VIA_MODES = ("local", "bus")
+# Once authority is the database the ledger file is a read-only export: its watermark file exists beside it.
+APPEND_REFUSED_RULE = "ledger-file-is-read-only-export"
+APPEND_REFUSED_RULE_MESSAGE = (
+    f"append refused ({APPEND_REFUSED_RULE}): the ledger file is a read-only export of the database; "
+    "send the row over the bus, the render effect writes the file"
+)
 
 
 class ModelAppendCommandResult(BaseModel):
@@ -103,6 +109,7 @@ class LocalLedgerAppendCommand:
         timeout_s: float = 150.0,
         *,
         write_via: str = "local",
+        export_marker: Path | None = None,
     ) -> None:
         if not argv_prefix:
             raise ValueError("append command must not be empty")
@@ -113,8 +120,13 @@ class LocalLedgerAppendCommand:
         self._argv_prefix = list(argv_prefix)
         self._timeout_s = timeout_s
         self._write_via = write_via
+        self._export_marker = export_marker
 
     def append(self, rows: str) -> ModelAppendCommandResult:
+        if self._export_marker is not None and self._export_marker.exists():
+            return ModelAppendCommandResult(
+                exit_code=65, stderr=APPEND_REFUSED_RULE_MESSAGE
+            )
         try:
             result = subprocess.run(
                 [
