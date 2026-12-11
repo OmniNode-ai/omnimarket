@@ -45,14 +45,15 @@ def _paged_ad(host: str = "pool-a") -> ModelHostCapacityAdvertisement:
     )
 
 
-def _place(**kwargs: object) -> ModelPlacement:
+def _place(only_host: str | None = None, read_only: bool = False) -> ModelPlacement:
     table = ModelLabHostsTable(hosts=(ModelLabHostRow(name="pool-a", target="pool-a"),))
     return HandlerLabPoolPlace(environ={}).handle(
         ModelLabPoolPlaceRequest(
             advertisements=(_paged_ad(),),
             evaluated_at=NOW,
             table=table,
-            **kwargs,  # type: ignore[arg-type]
+            only_host=only_host,
+            read_only=read_only,
         )
     )
 

@@ -532,11 +532,9 @@ class LabWorkCaller:
     def advertisements(self) -> list[ModelHostCapacityAdvertisement]:
         return list(self._ads)
 
-    async def collect(
-        self, window_seconds: float
-    ) -> list[ModelHostCapacityAdvertisement]:
+    async def collect(self, window: float) -> list[ModelHostCapacityAdvertisement]:
         """Listen for one window; every live host advertises once per cadence."""
-        await asyncio.sleep(window_seconds)
+        await asyncio.sleep(window)
         return self.advertisements()
 
     def place(

@@ -8,12 +8,11 @@ capacity, and place and send one unit over the bus (OMN-20105).
     onex lab-work run --repo OmniNode-ai/omnimarket --sha <pushed sha> \
         --lane <lane> --kafka-bootstrap <broker> -- uv run pytest tests/unit -q
 
-``serve`` exits 71 when its worker holds one unit past two of its limits. ``run``
-exits with the command's own exit code when it ran, 75 when every
-advertising pool host is over the bar (or lacks a needed tool), 69 when no pool
-host advertised at all, and 70 when the unit was refused or could not be run. It never runs the command on
-the calling host unless that host is a serving pool member placed like any
-other.
+``serve`` exits 71 when its worker holds one unit past two of its limits. ``run`` exits
+with the command's own exit code when it ran, 75 when every advertising pool host is over
+the bar (or lacks a needed tool), 69 when no pool host advertised at all, and 70 when the
+unit was refused or could not be run. It never runs the command on the calling host
+unless that host is a serving pool member placed like any other.
 """
 
 from __future__ import annotations
@@ -82,9 +81,7 @@ _bus_options = [
         show_default=True,
     ),
     click.option("--bus-lane", envvar="ONEX_LAB_WORK_BUS_LANE", help="The bus lane."),
-    click.option(
-        "--kafka-bootstrap", default=None, help="The broker, stated directly."
-    ),
+    click.option("--kafka-bootstrap", default=None, help="The broker, named directly."),
 ]
 
 
@@ -285,12 +282,7 @@ def hosts_command(
 @click.option(
     "--host", "only_host", default=None, help="Only this pool host (bar still applies)."
 )
-@click.option(
-    "--read-only",
-    "read_only",
-    is_flag=True,
-    help="The unit writes nothing on the host; with --host it passes a disk-paged host.",
-)
+@click.option("--read-only", is_flag=True, help="The unit writes nothing on the host.")
 @click.option("--max-load-per-core", type=float, default=DEFAULT_MAX_LOAD_PER_CORE)
 @click.option("--min-free-gb", type=float, default=4.0)
 @click.option(
