@@ -3,7 +3,7 @@ schema_version: "1.0.0"
 ticket_id: "OMN-18010"
 title: "Post-release dev version bump disarms the release-identity gate"
 summary: "After a release is tagged on dev, the automated bump PR moves pyproject.toml and uv.lock to the next patch so dev's version is ahead of every published release it descends from."
-delivers: ["AC16"]
+delivers: ["AC17"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -88,6 +88,11 @@ requirements:
     acceptance:
       - id: "AC16"
         statement: "The 0.4.346 bump leaves dev at version 0.4.346 or later with no release CHANGELOG.md in the tree, and the packaged work-contract uv.lock pins match the re-locked file."
+  - id: "req-post-release-0-4-347-bump"
+    statement: "The 0.4.346 release cut's CHANGELOG.md leaves with the 0.4.347 bump."
+    acceptance:
+      - id: "AC17"
+        statement: "The 0.4.347 bump leaves dev at version 0.4.347 or later with no release CHANGELOG.md in the tree, and the packaged work-contract uv.lock pins match the re-locked file."
 evidence_requirements:
   - kind: "tests"
     description: "Run the release-identity gate in strict mode against the tree and compare the uv.lock pin with pyproject.toml."
@@ -259,6 +264,14 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/ci/test_post_release_dev_bump_omn18010.py tests/nodes/test_work_contract_pins_current.py -q -k '0_4_346 or pins'"
+        cwd: "${OMNI_HOME}/omnimarket"
+  - id: "dod-omn18010-0-4-347-bump"
+    description: "The tree is at 0.4.347 or later with no release CHANGELOG.md, and every packaged work-contract input pin matches this tree; the tests fail when the version is below 0.4.347 or a pin differs from the lockfile."
+    source: "manual"
+    binds_ac: ["AC17"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/ci/test_post_release_dev_bump_omn18010.py tests/nodes/test_work_contract_pins_current.py -q -k '0_4_347 or pins'"
         cwd: "${OMNI_HOME}/omnimarket"
   - id: "dod-omn18010-integration-proof"
     description: "Run the work-contract pin test on a lab host at the pushed head, after the 0.4.328 re-lock. Hosted CI cannot reach the lab, so only the local Done gate runs this unbound check."
