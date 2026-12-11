@@ -43,4 +43,25 @@ class ModelWorkLedgerStateRefusal(BaseModel):
     suggestion: str = Field(min_length=1)
 
 
-__all__ = ["ModelWorkLedgerRefusal", "ModelWorkLedgerStateRefusal"]
+class ModelWorkLedgerFullReadRefusal(BaseModel):
+    """A ``full`` rows read of the whole table, which the contract does not allow.
+
+    One whole-table read parses every row inside the handler and stalls the runtime's event loop, so
+    it starves every other reader. ``window_days`` and ``rows_limit`` name the bound a read without
+    ``full`` takes; ``suggestion`` names the bounded form.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    code: Literal["full_read_refused"] = "full_read_refused"
+    retryable: Literal[False] = False
+    window_days: int = Field(ge=1)
+    rows_limit: int = Field(ge=1)
+    suggestion: str = Field(min_length=1)
+
+
+__all__ = [
+    "ModelWorkLedgerFullReadRefusal",
+    "ModelWorkLedgerRefusal",
+    "ModelWorkLedgerStateRefusal",
+]
