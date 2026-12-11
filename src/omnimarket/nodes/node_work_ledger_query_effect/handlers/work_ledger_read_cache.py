@@ -182,6 +182,8 @@ class ReadCache:
         self._clock = clock
         self._lock = threading.Lock()
         self._entries: dict[tuple[object, ...], tuple[HeldRead, float]] = {}
+        # when each entry was last asked or put: the entry used least recently is evicted (OMN-27234)
+        self._used: dict[tuple[object, ...], float] = {}
 
     def get(self, key: tuple[object, ...]) -> HeldRead | None:
         now = self._clock()
@@ -191,7 +193,9 @@ class ReadCache:
                 return None
             if now - entry[1] > self._settings.ttl_seconds:
                 del self._entries[key]
+                self._used.pop(key, None)
                 return None
+            self._used[key] = now
             return entry[0]
 
     def put(self, key: tuple[object, ...], held: HeldRead) -> None:
@@ -206,9 +210,11 @@ class ReadCache:
             ):
                 return
             self._entries[key] = (held, now)
+            self._used[key] = now
             while len(self._entries) > self._settings.max_read_windows:
-                oldest = min(self._entries, key=lambda k: self._entries[k][1])
+                oldest = min(self._entries, key=lambda k: self._used.get(k, 0.0))
                 del self._entries[oldest]
+                self._used.pop(oldest, None)
 
 
 __all__ = ["HeldRead", "ReadCache", "sort_key"]

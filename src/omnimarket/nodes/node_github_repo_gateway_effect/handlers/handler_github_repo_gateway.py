@@ -452,6 +452,25 @@ class JobLogCacheTransport:
         )
 
 
+def _refuse_run_id(
+    transport: GitHubReadTransportProtocol, request: ModelGithubGatewayRequest
+) -> None:
+    """Name the jobs when a 404 job id is really a workflow run id of this repo."""
+    listing = transport.send_sync(
+        ModelGithubHttpRequest(
+            method="GET",
+            path=(
+                f"/repos/{request.repo}/actions/runs/{request.job_id}/jobs"
+                "?filter=all&per_page=100&page=1"
+            ),
+        )
+    )
+    jobs = (listing.body or {}).get("jobs") if listing.status == 200 else None
+    if isinstance(jobs, list) and jobs:
+        ids = ", ".join(str(job["id"]) for job in jobs if "id" in job)
+        raise GitHubTransportError(f"this is a run id; its jobs are: {ids}")
+
+
 class HandlerGithubRepoGatewayEffect:
     """EFFECT: run one read operation against the GitHub API, typed result out."""
 
@@ -511,6 +530,12 @@ class HandlerGithubRepoGatewayEffect:
                 ).handle,
                 request,
             )
+            if (
+                isinstance(result, ModelNotFoundResult)
+                and result.http_status == 404
+                and transport is not None
+            ):
+                await asyncio.to_thread(_refuse_run_id, transport, request)
         else:
             assert transport is not None
             result = await asyncio.to_thread(dispatch_typed, request, transport)

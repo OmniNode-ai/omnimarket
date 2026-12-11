@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import os
 import socket
 import sys
 from collections.abc import Callable
@@ -23,7 +24,8 @@ from omnimarket.nodes.node_lab_alarm_deliver_effect.adapters.policy_gated_channe
 )
 from omnimarket.nodes.node_lab_alarm_deliver_effect.adapters.runtime_adapters import (
     BusLedger,
-    ChannelFromLibrary,
+    BusLedgerReader,
+    ChannelFromSlackApi,
     FileDeliveryState,
 )
 from omnimarket.nodes.node_lab_alarm_deliver_effect.handlers.handler_lab_alarm_deliver import (
@@ -32,6 +34,16 @@ from omnimarket.nodes.node_lab_alarm_deliver_effect.handlers.handler_lab_alarm_d
 from omnimarket.nodes.node_lab_alarm_deliver_effect.overlay import ModelDeliveryOverlay
 from omnimarket.nodes.node_lab_alarm_deliver_effect.protocols import (
     ProtocolAlarmChannel,
+)
+from omnimarket.nodes.node_work_ledger_reader_effect.adapters import (
+    InMemoryEventSink,
+    build_point_read,
+)
+from omnimarket.nodes.node_work_ledger_reader_effect.handlers import (
+    HandlerWorkLedgerReader,
+)
+from omnimarket.nodes.node_work_ledger_reader_effect.overlay import (
+    load_overlay as load_reader_overlay,
 )
 
 
@@ -88,9 +100,7 @@ def _runtime(
     return HandlerLabAlarmDeliver(
         overlay=overlay,
         channel=_gated(
-            ChannelFromLibrary(
-                Path(overlay.channel.library_path), overlay.channel.timeout_seconds
-            ),
+            ChannelFromSlackApi(overlay.channel.timeout_seconds),
             overlay,
             clock,
         ),
@@ -103,6 +113,23 @@ def _runtime(
         ),
         state=FileDeliveryState(Path(overlay.state_path)),
         clock=clock,
+        ledger_reader=_ledger_reader(overlay),
+    )
+
+
+def _ledger_reader(overlay: ModelDeliveryOverlay) -> BusLedgerReader | None:
+    """The bus reader of the ledger's last dedupe window; None when the overlay names no reader."""
+    name = overlay.ledger.dedupe_reader
+    if not name:
+        return None
+    reader_overlay = load_reader_overlay()
+    return BusLedgerReader(
+        HandlerWorkLedgerReader(
+            reader_overlay,
+            build_point_read(reader_overlay.route, os.environ),
+            InMemoryEventSink(),
+        ),
+        name,
     )
 
 

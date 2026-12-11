@@ -1649,6 +1649,19 @@ repos:
         pass_filenames: false
         stages: [pre-commit]
 
+      # OMN-24286: a node migration that turns ROW LEVEL SECURITY on must create
+      # its own policy in the same file. omnibase_infra's Rule A judges each
+      # vendored file's own bytes, so a file that relies on an earlier file's
+      # policy is refused there after merge. SYNC with ci.yml step "Node
+      # migration RLS policy gate".
+      - id: node-migration-rls-policy
+        name: Node migration RLS policy gate
+        language: system
+        entry: uv run python -m omnimarket.nodes.node_migration_rls_policy_check_compute.runtime_migration_rls_policy_check
+        files: ^(src/omnimarket/nodes/.*/migrations/.*\.sql|src/omnimarket/nodes/node_migration_rls_policy_check_compute/.*\.py)$
+        pass_filenames: false
+        stages: [pre-commit]
+
       # OMN-13290: backend secret-ref / credential-ref discipline gate. Fails if a
       # literal credential value (PEM key, service-account JSON, bearer/api-key)
       # lands in routing-authority config, or if an authenticated cloud backend
@@ -1992,6 +2005,17 @@ repos:
         pass_filenames: false
         stages: [pre-commit]
 
+      # OMN-20032: a new or changed dod_evidence item must bind a criterion the contract
+      # lists. Check-only against HEAD. SYNC with the ci.yml lint step
+      # "dod_evidence items bind a listed criterion (OMN-20032)".
+      - id: dod-evidence-binds-listed-criterion
+        name: dod_evidence items bind a listed criterion (OMN-20032)
+        language: system
+        entry: uv run python -m omnimarket.nodes.node_dod_evidence_binds_check_compute --base-ref HEAD
+        files: ^contracts/OMN-[0-9]+\.yaml$
+        require_serial: true
+        stages: [pre-commit]
+
       # OMN-17427: the repo-evidence caller pins the receipt-gate reusable that
       # refuses a verifier below 0.4.303, so a partly bound contract is refused here
       # as in every repository (ruling 2026-10-10T11:04:11Z). Check-only. SYNC with
@@ -2215,6 +2239,17 @@ repos:
         pass_filenames: false
         stages: [pre-commit]
 
+
+      # OMN-26490: a node pull request stays red on Overlay Main Load when the overlay-repo pair is made after the push. This asks before
+      # the push what CI asks after it: the node directories the push adds (against origin/dev) must have <overlay repo>/<id>/overlay.yaml
+      # on the overlay repo default branch, or OVERLAYS_PAIR_PR must name the pair. No overlay-repo clone on this host exits 3.
+      - id: overlay-pair-pre-push
+        name: Added nodes have their overlay or a named pair (OMN-26490)
+        language: system
+        entry: bash -c 'uv run --frozen python -m omnimarket.nodes.node_overlay_main_load_check_effect pre-push --base-ref origin/dev --overlays-clone "${OVERLAYS_CLONE:-}"'
+        always_run: true
+        pass_filenames: false
+        stages: [pre-push]
 
       - id: ticket-contract-prerequisite
         name: Ticket contract at pushed head (OMN-20864)
@@ -2704,6 +2739,15 @@ repos:
         pass_filenames: false
         always_run: true
         stages: [manual]
+
+      # OMN-27154: no new lab machinery or lab host name in this public repository.
+      # Judges what the working tree adds against origin/dev; no network. CI: ci.yml 'Lab boundary gate (OMN-27154)'.
+      - id: lab-boundary
+        name: "Lab boundary: no lab host name or new lab-only node (SYNC ci.yml)"
+        entry: uv run python -m omnimarket.nodes.node_public_boundary_check_compute --base-ref origin/dev
+        language: system
+        pass_filenames: false
+        files: ^(src/|docs/|scripts/|tests/|README\.md$|CLAUDE\.md$)
 
       - id: arch-unimported-handler-check
         name: "Arch: unimported-handler check (SYNC ci.yml lint step, OMN-10821)"

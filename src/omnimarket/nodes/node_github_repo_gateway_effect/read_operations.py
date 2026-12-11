@@ -224,6 +224,7 @@ def read_open_prs_list(
             is_draft=bool(pr.get("isDraft", False)),
             merge_state_status=_normalize_merge_state(pr.get("mergeStateStatus")),
             review_decision=pr.get("reviewDecision"),
+            head_ref=str(pr.get("headRefName", "")),
         )
         for pr in raw
     ]
@@ -1058,10 +1059,12 @@ def read_repo_file(
     ``DEFAULT_ARTIFACT_MAX_BYTES`` bytes, or does not decode as UTF-8 raises
     ``ValueError`` naming the repo, path and the reason.
     """
-    head_sha = request.head_sha
+    # A commit, or a branch name when the caller has no commit (a repository's
+    # default branch head, read with no clone); the contents API takes either.
+    head_sha = request.head_sha or request.branch
     file_path = request.file_path
     if head_sha is None or file_path is None:  # defensive; the validator enforces it
-        raise ValueError("this operation requires head_sha and file_path.")
+        raise ValueError("this operation requires head_sha or branch, and file_path.")
     quoted_path = quote(file_path, safe="/")
     req = ModelGithubHttpRequest(
         method="GET",

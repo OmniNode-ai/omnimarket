@@ -50,6 +50,10 @@ terminal_event: onex.evt.omnimarket.effect-bypass-scan-completed.v1
 
 runtime_dispatch:
   external_trigger: true
+  # Run by the effect-bypass pre-commit hook and the CI ratchet step; it never runs on a timer.
+  on_demand:
+    command: python -m omnimarket.nodes.node_effect_bypass_scan_effect check, run by the pre-commit hook and the CI ratchet step
+    owner: OmniNode Platform Team
 
 topics:
   effect_bypass_scan_requested: onex.cmd.omnimarket.effect-bypass-scan-requested.v1
@@ -108,12 +112,15 @@ config:
       slack_api: ["**/node_slack_alerter_effect/**", "**/node_slack_publish_effect/**", "**/node_channel_slack_adapter/**", "**/node_view_render_slack_effect/**"]
       linear_api: ["**/node_linear_effect/**", "**/node_linear_ticket_write_effect/**", "**/node_linear_updater_effect/**", "**/node_linear_snapshot_effect/**", "**/node_db_error_linear_effect/**"]
       host_ssh: ["**/node_host_installer_*/**", "**/node_host_install_*/**", "**/node_lab_work_unit_effect/**", "**/node_lab_run_spill_effect/**"]
-      docker_admin: ["**/node_host_installer_*/**", "**/node_host_install_*/**", "**/node_lab_work_unit_effect/**", "**/node_lab_run_spill_effect/**"]
+      # OMN-26620 amendment 26 (AC172): the Docker engine calls of onex stack live in their own effect node.
+      docker_admin: ["**/node_host_installer_*/**", "**/node_host_install_*/**", "**/node_lab_work_unit_effect/**", "**/node_lab_run_spill_effect/**", "**/node_docker_engine_effect/**"]
       kafka_admin: ["**/node_broker_topic_delete_effect/**", "**/node_broker_topic_removal_effect/**", "**/node_broker_acl_reconcile_effect/**"]
     categories:
       gh_cli:
         - '(?:^|[\s"''`(=;&|])gh\s+(?:pr|api|run|issue|repo|workflow|search|variable|secret|release|label|auth|ruleset)\b'
         - '["'']gh["'']\s*,'
+        # OMN-27153: the gh binary named through a constant is the same call as the bare word.
+        - '^\s*\w+\s*(?::\s*[\w\[\]., |]+)?=\s*["'']gh["'']\s*$'
       github_api:
         - 'api\.github\.com|uploads\.github\.com|raw\.githubusercontent\.com'
       git_remote:

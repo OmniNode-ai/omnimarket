@@ -144,7 +144,7 @@ def test_contended_close_respects_call_deadline_and_releases_connection(
     tmp_path: Path, fail_operation: bool
 ) -> None:
     directory = tmp_path / "bounded-close"
-    overlay = _overlay(directory, timeout_ms=2000)
+    overlay = _overlay(directory, timeout_ms=10000)
     with open_store(overlay, STAMP):
         pass
 
@@ -165,8 +165,11 @@ def test_contended_close_respects_call_deadline_and_releases_connection(
                 raise ValueError("operation failed")
             connection.commit()
 
-        # Allow scheduling overhead while discriminating the two-second overlay timeout.
-        assert time.monotonic() - start < 0.75
+        # The call deadline is 0.07s and the overlay timeout ten seconds: a bound of
+        # five seconds leaves a loaded runner seconds of scheduling slack (a 0.75s
+        # bound failed at 0.765s on a shared runner) and still fails a close that
+        # waited out the overlay timeout.
+        assert time.monotonic() - start < 5.0
         with pytest.raises(sqlite3.ProgrammingError):
             connection.execute("SELECT 1")
 

@@ -7,10 +7,20 @@ summary: >-
   node_pr_landing_decision_compute reads, per PR, the changed files, the files merged into the base since the merge-base
   and each side's test selection. A shared affected area holds the head until a check of the PR applied on the current
   base head, running the union of both selections plus the whole-repo invariant tests, passed on that head and base head.
-delivers: []
+delivers: ["AC1", "AC2"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+requirements:
+  - id: "req-omn21877-merged-tree-gate"
+    statement: >-
+      A pull request whose files share an affected area with what merged into its base since it branched merges only on a
+      passing check of the merged tree.
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: the landing decision holds a head with a shared affected area until a merged-tree check passed on that head and the current base head, and runs the union of both test selections plus the whole-repo invariant tests -- falsifier: uv run pytest tests/unit/nodes/node_pr_landing_decision_compute/test_landing_merged_tree_gate.py fails when a shared-area head merges with no passing check naming the head and the base head"
+      - id: "AC2"
+        statement: "AC2: two pull requests that each pass alone and fail together are held and then refused on the red merged-tree check -- falsifier: uv run pytest tests/unit/nodes/node_pr_landing_decision_compute/test_landing_merged_tree_replay.py fails when the second pull request merges"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -22,6 +32,8 @@ dod_evidence:
       The gate tests hold a shared-area head until a passing merged-tree check names the head and the base head, and the
       replay of two pull requests that each pass alone and fail together is held and then refused on the red check.
     source: "manual"
+    execution_scope: "hosted_and_local"
+    binds_ac: ["AC1", "AC2"]
     checks:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/unit/nodes/node_pr_landing_decision_compute/test_landing_merged_tree_gate.py tests/unit/nodes/node_pr_landing_decision_compute/test_landing_merged_tree_replay.py -q --no-cov"
