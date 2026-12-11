@@ -504,6 +504,8 @@ class HandlerDelegationCheckProbe:
             gateway_url=reading.endpoint,
             tenant_slug=reading.tenant_slug,
             served_by=reading.served_by,
+            build_sha=reading.build_sha,
+            graded_runs=reading.graded_runs,
             chain_source=self._chain_source,
             error=error
             or (
