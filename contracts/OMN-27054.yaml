@@ -7,7 +7,7 @@ summary: >-
   The delegation-check-probe unit rendered by node_host_installer_registry_units declares store_environment (the five
   INFISICAL_* login names as store keys under the host prefix) in place of an EnvironmentFile line, and starts its
   program through the host store reader.
-delivers: ["AC2"]
+delivers: ["AC1", "AC2"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -16,6 +16,8 @@ requirements:
     statement: >-
       The delegation-check-probe unit names its settings as store keys and carries no EnvironmentFile line.
     acceptance:
+      - id: "AC1"
+        statement: "AC1: a failing-first test shows the unit starts its program through the host store reader with no EnvironmentFile and starts nothing when a name is unanswered -- falsifier: uv run --frozen pytest tests/unit/nodes/test_host_store_env_exec_omn24239.py -q --no-cov"
       - id: "AC2"
         statement: "AC2: the tracked unit or compose definition for this reader names its settings as store keys and no env file -- falsifier: uv run --frozen pytest on the reader's own unit test fails when an EnvironmentFile line is added"
 evidence_requirements: []
@@ -34,6 +36,16 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/nodes/node_host_installer_registry_units/test_delegation_check_probe_host_store_omn27054.py tests/nodes/node_host_installer_registry_units/test_delegation_check_probe_secret_resolver.py -q --no-cov"
+        cwd: "."
+  - id: "dod-omn27054-exec-through-store-reader"
+    description: >-
+      The rendered ExecStart of the delegation-check-probe unit is run with a stand-in for the host store reader: the
+      program starts with all five login names set, and nothing starts, exit 1, when the store does not answer for a name.
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/nodes/test_host_store_env_exec_omn24239.py -q --no-cov"
         cwd: "."
   - id: "dod-omn27054-integration-proof-h201-unit"
     description: >-
