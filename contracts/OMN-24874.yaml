@@ -289,3 +289,12 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_feedback_review_omn26620.py -q --no-cov -n 0 -p no:randomly -k dashboard_key
     cwd: .
+- id: dod-omn24874-synthetic-label-kept-by-the-upsert
+  description: Hosted proxy for AC1. R8 alternated pass and fail after the keep step landed (failed 2026-12-11T10:42:10Z and 11:55:09Z, passed at 08:12, 08:23 and 08:55), which is a race between two terminals of one run that a read-then-write step cannot close. The delegation upsert's own ON CONFLICT DO UPDATE keeps a stored experiment against an incoming real (unit test on the statement; other tables keep the plain overwrite). Fails at the merge base, where the statement overwrites. The live r8 reading is taken after the fix runs on the dev runtime.
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/test_omn24874_experiment_label_atomic_upsert.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
