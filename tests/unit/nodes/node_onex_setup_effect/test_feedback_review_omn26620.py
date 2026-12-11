@@ -100,6 +100,12 @@ async def test_the_dashboard_key_says_how_it_went(
                 break
             await pilot.pause(0.1)
         await sup.settle(pilot, 20)
+        # the toast is a separate timer from the terminal notification: wait for
+        # it too, so a starved runner does not read the screen before it is up
+        while not _toasts(the_app).strip():
+            if asyncio.get_running_loop().time() >= deadline:
+                break
+            await pilot.pause(0.1)
 
         said = _toasts(the_app)
         assert ("✓" in said) is not fail, said

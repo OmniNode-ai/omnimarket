@@ -90,7 +90,10 @@ def test_contract_golden_chain(tmp_path: Path) -> None:
     assert hints["return"] is result_class
     assert contract["event_bus"] == {"subscribe_topics": [], "publish_topics": []}
 
-    result = handler_class().handle(request_class.model_validate(_request(tmp_path)))
+    rows = LEDGER.read_text(encoding="utf-8").splitlines()
+    result = handler_class(rows_reader=lambda _since: rows).handle(
+        request_class.model_validate(_request(tmp_path))
+    )
     assert isinstance(result, result_class)
     assert result.status == "ok"
     assert result.scope.entry_id == "fixture-member-a"
