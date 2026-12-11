@@ -1351,6 +1351,50 @@ def code_budget_overlay_root(tmp_path_factory: pytest.TempPathFactory) -> Path:
     return root
 
 
+class _RootsBackedStore:
+    """A settings store whose records are the overlay documents of the roots the test environment names (OMN-27465).
+
+    The customer-path readers open no overlay root; a test that brings its own overlay file therefore reaches them as the
+    store's record of it, which is what a deployment's loaded store holds.
+    """
+
+    async def write_version(self, record: Any) -> bool:
+        raise AssertionError("a reader never writes the store")
+
+    async def read_current(self, overlay_id: str) -> dict[str, Any] | None:
+        import yaml
+
+        for root in os.environ.get("ONEX_SKILL_OVERLAY_ROOTS", "").split(os.pathsep):
+            path = Path(root) / overlay_id / "overlay.yaml" if root else None
+            if path is not None and path.is_file():
+                return {
+                    "overlay_id": overlay_id,
+                    "document": yaml.safe_load(path.read_text(encoding="utf-8")),
+                }
+        return None
+
+
+@pytest.fixture(autouse=True)
+def _customer_path_store_from_test_roots(monkeypatch: pytest.MonkeyPatch) -> None:
+    """OMN-27465: a customer-path read in a process that declares no store gets the roots-backed store.
+
+    A test that declares its own store kind keeps the real declared source.
+    """
+    from omnimarket.handlers.overlay_store import declared_source
+    from omnimarket.handlers.overlay_store.store_wiring import KIND_INPUT
+
+    real = declared_source.resolve_declared_overlay_store
+
+    def _resolve(environ: Any, **kwargs: Any) -> Any:
+        if str(environ.get(KIND_INPUT, "")).strip():
+            return real(environ, **kwargs)
+        # Only the customer-path read (no bootstrap overlay) is given the store; the file readers keep their roots.
+        return _RootsBackedStore() if kwargs.get("bootstrap_overlay") is False else None
+
+    _resolve.__wrapped__ = real  # type: ignore[attr-defined]
+    monkeypatch.setattr(declared_source, "resolve_declared_overlay_store", _resolve)
+
+
 @pytest.fixture(autouse=True)
 def _code_budget_overlay_in_roots(
     monkeypatch: pytest.MonkeyPatch, code_budget_overlay_root: Path
