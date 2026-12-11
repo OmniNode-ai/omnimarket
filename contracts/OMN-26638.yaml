@@ -2,6 +2,8 @@ schema_version: 1.0.0
 ticket_id: OMN-26638
 title: The floor fill tick on h051 reads settings through an injected store wired to the central Valkey, and a changed value reaches it with no release
 summary: An injected overlay-store protocol with a wiring function per process kind, a Valkey implementation registered as its own kind, a bootstrap seed and the floor fill tick reading the central store.
+delivers:
+- AC1
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -116,6 +118,15 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/settings_store -q --no-cov -n 0 -p no:randomly -k tick_from_store
+    cwd: .
+- id: dod-omn26638-floor-fill-runtime-from-store
+  description: 'The floor fill tick entry takes --overlay-from-store: both overlay documents come from the injected store, a changed value is the next reading, a closed store prints the degraded reading and exits 75, and an undeclared store refuses with no file fallback.'
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/settings_store/test_floor_fill_runtime_from_store.py -q --no-cov -n 0 -p no:randomly
     cwd: .
 - id: dod-omn26638-live-valkey-acl
   description: 'On the lab, against the dev Valkey: the cache login cannot read a populated settings key, the reader and cache logins cannot write the store prefix. Hosted CI holds no lab Valkey, so only the local Done gate runs this unbound check; AC4 stays bound to the access-list rules item above, which the hosted check runs.'
