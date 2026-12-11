@@ -18,8 +18,8 @@ from omnimarket.models.delegation.wire.model_delegate_skill_request import (
 )
 from omnimarket.nodes.node_gateway_command_door_effect.delegation_step import (
     MODEL_NOT_IN_USER_LIST,
+    DelegationStepCall,
     DelegationStepFailedError,
-    HandlerDelegationStepCall,
     ModelDelegationStep,
     ModelNotInUserListError,
 )
@@ -64,8 +64,8 @@ def own_models(task_type: str) -> tuple[tuple[str, str], ...]:
     return (("local-coder", "Qwen4-35B-A3B"),)
 
 
-def call_handler(fake: FakeDelegateHandler) -> HandlerDelegationStepCall:
-    return HandlerDelegationStepCall(handler=fake, user_models=own_models)
+def call_handler(fake: FakeDelegateHandler) -> DelegationStepCall:
+    return DelegationStepCall(handler=fake, user_models=own_models)
 
 
 def test_a_step_reaches_the_delegation_handler_with_the_users_pin_and_tenant() -> None:
