@@ -12,9 +12,9 @@ own item. No criterion line is edited.
 Amended 2026-12-08 (OMN-25070 amendment 6): the ticket now also carries AC25 to AC35.
 AC25 and AC27 to AC33 are delivered on this branch and pinned by hash in the record of
 dod-omn25070-installer-opencode, quoted below as the live ticket has them. AC26 (the
-dev.omninode.ai half needs the website deployed), AC34 (onex uninstall is not registered yet)
-and AC35 (the recording) are pinned in the change that finishes each, so they are left
-out of this fixture until then.
+dev.omninode.ai half needs the website deployed) and AC35 (the recording) are pinned in the
+change that finishes each, so they are left out of this fixture until then. AC34 (onex
+uninstall, delivered in omnimarket#7536) is pinned in the record of dod-omn25070-onex-uninstall.
 """
 
 from __future__ import annotations
@@ -172,12 +172,27 @@ SIGN_IN = {
         " Docker full-setup run of amendment 7, extended by these two commands"
     ),
 }
+# AC34, as the live ticket carries it (read 2026-12-11).
+UNINSTALL_ITEM = "dod-omn25070-onex-uninstall"
+UNINSTALL = {
+    "AC34": (
+        "AC34: onex uninstall asks once and keeps \\~/.onex; --all also removes \\~/.onex and signs o"
+        "ut; --dry-run lists everything it would remove and removes nothing; it switches Claude Cod"
+        "e delegation off first, then stops the dashboard onex started, then removes onex and the u"
+        "v the installer added, then removes the PATH line the installer wrote; it never removes an"
+        " onex, uv, Python or PATH line it did not install; curl -fsSL [https://dev.omninode.ai/ins"
+        "tall.sh](<https://dev.omninode.ai/install.sh>) | bash -s -- --uninstall does the same when"
+        " onex is broken. -- falsifier: uv run pytest -q -k onex_uninstall (new), in an empty HOME "
+        "with a pip-installed onex and a hand-written PATH line as controls that must stay"
+    ),
+}
 TICKET_BODY = (
     "## Acceptance criteria\n\n"
     + f"- [ ] {AC1}\n"
     + "".join(f"- [ ] {text}\n" for text in OTHER.values())
     + "".join(f"- [ ] {text}\n" for text in INSTALLER.values())
     + "".join(f"- [ ] {text}\n" for text in SIGN_IN.values())
+    + "".join(f"- [ ] {text}\n" for text in UNINSTALL.values())
     + f"- [ ] {AC6}\n\n## Amendments\n\n* {AC7}\n"
 )
 
@@ -294,3 +309,22 @@ def test_seeded_control_an_edited_installer_criterion_is_read_as_drift() -> None
         ),
     )
     assert any("AC33" in d.summary() for d in drift)
+
+
+def test_uninstall_criterion_is_pinned_to_its_live_text() -> None:
+    item = next(i for i in _items(_contract()) if i["id"] == UNINSTALL_ITEM)
+    records = {r["label"]: r["criterion_hash"] for r in item["ac_bindings"]}
+    assert records == {label: criterion_hash(text) for label, text in UNINSTALL.items()}
+    assert sorted(item["binds_ac"]) == sorted(UNINSTALL)
+
+
+def test_seeded_control_an_edited_uninstall_criterion_is_read_as_drift() -> None:
+    contract = _contract()
+    pins = extract_criteria_pins(contract, _items(contract))
+    assert pins is not None
+    drift, _ = compare_criteria(
+        pins,
+        "OMN-25070",
+        TICKET_BODY.replace("onex uninstall asks once", "onex uninstall asks twice"),
+    )
+    assert any("AC34" in d.summary() for d in drift)
