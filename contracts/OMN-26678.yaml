@@ -22,6 +22,11 @@ context:
       criterion_hash: c498c4088eaf54d9727db0c0186e4a6545d9e97e8bf79ae19987aa02d0e61d30
       proposed_by: lane=dod-closeout-bind-2026-11-29T1945Z-c0
       accepted_by: lane=dod-closeout-accept-2026-11-29T1945Z-c0
+    dod-omn26678-ac3-result-row-per-check:
+    - label: AC3
+      criterion_hash: 712b85bbf9243cb4363448da438e77a922a21982c19db7424cc17ac78250ba19
+      proposed_by: lane=dod-closeout-bind-2026-11-30T1545Z-c0
+      accepted_by: lane=dod-closeout-accept-2026-11-30T1545Z-c0
 requirements:
 - id: req-omn26678-state-root-and-named-refusal
   statement: The node that runs the delegation checks after each dev build writes its history under the runtime's declared state root, refuses a build by name when that root is unwritable, and records one result row per check on a writable root.
@@ -88,6 +93,15 @@ dod_evidence:
     cwd: .
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_build_delegation_checks/test_state_root.py -q --no-cov -n 0 -p no:randomly -k "unreadable or invalid or history"
+    cwd: .
+- id: dod-omn26678-ac3-one-row-per-check-reads-back
+  description: After a build on a writable state root the history holds one result row per configured check and the store reads each row back by the build's id, and a history the store cannot read is named by the store instead of leaving the rows unread. The selected tests fail on a handler that records no row and on a store that reads the history outside the named-error path.
+  source: manual
+  binds_ac:
+  - AC3
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_build_delegation_checks/test_state_root.py -q --no-cov -n 0 -p no:randomly -k "each_check_has_one_result_row or an_unreadable_history_is_named_by_the_store"
     cwd: .
 - id: dod-omn26678-hosted-deploy-check
   description: 'Deploy check the hosted runner can run: the handler resolves the history path through the declared state root helper and answers an unwritable root with the refused status, and the store names the state root keys in its refusal. This binds no criterion by itself.'

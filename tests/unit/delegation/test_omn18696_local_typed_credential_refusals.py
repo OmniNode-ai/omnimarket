@@ -219,7 +219,8 @@ def test_ac2_rejected_credential_is_its_own_class(rejecting_provider: str) -> No
     assert refusal.reason is EnumLocalCredentialRefusalReason.CREDENTIAL_REJECTED
     assert refusal.retryable is False
     # The provider's own words reach the customer, attributed to the provider.
-    assert "Incorrect API key provided." in refusal.message
+    # Amended 2026-12-06 (OMN-26620 Amendment 23, operator ruling 2026-12-06): onex shows only its own plain line.
+    assert "Incorrect API key provided." not in refusal.message
 
 
 def test_ac2_the_three_cases_return_three_distinct_codes(
@@ -259,7 +260,9 @@ def test_ac2_the_three_cases_return_three_distinct_codes(
     ("status", "expected"),
     [
         (401, EnumDelegationFailureClass.PROVIDER_AUTH_FAILED),
-        (403, EnumDelegationFailureClass.PROVIDER_AUTH_FAILED),
+        # Amended 2026-12-06 (OMN-26620 Amendment 23, item 5): only a 401 or a
+        # documented invalid-key text is a bad key; a bare 403 is the account.
+        (403, EnumDelegationFailureClass.PROVIDER_ACCOUNT_REFUSED),
         (429, EnumDelegationFailureClass.RATE_LIMITED),
         # Positive control: an unnamed status yields None, so each caller keeps
         # its own fallback rather than inheriting one from the classifier.

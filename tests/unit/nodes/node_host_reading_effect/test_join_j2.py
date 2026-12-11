@@ -135,7 +135,7 @@ class _World:
         host = LabWorkHost(
             self.bus,
             HandlerLabWorkUnitEffect(name, runner),
-            HandlerHostCapacityAdvertiseEffect(_Reader()),
+            HandlerHostCapacityAdvertiseEffect(_Reader(), registry_root=lambda: None),
         )
         self.hosts[name], self.runners[name] = host, runner
         if serving:

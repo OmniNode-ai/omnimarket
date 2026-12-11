@@ -8673,5 +8673,62 @@
    "signature": null,
    "comment_text": null
   }
+ },
+ {
+  "kind": "refuse_binding",
+  "request": {
+   "check": {
+    "label": "AC1",
+    "kind": "test",
+    "expect": "passes",
+    "selector": "tests/test_a.py tests/test_b.py::test_y",
+    "repo": "omnimarket",
+    "ref": "origin/dev"
+   },
+   "criterion_label": ""
+  },
+  "expected": {
+   "refused": false,
+   "refusal_class": null,
+   "reason": null
+  }
+ },
+ {
+  "kind": "refuse_binding",
+  "request": {
+   "check": {
+    "label": "AC1",
+    "kind": "test",
+    "expect": "passes",
+    "selector": "tests/test_a.py -k foo",
+    "repo": "omnimarket",
+    "ref": "origin/dev"
+   },
+   "criterion_label": ""
+  },
+  "expected": {
+   "refused": true,
+   "refusal_class": "test-selector-not-a-test-id",
+   "reason": "binding refused (test-selector-not-a-test-id): the test selector is not a pytest node id (path/to/test_x.py::test_name)"
+  }
+ },
+ {
+  "kind": "refuse_binding",
+  "request": {
+   "check": {
+    "label": "AC1",
+    "kind": "test",
+    "expect": "passes",
+    "selector": "tests/test_a.py && tests/test_b.py",
+    "repo": "omnimarket",
+    "ref": "origin/dev"
+   },
+   "criterion_label": ""
+  },
+  "expected": {
+   "refused": true,
+   "refusal_class": "test-selector-not-a-test-id",
+   "reason": "binding refused (test-selector-not-a-test-id): the test selector is not a pytest node id (path/to/test_x.py::test_name)"
+  }
  }
 ]

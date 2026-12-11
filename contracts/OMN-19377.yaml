@@ -1,0 +1,103 @@
+schema_version: 1.0.0
+ticket_id: OMN-19377
+title: The deploy effect skips a repeat of a correlation it already published, and its backlog tests count bus operations instead of reading a clock
+summary: The repeat-skip tests assert that a backlog of repeats touches the bus not at all and produces no rebuild command, so the property holds under any CI load; a regression that publishes or subscribes for a repeat fails them.
+delivers: [AC1, AC2, AC3, AC4]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn19377-skip-tests-count-bus-operations:
+      - label: AC2
+        criterion_hash: ac9768b9bb9c571031979554a97248a543c40699b99b1fbccd3c6b36a890dcda
+        proposed_by: lane=q-drift7399-1415c
+        accepted_by: lane=q-redomnima7399-1730cxnn
+        accepted_at: "2026-12-06T18:45:00Z"
+    dod-omn19377-ac1-repeat-not-published:
+      - label: AC1
+        criterion_hash: 5e72263a8bb372c9c40d5b85f5596441b57b6d62d645c696b5e85e4e4c803fcc
+        proposed_by: lane=q-drift7399-1415c
+        accepted_by: lane=q-redomnima7399-1730cxnn
+        accepted_at: "2026-12-06T18:45:00Z"
+    dod-omn19377-ac3-skip-is-its-own-outcome:
+      - label: AC3
+        criterion_hash: eb41f5166d3599dc546b3d082ed25056c245f4e3178f20b246e7909b4520778a
+        proposed_by: lane=q-drift7399-1415c
+        accepted_by: lane=q-redomnima7399-1730cxnn
+        accepted_at: "2026-12-06T18:45:00Z"
+    dod-omn19377-ac4-failed-publish-is-redelivered:
+      - label: AC4
+        criterion_hash: 3c01bd2c9f2530d2bbbcf18a7c0d57e3d425e884d0651c91c348eb5c6871b01b
+        proposed_by: lane=q-drift7399-1415c
+        accepted_by: lane=q-redomnima7399-1730cxnn
+        accepted_at: "2026-12-06T18:45:00Z"
+requirements:
+- id: req-omn19377-repeat-skip-deterministic
+  statement: The deploy effect's repeat-skip tests measure the skip by bus operations and published commands, never by wall time.
+  acceptance:
+  - id: AC1
+    statement: 'AC1: The deploy effect publishes no rebuild command and opens no subscription for a deploy-publish record whose correlation it already published in this process, and returns without waiting -- falsifier: a pytest delivers one deploy-publish command twice to one HandlerDeployPublishMonitor on an in-memory bus and asserts exactly one rebuild-requested record and a second handle that returns in under one second; today it publishes twice and waits for a second answer'
+  - id: AC2
+    statement: 'AC2: A backlog of repeats ahead of a new command no longer delays it by the backlog size times a broker round trip -- falsifier: a pytest feeds 1000 repeats of one correlation, then one new correlation, and asserts the new command is published within 5 seconds of wall time and that the repeats produced no rebuild-requested record'
+  - id: AC3
+    statement: 'AC3: A skipped repeat is distinguishable from an agent rejection, a timeout and a rollback -- falsifier: a pytest asserts the skip output carries duplicate_skipped 1 with rebuild_rejected, timed_out and rolled_back all 0, and emits no event'
+  - id: AC4
+    statement: 'AC4: A command whose publish raised is not remembered, so its redelivery is published -- falsifier: a pytest makes the first publish raise, redelivers the same command, and asserts the second delivery publishes one rebuild-requested record'
+evidence_requirements:
+- kind: tests
+  description: The deploy effect repeat-skip tests.
+  command: uv run --frozen pytest tests/test_omn19377_deploy_effect_skips_repeats.py -q --no-cov
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+- id: dod-omn19377-skip-tests-count-bus-operations
+  description: The AC1 and AC2 repeat-skip tests assert zero bus operations for a repeat or a backlog of repeats and no extra rebuild command, with no wall-clock bound; with the repeat skip disabled both fail on the command count.
+  source: manual
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/test_omn19377_deploy_effect_skips_repeats.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn19377-ac1-repeat-not-published
+  description: 'AC1: a repeat of an answered correlation, and a repeat of a duplicate answer, publish no second rebuild command and open no subscription; the tests count bus operations and carry no wall-clock bound.'
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/test_omn19377_deploy_effect_skips_repeats.py::test_ac1_a_repeat_of_an_answered_correlation_is_not_published -q --no-cov
+    cwd: .
+  - check_type: test_passes
+    check_value: uv run pytest tests/test_omn19377_deploy_effect_skips_repeats.py::test_ac1_a_duplicate_answer_is_remembered_too -q --no-cov
+    cwd: .
+  - check_type: test_passes
+    check_value: uv run pytest tests/ci/test_omn19377_contract_binding.py -q --no-cov
+    cwd: .
+- id: dod-omn19377-ac3-skip-is-its-own-outcome
+  description: 'AC3: a skipped repeat reports duplicate_skipped 1 with rebuild_rejected, timed_out and rolled_back all 0 and emits no event.'
+  source: manual
+  binds_ac:
+  - AC3
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/test_omn19377_deploy_effect_skips_repeats.py::test_ac3_a_skipped_repeat_is_its_own_outcome -q --no-cov
+    cwd: .
+  - check_type: test_passes
+    check_value: uv run pytest tests/ci/test_omn19377_contract_binding.py -q --no-cov
+    cwd: .
+- id: dod-omn19377-ac4-failed-publish-is-redelivered
+  description: 'AC4: a command whose first publish raised is not remembered, and its redelivery publishes one rebuild-requested record.'
+  source: manual
+  binds_ac:
+  - AC4
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/test_omn19377_deploy_effect_skips_repeats.py::test_ac4_a_command_whose_publish_raised_is_published_on_redelivery -q --no-cov
+    cwd: .
+  - check_type: test_passes
+    check_value: uv run pytest tests/ci/test_omn19377_contract_binding.py -q --no-cov
+    cwd: .

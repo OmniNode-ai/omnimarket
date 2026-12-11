@@ -4,26 +4,26 @@ ticket_id: OMN-25070
 title: The customer package omninode-onex declares the customer launchers and pins its distributions
 summary: >-
   omnimarket now holds the customer package omninode-onex under packages/omninode-onex. It carries
-  no code, declares onex and omni-agent with omnibase_core's CLI as their target, and pins
+  no code, declares only onex with omnibase_core's CLI as its target, and pins
   omnibase-core, omnibase-infra, omnibase-spi, omnimarket and omninode-memory with ==. A customer runs uv tool install
-  omninode-onex, which links only the named package's launchers, so exactly onex and omni-agent
-  land on PATH. During the testing phase omnibase-core keeps declaring the same two launchers.
+  omninode-onex, which links only the named package's launchers, so exactly onex
+  lands on PATH; omni-agent is not a customer command (operator ruling, 2026-11-25).
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
 requirements:
   - id: req-omn25070-customer-package
-    statement: The customer package declares exactly onex and omni-agent, pins each distribution with ==,
+    statement: The customer package declares exactly onex, pins each distribution with ==,
       and its wheel carries no code.
     acceptance:
       - id: AC2
         statement: >-
-          AC2 (testing-phase form, package part): the package declares exactly onex and omni-agent with
+          AC2 (package part): the package declares exactly onex, and not omni-agent, with
           omnibase_core's target, pins omnibase-core, omnibase-infra, omnibase-spi, omnimarket and omninode-memory with ==, pins
           omnimarket no newer than this repository's version, and its built wheel holds only its dist-info --
           falsifier: uv run pytest tests/ci/test_omninode_onex_package_omn25070.py fails on omnimarket
           dev, where packages/omninode-onex does not exist. The install part (uv tool install puts
-          exactly onex and omni-agent on PATH and onex runs) is the opt-in
+          exactly onex on PATH and onex runs) is the opt-in
           tests/e2e/test_setup_packaged_journey.py -k customer_launchers_only, run with
           ONEX_TEST_ONEX_WHEEL set.
   - id: req-omn25070-curl-installer
@@ -38,7 +38,7 @@ requirements:
           anything, every platform not supported yet (Intel macOS, Windows, musl Linux, any other CPU or
           system); never builds from source; never runs a uv archive whose sha256 differs from the value in the script; refuses,
           naming the file and leaving it unchanged, when a launcher it did not install is in uv's bin
-          directory; and installs, reinstalls and upgrades leaving exactly onex and omni-agent on PATH --
+          directory; and installs, reinstalls and upgrades leaving exactly onex on PATH --
           falsifier: uv run pytest tests/ci/test_omninode_onex_install_sh_omn25070.py fails on omnimarket
           dev, where neither the node nor its request exists; the real install cases run with ONEX_TEST_ONEX_WHEEL set,
           on each platform in .github/workflows/onex-installer.yml.
@@ -62,14 +62,126 @@ requirements:
           scripts/run_four_node_proof.sh and scripts/run_l1_proof.sh run uv run python -m
           omnibase_core.cli.cli_commands node with the same arguments and run no onex launcher -- falsifier: uv run
           pytest tests/ci/test_proof_scripts_run_core_module_omn25070.py, which fails on dev, where both run uv run onex node.
+  - id: req-omn25070-relation-inventory
+    statement: omnimarket dev's generated relation inventory matches its generator, so the omninode-onex release and its version bump can pass CI.
+    acceptance:
+      - id: AC14
+        statement: >-
+          AC14 (amendment 2026-12-02): docs/evidence/OMN-15423-relation-inventory.json equals the output of
+          scripts/generate_application_relation_inventory.py, so the release pull requests are not held by a stale
+          inventory -- falsifier: uv run --frozen pytest tests/unit/scripts/test_application_relation_inventory.py -q
+          --no-cov, which fails on dev e6b5f20c2affd1cf776bdffbb8506c5612a0a6b2 (3 failed, 27 passed), where the
+          inventory lacks node_overlay_drift_effect.
+  - id: req-omn25070-sign-in-every-command
+    statement: >-
+      Amendment 8 (2026-12-08, 0.0.4), every onex command needs a sign-in. The customer launcher checks it
+      once before any command runs; signed out, a command off the allow list stops with "Sign in first: run onex login."
+    acceptance:
+      - id: AC36
+        statement: >-
+          AC36: with nobody signed in, every customer command not on the allow list exits non-zero with "Sign
+          in first: run onex login." and nothing else runs; the test walks the installed command tree rather
+          than a fixed list, and one case registers a new dummy command in the group and shows it is refused
+          -- falsifier: pytest over the installed launcher, red on today's code (69 commands run)
+      - id: AC37
+        statement: >-
+          AC37: with nobody signed in, every command on the allow list runs as it does today -- falsifier: the
+          same pytest, one case per allowed path, plus a case that onex plugins install is refused while onex
+          plugins uninstall runs
+      - id: AC38
+        statement: >-
+          AC38: with a stored test sign-in, every command that AC36 refuses runs past the check (it may still
+          fail for its own reason, such as no provider set) -- falsifier: the same pytest with a fixture
+          session in a temp HOME
+      - id: AC39
+        statement: >-
+          AC39: when the package metadata is missing or the stored sign-in is unreadable or expired, commands
+          refuse with the AC36 sentence, and the TUI shows its sign-in screen -- falsifier: pytest cases for
+          missing metadata, a corrupt session file and an expired session, red today
+      - id: AC40
+        statement: >-
+          AC40: onex secret register-tenant-key with an OpenRouter key and no --model, with stdin not a
+          terminal, refuses before any network call -- falsifier: pytest with the gateway client mocked to
+          fail if called, red today
+      - id: AC41
+        statement: >-
+          AC41: the customer wheel built from the branch, installed with uv tool install into an empty HOME,
+          refuses onex delegate "task" signed out and runs it past the check after a test sign-in; the
+          transcript is kept as the run's artifact -- falsifier: the Docker full-setup run of amendment 7,
+          extended by these two commands
 evidence_requirements:
   - kind: tests
     description: The package tests; the opt-in install check runs with ONEX_TEST_ONEX_WHEEL set.
     command: uv run --frozen pytest tests/ci/test_omninode_onex_package_omn25070.py -q --no-cov
+  - kind: tests
+    description: Amendment 8, every onex command needs a sign-in (AC36 to AC40).
+    command: uv run --frozen pytest tests/nodes/node_onex_sign_in_effect/test_launcher_sign_in_a8_omn25070.py -q --no-cov
 emergency_bypass:
   enabled: false
   justification: ''
   follow_up_ticket_id: ''
+context:
+  ac_binding_provenance:
+    dod-omn25070-installer-opencode:
+      - label: AC25
+        criterion_hash: 87eb584c16f9d3ece1b14ad3b2268768ad73eee3bcfc361a5e8cc7c0fd91407c
+        proposed_by: claude-c986ee6c
+      - label: AC27
+        criterion_hash: 60b59d8ce7c13df5e834038feeb0f44bf20ba2e3f2a05b765e4273e0289d2a1d
+        proposed_by: claude-c986ee6c
+      - label: AC28
+        criterion_hash: 11c692b4b0c2b4ddc2272f814fb631ad7a8dcd555d365b97f06f52f4dae6b538
+        proposed_by: claude-c986ee6c
+      - label: AC29
+        criterion_hash: e26f26f7e5e68af1ec227b9e8f4896d1f1878e8753c9ae33b6fdab4f22cb8396
+        proposed_by: claude-c986ee6c
+      - label: AC30
+        criterion_hash: 7704ad6e4ef33bc3a960999729ca85df40c9d4e066f7155db70de3b584a3202b
+        proposed_by: claude-c986ee6c
+      - label: AC31
+        criterion_hash: 0070f442343f24ed31ebd66e33b42da801ea5ae1ccc6a0ebe8d95d16f380a887
+        proposed_by: claude-c986ee6c
+      - label: AC32
+        criterion_hash: 0f40877e3d741af20c7b80dd1711e9af7c247a2f17476c04d351c1d7419742a8
+        proposed_by: claude-c986ee6c
+      - label: AC33
+        criterion_hash: e062668996b297e95da3c1e361d217e9893c88a79e52902ef9cbdb931dc54421
+        proposed_by: claude-c986ee6c
+    dod-omn25070-live-criteria-pinned:
+      - label: AC1
+        criterion_hash: ebc61c6d64c8a8685fee131645945206b67d20faeddf751ccabe22e21053feb9
+        proposed_by: q-p0c17drift-2000c
+        accepted_by: landing-L53489-af3450
+        accepted_at: "2026-12-03T21:45:00Z"
+      - label: AC6
+        criterion_hash: 27e34a58c6fb8deb69c4fff23eb7fdb36fd2bc82b54d212c03c9eea80a20457f
+        proposed_by: q-p0c17drift-2000c
+        accepted_by: landing-L53489-af3450
+        accepted_at: "2026-12-03T21:45:00Z"
+      - label: AC7
+        criterion_hash: 3b0270ae49d63f0f785c7ed0dd771be9299833c8f90c78930a6cd3cac2dbe5ef
+        proposed_by: q-p0c17drift-2000c
+        accepted_by: landing-L53489-af3450
+        accepted_at: "2026-12-03T21:45:00Z"
+    dod-omn25070-a8-sign-in-every-command:
+      - label: AC36
+        criterion_hash: 9cdf358a9c2a73ed09ec6e9dd732e4551e22854a7f5f7abeb8cb1c08566d87ad
+        proposed_by: w6-a8
+      - label: AC37
+        criterion_hash: 76c06280b23f5af98ddfa9133a04f36f9e05ad3935944deb44cba35379da7efc
+        proposed_by: w6-a8
+      - label: AC38
+        criterion_hash: dac650cea41e60a5655eb8c202814e5d762645ce9258828e3e4a049a4bf7dd25
+        proposed_by: w6-a8
+      - label: AC39
+        criterion_hash: b29d694e842343c6b386d739bede797a22aecf9dfc5396ffadfe22adf9505f62
+        proposed_by: w6-a8
+      - label: AC40
+        criterion_hash: 051a6ba62b0f9ee9991b617588cab95267f807460848be3cdd2dc7ca023b470e
+        proposed_by: w6-a8
+      - label: AC41
+        criterion_hash: 1e5a0bb643c77c08eadcc4d84b02f377c3515f99ddcd6e2d8b7830791cf45613
+        proposed_by: w6-a8
 dod_evidence:
   - id: dod-omn25070-customer-package
     description: The customer package declares the two launchers, pins its distributions with == and
@@ -79,6 +191,15 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/ci/test_omninode_onex_package_omn25070.py -q --no-cov
+        cwd: ${OMNI_HOME}/omnimarket
+  - id: dod-omn25070-onex-only-launcher
+    description: The customer package declares only onex, and a re-added omni-agent launcher is refused. Both
+      bound tests fail on dev, where the package still declares omni-agent.
+    source: manual
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest -q --no-cov tests/ci/test_omninode_onex_package_omn25070.py -k "declares_exactly_the_customer_launchers or leaked_omni_agent"
         cwd: ${OMNI_HOME}/omnimarket
   - id: dod-omn25070-curl-installer
     description: The installer's platform, checksum and conflict cases, run through bash from stdin. The bound
@@ -128,3 +249,225 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/ci/test_proof_scripts_run_core_module_omn25070.py -q --no-cov
         cwd: ${OMNI_HOME}/omnimarket
+  - id: dod-omn25070-ac8-ac9-sign-in
+    description: A person signs in and out from the CLI. The node does not exist at the merge base.
+    source: manual
+    binds_ac: [AC8, AC9]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_onex_sign_in_effect/test_sign_in_omn25070.py -q --no-cov
+        cwd: ${OMNI_HOME}/omnimarket
+  - id: dod-omn25070-ac12-tui-sign-in
+    description: The TUI runs sign-in, sign-out and settings. The commands do not exist at the merge base.
+    source: manual
+    binds_ac: [AC12]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_onex_setup_effect/test_onex_tui_sign_in_omn25070.py -q --no-cov
+        cwd: ${OMNI_HOME}/omnimarket
+  - id: dod-omn25070-relation-inventory
+    description: The generated relation inventory matches its generator. Fails on dev e6b5f20c2affd1cf776bdffbb8506c5612a0a6b2, where node_overlay_drift_effect is missing from it.
+    source: manual
+    binds_ac:
+      - AC14
+    execution_scope: hosted_and_local
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/scripts/test_application_relation_inventory.py -q --no-cov
+        cwd: ${OMNI_HOME}/omnimarket
+  - id: dod-omn25070-tui-focus-helper-waits-for-provider
+    description: The TUI dialog test helper waits for the provider change to show the key or url field before it focuses the field, so Tests (Split 7/20) no longer fails when the runner is loaded. The bound test fails on the helper that paused once.
+    source: manual
+    execution_scope: hosted_and_local
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_onex_setup_effect/test_onex_tui_dialog_input_omn26613.py -q --no-cov
+        cwd: ${OMNI_HOME}/omnimarket
+  - id: dod-omn25070-ac15-sign-in-failure-messages
+    description: The TUI sign-in, sign-out and settings failure paths say what to do next and keep the app open. The bound test file does not exist at the merge base.
+    source: manual
+    binds_ac:
+      - AC15
+    execution_scope: hosted_and_local
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_onex_setup_effect/test_sign_in_failures_ac9_omn25070.py -q --no-cov
+        cwd: ${OMNI_HOME}/omnimarket
+  - id: dod-omn25070-installer-reinstall
+    description: The rendered installer refuses a foreign onex on PATH and leaves it, never downgrades, restarts a
+      dashboard served by an older onex and shows the interactive look only in a terminal.
+    source: manual
+    binds_ac: [AC4]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest -q --no-cov tests/ci/test_omninode_onex_installer_reinstall_omn25070.py
+        cwd: ${OMNI_HOME}/omnimarket
+  - id: dod-omn25070-installer-unknown-uv
+    description: A uv on PATH that cannot report its version is skipped, and the installer fetches and verifies its
+      own uv instead of exiting 127 with no message. The bound test needs no network; at the merge base the
+      installer exits 127 and the test fails.
+    source: manual
+    binds_ac: [AC4]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest -q --no-cov tests/ci/test_omninode_onex_install_sh_omn25070.py -k a_uv_that_cannot_report_its_version
+        cwd: ${OMNI_HOME}/omnimarket
+  - id: dod-omn25070-onex-update
+    description: onex update shows what changes, upgrades the uv-installed customer package in place, keeps settings
+      and refuses an onex installed any other way.
+    source: manual
+    binds_ac: [AC4]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest -q --no-cov tests/nodes/node_onex_update_effect
+        cwd: ${OMNI_HOME}/omnimarket
+  - id: dod-omn25070-store-read-recovers-killed-writer
+    description: A writer killed mid-transaction leaves a rollback journal; the credential and tenant identity reads
+      still read the store (they open it mode=rw and query-only, never mode=ro), the shared read never creates a
+      missing store and refuses writes. Fails at the merge base with attempt to write a readonly database, the
+      error onex dashboard start and status gave on a Mac on 2026-12-03.
+    source: manual
+    binds_ac: [AC4]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest -q --no-cov tests/unit/local_deployment/test_store_read_recovers_hot_journal_omn25070.py
+        cwd: ${OMNI_HOME}/omnimarket
+  - id: dod-omn25070-onex-005-pins-latest-releases
+    description: omninode-onex 0.0.5 pins the latest omnibase-core (0.47.91), omnibase-infra (0.38.99),
+      omnibase-spi (0.23.16), omninode-memory (0.18.19), omninode-claude (0.28.1) and omnimarket (0.4.345, the first
+      release carrying omnimarket#7588) with ==, and the package test names each pin and the 0.0.5
+      version; it replaces the 0.0.4 item (omnimarket==0.4.344) and keeps its store-read test. Fails at the merge base,
+      where onex is 0.0.4 with the older pins.
+    source: manual
+    binds_ac: [AC2]
+    checks:
+      - check_type: command
+        check_value: grep -qF '"omnibase-infra==0.38.99"' packages/omninode-onex/pyproject.toml
+        cwd: ${OMNI_HOME}/omnimarket
+      - check_type: command
+        check_value: grep -qE '^version = "0\.0\.5"$' packages/omninode-onex/pyproject.toml
+        cwd: ${OMNI_HOME}/omnimarket
+      - check_type: command
+        check_value: grep -qF '"omnimarket==0.4.345"' packages/omninode-onex/pyproject.toml
+        cwd: ${OMNI_HOME}/omnimarket
+      - check_type: test_passes
+        check_value: uv run --frozen pytest -q --no-cov tests/ci/test_omninode_onex_package_omn25070.py -k "every_dependency_is_pinned_exactly or carries_the_onex_005_code or carries_the_store_read_fix"
+        cwd: ${OMNI_HOME}/omnimarket
+  - id: dod-omn25070-c17-install-without-onex-named
+    description: The scheduled C17 check reads an install line that exits 0 but links no onex as one named cause on the install
+      clause (its package declares no onex launcher), reads FAIL rather than PRECONDITION-ABSENT, and never runs the driver
+      on an install with no onex. Fails at the merge base, where the check read it as three unrelated failures.
+    source: manual
+    binds_ac: [AC4]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest -q --no-cov tests/nodes/node_delegation_check_probe_effect/test_c17_surface_collector.py -k puts_no_onex
+        cwd: ${OMNI_HOME}/omnimarket
+  - id: dod-omn25070-installer-opencode
+    description: The opencode-style installer, onex update and the onex TUI /update of amendment 6 (2026-12-08).
+      The first check runs the installer screen, bar, latest-version, PATH-line, case-screen and log tests
+      (AC25, AC27 to AC31), the second the onex update screen (AC32), the third the TUI /update (AC33), and the
+      fourth reads no drift between these pins and the live criteria. At the merge base
+      ddcfb920709e1dca6f37bb4cf08a73807550e6e9 the first two select no test and the third file does not exist,
+      so each fails there. AC26, AC34 and AC35 are bound by the change that finishes each.
+    source: manual
+    binds_ac: [AC25, AC27, AC28, AC29, AC30, AC31, AC32, AC33]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/e2e/test_setup_packaged_journey.py -q --no-cov -k "installer_screen_matches_mockup or installer_bar_keeps_moving or installer_follows_index_latest or installer_path_line or installer_case_screens or installer_log_and_verbose"
+        cwd: ${OMNI_HOME}/omnimarket
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_onex_update_effect/test_onex_update_command_omn25070.py -q --no-cov -k onex_update_screen_and_behaviour
+        cwd: ${OMNI_HOME}/omnimarket
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_onex_setup_effect/test_tui_update_command_omn25070.py -q --no-cov
+        cwd: ${OMNI_HOME}/omnimarket
+      - check_type: test_passes
+        check_value: uv run --frozen pytest -q --no-cov tests/ci/test_omn25070_contract_matches_ticket_criteria.py
+        cwd: ${OMNI_HOME}/omnimarket
+  - id: dod-omn25070-a8-sign-in-every-command
+    description: Amendment 8 (2026-12-08), every onex command needs a sign-in. The check runs the launcher tests
+      (AC36 to AC40, and the real-process case that stops a signed-out onex delegate, the behaviour AC41 shows with
+      the installed wheels) and reads no drift between the pins and the live criteria. The launcher cases fail on dev,
+      where the launcher does not exist. The installed-wheel transcript of AC41 is evidence in the run's report.
+    source: manual
+    binds_ac: [AC36, AC37, AC38, AC39, AC40, AC41]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest -q --no-cov tests/nodes/node_onex_sign_in_effect/test_launcher_sign_in_a8_omn25070.py tests/ci/test_omn25070_contract_matches_ticket_criteria.py
+        cwd: ${OMNI_HOME}/omnimarket
+  - id: dod-omn25070-004-review-followups
+    description: The 0.0.4 review notes left open at merge (w7-r5 findings 4 and 5, w3-rev9). onex uninstall
+      switches delegation off first when Claude Code has the plugin under its older onex-delegation name, and
+      matches no other plugin; it treats TERM=dumb as no terminal, as onex update does; and every value the
+      installer writes into its script (package, Python, launchers, versions, checksums, URLs) must match whole,
+      so a value ending in a newline is refused. At the merge base the two -k selections pick no test, so each
+      check fails there.
+    source: manual
+    binds_ac: [AC4]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest -q --no-cov tests/nodes/node_onex_installer_render_compute/test_render_onex_installer_omn25070.py -k trailing_newline
+        cwd: ${OMNI_HOME}/omnimarket
+      - check_type: test_passes
+        check_value: uv run --frozen pytest -q --no-cov tests/nodes/node_onex_uninstall_effect/test_onex_uninstall_omn25070.py -k "older_onex_delegation or another_plugin_that_starts or dumb_terminal_is_no_terminal_for_uninstall"
+        cwd: ${OMNI_HOME}/omnimarket
+  - id: dod-omn25070-canary-one-package
+    description: Amendment 10 (2026-12-11), AC47. The nightly install canary read omniclaude v0.27.0's three-package line,
+      which installs omnibase-core as the tool; since omnibase_core#2354 that declares no onex, so every night
+      failed with "onex missing from fresh HOME/.local/bin" (run 48480390982), the AC3 one-package install broken
+      in the nightly check (also an AC6 case). The canary now reads omniclaude v0.28.1's omninode-onex line, stores
+      a test sign-in before onex local init (onex 0.0.4 refuses it signed out), plants its impossible floor on
+      omninode-onex, and drops the Intel macOS leg, which is unsupported and cannot pass with --no-build. At the
+      merge base the first check's -k selection picks no test, so it fails there; the second runs the whole canary
+      file, including the stage order with the sign-in before onex local init.
+    source: manual
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest -q --no-cov tests/test_omn19454_install_canary.py -k "one_package_line or supported_platforms_from_wheels or onex_floor"
+        cwd: ${OMNI_HOME}/omnimarket
+      - check_type: test_passes
+        check_value: uv run --frozen pytest -q --no-cov tests/test_omn19454_install_canary.py
+        cwd: ${OMNI_HOME}/omnimarket
+  - id: dod-omn25070-live-criteria-pinned
+    description: The contract pins the live criteria AC1, AC6 and AC7 by hash and retires its claims of AC8, AC9, AC12
+      and AC15, which the ticket no longer carries; no criterion line is edited. The bound test reads no drift between
+      the contract and the live criteria, and fails when a retirement is dropped or a pinned criterion is edited. The
+      second check runs the C17 install-line test, which fails at the merge base, where the collector does not
+      name an install that links no onex; the contract the first check reads travels with the head, so that
+      check alone cannot fail at the base.
+    source: manual
+    binds_ac: [AC1, AC6, AC7]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest -q --no-cov tests/ci/test_omn25070_contract_matches_ticket_criteria.py
+        cwd: ${OMNI_HOME}/omnimarket
+      - check_type: test_passes
+        check_value: uv run --frozen pytest -q --no-cov tests/nodes/node_delegation_check_probe_effect/test_c17_surface_collector.py -k puts_no_onex
+        cwd: ${OMNI_HOME}/omnimarket
+    supersedes_ac_binding:
+      - item: dod-omn25070-ac8-ac9-sign-in
+        label: AC8
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-25070 no longer carries AC8; the item still runs its own checks.
+        retired_by: q-p0c17drift-2000c
+        retired_at: "2026-12-03T20:25:13Z"
+      - item: dod-omn25070-ac8-ac9-sign-in
+        label: AC9
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-25070 no longer carries AC9; the item still runs its own checks.
+        retired_by: q-p0c17drift-2000c
+        retired_at: "2026-12-03T20:25:13Z"
+      - item: dod-omn25070-ac12-tui-sign-in
+        label: AC12
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-25070 no longer carries AC12; the item still runs its own checks.
+        retired_by: q-p0c17drift-2000c
+        retired_at: "2026-12-03T20:25:13Z"
+      - item: dod-omn25070-ac15-sign-in-failure-messages
+        label: AC15
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-25070 no longer carries AC15; the item still runs its own checks.
+        retired_by: q-p0c17drift-2000c
+        retired_at: "2026-12-03T20:25:13Z"

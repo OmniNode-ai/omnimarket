@@ -2,9 +2,11 @@
 # SPDX-License-Identifier: MIT
 """Render the customer installer for omninode-onex (OMN-25070).
 
-The installer behind ``curl -fsSL https://omninode.ai/install.sh | bash`` is
-generated here from the pinned values of one release instead of living in the
-repository as a shell script. Pure: no clock, no I/O. Each placeholder appears
+The installer behind the curl install line (omnimarket.models.install_address) is
+generated here from pinned values instead of living in the repository as a
+shell script. It pins no onex version: it installs the package index's latest,
+or the one ``--version`` names (OMN-25070 amendment 6, 2026-12-08), so an onex
+release needs no new installer. Pure: no clock, no I/O. Each placeholder appears
 exactly once in the template, and the result carries the script's sha256 so the
 release can publish it next to the file.
 """
@@ -29,23 +31,38 @@ _TEMPLATE = r"""
 #
 # Install the OmniNode onex command line on Apple Silicon macOS or Linux (x86_64, arm64):
 #
-#     curl -fsSL https://omninode.ai/install.sh | bash
+#     @INSTALL_LINE@
+#
+# Options (after `bash -s --`): --version <version>, --no-modify-path,
+# --uninstall, --verbose, --help. -y and --yes are accepted and do nothing.
 #
 # What it does, in order:
-#   1. Detects the OS and CPU (Apple Silicon macOS, Linux x86_64 or arm64); refuses the rest.
-#   2. Checks the tools it needs (curl, tar, mktemp, a sha256 tool).
+#   1. Reads the latest omninode-onex version from the package index (PyPI's
+#      JSON API), unless --version names one. Nothing is installed when it
+#      cannot be read.
+#   2. Detects the OS and CPU (Apple Silicon macOS, Linux x86_64 or arm64) and
+#      refuses the rest. Checks the tools it needs.
 #   3. Uses uv if a recent one is already on PATH; otherwise downloads the
-#      pinned uv release from GitHub, checks its sha256 against the value
-#      written in this script, and keeps it in a private directory
+#      pinned uv release from Astral's mirror, checks its sha256 against the
+#      value written in this script, and keeps it in a private directory
 #      (~/.local/share/omninode/uv). It never changes your own uv.
-#   4. Refuses, before installing anything, if an onex or omni-agent it did
-#      not install is already in uv's bin directory, and names the file.
-#   5. Runs `uv tool install --python 3.12 --no-build omninode-onex==<version>`
-#      from PyPI. uv downloads Python 3.12 itself if you do not have it.
-#      Running the installer again is safe: the same version is a no-op and a
-#      newer installer upgrades in place.
-#   6. Runs `onex --version` and tells you how to put uv's bin directory on
-#      PATH if it is not there yet.
+#   4. Refuses, before installing anything, when an onex it did not install is
+#      in uv's bin directory or anywhere else on PATH. Leaves a newer onex
+#      alone, and an onex of the same version that works.
+#   5. Runs `uv tool install --python 3.12 --no-build omninode-onex==<version>`.
+#      uv downloads Python 3.12 itself if you do not have it.
+#   6. Checks that onex starts and that every onex command loads, and restarts
+#      a dashboard still running from an older onex.
+#   7. Adds uv's bin directory to PATH in your shell's own startup file, once,
+#      between two marker lines (skipped with --no-modify-path or when the
+#      file cannot be written), and to GITHUB_PATH in GitHub Actions.
+#   8. Writes ~/.onex/install-receipt.json: what it added (its own uv, the PATH
+#      line), so `onex uninstall` removes only those.
+#
+# The screen shows one bar. Every detail (platform, uv, checksum, each package
+# uv installs) goes to ~/.onex/install.log, and to the screen with --verbose.
+# Without a terminal, with NO_COLOR or in CI it prints plain lines with no
+# colour and no redraw. It never asks a question.
 #
 # No sudo, no git, no repository clone. Everything is written under $HOME.
 #
@@ -55,6 +72,8 @@ _TEMPLATE = r"""
 #   ONEX_INSTALL_FIND_LINKS=DIR extra local directory of wheels for uv.
 #   ONEX_INSTALL_UV_BASE_URL=U  where the pinned uv release is fetched from;
 #                               the sha256 check still applies.
+#   ONEX_INSTALL_INDEX_URL=U    the package index JSON API to read the latest
+#                               version from (default PyPI's).
 #
 # The whole script is functions; `main` runs on the last line, so a partly
 # downloaded script does nothing.
@@ -62,37 +81,160 @@ _TEMPLATE = r"""
 set -euo pipefail
 
 ONEX_PACKAGE="@PACKAGE@"
-ONEX_VERSION="@VERSION@"
 ONEX_PYTHON="@PYTHON@"
 ONEX_LAUNCHERS="@LAUNCHERS@"
 UV_VERSION="@UV_VERSION@"
 UV_MIN_VERSION="@UV_MIN_VERSION@"
 UV_DEFAULT_BASE_URL="@UV_DOWNLOAD_BASE_URL@"
+INDEX_DEFAULT_URL="@INDEX_URL@"
+DOCS_URL="@DOCS_URL@"
+INSTALL_URL="@INSTALL_URL@"
 SUPPORT_URL="@SUPPORT_URL@"
 
-TMP_DIR=""
+PATH_MARK_START="# >>> onex installer >>>"
+PATH_MARK_END="# <<< onex installer <<<"
 
-if [ -t 2 ]; then
+# Loads every command onex lists. `onex --help` cannot do this: it prints each
+# command's declared help without importing it.
+COMMAND_LOAD_PROBE='import sys
+import click
+from omnibase_core.cli.cli_commands import cli
+
+ctx = click.Context(cli, info_name="onex")
+for name in cli.list_commands(ctx):
+    try:
+        found = cli.get_command(ctx, name)
+    except Exception as error:
+        sys.exit(f"onex {name} cannot load: {type(error).__name__}: {error}")
+    if found is None:
+        sys.exit(f"onex {name} cannot load: it is listed but not found")
+'
+
+# Says whether the first version is newer than the second, by Python's own
+# ordering: pre, post, dev and local parts included.
+VERSION_ORDER_PROBE='import sys
+from packaging.version import Version
+print("newer" if Version(sys.argv[1]) > Version(sys.argv[2]) else "not-newer")'
+
+# Prints what uv records the person added to the tool, one requirement a line,
+# so a re-install carries it; exits naming one it cannot carry.
+ADDED_PACKAGES_PROBE='import sys
+import tomllib
+
+with open(sys.argv[1], "rb") as receipt:
+    items = tomllib.load(receipt)["tool"]["requirements"]
+for item in items:
+    name = item["name"]
+    if name.lower().replace("_", "-") == sys.argv[2]:
+        continue
+    if set(item) - {"name", "specifier", "extras"}:
+        sys.exit(name)
+    extras = ",".join(item.get("extras", []))
+    print(name + ("[" + extras + "]" if extras else "") + item.get("specifier", ""))'
+
+ONEX_VERSION="@PINNED_VERSION@"
+MODE="install"
+VERBOSE=0
+NO_MODIFY_PATH=0
+TARGET=""
+UV=""
+BIN_DIR=""
+TMP_DIR=""
+LOG=""
+TTY=0
+UTF8=0
+LIVE_BAR=0
+BAR_SHOWN=-1
+BAR_OPEN=0
+BG_PID=""
+CHANGED=0
+PATH_RESULT=""
+PATH_FILE=""
+PATH_LINE=""
+
+# A terminal gets colour and a bar that redraws in place; anything else, and
+# CI, gets plain lines.
+if [ -t 1 ] && [ -z "${CI:-}" ] && [ "${TERM:-}" != "dumb" ]; then
+    TTY=1
+fi
+case "${LC_ALL:-${LC_CTYPE:-${LANG:-}}}" in
+    *[Uu][Tt][Ff]-8* | *[Uu][Tt][Ff]8*) UTF8=1 ;;
+esac
+
+if [ "$TTY" = "1" ] && [ -z "${NO_COLOR:-}" ]; then
     BOLD="$(printf '\033[1m')"
     RED="$(printf '\033[31m')"
-    YELLOW="$(printf '\033[33m')"
+    GREY="$(printf '\033[90m')"
     RESET="$(printf '\033[0m')"
+    # The onex TUI's main colour (tui_design.yaml theme.primary, #60A5FA), or
+    # its nearest of 256. A test reads the design file and fails on any drift.
+    case "${COLORTERM:-}" in
+        *truecolor* | *24bit*) PRIMARY="$(printf '\033[38;2;96;165;250m')" ;;
+        *) PRIMARY="$(printf '\033[38;5;75m')" ;;
+    esac
 else
     BOLD=""
     RED=""
-    YELLOW=""
+    GREY=""
     RESET=""
+    PRIMARY=""
 fi
+if [ "$UTF8" = "1" ]; then
+    BAR_FULL="■"
+    if [ -n "$GREY" ]; then BAR_EMPTY="■"; else BAR_EMPTY="･"; fi
+else
+    BAR_FULL="#"
+    BAR_EMPTY="-"
+fi
+BAR_WIDTH=30
 
-say() { printf '%s==>%s %s\n' "$BOLD" "$RESET" "$*" >&2; }
-warn() { printf '%swarning:%s %s\n' "$YELLOW" "$RESET" "$*" >&2; }
+# out LINE...: lines a person reads.
+out() {
+    local line
+    for line in "$@"; do
+        printf '%s\n' "$line"
+    done
+}
+
+# log LINE: a detail for ~/.onex/install.log, and the screen with --verbose.
+log() {
+    if [ -n "$LOG" ]; then
+        printf '%s\n' "$1" >>"$LOG" 2>/dev/null || true
+    fi
+    if [ "$VERBOSE" = "1" ]; then
+        printf '%s\n' "$1"
+    fi
+}
+
+# ~ for the home directory, as a person writes it.
+tildify() {
+    case "$1" in
+        "$HOME") printf '\176\n' ;;
+        "$HOME"/*) printf '\176/%s\n' "${1#"$HOME"/}" ;;
+        *) printf '%s\n' "$1" ;;
+    esac
+}
+
+end_bar() {
+    if [ "$BAR_OPEN" = "1" ]; then
+        printf '\n'
+        BAR_OPEN=0
+    fi
+}
+
+# fail LINE...: one red error line, what to do, and where the details are.
 fail() {
-    printf '%serror:%s %s\n' "$RED" "$RESET" "$1" >&2
+    stop_background
+    end_bar
+    printf '%sError: %s%s\n' "$RED" "$1" "$RESET" >&2
     shift
     while [ "$#" -gt 0 ]; do
-        printf '       %s\n' "$1" >&2
+        printf '%s\n' "$1" >&2
         shift
     done
+    if [ -n "$LOG" ] && [ -s "$LOG" ]; then
+        printf 'Details: %s\n' "$(tildify "$LOG")" >&2
+    fi
     exit 1
 }
 
@@ -102,13 +244,110 @@ cleanup() {
     fi
 }
 
-# The sha256 of each pinned uv release archive, from the uv release's own
-# .sha256 files. A download that does not match is never extracted or run.
-uv_sha256() {
-    case "$1" in
-@UV_SHA256_CASES@
-        *) echo "" ;;
-    esac
+stop_background() {
+    if [ -n "$BG_PID" ]; then
+        kill "$BG_PID" 2>/dev/null || true
+        wait "$BG_PID" 2>/dev/null || true
+        BG_PID=""
+    fi
+}
+
+on_interrupt() {
+    trap - INT TERM
+    stop_background
+    end_bar
+    if [ "$MODE" = "uninstall" ]; then
+        printf 'Uninstall cancelled.\n' >&2
+    elif [ "$CHANGED" = "1" ]; then
+        printf 'Install cancelled. onex %s is installed; run the same command again to finish.\n' "$ONEX_VERSION" >&2
+    else
+        printf 'Install cancelled. Nothing was changed.\n' >&2
+    fi
+    cleanup
+    exit 130
+}
+
+repeat() {
+    local count="$2" text=""
+    while [ "$count" -gt 0 ]; do
+        text="$text$1"
+        count=$((count - 1))
+    done
+    printf '%s' "$text"
+}
+
+# draw_bar PERCENT: the one bar. It never goes backwards; in a terminal it
+# redraws in place, anywhere else it is printed once, at 100%.
+draw_bar() {
+    local percent="$1" filled
+    if [ "$percent" -le "$BAR_SHOWN" ]; then
+        return 0
+    fi
+    BAR_SHOWN="$percent"
+    if [ "$LIVE_BAR" != "1" ]; then
+        return 0
+    fi
+    filled=$((percent * BAR_WIDTH / 100))
+    printf '\r%s%s%s%s%s%s %s%3d%%%s' "$PRIMARY" "$(repeat "$BAR_FULL" "$filled")" "$RESET" \
+        "$GREY" "$(repeat "$BAR_EMPTY" $((BAR_WIDTH - filled)))" "$RESET" "$PRIMARY" "$percent" "$RESET"
+    BAR_OPEN=1
+}
+
+finish_bar() {
+    if [ "$LIVE_BAR" = "1" ]; then
+        draw_bar 100
+        end_bar
+    else
+        BAR_SHOWN=100
+        printf '%s 100%%\n' "$(repeat "$BAR_FULL" "$BAR_WIDTH")"
+    fi
+}
+
+# run_with_bar FROM CAP COMMAND...: runs the command with its output in the
+# log, the bar creeping from FROM towards CAP while it runs, never reaching it.
+# The steps slow as it goes, and stay under 5 s apart.
+run_with_bar() {
+    local from="$1" cap="$2" status=0 ticks=0 last=0 percent wait_ticks share line
+    shift 2
+    draw_bar "$from"
+    if [ "$VERBOSE" = "1" ]; then
+        "$@" </dev/null 2>&1 | while IFS= read -r line; do
+            printf '%s\n' "$line" >>"$LOG"
+            printf '%s\n' "$line"
+        done || status=$?
+        return "$status"
+    fi
+    "$@" </dev/null >>"$LOG" 2>&1 &
+    BG_PID=$!
+    percent="$from"
+    # Without sleep (a very bare system) the bar waits instead of spinning.
+    if ! command -v sleep >/dev/null 2>&1; then
+        wait "$BG_PID" || status=$?
+        BG_PID=""
+        return "$status"
+    fi
+    while kill -0 "$BG_PID" 2>/dev/null; do
+        sleep 0.2
+        ticks=$((ticks + 1))
+        share=$(((percent - from) * 100 / (cap - from)))
+        if [ "$share" -lt 25 ]; then
+            wait_ticks=5
+        elif [ "$share" -lt 60 ]; then
+            wait_ticks=10
+        elif [ "$share" -lt 85 ]; then
+            wait_ticks=15
+        else
+            wait_ticks=20
+        fi
+        if [ $((ticks - last)) -ge "$wait_ticks" ] && [ "$percent" -lt $((cap - 1)) ]; then
+            percent=$((percent + 1))
+            last="$ticks"
+            draw_bar "$percent"
+        fi
+    done
+    wait "$BG_PID" || status=$?
+    BG_PID=""
+    return "$status"
 }
 
 need_cmd() {
@@ -143,29 +382,120 @@ version_ge() {
     return 0
 }
 
+# A release version as PyPI writes one: 1.2.3, 1.2.3.post4, 1.2.3rc1, 1.2.3.dev5.
+valid_version() {
+    case "$1" in
+        "" | *[!0-9a-z.]* | [!0-9]* | *.. | *.) return 1 ;;
+    esac
+    return 0
+}
+
+# The version of this package uv already has, or nothing.
+installed_version() {
+    { "$1" tool list 2>/dev/null </dev/null || true; } | awk -v want="$ONEX_PACKAGE" '
+        $1 == want { sub(/^v/, "", $2); print $2; exit }'
+}
+
+# True when the dashboard recorded in ~/.onex is still the process onex started:
+# its pid is live and its start time and command match the recorded stamp, the
+# check onex itself makes. A pid alone can belong to another process by now
+# (OMN-25070, 2026-12-03: a record from three days earlier).
+dashboard_running() {
+    local record="$HOME/.onex/dashboard.json" pid stamp now
+    [ -f "$record" ] || return 1
+    pid="$(sed -n 's/.*"pid"[: ]*\([0-9][0-9]*\).*/\1/p' "$record" | head -n 1)"
+    stamp="$(sed -n 's/.*"process_stamp"[: ]*"\([^"]*\)".*/\1/p' "$record" | head -n 1)"
+    [ -n "$pid" ] && [ "$pid" -gt 1 ] && [ -n "$stamp" ] || return 1
+    now="$(/bin/ps -p "$pid" -o lstart= -o comm= 2>/dev/null | sed 's/^ *//; s/ *$//')"
+    [ "$now" = "$stamp" ]
+}
+
+# A dashboard started by an older onex keeps serving the old code; the new onex
+# stops the one it owns and starts its own. Sets DASHBOARD_WARNING on failure.
+DASHBOARD_WARNING=""
+restart_dashboard() {
+    local onex="$1" output
+    log "Restarting the dashboard on onex $ONEX_VERSION"
+    if output="$("$onex" dashboard stop 2>&1 </dev/null)" &&
+        output="$("$onex" dashboard start 2>&1 </dev/null)"; then
+        return 0
+    fi
+    log "$output"
+    # OMN-25070: name the reason, the last line the dashboard printed.
+    DASHBOARD_WARNING="$(printf '%s\n' "$output" | tail -n 1)"
+}
+
+# Refuse when any other launcher of the same name is on PATH: it would shadow,
+# or be shadowed by, the one installed here.
+check_path_conflicts() {
+    local name path
+    for name in $ONEX_LAUNCHERS; do
+        while IFS= read -r path; do
+            [ -n "$path" ] || continue
+            if [ "$path" -ef "$BIN_DIR/$name" ]; then
+                continue
+            fi
+            fail "$path is another '$name' on your PATH that this installer did not install." \
+                "Remove it with the tool that installed it, or take its folder off your PATH," \
+                "then run this installer again. Nothing was changed."
+        done <<EOF
+$(type -aP "$name" 2>/dev/null || true)
+EOF
+    done
+}
+
+# Refuse when a launcher already in uv's bin directory belongs to anything
+# other than this package, and leave that file untouched.
+check_conflicts() {
+    local name path owner
+    for name in $ONEX_LAUNCHERS; do
+        path="$BIN_DIR/$name"
+        if [ ! -e "$path" ] && [ ! -L "$path" ]; then
+            continue
+        fi
+        owner="$("$UV" tool list 2>/dev/null </dev/null | awk -v want="- $name" '
+            /^- / { if ($0 == want) { print tool; exit } ; next }
+            NF { tool = $1 }')"
+        if [ "$owner" = "$ONEX_PACKAGE" ]; then
+            continue
+        fi
+        if [ -n "$owner" ]; then
+            fail "$path is already provided by the uv tool '$owner'." \
+                "Remove it with:  $UV tool uninstall $owner" \
+                "then run this installer again. Nothing was changed."
+        fi
+        fail "$path already exists and was not installed by uv (for example by pipx or by hand)." \
+            "Remove it (for example 'pipx uninstall <package>' or 'rm $path')," \
+            "then run this installer again. Nothing was changed."
+    done
+}
+
+unsupported() {
+    fail "$1" "Supported: macOS on Apple Silicon, and Linux on x86_64 or arm64 (glibc)."
+}
+
 detect_target() {
-    local os arch
+    local os arch libc_info=""
     os="$(uname -s)"
     arch="$(uname -m)"
     case "$os" in
         Darwin)
             case "$arch" in
-                arm64 | aarch64) echo "aarch64-apple-darwin" ;;
+                arm64 | aarch64) TARGET="aarch64-apple-darwin" ;;
                 x86_64)
                     # An Apple Silicon Mac running this shell under Rosetta
                     # reports x86_64; install the native build instead.
                     if [ "$(sysctl -n sysctl.proc_translated 2>/dev/null || echo 0)" = "1" ]; then
-                        echo "aarch64-apple-darwin"
+                        TARGET="aarch64-apple-darwin"
                     else
-                        fail "Intel Macs are not supported yet." "Supported: macOS on Apple Silicon, and Linux on x86_64 or arm64 (glibc)."
+                        unsupported "Intel Macs are not supported yet."
                     fi
                     ;;
-                *) fail "unsupported Mac CPU '$arch'." "Supported: macOS on Apple Silicon, and Linux on x86_64 or arm64 (glibc)." ;;
+                *) unsupported "unsupported Mac CPU '$arch'." ;;
             esac
             ;;
         Linux)
             # musl's `ldd --version` exits 1, so capture its text before matching.
-            local libc_info=""
             if command -v ldd >/dev/null 2>&1; then
                 libc_info="$(ldd --version 2>&1 || true)"
             fi
@@ -176,17 +506,27 @@ detect_target() {
                     ;;
             esac
             case "$arch" in
-                x86_64 | amd64) echo "x86_64-unknown-linux-gnu" ;;
-                aarch64 | arm64) echo "aarch64-unknown-linux-gnu" ;;
+                x86_64 | amd64) TARGET="x86_64-unknown-linux-gnu" ;;
+                aarch64 | arm64) TARGET="aarch64-unknown-linux-gnu" ;;
                 *) fail "unsupported Linux CPU '$arch'." "Supported: x86_64 and arm64 (aarch64)." ;;
             esac
             ;;
         MINGW* | MSYS* | CYGWIN* | Windows_NT)
-            fail "Windows is not supported yet (WSL support is planned)." "Supported: macOS on Apple Silicon, and Linux on x86_64 or arm64 (glibc)."
+            unsupported "Windows is not supported yet (WSL support is planned)."
             ;;
         *)
-            fail "unsupported operating system '$os'." "Supported: macOS on Apple Silicon, and Linux on x86_64 or arm64 (glibc)."
+            unsupported "unsupported operating system '$os'."
             ;;
+    esac
+    log "Platform: $TARGET"
+}
+
+# The sha256 of each pinned uv release archive, from the uv release's own
+# .sha256 files. A download that does not match is never extracted or run.
+uv_sha256() {
+    case "$1" in
+@UV_SHA256_CASES@
+        *) echo "" ;;
     esac
 }
 
@@ -194,116 +534,309 @@ private_uv_dir() {
     echo "${XDG_DATA_HOME:-$HOME/.local/share}/omninode/uv"
 }
 
-# Prints the path of a uv this installer may use, downloading the pinned one
-# when no recent uv is on PATH.
-ensure_uv() {
-    local target="$1" found version dir url archive expected actual
+# A uv already here, without downloading: a recent one on PATH, or the private
+# copy. Sets UV, or leaves it empty.
+find_uv() {
+    local found version dir
+    UV=""
     found="$(command -v uv 2>/dev/null || true)"
     if [ -n "$found" ]; then
-        version="$("$found" --version 2>/dev/null | awk '{print $2}')"
+        # A uv that cannot report its version is skipped, not fatal: under
+        # pipefail its failed pipeline would end the installer with no message.
+        version="$("$found" --version 2>/dev/null </dev/null | awk '{print $2}')" || version=""
         if [ -n "$version" ] && version_ge "$version" "$UV_MIN_VERSION"; then
-            say "Using uv $version from $found" >&2
-            echo "$found"
+            log "Using uv $version from $found"
+            UV="$found"
             return 0
         fi
-        warn "uv ${version:-of unknown version} at $found is older than $UV_MIN_VERSION; using a private copy instead."
+        log "uv ${version:-of unknown version} at $found is older than $UV_MIN_VERSION; using a private copy instead."
     fi
     dir="$(private_uv_dir)"
-    if [ -x "$dir/uv" ] && [ "$("$dir/uv" --version 2>/dev/null | awk '{print $2}')" = "$UV_VERSION" ]; then
-        say "Using uv $UV_VERSION from $dir" >&2
-        echo "$dir/uv"
-        return 0
+    if [ -x "$dir/uv" ] && [ "$("$dir/uv" --version 2>/dev/null </dev/null | awk '{print $2}')" = "$UV_VERSION" ]; then
+        log "Using uv $UV_VERSION from $dir"
+        UV="$dir/uv"
     fi
-    expected="$(uv_sha256 "$target")"
-    [ -n "$expected" ] || fail "no pinned uv checksum for '$target'."
-    url="${ONEX_INSTALL_UV_BASE_URL:-$UV_DEFAULT_BASE_URL}/$UV_VERSION/uv-$target.tar.gz"
-    archive="$TMP_DIR/uv-$target.tar.gz"
-    say "Downloading uv $UV_VERSION for $target" >&2
-    case "$url" in
-        https://*) curl --proto '=https' --tlsv1.2 -fsSL --retry 3 -o "$archive" "$url" ||
-            fail "could not download uv from $url." "Check your network connection (and any proxy) and run the installer again." ;;
-        *) curl -fsSL -o "$archive" "$url" || fail "could not download uv from $url." ;;
+}
+
+download() {
+    case "$2" in
+        https://*) curl --proto '=https' --tlsv1.2 -fsSL --retry 3 --connect-timeout 20 -o "$1" "$2" ;;
+        *) curl -fsSL -o "$1" "$2" ;;
     esac
+}
+
+# Downloads the pinned uv into the private directory, checksum first.
+get_uv() {
+    local dir url archive expected actual
+    expected="$(uv_sha256 "$TARGET")"
+    [ -n "$expected" ] || fail "no pinned uv checksum for '$TARGET'."
+    dir="$(private_uv_dir)"
+    url="${ONEX_INSTALL_UV_BASE_URL:-$UV_DEFAULT_BASE_URL}/$UV_VERSION/uv-$TARGET.tar.gz"
+    archive="$TMP_DIR/uv-$TARGET.tar.gz"
+    log "Downloading uv $UV_VERSION from $url"
+    if ! run_with_bar 5 15 download "$archive" "$url"; then
+        fail "could not download uv, which installs onex." \
+            "Check your internet connection and run the same command again."
+    fi
     actual="$(sha256_of "$archive")"
+    log "uv archive sha256 $actual (expected $expected)"
     if [ "$actual" != "$expected" ]; then
         fail "the downloaded uv does not match its published sha256, so it was not installed." \
             "expected $expected" "got      $actual" \
             "Nothing was changed. Try again later, or report it at $SUPPORT_URL."
     fi
     tar -xzf "$archive" -C "$TMP_DIR" || fail "could not unpack the uv archive."
-    [ -x "$TMP_DIR/uv-$target/uv" ] || fail "the uv archive did not contain uv-$target/uv."
+    [ -x "$TMP_DIR/uv-$TARGET/uv" ] || fail "the uv archive did not contain uv-$TARGET/uv."
     mkdir -p "$dir"
-    cp "$TMP_DIR/uv-$target/uv" "$dir/uv.new"
+    cp "$TMP_DIR/uv-$TARGET/uv" "$dir/uv.new"
     chmod 755 "$dir/uv.new"
     mv -f "$dir/uv.new" "$dir/uv"
-    say "Installed uv $UV_VERSION in $dir (checksum verified)" >&2
-    echo "$dir/uv"
+    log "Installed uv $UV_VERSION in $dir (checksum verified)"
+    UV="$dir/uv"
 }
 
-# Refuse when a launcher already in uv's bin directory belongs to anything
-# other than this package, and leave that file untouched.
-check_conflicts() {
-    local uv="$1" bin_dir="$2" name path owner
-    for name in $ONEX_LAUNCHERS; do
-        path="$bin_dir/$name"
-        if [ ! -e "$path" ] && [ ! -L "$path" ]; then
-            continue
-        fi
-        owner="$("$uv" tool list 2>/dev/null | awk -v want="- $name" '
-            /^- / { if ($0 == want) { print tool; exit } ; next }
-            NF { tool = $1 }')"
-        if [ "$owner" = "$ONEX_PACKAGE" ]; then
-            continue
-        fi
-        if [ -n "$owner" ]; then
-            fail "$path is already provided by the uv tool '$owner'." \
-                "Remove it with:  $uv tool uninstall $owner" \
-                "then run this installer again. Nothing was changed."
-        fi
-        fail "$path already exists and was not installed by uv (for example by pipx or by hand)." \
-            "Remove it (for example 'pipx uninstall <package>' or 'rm $path')," \
-            "then run this installer again. Nothing was changed."
-    done
-}
-
-path_guidance() {
-    local bin_dir="$1" shell_name rc
-    case ":$PATH:" in
-        *":$bin_dir:"*) return 0 ;;
-    esac
-    shell_name="$(basename "${SHELL:-sh}")"
-    case "$shell_name" in
-        zsh) rc="$HOME/.zshrc" ;;
-        bash) if [ "$(uname -s)" = "Darwin" ]; then rc="$HOME/.bash_profile"; else rc="$HOME/.bashrc"; fi ;;
-        *) rc="your shell's startup file" ;;
-    esac
-    warn "$bin_dir is not on your PATH yet."
-    if [ "$shell_name" = "fish" ]; then
-        printf '       Run:  fish_add_path %s\n' "$bin_dir" >&2
-    else
-        printf '       Add this line to %s, then open a new terminal:\n' "$rc" >&2
-        printf '           export PATH="%s:%s"\n' "$bin_dir" "\$PATH" >&2
+# The version to install: --version, or the index's latest. Never a guess.
+read_latest() {
+    local index url answer found
+    index="${ONEX_INSTALL_INDEX_URL:-$INDEX_DEFAULT_URL}"
+    url="${index%/}/$ONEX_PACKAGE/json"
+    answer="$TMP_DIR/index.json"
+    log "Reading the latest version from $url"
+    if ! download "$answer" "$url" >>"$LOG" 2>&1; then
+        fail "could not read the latest onex version." \
+            "Check your internet connection and run the same command again."
     fi
+    # The first "version" key is info.version: PyPI writes info first, and no
+    # other object in the answer has a key named exactly "version".
+    found="$(awk 'match($0, /"version" *: *"[^"]*"/) {
+        text = substr($0, RSTART, RLENGTH)
+        sub(/^"version" *: *"/, "", text)
+        sub(/"$/, "", text)
+        print text
+        exit
+    }' "$answer")"
+    if ! valid_version "$found"; then
+        log "The index answered without a release version: '${found}'"
+        fail "could not read the latest onex version." \
+            "Run the same command again in a few minutes, or pick one with --version."
+    fi
+    ONEX_VERSION="$found"
+    log "Latest version: $ONEX_VERSION"
 }
 
-main() {
-    if [ "${1:-}" = "--help" ] || [ "${1:-}" = "-h" ]; then
-        # Piped into bash, $0 is the shell, not this script, so the help is inline.
-        cat <<EOF
-Install the OmniNode onex command line on Apple Silicon macOS or Linux (x86_64, arm64):
+# The startup file the person's shell reads.
+shell_file() {
+    case "$(basename "${SHELL:-sh}")" in
+        zsh) printf '%s/.zshrc\n' "${ZDOTDIR:-$HOME}" ;;
+        bash)
+            if [ "$(uname -s)" = "Darwin" ]; then
+                printf '%s/.bash_profile\n' "$HOME"
+            else
+                printf '%s/.bashrc\n' "$HOME"
+            fi
+            ;;
+        fish) printf '%s/fish/config.fish\n' "${XDG_CONFIG_HOME:-$HOME/.config}" ;;
+        *) printf '%s/.profile\n' "$HOME" ;;
+    esac
+}
 
-    curl -fsSL https://omninode.ai/install.sh | bash
-
-Installs $ONEX_PACKAGE $ONEX_VERSION with uv into your home directory (no sudo,
-no git) and puts onex and omni-agent in uv's bin directory. Running it again is
-safe; a newer installer upgrades in place.
-EOF
+# Puts BIN_DIR on PATH for new terminals, once. Sets PATH_RESULT: on-path,
+# added, present (the installer's line is already there) or told (the person
+# adds PATH_LINE to PATH_FILE themselves).
+add_to_path() {
+    if [ "${GITHUB_ACTIONS:-}" = "true" ] && [ -n "${GITHUB_PATH:-}" ]; then
+        printf '%s\n' "$BIN_DIR" >>"$GITHUB_PATH" 2>/dev/null || true
+        log "Added $BIN_DIR to GITHUB_PATH"
+    fi
+    case ":$PATH:" in
+        *":$BIN_DIR:"*)
+            PATH_RESULT="on-path"
+            return 0
+            ;;
+    esac
+    PATH_FILE="$(shell_file)"
+    if [ "$(basename "${SHELL:-sh}")" = "fish" ]; then
+        PATH_LINE="fish_add_path \"$BIN_DIR\""
+    else
+        PATH_LINE="export PATH=\"$BIN_DIR:\$PATH\""
+    fi
+    if [ "$NO_MODIFY_PATH" = "1" ]; then
+        PATH_RESULT="told"
         return 0
     fi
-    [ -n "${HOME:-}" ] || fail "HOME is not set."
+    if [ -f "$PATH_FILE" ] && grep -qxF "$PATH_MARK_START" "$PATH_FILE" 2>/dev/null; then
+        PATH_RESULT="present"
+        return 0
+    fi
+    if { [ -e "$PATH_FILE" ] && [ ! -w "$PATH_FILE" ]; } ||
+        ! mkdir -p "$(dirname "$PATH_FILE")" 2>/dev/null; then
+        log "$PATH_FILE cannot be written; not changing it"
+        PATH_RESULT="told"
+        return 0
+    fi
+    # A file that does not end in a newline gets one first.
+    local before="\n"
+    if [ -s "$PATH_FILE" ] && [ -n "$(tail -c 1 "$PATH_FILE")" ]; then
+        before="\n\n"
+    fi
+    if ! printf '%b%s\n%s\n%s\n' "$before" "$PATH_MARK_START" "$PATH_LINE" "$PATH_MARK_END" \
+        >>"$PATH_FILE" 2>/dev/null; then
+        log "$PATH_FILE cannot be written; not changing it"
+        PATH_RESULT="told"
+        return 0
+    fi
+    log "Added $BIN_DIR to PATH in $PATH_FILE"
+    PATH_RESULT="added"
+}
+
+json_value() {
+    local text="$1"
+    if [ -z "$text" ]; then
+        printf 'null'
+        return 0
+    fi
+    text="${text//\\/\\\\}"
+    text="${text//\"/\\\"}"
+    printf '"%s"' "$text"
+}
+
+# A value the record holds, or nothing.
+receipt_value() {
+    local record="$HOME/.onex/install-receipt.json"
+    [ -f "$record" ] || return 0
+    sed -n "s/^ *\"$1\": *\"\\(.*\\)\",\{0,1\}$/\\1/p" "$record" | awk 'NR == 1'
+}
+
+# Records what the installer added, so `onex uninstall` removes only those.
+write_receipt() {
+    local uv_added="" path_file="" earlier
+    case "$UV" in
+        "$(private_uv_dir)"/*) uv_added="$UV" ;;
+    esac
+    earlier="$(receipt_value uv)"
+    if [ -z "$uv_added" ] && [ -n "$earlier" ] && [ -x "$earlier" ]; then
+        uv_added="$earlier"
+    fi
+    case "$PATH_RESULT" in
+        added | present) path_file="$PATH_FILE" ;;
+    esac
+    earlier="$(receipt_value path_file)"
+    if [ -z "$path_file" ] && [ -n "$earlier" ] && grep -qxF "$PATH_MARK_START" "$earlier" 2>/dev/null; then
+        path_file="$earlier"
+    fi
+    if printf '{\n  "schema": 1,\n  "package": %s,\n  "version": %s,\n  "bin_dir": %s,\n  "uv": %s,\n  "path_file": %s\n}\n' \
+        "$(json_value "$ONEX_PACKAGE")" "$(json_value "$ONEX_VERSION")" "$(json_value "$BIN_DIR")" \
+        "$(json_value "$uv_added")" "$(json_value "$path_file")" \
+        >"$HOME/.onex/install-receipt.json.new" 2>/dev/null &&
+        mv -f "$HOME/.onex/install-receipt.json.new" "$HOME/.onex/install-receipt.json"; then
+        log "Recorded what the installer added in $HOME/.onex/install-receipt.json"
+    else
+        log "Could not write $HOME/.onex/install-receipt.json"
+    fi
+}
+
+show_logo() {
+    if [ "$UTF8" = "1" ]; then
+        out "" "${PRIMARY}▄▀▄ █▄ █ █▀▀ ▀▄▀${RESET}" "${PRIMARY}▀▄▀ █ ▀█ ██▄ █ █${RESET}" ""
+    else
+        out "" "${PRIMARY}ONEX${RESET}" ""
+    fi
+}
+
+# Why uv stopped, in plain words; uv's own lines stay in the log.
+uv_failed() {
+    local from="$1" said
+    said="$(awk -v from="$from" 'NR >= from' "$LOG" 2>/dev/null || true)"
+    case "$said" in
+        *[Dd][Nn][Ss]* | *"Failed to fetch"* | *"failed to fetch"* | *[Cc]onnection* | *"timed out"* | *[Nn]etwork* | *[Cc]ertificate*)
+            fail "could not download onex's packages." \
+                "Check your internet connection and run the same command again."
+            ;;
+        *"No solution found"* | *"no wheels"* | *"has no wheel"* | *"not found in the package registry"*)
+            fail "onex $ONEX_VERSION cannot be installed on this computer: a package it needs has no build for it." \
+                "Try again later, or report it at $SUPPORT_URL."
+            ;;
+    esac
+    fail "uv could not install onex $ONEX_VERSION." \
+        "Run the same command again. If it fails again, report it at $SUPPORT_URL."
+}
+
+show_help() {
+    cat <<EOF
+onex Installer
+
+Usage: install.sh [options]
+
+Options:
+  -h, --help                Show this help
+  -v, --version <version>   Install a specific version (e.g. 0.0.3)
+      --no-modify-path      Don't change shell config files (.zshrc, .bashrc)
+      --uninstall           Remove onex; your settings are kept
+      --verbose             Show every step
+
+After install, in a terminal (onex CLI):
+  onex                      Open the onex TUI
+  onex setup                Set up this computer for onex
+  onex login / logout       Sign in to OmniNode, or sign out
+  onex delegate "<task>"    Send one task to your models
+  onex models add           Add a model
+  onex models test          Check that your models answer
+  onex delegation on|off    Claude Code delegation on or off
+  onex dashboard open       Open your onex dashboard
+  onex doctor               Check this computer
+  onex update               Update onex; settings and login stay
+  onex uninstall            Remove onex; --all also removes settings, --dry-run shows what would go
+  onex --help               Every command
+
+Inside the onex TUI, type / for:
+  /config  /model  /delegation  /dashboard  /docker  /doctor  /resume  /settings
+  /theme  /update  /login  /logout  /clear  /help  /quit
+
+Example:
+  curl -fsSL $INSTALL_URL | bash -s -- --version 0.0.3
+EOF
+}
+
+parse_args() {
+    while [ "$#" -gt 0 ]; do
+        case "$1" in
+            -h | --help) MODE="help" ;;
+            -v | --version)
+                if [ "$#" -lt 2 ]; then
+                    fail "--version needs a version, for example --version 0.0.3."
+                fi
+                ONEX_VERSION="$2"
+                shift
+                ;;
+            --version=*) ONEX_VERSION="${1#*=}" ;;
+            --no-modify-path) NO_MODIFY_PATH=1 ;;
+            --uninstall) MODE="uninstall" ;;
+            --verbose) VERBOSE=1 ;;
+            -y | --yes) ;; # accepted so lines people copied keep working
+            *) fail "unknown option '$1'." "Run it with --help to see the options." ;;
+        esac
+        shift
+    done
+    if [ -n "$ONEX_VERSION" ] && ! valid_version "$ONEX_VERSION"; then
+        fail "'$ONEX_VERSION' is not an onex version." "Use one like --version 0.0.3."
+    fi
+}
+
+start_log() {
+    local dir="$HOME/.onex"
+    if [ ! -d "$dir" ]; then
+        if mkdir -p "$dir" 2>/dev/null; then chmod 700 "$dir" 2>/dev/null || true; fi
+    fi
+    LOG="$dir/install.log"
+    if ! : >"$LOG" 2>/dev/null; then
+        LOG="/dev/null"
+        return 0
+    fi
+    log "onex installer, $(date -u '+%Y-%m-%dT%H:%M:%SZ' 2>/dev/null || true), mode $MODE"
+}
+
+check_tools() {
     need_cmd uname "It is part of every macOS and Linux system."
-    local target
-    target="$(detect_target)"
     need_cmd curl "Install curl with your system's package manager and run the installer again."
     need_cmd tar "Install tar with your system's package manager and run the installer again."
     need_cmd mktemp "Install coreutils with your system's package manager and run the installer again."
@@ -312,53 +845,272 @@ EOF
         fail "this installer needs sha256sum or shasum to verify downloads." \
             "Install coreutils (Linux) or perl (macOS ships shasum) and run the installer again."
     fi
+}
 
-    say "Platform: $target"
-    say "Installing $ONEX_PACKAGE $ONEX_VERSION (Python $ONEX_PYTHON) with uv"
+make_tmp() {
+    TMP_DIR="$(mktemp -d 2>/dev/null || mktemp -d -t omninode-onex)" ||
+        fail "could not create a temporary directory." "Check that TMPDIR (or /tmp) is writable."
+}
+
+# An installed onex of this version that starts, and whose python runs.
+works() {
+    local tool_python="$1"
+    [ -x "$BIN_DIR/onex" ] &&
+        "$BIN_DIR/onex" --version >/dev/null 2>&1 </dev/null &&
+        "$tool_python" -P -c "" >/dev/null 2>&1 </dev/null
+}
+
+# Whether Claude Code has the onex plugin switched on.
+delegation_on() {
+    local settings="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json"
+    [ -f "$settings" ] || return 1
+    grep -Eq '"onex(@omninode-tools(-dev)?|-delegation@onex-delegation-local)" *: *true' "$settings"
+}
+
+# Removes the installer's PATH lines, and the blank line it put before them.
+remove_path_lines() {
+    local file="$1"
+    [ -n "$file" ] && [ -f "$file" ] && grep -qxF "$PATH_MARK_START" "$file" || return 0
+    # A blank line is held back until the next line shows whether it is the
+    # one the installer put before its own lines.
+    awk -v start="$PATH_MARK_START" -v end="$PATH_MARK_END" '
+        skip { if ($0 == end) skip = 0; next }
+        $0 == start { skip = 1; blank = 0; next }
+        blank { print ""; blank = 0 }
+        $0 == "" { blank = 1; next }
+        { print }
+        END { if (blank) print "" }
+    ' "$file" >"$file.onex-new" && mv -f "$file.onex-new" "$file"
+    log "Removed the onex PATH lines from $file"
+}
+
+uninstall() {
+    local previous onex record_uv record_path
+    find_uv
+    if [ -z "$UV" ]; then
+        UV="$(command -v uv 2>/dev/null || true)"
+    fi
+    if [ -n "$UV" ]; then
+        previous="$(installed_version "$UV")"
+    else
+        previous=""
+    fi
+    if [ -z "$previous" ]; then
+        out "onex is not installed by this installer, so nothing was removed."
+        return 0
+    fi
+    BIN_DIR="$("$UV" tool dir --bin </dev/null)"
+    onex="$BIN_DIR/onex"
+    out "Installed version: onex $previous."
+    if delegation_on; then
+        if ! "$onex" delegation off --json >>"$LOG" 2>&1 </dev/null || delegation_on; then
+            fail "Claude Code delegation is still on and onex could not switch it off, so nothing was removed." \
+                "Open Claude Code, run /plugin and turn the onex plugin off, then run this command again."
+        fi
+        log "Switched Claude Code delegation off"
+    fi
+    out "" "Uninstalling onex"
+    draw_bar 10
+    if [ -f "$HOME/.onex/dashboard.json" ]; then
+        if ! "$onex" dashboard stop >>"$LOG" 2>&1 </dev/null; then
+            log "onex dashboard stop failed"
+        fi
+    fi
+    draw_bar 30
+    if ! run_with_bar 30 80 "$UV" tool uninstall "$ONEX_PACKAGE"; then
+        fail "uv could not remove onex $previous." "Run the same command again."
+    fi
+    record_uv="$(receipt_value uv)"
+    case "$record_uv" in
+        "$(private_uv_dir)"/uv)
+            rm -f "$record_uv"
+            rmdir "$(private_uv_dir)" "$(dirname "$(private_uv_dir)")" 2>/dev/null || true
+            log "Removed the uv the installer added: $record_uv"
+            ;;
+    esac
+    record_path="$(receipt_value path_file)"
+    remove_path_lines "$record_path"
+    rm -f "$HOME/.onex/install-receipt.json"
+    finish_bar
+    out "onex is uninstalled. Your settings in ~/.onex are kept."
+}
+
+install() {
+    local previous="" tool_python order added requirement launcher reported load_output
+    local replace_dashboard=0 log_mark
+    detect_target
     if [ "${ONEX_INSTALL_DRY_RUN:-0}" = "1" ]; then
-        say "Dry run: stopping before any download."
-        echo "target=$target"
-        echo "package=$ONEX_PACKAGE==$ONEX_VERSION"
+        out "Dry run: stopping before any download."
+        echo "target=$TARGET"
+        echo "package=$ONEX_PACKAGE==${ONEX_VERSION:-latest}"
         echo "build=--no-build"
         return 0
     fi
+    if [ -n "$ONEX_VERSION" ]; then
+        log "Version asked for: $ONEX_VERSION"
+    else
+        read_latest
+    fi
+    find_uv
+    if [ -n "$UV" ]; then
+        BIN_DIR="$("$UV" tool dir --bin </dev/null)"
+        previous="$(installed_version "$UV")"
+    fi
+    tool_python=""
+    if [ -n "$previous" ]; then
+        tool_python="$("$UV" tool dir </dev/null)/$ONEX_PACKAGE/bin/python"
+        out "Installed version: ${BOLD}onex $previous${RESET}."
+        if [ "$previous" = "$ONEX_VERSION" ] && works "$tool_python"; then
+            out "Version ${BOLD}$ONEX_VERSION${RESET} already installed"
+            return 0
+        fi
+        if [ "$previous" != "$ONEX_VERSION" ]; then
+            order="$("$tool_python" -P -c "$VERSION_ORDER_PROBE" "$previous" "$ONEX_VERSION" 2>/dev/null </dev/null || true)"
+            case "$order" in
+                newer)
+                    out "onex $previous is newer than $ONEX_VERSION, so nothing was changed." \
+                        "To move to the latest release, run:  onex update"
+                    return 0
+                    ;;
+                not-newer) ;;
+                *)
+                    fail "could not compare onex $previous with $ONEX_VERSION, so nothing was changed." \
+                        "To install $ONEX_VERSION anyway, first run:  $UV tool uninstall $ONEX_PACKAGE" \
+                        "then run this installer again."
+                    ;;
+            esac
+        fi
+        out ""
+    fi
 
-    TMP_DIR="$(mktemp -d 2>/dev/null || mktemp -d -t omninode-onex)" ||
-        fail "could not create a temporary directory." "Check that TMPDIR (or /tmp) is writable."
-    trap cleanup EXIT
+    out "Installing ${BOLD}onex${RESET} version: ${BOLD}$ONEX_VERSION${RESET}"
+    if [ "$TTY" = "1" ] && [ "$VERBOSE" != "1" ]; then
+        LIVE_BAR=1
+    fi
+    draw_bar 0
+    if [ -z "$UV" ]; then
+        get_uv
+        BIN_DIR="$("$UV" tool dir --bin </dev/null)"
+    fi
+    draw_bar 15
+    log "uv bin directory: $BIN_DIR"
+    check_conflicts
+    check_path_conflicts
+    tool_python="$("$UV" tool dir </dev/null)/$ONEX_PACKAGE/bin/python"
+    if [ -n "$previous" ] && [ "$previous" != "$ONEX_VERSION" ] && dashboard_running; then
+        replace_dashboard=1
+    fi
 
-    local uv bin_dir
-    uv="$(ensure_uv "$target")"
-    bin_dir="$("$uv" tool dir --bin)"
-    check_conflicts "$uv" "$bin_dir"
-
-    set -- tool install --python "$ONEX_PYTHON" --no-build
+    # OMN-25070: --no-progress keeps the package list on its own lines.
+    set -- tool install --no-progress --python "$ONEX_PYTHON" --no-build
     if [ -n "${ONEX_INSTALL_FIND_LINKS:-}" ]; then
         set -- "$@" --find-links "$ONEX_INSTALL_FIND_LINKS"
     fi
-    set -- "$@" "$ONEX_PACKAGE==$ONEX_VERSION"
-    if ! "$uv" "$@"; then
-        fail "uv could not install $ONEX_PACKAGE $ONEX_VERSION." \
-            "Check the messages above; a network error can be retried by running the installer again."
+    local receipt
+    receipt="${tool_python%/bin/python}/uv-receipt.toml"
+    if [ -n "$previous" ] && [ -f "$receipt" ] && ! "$tool_python" -P -c "" >/dev/null 2>&1 </dev/null; then
+        log "This onex cannot run, so packages added to it cannot be read."
+        ADDED_WARNING="1"
+    elif [ -n "$previous" ] && [ -f "$receipt" ]; then
+        added="$("$tool_python" -P -c "$ADDED_PACKAGES_PROBE" "$receipt" "$ONEX_PACKAGE" 2>&1 </dev/null)" ||
+            fail "a package added to onex cannot be carried over: $(printf '%s\n' "$added" | tail -n 1)" \
+                "Remove it first, then run this installer again and add it back. Nothing was changed."
+        while IFS= read -r requirement; do
+            [ -z "$requirement" ] || set -- "$@" --with "$requirement"
+        done <<EOF
+$added
+EOF
     fi
+    set -- "$@" "$ONEX_PACKAGE==$ONEX_VERSION"
+    draw_bar 25
+    log "Running: $UV $*"
+    log_mark=1
+    if [ -f "$LOG" ]; then
+        log_mark=$(($(awk 'END { print NR }' "$LOG") + 1))
+    fi
+    if ! run_with_bar 25 85 "$UV" "$@"; then
+        uv_failed "$log_mark"
+    fi
+    CHANGED=1
 
-    local launcher
+    draw_bar 85
     for launcher in $ONEX_LAUNCHERS; do
-        [ -x "$bin_dir/$launcher" ] || fail "the install finished but $bin_dir/$launcher is missing."
+        [ -x "$BIN_DIR/$launcher" ] || fail "the install finished but $BIN_DIR/$launcher is missing." \
+            "Report it at $SUPPORT_URL."
     done
-    local reported
-    reported="$("$bin_dir/onex" --version 2>&1)" ||
-        fail "onex was installed but 'onex --version' failed:" "$reported"
-    # --help loads every command's entry point, so it catches a command that
-    # cannot import, which --version alone does not.
-    local help_output
-    help_output="$("$bin_dir/onex" --help 2>&1)" ||
-        fail "onex was installed but 'onex --help' failed, so a command cannot load:" \
-            "$(printf '%s\n' "$help_output" | grep -E 'Error' | tail -n 1 | cut -c1-300)" \
+    reported="$("$BIN_DIR/onex" --version 2>&1 </dev/null)" || {
+        log "$reported"
+        fail "onex was installed but does not start." "Report it at $SUPPORT_URL."
+    }
+    log "Installed: $reported ($BIN_DIR/onex)"
+    draw_bar 90
+    load_output="$("$tool_python" -P -c "$COMMAND_LOAD_PROBE" 2>&1 </dev/null)" || {
+        log "$load_output"
+        fail "onex was installed but a command cannot load: $(printf '%s\n' "$load_output" | tail -n 1 | cut -c1-300)" \
             "Report it at $SUPPORT_URL; installing again will not fix it."
-    say "Installed: $reported ($bin_dir/onex)"
-    path_guidance "$bin_dir"
-    say "Done. Run 'onex' to open ONEX: use /config to set up a model, then type a task to delegate it."
+    }
+    if [ "$replace_dashboard" = "1" ]; then
+        restart_dashboard "$BIN_DIR/onex"
+    fi
+    draw_bar 95
+    add_to_path
+    write_receipt
+    finish_bar
+
+    case "$PATH_RESULT" in
+        added) out "Successfully added ${BOLD}onex${RESET} to \$PATH in $(tildify "$PATH_FILE")" ;;
+        told)
+            out "Add this line to $(tildify "$PATH_FILE"), then open a new terminal:" \
+                "    $PATH_LINE"
+            ;;
+    esac
+    if [ -n "$DASHBOARD_WARNING" ]; then
+        out "Your dashboard could not be restarted: $DASHBOARD_WARNING" \
+            "Run:  onex dashboard start"
+    fi
+    if [ -n "${ADDED_WARNING:-}" ]; then
+        out "Packages added to the earlier onex could not be read; add them again."
+    fi
+    show_logo
+    if [ -n "$previous" ]; then
+        if [ "$previous" = "$ONEX_VERSION" ]; then
+            out "Reinstalled onex $ONEX_VERSION. To start:"
+        else
+            out "Updated to onex $ONEX_VERSION. To start:"
+        fi
+        out "" "${BOLD}onex${RESET}          ${GREY}# Run command${RESET}"
+    else
+        out "onex includes delegation to your own models, to start:" "" \
+            "${BOLD}cd <project>${RESET}  ${GREY}# Open directory${RESET}" \
+            "${BOLD}onex${RESET}          ${GREY}# Sign in and start${RESET}"
+    fi
+    out ""
+    case "$PATH_RESULT" in
+        added | present) out "Open a new terminal first so onex is on your PATH." ;;
+    esac
+    out "For more information visit $DOCS_URL"
+}
+
+main() {
+    parse_args "$@"
+    if [ "$MODE" = "help" ]; then
+        show_help
+        return 0
+    fi
+    [ -n "${HOME:-}" ] || fail "HOME is not set."
+    start_log
+    check_tools
+    make_tmp
+    trap cleanup EXIT
+    trap on_interrupt INT TERM
+    if [ "$MODE" = "uninstall" ]; then
+        if [ "$TTY" = "1" ] && [ "$VERBOSE" != "1" ]; then
+            LIVE_BAR=1
+        fi
+        uninstall
+    else
+        install
+    fi
 }
 
 main "$@"
@@ -375,13 +1127,17 @@ class HandlerOnexInstallerRender:
         )
         values = {
             "@PACKAGE@": request.package,
-            "@VERSION@": request.version,
             "@PYTHON@": request.python,
             "@LAUNCHERS@": " ".join(request.launchers),
             "@UV_VERSION@": request.uv_version,
             "@UV_MIN_VERSION@": request.uv_min_version,
             "@UV_DOWNLOAD_BASE_URL@": request.uv_download_base_url,
+            "@INDEX_URL@": request.index_url,
+            "@DOCS_URL@": request.docs_url,
+            "@INSTALL_URL@": request.install_url,
+            "@INSTALL_LINE@": f"curl -fsSL {request.install_url} | bash",
             "@SUPPORT_URL@": request.support_url,
+            "@PINNED_VERSION@": request.version or "",
             "@UV_SHA256_CASES@": cases,
         }
         script = _TEMPLATE

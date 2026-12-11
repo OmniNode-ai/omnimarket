@@ -4,17 +4,18 @@
 
 Edge-triggered, as scripts/lab_alarm.py is: a subject is delivered when it ENTERS the alarm state and not
 again until its condition reads OK. An INDETERMINATE read neither clears nor starts an episode ("I could not
-tell" is not "it recovered"). The channel step is once per episode and a failure is a typed failure of the
-run; the ledger step is retried on every later request until the row lands, and a subject that clears and
-re-raises inside the overlay's window appends no second row. A condition the overlay routes to an owner
-also gets, once per episode under the same window, one push notice on the alert channel and one MSG row
-addressed to the owner lane, retried the same way. A request that does not write delivers nothing
-and keeps nothing.
+tell" is not "it recovered"). The channel step is once per episode: a subject is marked active only after a
+delivered post, so a failed post is a typed failure of the run and is posted again on the next request. The
+ledger step is retried on every later request until the row lands, and a subject that clears and re-raises
+inside the overlay's window appends no second row. A condition the overlay routes to an owner also gets, once
+per episode under the same window, one push notice on the alert channel and one MSG row addressed to the owner
+lane, retried the same way. A request that does not write delivers nothing and keeps nothing.
 """
 
 from __future__ import annotations
 
 import re
+import threading
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -39,8 +40,10 @@ from omnimarket.nodes.node_lab_alarm_deliver_effect.overlay import (
 )
 from omnimarket.nodes.node_lab_alarm_deliver_effect.protocols import (
     LedgerAppendError,
+    LedgerReadError,
     ProtocolAlarmChannel,
     ProtocolAlarmLedger,
+    ProtocolAlarmLedgerReader,
     ProtocolDeliveryStateStore,
 )
 
@@ -143,14 +146,26 @@ class HandlerLabAlarmDeliver:
         ledger: ProtocolAlarmLedger,
         state: ProtocolDeliveryStateStore,
         clock: Callable[[], datetime],
+        ledger_reader: ProtocolAlarmLedgerReader | None = None,
     ) -> None:
         self._overlay = overlay
+        # The ledger is the episode memory of last resort: a FRICTION row of the same class, condition and
+        # subject inside the dedupe window is never appended again, whatever the state store holds.
+        self._ledger_reader = ledger_reader
+        # One request at a time per process: the state read-modify-write and the read-then-append are one step.
+        self._lock = threading.Lock()
         self._channel = channel
         self._ledger = ledger
         self._state = state
         self._clock = clock
 
     def handle(
+        self, request: ModelLabAlarmDeliveryRequest
+    ) -> ModelLabAlarmDeliveryResult:
+        with self._lock:
+            return self._handle(request)
+
+    def _handle(
         self, request: ModelLabAlarmDeliveryRequest
     ) -> ModelLabAlarmDeliveryResult:
         if not request.write:
@@ -185,13 +200,28 @@ class HandlerLabAlarmDeliver:
             for key, entry in dict(loaded.get(_OWNER_PENDING, {})).items()
         }
         prefix = f"{request.condition}:"
-        cleared: tuple[str, ...] = ()
-        if request.outcome is EnumDeliveryCondition.OK:
-            cleared = tuple(key for key in active if key.startswith(prefix))
-            for key in cleared:
-                del active[key]
-
         steps: dict[str, ModelAlarmDelivery] = {}
+        cleared: list[str] = []
+        if request.outcome is EnumDeliveryCondition.OK:
+            for key in tuple(active):
+                if not key.startswith(prefix):
+                    continue
+                if request.recovery_detail:
+                    channel, channel_ref, failure = self._send(
+                        f"Recovered: {request.recovery_detail}"
+                    )
+                    steps[key] = ModelAlarmDelivery(
+                        key=key,
+                        channel=channel,
+                        channel_ref=channel_ref,
+                        ledger=EnumDeliveryStep.NOT_DUE,
+                        failure=failure,
+                    )
+                    if failure:
+                        continue
+                del active[key]
+                cleared.append(key)
+
         work: dict[str, dict[str, str]] = dict(pending)
         owner_work: dict[str, dict[str, str]] = dict(owner_pending)
         retried = tuple(pending)
@@ -205,8 +235,11 @@ class HandlerLabAlarmDeliver:
                         ledger=EnumDeliveryStep.NOT_DUE,
                     )
                     continue
-                active[key] = _iso(now)
                 channel, channel_ref, failure = self._post(alarm)
+                if channel is EnumDeliveryStep.DELIVERED:
+                    # Active only after a delivered post: a failed post leaves the subject
+                    # un-marked, so the next request posts it again.
+                    active[key] = _iso(now)
                 if key in pending:
                     ledger = EnumDeliveryStep.NOT_DUE
                 elif key in last_row:
@@ -326,7 +359,7 @@ class HandlerLabAlarmDeliver:
             condition=request.condition,
             outcome=outcome,
             deliveries=deliveries,
-            cleared=cleared,
+            cleared=tuple(cleared),
             retried=retried,
             state_kept=True,
             failure="; ".join(f"{d.key}: {d.failure}" for d in failed),
@@ -334,12 +367,14 @@ class HandlerLabAlarmDeliver:
 
     def _post(self, alarm: Any) -> tuple[EnumDeliveryStep, str, str]:
         settings = self._overlay.channel
-        receipt = self._channel.send(
-            category=settings.category,
-            text=settings.message_template.format(
+        return self._send(
+            settings.message_template.format(
                 condition=alarm.condition, subject=alarm.subject, detail=alarm.detail
-            ),
+            )
         )
+
+    def _send(self, text: str) -> tuple[EnumDeliveryStep, str, str]:
+        receipt = self._channel.send(category=self._overlay.channel.category, text=text)
         if receipt.delivered:
             return EnumDeliveryStep.DELIVERED, receipt.message_ref or "", ""
         return (
@@ -352,9 +387,27 @@ class HandlerLabAlarmDeliver:
         self, key: str, entry: Mapping[str, str], now: datetime
     ) -> tuple[EnumDeliveryStep, str, str]:
         settings = self._overlay.ledger
-        request_id = str(
-            uuid5(UUID(settings.request_namespace), f"{key}|{entry['raised_at']}")
-        )
+        # One id per subject per dedupe-window bucket, not per raise: two processes that both read an empty
+        # window still send the same id, and the ledger answers the second one duplicate.
+        raised = datetime.strptime(entry["raised_at"], _STAMP).replace(tzinfo=UTC)
+        bucket = int(raised.timestamp()) // (settings.dedupe_window_minutes * 60)
+        request_id = str(uuid5(UUID(settings.request_namespace), f"{key}|{bucket}"))
+        if self._ledger_reader is not None:
+            try:
+                present = self._ledger_reader.has_friction_since(
+                    friction_class=settings.friction_class,
+                    condition=_cell(entry["condition"]),
+                    subject=_cell(entry["subject"]),
+                    since=now - timedelta(minutes=settings.dedupe_window_minutes),
+                )
+            except LedgerReadError as exc:
+                return (
+                    EnumDeliveryStep.FAILED,
+                    request_id,
+                    f"ledger-read: {str(exc)[:_FAILURE_LIMIT]}",
+                )
+            if present:
+                return EnumDeliveryStep.SUPPRESSED, request_id, ""
         row = render_ledger_row(
             condition=entry["condition"],
             subject=entry["subject"],

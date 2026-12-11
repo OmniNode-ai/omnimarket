@@ -14,6 +14,7 @@ read, the cache) are data in configs/model_catalog.yaml.
 from __future__ import annotations
 
 import contextlib
+import importlib
 import json
 import os
 import stat
@@ -29,6 +30,9 @@ import yaml
 from pydantic import SecretStr
 
 from omnimarket.config.service_endpoints import service_endpoint_url
+from omnimarket.handlers.routing.byok_catalog_providers import (
+    load_byok_catalog_providers,
+)
 from omnimarket.handlers.routing.byok_model_listing import (
     ModelByokListedModel,
     ModelByokModelListing,
@@ -47,6 +51,8 @@ _PRICE_LIST_DIR = Path(__file__).resolve().parents[1] / "data" / "model_prices"
 
 #: Reads a URL within a timeout and returns its body; raises on any failure.
 FetchBytes = Callable[[str, float], bytes]
+
+_MODEL_SETUP = "omnimarket.nodes.node_model_setup_effect.handlers.handler_model_setup"
 
 
 class ModelsDevIndex(NamedTuple):
@@ -75,6 +81,15 @@ def catalog_config() -> Mapping[str, Any]:
     return document
 
 
+def models_dev_provider_id(provider: str) -> str | None:
+    """models.dev's id for an ONEX provider: the configured ``provider_ids``, else the
+    provider's own id when it is on the shipped models.dev list (OMN-26688)."""
+    mapped = catalog_config()["provider_ids"].get(provider)
+    if mapped:
+        return str(mapped)
+    return provider if provider in load_byok_catalog_providers() else None
+
+
 def _fetch(url: str, timeout: float) -> bytes:
     """models.dev through the delegation effect's contract transport."""
     from omnimarket.nodes.node_llm_delegation_call_effect.handlers import transport
@@ -89,7 +104,10 @@ def _fetch(url: str, timeout: float) -> bytes:
 
 
 def _index(document: Any) -> dict[tuple[str, str], Mapping[str, Any]]:
-    wanted = set(catalog_config()["provider_ids"].values())
+    wanted = {
+        *catalog_config()["provider_ids"].values(),
+        *load_byok_catalog_providers(),
+    }
     found: dict[tuple[str, str], Mapping[str, Any]] = {}
     if not isinstance(document, dict):
         return found
@@ -392,7 +410,7 @@ def models_dev_price_with_read_time(
     no models.dev id, models.dev does not list the model, or the entry states
     no input or output price.
     """
-    md_provider = catalog_config()["provider_ids"].get(provider)
+    md_provider = models_dev_provider_id(provider)
     if not md_provider:
         return None
     index = pricing_models_dev_index()
@@ -470,7 +488,7 @@ def catalog_entry(
     ``capabilities`` are what the provider or the user's own server stated;
     each one it states wins, and models.dev fills only the ones it left out.
     """
-    md_provider = catalog_config()["provider_ids"].get(provider)
+    md_provider = models_dev_provider_id(provider)
     metadata = index.models.get((md_provider, model_id)) if md_provider else None
     limit = metadata.get("limit") if metadata else None
     limit = limit if isinstance(limit, dict) else {}
@@ -623,6 +641,39 @@ def stored_status(
     return "failed", str(last_test.get("reason") or last_test.get("status") or "")
 
 
+def stored_status_by_model(
+    row: Mapping[str, Any], model_id: str
+) -> tuple[ModelStatus, str | None]:
+    """``model_id``'s status from its own last test, else from the provider's."""
+    own = next(
+        (
+            test
+            for test in row.get("model_tests") or ()
+            if isinstance(test, Mapping) and test.get("model") == model_id
+        ),
+        None,
+    )
+    last = row.get("last_test")
+    return stored_status(model_id, own or (last if isinstance(last, Mapping) else None))
+
+
+def stored_answered_by(row: Mapping[str, Any], model_id: str) -> str | None:
+    """The model that answered ``model_id``'s last passing test, when that was
+    another model: one of OpenRouter's routers (OMN-26620 AC111)."""
+    own = next(
+        (
+            test
+            for test in row.get("model_tests") or ()
+            if isinstance(test, Mapping) and test.get("model") == model_id
+        ),
+        None,
+    )
+    if own is None or own.get("status") != "passed":
+        return None
+    answered = own.get("answered_by")
+    return str(answered) if answered else None
+
+
 def stored_entries(
     rows: Iterable[Mapping[str, Any]],
     *,
@@ -638,6 +689,9 @@ def stored_entries(
     capabilities. OMN-23413: a model added by URL is one entry per server (the
     row's ``local_models``), each with its own server's last test.
     """
+    # Imported here: the routing module reads this catalogue's own modules.
+    from omnimarket.handlers.routing.local_byok_route import local_model_test_failed
+
     entries: list[ModelCatalogEntry] = []
     for row in rows:
         if not row.get("set_up"):
@@ -651,7 +705,7 @@ def stored_entries(
         if (
             deployment == "cloud"
             and not on_servers
-            and provider in catalog_config()["provider_ids"]
+            and models_dev_provider_id(provider) is not None
         ):
             listing = recalled_provider_listing(provider)
             if listing and listing.provider == provider and listing.outcome == "listed":
@@ -669,9 +723,23 @@ def stored_entries(
             else [(str(model), None, last) for model in row.get("models") or ()]
         )
         for model_id, url, tested in stored:
-            status, reason = stored_status(
-                model_id, tested if isinstance(tested, dict) else None
-            )
+            if url is None:
+                status, reason = stored_status_by_model(row, model_id)
+            else:
+                record = tested if isinstance(tested, dict) else None
+                status, reason = stored_status(model_id, record)
+                # OMN-26620 AC97: "Not working" is what routing skips, by the
+                # same check.
+                # Loaded on use: the setup module imports this catalogue.
+                local = importlib.import_module(_MODEL_SETUP).LOCAL_URL_PROVIDER
+                if provider == local:
+                    if local_model_test_failed(url, model_id, last_test=record or {}):
+                        status = "failed"
+                    elif status == "failed":
+                        status, reason = "untested", None
+            answered_by = stored_answered_by(row, model_id) if url is None else None
+            if answered_by in provider_models:
+                answered_by = provider_models[answered_by].name or answered_by
             if model_id in provider_models:
                 entry = listed_catalog_entry(
                     provider,
@@ -680,7 +748,13 @@ def stored_entries(
                     provider_label=label_of(provider, None),
                 )
                 entries.append(
-                    entry.model_copy(update={"status": status, "status_reason": reason})
+                    entry.model_copy(
+                        update={
+                            "status": status,
+                            "status_reason": reason,
+                            "router_answered_by": answered_by,
+                        }
+                    )
                 )
                 continue
             said = (servers or {}).get((provider, model_id, url or ""))
@@ -696,6 +770,11 @@ def stored_entries(
                     status=status,
                     status_reason=reason,
                     server_url=url,
-                ).model_copy(update={"provider_list_expired": expired})
+                ).model_copy(
+                    update={
+                        "provider_list_expired": expired,
+                        "router_answered_by": answered_by,
+                    }
+                )
             )
     return tuple(entries)

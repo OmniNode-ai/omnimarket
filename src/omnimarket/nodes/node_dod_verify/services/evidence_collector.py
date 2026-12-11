@@ -76,6 +76,7 @@ from omnimarket.enums.enum_dod_verify_execution_audience import (
 from omnimarket.enums.enum_dod_verify_unresolved_cause import (
     EnumDodVerifyUnresolvedCause,
 )
+from omnimarket.handlers.node_overlay_reader import NodeOverlayError
 from omnimarket.models.model_criteria_drift import (
     ModelCriteriaCheck,
 )
@@ -88,6 +89,7 @@ from omnimarket.models.model_local_done_gate_receipt import (
 from omnimarket.models.model_local_done_gate_receipt_store import (
     ProtocolLocalDoneGateReceiptSource,
     default_receipt_source,
+    missing_receipt_reason,
     receipt_reads_verified,
 )
 from omnimarket.nodes.node_dod_verify.handlers.dod_evidence_local_source import (
@@ -146,6 +148,7 @@ from omnimarket.nodes.node_dod_verify.services.ac_falsifier_checks import (
 )
 from omnimarket.nodes.node_dod_verify.services.behavior_check_execution import (
     command_failure,
+    scrub_broker_environment,
     scrub_database_environment,
 )
 from omnimarket.nodes.node_dod_verify.services.check_proof_class import (
@@ -179,6 +182,15 @@ from omnimarket.nodes.node_dod_verify.services.durable_evidence_gate import (
     default_contract_path,
     resolve_repo_contracts,
 )
+from omnimarket.nodes.node_dod_verify.services.gate_phase_trace import (
+    DISABLED_TRACE,
+    PHASE_BOUND_MARKER,
+    PHASE_CLONE_FRESHNESS,
+    PHASE_ITEM,
+    PHASE_TICKET_READ,
+    GatePhaseBoundExceeded,
+    GatePhaseTrace,
+)
 from omnimarket.nodes.node_dod_verify.services.integration_proof_budget import (
     integration_proof_ceiling_s,
 )
@@ -190,6 +202,16 @@ from omnimarket.nodes.node_dod_verify.services.product_clone import product_clon
 from omnimarket.nodes.node_dod_verify.services.released_evidence import (
     evaluate_released,
     parse_released_check_value,
+)
+from omnimarket.nodes.node_dod_verify.services.standard_ticket_contract import (
+    cutover_unreadable_refusal,
+    grandfathered_record,
+    is_grandfathered,
+    load_cutover,
+    schema_refusal,
+    scoped_item_refusal,
+    standard_ticket_refusals,
+    verified_repository,
 )
 from omnimarket.occ_evidence_probative_class import (
     EnumEvidenceProbativeClass,
@@ -459,6 +481,27 @@ _ALLOW_STALE_PRODUCT_CLONE_ENV = "DOD_VERIFY_ALLOW_STALE_PRODUCT_CLONE"
 # fast-forwarded before its verdict instead of being refused.
 _REFRESH_PRODUCT_CLONE_ENV = "DOD_VERIFY_REFRESH_PRODUCT_CLONE"
 
+
+def _is_read_only_fetch_failure(stderr: str) -> bool:
+    """True when git could not fetch because the clone's filesystem is read-only."""
+    return "read-only file system" in stderr.lower()
+
+
+def apply_execution_audience_defaults(
+    audience: EnumDodVerifyExecutionAudience,
+) -> None:
+    """Default the product-clone fast-forward on for the local Done gate (OMN-26725).
+
+    dev moves every 10 to 20 minutes, so a local check bound to a clone that is
+    one commit behind was skipped with PRODUCT_CLONE_NOT_FRESH. The collector
+    fast-forwards a clean, behind-only clone when this variable is set; nothing
+    set it. ``setdefault``: an explicit value, ``0`` included, wins. Hosted is
+    unchanged.
+    """
+    if audience is EnumDodVerifyExecutionAudience.LOCAL_DONE_GATE:
+        os.environ.setdefault(_REFRESH_PRODUCT_CLONE_ENV, "1")
+
+
 # OMN-20858: set by the OCC replay (``handler_occ_replay``) on the verifier it
 # runs against an already-merged head. The live ticket's criteria today are not
 # the criteria that head merged against, and the replay compares a head verdict
@@ -575,6 +618,35 @@ _UV_ENV_PREFIX = r"(?:env\s+(?:(?:-u\s+\S+|-\S+|\w+=\S*)\s+)*|(?:\w+=\S*\s+)+)?"
 _UV_INVOCATION_RE = re.compile(
     r"(?:^|[;&|(]\s*|\bthen\s+|\bdo\s+)" + _UV_ENV_PREFIX + r"uv\s", re.MULTILINE
 )
+
+
+# OMN-25856: a check whose command STARTS ``uv run [--frozen] onex `` would run the
+# venv's own ``onex``. That venv is built from this repo's uv.lock, which pins an
+# omnibase-infra older than the dispatch-guard fix, and every gate run builds a
+# new one, so repairing a host venv cannot help. The command runs through the
+# verifier's canonical wrapper instead; only the head of the command is matched.
+_UV_RUN_ONEX_RE = re.compile(r"^(\s*)uv\s+run\s+(?:--frozen\s+)?onex\s+(?=\S)")
+_CANONICAL_ONEX_WRAPPER = (
+    "env PYTHONDONTWRITEBYTECODE=1 ${OMNI_HOME:?}/omnibase_infra/scripts/onex"
+)
+_NODE_SUBCOMMAND_RE = re.compile(r"^node\s+(\S+)")
+_OMNIBASE_PATH_ARG = '--omnibase-path "${OMNI_HOME:?}"'
+
+
+def route_onex_through_canonical_wrapper(cmd_str: str) -> str:
+    """Rewrite a leading ``uv run [--frozen] onex`` into the canonical wrapper argv.
+
+    ``onex node <name>`` also gets ``--omnibase-path`` unless the command names
+    one. Any other command is returned unchanged.
+    """
+    head = _UV_RUN_ONEX_RE.match(cmd_str)
+    if head is None:
+        return cmd_str
+    rest = cmd_str[head.end() :]
+    node = _NODE_SUBCOMMAND_RE.match(rest)
+    if node is not None and "--omnibase-path" not in rest:
+        rest = f"{rest[: node.end()]} {_OMNIBASE_PATH_ARG}{rest[node.end() :]}"
+    return f"{head.group(1)}{_CANONICAL_ONEX_WRAPPER} {rest}"
 
 
 def _hermetic_sync_timeout_s() -> float:
@@ -766,9 +838,15 @@ _PNPM_INVOCATION_RE = re.compile(
 _LAB_WORK_INVOCATION_RE: Final[re.Pattern[str]] = re.compile(
     r"(?<![\w./-])onex\s+lab-work(?![\w-])"
 )
+# OMN-26878: any command check that runs ``onex`` (not only ``onex lab-work``) resolves it.
+_ONEX_INVOCATION_RE: Final[re.Pattern[str]] = re.compile(r"(?<![\w./-])onex(?![\w./-])")
 LAB_WORK_BUS_LANE_ENV: Final[str] = "ONEX_LAB_WORK_BUS_LANE"
 _VERIFIER_BUS_LANE_ENV: Final[str] = "ONEX_DOD_VERIFY_SCM_BUS_LANE"
 _VERIFIER_DEFAULT_BUS_LANE: Final[str] = "dev"
+# OMN-26121: the same item gets the directory it runs in as its workspace root in
+# ``OMNIBASE_PATH`` (what the CLI's ``--omnibase-path`` option reads), so the lane declaration
+# is found without every contract naming ``--omnibase-path``.
+LAB_WORK_WORKSPACE_ROOT_ENV: Final[str] = "OMNIBASE_PATH"
 
 # OMN-20768: a command check that runs ``gh pr ...`` or ``gh api ...`` gets the
 # local ``gh`` shim first on its PATH (see ``local_gh_reads``).
@@ -910,6 +988,9 @@ _EXACT_PNPM_VERSION_RE = re.compile(r"\d+\.\d+\.\d+")
 # its own dependencies for Python tests in a repo with no Python project.
 _NPM_TEST_RUNNER = "npm test -- --run"
 _NPM_INVOCATION_RE = re.compile(r"(?:^|[;&|(]\s*|\bthen\s+|\bdo\s+)npm\s", re.MULTILINE)
+# OMN-26927: a command check that runs pytest is memoised per collector run.
+_PYTEST_COMMAND_RE = re.compile(r"\bpytest\b")
+
 _BARE_PYTEST_RUNNER = "uv run --no-project --with pytest --with pyyaml python -m pytest"
 
 # Directory inside a stage holding the pinned-pnpm shim. Prefixed and kept out
@@ -2335,6 +2416,29 @@ class _SiblingCheckoutMissing(str):
     """Typed cwd refusal; a command's output cannot manufacture this cause."""
 
 
+def containment_roots(registry_root: str | Path) -> tuple[Path, Path]:
+    """The two resolved roots a check path may live under.
+
+    ``OMNI_HOME`` itself and ``OMNI_HOME/omni_worktrees``, each resolved. On a
+    host where ``omni_worktrees`` is a symlink to another volume the second root
+    is the symlink's target, so a worktree there passes while ``..`` and paths
+    outside both roots are still refused.
+    """
+    home = Path(registry_root)
+    return home.resolve(), (home / "omni_worktrees").resolve()
+
+
+def _outside_roots(candidate: Path, roots: tuple[Path, ...]) -> bool:
+    return not any(candidate.is_relative_to(root) for root in roots)
+
+
+def _roots_text(roots: tuple[Path, ...]) -> str:
+    return " or ".join(str(root) for root in roots)
+
+
+_CLONE_MISSING_MARKER = "cwd cannot resolve the contract's product clone"
+
+
 class EvidenceCollector:
     """Loads a ticket contract and runs dod_evidence checks.
 
@@ -2344,6 +2448,12 @@ class EvidenceCollector:
         results = collector.collect("OMN-9414")
         # results: list[ModelEvidenceCheckResult]
     """
+
+    # OMN-25856: phase lines and bounds of the local Done gate. Disabled until
+    # ``_collect_impl`` enables them for that audience; ``_gate_ended`` is the
+    # phase that ended the gate, after which no further item is started.
+    _trace: GatePhaseTrace = DISABLED_TRACE
+    _gate_ended: GatePhaseBoundExceeded | None = None
 
     def __init__(
         self,
@@ -2413,6 +2523,15 @@ class EvidenceCollector:
         # check in the same project reports the same typed non-result
         # instead of paying the whole install budget again to fail again.
         self._hermetic_node_envs: dict[Path, tuple[Path | None, str | None]] = {}
+        # OMN-26927: the outcome of a ``test_passes`` or pytest command check, per
+        # run. A contract whose criteria each bind the same test command paid for
+        # the whole run once per criterion. Keyed by the resolved command, cwd,
+        # PATH, node stage and timeout ceiling; each item still records its own
+        # evidence row, and a failing shared command fails every item that binds it.
+        self._command_outcomes: dict[
+            tuple[str, str | None, str, str | None, float],
+            tuple[bool, str, ModelCommandCheckFailure | None, bool],
+        ] = {}
         # OMN-15382: the dod_evidence item id currently being checked, set by
         # ``_check_evidence_item`` before it runs that item's checks. Read by
         # ``_lookup_pr_for_ticket`` / ``_lookup_repo_for_ticket`` to recover an
@@ -2518,6 +2637,7 @@ class EvidenceCollector:
         execution_audience: EnumDodVerifyExecutionAudience = (
             EnumDodVerifyExecutionAudience.HOSTED
         ),
+        full_contract_path: str | None = None,
     ) -> list[ModelEvidenceCheckResult]:
         """Load an explicit contract or the ticket's product-repository contracts.
 
@@ -2526,9 +2646,15 @@ class EvidenceCollector:
         it, return one failed CONTRACT_MISSING result without consulting
         onex_change_control or fetching or materializing an OCC worktree.
         """
+        apply_execution_audience_defaults(execution_audience)
         self._durable_gate_inputs = None
         if contract_path is not None:
-            return self._collect_impl(ticket_id, contract_path, execution_audience)
+            return self._collect_impl(
+                ticket_id,
+                contract_path,
+                execution_audience,
+                full_contract_path=full_contract_path,
+            )
 
         repo_results = self._collect_repo_governed(ticket_id, execution_audience)
         if repo_results is not None:
@@ -2650,9 +2776,40 @@ class EvidenceCollector:
                 ticket_id,
                 resolved.detail,
             )
-            return None
+            return self._collect_merged_pr_repo_contracts(ticket_id, execution_audience)
 
         governing = sorted(resolved, key=lambda engaged: engaged.pr.repo)
+        results = self._run_governing_contracts(
+            ticket_id,
+            execution_audience,
+            [
+                (
+                    engaged.pr.repo,
+                    engaged.pr.pr_number,
+                    engaged.pr.merge_commit_sha,
+                    dict(engaged.contract),
+                )
+                for engaged in governing
+            ],
+        )
+        self._durable_gate_inputs = ModelDurableEvidenceGateRunCommand(
+            ticket_id=ticket_id,
+            contract=dict(governing[0].contract),
+            merged_prs=self._repo_merged_prs,
+        )
+        return results
+
+    def _run_governing_contracts(
+        self,
+        ticket_id: str,
+        execution_audience: EnumDodVerifyExecutionAudience,
+        governing: list[tuple[str, int, str, dict[str, Any]]],
+    ) -> list[ModelEvidenceCheckResult]:
+        """Run the checks of each ``(repo, pr_number, commit, contract)`` entry.
+
+        One verdict per repository, kept apart by repository name when more than
+        one contract governs.
+        """
         multi = len(governing) > 1
         results: list[ModelEvidenceCheckResult] = []
         groups: list[
@@ -2665,26 +2822,25 @@ class EvidenceCollector:
         pin_parts: list[tuple[str, ModelCriteriaPins]] = []
         first_criteria_read: ModelTicketCriteriaRead | None = None
         any_delegated = False
-        for engaged in governing:
-            pr = engaged.pr
+        for repo, pr_number, commit_sha, contract in governing:
             logger.info(
-                "Resolved %s contract for %s from %s#%d at merge %s",
-                pr.repo,
+                "Resolved %s contract for %s from %s#%d at %s",
+                repo,
                 ticket_id,
-                pr.repo,
-                pr.pr_number,
-                pr.merge_commit_sha,
+                repo,
+                pr_number,
+                commit_sha,
             )
             item_results = self._collect_impl(
                 ticket_id,
                 None,
                 execution_audience,
                 loaded_contract=(
-                    dict(engaged.contract),
-                    _repo_contract_subject(pr.repo, pr.merge_commit_sha, ticket_id),
+                    dict(contract),
+                    _repo_contract_subject(repo, commit_sha, ticket_id),
                 ),
             )
-            name = pr.repo.split("/", 1)[-1]
+            name = repo.split("/", 1)[-1]
             if self.contract_subject is not None:
                 groups.append((self.contract_subject, list(item_results)))
             if self._criteria_pins is not None:
@@ -2722,12 +2878,145 @@ class EvidenceCollector:
             self.contract_groups = groups
         elif subjects:
             self.contract_subject = subjects[0]
-        self._durable_gate_inputs = ModelDurableEvidenceGateRunCommand(
-            ticket_id=ticket_id,
-            contract=dict(governing[0].contract),
-            merged_prs=self._repo_merged_prs,
-        )
         return results
+
+    def _collect_merged_pr_repo_contracts(
+        self,
+        ticket_id: str,
+        execution_audience: EnumDodVerifyExecutionAudience,
+    ) -> list[ModelEvidenceCheckResult] | None:
+        """OMN-25366: the contract of the repository a ticket's merged PR landed in.
+
+        Reached only when :func:`resolve_repo_contracts` engaged nothing: no
+        repository's default branch carried a contract for the ticket, or the
+        deciding PR's head ran no ``repo-evidence / dod-verify`` check. That
+        resolution answers the Done gate's question (has the repository adopted
+        the repo-evidence path); this one answers the closeout's (what does the
+        ticket's contract say, wherever its merged PR lives).
+
+        Every merged PR naming the ticket in any product clone is listed. Per
+        repository, the newest PR's merge commit is read first, then the head of
+        the repository's default branch. A contract found runs through the node's
+        own checks, so the verdict stays the contract's; the durable gate is not
+        run on this path, because it never resolved the repository. When none is
+        found the result is CONTRACT_MISSING naming which of the two it is: no
+        merged PR, or a merged PR in a repository holding no contract for it.
+        """
+        listed = self._github_lookup(
+            ModelDodEvidenceGithubLookupCommand(
+                operation=EnumDodEvidenceGithubOperation.LIST_TICKET_MERGED_PRS,
+                ticket_id=ticket_id,
+            )
+        )
+        if not listed.resolved:
+            return [self._repo_contract_refusal(ticket_id, listed.detail or "")]
+        if not listed.merged_prs:
+            return [
+                self._contract_missing_result(
+                    ticket_id,
+                    f"no merged pull request names {ticket_id} in any product "
+                    "repository clone.",
+                )
+            ]
+        by_repo: dict[str, list[ModelTicketMergedPr]] = {}
+        for pr in listed.merged_prs:
+            by_repo.setdefault(pr.repo, []).append(pr)
+        found: list[tuple[str, int, str, dict[str, Any]]] = []
+        absent: list[str] = []
+        for repo in sorted(by_repo):
+            prs = sorted(by_repo[repo], key=lambda p: (p.merged_at, p.pr_number))
+            prs.reverse()
+            hit: tuple[str, int, str, dict[str, Any]] | None = None
+            for pr in prs:
+                read = self._read_repo_contract(repo, pr.merge_commit_sha, ticket_id)
+                if read.status is EnumRepoContractReadStatus.ABSENT:
+                    continue
+                if read.status is not EnumRepoContractReadStatus.FOUND or (
+                    read.contract is None
+                ):
+                    return [
+                        self._repo_contract_refusal(
+                            ticket_id,
+                            f"{repo}#{pr.pr_number} at merge {pr.merge_commit_sha}: "
+                            f"contract read is {read.status.value} "
+                            f"({read.error or 'no contract returned'}).",
+                        )
+                    ]
+                hit = (repo, pr.pr_number, pr.merge_commit_sha, dict(read.contract))
+                break
+            if hit is None:
+                head = self._github_lookup(
+                    ModelDodEvidenceGithubLookupCommand(
+                        operation=(
+                            EnumDodEvidenceGithubOperation.READ_REPO_DEFAULT_BRANCH_CONTRACT
+                        ),
+                        repo=repo,
+                        ticket_id=ticket_id,
+                    )
+                )
+                head_read = head.repo_contract
+                if (
+                    head_read is None
+                    or head_read.status is EnumRepoContractReadStatus.ERROR
+                ):
+                    detail = head_read.error if head_read else None
+                    return [
+                        self._repo_contract_refusal(
+                            ticket_id,
+                            f"{repo} default branch: "
+                            f"{detail or 'contract read returned nothing'}.",
+                        )
+                    ]
+                if (
+                    head_read.status is EnumRepoContractReadStatus.FOUND
+                    and head_read.contract
+                ):
+                    hit = (
+                        repo,
+                        prs[0].pr_number,
+                        head.read_commit_sha,
+                        dict(head_read.contract),
+                    )
+            if hit is None:
+                absent.append(
+                    f"{repo}#{prs[0].pr_number} merged at {prs[0].merge_commit_sha[:12]}"
+                )
+                continue
+            named = hit[3].get("ticket_id")
+            if named is not None and named != ticket_id:
+                return [
+                    self._repo_contract_refusal(
+                        ticket_id,
+                        f"{hit[0]}: contract names ticket_id {named!r}, not "
+                        f"{ticket_id}; correct the ticket binding.",
+                    )
+                ]
+            found.append(hit)
+        if not found:
+            return [
+                self._contract_missing_result(
+                    ticket_id,
+                    "merged pull request(s) name the ticket but their repository "
+                    f"holds no contracts/{ticket_id}.yaml at the merge commit or on "
+                    f"its default branch: {'; '.join(absent)}.",
+                )
+            ]
+        return self._run_governing_contracts(ticket_id, execution_audience, found)
+
+    @staticmethod
+    def _contract_missing_result(
+        ticket_id: str, reason: str
+    ) -> ModelEvidenceCheckResult:
+        return ModelEvidenceCheckResult(
+            evidence_id="contract",
+            description=f"No product-repository contract found for {ticket_id}",
+            status=EnumEvidenceCheckStatus.FAILED,
+            message=(
+                "CONTRACT_MISSING: no product repository carries "
+                f"contracts/{ticket_id}.yaml in a merged pull request for "
+                f"{ticket_id}; onex_change_control is not consulted. Reason: {reason}"
+            ),
+        )
 
     @staticmethod
     def _repo_contract_refusal(ticket_id: str, detail: str) -> ModelEvidenceCheckResult:
@@ -2768,16 +3057,23 @@ class EvidenceCollector:
         goal_id: UUID | None = None,
         contract_schema_version: str | None = None,
         loaded_contract: tuple[dict[str, Any], ModelDodContractSubject] | None = None,
+        full_contract_path: str | None = None,
     ) -> list[ModelEvidenceCheckResult]:
         """Load contract and run all dod_evidence checks (worktree-agnostic core).
 
         Args:
             ticket_id: Linear ticket ID (e.g. OMN-1234).
             contract_path: Explicit path to contract YAML. If None, auto-detect.
+            full_contract_path: The complete head contract, which the standard-ticket
+                rules read when ``contract_path`` is a scoped copy (OMN-23771).
 
         Returns:
             One ModelEvidenceCheckResult per dod_evidence item.
         """
+        self._trace = GatePhaseTrace(
+            enabled=execution_audience is EnumDodVerifyExecutionAudience.LOCAL_DONE_GATE
+        )
+        self._gate_ended = None
         self.acceptance_summary = None
         self.contract_subject = None
         self.contract_groups = []
@@ -2850,6 +3146,15 @@ class EvidenceCollector:
         failure = contract_structure_failure(ticket_id, raw, path)
         if failure is not None:
             return [failure]
+        standard_refusals, standard_record = self._standard_ticket_verdict(
+            ticket_id,
+            raw,
+            path,
+            full_contract_path,
+            judged=inline_items is None,
+        )
+        if standard_refusals:
+            return standard_refusals
         dod_items = raw["dod_evidence"]
 
         # OMN-20153: the author's own accepted falsifiers become evidence items
@@ -2863,7 +3168,12 @@ class EvidenceCollector:
         # in it, so no marker may retire one, whatever ids coincide.
         declared_count = len(dod_items)
         if inline_items is None:
-            self._begin_criteria_check(ticket_id, raw, dod_items, execution_audience)
+            try:
+                self._begin_criteria_check(
+                    ticket_id, raw, dod_items, execution_audience
+                )
+            except GatePhaseBoundExceeded as exc:
+                self._gate_ended = exc
             derived_items, self.acceptance_summary = derive_falsifier_items(
                 raw,
                 dod_items,
@@ -2943,7 +3253,7 @@ class EvidenceCollector:
                 continue
             if index < declared_count and (id_at[index] or None) in target_ids:
                 continue
-            executed[index] = self._execute_item(
+            executed[index] = self._execute_item_in_phase(
                 item,
                 ticket_id,
                 path,
@@ -3086,7 +3396,7 @@ class EvidenceCollector:
                 # execute it now so its own verdict stands, and say loudly why
                 # the marker did not retire it (OMN-15390 remediation — the
                 # anti-laundering rule). Never a silent pass.
-                group = self._execute_item(
+                group = self._execute_item_in_phase(
                     item,
                     ticket_id,
                     path,
@@ -3181,7 +3491,78 @@ class EvidenceCollector:
                 )
             results = stamped
 
+        if standard_record is not None:
+            results.append(standard_record)
         return results
+
+    def _standard_ticket_verdict(
+        self,
+        ticket_id: str,
+        raw: dict[str, Any],
+        path: Path | None,
+        full_contract_path: str | None,
+        *,
+        judged: bool,
+    ) -> tuple[list[ModelEvidenceCheckResult], ModelEvidenceCheckResult | None]:
+        """The standard-ticket rules for the loaded contract (OMN-23771), no network read.
+
+        Returns ``(refusals, grandfathered record)``. Off until the node's overlay
+        names a cutover, and never applied to a goal-scoped inline run. The complete
+        head contract is ``full_contract_path`` when given, else the loaded contract;
+        the loaded contract, a scoped copy or not, is what the checks run from.
+        """
+        if not judged:
+            return [], None
+        try:
+            cutover = load_cutover()
+        except NodeOverlayError as exc:
+            return [cutover_unreadable_refusal(ticket_id, exc)], None
+        if cutover is None:
+            return [], None
+        full: dict[str, Any] = raw
+        full_path = path
+        subject = self.contract_subject
+        if full_contract_path is not None:
+            full_path = Path(full_contract_path)
+            if not full_path.exists():
+                return [
+                    schema_refusal(
+                        ticket_id,
+                        f"the full contract file {full_contract_path} was not found",
+                    )
+                ], None
+            loaded_full = self._load_yaml(full_path)
+            if loaded_full is None:
+                return [
+                    schema_refusal(
+                        ticket_id,
+                        self.contract_load_error
+                        or f"YAML parse error in {full_contract_path}",
+                    )
+                ], None
+            if loaded_full.get("ticket_id") != ticket_id:
+                return [
+                    schema_refusal(
+                        ticket_id,
+                        "the full contract names ticket "
+                        f"{loaded_full.get('ticket_id')!r}, not {ticket_id!r}",
+                    )
+                ], None
+            full = loaded_full
+            subject = resolve_contract_subject(full_path)
+        repository = verified_repository(
+            full_path, subject.repository if subject is not None else None
+        )
+        refusals = standard_ticket_refusals(ticket_id, full, cutover, repository)
+        if refusals:
+            return refusals, None
+        if full is not raw:
+            scoped_refusal = scoped_item_refusal(ticket_id, raw, full)
+            if scoped_refusal is not None:
+                return [scoped_refusal], None
+        if is_grandfathered(ticket_id, cutover):
+            return [], grandfathered_record(ticket_id, cutover)
+        return [], None
 
     def collect_inline(
         self,
@@ -3314,6 +3695,25 @@ class EvidenceCollector:
             item_id=item_id,
         )
 
+    def _local_done_gate_receipt_absence(self, ticket_id: str, item_id: str) -> str:
+        """Why ``_local_done_gate_receipt_for`` found no receipt (OMN-26725)."""
+        subject = self.contract_subject
+        sha = subject.commit_sha if subject is not None else None
+        source = self._local_done_gate_receipts
+        if source is None:
+            source = default_receipt_source()
+        if source is None:
+            return (
+                "no receipt store is readable: neither ONEX_STATE_DIR nor "
+                "ONEX_STATE_ROOT is set in the verifier's environment"
+            )
+        return missing_receipt_reason(
+            source.receipts_for(ticket_id),
+            ticket_id=ticket_id,
+            contract_sha=sha,
+            item_id=item_id,
+        )
+
     def _execute_item(
         self,
         item: Any,
@@ -3386,7 +3786,11 @@ class EvidenceCollector:
                             "NOT_EVALUATED [local_done_gate] -- hosted "
                             "node_dod_verify is not an authorized consumer; "
                             "the local Done gate must execute this item and "
-                            "persist its result."
+                            "persist its result. No receipt cleared it: "
+                            + self._local_done_gate_receipt_absence(
+                                ticket_id, skipped_label
+                            )
+                            + "."
                         ),
                     )
                 ]
@@ -3438,6 +3842,11 @@ class EvidenceCollector:
             if isinstance(item, dict):
                 results.extend(self._live_pr_checks_for_item(item, ticket_id, path))
             results = self._apply_must_fail_control(item, ticket_id, path, results)
+            cleared = self._clear_clone_missing_from_receipt(
+                item, ticket_id, results, execution_audience
+            )
+            if cleared is not None:
+                return cleared
             return self._demote_non_probative(item, results)
         except Exception as exc:
             item_id = item.get("id") if isinstance(item, dict) else None
@@ -3460,6 +3869,119 @@ class EvidenceCollector:
                     ),
                 )
             ]
+
+    def _clear_clone_missing_from_receipt(
+        self,
+        item: Any,
+        ticket_id: str,
+        results: list[ModelEvidenceCheckResult],
+        execution_audience: EnumDodVerifyExecutionAudience,
+    ) -> list[ModelEvidenceCheckResult] | None:
+        """OMN-27222: clear a hosted item that failed only for a missing clone.
+
+        The runtime image holds few repositories, so a contract whose product
+        repository is absent fails with ``_CLONE_MISSING_MARKER``. When every
+        failing result of the item carries that marker, a VERIFIED local Done
+        gate receipt for this ticket, item id and the contract sha this run
+        resolved clears it, with the receipt cited. No receipt, another sha, or
+        any other failure leaves the results untouched (None).
+        """
+        if (
+            execution_audience is not EnumDodVerifyExecutionAudience.HOSTED
+            or not isinstance(item, dict)
+            or not results
+        ):
+            return None
+        failed = [r for r in results if r.status is EnumEvidenceCheckStatus.FAILED]
+        if not failed or any(
+            _CLONE_MISSING_MARKER not in (r.message or "") for r in failed
+        ):
+            return None
+        first = results[0]
+        if first.status is not EnumEvidenceCheckStatus.FAILED:
+            return None
+        receipt = self._local_done_gate_receipt_for(ticket_id, first.evidence_id)
+        if receipt is None:
+            return None
+        return [
+            first.model_copy(
+                update={
+                    "status": EnumEvidenceCheckStatus.VERIFIED,
+                    "message": (
+                        "VERIFIED [local_done_gate receipt] -- the contract's "
+                        "product clone is not in this runtime; local Done gate "
+                        f"run {receipt.run_id} on {receipt.host} read this item "
+                        f"verified at contract {receipt.contract_sha}."
+                    ),
+                }
+            )
+        ]
+
+    def _gate_phase_result(
+        self, label: str, description: str, *, started: bool
+    ) -> ModelEvidenceCheckResult:
+        """The typed, blocking result of an item the gate's phase bound ended."""
+        ended = self._gate_ended
+        assert ended is not None
+        what = (
+            f"{PHASE_BOUND_MARKER} phase={ended.phase} "
+            f"elapsed={ended.elapsed_s:.1f}s bound={ended.bound_s:g}s."
+        )
+        message = (
+            f"{what} This item's phase ended the local Done gate; it never "
+            "completed, so this is not a statement about the ticket."
+            if started
+            else f"{what} The local Done gate ended before this item started, "
+            "so it was NOT run and this is not a statement about the ticket."
+        )
+        return ModelEvidenceCheckResult(
+            evidence_id=label,
+            description=description,
+            status=EnumEvidenceCheckStatus.SKIPPED,
+            unverifiable_cause=EnumEvidenceUnverifiableCause.GATE_PHASE_BOUND_EXCEEDED,
+            message=message + " This still blocks a Done-flip.",
+        )
+
+    def _execute_item_in_phase(
+        self,
+        item: Any,
+        ticket_id: str,
+        path: Path | None,
+        index: int,
+        execution_audience: EnumDodVerifyExecutionAudience,
+        goal_id: UUID | None,
+        contract_schema_version: str | None,
+    ) -> list[ModelEvidenceCheckResult]:
+        """``_execute_item`` as one traced, bounded phase of the local Done gate.
+
+        A phase past its bound ends the gate with a typed result naming it; every
+        later item is reported unstarted, never as a pass (OMN-25856).
+        """
+        item_id = item.get("id") if isinstance(item, dict) else None
+        label = (
+            item_id
+            if isinstance(item_id, str) and item_id
+            else f"dod_evidence[{index}]"
+        )
+        description = (
+            str(item.get("description", label)) if isinstance(item, dict) else label
+        )
+        if self._gate_ended is not None:
+            return [self._gate_phase_result(label, description, started=False)]
+        try:
+            with self._trace.phase(f"item:{label}", PHASE_ITEM):
+                return self._execute_item(
+                    item,
+                    ticket_id,
+                    path,
+                    index,
+                    execution_audience,
+                    goal_id,
+                    contract_schema_version,
+                )
+        except GatePhaseBoundExceeded as exc:
+            self._gate_ended = exc
+            return [self._gate_phase_result(label, description, started=True)]
 
     def _read_disposition_receipts(
         self,
@@ -4057,7 +4579,8 @@ class EvidenceCollector:
         ):
             self._criteria_delegated = True
             return
-        self._criteria_read_before = self._criteria_reader().read(ticket_id)
+        with self._trace.phase(f"ticket_read:{ticket_id}", PHASE_TICKET_READ):
+            self._criteria_read_before = self._criteria_reader().read(ticket_id)
 
     def finish_criteria_check(self) -> ModelCriteriaCheck | None:
         """OMN-20858: read the ticket again after the checks and compare.
@@ -4348,7 +4871,10 @@ class EvidenceCollector:
                         )
                     )
                 ):
-                    resolution = self._assess_product_clone(run_cwd)
+                    with self._trace.phase(
+                        f"clone_freshness:{run_cwd}", PHASE_CLONE_FRESHNESS
+                    ):
+                        resolution = self._assess_product_clone(run_cwd)
                     if (
                         resolution.freshness
                         is not EnumProductCloneFreshness.NOT_APPLICABLE
@@ -4704,14 +5230,15 @@ class EvidenceCollector:
         anchor = contract_tree.resolve() if relative and contract_tree else None
         candidate = (anchor / rendered if anchor else Path(rendered)).resolve()
 
-        omni_home = os.environ.get("OMNI_HOME")
-        if omni_home:
-            base = Path(omni_home).resolve()
+        home_env = os.environ.get("OMNI_HOME")
+        if home_env:
+            roots = containment_roots(home_env)
+            base = roots[0]
             in_own_tree = anchor is not None and candidate.is_relative_to(anchor)
-            if not in_own_tree and not candidate.is_relative_to(base):
+            if not in_own_tree and _outside_roots(candidate, roots):
                 return None, (
                     f"cwd escapes OMNI_HOME containment: {cwd_template!r} "
-                    f"resolved to {candidate}"
+                    f"resolved to {candidate}, outside {_roots_text(roots)}"
                 )
 
             sibling = re.fullmatch(
@@ -5786,7 +6313,21 @@ class EvidenceCollector:
         remote, branch = upstream.split("/", 1)
 
         rc, _out, stderr = self._run_git(cwd_path, "fetch", "--quiet", remote, branch)
-        if rc != 0:
+        if rc != 0 and _is_read_only_fetch_failure(stderr):
+            # OMN-26725: a read-only product mount (the dev runtime mounts every
+            # clone ``ro``) can never take a fetch, so the fetch cannot be the
+            # freshness test there. The host's canonical-clone sync keeps the
+            # remote-tracking ref current, and HEAD..<upstream> below still
+            # refuses a clone that is behind it. Only a failure that is not a
+            # read-only filesystem stays UNKNOWN.
+            logger.warning(
+                "OMN-26725: %s is read-only, so the fetch of %s cannot run; "
+                "measuring HEAD against the host-synced %s as it stands.",
+                repo_root,
+                upstream,
+                upstream,
+            )
+        elif rc != 0:
             return ModelProductCloneResolution(
                 repo_root=repo_root,
                 freshness=EnumProductCloneFreshness.UNKNOWN,
@@ -5847,7 +6388,17 @@ class EvidenceCollector:
         tree, a diverged HEAD (local commits upstream lacks) and a failed
         merge leave the clone as it was, and the caller then measures and
         refuses it as before.
+
+        The canonical registry-root omnimarket clone is never moved here: the
+        OMN-14060 drift guard compares the dispatch venv's installed commit with
+        that clone's HEAD, so a mid-run move would trip it.
         """
+        registry_root = os.environ.get("OMNI_HOME", "").strip()
+        if registry_root:
+            canonical = os.path.realpath(os.path.join(registry_root, "omnimarket"))
+            rc, top, _stderr = self._run_git(cwd_path, "rev-parse", "--show-toplevel")
+            if rc == 0 and os.path.realpath(top) == canonical:
+                return False
         rc, dirty, _stderr = self._run_git(cwd_path, "status", "--porcelain")
         if rc != 0 or dirty:
             return False
@@ -6592,6 +7143,10 @@ class EvidenceCollector:
         if placeholder_err is not None:
             return False, placeholder_err
 
+        # OMN-25856: ``uv run [--frozen] onex ...`` runs the canonical wrapper, not the
+        # per-check venv's own (stale-pinned) onex.
+        cmd_str = route_onex_through_canonical_wrapper(cmd_str)
+
         # OMN-14637: when the evidence item is bound to a CONFIRMED-MERGED PR,
         # re-anchor any live-OPEN-state gate to the merged terminal state so a
         # normal, successful merge (head branch deleted, ``.state`` → MERGED) no
@@ -6666,6 +7221,23 @@ class EvidenceCollector:
                 ]
             )
             run_cwd = str(node_stage_path)
+
+        # OMN-26878: a check that runs ``onex`` finds it where the verifier's own
+        # interpreter lives. The verifier runs under a minimal PATH on some hosts (the
+        # integration proof failed on h201 with ``onex`` unresolvable), and the console
+        # script is installed beside the interpreter that runs this code. Bound before the
+        # shape guard so the guard and the command resolve against the same PATH; a PATH
+        # that already resolves ``onex`` is left alone.
+        if _ONEX_INVOCATION_RE.search(cmd_str) is not None:
+            base_path = (
+                staged_path if staged_path is not None else os.environ.get("PATH", "")
+            )
+            onex_bin = Path(sys.executable).parent
+            if (
+                shutil.which("onex", path=base_path) is None
+                and (onex_bin / "onex").is_file()
+            ):
+                staged_path = os.pathsep.join([str(onex_bin), base_path])
 
         # OMN-15382: reject prose masquerading as a command BEFORE ever
         # shelling out (see module-level comment above
@@ -6776,6 +7348,10 @@ class EvidenceCollector:
                 run_env[LAB_WORK_BUS_LANE_ENV] = (
                     os.environ.get(_VERIFIER_BUS_LANE_ENV) or _VERIFIER_DEFAULT_BUS_LANE
                 )
+            # OMN-26121: and its workspace root; a root the caller set stays, and so does an
+            # --omnibase-path flag in the command (the flag beats the environment).
+            if not run_env.get(LAB_WORK_WORKSPACE_ROOT_ENV):
+                run_env[LAB_WORK_WORKSPACE_ROOT_ENV] = run_cwd or os.getcwd()
 
         # OMN-20768: a command that reads PR facts through ``gh`` runs against a
         # shim that answers the clone-held shapes locally (see local_gh_reads).
@@ -6801,11 +7377,57 @@ class EvidenceCollector:
             run_env = scrub_database_environment(
                 run_env if run_env is not None else os.environ
             )
+            # OMN-26725: the verifier's broker login is withheld the same way, except
+            # from a lab-work item, which reaches the bus with it.
+            if _LAB_WORK_INVOCATION_RE.search(cmd_str) is None:
+                run_env = scrub_broker_environment(run_env)
 
         # OMN-26725: an integration proof declares its own wait; every other
         # command keeps the global ceiling, and the dispatch budget still clamps.
         proof_ceiling_s = integration_proof_ceiling_s(cmd_str)
         timeout_s = clamp_to_budget(max(_check_timeout_s(), proof_ceiling_s or 0.0))
+        outcome_key: tuple[str, str | None, str, str | None, float] | None = None
+        if (
+            check.get("check_type") == "test_passes"
+            or _PYTEST_COMMAND_RE.search(cmd_str) is not None
+        ):
+            outcome_key = (
+                cmd_str,
+                run_cwd,
+                (run_env if run_env is not None else os.environ).get("PATH", ""),
+                str(node_stage_path) if node_stage_path is not None else None,
+                # The unclamped ceiling: a different ceiling can change the verdict
+                # (a timeout), so it is part of the key; the clamped value shrinks
+                # every call and would defeat the memo.
+                max(_check_timeout_s(), proof_ceiling_s or 0.0),
+            )
+            remembered = self._command_outcomes.get(outcome_key)
+            if remembered is not None:
+                ok, message, failure, budget_exceeded = remembered
+                self._last_command_failure = failure
+                self._last_check_budget_exceeded = budget_exceeded
+                return ok, message
+        outcome = self._execute_command_check(
+            cmd_str, run_cwd, run_env, timeout_s, interpreter_routed
+        )
+        if outcome_key is not None and not budget_exhausted():
+            self._command_outcomes[outcome_key] = (
+                outcome[0],
+                outcome[1],
+                self._last_command_failure,
+                self._last_check_budget_exceeded,
+            )
+        return outcome
+
+    def _execute_command_check(
+        self,
+        cmd_str: str,
+        run_cwd: str | None,
+        run_env: dict[str, str] | None,
+        timeout_s: float,
+        interpreter_routed: bool,
+    ) -> tuple[bool, str]:
+        """Run one resolved command and classify its outcome (OMN-26927 split)."""
         start = time.monotonic()
         try:
             # OMN-15382: list-form + explicit pipefail (not shell=True /
@@ -6955,10 +7577,11 @@ class EvidenceCollector:
         if ".." in raw_path_obj.parts:
             return False, f"Path traversal not allowed: {raw_path}"
 
-        omni_home = os.environ.get("OMNI_HOME")
+        home_env = os.environ.get("OMNI_HOME")
         # Containment base: OMNI_HOME (or cwd fallback). All resolved paths must
         # land inside this boundary regardless of where they were resolved from.
-        base = Path(omni_home).resolve() if omni_home else Path.cwd().resolve()
+        roots = containment_roots(home_env) if home_env else (Path.cwd().resolve(),)
+        base = roots[0]
 
         # Relative-path resolution root: prefer the OCC repo root when this
         # contract lives under onex_change_control/, mirroring the cwd
@@ -6976,15 +7599,17 @@ class EvidenceCollector:
             safe_matches: list[Path] = []
             for match in glob.glob(str(candidate)):
                 resolved_match = Path(match).resolve()
-                if resolved_match.is_relative_to(base):
+                if not _outside_roots(resolved_match, roots):
                     safe_matches.append(resolved_match)
             if not safe_matches:
                 return False, f"No matches for glob: {raw_path}"
             return True, f"OK: {len(safe_matches)} match(es) for {raw_path}"
 
         resolved_target = candidate.resolve()
-        if not resolved_target.is_relative_to(base):
-            return False, f"Path traversal not allowed: {raw_path}"
+        if _outside_roots(resolved_target, roots):
+            return False, (
+                f"Path traversal not allowed: {raw_path} (outside {_roots_text(roots)})"
+            )
         if not resolved_target.exists():
             return False, f"Path does not exist: {raw_path}"
         return True, f"OK: exists {raw_path}"

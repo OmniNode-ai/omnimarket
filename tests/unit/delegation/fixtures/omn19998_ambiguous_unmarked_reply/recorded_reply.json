@@ -1,0 +1,8 @@
+{
+  "note": "The shape the stability tenant's one-rung route returned on the C16 receipt: a healthy prose answer with no marker, refused by extraction as ambiguous_unmarked_deliverable.",
+  "route": "byok-openrouter",
+  "model": "qwen/qwen3.8-27b",
+  "task_type": "summarization",
+  "reply": "The change binds the bus orchestrator's truncation classifier to the shared constant the inference effect raises, so the two cannot drift.",
+  "gate_failure": "ambiguous_unmarked_deliverable"
+}

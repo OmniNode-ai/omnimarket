@@ -70,6 +70,7 @@ class _Ended:
     ended_by: str
     context: Path | None
     workdir: Path | None
+    root: Path | None = None
 
 
 def parse_lsof_cwds(output: str) -> list[str]:
@@ -120,12 +121,18 @@ def _pid_alive(pid_file: Path) -> bool:
 
 
 def _inside(cwds: list[str], *paths: Path | None) -> bool:
+    # /proc/<pid>/cwd names the resolved path; a runs root reached through a symlink (~/lab-run ->
+    # /data/lab-run on two lab hosts) never matched it, and live lanes were closed out (OMN-23404).
+    resolved = [os.path.realpath(cwd) for cwd in cwds]
     for path in paths:
         if path is None:
             continue
-        prefix = str(path)
-        if any(cwd == prefix or cwd.startswith(prefix + "/") for cwd in cwds):
-            return True
+        for prefix in {str(path), os.path.realpath(path)}:
+            if any(
+                cwd == prefix or cwd.startswith(prefix + "/")
+                for cwd in (*cwds, *resolved)
+            ):
+                return True
     return False
 
 
@@ -145,6 +152,16 @@ def _remove_tree(path: Path, root: Path) -> bool:
         return not path.exists()
     shutil.rmtree(path, ignore_errors=True)
     return not path.exists()
+
+
+def _runs_roots(settings: ModelLaneCloseoutSweepSettings) -> tuple[Path, ...]:
+    """The run roots to scan: ``runs_root`` first, then each ``extra_runs_roots`` entry, each once."""
+    roots: list[Path] = []
+    for raw in (settings.runs_root, *settings.extra_runs_roots):
+        root = Path(raw).expanduser()
+        if root not in roots:
+            roots.append(root)
+    return tuple(roots)
 
 
 class HandlerLaneCloseoutSweep:
@@ -171,12 +188,12 @@ class HandlerLaneCloseoutSweep:
                 f"{request.registry_root}, {request.state_dir}"
             )
         settings = request.settings
-        runs_root = Path(settings.runs_root).expanduser()
+        runs_roots = _runs_roots(settings)
         worktrees = registry_root / settings.worktrees_dir
         records = state_dir / settings.records_dir
 
         started = self._clock()
-        ended, running = self._discover(request, runs_root, worktrees)
+        ended, running = self._discover(request, runs_roots, worktrees)
         pending = [e for e in ended if not self._complete(records, e.run)]
         live = self._live_cwds()
         closed: list[ModelLaneCloseoutRecord] = []
@@ -191,7 +208,7 @@ class HandlerLaneCloseoutSweep:
                     continue
                 if item.lane in running:
                     continue
-                record = self._close(request, item, runs_root, lane_dir)
+                record = self._close(request, item, lane_dir)
                 self._write_record(records, record)
                 closed.append(record)
 
@@ -221,7 +238,7 @@ class HandlerLaneCloseoutSweep:
     def _discover(
         self,
         request: ModelLaneCloseoutSweepRequest,
-        runs_root: Path,
+        runs_roots: tuple[Path, ...],
         worktrees: Path,
     ) -> tuple[list[_Ended], set[str]]:
         settings = request.settings
@@ -230,16 +247,17 @@ class HandlerLaneCloseoutSweep:
         running: set[str] = set()
         known: set[str] = set()
         suffix = settings.ctx_suffix
-        contexts = (
-            sorted(
+        contexts = [
+            (runs_root, context)
+            for runs_root in runs_roots
+            if runs_root.is_dir()
+            for context in sorted(
                 p
                 for p in runs_root.iterdir()
                 if p.is_dir() and not p.is_symlink() and p.name.endswith(suffix)
             )
-            if runs_root.is_dir()
-            else []
-        )
-        for context in contexts:
+        ]
+        for runs_root, context in contexts:
             run = context.name[: -len(suffix)]
             lane = self._lane_of(request, run)
             known.add(lane)
@@ -253,13 +271,15 @@ class HandlerLaneCloseoutSweep:
                 ended_at = (context / marker).stat().st_mtime
                 if now - ended_at < settings.grace_seconds:
                     continue
-                ended.append(_Ended(lane, run, marker, context, workdir))
+                ended.append(_Ended(lane, run, marker, context, workdir, runs_root))
                 continue
             last = _newest(context, context / "run.out", context / "run.pid")
             if now - last >= settings.orphan_age_seconds and not _pid_alive(
                 context / "run.pid"
             ):
-                ended.append(_Ended(lane, run, "orphan-age", context, workdir))
+                ended.append(
+                    _Ended(lane, run, "orphan-age", context, workdir, runs_root)
+                )
             else:
                 running.add(lane)
         if worktrees.is_dir():
@@ -337,7 +357,6 @@ class HandlerLaneCloseoutSweep:
         self,
         request: ModelLaneCloseoutSweepRequest,
         item: _Ended,
-        runs_root: Path,
         lane_dir: Path,
     ) -> ModelLaneCloseoutRecord:
         prefix = request.settings.salvage_branch_prefix
@@ -397,7 +416,9 @@ class HandlerLaneCloseoutSweep:
                 for path in (item.workdir, item.context):
                     if path is not None and path.exists():
                         run_dir_removed = (
-                            _remove_tree(path, runs_root) and run_dir_removed
+                            item.root is not None
+                            and _remove_tree(path, item.root)
+                            and run_dir_removed
                         )
         except (
             Exception

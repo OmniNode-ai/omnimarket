@@ -379,7 +379,8 @@ async def test_error_chain_a_rejected_key_is_typed_and_does_not_climb(
         backend_ref=provider_stub.completions_url,
     )
     # The provider's own words reach the customer, attributed to the provider.
-    assert "Incorrect API key provided." in refusal.message
+    # Amended 2026-12-06 (OMN-26620 Amendment 23, operator ruling 2026-12-06): onex shows only its own plain line.
+    assert "Incorrect API key provided." not in refusal.message
 
     # The value WAS presented -- that is what distinguishes a rejection from an
     # absence -- and it was the customer's.

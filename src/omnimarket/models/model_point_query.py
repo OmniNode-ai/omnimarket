@@ -22,6 +22,8 @@ class ModelPointQuery(BaseModel):
     lane: str | None = None
     #: The ticket whose open rulings an ``open-rulings`` read lists (OMN-19609).
     ticket: str | None = None
+    #: The ruling key (``<stamp>`` or ``<stamp>:<lane>``) of an ``open-rulings`` lookup by key (OMN-18645).
+    row_ref: str | None = None
     since: datetime | None = None
     #: The window's exclusive end; the node answers up to its own now when none is sent (OMN-23606).
     until: datetime | None = None

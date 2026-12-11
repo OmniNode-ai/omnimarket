@@ -27,6 +27,7 @@ from omnimarket.models.work_ledger_query import (
     ModelWorkLedgerQueryResult,
     ModelWorkLedgerRowRecord,
     ModelWorkLedgerStateQuery,
+    ModelWorkLedgerStateRefusal,
 )
 from omnimarket.nodes.contract_topics import contract_publish_topics
 from omnimarket.nodes.node_work_ledger_query_effect.handlers import (
@@ -49,6 +50,7 @@ from omnimarket.nodes.node_work_ledger_query_effect.handlers.work_ledger_query_r
     ProtocolWorkLedgerAppendedRowReader,
     ProtocolWorkLedgerFilteredRowReader,
     ProtocolWorkLedgerLatestReader,
+    ProtocolWorkLedgerNewestRowReader,
     ProtocolWorkLedgerOldestRowReader,
     ProtocolWorkLedgerQueryReader,
     ProtocolWorkLedgerStateReader,
@@ -76,6 +78,15 @@ from omnimarket.nodes.node_work_ledger_query_effect.handlers.work_ledger_rows_wi
     RowsWindowCache,
     WindowSnapshot,
     load_rows_window_cache_settings,
+)
+from omnimarket.nodes.node_work_ledger_query_effect.handlers.work_ledger_ruling_lookup import (
+    ProtocolWorkLedgerRulingReader,
+    WorkLedgerMissingStateError,
+    is_ruling_lookup,
+    lookup_answer,
+)
+from omnimarket.nodes.node_work_ledger_query_effect.handlers.work_ledger_ruling_lookup import (
+    lookup as ruling_lookup,
 )
 from omnimarket.nodes.node_work_ledger_query_effect.handlers.work_ledger_state_answer import (
     decode_cursor,
@@ -228,6 +239,10 @@ class HandlerWorkLedgerQuery:
                 )
         if request.query is EnumWorkLedgerQueryKind.LATEST_STATE:
             return self._latest_query(request, base)
+        if request.query is EnumWorkLedgerQueryKind.OPEN_RULINGS and is_ruling_lookup(
+            request
+        ):
+            return self._ruling_lookup(request, base)
         if request.query in POINT_QUERY_KINDS:
             if isinstance(self._reader, ProtocolWorkLedgerStateReader):
                 return self._point_query(request, base, now)
@@ -309,6 +324,12 @@ class HandlerWorkLedgerQuery:
                 answer["bounded_rows_limit"] = self._rows_limit
                 answer["truncated"] = int(str(answer["matched"])) > self._rows_limit
             freshness = read
+            if self._newest_limit(request) is not None:
+                # matched counts the newest rows read, not the window: say so (OMN-27234)
+                answer["bounded_rows_limit"] = request.limit
+                answer["truncated"] = int(str(answer["matched"])) >= (
+                    request.limit or 0
+                )
         return base.model_copy(
             update={
                 **answer,
@@ -354,15 +375,24 @@ class HandlerWorkLedgerQuery:
         is the one held from an earlier read, cut to the asked bounds (OMN-26152); a changed
         watermark reads and parses again. The parity receipts are read every time.
         """
+        newest_limit = self._newest_limit(request)
+        if newest_limit is not None:
+            return self._read_newest(request, until, effective_since, newest_limit)
         newest_ts, newest_projected = self._reader.freshness(until=until)
         key = self._read_key(request)
         held = self._held_reads.get(key)
         records: tuple[ModelWorkLedgerRowRecord, ...] | None = None
+        mark_ts, mark_projected = newest_ts, newest_projected
+        if held is not None and until < held.until:
+            # an older until is cut from the hold: the watermark is read where the hold ends
+            mark_ts, mark_projected = self._reader.freshness(until=held.until)
         if held is not None and held.covers(
-            effective_since, until, newest_ts, newest_projected
+            effective_since, until, mark_ts, mark_projected
         ):
-            parsed, rows_read = held.cut(effective_since)
+            parsed, rows_read = held.cut(effective_since, until)
             oldest_held = held.oldest_ts
+            if oldest_held is not None and oldest_held > until:
+                oldest_held = until
             path = "held"
         else:
             extended = (
@@ -404,6 +434,82 @@ class HandlerWorkLedgerQuery:
             rows_read,
             request.query.value,
         )
+        return self._with_parity(
+            request,
+            until,
+            effective_since,
+            oldest_held,
+            parsed,
+            rows_read,
+            newest_ts,
+            newest_projected,
+        )
+
+    def _newest_limit(self, request: ModelWorkLedgerQueryRequest) -> int | None:
+        """The limit of a rows read the store can answer from its newest rows alone, else None (OMN-27234).
+
+        Only a rows query that names a limit and narrows by nothing else qualifies: any filter, page,
+        history or principal needs the rows the newest ``limit`` may not hold.
+        """
+        if (
+            request.query is EnumWorkLedgerQueryKind.ROWS
+            and request.limit is not None
+            and request.page_size is None
+            and request.history is None
+            and not request.kinds
+            and not request.lane
+            and not request.lanes
+            and request.ticket is None
+            and request.pr is None
+            and request.row_ref is None
+            and request.term is None
+            and request.principal is None
+            and isinstance(self._reader, ProtocolWorkLedgerNewestRowReader)
+        ):
+            return request.limit
+        return None
+
+    def _read_newest(
+        self,
+        request: ModelWorkLedgerQueryRequest,
+        until: datetime,
+        effective_since: datetime | None,
+        limit: int,
+    ) -> _WindowRead:
+        """The newest ``limit`` rows of the window: the store reads them, nothing else is read."""
+        newest_ts, newest_projected = self._reader.freshness(until=until)
+        reader = self._reader
+        assert isinstance(reader, ProtocolWorkLedgerNewestRowReader)
+        records = reader.read_newest_rows(
+            since=effective_since, until=until, limit=limit
+        )
+        _LOG.info(
+            "work ledger window read path=newest rows=%d query=%s",
+            len(records),
+            request.query.value,
+        )
+        return self._with_parity(
+            request,
+            until,
+            effective_since,
+            min((r.row_ts for r in records), default=None),
+            replay.parse_rows(records),
+            len(records),
+            newest_ts,
+            newest_projected,
+        )
+
+    def _with_parity(
+        self,
+        request: ModelWorkLedgerQueryRequest,
+        until: datetime,
+        effective_since: datetime | None,
+        oldest_held: datetime | None,
+        parsed: list[replay.LedgerRow],
+        rows_read: int,
+        newest_ts: datetime | None,
+        newest_projected: datetime | None,
+    ) -> _WindowRead:
         first = effective_since
         if first is None:
             oldest = self._reader
@@ -620,6 +726,51 @@ class HandlerWorkLedgerQuery:
                 "next_cursor": encode_latest_cursor(page.entries[-1])
                 if page.has_more and page.entries
                 else None,
+            }
+        )
+
+    def _ruling_lookup(
+        self,
+        request: ModelWorkLedgerQueryRequest,
+        base: ModelWorkLedgerQueryResult,
+    ) -> ModelWorkLedgerQueryResult:
+        """open-rulings by lane or by key (OMN-18645): a direct lookup, never a window read.
+
+        A missing table or index is a typed ``missing_state`` refusal and a database fault an error
+        answer; neither is an empty page."""
+        reader = self._reader
+        if not isinstance(reader, ProtocolWorkLedgerRulingReader):
+            return self._refuse_missing(
+                base, ("a reader backed by work_ledger_latest and work_ledger_rows",)
+            )
+        try:
+            found = ruling_lookup(reader, request)
+        except WorkLedgerMissingStateError as exc:
+            return self._refuse_missing(base, exc.missing)
+        except Exception as exc:  # the reader already redacts connection details
+            with contextlib.suppress(Exception):
+                close = getattr(reader, "close", None)
+                if close is not None:
+                    close()
+            return self._fail(base, self._message(exc), page_size=0)
+        return base.model_copy(
+            update={**lookup_answer(request, found), "watermark": found.watermark}
+        )
+
+    @staticmethod
+    def _refuse_missing(
+        base: ModelWorkLedgerQueryResult, missing: tuple[str, ...]
+    ) -> ModelWorkLedgerQueryResult:
+        """The typed refusal of a lookup whose table or index is not there."""
+        return base.model_copy(
+            update={
+                "status": "refused",
+                "refusal": ModelWorkLedgerStateRefusal(
+                    missing=missing,
+                    suggestion="missing_state: "
+                    + ", ".join(missing)
+                    + " not found; the direct ruling lookup answers nothing until it exists",
+                ),
             }
         )
 

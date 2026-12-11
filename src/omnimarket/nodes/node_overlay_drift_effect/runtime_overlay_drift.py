@@ -19,15 +19,23 @@ import sys
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 from pydantic import ValidationError
 
 from omnimarket.handlers.emission_sink import JsonlEmissionSink, ProtocolEmissionSink
-from omnimarket.handlers.node_overlay_reader import NodeOverlayError, find_node_overlay
+from omnimarket.handlers.node_overlay_reader import (
+    NodeOverlayError,
+    find_node_overlay,
+    load_structured_overlay,
+)
+from omnimarket.handlers.overlay_store.bus_opener import open_lane_bus, workspace_root
+from omnimarket.handlers.overlay_store.store_bus_snapshot import BusSnapshotOverlayStore
 from omnimarket.handlers.rules_overlay_root_declared import (
     OverlayRootRefusedError,
     refuse_undeclared_overlay_root,
 )
+from omnimarket.models.overlay_store import ModelOverlayStoreLoadOverlay
 from omnimarket.nodes.node_overlay_drift_effect.adapters.overlay_home import (
     LocalOverlayHome,
 )
@@ -41,6 +49,10 @@ from omnimarket.nodes.node_overlay_drift_effect.adapters.runtime_revision import
 from omnimarket.nodes.node_overlay_drift_effect.adapters.runtime_validator import (
     InterpreterRuntimeValidator,
     RevisionTreeRuntimeValidator,
+)
+from omnimarket.nodes.node_overlay_drift_effect.adapters.store_documents import (
+    StoreDocuments,
+    declared_document_models,
 )
 from omnimarket.nodes.node_overlay_drift_effect.handlers.handler_overlay_drift import (
     HandlerOverlayDrift,
@@ -68,6 +80,38 @@ from omnimarket.nodes.node_reading_writer_effect.adapters.ledger_adapters import
     build_appender,
     build_row_source,
 )
+
+LOADER_NODE = "node_overlay_store_load_effect"
+
+
+def _store_documents(
+    overlay: ModelOverlayDriftOverlay, environ: Mapping[str, str]
+) -> StoreDocuments | None:
+    """The settings store's reader, on the broker the store loader's overlay names; ``None`` when the overlay reads no store."""
+    settings = overlay.store
+    if settings is None:
+        return None
+    loader = load_structured_overlay(LOADER_NODE, ModelOverlayStoreLoadOverlay, environ)
+
+    def open_bus() -> Any:
+        return open_lane_bus(
+            bus=loader.bus,
+            lane=None
+            if loader.kafka_bootstrap or loader.bus == "inmemory"
+            else loader.bus_lane,
+            kafka_bootstrap=loader.kafka_bootstrap,
+            root=workspace_root(environ),
+        )
+
+    return StoreDocuments(
+        BusSnapshotOverlayStore(
+            open_bus=open_bus,
+            topic=settings.snapshot_topic,
+            group_prefix=settings.group_prefix,
+            window_s=settings.read_window_s,
+        ),
+        declared_document_models(),
+    )
 
 
 def _required(name: str, environ: Mapping[str, str]) -> str:
@@ -122,6 +166,7 @@ def build_handler(
         if overlay.pin_history
         else None,
         emissions=emissions,
+        store=_store_documents(overlay, environ),
     )
     return handler, host
 
@@ -159,7 +204,8 @@ def _run(write: bool) -> int:
         f"outcome={result.outcome.value} checked={counts.checked} accepted={counts.accepted} "
         f"rejected={counts.rejected} model_missing={counts.model_missing} "
         f"unreadable={counts.unreadable} overlay_missing={counts.overlay_missing} "
-        f"unpinned={counts.unpinned} pin_unmerged={counts.pin_unmerged} runtime_version={runtime.version if runtime else 'unknown'} "
+        f"unpinned={counts.unpinned} pin_unmerged={counts.pin_unmerged} "
+        f"store_checked={counts.store_checked} store_rejected={counts.store_rejected} runtime_version={runtime.version if runtime else 'unknown'} "
         f"runtime_revision={runtime.revision[:12] if runtime else 'unknown'} "
         f"home_revision={result.home_revision[:12]} ledger={result.ledger} "
         f"key={result.row_key} reason={','.join(result.reasons)}\n"
@@ -167,6 +213,11 @@ def _run(write: bool) -> int:
     for check in result.failing:
         sys.stdout.write(
             f"FAILING overlay={check.overlay_id} verdict={check.verdict.value} "
+            f"fields={'+'.join(check.fields) or '-'} error={check.error_class or '-'}\n"
+        )
+    for check in result.store_failing:
+        sys.stdout.write(
+            f"STORE-FAILING overlay={check.overlay_id} verdict={check.verdict.value} "
             f"fields={'+'.join(check.fields) or '-'} error={check.error_class or '-'}\n"
         )
     if result.unpinned:
