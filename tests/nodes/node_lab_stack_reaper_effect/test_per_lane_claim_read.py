@@ -8,7 +8,7 @@ import json
 import os
 import subprocess
 import sys
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -80,7 +80,7 @@ def _big_ledger(env: Env, own: list[str]) -> None:
     env.write_rows([*live, *own])
 
 
-def _script_runner(env: Env, seen: list[str]):  # type: ignore[no-untyped-def]
+def _script_runner(env: Env, seen: list[str]) -> Callable[[Sequence[str]], Completed]:
     def run(argv: Sequence[str]) -> Completed:
         if argv and argv[0] == "read-ledger-host":
             done = subprocess.run(
