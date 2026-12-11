@@ -314,3 +314,40 @@ def envelope_event_timestamp(data: Mapping[str, Any]) -> datetime | None:
     if not isinstance(envelope, Mapping):
         return None
     return ModelProjectionEnvelopeMetadata.model_validate(envelope).envelope_timestamp
+
+
+#: OMN-27443: the ``failure_class`` the runtime's ``ModelMalformedCommandTerminal`` carries
+#: (a ``Literal`` there) when it refuses a command whose envelope or payload failed validation.
+COMMAND_REFUSAL_FAILURE_CLASS: Final[str] = "publisher_malformed"
+
+
+def is_publisher_malformed_command_terminal(data: Mapping[str, Any]) -> bool:
+    """Whether this delivery is the runtime's ``ModelMalformedCommandTerminal``.
+
+    OMN-27443. It rides ``delegate-skill-failed.v1`` with a null wire ``payload_type``,
+    and the deployed kernel seam hands a handler no ``_envelope``, so the envelope
+    cannot name it. It is named by the typed fields the emitter always writes:
+    ``failure_class`` is the literal ``publisher_malformed`` and ``origin_topic`` is
+    the refused command's topic. A delivery that names a ``task_type`` is a
+    delegation terminal and never matches.
+    """
+    if data.get("failure_class") != COMMAND_REFUSAL_FAILURE_CLASS:
+        return False
+    origin_topic = data.get("origin_topic")
+    if not isinstance(origin_topic, str) or not origin_topic.strip():
+        return False
+    return not data.get("task_type")
+
+
+def is_command_refusal_terminal(data: Mapping[str, Any]) -> bool:
+    """Whether a delivery on a delegation terminal topic is the runtime's refusal of a command.
+
+    OMN-27443. Either typed refusal the runtime writes onto the failed topic: the
+    boundary failure terminal (named by its wire ``payload_type``) or the
+    publisher-malformed command terminal (named by its typed fields). Neither is a
+    delegation, so a consumer skips it by this name; a terminal that names neither
+    is still malformed.
+    """
+    return is_boundary_failure_terminal(
+        data
+    ) or is_publisher_malformed_command_terminal(data)

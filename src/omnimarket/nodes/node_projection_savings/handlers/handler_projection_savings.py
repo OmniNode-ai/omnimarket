@@ -36,6 +36,7 @@ from omnimarket.nodes.node_projection_savings.handlers.handler_savings_run_ident
     ModelSavingsRunIdentityFoldRequest,
 )
 from omnimarket.pricing import DEFAULT_BASELINE_MODEL, build_premium_counterfactual
+from omnimarket.projection.envelope import is_command_refusal_terminal
 from omnimarket.projection.protocol_database import DatabaseAdapter
 from omnimarket.projection.tenant_registry_resolution import (
     resolve_registry_tenant_uuid_or_none,
@@ -198,6 +199,10 @@ class HandlerProjectionSavings:
         if not isinstance(db_raw, DatabaseAdapter):
             raise TypeError("handle() requires a DatabaseAdapter in input_data['_db']")
         event_type = str(payload.pop("_event_type", ""))
+        if is_command_refusal_terminal(payload):
+            # OMN-27443: the runtime's refusal of a command rides the failed topic with no
+            # task_type. It is not a delegation: skipped by name.
+            return ModelProjectionResult(rows_upserted=0).model_dump(mode="json")
         if (
             event_type in self._delegate_skill_terminal_events
             or _is_delegate_skill_terminal_payload(payload)

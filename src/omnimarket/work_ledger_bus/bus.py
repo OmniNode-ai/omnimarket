@@ -66,7 +66,10 @@ from omnimarket.nodes.node_work_ledger_landing_mirror import (
 from omnimarket.nodes.node_work_ledger_landing_mirror.models.model_work_ledger_landing_mirror import (
     ModelWorkLedgerLandingMirrorRequest,
 )
-from omnimarket.projection.envelope import unwrap_envelope
+from omnimarket.projection.envelope import (
+    is_command_refusal_terminal,
+    unwrap_envelope,
+)
 
 logger = logging.getLogger(__name__)
 WORK_LEDGER_APPEND_NODE = "node_work_ledger_append_effect"
@@ -499,6 +502,13 @@ class WorkLedgerAppendHost:
                 and raw.get("envelope_timestamp") is None
             ):
                 raise ValueError("delegation terminal has no event timestamp")
+            if is_command_refusal_terminal(payload):
+                # OMN-27443: the runtime's refusal of a command is not a delegation: skipped by name.
+                logger.info(
+                    "OMN-27443: skipping command refusal terminal (correlation_id=%s)",
+                    payload.get("correlation_id"),
+                )
+                return
             terminal = ModelDelegateSkillTerminalProjection.from_payload(payload)
             if (terminal.status == "completed") != (
                 topic == self._delegation_topics[0]

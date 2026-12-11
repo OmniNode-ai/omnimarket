@@ -31,7 +31,7 @@ from omnimarket.nodes.node_projection_delegation_budget_readings.models import (
 )
 from omnimarket.projection.envelope import (
     envelope_event_timestamp,
-    is_boundary_failure_terminal,
+    is_command_refusal_terminal,
     strip_runner_injected_keys,
 )
 from omnimarket.projection.runner import BaseProjectionRunner, MessageMeta
@@ -170,7 +170,7 @@ class DelegationBudgetReadingsProjectionWriter(BaseProjectionRunner):
     async def _project_terminal(
         self, data: dict[str, Any], meta: MessageMeta
     ) -> dict[str, Any] | None:
-        if is_boundary_failure_terminal(data):
+        if is_command_refusal_terminal(data):
             # OMN-27370: the runtime's answer to a command it refused before any
             # handler ran rides the failed topic with no task_type. It is not a
             # delegation run, so it has no budget to record and is not malformed.

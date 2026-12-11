@@ -128,6 +128,7 @@ from omnimarket.projection.envelope import (
     envelope_data_source,
     envelope_event_timestamp,
     envelope_tenant_identity,
+    is_command_refusal_terminal,
     strip_runner_injected_keys,
 )
 from omnimarket.projection.models import ProjectionTableConfig
@@ -820,6 +821,10 @@ class HandlerProjectionDelegation:
             generation = ModelProjectionGenerationCompletedEvent(**payload)
             result = self.project_generation_completed(generation, db_raw)
             return result.model_dump(mode="json")
+        if is_command_refusal_terminal(payload):
+            # OMN-27443: the runtime's refusal of a command rides the failed topic with no
+            # task_type. It is not a delegation: skipped by name.
+            return ModelProjectionResult(rows_upserted=0).model_dump(mode="json")
         if (
             event_type in self._delegate_skill_terminal_events
             or _is_delegate_skill_terminal_payload(payload)

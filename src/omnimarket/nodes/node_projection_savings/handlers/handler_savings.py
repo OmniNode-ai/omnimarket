@@ -38,7 +38,10 @@ from omnimarket.projection.dlq import (
     correlation_id_from_payload,
     dlq_topics_from_contract,
 )
-from omnimarket.projection.envelope import envelope_tenant_identity
+from omnimarket.projection.envelope import (
+    envelope_tenant_identity,
+    is_command_refusal_terminal,
+)
 from omnimarket.projection.models import ProjectionTableConfig
 from omnimarket.projection.runner import (
     BaseProjectionRunner,
@@ -733,6 +736,10 @@ class SavingsProjectionRunner(BaseProjectionRunner):
     async def _project_delegate_skill_savings(
         self, data: dict[str, Any], meta: MessageMeta, *, write_tenant: str
     ) -> bool:
+        if is_command_refusal_terminal(data):
+            # OMN-27443: the runtime's refusal of a command rides the failed topic with no
+            # task_type. It is not a delegation: skipped by name, the offset advances.
+            return True
         try:
             terminal = ModelDelegateSkillTerminalProjection.from_payload(data)
         except ValidationError as exc:

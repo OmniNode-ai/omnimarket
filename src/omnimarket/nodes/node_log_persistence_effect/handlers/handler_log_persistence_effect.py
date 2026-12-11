@@ -40,7 +40,10 @@ from omnimarket.nodes.contract_topics import (
 from omnimarket.nodes.node_log_projection.handlers.handler_log_projection import (
     ModelLogEntry,
 )
-from omnimarket.projection.envelope import envelope_event_timestamp
+from omnimarket.projection.envelope import (
+    envelope_event_timestamp,
+    is_command_refusal_terminal,
+)
 from omnimarket.projection.handler_shim import split_projection_input
 
 if TYPE_CHECKING:
@@ -164,6 +167,10 @@ class NodeLogPersistenceEffect:
                 f"log persistence topic is not routed by contract: {topic!r}"
             )
         event_cls = _SUPPORTED_EVENT_MODELS[_HANDLER_EVENT_MODELS[topic]]
+        if is_command_refusal_terminal(payload):
+            # OMN-27443: the runtime's refusal of a command it could not validate rides the
+            # failed topic with no task_type. It is not a delegation: skipped by name.
+            return {"rows_upserted": 0}
         if event_cls in (ModelDelegateSkillCompleted, ModelDelegateSkillFailed):
             # The bus capture boundary adds projection metadata to terminals.
             # Decode it through the same model as the delegation writer before

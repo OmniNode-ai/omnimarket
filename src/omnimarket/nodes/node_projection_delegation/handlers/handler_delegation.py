@@ -124,7 +124,7 @@ from omnimarket.projection.envelope import (
     envelope_data_source,
     envelope_event_timestamp,
     envelope_tenant_identity,
-    is_boundary_failure_terminal,
+    is_command_refusal_terminal,
     strip_runner_injected_keys,
 )
 from omnimarket.projection.models import ProjectionTableConfig
@@ -1894,7 +1894,7 @@ class DelegationProjectionRunner(CoalescingProjectionBase):
     async def _project_delegate_skill_terminal(
         self, data: dict[str, Any], meta: MessageMeta
     ) -> bool:
-        if is_boundary_failure_terminal(data):
+        if is_command_refusal_terminal(data):
             # OMN-18389: the runtime's answer to a command it refused before any
             # handler ran. It is not a delegation (no task_type, no tenant), so
             # it is neither projected nor malformed; the offset advances.
