@@ -1,0 +1,37 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-27239"
+title: "Lab stable step 2: one governed command promotes a released build to lab stable and rolls it back, behind the soak, receipt and rate gate"
+summary: >-
+  The TLA+ model of interrupted promotion and interrupted rollback with its TLC results and design verdict, the
+  first deliverable of the ticket.
+delivers: ["AC5"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn27239-model"
+    statement: >-
+      A TLA+ model of promotion and rollback (interrupted promotion, interrupted rollback, fencing token) exists with
+      its checked results and design verdict.
+    acceptance:
+      - id: "AC5"
+        statement: "AC5: the TLA+ model of interrupted promotion and rollback and its design-review verdict exist and are cited by path in this ticket before the building lane starts -- falsifier: the ticket has no model path in a comment when the first commit lands"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn27239-tla-model-matrix"
+    description: >-
+      formal/lab_stable_promote holds the model, its design and mutant configs and the TLC results; the test fails at
+      the merge base because the directory does not exist, and fails when the model or a config changes without a re-run.
+    source: "manual"
+    execution_scope: "hosted_and_local"
+    binds_ac: ["AC5"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/formal/test_lab_stable_promote_model.py -q --no-cov"
+        cwd: "."
