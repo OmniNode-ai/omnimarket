@@ -19,6 +19,11 @@ requirements:
   acceptance:
   - id: AC13
     statement: 'AC13: the stop adapter releases only the exact lane/run/session PR claims, handles final receipts, no-tree closeout, dry run, missing identities, replacement races and failed deletion -- falsifier: uv run --frozen --python=3.12 pytest tests/nodes/node_remote_lane_stop_effect/test_ended_claim_release.py -q --no-cov -n 0 -p no:randomly'
+- id: req-omn22503-uv-flag-spelling
+  statement: A contract evidence command spells every value-taking uv flag as one word.
+  acceptance:
+  - id: AC14
+    statement: "AC14: no contracts/*.yaml test_passes command writes a value-taking uv flag as two words (--python 3.12), the spelling the evidence reader rejects -- falsifier: uv run --frozen --python=3.12 pytest tests/ci/test_contract_uv_flags_omn22503.py -q --no-cov -n 0 -p no:randomly"
 evidence_requirements:
 - kind: tests
   description: Release exact PR claims after engine exit
@@ -56,4 +61,13 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run --frozen --python=3.12 pytest tests/nodes/node_remote_lane_stop_effect/test_ended_claim_release.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn22503-uv-flag-spelling-guard
+  description: Every contract evidence command in this repository spells a value-taking uv flag as one word (--python=3.12), the spelling the evidence reader accepts. The new test scans each contracts/*.yaml test_passes command, and its positive control shows the scan flags a planted two-word flag. The test file does not exist at the merge base, so the merge-base run of this command fails.
+  source: manual
+  binds_ac:
+  - AC14
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen --python=3.12 pytest tests/ci/test_contract_uv_flags_omn22503.py -q --no-cov -n 0 -p no:randomly
     cwd: .
