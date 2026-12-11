@@ -27,6 +27,7 @@ from omnimarket.nodes.node_dreamsheets_structure_effect import (
     ModelDreamsheetsStructureResult,
 )
 from omnimarket.nodes.node_dreamsheets_structure_effect.handlers.handler_dreamsheets_structure_effect import (
+    ENV_BINARY_SHA256,
     RUN_DIR_PREFIX,
 )
 from omnimarket.nodes.node_dreamsheets_structure_effect.protocols.sandbox_launcher import (
@@ -62,6 +63,13 @@ class FakeLauncher:
         if sys.platform == "win32":
             env["SYSTEMROOT"] = os.environ["SYSTEMROOT"]
         return env
+
+
+@pytest.fixture(autouse=True)
+def _no_host_pin(monkeypatch: pytest.MonkeyPatch) -> None:
+    # These tests run a fake server, so a real binary's pin from the host
+    # (set for the binary tests) would refuse every run with E_BINARY_HASH.
+    monkeypatch.delenv(ENV_BINARY_SHA256, raising=False)
 
 
 def doc(tmp_path: Path, name: str = f"{MARKER}.dsheet") -> Path:
