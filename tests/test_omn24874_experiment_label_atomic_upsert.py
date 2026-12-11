@@ -11,7 +11,7 @@ between its read and its write, so the guard must be part of the ``ON CONFLICT D
 from __future__ import annotations
 
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -25,12 +25,12 @@ async def _upsert_sql(table_is_delegation: bool) -> str:
     runner = DelegationProjectionRunner()
     db = MagicMock(spec=AsyncpgAdapter)
     db.execute = AsyncMock(return_value=[])
-    runner.db_for = MagicMock(return_value=db)  # type: ignore[method-assign]
     table = runner._table_delegation if table_is_delegation else "other_table"
     row: dict[str, Any] = {"correlation_id": "c1", "data_source": "real"}
-    await runner._dynamic_upsert(
-        table=table, conflict_key="correlation_id", row=row, tenant="t"
-    )
+    with patch.object(runner, "db_for", return_value=db):
+        await runner._dynamic_upsert(
+            table=table, conflict_key="correlation_id", row=row, tenant="t"
+        )
     return str(db.execute.await_args.args[0])
 
 

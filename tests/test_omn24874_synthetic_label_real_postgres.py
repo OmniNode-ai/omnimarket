@@ -108,3 +108,42 @@ async def test_experiment_survives_a_write_that_skipped_the_keep_step() -> None:
             )
             == "experiment"
         )
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_a_stored_real_row_still_takes_an_experiment_label() -> None:
+    """The statement guard only protects experiment: an experiment write over a real row still lands."""
+    async with _provisioned_runner() as (runner, conn, _schema):
+        registry_migration = (
+            _MIGRATIONS_DIR.parent.parent
+            / "node_projection_tenant_registry/migrations/0000_create_tenant_registry_mirror.sql"
+        )
+        await conn.execute(registry_migration.read_text())
+        await conn.execute(
+            "INSERT INTO tenant_registry_mirror (tenant_slug, tenant_uuid, status) "
+            "VALUES ($1, $2, 'active')",
+            PROJECTION_TENANT_SLUG,
+            PROJECTION_TENANT_UUID,
+        )
+        first = recorded_terminal()
+        first["tenant_id"] = str(PROJECTION_TENANT_UUID)
+        cid = first["correlation_id"]
+        assert await runner.project_event(
+            runner._topic_delegate_skill_completed,
+            first,
+            MessageMeta(partition=0, offset=0, fallback_id=cid),
+        )
+        await runner._dynamic_upsert(
+            table=runner._table_delegation,
+            conflict_key="correlation_id",
+            row={"correlation_id": cid, "data_source": "experiment"},
+            tenant=str(PROJECTION_TENANT_UUID),
+        )
+        assert (
+            await conn.fetchval(
+                "SELECT data_source FROM delegation_events WHERE correlation_id = $1",
+                cid,
+            )
+            == "experiment"
+        )
