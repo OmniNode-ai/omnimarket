@@ -107,6 +107,36 @@ def test_plant_cannot_silently_noop(hint: str) -> None:
         canary.plant_bad_pin(hint)
 
 
+def test_stored_test_sign_in_loads_as_a_valid_session(tmp_path: Path) -> None:
+    """The canary's stored sign-in is one the sign-in store reads back as valid.
+
+    main() hands STORE_TEST_SIGN_IN to the installed onex's Python, so the
+    stage tests never run it. Run it here, in this repository's own Python, so a
+    renamed module, class or field breaks this test before it breaks a night.
+    """
+    from omnimarket.nodes.node_onex_sign_in_effect.handlers.sign_in_environments import (
+        load_sign_in_environments,
+    )
+    from omnimarket.nodes.node_onex_sign_in_effect.handlers.sign_in_session_store import (
+        StoreSignInSession,
+    )
+
+    onex_home = tmp_path / ".onex"
+    done = subprocess.run(
+        [sys.executable, "-c", canary.STORE_TEST_SIGN_IN, str(onex_home)],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=120,
+    )
+    assert done.returncode == 0, done.stdout + done.stderr
+    default, _ = load_sign_in_environments()
+    session = StoreSignInSession(onex_home=onex_home).load(default)
+    assert session is not None
+    assert session.email == "canary@example.test"
+    assert session.access_token.get_secret_value() == "canary-access"
+
+
 def test_build_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     poisoned = [
         "ANTHROPIC_API_KEY",

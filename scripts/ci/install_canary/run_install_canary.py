@@ -105,8 +105,8 @@ def tool_python(home: Path) -> Path:
 
 def build_env(home: Path, passthrough: Sequence[str] = ()) -> dict[str, str]:
     # An allowlist also excludes future provider credentials and uv/XDG overrides.
-    # `passthrough` names the few build variables a documented install path
-    # needs (Intel macOS builds from source with OPENSSL_DIR); each must be set.
+    # `passthrough` names the few variables the install needs from the runner
+    # (setup-uv's UV_PYTHON and UV_PYTHON_INSTALL_DIR); each must be set.
     env = {
         "HOME": str(home),
         "PATH": str(home / ".local/bin")
