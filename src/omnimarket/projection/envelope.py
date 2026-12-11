@@ -10,14 +10,14 @@ from typing import Any, Final
 
 from pydantic import ValidationError
 
-from omnimarket.models.delegation.wire.model_delegate_skill_terminal_projection import (
-    ModelProjectionEnvelopeMetadata,
-)
-from omnimarket.projection.boundary_failure_terminal import (
+from omnimarket.models.boundary_failure_terminal import (
     BOUNDARY_FAILURE_TERMINAL_PAYLOAD_TYPE as BOUNDARY_FAILURE_TERMINAL_PAYLOAD_TYPE,
 )
-from omnimarket.projection.boundary_failure_terminal import (
+from omnimarket.models.boundary_failure_terminal import (
     is_boundary_failure_terminal as is_boundary_failure_terminal,
+)
+from omnimarket.models.delegation.wire.model_delegate_skill_terminal_projection import (
+    ModelProjectionEnvelopeMetadata,
 )
 
 logger = logging.getLogger(__name__)
