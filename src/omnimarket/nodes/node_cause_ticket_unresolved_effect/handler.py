@@ -20,11 +20,18 @@ import os
 import re
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import yaml
+from pydantic import BaseModel, ConfigDict, Field
 
-from omnimarket.handlers.node_overlay_reader import find_node_overlay
+from omnimarket.handlers.node_overlay_reader import (
+    NodeOverlayNotFoundError,
+    load_structured_overlay,
+)
+from omnimarket.handlers.overlay_store.declared_source import (
+    resolve_declared_overlay_store,
+)
 from omnimarket.models.exception_queue import (
     ModelExceptionEmitRequest,
     ModelExceptionResolveRequest,
@@ -36,6 +43,9 @@ from omnimarket.nodes.node_cause_ticket_unresolved_effect.models import (
     ModelCauseTicketUnresolvedRequest,
     ModelCauseTicketUnresolvedResult,
 )
+
+if TYPE_CHECKING:
+    from omnibase_spi.protocols.storage import ProtocolOverlayStore
 
 CLASS = "cause-ticket-unresolved"
 SOURCE = "node_cause_ticket_unresolved_effect"
@@ -94,14 +104,38 @@ def read_standing_tickets(overlay_path: Path) -> dict[str, str]:
     return {str(k): str(v) for k, v in standing.items() if isinstance(v, str)}
 
 
+class _ModelStandingTicketsDocument(BaseModel):
+    """The one key of the lane_dispatch overlay this actor reads; the dispatcher validates the rest."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    standing_tickets: dict[str, str] = Field(default_factory=dict)
+
+
 def overlay_standing_tickets(
     environ: Mapping[str, str] | None = None,
+    *,
+    store: ProtocolOverlayStore | None = None,
 ) -> dict[str, str]:
-    """The ``standing_tickets`` of the installed lane_dispatch overlay; no overlay is an empty map."""
+    """The ``standing_tickets`` of the lane_dispatch setting: the settings store first, then the pinned file or roots.
+
+    ``store`` defaults to the store the process's declared source names. A store holding no record leaves the file in
+    force; a store that does not answer refuses. No store and no file is an empty map.
+    """
     env = os.environ if environ is None else environ
-    pinned = env.get(OVERLAY_FILE_ENV, "").strip()
-    path = Path(pinned) if pinned else find_node_overlay("lane_dispatch", environ)
-    return read_standing_tickets(path) if path is not None else {}
+    if store is None:
+        store = resolve_declared_overlay_store(env)
+    try:
+        document = load_structured_overlay(
+            "lane_dispatch",
+            _ModelStandingTicketsDocument,
+            env,
+            file_env=OVERLAY_FILE_ENV,
+            store=store,
+        )
+    except NodeOverlayNotFoundError:
+        return {}
+    return dict(document.standing_tickets)
 
 
 def standing_ticket(

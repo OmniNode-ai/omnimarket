@@ -358,3 +358,107 @@ def test_cause_ticket_unresolved_mechanized_control_unset_selector_stays_open(
     )
 
     assert overlay_standing_tickets() == {}
+
+
+class _FakeStore:
+    """A settings store answering the lane_dispatch overlay record, or none."""
+
+    def __init__(self, document: dict[str, Any] | None, *, fail: bool = False) -> None:
+        self._document = document
+        self._fail = fail
+        self.asked: list[str] = []
+
+    async def read_current(self, overlay_id: str) -> dict[str, Any] | None:
+        self.asked.append(overlay_id)
+        if self._fail:
+            raise ConnectionError("down")
+        if self._document is None:
+            return None
+        return {"overlay_id": overlay_id, "document": self._document}
+
+
+def test_cause_ticket_unresolved_mechanized_store_is_read_before_the_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The store's standing_tickets wins over a pinned file that names another ticket."""
+    from omnimarket.nodes.node_cause_ticket_unresolved_effect.handler import (
+        overlay_standing_tickets,
+    )
+
+    path = tmp_path / "file.yaml"
+    path.write_text(
+        "standing_tickets:\n  merge-sweep-diagnose: OMN-11111\n", encoding="utf-8"
+    )
+    monkeypatch.setenv("LANE_DISPATCH_OVERLAY_PATH", str(path))
+    store = _FakeStore({"standing_tickets": STANDING})
+    assert overlay_standing_tickets(store=store) == STANDING
+    assert store.asked == ["lane_dispatch"]
+
+
+def test_cause_ticket_unresolved_mechanized_store_without_record_leaves_the_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from omnimarket.nodes.node_cause_ticket_unresolved_effect.handler import (
+        overlay_standing_tickets,
+    )
+
+    path = tmp_path / "file.yaml"
+    path.write_text(
+        "standing_tickets:\n  merge-sweep-diagnose: OMN-22143\n", encoding="utf-8"
+    )
+    monkeypatch.setenv("LANE_DISPATCH_OVERLAY_PATH", str(path))
+    assert overlay_standing_tickets(store=_FakeStore(None)) == STANDING
+
+
+def test_cause_ticket_unresolved_mechanized_store_that_does_not_answer_refuses(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from omnimarket.handlers.node_overlay_reader import NodeOverlayError
+    from omnimarket.nodes.node_cause_ticket_unresolved_effect.handler import (
+        overlay_standing_tickets,
+    )
+
+    path = tmp_path / "file.yaml"
+    path.write_text(
+        "standing_tickets:\n  merge-sweep-diagnose: OMN-22143\n", encoding="utf-8"
+    )
+    monkeypatch.setenv("LANE_DISPATCH_OVERLAY_PATH", str(path))
+    with pytest.raises(NodeOverlayError, match="did not answer"):
+        overlay_standing_tickets(store=_FakeStore(None, fail=True))
+
+
+def test_cause_ticket_unresolved_mechanized_floor_only_diagnose_resolves_from_store(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The recorded floor-only diagnose row resolves under the standing ticket the store names, and nothing is emitted."""
+    from omnimarket.nodes.node_cause_ticket_unresolved_effect import handler
+
+    monkeypatch.delenv("ONEX_SKILL_OVERLAY_ROOTS", raising=False)
+    monkeypatch.delenv("LANE_DISPATCH_OVERLAY_PATH", raising=False)
+    store = _FakeStore({"standing_tickets": STANDING})
+    monkeypatch.setattr(handler, "resolve_declared_overlay_store", lambda _e: store)
+    state_dir = tmp_path / "state"
+    recorded_queue(state_dir)
+    result = NodeCauseTicketUnresolvedEffect().handle(
+        ModelCauseTicketUnresolvedRequest(
+            state_dir=state_dir, rows=(RECORDED[1],), ticket_states=STATES, now=NOW
+        )
+    )
+    assert [r.ticket for r in result.resolutions] == ["OMN-22143"]
+    assert [r.emitted for r in result.resolutions] == [""]
+    assert open_rows(state_dir) == []
+
+
+def test_cause_ticket_unresolved_mechanized_dispatcher_reads_the_store_too(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from omnimarket.nodes.node_lane_dispatch_effect import overlay as dispatch_overlay
+
+    doc = _lane_dispatch_overlay_doc(standing_tickets=STANDING)
+    store = _FakeStore(doc)
+    monkeypatch.setattr(
+        dispatch_overlay, "resolve_declared_overlay_store", lambda _e: store
+    )
+    monkeypatch.delenv("ONEX_SKILL_OVERLAY_ROOTS", raising=False)
+    monkeypatch.delenv("LANE_DISPATCH_OVERLAY_PATH", raising=False)
+    assert dispatch_overlay.load_dispatch_overlay().standing_tickets == STANDING
