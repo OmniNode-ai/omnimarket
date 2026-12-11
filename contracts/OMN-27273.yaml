@@ -7,7 +7,7 @@ summary: >-
   The command ledger read source reads the two halves of a window the read node refuses for its answer bound and merges
   them in order without duplicates. A window still refused at the smallest size the source cuts now fails with a typed
   error naming the window, where it used to fail with the bare refusal class.
-delivers: ["AC2"]
+delivers: ["AC2", "AC3"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -18,6 +18,12 @@ requirements:
     acceptance:
       - id: "AC2"
         statement: "AC2: a window that still refuses at the smallest allowed size fails with a typed error naming the window, never a hang or an empty answer -- falsifier: uv run pytest tests -q -k ledger_read_smallest_window_refusal"
+  - id: "req-omn27273-reader-bounded-slices"
+    statement: >-
+      The work ledger reader cuts a page the query node refuses for its answer bound in half and follows next_cursor.
+    acceptance:
+      - id: "AC3"
+        statement: "AC3: the work ledger reader cuts a page the query node refuses for its answer bound in half and follows next_cursor, so every row is returned once and in order -- falsifier: uv run pytest tests -q -k ledger_read_bounded_slices"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -42,4 +48,15 @@ dod_evidence:
     checks:
       - check_type: "command"
         check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-27273 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_reading_writer_effect/test_command_read_bound_split_omn27086.py -q --no-cov"
+        cwd: "."
+  - id: "dod-omn27273-reader-bounded-slices"
+    description: >-
+      The reader node cuts a page the query node refuses for its answer bound in half and follows next_cursor, so a
+      1573206 byte window is answered in slices that each pass under 917516 bytes, merged in order without a repeat. It
+      proves AC3.
+    source: "manual"
+    binds_ac: ["AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/nodes/node_work_ledger_reader_effect/test_reader_answer_bound_slices_omn27273.py -q --no-cov -n 0 -p no:randomly -k ledger_read_bounded_slices"
         cwd: "."

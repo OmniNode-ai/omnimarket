@@ -91,7 +91,9 @@ def test_stability_lane_refresh_overlay_store_value_wins_over_the_file(
     tmp_path: Path,
 ) -> None:
     env = _file_env(tmp_path)
-    assert load_overlay(env).serve.bus_lane == "example-bus-a"  # type: ignore[union-attr]
+    from_file = load_overlay(env)
+    assert from_file.serve is not None
+    assert from_file.serve.bus_lane == "example-bus-a"
     held = load_overlay(env, store=FakeOverlayStore(_record("example-bus-b")))
     assert held.serve is not None
     assert held.serve.bus_lane == "example-bus-b"

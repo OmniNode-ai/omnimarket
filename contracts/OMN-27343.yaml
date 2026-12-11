@@ -1,0 +1,50 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-27343"
+title: "A one-word healthy answer passes the delivery pre-filter and the run reaches final status with its receipt"
+summary: >-
+  The delegation check now records, for each graded run, the build the gateway reported and the run's model, token count,
+  status, failure and answer (capped), so a failing check carries its own reproduction. A bare single-word answer to the
+  C16 healthy prompt is already delivered on current dev, so the fixture test passes both before and after this change;
+  this change delivers only AC4, the graded run record, which fails at the merge base, and leaves AC1, AC2 and AC3 unbound.
+delivers: ["AC4"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn27343-one-word-delivery"
+    statement: >-
+      A one-word healthy answer is delivered, a multi-paragraph unmarked answer is still refused, and the check artifact
+      records the build and the raw answer it graded.
+    acceptance:
+      - id: "AC4"
+        statement: "AC4: a graded gateway check records the build the gateway reported on /health and, per run, the model, tokens, status, failure and capped answer -- falsifier: uv run pytest tests/nodes/node_delegation_check_probe_effect/test_graded_run_record_omn27343.py -q"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn27343-graded-run-record"
+    description: >-
+      The graded run record names the build the gateway reported, the model, tokens, status, failure and a capped answer.
+      The test file and the recording do not exist at the merge base, so the test fails there.
+    source: "manual"
+    execution_scope: "hosted_and_local"
+    binds_ac: ["AC4"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_delegation_check_probe_effect/test_graded_run_record_omn27343.py -q --no-cov -n 0"
+        cwd: "."
+  - id: "dod-omn27343-integration-proof"
+    description: >-
+      On a lab host, at the pushed sha, the graded run record tests run: a graded gateway check carries the build the gateway
+      reported on /health and, per run, the model, tokens, status, failure and capped answer. Local Done gate only, so it binds
+      no criterion; the readiness grade of R-DELEG-11 and R-DELEG-12 is not proven by it.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-27343 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_delegation_check_probe_effect/test_graded_run_record_omn27343.py -q --no-cov -n 0"
+        cwd: "."

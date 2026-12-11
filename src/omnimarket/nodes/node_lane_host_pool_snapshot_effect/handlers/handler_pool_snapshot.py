@@ -306,17 +306,20 @@ class HandlerPoolSnapshot:
                 )
 
             lanes_source_name = self._lanes_source.name
+            open_claims_read_at = read_at
             try:
                 lanes = lanes_read.result()
             except PoolSnapshotReadTimedOutError as exc:
-                # One timed-out open-claims read keeps the last good open claims, the previous record's per-host counts, while that
-                # record is still inside the freshness bound; with none, the pass ends failed as before (OMN-27381).
+                # One timed-out open-claims read keeps the last good open claims, the previous record's per-host counts, while the
+                # claims' own read time is inside the open-claims bound; with none, the pass ends failed as before (OMN-27381). The
+                # bound runs from the claims' read time, which a fallback write carries forward, so the record's own freshness (three
+                # ticks) never voids claims that are still good and a hang cannot be carried forever.
                 last_good = self._last_good_lanes(read_at)
                 if last_good is None:
                     return self._fail(
                         request, EnumPoolSnapshotFailureReason.LANES_UNREAD, str(exc)
                     )
-                lanes = last_good
+                lanes, open_claims_read_at = last_good
                 lanes_source_name = f"{lanes_source_name}(last-good-open-claims)"
             except PoolSnapshotSourceError as exc:
                 return self._fail(
@@ -337,6 +340,7 @@ class HandlerPoolSnapshot:
         record = ModelPoolSnapshotRecord(
             correlation_id=request.correlation_id,
             read_at=read_at,
+            open_claims_read_at=open_claims_read_at,
             max_age_seconds=self._overlay.snapshot_max_age_seconds,
             hosts=host_rows,
             free_slots_total=sum(r.free_slots or 0 for r in host_rows),
@@ -379,18 +383,21 @@ class HandlerPoolSnapshot:
             record=record,
         )
 
-    def _last_good_lanes(self, read_at: datetime) -> dict[str, int] | None:
-        """The previous record's running lanes per host when it is within the freshness bound, else None."""
+    def _last_good_lanes(
+        self, read_at: datetime
+    ) -> tuple[dict[str, int], datetime] | None:
+        """The previous record's running lanes per host and when they were read, while that is inside the open-claims bound, else None."""
         try:
             previous = self._store.read_record()
         except PoolSnapshotSourceError:
             return None
         if previous is None:
             return None
-        age = (read_at - previous.read_at).total_seconds()
-        if age < 0 or age > self._overlay.snapshot_max_age_seconds:
+        claims_read_at = previous.open_claims_read_at or previous.read_at
+        age = (read_at - claims_read_at).total_seconds()
+        if age < 0 or age > self._overlay.open_claims_last_good_max_age_seconds:
             return None
-        return {row.host: row.running_lanes for row in previous.hosts}
+        return {row.host: row.running_lanes for row in previous.hosts}, claims_read_at
 
     def _publish(self, topic: str, event: BaseModel) -> str | None:
         """Publish through the injected transport; the error text when it refuses, else None."""
