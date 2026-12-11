@@ -7,8 +7,8 @@ summary: >-
   The delegation check now records, for each graded run, the build the gateway reported and the run's model, token count,
   status, failure and answer (capped), so a failing check carries its own reproduction. A bare single-word answer to the
   C16 healthy prompt is already delivered on current dev, so the fixture test passes both before and after this change;
-  this change delivers only AC2 and leaves AC1 and AC3 unbound.
-delivers: ["AC2"]
+  this change delivers only AC4, the graded run record, which fails at the merge base, and leaves AC1, AC2 and AC3 unbound.
+delivers: ["AC4"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -20,22 +20,24 @@ requirements:
     acceptance:
       - id: "AC2"
         statement: "AC2: the fix is at the cause in the deliverable extraction rule, and a multi-paragraph unmarked answer is still refused as ambiguous_unmarked_deliverable -- falsifier: uv run pytest tests -k ambiguous_unmarked_deliverable -q"
+      - id: "AC4"
+        statement: "AC4: a graded gateway check records the build the gateway reported on /health and, per run, the model, tokens, status, failure and capped answer -- falsifier: uv run pytest tests/nodes/node_delegation_check_probe_effect/test_graded_run_record_omn27343.py -q"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
   justification: ""
   follow_up_ticket_id: ""
 dod_evidence:
-  - id: "dod-omn27343-multiparagraph-still-refused"
+  - id: "dod-omn27343-graded-run-record"
     description: >-
-      The C16 healthy prompt with a multi-paragraph, a trailing-prose and a two-word reply is still refused as
-      ambiguous_unmarked_deliverable under the declared single_word shape. The test file does not exist at the merge base.
+      The graded run record names the build the gateway reported, the model, tokens, status, failure and a capped answer.
+      The test file and the recording do not exist at the merge base, so the test fails there.
     source: "manual"
     execution_scope: "hosted_and_local"
-    binds_ac: ["AC2"]
+    binds_ac: ["AC4"]
     checks:
       - check_type: "test_passes"
-        check_value: "uv run --frozen pytest tests/unit/delegation/test_one_word_healthy_answer_omn27343.py -k ambiguous_unmarked_deliverable -q --no-cov -n 0"
+        check_value: "uv run --frozen pytest tests/nodes/node_delegation_check_probe_effect/test_graded_run_record_omn27343.py -q --no-cov -n 0"
         cwd: "."
   - id: "dod-omn27343-integration-proof"
     description: >-
