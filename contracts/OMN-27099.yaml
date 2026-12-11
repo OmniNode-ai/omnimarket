@@ -1,0 +1,65 @@
+schema_version: 1.0.0
+ticket_id: OMN-27099
+title: "Delegation routes Fable, Opus and Sonnet through our Claude API keys with ordered-key failover"
+summary: "A request pinned to a Claude API backend tries its ordered store key names inside one request: a credit, billing or auth refusal moves to the next key, a 429 retries the same key once, each slot tried is named on the result, and all refused ends credentials_exhausted."
+delivers: [AC1, AC2]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn27099-ordered-key-failover
+    statement: The delegation call effect fails over across the ordered credential names of one backend inside one request and records the slots tried.
+    acceptance:
+      - id: AC1
+        statement: "AC1: a request pinned to backend claude-api-fable with three ordered keys where key 1 returns a credit refusal is answered by key 2 and the receipt names slot 2, the model and the cost -- falsifier: uv run pytest tests -q -k claude_api_key_failover fails at the merge base and passes on the change"
+      - id: AC2
+        statement: "AC2: when every key is refused the request ends credentials_exhausted with no retry loop, and a 429 retries the same key once before moving on -- falsifier: uv run pytest tests -q -k claude_api_credentials_exhausted fails at the merge base and passes on the change"
+evidence_requirements:
+  - kind: tests
+    description: The ordered-key failover tests pass at the pushed head.
+    command: uv run pytest tests/test_claude_api_key_failover.py -q --no-cov -n 0
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn27099-key-failover-answers-from-slot-2
+    description: "AC1: with key 1 refused for credit, billing or auth, the request is answered by key 2 and the result names slot 2, the model and a cost above zero."
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/test_claude_api_key_failover.py -q --no-cov -n 0 -k claude_api_key_failover
+        cwd: .
+  - id: dod-omn27099-credentials-exhausted-no-retry-loop
+    description: "AC2: every key refused ends credentials_exhausted after one pass over the slots, and a 429 costs one retry of the same key."
+    source: manual
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/test_claude_api_key_failover.py -q --no-cov -n 0 -k claude_api_credentials_exhausted
+        cwd: .
+  - id: dod-omn27099-wire-keys-consumer-first
+    description: The ordered-credential keys cross the wire consumer-first; the backend row keys are lifted off the wire config and the terminal accepts and drops the slot keys, so the pinned consumer decodes the tree's payloads.
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/unit/delegation/test_claude_api_wire_consumer_first_omn27099.py -q --no-cov -n 0
+        cwd: .
+  - id: dod-omn27099-probe-budget-fits-fable
+    description: The review key probe's declared token budget is 16, so claude-fable-5-2 answers it with content and a funded key is not read as unreachable.
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/unit/nodes/node_claude_review_gateway_effect/test_review_key_credit_probe_omn24658.py -q --no-cov -n 0 -k budget
+        cwd: .
+  - id: dod-omn27099-ac1-integration-proof
+    description: Hosted CI cannot reach a lab host, so only the local Done gate runs this unbound check; it runs the ordered-key failover tests on a lab host at the pushed head through lab-work.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27099 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/test_claude_api_key_failover.py -q --no-cov -n 0 -p no:randomly
+        cwd: .

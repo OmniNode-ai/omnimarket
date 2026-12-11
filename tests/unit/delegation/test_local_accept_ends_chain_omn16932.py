@@ -164,6 +164,8 @@ def test_research_dod_is_unchanged_without_a_prompt() -> None:
         # OMN-18297: appended to the class rubric. A shape directive still
         # REPLACES this band wholesale, which the next test proves.
         "identifiers_grounded",
+        # OMN-26777: a cause the input does not hold is an invented explanation.
+        "causes_grounded",
     )
 
 

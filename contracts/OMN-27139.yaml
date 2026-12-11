@@ -1,0 +1,39 @@
+schema_version: 1.0.0
+ticket_id: OMN-27139
+title: "The job-log read lists the run's jobs when a run id returns 404"
+summary: "A gateway job-log read that gets a 404 on an id that is a run id of the repo lists that run's jobs and names their ids; a 404 on an id that is no run id keeps the old message."
+delivers: [AC1]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn27139-job-log-run-id
+    statement: A job-log read that gets a 404 on an id that is a run id of the repo names the run's job ids.
+    acceptance:
+      - id: AC1
+        statement: "AC1: a job-log read for a run id that answers 404 falls back to listing that run's jobs and returns their ids -- falsifier: the 404 fallback test added by omnimarket#7268 fails at the merge base"
+evidence_requirements:
+  - kind: tests
+    description: The run-id 404 tests pass at the pushed head.
+    command: uv run --frozen pytest tests/nodes/node_github_repo_gateway_effect/test_job_log_run_id_404.py tests/nodes/node_github_repo_gateway_effect/test_job_log_fill_on_miss.py -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn27139-job-log-run-id-404
+    description: 'A gateway job-log read that gets a 404 on an id that is a run id of the repo fails with "this is a run id; its jobs are: <ids>" (run 46802802764 style input); a 404 on an id that is no run id keeps "job log not cached: HTTP 404". At the merge base the new test fails; with the change it passes. This scoped proof does not assert the live dev gateway.'
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_github_repo_gateway_effect/test_job_log_run_id_404.py tests/nodes/node_github_repo_gateway_effect/test_job_log_fill_on_miss.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn27139-integration-proof
+    description: On a lab host, at the pushed sha, the run-id 404 tests pass outside the lane's own tree. It binds no acceptance criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27139 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_github_repo_gateway_effect/test_job_log_run_id_404.py tests/nodes/node_github_repo_gateway_effect/test_job_log_fill_on_miss.py -q --no-cov -n 0 -p no:randomly
+        cwd: .

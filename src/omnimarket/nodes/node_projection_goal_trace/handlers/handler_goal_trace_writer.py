@@ -54,6 +54,7 @@ from omnimarket.models.model_projection_request import ModelProjectionRequest
 from omnimarket.models.model_writer_pool_settings import ModelWriterPoolSettings
 from omnimarket.nodes.node_projection_goal_trace.handlers.goal_trace_adapters import (
     MAIN_THREAD_AGENT,
+    is_runtime_failure_notice,
     to_trace_event,
 )
 from omnimarket.nodes.node_projection_goal_trace.handlers.handler_projection_goal_trace import (
@@ -381,9 +382,18 @@ class GoalTraceProjectionWriter(BaseProjectionRunner):
     async def _project(
         self, db: Any, topic: str, data: dict[str, Any]
     ) -> dict[str, Any]:
-        # A payload that is none of the three sources raises here, before any
-        # write. The runtime classifies that as POISON and routes the raw
-        # message to the contract's DLQ; it is never logged and dropped.
+        if is_runtime_failure_notice(data):
+            return {
+                "rows_upserted": 0,
+                "event_inserted": False,
+                "skipped": "runtime failure notice",
+                "topic": topic,
+                NOOP_REASON_KEY: EnumProjectionNoopReason.SKIPPED.value,
+            }
+        # A payload that is none of the three sources raises a validation error
+        # here, before any write. The runtime classifies that as POISON and
+        # routes the raw message to the contract's DLQ; it is never logged and
+        # dropped. Any other exception type would withhold the offset.
         event = to_trace_event(data)
         if event is None:
             return {

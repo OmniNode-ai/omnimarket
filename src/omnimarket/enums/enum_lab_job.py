@@ -44,6 +44,7 @@ class EnumLabJobEngine(StrEnum):
     SONNET = "sonnet"
     CODEX = "codex"
     GLM = "glm"
+    LOCAL = "local"
     CODE_EDIT = "code-edit"
     SHELL = "shell"
 

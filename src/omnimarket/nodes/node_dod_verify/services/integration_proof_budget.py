@@ -29,10 +29,14 @@ _MARGIN_S: Final[float] = 30.0
 INTEGRATION_PROOF_CAP_S: Final[float] = 900.0
 
 # ``onex lab-work run`` in command position: first word, or after a separator,
-# optionally behind ``env`` and VAR=value words or a path. Prose that merely
-# mentions the words (``echo onex lab-work run``) does not declare a budget.
+# optionally behind ``env`` and VAR=value words. The project-installed CLI can also
+# be launched with ``uv run`` or ``uv run --frozen``. Prose that merely mentions the
+# words (``echo onex lab-work run``) does not declare a budget. A wrapper path may be
+# quoted (``"${OMNI_HOME:?}/.../onex" lab-work run``, OMN-26709).
 _LAB_RUN = re.compile(
-    r"(?:^|[;&|(])\s*(?:env\s+)?(?:\w+=\S*\s+)*(?:\S*/)?onex\s+lab-work\s+run(?=\s)"
+    r"(?:^|[;&|(])\s*(?:env\s+)?(?:\w+=\S*\s+)*"
+    r"(?:uv\s+run\s+(?:--frozen\s+)?)?"
+    r"(?:\S*/)?onex[\x22\x27]?\s+lab-work\s+run(?=\s)"
 )
 _TIMEOUT = re.compile(r"(?:^|\s)--timeout(?:=|\s+)(\d+)(?=\s|$)")
 

@@ -8,6 +8,14 @@ summary: The tenant credentials projection resolves a slug-carrying registration
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn26730-ac1-accepted-20261202t0345z:
+      - label: "AC1"
+        criterion_hash: "397645c91af6078421bb48788cc668fd64fd9820cbd58604d11827a04a6203f3"
+        proposed_by: "lane=dod-closeout-bind-2026-12-02T0345Z-c0"
+        accepted_by: "lane=dod-closeout-accept-2026-12-02T0345Z-c0"
+        accepted_at: "2026-12-02T04:16:36Z"
 requirements:
   - id: req-omn26730-slug-registration-read-by-router
     statement: A registration made by slug is stored under the tenant UUID and read by the router for that tenant; an unknown slug is refused with a typed reason and writes nothing.
@@ -16,6 +24,8 @@ requirements:
         statement: "AC1: a registration made by slug is written under the tenant's UUID and read by the router for that tenant -- falsifier: a unit test registering by slug finds the router still reading the older row"
       - id: AC2
         statement: "AC2: an unknown slug is refused with a typed reason and writes nothing -- falsifier: a unit test with an unknown slug finds a row written"
+      - id: AC3
+        statement: "AC3: on dev, after re-registering the dev proof tenant's key, one delegation answers from the chosen model -- falsifier: the receipt or runtime log names a different model"
 evidence_requirements:
   - kind: tests
     description: The slug-to-UUID registration tests, which fail on the base source (a registration by slug is never read by the resolver) and pass with the change.
@@ -41,6 +51,22 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run pytest tests/test_omn26594_registration_slug_writes_tenant_uuid.py tests/test_omn16316_tenant_credentials_projection.py tests/e2e/test_setup_tenant_endpoint_registration.py -k "unknown or Unknown or registered or deployed" -q --no-cov
         cwd: .
+  - id: dod-omn26730-reregistered-key-supersedes
+    description: "After the dev proof tenant re-registered its OpenRouter key with qwen/qwen3.8-27b, delegation 460a2bff-6fb6-4279-bc99-c5e7d321f114 answered on openrouter with qwen/qwen3-coder because the pool spread requests over every live key of the tenant, older registrations included. The pool now keeps only the newest live key of each name; the tests fail on the base source and pass with the change."
+    source: manual
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/unit/delegation/test_omn26730_reregistered_key_supersedes.py -q --no-cov
+        cwd: .
+  - id: dod-omn26730-gateway-401-names-origin
+    description: "Four lanes sent a key valid on the lab dev gateway to the hosted dev gateway and read its 401 as a revoked key. The register and delegate 401 messages now name the origin they tried and say a key is valid only at the gateway that minted it; the dev proof overlay declares a gateway_origin field. The tests fail on the base source and pass with the change."
+    source: manual
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/unit/cli/test_omn26730_gateway_401_names_origin.py -q --no-cov
+        cwd: .
   - id: dod-omn26730-integration-proof
     description: "Run the slug-to-UUID registration tests and the credentials projection tests on a lab host at the pushed head; the local Done gate runs this unbound check."
     source: manual
@@ -48,4 +74,12 @@ dod_evidence:
     checks:
       - check_type: command
         check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26730 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/test_omn26594_registration_slug_writes_tenant_uuid.py tests/test_omn16316_tenant_credentials_projection.py -q --no-cov
+        cwd: .
+  - id: dod-omn26730-ac1-accepted-20261202t0345z
+    description: "AC1 accepted by a second lane: a registration by slug is written under the tenant UUID and read by the resolver for that tenant; the slug-to-UUID tests pass on dev and fail with merged fix 794c3a0cb5bd reverted."
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/test_omn26594_registration_slug_writes_tenant_uuid.py -q --no-cov
         cwd: .

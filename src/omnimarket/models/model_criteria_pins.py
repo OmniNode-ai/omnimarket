@@ -7,6 +7,21 @@ from __future__ import annotations
 
 from pydantic import BaseModel, ConfigDict, Field
 
+_DIGEST_PREFIX = "sha256:"
+
+
+def bare_criterion_digest(value: object) -> str:
+    """The bare lowercase digest of a recorded ``criterion_hash`` (OMN-26783).
+
+    A contract may carry the digest as bare 64 hex or as ``sha256:<64hex>`` (the
+    prefixed form passes core's secret scan). Every reader compares on this bare
+    form, so both spellings of one digest are equal. Anything else is returned
+    stripped and lowercased, unchanged in shape, so a malformed value still
+    differs from every real digest.
+    """
+    text = str(value or "").strip().lower()
+    return text.removeprefix(_DIGEST_PREFIX).strip()
+
 
 class ModelCriterionPin(BaseModel):
     """One ``ac_bindings`` record: an item's binding of a label, pinned by hash."""
@@ -72,6 +87,13 @@ class ModelCriteriaPins(BaseModel):
     retired: tuple[ModelCriterionClaim, ...] = Field(
         default=(),
         description="Claims a supersedes_ac_binding entry withdrew outright.",
+    )
+    delivers: tuple[str, ...] = Field(
+        default=(),
+        description=(
+            "Canonical labels the contract's own delivers field names (OMN-26963). "
+            "Empty means the change delivers every live criterion of its ticket."
+        ),
     )
     retired_if_absent: tuple[ModelCriterionClaim, ...] = Field(
         default=(),

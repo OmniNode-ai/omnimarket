@@ -33,13 +33,15 @@ from tests.unit.nodes.node_onex_setup_effect.test_onex_tui import (
 
 pytestmark = pytest.mark.unit
 
-_KEYS = {
-    "/config": ("#keys", "#buttons"),
-    "/model": ("#pkeys", None),
-    "/delegation": ("#dkeys", "#dbuttons"),
-    "/dashboard": ("#bkeys", "#bbuttons"),
-    "/docker": ("#xkeys", "#xbuttons"),
-}
+_TABS = ["/config", "/model", "/delegation", "/dashboard", "/docker"]
+
+
+def _hint(tab: str, words: dict[str, str]) -> str:
+    """The page's hint line (OMN-26620 AC29): plain words from the design."""
+    name = tab.strip("/")
+    # AC77 offers refresh while this runner has no dashboard status.
+    suffix = {"dashboard": "_unknown", "docker": "_stopped", "delegation": "_off"}
+    return words[f"hint_{name}{suffix.get(name, '')}"]
 
 
 async def _open(pilot, tab: str) -> None:
@@ -60,25 +62,22 @@ def _shown(widget: Widget) -> str:
     return " ".join(text.split())
 
 
-@pytest.mark.parametrize("tab", list(_KEYS))
-async def test_the_key_line_shows_whole_above_the_buttons(tab: str) -> None:
-    """L1."""
+@pytest.mark.parametrize("tab", _TABS)
+async def test_the_key_line_shows_whole(tab: str) -> None:
+    """L1. Review R9: the line has no buttons beside it."""
     app = _app(_Runner([], by_command=_selected_rows(connection=False)))
     async with app.run_test(size=(120, 36)) as pilot:
         await _open(pilot, tab)
-        keys_id, buttons_id = _KEYS[tab]
-        keys = app.screen.query_one(keys_id)
+        keys = app.screen.query_one("#hint")
         text = _shown(keys)
-        hint = tui_design().model_table.help[tab.strip("/")]
+        hint = _hint(tab, tui_design().words)
         for word in hint.replace("·", " ").split():
             assert word in text, (word, text)
-        if buttons_id:
-            assert _gap(keys, app.screen.query_one(buttons_id)) >= 0
 
 
 @pytest.mark.parametrize(
     ("tab", "upper", "lower"),
-    [("/config", "#provider", "#key"), ("/delegation", "#on-state", "#claude")],
+    [("/delegation", "#on-state", "#claude")],
 )
 async def test_sections_have_room_between_them(
     tab: str, upper: str, lower: str
@@ -95,7 +94,9 @@ async def test_no_servers_are_not_counted() -> None:
     app = _app(_Runner([], by_command=_selected_rows(connection=False)))
     async with app.run_test(size=(120, 36)) as pilot:
         await _open(pilot, "/config")
-        assert "0 servers" not in str(app.screen.query_one(".summary").render())
+        # Review R7: Config has no summary line; nothing on it counts servers.
+        shown = "\n".join(s.text for s in app.screen._compositor.render_strips())
+        assert "0 servers" not in shown
 
 
 @pytest.mark.parametrize(
@@ -122,10 +123,9 @@ def test_summary_preserves_distinct_positive_server_counts(
 
 
 async def test_model_names_auto_once() -> None:
-    """L4."""
+    """L4. AC75: there is no Auto button or "Tried first" line to repeat it."""
     app = _app(_Runner([], by_command=_selected_rows(connection=False)))
     async with app.run_test(size=(120, 36)) as pilot:
         await _open(pilot, "/model")
-        label = tui_design().model_table.auto_label
-        texts = [_shown(app.screen.query_one(i)) for i in ("#pnow", "#auto")]
-        assert sum(label in " ".join(t.split()) for t in texts) == 1
+        assert not app.screen.query("#pnow")
+        assert not app.screen.query("#auto")

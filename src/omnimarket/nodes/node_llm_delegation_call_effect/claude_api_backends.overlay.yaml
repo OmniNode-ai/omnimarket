@@ -1,0 +1,50 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# OMN-27099: the Claude API backends of the delegation routing overlay, declared as
+# overlay-added backends (the shape of ~/.omninode/delegation/bifrost_overrides.yaml and
+# of the settings-store overlay blob under BIFROST_OVERLAY_STORE_KEY). This fragment is
+# what the host-drift delegation overlay path renders to a lab host; it carries store key
+# NAMES only. A value is never written here, in any .env, or in any receipt.
+#
+# credential_refs is the ordered list of store key names: slot 1 first. A credit, billing
+# or auth refusal moves to the next slot; a 429 retries the same slot once, then moves on;
+# all refused ends credentials_exhausted. The workspace header is optional: add
+# `anthropic-workspace-id: <id>` under extra_headers on a backend that needs one.
+# Every backend is explicit_pin_only: `onex delegate --backend-id claude-api-fable`.
+backends:
+  - backend_id: claude-api-fable
+    provider: anthropic
+    explicit_pin_only: true
+    inference_protocol: anthropic_messages
+    endpoint_url: https://api.anthropic.com/v1/messages
+    model_name: claude-fable-5-2
+    tier: frontier_api
+    timeout_ms: 600000
+    max_tokens: 64000
+    secret_ref: null
+    credential_refs: [ANTHROPIC_API_KEY_1, ANTHROPIC_API_KEY_2, ANTHROPIC_API_KEY_3, ANTHROPIC_API_KEY_4]
+    capabilities: [code_generation, reasoning, documentation, research]
+  - backend_id: claude-api-opus
+    provider: anthropic
+    explicit_pin_only: true
+    inference_protocol: anthropic_messages
+    endpoint_url: https://api.anthropic.com/v1/messages
+    model_name: claude-opus-5-5
+    tier: frontier_api
+    timeout_ms: 600000
+    max_tokens: 64000
+    secret_ref: null
+    credential_refs: [ANTHROPIC_API_KEY_1, ANTHROPIC_API_KEY_2, ANTHROPIC_API_KEY_3, ANTHROPIC_API_KEY_4]
+    capabilities: [code_generation, reasoning, documentation, research]
+  - backend_id: claude-api-sonnet
+    provider: anthropic
+    explicit_pin_only: true
+    inference_protocol: anthropic_messages
+    endpoint_url: https://api.anthropic.com/v1/messages
+    model_name: claude-sonnet-5-5
+    tier: frontier_api
+    timeout_ms: 600000
+    max_tokens: 64000
+    secret_ref: null
+    credential_refs: [ANTHROPIC_API_KEY_1, ANTHROPIC_API_KEY_2, ANTHROPIC_API_KEY_3, ANTHROPIC_API_KEY_4]
+    capabilities: [code_generation, reasoning, documentation, research]

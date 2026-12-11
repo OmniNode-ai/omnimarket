@@ -460,6 +460,14 @@ _AC3_DECLARABLE_EXPOSURES = frozenset(
         # OMN-25103: floor_integration_rows declares `cursor_column: key`, its
         # primary key, from its first commit.
         "node_projection_floor_integration::floor_integration_rows#0",
+        # OMN-26708: both lane-work exposures (current state by workflow, and the
+        # terminal rows) declare `cursor_column: workflow_id`, the primary key,
+        # from their first commit.
+        "node_projection_lane_work::lane_work_workflow#0",
+        "node_projection_lane_work::lane_work_workflow#1",
+        # OMN-24286: the experiment-results exposure declares
+        # `cursor_column: projection_cursor` from its first commit.
+        "node_projection_experiment_result::experiment_arm_results#0",
     }
 )
 # 65 as of OMN-18769: runner_fleet_liveness (OMN-18768) and lab_lane_health
@@ -502,11 +510,15 @@ _AC3_DECLARABLE_EXPOSURES = frozenset(
 # 86 as of OMN-25103: floor_integration_rows declares `cursor_column: key`, its
 # primary key, in the same change as the exposure, so the measured backlog is
 # unmoved.
-# OMN-26623: delegation.quality-weekly.v1 declares cursor_column
-# latest_projection_updated_at in its first commit, so it joins
-# the DECLARED side and never enters the baseline;
-# the measured gap is unchanged at 54.
-_AC3_TOTAL_EXPOSURES = 87
+# 88 as of OMN-26708: the two lane-work exposures declare `cursor_column:
+# workflow_id`, their primary key, in the same change as the exposures, so the
+# measured backlog is unmoved.
+# 89 as of OMN-24286: experiment_arm_results declares its cursor in the same
+# change as the exposure, so the measured backlog is unmoved.
+# 90 as of OMN-26623: delegation.quality-weekly.v1 declares cursor_column
+# latest_projection_updated_at in its first commit, so it joins the DECLARED side
+# and never enters the baseline; the measured gap is unchanged at 54.
+_AC3_TOTAL_EXPOSURES = 90
 _AC3_MEASURED_GAP = 54
 
 

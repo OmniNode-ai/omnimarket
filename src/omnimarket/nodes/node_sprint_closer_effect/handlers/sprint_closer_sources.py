@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""Where the closer reads and writes: node_linear_ticket_write_effect (tickets, comments, state), dod_verify (checks), a declared ledger reader (readings).
+"""Where the closer reads and writes: node_linear_ticket_write_effect (tickets, comments, state), dod_verify (checks), the floor_integration_rows projection (readings).
 
 Each source is behind :class:`ProtocolSprintCloserSources` so the workflow test can run with a fake.
 """
@@ -14,10 +14,19 @@ import re
 import subprocess
 import sys
 import uuid
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from importlib import resources
 from pathlib import Path
 from typing import Protocol, cast
 
+import yaml
+
+from omnimarket.handlers.floor_projection.integration_rows import (
+    newest_pass,
+    read_integration_publications,
+)
+from omnimarket.handlers.overlay_store.bus_opener import workspace_root
 from omnimarket.models.ticket_write_io import ModelTicketWriteRequest
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_decision import (
     FINGERPRINT_PREFIX,
@@ -98,34 +107,22 @@ def map_dod_checks(
 
 
 def read_seen_running(
-    ticket_id: str, ledger_read_argv: tuple[str, ...]
+    ticket_id: str, publications: Sequence[bytes] | None
 ) -> tuple[str, ...]:
-    """Ledger rows that name the ticket in a ticket= cell and read SEEN RUNNING (or SEEN_RUNNING).
+    """Rows of the newest integration pass that read ``running`` and whose title names the ticket.
 
-    The rows come from the ledger reader the host declares in ``ONEX_SPRINT_CLOSER_LEDGER_READ_ARGV`` (a JSON argv that
-    prints rows on stdout); with none declared the closer sees no readings and leaves tickets open.
+    The publications are what the floor_integration_rows snapshot topic holds, read from the bus; with none read the
+    closer sees no readings and leaves tickets open. No ledger file or host-declared reader feeds this.
     """
-    if not ledger_read_argv:
+    newest = newest_pass(publications or ())
+    if newest is None:
         return ()
-    proc = subprocess.run(
-        list(ledger_read_argv),
-        capture_output=True,
-        text=True,
-        timeout=120,
-        check=False,
+    pattern = re.compile(rf"\b{re.escape(ticket_id)}\b(?!\d)")
+    return tuple(
+        f"integration row {row.get('key')}"
+        for row in newest.rows
+        if row.get("state") == "running" and pattern.search(str(row.get("title", "")))
     )
-    if proc.returncode != 0:
-        raise RuntimeError(
-            f"ledger reader exited {proc.returncode}: {proc.stderr.strip()[-300:]}"
-        )
-    hits: list[str] = []
-    cell = f"ticket={ticket_id}"
-    for line in proc.stdout.splitlines():
-        if ("SEEN RUNNING" in line or "SEEN_RUNNING" in line) and any(
-            c.strip() == cell for c in line.split("|")
-        ):
-            hits.append(f"ledger row {line.split('|', 1)[0].strip()}")
-    return tuple(hits)
 
 
 class ProtocolSprintCloserSources(Protocol):
@@ -285,6 +282,8 @@ class DodVerifyCall:
         self, ticket_id: str, cwd: Path
     ) -> tuple[int, dict[str, object] | None, str]:
         env = dict(os.environ)
+        # The hosted verifier refuses without the overlay's DOD_VERIFY_START_BUDGET_S
+        # (no default); this copy of the runtime's environment carries it to the child.
         if self.extra_pythonpath:
             env["PYTHONPATH"] = self.extra_pythonpath
         proc = subprocess.run(
@@ -320,13 +319,23 @@ class DodVerifyCall:
     def run(
         self, ticket_id: str
     ) -> tuple[str | None, str | None, tuple[ModelCheckResult, ...]]:
-        rc, state, err = self._run(ticket_id, self.home_root)
+        try:
+            rc, state, err = self._run(ticket_id, self.home_root)
+        except subprocess.TimeoutExpired:
+            return None, f"dod_verify timed out after {self.timeout_seconds}s", ()
         if state is None:
             return None, (err or f"dod_verify exited {rc} with no result")[:300], ()
         repo = str(state.get("contract_repository") or "")
         clone = self.home_root / repo.split("/")[-1] if repo else None
         if clone is not None and clone.is_dir():
-            _rc2, state2, _ = self._run(ticket_id, clone)
+            try:
+                _rc2, state2, _ = self._run(ticket_id, clone)
+            except subprocess.TimeoutExpired:
+                return (
+                    None,
+                    f"dod_verify timed out after {self.timeout_seconds}s in {clone.name}",
+                    (),
+                )
             if state2 is not None:
                 state = state2
         return map_dod_checks(state)
@@ -334,11 +343,12 @@ class DodVerifyCall:
 
 @dataclass
 class LiveSprintCloserSources:
-    """The production sources: Linear for tickets and writes, dod_verify for checks, the ledger for readings."""
+    """The production sources: Linear for tickets and writes, dod_verify for checks, the integration projection for readings."""
 
     linear: LinearTicketNode
     dod: DodVerifyCall
-    ledger_read_argv: tuple[str, ...] = ()
+    # Reads what the floor_integration_rows snapshot topic holds; None where the host declares no projection read.
+    integration_rows: Callable[[], Sequence[bytes]] | None = None
 
     def list_ticket_ids(self, plan: ModelSprintCloserPlan) -> list[str]:
         if plan.ticket_ids:
@@ -375,7 +385,10 @@ class LiveSprintCloserSources:
             contract_ref=contract_ref,
             contract_error=contract_error,
             checks=checks,
-            seen_running=read_seen_running(ticket_id, self.ledger_read_argv),
+            seen_running=read_seen_running(
+                ticket_id,
+                self.integration_rows() if self.integration_rows else None,
+            ),
         )
         decision = SprintCloserDecision(plan.actor, last_fingerprint(bodies)).handle(
             evidence
@@ -401,14 +414,42 @@ class LiveSprintCloserSources:
         )
 
 
+def _contract_default(name: str) -> str:
+    """The default the node's own contract.yaml declares for one of its env settings."""
+    text = (
+        resources.files("omnimarket.nodes.node_sprint_closer_effect")
+        .joinpath("contract.yaml")
+        .read_text(encoding="utf-8")
+    )
+    entry = yaml.safe_load(text)["env_dependencies"][name]
+    return str(entry["default"])
+
+
 def live_sources_from_env(home_root: Path) -> LiveSprintCloserSources:
-    declared = os.environ.get("ONEX_SPRINT_CLOSER_LEDGER_READ_ARGV", "").strip()
+    def setting(name: str) -> str:
+        return os.environ.get(name, "").strip() or _contract_default(name)
+
+    topic = setting("ONEX_SPRINT_CLOSER_INTEGRATION_ROWS_TOPIC")
+    bus_lane = setting("ONEX_SPRINT_CLOSER_BUS_LANE")
+    bootstrap = os.environ.get("ONEX_SPRINT_CLOSER_KAFKA_BOOTSTRAP", "").strip() or None
+    window_s = float(setting("ONEX_SPRINT_CLOSER_INTEGRATION_ROWS_WINDOW_S"))
     state_dir = Path(
         os.environ.get(
             "ONEX_SPRINT_CLOSER_STATE_DIR",
             str(home_root / ".onex_state" / "sprint-closer"),
         )
     )
+
+    def read_rows() -> Sequence[bytes]:
+        return read_integration_publications(
+            topic=topic,
+            bus_lane=bus_lane,
+            kafka_bootstrap=bootstrap,
+            root=workspace_root(os.environ),
+            window_s=window_s,
+            group_prefix="node_sprint_closer_effect.integration_rows",
+        )
+
     return LiveSprintCloserSources(
         linear=LinearTicketNode(BusTicketCall(), state_dir),
         dod=DodVerifyCall(
@@ -416,7 +457,5 @@ def live_sources_from_env(home_root: Path) -> LiveSprintCloserSources:
             python=os.environ.get("ONEX_SPRINT_CLOSER_DOD_PYTHON", sys.executable),
             extra_pythonpath=os.environ.get("ONEX_SPRINT_CLOSER_DOD_PYTHONPATH"),
         ),
-        ledger_read_argv=tuple(str(a) for a in json.loads(declared))
-        if declared
-        else (),
+        integration_rows=read_rows,
     )

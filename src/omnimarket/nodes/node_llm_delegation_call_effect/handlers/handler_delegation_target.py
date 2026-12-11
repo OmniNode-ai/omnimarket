@@ -40,6 +40,9 @@ from omnimarket.models.delegation.model_delegation_target import (
     ModelDelegationTargetResult,
 )
 from omnimarket.nodes.node_model_router import HandlerModelRouter, ModelRoutingRequest
+from omnimarket.protocols.protocol_local_rung_dispatch import (
+    ProtocolLocalRungDispatch,
+)
 from omnimarket.protocols.protocol_overlay_document import ProtocolOverlayDocument
 from omnimarket.protocols.protocol_process_environment import (
     ProtocolProcessEnvironment,
@@ -288,6 +291,22 @@ async def _git(*argv: str, cwd: Path, env: dict[str, str]) -> str:
     return stdout.decode().strip()
 
 
+def _validated_workspace(path: str, site: dict[str, Any]) -> Path:
+    """Resolve a caller-named workspace and keep it strictly inside a declared root."""
+    roots = [Path(root).resolve() for root in site.get("allowed_workspace_roots", ())]
+    if not roots:
+        raise ValueError("workspace refused: call site declares no allowed roots")
+    try:
+        resolved = Path(path).resolve(strict=True)
+    except (OSError, RuntimeError):
+        raise ValueError("workspace refused: path does not resolve") from None
+    if not resolved.is_dir():
+        raise ValueError("workspace refused: not a directory")
+    if not any(resolved != root and resolved.is_relative_to(root) for root in roots):
+        raise ValueError("workspace refused: outside the call site's allowed roots")
+    return resolved
+
+
 def _read_agent_result(path: Path, target: str) -> tuple[str, str | None, bool]:
     content, session_id, failed = "", None, False
     # The full stream remains at output_path, while bus receipts stay bounded.
@@ -323,7 +342,9 @@ class HandlerDelegationTarget:
         event_bus: Any,
         config: dict[str, Any] | None = None,
         dependencies: Mapping[str, object] | None = None,
+        local_rung: ProtocolLocalRungDispatch | None = None,
     ) -> None:
+        self._local_rung = local_rung
         self._bus = event_bus
         self._given = (config, dependencies)
         self._resolved: tuple[dict[str, Any], ProtocolProcessEnvironment] | None = None
@@ -386,7 +407,34 @@ class HandlerDelegationTarget:
             timeout = min(timeout, request.timeout_seconds)
         if request.target == "model-call":
             return await self._model_call(request, site, timeout)
+        if request.target == "lab-agent":
+            return await self._lab_agent(request, timeout)
         return await self._agent_session(request, site, timeout)
+
+    async def _lab_agent(
+        self, request: ModelDelegationTargetRequest, timeout: float
+    ) -> ModelDelegationTargetResult:
+        """The local tier's lane: the least-busy local model through the plain local rung, no checkout (OMN-26775)."""
+        from omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_lab_agent_local_rung import (
+            HandlerLabAgentLocalRung,
+        )
+
+        rung = self._local_rung or HandlerLabAgentLocalRung()
+        receipt = await rung.dispatch(
+            prompt=request.brief, task_type="document", timeout_seconds=timeout
+        )
+        done = receipt.exit_cause == "completed"
+        return ModelDelegationTargetResult(
+            request_id=request.request_id,
+            target=request.target,
+            status="completed" if done else "failed",
+            content=receipt.answer,
+            exit_code=0 if done else 1,
+            model_used=receipt.model,
+            commit_sha=request.commit_sha,
+            duration_seconds=receipt.wall_seconds,
+            detail=receipt.detail,
+        )
 
     async def _model_call(
         self,
@@ -433,19 +481,33 @@ class HandlerDelegationTarget:
         site: dict[str, Any],
         timeout: float,
     ) -> ModelDelegationTargetResult:
-        assert request.repo is not None
-        assert request.commit_sha is not None
-        owner, name = request.repo.split("/")
-        if owner not in self._config["allowed_owners"] or name in {".", ".."}:
-            raise ValueError("repository is outside this runtime's delegation scope")
-        root = Path(self._config["repository_root"]).resolve()
-        clone = (root / name).resolve()
-        if not clone.is_relative_to(root):
-            raise ValueError("repository resolves outside the configured root")
+        workspace: Path | None = None
+        if request.workspace_path is not None:
+            workspace = _validated_workspace(request.workspace_path, site)
+            clone = workspace
+        else:
+            assert request.repo is not None
+            assert request.commit_sha is not None
+            owner, name = request.repo.split("/")
+            if owner not in self._config["allowed_owners"] or name in {".", ".."}:
+                raise ValueError(
+                    "repository is outside this runtime's delegation scope"
+                )
+            root = Path(self._config["repository_root"]).resolve()
+            clone = (root / name).resolve()
+            if not clone.is_relative_to(root):
+                raise ValueError("repository resolves outside the configured root")
         run_root = Path(self._config["work_root"]).resolve() / str(request.request_id)
-        tree, output = run_root / "worktree", run_root / "output.jsonl"
+        tree, output = workspace or run_root / "worktree", run_root / "output.jsonl"
         receipt_path = run_root / "receipt.json"
-        digest = hashlib.sha256(request.model_dump_json().encode()).hexdigest()
+        # Receipts saved before the workspace_path field existed were hashed from
+        # request JSON without it, so Git-backed redeliveries must omit it here.
+        request_json = (
+            request.model_dump_json(exclude={"workspace_path"})
+            if request.workspace_path is None
+            else request.model_dump_json()
+        )
+        digest = hashlib.sha256(request_json.encode()).hexdigest()
         started = time.monotonic()
         result: ModelDelegationTargetResult
         env = _agent_environment(self._environment)
@@ -522,18 +584,20 @@ class HandlerDelegationTarget:
                     raise AntigravityRefusalError("brief-too-large")
                 if shutil.which("agy", path=env.get("PATH")) is None:
                     raise AntigravityRefusalError("not-installed")
-            sha = await _git(
-                "rev-parse",
-                "--verify",
-                f"{request.commit_sha}^{{commit}}",
-                cwd=clone,
-                env=env,
-            )
-            if sha != request.commit_sha:
-                raise ValueError("resolved commit differs from requested commit")
-            await _git(
-                "worktree", "add", "--detach", str(tree), sha, cwd=clone, env=env
-            )
+            sha: str | None = None
+            if workspace is None:
+                sha = await _git(
+                    "rev-parse",
+                    "--verify",
+                    f"{request.commit_sha}^{{commit}}",
+                    cwd=clone,
+                    env=env,
+                )
+                if sha != request.commit_sha:
+                    raise ValueError("resolved commit differs from requested commit")
+                await _git(
+                    "worktree", "add", "--detach", str(tree), sha, cwd=clone, env=env
+                )
             with output.open("wb") as stream:
                 process = await asyncio.create_subprocess_exec(
                     *adapter.argv(request, model=model),
@@ -575,7 +639,11 @@ class HandlerDelegationTarget:
                     raise AntigravityRefusalError("not-logged-in")
             else:
                 content, session_id, failed = _read_agent_result(output, request.target)
-            head = await _git("rev-parse", "HEAD", cwd=tree, env=env)
+            head = (
+                await _git("rev-parse", "HEAD", cwd=tree, env=env)
+                if workspace is None
+                else None
+            )
             result = ModelDelegationTargetResult(
                 request_id=request.request_id,
                 target=request.target,

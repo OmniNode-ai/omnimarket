@@ -5,14 +5,15 @@ summary: Scenario R2 read red every hourly slot from 2026-11-24T02:00Z because i
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+delivers: [AC6]
 requirements:
 - id: req-omn23172-local-tier
   statement: Scenario R2 adds the lab's local servers that answer now, least busy first, and a pinned address that no longer answers cannot turn the scenario red while two local servers answer.
   acceptance:
-  - id: AC1
-    statement: 'AC1: with the first pinned server gone and two lab servers answering, R2 adds the two that answer, least busy first, and every assertion holds; with no pool the same pins read red -- falsifier: `uv run pytest tests/nodes/node_delegation_scenario_r2_effect/test_local_pool_chain.py -q`'
-  - id: AC2
-    statement: 'AC2: the pool orders by waiting requests, drops a server that does not answer, names a shared server once, and is empty when no spread group is declared; one live server leaves the order assertion red -- falsifier: `uv run pytest tests/nodes/node_delegation_scenario_r2_effect/test_local_pool_chain.py -q -k "pool or one_live"`'
+  - id: AC6
+    statement: 'AC6: the R2 hourly unit on the dev host renders with ONEX_SKILL_OVERLAY_ROOTS set, and the next scheduled R2 run passes without ONEX_CORE_041 -- falsifier: the rendered unit''s Environment lines and the R2 scenario ledger row after the fix is installed'
+  - id: AC7
+    statement: 'AC7: a dead local gateway-ladder backend turns the chain-routed delegation checks red with its address named even when the fallback tier served, a live ladder passes, and each run record names the serving backend -- falsifier: uv run pytest tests/nodes/node_delegation_check_probe_effect/test_ladder_backend_liveness.py'
 evidence_requirements:
 - kind: tests
   description: The pool chain tests and scenario R2's golden and error chain tests pass at the pushed head. At origin/dev the pool chain tests fail (the pool seam does not exist).
@@ -47,4 +48,126 @@ dod_evidence:
   checks:
   - check_type: command
     check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-23172 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_delegation_scenario_r2_effect -q --no-cov'
+    cwd: .
+- id: dod-omn23172-store-document-drift
+  description: The overlay drift read judges each overlay's current store document through its document_model; a known good responders document reads working and the known bad one (a tier the model refuses) reads not working, named by field and never by value.
+  source: manual
+  binds_ac:
+  - AC3
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_overlay_drift_effect/test_overlay_drift_store_documents.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn23172-chain-tenant-keyless
+  description: The chain-routed checks act through the keyless chain tenant; the known good run passes and the known bad run through the keyed tenant fails the serving clause.
+  source: manual
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_delegation_check_probe_effect/test_chain_tenant_keyless.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn23172-r2-unit-overlay-roots
+  description: 'The R2 unit carries the overlay roots (binds the live AC6; the live AC1 and AC2 are proved by a change outside this repository, and the bindings of AC1, AC2, AC3 and AC5 that this contract carried are retired by entry); the unit rendered with the roots carries the line and the ladder with no roots has an empty local tier.'
+  source: manual
+  binds_ac:
+  - AC6
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_delegation_scenario_r2_effect/test_unit_overlay_roots.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+  supersedes_ac_binding:
+    - item: "dod-omn23172-ac1-chain"
+      label: "AC1"
+      reason_kind: no_longer_applicable
+      reason: "The live ticket OMN-23172 lists AC1 and AC2 only, about the R2 inputs and workflow_dispatch runs outside this repository, so this omnimarket change does not prove the live AC1; the item still runs its own pool chain check."
+      retired_by: "q-p0reaccept7307-1200c"
+      retired_at: "2026-12-03T12:10:00Z"
+    - item: "dod-omn23172-ac2-pool"
+      label: "AC2"
+      reason_kind: no_longer_applicable
+      reason: "The live ticket OMN-23172 lists AC1 and AC2 only, about the R2 inputs and workflow_dispatch runs outside this repository, so this omnimarket change does not prove the live AC2; the item still runs its own pool ordering check."
+      retired_by: "q-p0reaccept7307-1200c"
+      retired_at: "2026-12-03T12:10:00Z"
+    - item: "dod-omn23172-store-document-drift"
+      label: "AC3"
+      reason_kind: no_longer_applicable
+      reason: "The live ticket OMN-23172 lists AC1 and AC2 only, so AC3 is no longer on it; the item still runs its own store document check."
+      retired_by: "q-p0reaccept7307-1200c"
+      retired_at: "2026-12-03T12:10:00Z"
+    - item: "dod-omn23172-chain-tenant-keyless"
+      label: "AC5"
+      reason_kind: no_longer_applicable
+      reason: "The live ticket OMN-23172 lists AC1 and AC2 only, so AC5 is no longer on it; the item still runs its own keyless chain tenant check."
+      retired_by: "q-p0reaccept7307-1200c"
+      retired_at: "2026-12-03T12:10:00Z"
+- id: dod-omn23172-r2-registry-unit-overlay-roots
+  description: 'The registry unit scenario-r2-systemd declares the overlay root the way scenario-r3-systemd does (binds the live AC6); the installed R2 service carries the ONEX_SKILL_OVERLAY_ROOTS line, and a unit without the declaration is refused the override.'
+  source: manual
+  binds_ac:
+  - AC6
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_host_installer_registry_units/test_scenario_r3_r5_r8_units.py -q --no-cov -n 0 -p no:randomly -k r2_install
+    cwd: .
+- id: dod-omn23172-r2-subprocess-overlay-roots
+  description: 'The R2 scenario hands ONEX_SKILL_OVERLAY_ROOTS to the onex command lines it runs (binds the live AC6); the child inherits the roots the unit carries and a source with none adds no variable.'
+  source: manual
+  binds_ac:
+  - AC6
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_delegation_scenario_r2_effect/test_subprocess_overlay_roots.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn23172-r2-child-path-drops-project-bin
+  description: 'The R2 scenario runs its onex commands with the project environment bin removed from PATH, so the child resolves the registry launcher that carries the models command (binds the live AC6); a source with no virtual environment keeps its PATH.'
+  source: manual
+  binds_ac:
+  - AC6
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_delegation_scenario_r2_effect/test_subprocess_overlay_roots.py -q --no-cov -n 0 -p no:randomly -k project_environment_bin
+    cwd: .
+- id: dod-omn23172-ladder-liveness
+  description: 'A dead local gateway-ladder backend turns the chain-routed delegation checks red with the address named even when the fallback tier served, and a live ladder passes.'
+  source: manual
+  binds_ac:
+  - AC7
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_delegation_check_probe_effect/test_ladder_backend_liveness.py -q --no-cov -n 0 -p no:randomly -k "known_good or known_bad or every_local"
+    cwd: .
+- id: dod-omn23172-ladder-served-by
+  description: 'Each delegation-check run record names the backend (provider:model) that served the request.'
+  source: manual
+  binds_ac:
+  - AC7
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_delegation_check_probe_effect/test_ladder_backend_liveness.py -q --no-cov -n 0 -p no:randomly -k served
+    cwd: .
+- id: dod-omn23172-r2-child-runs-unbound
+  description: 'The R2 scenario runs its onex commands as the dispatch interpreter''s CLI module with no onex launcher on the child PATH, so the add''s own test delegation is not bound to the registry workspace (binds the live AC6); a host with no dispatch interpreter keeps its command and PATH.'
+  source: manual
+  binds_ac:
+  - AC6
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_delegation_scenario_r2_effect/test_unbound_launcher.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn23172-r2-served-pins-and-glm-provider
+  description: 'A pinned local server is added with the model id it lists, and the onboarding key is added as the glm provider with no URL (binds the live AC6, the next scheduled R2 run passes).'
+  source: manual
+  binds_ac:
+  - AC6
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_delegation_scenario_r2_effect/test_served_pins.py tests/nodes/node_delegation_scenario_r2_effect/test_local_settings_overlay.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn23172-latest-core-smoke-pins
+  description: 'The infra, core and omnimemory pins move together to the tags that carry omnibase_infra#6610, so the Latest Core Smoke imports the gateway store compose wrapper; the recorded pair, the lock and the memory pin agree, and the pair that the old infra tag names is still refused beside the new core.'
+  source: manual
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/ci/test_sibling_core_pin_pair_omn17427.py tests/ci/test_omnimemory_pin_83d95419_omn26781.py tests/ci/test_infra_pin_aa87c2dd6abe_work_contracts_omn23865.py -q --no-cov -n 0 -p no:randomly
     cwd: .

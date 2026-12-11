@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
 import subprocess
 import sys
 import textwrap
@@ -153,3 +154,125 @@ def test_reusable_workflow_is_callable_from_a_core_pr() -> None:
     text = (WORKFLOWS / "latest-core-smoke-reusable.yml").read_text()
     assert "workflow_call" in text
     assert "tests/ci/latest_core_smoke.py" in text
+
+
+# --- the smoke tests the core the change pins (OMN-19998) -------------------
+
+PIN = Path(__file__).resolve().parent / "latest_core_pin.py"
+
+
+def _run_pin(pyproject: Path) -> str:
+    result = subprocess.run(
+        [sys.executable, str(PIN), str(pyproject)],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    return result.stdout.strip()
+
+
+def test_pin_reader_returns_the_dev_merge_tag_spec(tmp_path: Path) -> None:
+    pyproject = tmp_path / "pyproject.toml"
+    pyproject.write_text(
+        '[tool.uv.sources]\nomnibase-core = { git = "https://github.com/OmniNode-ai/omnibase_core.git", tag = "dev-20261120075721-2a9efbda3548" }\n'
+    )
+    assert _run_pin(pyproject) == (
+        "omnibase-core @ git+https://github.com/OmniNode-ai/omnibase_core.git@dev-20261120075721-2a9efbda3548"
+    )
+
+
+def test_pin_reader_is_empty_without_a_git_source(tmp_path: Path) -> None:
+    pyproject = tmp_path / "pyproject.toml"
+    pyproject.write_text('[tool.uv.sources]\nother = { git = "https://x/y.git" }\n')
+    assert _run_pin(pyproject) == ""
+
+
+def test_pin_reader_matches_this_repos_pin() -> None:
+    spec = _run_pin(REPO / "pyproject.toml")
+    assert spec.startswith("omnibase-core @ git+https://github.com/OmniNode-ai/")
+    assert "@dev-" in spec
+
+
+def test_ci_smoke_installs_the_pinned_spec_not_the_newest_release() -> None:
+    ci = (WORKFLOWS / "ci.yml").read_text()
+    job = ci[ci.index("  latest-core-smoke:") :]
+    job = job[: job.index("Import every node entry point")]
+    assert "tests/ci/latest_core_pin.py" in job
+    assert '"${CORE_SPEC:-omnibase-core}"' in job
+    assert "--no-deps omnibase-core\n" not in job
+
+
+def test_pinned_core_missing_a_module_fails_the_smoke(tmp_path: Path) -> None:
+    """Known bad: a pinned core without the module a node imports (lane_work) fails; with it, passes."""
+    fixture = tmp_path / "fixtures" / "node_lane_work_user"
+    fixture.mkdir(parents=True)
+    (fixture / "__init__.py").write_text("")
+    (fixture / "models.py").write_text(
+        "from omnibase_core.models.lane_work import ModelLaneWork\n"
+    )
+    core = tmp_path / "core"
+    models = core / "omnibase_core" / "models"
+    models.mkdir(parents=True)
+    (core / "omnibase_core" / "__init__.py").write_text("")
+    (models / "__init__.py").write_text("")
+
+    def run() -> subprocess.CompletedProcess[str]:
+        env = {
+            "PATH": os.environ.get("PATH", ""),
+            "PYTHONPATH": os.pathsep.join([str(core), str(fixture.parent)]),
+        }
+        return subprocess.run(
+            [sys.executable, str(SMOKE), "--module", "node_lane_work_user"],
+            capture_output=True,
+            text=True,
+            env=env,
+            check=False,
+            timeout=60,
+        )
+
+    bad = run()
+    assert bad.returncode == 1, bad.stdout + bad.stderr
+    assert "symbol=omnibase_core.models.lane_work" in bad.stdout
+    (models / "lane_work.py").write_text("class ModelLaneWork: ...\n")
+    good = run()
+    assert good.returncode == 0, good.stdout + good.stderr
+
+
+def _run_smoke_package(
+    package: str, root: Path = FIXTURES
+) -> subprocess.CompletedProcess[str]:
+    env = {"PATH": os.environ.get("PATH", ""), "PYTHONPATH": str(root)}
+    return subprocess.run(
+        [sys.executable, str(SMOKE), "--module", package],
+        capture_output=True,
+        text=True,
+        env=env,
+        check=False,
+        timeout=60,
+    )
+
+
+def test_bare_sibling_import_of_a_host_script_module_resolves() -> None:
+    """A module that imports its own sibling file by bare name (host dir on sys.path) imports clean."""
+    result = _run_smoke_package("node_host_sibling")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "failed=0" in result.stdout
+
+
+def test_bare_import_with_no_sibling_file_still_fails() -> None:
+    """Negative control: a bare import that names no sibling file is still a named failure."""
+    result = _run_smoke_package("node_host_missing")
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "symbol=no_such_sibling_anywhere" in result.stdout
+    assert "module=node_host_missing.compose" in result.stdout
+
+
+def test_bare_sibling_import_resolves_for_an_installed_package(tmp_path: Path) -> None:
+    """The CI smoke imports an installed dependency, whose files sit under site-packages."""
+    site = tmp_path / "site-packages"
+    shutil.copytree(FIXTURES / "node_host_sibling", site / "node_host_sibling")
+    result = _run_smoke_package("node_host_sibling", site)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "failed=0" in result.stdout

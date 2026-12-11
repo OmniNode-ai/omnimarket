@@ -9,6 +9,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.onex_cli import ONEX_ARGV
+
 pytestmark = pytest.mark.e2e
 
 
@@ -23,11 +25,15 @@ pytestmark = pytest.mark.e2e
 def test_actual_setup_parser_errors_are_typed_without_input_echo(
     tmp_path: Path, arguments: list[str]
 ) -> None:
-    cli = str(Path(sys.executable).parent / "onex")
     result = subprocess.run(
-        [cli, "setup", *arguments],
+        [*ONEX_ARGV, "setup", *arguments],
         cwd=tmp_path,
-        env={"HOME": str(tmp_path), "PATH": str(Path(cli).parent) + ":/usr/bin:/bin"},
+        env={
+            "HOME": str(tmp_path),
+            "PATH": str(Path(sys.executable).parent) + ":/usr/bin:/bin",
+            # the operator command groups are INTERNAL (omnibase_core#2362): the closed env names the switch
+            "ONEX_CLI_SHOW_ALL_COMMANDS": "1",
+        },
         capture_output=True,
         text=True,
         timeout=30,
@@ -41,14 +47,15 @@ def test_actual_setup_parser_errors_are_typed_without_input_echo(
 
 
 def test_setup_help_and_human_parser_errors_remain_normal(tmp_path: Path) -> None:
-    cli = str(Path(sys.executable).parent / "onex")
     for args, code in [(["--help", "--json"], 0), (["--unknown-option"], 2)]:
         result = subprocess.run(
-            [cli, "setup", *args],
+            [*ONEX_ARGV, "setup", *args],
             cwd=tmp_path,
             env={
                 "HOME": str(tmp_path),
-                "PATH": str(Path(cli).parent) + ":/usr/bin:/bin",
+                "PATH": str(Path(sys.executable).parent) + ":/usr/bin:/bin",
+                # the operator command groups are INTERNAL (omnibase_core#2362): the closed env names the switch
+                "ONEX_CLI_SHOW_ALL_COMMANDS": "1",
             },
             capture_output=True,
             text=True,

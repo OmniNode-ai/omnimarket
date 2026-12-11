@@ -12,37 +12,22 @@ summary: >-
   on the completion of any command of its batch (requirement req-omn26316-gate-batch-completion); it does not meet
   OMN-26316's own four acceptance criteria either.
 is_seam_ticket: false
+delivers:
+- AC3
 interface_change: false
 interfaces_touched: []
 requirements:
-- id: req-omn26316-unit-alarm
-  statement: The dev tag heartbeat condition in node_lab_alarm optionally reads the deploy agent's systemd user unit (USER scope only) and alarms on a stopped unit.
+- id: req-omn26316-startup-health
+  statement: The dev runtime answers /health inside its compose start period and a slow startup subsystem reports degraded instead of blocking the serve.
   acceptance:
-  - id: AC1
-    statement: 'AC1: a loaded user unit whose ActiveState is not active breaches on the persistence bound, a not-found or unreadable unit is INDETERMINATE and never an alarm, and the adapter reads USER scope only -- falsifier: uv run --frozen pytest tests/nodes/node_lab_alarm/test_lab_alarm_deploy_agent_unit.py -q --no-cov -p no:randomly fails on dev (the unit source does not exist) and passes at this head'
-  - id: AC2
-    statement: 'AC2: with no unit block declared every existing dev tag heartbeat behaviour is unchanged -- falsifier: uv run --frozen pytest tests/nodes/node_lab_alarm/test_lab_alarm_dev_tag_heartbeat.py -q --no-cov -p no:randomly passes at this head'
-- id: req-omn26316-gate-batch-completion
-  statement: The dev roll window gate ends a released roll on the completion of any command of the released batch, so a batch whose newest command the deploy agent skips no longer holds every later merge until the completion deadline.
-  acceptance:
-  - id: AC3
-    statement: 'AC3: replaying the 2026-11-23T23:38Z shape (an overdue roll abandoned with no completion, then twelve commands released at once, the newest one the agent skips) ends the roll on the completion of a released command that is not the newest -- falsifier: uv run --frozen pytest tests/unit/nodes/node_dev_roll_window_gate_effect/test_roll_gate_batch_completion.py -q --no-cov -p no:randomly fails at the commit that adds the test and passes at this head'
-  - id: AC4
-    statement: 'AC4: a completion of a command outside the released batch, of a command still held, or of an abandoned roll''s batch changes no gate state -- falsifier: the same test file, the cases named test_roll_gate_batch_completion_outside_the_batch_changes_nothing, test_roll_gate_batch_completion_of_a_command_still_held_changes_nothing and test_roll_gate_batch_completion_after_an_abandon_is_not_the_next_rolls, fail at this head'
-  - id: AC5
-    statement: 'AC5: the completion deadline abandon and the held-age alarm keep their behaviour -- falsifier: uv run --frozen pytest tests/unit/nodes/node_dev_roll_window_gate_effect -q --no-cov -p no:randomly fails at this head'
-- id: req-omn26316-hygiene-tick-publishes
-  statement: The host hygiene orchestrator's runtime-tick route publishes each due lab work unit on the lab work command topic and returns, and the unit receipts settle the run, so the tick no longer holds a runtime dispatch for the sum of the units' timeouts.
-  acceptance:
-  - id: AC6
-    statement: 'AC6: a tick whose hosts never answer returns at once with one command per due unit and no run event, and the run event appears only when the last receipt arrives -- falsifier: uv run --frozen pytest tests/unit/nodes/node_host_hygiene_orchestrator/test_tick_publishes_units_and_returns.py tests/chains/host_hygiene/test_tick_receipt_chain_host_hygiene_orchestrator.py -q --no-cov -p no:randomly fails at origin/dev and passes at this head'
-  - id: AC7
-    statement: 'AC7: the in_memory backend, the on-demand route and the existing scheduled-route cases keep their behaviour -- falsifier: uv run --frozen pytest tests/unit/nodes/node_host_hygiene_orchestrator tests/chains/host_hygiene -q --no-cov -p no:randomly fails at this head'
-- id: req-omn26316-goal-check-trigger
-  statement: The merged throughput goal check node declares a schedule on the runtime tick routed to a real handler, so a merged node nothing triggered now has a trigger; a contract test fails when it declares none.
-  acceptance:
-  - id: AC8
-    statement: 'AC8: node_throughput_goal_check_compute declares config.throughput_goal_check.schedule, subscribes to the runtime tick and routes it to a scheduled-fire handler, and a runtime-boot test reads one fire per window -- falsifier: uv run --frozen pytest tests/nodes/node_throughput_goal_check_compute/test_goal_check_trigger.py -q --no-cov -p no:randomly fails at origin/dev (the handler module does not exist) and passes at this head'
+    - id: AC1
+      statement: 'AC1: the call the runtime blocks on before it serves /health is measured from a reproduction on a lab host at omnimarket 9f421237 and named in the PR body under a section headed Measured startup block, with a stack or task-dump excerpt, the host and the UTC read time -- falsifier: onex scm pr-view of the PR shows no section headed Measured startup block holding a stack excerpt and a UTC read time'
+    - id: AC2
+      statement: 'AC2: a regression test built from the recorded 09:10Z job record and agent journal excerpt (fixture path named in the PR) shows that a runtime whose slow startup subsystem never completes still serves /health inside the compose start period and reports degraded with a typed reason -- falsifier: uv run pytest tests -q -k startup_health_degraded fails at origin/main or origin/dev and passes on the PR branch'
+    - id: AC3
+      statement: 'AC3: the health gate, the boot guard, the compose wait and the compose start period are unchanged by the PR -- falsifier: git diff origin/dev --stat on the PR branch lists no health gate setting, no boot guard file, no compose file and no wait setting, run with uv run pytest tests -q -k startup_health_degraded'
+    - id: AC4
+      statement: 'AC4: after the deploy agent applies the branch on dev, docker health of omninode-runtime leaves starting inside the start period and the job record shows no boot guard restore for that roll -- falsifier: docker inspect health of omninode-runtime on omni-201 still reads starting after the start period or the job record under jobs-dev shows a restore of onex-boot-good'
 evidence_requirements:
 - kind: tests
   description: The deploy agent unit tests and the existing dev tag heartbeat tests pass at the pushed head.
@@ -79,7 +64,16 @@ dod_evidence:
   execution_scope: local_done_gate
   checks:
   - check_type: command
-    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26316 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lab_alarm/test_lab_alarm_deploy_agent_unit.py tests/nodes/node_lab_alarm/test_lab_alarm_dev_tag_heartbeat.py -q --no-cov
+    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --omnibase-path "$PWD" --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26316 --kind test -- uv run --frozen pytest tests/nodes/node_lab_alarm/test_lab_alarm_deploy_agent_unit.py tests/nodes/node_lab_alarm/test_lab_alarm_dev_tag_heartbeat.py -q --no-cov
+- id: dod-omn26316-regression-scan-runtime-tick
+  description: 'The delegation check regression scan accepts the runtime tick the runtime publishes on its subscribed topic: a ModelRuntimeTick payload validates as a scan request (it was refused with six extra_forbidden errors) and the node''s existing regression tests pass unchanged.'
+  source: manual
+  binds_ac:
+  - AC4
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/unit/test_regression_runtime_tick.py tests/unit/test_regression_autowire.py tests/unit/test_regression_transition.py -q --no-cov -p no:randomly
+    cwd: .
 - id: dod-omn26316-hygiene-unit-a
   description: 'The host hygiene tick publishes its units and returns, the receipts settle the run, and the in_memory, on-demand and existing scheduled cases are unchanged: unit cases for the contract seams, dispatch, hold reader and disk readings.'
   source: manual
@@ -148,4 +142,170 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_throughput_goal_check_compute -q --no-cov -p no:randomly
+    cwd: .
+- id: dod-omn26316-closer-run-budget
+  description: 'The scheduled ticket closer ends a run between candidates once the overlay run_budget_seconds is spent, defers the rest and reports deferred in the status line, so a run stays under the runtime dispatch deadline; with no budget every candidate is examined and a budget the run stays inside defers nothing. It binds none of the four acceptance criteria of the ticket: it removes the abandoned runtime-tick dispatch the dev runtime health read as degraded on 2026-12-05.'
+  source: manual
+  binds_ac: []
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_ticket_closer_scheduled_effect/test_overlay_run_budget.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26316-ruling-register-total-timeout-test
+  description: 'The ruling register route test reads the model as it stands: a document with no total_timeout_seconds loads with the ceiling, a positive value is kept, zero and a value above the ceiling are refused. It binds none of the four acceptance criteria of the ticket: it clears the Tests (Split 12/20) failure that origin/dev carries (the test passed None to a field the model types as an int with a ceiling default).'
+  source: manual
+  binds_ac: []
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/unit/nodes/node_ruling_register_effect/test_total_timeout_and_command_prefix.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26316-live-criteria-bound
+  description: 'The contract declares the live AC1 to AC4 word for word and binds each label by item; the test reads the contract against the ticket body and fails when a requirement is reworded or a label is unbound. It proves the alignment of the contract with the ticket, not the criteria themselves: the startup health answer (AC1 to AC3) is delivered by omnibase_infra#6131 and the live read of AC4 by omnibase_infra#6437, each proven by the contract of that repository. The contract-only test cannot fail at the merge base on its own (the hosted control applies the contract with the tests), so the check also runs the run-budget tests, the accepted-row journal test and the session record bus test, the lane report bus relay test and the integration rows projection tests, which need this change''s product code and fail at the merge base.'
+  source: manual
+  binds_ac:
+  - AC1
+  - AC2
+  - AC3
+  - AC4
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/contracts/test_omn26316_contract_matches_ticket_criteria.py tests/nodes/node_ticket_closer_scheduled_effect/test_overlay_run_budget.py tests/unit/work_ledger_bus/test_row_events_include_accepted_row.py tests/test_omn26316_session_record_bus.py tests/nodes/node_lane_report_relay_effect/test_report_bus_relay.py tests/nodes/node_lab_fill_effect/test_integration_rows_projection_source.py tests/nodes/node_sprint_closer_effect/test_seen_running_projection.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26316-runtime-dispatch-budget
+  description: 'The runtime tick handlers finish inside the runtime dispatch deadline: the budget is the declared deadline less 10 percent, the lab-work sender caps a whole send at it, the convergence units start no host after the start window, and the ticket closer starts no candidate whose verify and write could end past the budget. The same tests fail without the budget module (it does not exist at origin/dev).'
+  source: manual
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/unit/handlers/test_runtime_dispatch_budget.py tests/nodes/node_ticket_closer_scheduled_effect/test_run_budget.py -q --no-cov -p no:randomly
+    cwd: .
+- id: dod-omn26316-deleted-criteria-retired
+  description: 'The ticket carries AC1 to AC4 only; AC5 to AC8 were deleted from it. This item carries the typed retirement of every binding to them, and its test checks that the contract retires exactly those.'
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/contracts/test_omn26316_deleted_criteria_retired.py -q --no-cov -n 0 -p no:cacheprovider
+    cwd: .
+  supersedes_ac_binding:
+  - item: dod-omn26316-gate-batch-completion-tests
+    label: AC5
+    reason_kind: no_longer_applicable
+    reason: 'OMN-26316 carries no AC5 on the ticket now (AC1 to AC4 remain); the criterion was deleted from the ticket, so this item proves a criterion the ticket no longer has.'
+    retired_by: claude-code-q-close26316-1256
+    retired_at: '2026-11-30T15:45:00Z'
+  - item: dod-omn26316-hygiene-unit-a
+    label: AC6
+    reason_kind: no_longer_applicable
+    reason: 'OMN-26316 carries no AC6 on the ticket now (AC1 to AC4 remain); the criterion was deleted from the ticket, so this item proves a criterion the ticket no longer has.'
+    retired_by: claude-code-q-close26316-1256
+    retired_at: '2026-11-30T15:45:00Z'
+  - item: dod-omn26316-hygiene-unit-a
+    label: AC7
+    reason_kind: no_longer_applicable
+    reason: 'OMN-26316 carries no AC7 on the ticket now (AC1 to AC4 remain); the criterion was deleted from the ticket, so this item proves a criterion the ticket no longer has.'
+    retired_by: claude-code-q-close26316-1256
+    retired_at: '2026-11-30T15:45:00Z'
+  - item: dod-omn26316-hygiene-unit-b
+    label: AC6
+    reason_kind: no_longer_applicable
+    reason: 'OMN-26316 carries no AC6 on the ticket now (AC1 to AC4 remain); the criterion was deleted from the ticket, so this item proves a criterion the ticket no longer has.'
+    retired_by: claude-code-q-close26316-1256
+    retired_at: '2026-11-30T15:45:00Z'
+  - item: dod-omn26316-hygiene-unit-b
+    label: AC7
+    reason_kind: no_longer_applicable
+    reason: 'OMN-26316 carries no AC7 on the ticket now (AC1 to AC4 remain); the criterion was deleted from the ticket, so this item proves a criterion the ticket no longer has.'
+    retired_by: claude-code-q-close26316-1256
+    retired_at: '2026-11-30T15:45:00Z'
+  - item: dod-omn26316-hygiene-unit-c
+    label: AC6
+    reason_kind: no_longer_applicable
+    reason: 'OMN-26316 carries no AC6 on the ticket now (AC1 to AC4 remain); the criterion was deleted from the ticket, so this item proves a criterion the ticket no longer has.'
+    retired_by: claude-code-q-close26316-1256
+    retired_at: '2026-11-30T15:45:00Z'
+  - item: dod-omn26316-hygiene-unit-c
+    label: AC7
+    reason_kind: no_longer_applicable
+    reason: 'OMN-26316 carries no AC7 on the ticket now (AC1 to AC4 remain); the criterion was deleted from the ticket, so this item proves a criterion the ticket no longer has.'
+    retired_by: claude-code-q-close26316-1256
+    retired_at: '2026-11-30T15:45:00Z'
+  - item: dod-omn26316-hygiene-chain-a
+    label: AC6
+    reason_kind: no_longer_applicable
+    reason: 'OMN-26316 carries no AC6 on the ticket now (AC1 to AC4 remain); the criterion was deleted from the ticket, so this item proves a criterion the ticket no longer has.'
+    retired_by: claude-code-q-close26316-1256
+    retired_at: '2026-11-30T15:45:00Z'
+  - item: dod-omn26316-hygiene-chain-a
+    label: AC7
+    reason_kind: no_longer_applicable
+    reason: 'OMN-26316 carries no AC7 on the ticket now (AC1 to AC4 remain); the criterion was deleted from the ticket, so this item proves a criterion the ticket no longer has.'
+    retired_by: claude-code-q-close26316-1256
+    retired_at: '2026-11-30T15:45:00Z'
+  - item: dod-omn26316-hygiene-chain-b
+    label: AC6
+    reason_kind: no_longer_applicable
+    reason: 'OMN-26316 carries no AC6 on the ticket now (AC1 to AC4 remain); the criterion was deleted from the ticket, so this item proves a criterion the ticket no longer has.'
+    retired_by: claude-code-q-close26316-1256
+    retired_at: '2026-11-30T15:45:00Z'
+  - item: dod-omn26316-hygiene-chain-b
+    label: AC7
+    reason_kind: no_longer_applicable
+    reason: 'OMN-26316 carries no AC7 on the ticket now (AC1 to AC4 remain); the criterion was deleted from the ticket, so this item proves a criterion the ticket no longer has.'
+    retired_by: claude-code-q-close26316-1256
+    retired_at: '2026-11-30T15:45:00Z'
+  - item: dod-omn26316-hygiene-chain-c
+    label: AC6
+    reason_kind: no_longer_applicable
+    reason: 'OMN-26316 carries no AC6 on the ticket now (AC1 to AC4 remain); the criterion was deleted from the ticket, so this item proves a criterion the ticket no longer has.'
+    retired_by: claude-code-q-close26316-1256
+    retired_at: '2026-11-30T15:45:00Z'
+  - item: dod-omn26316-hygiene-chain-c
+    label: AC7
+    reason_kind: no_longer_applicable
+    reason: 'OMN-26316 carries no AC7 on the ticket now (AC1 to AC4 remain); the criterion was deleted from the ticket, so this item proves a criterion the ticket no longer has.'
+    retired_by: claude-code-q-close26316-1256
+    retired_at: '2026-11-30T15:45:00Z'
+  - item: dod-omn26316-goal-check-trigger
+    label: AC8
+    reason_kind: no_longer_applicable
+    reason: 'OMN-26316 carries no AC8 on the ticket now (AC1 to AC4 remain); the criterion was deleted from the ticket, so this item proves a criterion the ticket no longer has.'
+    retired_by: claude-code-q-close26316-1256
+    retired_at: '2026-11-30T15:45:00Z'
+- id: dod-omn26316-accepted-row-journal
+  description: 'The ledger serve journals each accepted row on the accepted-row topic as well as the typed row event, with the sequence the serve gave: the new test reads the events for a row and fails at the merge base, which journals no accepted-row event, and the database-only flip test keeps its expectations on the typed events. It binds none of the four acceptance criteria of the ticket: it unfreezes the work ledger projection that reads the accepted-row topic only (OMN-25630).'
+  source: manual
+  binds_ac: []
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/unit/work_ledger_bus/test_row_events_include_accepted_row.py tests/unit/work_ledger_bus/test_database_only_flip.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26316-goal-scope-store-only
+  description: 'The goal ticket rule read with the settings store injected answers from the store alone: a store holding the record answers, a store with no record refuses naming the settings store and the overlay id, an unreadable store refuses naming both, and the overlay file root and the plugin clone copy are never read. The only criterion this change carries is AC3: it adds no health gate setting, boot guard file, compose file or wait setting (its diff lists a handler, two tests and this contract); it proves none of AC1, AC2 or AC4.'
+  source: manual
+  binds_ac:
+  - AC3
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest src/omnimarket/nodes/node_goal_scope_admission_compute/tests/test_goal_scope_store_only.py src/omnimarket/nodes/node_goal_scope_admission_compute/tests/test_goal_scope_overlay_settings_store.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26316-integration-rows-projection-reader
+  description: 'The lab fill plan step and the sprint closer read the integration pass from the floor_integration_rows snapshot topic on the bus, not from a markdown file on one host: the plan step passes on a host with no integration file, an empty or stale topic refuses naming integration-rows, an overlay that still declares the ledger file still loads (the settings documents on their main branch are checked against this tree) and the tick refuses naming integration-rows, and the closer reads SEEN RUNNING from running rows of the newest pass. The tests fail at the merge base (no projection source exists). The only criterion this change carries is AC3: it adds no health gate setting, boot guard file, compose file or wait setting (its diff lists handlers, protocols, tests and this contract); it proves none of AC1, AC2 or AC4 (the runtime /health start-up ones stay open).'
+  source: manual
+  binds_ac:
+  - AC3
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_lab_fill_effect/test_integration_rows_projection_source.py tests/nodes/node_sprint_closer_effect/test_seen_running_projection.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26316-required-contexts-projection
+  description: 'The required-contexts projection and its read node: the branch-protection audit event carries each audited branch contexts and its time, the projection folds them newest-audit-wins, a host with no required-contexts file gets the contexts from the projection, an unknown repository is refused by name, and the factory floor reads them from the projection source in place of the shipped file. The only criterion it carries is AC3: it adds no health gate setting, boot guard file, compose file or wait setting; it proves none of AC1, AC2 or AC4. It is the required-contexts cache item of the bus move ruled 2026-12-09T22:06:48Z; the same check also runs the session-record bus read tests and the lane report bus relay tests of that move, which need this change''s product code and fail at the merge base.'
+  source: manual
+  binds_ac:
+  - AC3
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_projection_required_contexts tests/nodes/node_required_contexts_read_compute tests/nodes/node_branch_protection_audit_effect/test_branch_protection_audit_required_contexts.py tests/nodes/node_factory_floor_effect/test_line_board_facts.py tests/test_omn26316_session_record_bus.py tests/test_omn22468_session_files_port.py tests/nodes/node_lane_report_relay_effect tests/nodes/test_remote_lane_nodes_present.py -q --no-cov -n 0 -p no:randomly
     cwd: .

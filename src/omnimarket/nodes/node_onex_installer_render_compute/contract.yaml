@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 # ONEX Node Contract - onex Installer Render Compute (OMN-25070)
 #
-# Renders the customer installer behind `curl -fsSL https://omninode.ai/install.sh | bash` from one release's pinned
+# Renders the customer installer behind the curl install line (omnimarket.models.install_address) from one release's pinned
 # values. The handler is pure; the release workflow feeds packages/omninode-onex/installer.json on stdin through the
 # runtime module and attaches the output to the GitHub Release.
 name: node_onex_installer_render_compute
@@ -42,6 +42,8 @@ event_bus:
   publish_topics: []
 runtime_dispatch:
   external_trigger: The release workflow pipes packages/omninode-onex/installer.json into runtime_onex_installer_render.
+  callers:
+    - path: .github/workflows/onex-installer.yml
 
 descriptor:
   node_archetype: compute
@@ -58,6 +60,12 @@ output_model:
   name: ModelOnexInstallerResult
   module: omnimarket.nodes.node_onex_installer_render_compute.models.model_onex_installer
   description: The installer script and its sha256.
+
+env_dependencies:
+  CLAUDE_CONFIG_DIR:
+    required: false
+    default: "~/.claude"
+    description: "Claude Code's settings folder, read by the installer script it renders. Unset: ~/.claude."
 
 metadata:
   transport_type: local

@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import threading
 import time
-from bisect import bisect_left
+from bisect import bisect_left, bisect_right
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
@@ -137,13 +137,17 @@ class HeldRead:
         newest_row_ts: datetime | None,
         newest_projected_at: datetime | None,
     ) -> bool:
-        """True when the held rows are exactly the rows a read from ``since`` would return."""
+        """True when the held rows are exactly the rows a read from ``since`` would return.
+
+        An ``until`` older than the held one is served by cutting to it, so the watermark passed
+        in is the store's at the held ``until`` (the caller reads it there): unchanged means no
+        row up to the held ``until`` was added, so the held rows cut to ``until`` are the rows a
+        read WHERE row_ts <= until returns.
+        """
         if (newest_row_ts, newest_projected_at) != (
             self.newest_row_ts,
             self.newest_projected_at,
         ):
-            return False
-        if until < self.until:
             return False
         return self.since_covers(since)
 
@@ -153,14 +157,17 @@ class HeldRead:
             return True
         return since is not None and since >= self.since
 
-    def cut(self, since: datetime | None) -> tuple[list[replay.LedgerRow], int]:
-        """The parsed rows and the record count from ``since`` on."""
-        if since is None:
-            return list(self.parsed), len(self.record_ts)
-        return (
-            list(self.parsed[bisect_left(self.parsed_ts, since) :]),
-            len(self.record_ts) - bisect_left(self.record_ts, since),
-        )
+    def cut(
+        self, since: datetime | None, until: datetime | None = None
+    ) -> tuple[list[replay.LedgerRow], int]:
+        """The parsed rows and the record count from ``since`` to ``until``, both inclusive."""
+        p_lo = 0 if since is None else bisect_left(self.parsed_ts, since)
+        r_lo = 0 if since is None else bisect_left(self.record_ts, since)
+        if until is None or until >= self.until:
+            return list(self.parsed[p_lo:]), len(self.record_ts) - r_lo
+        p_hi = bisect_right(self.parsed_ts, until)
+        r_hi = bisect_right(self.record_ts, until)
+        return list(self.parsed[p_lo:p_hi]), max(0, r_hi - r_lo)
 
 
 class ReadCache:
@@ -175,6 +182,8 @@ class ReadCache:
         self._clock = clock
         self._lock = threading.Lock()
         self._entries: dict[tuple[object, ...], tuple[HeldRead, float]] = {}
+        # when each entry was last asked or put: the entry used least recently is evicted (OMN-27234)
+        self._used: dict[tuple[object, ...], float] = {}
 
     def get(self, key: tuple[object, ...]) -> HeldRead | None:
         now = self._clock()
@@ -184,16 +193,28 @@ class ReadCache:
                 return None
             if now - entry[1] > self._settings.ttl_seconds:
                 del self._entries[key]
+                self._used.pop(key, None)
                 return None
+            self._used[key] = now
             return entry[0]
 
     def put(self, key: tuple[object, ...], held: HeldRead) -> None:
+        """Hold ``held``, unless the hold already there is newer: an older read never replaces it."""
         now = self._clock()
         with self._lock:
+            current = self._entries.get(key)
+            if (
+                current is not None
+                and held.until < current[0].until
+                and current[0].since_covers(held.since)
+            ):
+                return
             self._entries[key] = (held, now)
+            self._used[key] = now
             while len(self._entries) > self._settings.max_read_windows:
-                oldest = min(self._entries, key=lambda k: self._entries[k][1])
+                oldest = min(self._entries, key=lambda k: self._used.get(k, 0.0))
                 del self._entries[oldest]
+                self._used.pop(oldest, None)
 
 
 __all__ = ["HeldRead", "ReadCache", "sort_key"]

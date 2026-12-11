@@ -25,6 +25,7 @@ from omnimarket.models.model_omnidash_host import (
     ModelOmnidashHostStatus,
     ModelOmnidashHostUpdateCommand,
     ModelOmnidashHostUpdateResult,
+    contract_digest,
 )
 
 Clock = Callable[[], datetime]
@@ -134,8 +135,9 @@ class HandlerOmnidashHostEffect:
 
         try:
             tips = self._ports.list_branches(host, schedule)
-            if request.pin_sha is not None:
-                pinned = self._ports.resolve_commit(host, schedule, request.pin_sha)
+            pin = request.pin_sha or (host.serve_ref if host.mode == "serve" else None)
+            if pin is not None:
+                pinned = self._ports.resolve_commit(host, schedule, pin)
                 tips = (pinned,) if pinned is not None else ()
         except OmnidashPollError as exc:
             status = base.model_copy(
@@ -155,7 +157,11 @@ class HandlerOmnidashHostEffect:
         seen = base.model_copy(
             update={"newest_branch": target.branch, "newest_sha": target.sha}
         )
-        if target.sha == previous.served_sha:
+        digest = contract_digest(host)
+        if (
+            target.sha == previous.served_sha
+            and previous.served_contract_digest == digest
+        ):
             status = seen.model_copy(
                 update={
                     "last_result": "unchanged",
@@ -167,7 +173,8 @@ class HandlerOmnidashHostEffect:
             write_status(status_path, status)
             return ModelOmnidashHostUpdateResult(outcome="unchanged", status=status)
 
-        if target.sha == previous.refused_sha:
+        # A serve-mode pin never moves, so a refusal is retried each poll or it would wedge for good.
+        if target.sha == previous.refused_sha and host.mode != "serve":
             status = seen.model_copy(update={"last_result": "refused-already"})
             write_status(status_path, status)
             return ModelOmnidashHostUpdateResult(
@@ -201,6 +208,7 @@ class HandlerOmnidashHostEffect:
             update={
                 "served_branch": target.branch,
                 "served_sha": target.sha,
+                "served_contract_digest": digest,
                 "served_committed_at": target.committed_at,
                 "switched_at": _stamp(self._clock()),
                 "last_result": "switched",

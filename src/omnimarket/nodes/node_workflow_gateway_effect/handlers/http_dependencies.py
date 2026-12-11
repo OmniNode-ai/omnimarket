@@ -54,7 +54,7 @@ from omnimarket.nodes.node_workflow_gateway_effect.handlers.handler_workflow_sub
     HandlerWorkflowSubmit,
 )
 from omnimarket.nodes.node_workflow_gateway_effect.handlers.identity_api_key_postgres import (
-    PostgresApiKeyTenantIdentity,
+    DeferredApiKeyTenantIdentity,
 )
 from omnimarket.nodes.node_workflow_gateway_effect.handlers.publisher_bus import (
     KafkaWorkflowPublisher,
@@ -225,7 +225,7 @@ class OverlayWorkflowGatewayDependencies:
             bearer=BearerJwtTenantIdentity(
                 overlay.identity, JwksSigningKeyProvider(overlay.identity)
             ),
-            api_key=PostgresApiKeyTenantIdentity(
+            api_key=DeferredApiKeyTenantIdentity(
                 pool=pool, header=overlay.api_key.header, prefix=overlay.api_key.prefix
             ),
             api_key_header=overlay.api_key.header,

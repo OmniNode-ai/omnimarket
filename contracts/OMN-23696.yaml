@@ -2,6 +2,7 @@ schema_version: 1.0.0
 ticket_id: OMN-23696
 title: 'Delegation check 7: assert the receipt names backend, host and cost over the bus'
 summary: 'The hosted workflow that graded scenario R7 reads the delegation receipt through the gateway''s HTTP interface, which is being removed, and fails before it measures anything because the stability lane variable is not declared. Scenario R7 becomes an omnimarket node, node_delegation_scenario_r7_effect, scheduled every six hours by the registry installer: one run drives the delegation skill handler with a two-rung probe ladder (one failing, one answering at a cost) and holds only when the terminal receipt names the answering backend, the serving host and the charged cost, and the terminal cost equals the attempts'' costs added.'
+delivers: [AC1, AC2]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -61,6 +62,16 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_delegation_scenario_r7_effect/test_scenario_r7_tick.py -k golden -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn23696-ac1-answering-model
+  description: 'The receipt names the answering model: the accepted attempt and the terminal each name the model of the rung that answered, and a control that mislabels either one turns the run red for its own assertion.'
+  source: manual
+  binds_ac:
+  - AC1
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_delegation_scenario_r7_effect/test_golden_chain_scenario_r7_effect.py -q --no-cov -n 0 -p no:randomly -k "golden_chain or control"
     cwd: .
 - id: dod-omn23696-integration-proof
   description: Run this pull request's own checks on a lab host at the pushed head. Hosted CI cannot reach the lab, so only the local Done gate runs this unbound check; the scheduled run on the lab host is read in the pull request's Lab comment.

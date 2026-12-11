@@ -16,6 +16,7 @@ no reds) cites no ticket of its own, so only the overlay's standing ticket can p
 from __future__ import annotations
 
 import json
+import os
 import re
 from collections.abc import Mapping
 from pathlib import Path
@@ -23,6 +24,7 @@ from typing import Any
 
 import yaml
 
+from omnimarket.handlers.node_overlay_reader import find_node_overlay
 from omnimarket.models.exception_queue import (
     ModelExceptionEmitRequest,
     ModelExceptionResolveRequest,
@@ -38,6 +40,8 @@ from omnimarket.nodes.node_cause_ticket_unresolved_effect.models import (
 CLASS = "cause-ticket-unresolved"
 SOURCE = "node_cause_ticket_unresolved_effect"
 OVERLAY_TRIED = "lane_dispatch overlay standing_tickets"
+# The same selector the dispatcher reads: one pinned file, so both sides see one standing_tickets map.
+OVERLAY_FILE_ENV = "LANE_DISPATCH_OVERLAY_PATH"
 CLOSED_STATES = frozenset({"done", "canceled", "cancelled", "duplicate"})
 
 _KEY = re.compile(r"^merge-sweep-(?P<kind>[a-z][a-z0-9-]*):(?P<body>\{.*\})$")
@@ -88,6 +92,16 @@ def read_standing_tickets(overlay_path: Path) -> dict[str, str]:
     if not isinstance(standing, dict):
         return {}
     return {str(k): str(v) for k, v in standing.items() if isinstance(v, str)}
+
+
+def overlay_standing_tickets(
+    environ: Mapping[str, str] | None = None,
+) -> dict[str, str]:
+    """The ``standing_tickets`` of the installed lane_dispatch overlay; no overlay is an empty map."""
+    env = os.environ if environ is None else environ
+    pinned = env.get(OVERLAY_FILE_ENV, "").strip()
+    path = Path(pinned) if pinned else find_node_overlay("lane_dispatch", environ)
+    return read_standing_tickets(path) if path is not None else {}
 
 
 def standing_ticket(

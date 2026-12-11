@@ -191,3 +191,14 @@ def test_eval_results_mapping_a_code_event_whose_rows_are_not_a_list_is_refused(
     (part,) = refused
     assert part.reason is EnumEvalRefusal.INVALID_EVENT
     assert "rows" in part.detail
+
+
+def test_judged_mapping_a_payload_failing_several_fields_names_every_one() -> None:
+    """The detail does not depend on which failing field the validator lists first."""
+    payload = _judged_payload(drop=("judge_run_id", "correlation_id"), event_id=False)
+    item, refusal = judged_item(_judged_request(payload))
+    assert item is None
+    assert refusal is not None
+    assert refusal.reason is EnumEvalRefusal.INVALID_EVENT
+    assert "judge_run_id" in refusal.detail
+    assert "correlation_id" in refusal.detail

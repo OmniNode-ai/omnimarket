@@ -489,13 +489,24 @@ providers:
   # surface, for the chat endpoint and the models endpoint alike, which is what
   # the dispatch adapter already sends. The endpoint and budgets mirror the
   # platform rung `cloud-gemini-flash`.
+  # OMN-26620 Amendment 23, item 18: Google now also issues keys that start
+  # "AQ." (named in the operator's 2026-12 provider audit; Google's own key page,
+  # aistudio.google.com/docs/api-key, read 2026-12-06, states no key shape).
+  # Both prefixes are accepted as Gemini keys. Not measured: whether the
+  # OpenAI-compatible route below accepts an "AQ." key; no key was used.
   - provider: gemini
     key_page: https://aistudio.google.com/apikey
-    key_prefixes: ["AIza"]
+    key_prefixes: ["AIza", "AQ."]
     plan: ai_studio
     backend_id: byok-gemini
     endpoint_url: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
-    models_url: "https://generativelanguage.googleapis.com/v1beta/openai/models"
+    # OMN-26688: Google's native list, not its OpenAI-compatible shim, whose
+    # answer names ids only; the native one states each model's display name,
+    # token limits, thinking and generation methods, 50 a page unless asked for
+    # up to 1000, continued by nextPageToken
+    # (aistudio.google.com/api-reference/models/list-models, read 2026-11-26).
+    models_url: "https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000"
+    models_auth: x_goog_api_key
     # OMN-21059: every key runs only models its owner chose; see "THE
     # CUSTOMER CHOOSES THE MODEL" above.
     customer_chooses_model: true
@@ -539,11 +550,19 @@ providers:
   # Same OpenAI-style chat request, same handler, `Authorization: Bearer <key>`
   # for the chat endpoint and the models endpoint alike.
   #
-  # MODEL: the newest `gpt-4.N-nano` the key's own model list names, then the
-  # newest `gpt-4.N-mini`, then `gpt-4o-mini`. Dated snapshots, `-latest`,
-  # `-preview`, audio, realtime, image and search variants do not match (every
-  # pattern is a full match). These are the models onboarding marks
-  # recommended; the customer may choose any model the key lists.
+  # MODEL (OMN-26620 Amendment 23, item 12): the newest `gpt-N-luna` the key's
+  # own model list names (OpenAI's "most efficient model for focused,
+  # high-volume tasks", developers.openai.com/api/docs/models: the cheapest
+  # listed, $0.1 in / $0.5 out per 1M), then the newest `gpt-N-terra`. The
+  # earlier gpt-4.N-nano, gpt-4.N-mini and gpt-4o-mini patterns are gone:
+  # developers.openai.com/api/docs/deprecations shuts gpt-4.1-nano down on
+  # 23 Oct 2026 (replacement gpt-5.6-luna) and gpt-4.1-mini and gpt-4o-mini on
+  # 14 Jan 2027 (replacement gpt-6-luna). The documented fallback, gpt-6-luna,
+  # is the one default named below. Dated snapshots, `-latest`, `-preview`,
+  # audio, realtime, image and search variants do not match (every pattern is
+  # a full match). These are the models onboarding marks recommended; the
+  # customer may choose any model the key lists. Not measured: which of these
+  # ids a particular key lists (no key was used).
   #
   # TOKEN LIMIT (OMN-21257): the chat request carries its token limit as
   # `max_completion_tokens`, which every OpenAI chat model takes. The gpt-5,
@@ -561,18 +580,15 @@ providers:
     # CUSTOMER CHOOSES THE MODEL" above.
     customer_chooses_model: true
     model_preference:
-      - pattern: 'gpt-4\.(?P<generation>[0-9]+)-nano'
-        tags: [cheapest, nano]
-      - pattern: 'gpt-4\.(?P<generation>[0-9]+)-mini'
-        tags: [mini]
-      - pattern: 'gpt-4o-mini'
-        tags: [mini]
+      - pattern: 'gpt-(?P<generation>[0-9]+(?:\.[0-9]+)?)-luna'
+        tags: [cheapest, luna]
+      - pattern: 'gpt-(?P<generation>[0-9]+(?:\.[0-9]+)?)-terra'
+        tags: [terra]
     # OMN-21215: what onboarding offers as this key's "Default", cheapest
     # first. Each id matches an entry above; the developer accepts or changes it.
     default_models:
-      - "gpt-4.1-nano"
-      - "gpt-4.1-mini"
-      - "gpt-4o-mini"
+      - "gpt-6-luna"
+      - "gpt-6.1-terra"
     max_retries: 2
     timeout_ms: 60000
     max_tokens: 8192
@@ -651,6 +667,136 @@ providers:
             UTC day plus concurrency, with an optional daily token allowance. No
             numbers are published.
 
+  # OMN-26688 (operator 2026-11-26: "add https://opencode.ai/ as a provider",
+  # then "add both"; 2026-12-01: each with its own entry). Customer-only
+  # surfaces: the platform holds no OpenCode key. Every value is from OpenCode's
+  # own docs (opencode.ai/docs/console models, go and api/inference), read
+  # 2026-12-01: base https://opencode.ai/inference (Go adds /go), Bearer key,
+  # chat at /openai/v1/chat/completions, the list at /openai/v1/models. Both
+  # lists answered 200 without a key; a wrong path answered 404. The chat page
+  # sets max_tokens. The default is the docs' first example, kimi-k3, on both
+  # lists that day; the customer names any other. A key is made in the Console. Neither publishes a key
+  # prefix or a fixed request limit. Not yet measured with a key.
+  - provider: opencode
+    key_page: https://opencode.ai/console
+    plan: api
+    mirrors_house_rung: false
+    backend_id: byok-opencode
+    endpoint_url: "https://opencode.ai/inference/openai/v1/chat/completions"
+    # OMN-26620 Amendment 23, item 15: the DOCUMENTED list URL
+    # (opencode.ai/docs/console/models, read 2026-12-06). The earlier
+    # /inference/openai/v1/models answered the same list (both HTTP 200, same
+    # size, 2026-12-06) but no page names it, so it could go away unannounced.
+    # Chat keeps /openai/, which the same page documents for chat.
+    models_url: "https://opencode.ai/inference/v1/models"
+    customer_chooses_model: true
+    model_preference:
+      - pattern: '.+'
+        tags: [developer_named]
+    default_models:
+      - "kimi-k3"
+    max_retries: 2
+    timeout_ms: 300000
+    max_tokens: 8192
+    limit_model:
+      billing: pay_as_you_go
+      counter_scope: model
+      windows:
+        - window_hours: 24
+          unit: requests
+          limit: null
+          source: >-
+            OpenCode Console models (opencode.ai/docs/console/models), read
+            2026-12-01: charged per request from the workspace's credits. No
+            request limit is published.
+  # A subscription. Its provider-client-headers rule (user agent and
+  # x-opencode-session) is in provider_client_headers.py, by host.
+  - provider: opencode-go
+    key_page: https://opencode.ai/console
+    plan: api
+    mirrors_house_rung: false
+    backend_id: byok-opencode-go
+    endpoint_url: "https://opencode.ai/inference/go/openai/v1/chat/completions"
+    # OMN-26620 Amendment 23, item 15: the documented list URL
+    # (opencode.ai/docs/go, read 2026-12-06); see the opencode row above.
+    models_url: "https://opencode.ai/inference/go/v1/models"
+    customer_chooses_model: true
+    model_preference:
+      - pattern: '.+'
+        tags: [developer_named]
+    default_models:
+      - "kimi-k3"
+    max_retries: 2
+    timeout_ms: 300000
+    max_tokens: 8192
+    limit_model:
+      billing: flat_rate_quota
+      counter_scope: plan
+      windows:
+        - window_hours: 5
+          unit: credits
+          limit: null
+          source: >-
+            OpenCode Go usage limits (opencode.ai/docs/console/go), read
+            2026-12-01: paid models share one allowance; the 5-hour limit is 20%
+            of the monthly allowance and the weekly limit 50%. What each request
+            counts depends on the model, so no fixed number is set.
+
+  # OMN-26688 (operator 2026-11-26: "add
+  # https://docs.hopscotchlabs.ai/get-started/quickstart as new provider"). A
+  # customer-only surface: the platform holds no Hopscotch key. Every value
+  # below is from Hopscotch's own docs, read 2026-11-26, not from models.dev:
+  # OpenAI-compatible, an OpenAI SDK's base URL https://api.hopscotchlabs.ai/v1,
+  # chat at /v1/chat/completions (get-started/quickstart); a Bearer key, which
+  # starts ub_live_ when the dashboard issues it (get-started/authentication);
+  # keys are created on the dashboard's Keys screen at
+  # https://platform.hopscotchlabs.ai, never through the API; GET /v1/models
+  # lists what a key may run, each id provider-qualified (openai/gpt-4o-mini),
+  # and a bare id is refused (api-reference/models/list-models,
+  # features/models). The docs publish no model list ("This site publishes no
+  # list of models"). OMN-26620 Amendment 23, item 14: the row's old default,
+  # `openai/gpt-4o-mini`, is not what the docs name now (the quickstart,
+  # docs.hopscotchlabs.ai/get-started/quickstart.md, read 2026-12-06, uses
+  # `openai-main/gpt-4o-mini` and says to run GET /v1/models for what a key can
+  # call), so no id is hard-coded here: the default comes from the key's own
+  # list and the customer names any other. No rate limit numbers are published.
+  # Not measured: which model a Hopscotch key's list prices lowest (no key).
+  # OMN-26620 Amendment 23, item 14 (AC126), the rule that picks the default
+  # from the key's own GET /v1/models list (byok_model_discovery._listed_default):
+  # the cheapest listed chat model (input plus output USD per million, from the
+  # list's own rates; an unstated rate is unknown, never free) when the list
+  # prices any model, otherwise the first listed chat model; a model the list
+  # marks retired or deprecated is never chosen. The rule is Not measured
+  # against a live Hopscotch key: no key was used, only fake lists.
+  - provider: hopscotch
+    key_page: https://platform.hopscotchlabs.ai/
+    key_prefixes: ["ub_live_"]
+    plan: api
+    mirrors_house_rung: false
+    backend_id: byok-hopscotch
+    endpoint_url: "https://api.hopscotchlabs.ai/v1/chat/completions"
+    models_url: "https://api.hopscotchlabs.ai/v1/models"
+    customer_chooses_model: true
+    model_preference:
+      - pattern: '[a-z0-9-]+/.+'
+        tags: [developer_named]
+    max_retries: 2
+    timeout_ms: 300000
+    max_tokens: 8192
+    limit_model:
+      billing: pay_as_you_go
+      counter_scope: model
+      windows:
+        - window_hours: 24
+          unit: requests
+          limit: null
+          source: >-
+            Hopscotch rate limits (docs.hopscotchlabs.ai api-reference/headers),
+            read 2026-11-26: answered per request in the
+            x-uniblock-ratelimit-requests-limit, -remaining and -reset headers,
+            with 429 rate_limit_exceeded and Retry-After. No numbers are
+            published.
+
   - provider: openai_compatible
     plan: by_url
     mirrors_house_rung: false
@@ -682,6 +828,14 @@ providers:
   # it, so this is a customer-only surface (`mirrors_house_rung: false`), like
   # `openai` above, and the spend is the customer's own (INV-068, INV-098).
   #
+  # OMN-26620 Amendment 23, item 13: this row, Anthropic's OpenAI SDK
+  # compatibility endpoint, is no longer the default for a new key. Anthropic's
+  # page says the layer "is primarily intended to test and compare model
+  # capabilities, and is not considered a long-term or production-ready solution
+  # for most use cases" (platform.claude.com/docs/en/cli-sdks-libraries/
+  # libraries/openai-sdk, read 2026-12-06); the `api_native` row below is the
+  # default. This row stays reachable when a caller names the plan `api`.
+  #
   # Chat goes to Anthropic's OpenAI SDK compatibility endpoint, which takes the
   # API key as `Authorization: Bearer <key>` and the shared chat handler's
   # request shape, max_tokens included (platform.claude.com/docs/en/api/openai-sdk,
@@ -702,13 +856,15 @@ providers:
     key_page: https://platform.claude.com/settings/keys
     key_prefixes: ["sk-ant-"]
     plan: api
-    # OMN-20910: a provider with two rows has exactly one default. A caller that
-    # names no plan keeps the OpenAI-compatible endpoint it always had.
-    default_plan: true
+    # OMN-26620 Amendment 23, item 13: named explicitly, never probed for a new
+    # key; the default plan is `api_native`.
+    auto_detect_plan: false
     mirrors_house_rung: false
     backend_id: byok-anthropic
     endpoint_url: "https://api.anthropic.com/v1/chat/completions"
-    models_url: "https://api.anthropic.com/v1/models"
+    # OMN-26688: 20 a page unless asked for up to 1000, continued by has_more
+    # and last_id as after_id (platform.claude.com/docs/en/api/models-list).
+    models_url: "https://api.anthropic.com/v1/models?limit=1000"
     models_auth: x_api_key
     models_headers:
       anthropic-version: "2023-06-01"
@@ -752,7 +908,8 @@ providers:
   # prompt caching and ignores `response_format`, and it reports no `stop_reason`;
   # the native endpoint does all three. A caller opts in by naming this plan
   # (`resolve_byok_provider_backend("anthropic", "api_native")`): the Claude
-  # review gateway does, every other caller keeps the default `api` row. The call
+  # review gateway does. OMN-26620 Amendment 23, item 13: it is now also the
+  # default plan, so a new key is routed here. The call
   # effect (`node_llm_delegation_call_effect`) speaks the protocol this row
   # declares: key in `x-api-key`, `anthropic-version` header, system and message
   # content blocks with cache breakpoints, a forced tool for schema output.
@@ -760,15 +917,20 @@ providers:
     key_page: https://platform.claude.com/settings/keys
     key_prefixes: ["sk-ant-"]
     plan: api_native
-    auto_detect_plan: false
+    # OMN-20910: a provider with two rows has exactly one default.
+    default_plan: true
     inference_protocol: anthropic_messages
     mirrors_house_rung: false
     backend_id: byok-anthropic-native
     endpoint_url: "https://api.anthropic.com/v1/messages"
-    models_url: "https://api.anthropic.com/v1/models"
+    models_url: "https://api.anthropic.com/v1/models?limit=1000"
     models_auth: x_api_key
     models_headers:
       anthropic-version: "2023-06-01"
+    # OMN-26620 Amendment 23, item 13: this row is now the default, so it carries
+    # the workspace header the `api` row declares (OMN-20967): a key that belongs
+    # to a workspace still names it, on the same list read and the same call.
+    workspace_header: "anthropic-workspace-id"
     # OMN-21059: every key runs only models its owner chose; see "THE
     # CUSTOMER CHOOSES THE MODEL" above.
     customer_chooses_model: true

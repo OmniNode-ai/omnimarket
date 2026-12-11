@@ -29,17 +29,29 @@ from omnimarket.protocols.protocol_tenant_delegation_projection_reader import (
 
 logger = logging.getLogger(__name__)
 
+# A counted run with no savings_estimates row (the savings projection has not
+# written it, or never does for that run) books its own cost_usd and
+# cost_savings_usd, the same figures the Runs list falls back to, so the totals
+# rise by exactly what the Runs list shows for the run (OMN-24874).
 SAVINGS_SQL = """
     SELECT
       COALESCE(
         (SELECT SUM(savings_usd) FROM savings_estimates
          WHERE tenant_id = %(tenant_text)s
            AND NOT EXISTS (SELECT 1 FROM delegation_events d WHERE d.correlation_id = savings_estimates.session_id AND d.tenant_id = %(tenant_uuid)s AND d.data_source = ANY(%(uncounted_sources)s::text[]))), 0
+      ) + COALESCE(
+        (SELECT SUM(d.cost_savings_usd) FROM delegation_events d
+         WHERE d.tenant_id = %(tenant_uuid)s AND d.data_source <> ALL(%(uncounted_sources)s::text[])
+           AND NOT EXISTS (SELECT 1 FROM savings_estimates se WHERE se.session_id = d.correlation_id AND se.tenant_id = %(tenant_text)s)), 0
       )::float8 AS total_saved_usd,
       COALESCE(
         (SELECT SUM(local_cost_usd) FROM savings_estimates
          WHERE tenant_id = %(tenant_text)s
            AND NOT EXISTS (SELECT 1 FROM delegation_events d WHERE d.correlation_id = savings_estimates.session_id AND d.tenant_id = %(tenant_uuid)s AND d.data_source = ANY(%(uncounted_sources)s::text[]))), 0
+      ) + COALESCE(
+        (SELECT SUM(d.cost_usd) FROM delegation_events d
+         WHERE d.tenant_id = %(tenant_uuid)s AND d.data_source <> ALL(%(uncounted_sources)s::text[])
+           AND NOT EXISTS (SELECT 1 FROM savings_estimates se WHERE se.session_id = d.correlation_id AND se.tenant_id = %(tenant_text)s)), 0
       )::float8 AS total_spend_usd,
       COALESCE(
         (SELECT COUNT(*) FROM delegation_events

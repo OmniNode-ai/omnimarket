@@ -10,6 +10,7 @@ from typing import Protocol
 from omnimarket.nodes.node_overlay_drift_effect.models.model_overlay_drift import (
     ModelOverlayPin,
     ModelRuntimeValidation,
+    ModelStoreDocument,
 )
 
 
@@ -23,6 +24,10 @@ class PinHistoryError(RuntimeError):
 
 class RuntimeValidatorError(RuntimeError):
     """The runtime could not answer: no interpreter, a timeout, or an answer that is not typed."""
+
+
+class StoreDocumentsError(RuntimeError):
+    """The settings store could not be read."""
 
 
 class RuntimeRevisionError(RuntimeError):
@@ -45,6 +50,14 @@ class ProtocolOverlayHome(Protocol):
         ...
 
 
+class ProtocolStoreDocuments(Protocol):
+    """Read-only view of the settings store: each declared overlay's current document."""
+
+    def documents(self) -> tuple[ModelStoreDocument, ...]:
+        """The current document of every overlay the store holds and declares a model for; raises ``StoreDocumentsError``."""
+        ...
+
+
 class ProtocolRuntimeValidator(Protocol):
     """Validate overlay texts through the models one runtime has installed."""
 
@@ -62,8 +75,10 @@ __all__ = [
     "ProtocolRevisionTree",
     "ProtocolRuntimeRevision",
     "ProtocolRuntimeValidator",
+    "ProtocolStoreDocuments",
     "RuntimeRevisionError",
     "RuntimeValidatorError",
+    "StoreDocumentsError",
 ]
 
 

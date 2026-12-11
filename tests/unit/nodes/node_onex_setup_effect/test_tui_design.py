@@ -44,16 +44,27 @@ def test_the_tui_source_holds_no_colour_or_glyph_literals() -> None:
 
 def test_the_shipped_design_loads_and_names_every_shortcut_action() -> None:
     design = tui_design()
-    assert {s.action for s in design.shortcuts} == {
-        "config",
-        "model",
-        "delegation",
-        "dashboard",
-        "docker",
-        "clear",
-        "help",
-        "quit",
-    }
+    assert (
+        {s.action for s in design.shortcuts}
+        == {
+            "config",
+            "model",
+            "delegation",
+            "dashboard",
+            "docker",
+            "metering",
+            "themes",
+            "update",  # Amended 2026-12-08 (OMN-25070 amendment 6, AC33): /update after /theme.
+            "resume",  # AC32
+            "settings",
+            "login",
+            "logout",
+            "debug",
+            "clear",
+            "help",
+            "quit",
+        }
+    )
     leave = design.shortcut_for(["exit"])
     # /config replaced the setup command, so "setup" is neither a shortcut
     # nor an alias any more: it is listed as a replaced command.
@@ -80,11 +91,10 @@ def _changed(tmp_path: Path, change: dict[str, Any]) -> Path:
 @pytest.mark.parametrize(
     ("change", "message"),
     [
-        ({"banner.words.0.text": "OMNIX"}, "font lacks"),
-        ({"banner.words.0.gradient": "nowhere"}, "no gradient"),
         ({"theme.primary": "blue"}, "#rrggbb"),
         ({"aliases.setup": "missing"}, "names no shortcut"),
-        ({"font.O": ["▄▀▀▄", "█ █", " ▀▀ "]}, "rows differ"),
+        ({"wordmark.rows": ["▄▀▄", "▀▄▀▄"]}, "rows differ"),
+        ({"theme.boost": "#ffffff"}, "#rrggbbaa"),
         ({"min_key_length": 0}, "greater than or equal"),
         ({"glyphs.done": ""}, "at least 1 character"),
     ],
@@ -95,21 +105,3 @@ def test_a_design_that_would_draw_wrongly_is_refused_on_load(
     """F2."""
     with pytest.raises(ValidationError, match=message):
         load_tui_design(_changed(tmp_path, change))
-
-
-def test_changing_the_design_file_changes_the_banner(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """F1: the banner is drawn from whatever the file says."""
-    from omnimarket.nodes.node_onex_setup_effect import cli_tui
-
-    custom = load_tui_design(
-        _changed(
-            tmp_path,
-            {"banner.greeting": "Hello from", "banner.tagline": "Tagline X"},
-        )
-    )
-    monkeypatch.setattr(cli_tui, "tui_design", lambda: custom)
-    text = cli_tui.welcome_banner().plain
-    assert "Hello from" in text
-    assert "Tagline X" in text

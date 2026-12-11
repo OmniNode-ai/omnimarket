@@ -25,6 +25,7 @@ from omnimarket.models.model_endpoint_probe import (
     ModelEndpointProbeResult,
 )
 from omnimarket.nodes.node_onex_setup_effect.cli_choices import ask_choices
+from tests.onex_cli import ONEX_ARGV
 
 pytestmark = pytest.mark.e2e
 
@@ -207,14 +208,13 @@ def test_declared_prefixes_are_longest_match_and_endpoint_exempt(monkeypatch):
 
 
 def test_actual_terminal_key_page_and_wrong_provider_refusal(tmp_path: Path):
-    cli = str(Path(sys.executable).parent / "onex")
     home = tmp_path / "home"
     home.mkdir()
     workspace = tmp_path / "workspace"
     master, slave = pty.openpty()
     process = subprocess.Popen(
         [
-            cli,
+            *ONEX_ARGV,
             "setup",
             "--interactive",
             "--yes",
@@ -233,8 +233,10 @@ def test_actual_terminal_key_page_and_wrong_provider_refusal(tmp_path: Path):
         stderr=slave,
         env={
             "HOME": str(home),
-            "PATH": str(Path(cli).parent) + ":/usr/bin:/bin",
+            "PATH": str(Path(sys.executable).parent) + ":/usr/bin:/bin",
             "ONEX_STATE_DIR": str(tmp_path / "state"),
+            # the operator command groups are INTERNAL (omnibase_core#2362): the closed env names the switch
+            "ONEX_CLI_SHOW_ALL_COMMANDS": "1",
             "TERM": "dumb",
             "HTTPS_PROXY": "http://127.0.0.1:9",
             "HTTP_PROXY": "http://127.0.0.1:9",

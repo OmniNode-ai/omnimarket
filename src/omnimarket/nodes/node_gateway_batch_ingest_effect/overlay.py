@@ -76,6 +76,36 @@ class ModelClaimsOverlay(BaseModel):
     max_lifetime_seconds: int = Field(gt=0)
 
 
+class ModelIssuerClaimsOverlay(BaseModel):
+    """The sign-in issuer's verifier: the same token the hosted API takes its tenant from names the tenant here.
+
+    Nothing per tenant is declared: the issuer's published key set verifies the token and its tenant claims are the
+    tenant, so a person who signed up reaches their own tenant topic with no settings write.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    verifier: Literal["issuer-jwks"]
+    jwks_url: str = Field(pattern=r"^https?://")
+    issuer: str = Field(min_length=1)
+    audience: str = Field(min_length=1)
+    algorithms: tuple[str, ...] = Field(min_length=1)
+    tenant_id_claim: str = Field(min_length=1)
+    tenant_slug_claim: str = Field(min_length=1)
+    jwks_cache_seconds: int = Field(gt=0)
+    leeway_seconds: int = Field(ge=0)
+    max_lifetime_seconds: int = Field(gt=0)
+
+    @model_validator(mode="after")
+    def _asymmetric(self) -> Self:
+        if any(
+            name.lower() == "none" or name.upper().startswith("HS")
+            for name in self.algorithms
+        ):
+            raise ValueError("algorithms must be asymmetric signature algorithms")
+        return self
+
+
 class ModelLimitsOverlay(BaseModel):
     """Ingress, in-flight, topic and per-record bounds."""
 
@@ -123,8 +153,12 @@ class ModelBatchIngestOverlay(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    claims: ModelClaimsOverlay
-    tenants: tuple[ModelTenantBinding, ...] = Field(min_length=1)
+    claims: Annotated[
+        ModelClaimsOverlay | ModelIssuerClaimsOverlay, Field(discriminator="verifier")
+    ]
+    # Retirements and held slugs only. A tenant the verified token names and this list does not hold is admitted on
+    # its own tenant-<slug> topics, so a sign-up needs no row here.
+    tenants: tuple[ModelTenantBinding, ...] = ()
     topics: tuple[ModelOverlayTopic, ...] = Field(min_length=1)
     proxy_headers: tuple[ModelProxyHeader, ...] = ()
     limits: ModelLimitsOverlay
@@ -219,6 +253,7 @@ __all__ = [
     "TENANT_PREFIX",
     "ModelBatchIngestOverlay",
     "ModelClaimsOverlay",
+    "ModelIssuerClaimsOverlay",
     "ModelKafkaOverlay",
     "ModelLimitsOverlay",
     "ModelOverlayTopic",

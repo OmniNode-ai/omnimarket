@@ -342,6 +342,7 @@ async def test_a_judged_delivery_with_no_judge_run_id_writes_no_row_and_reaches_
         refused = await deliver_judged(recorded_judged_render_result())
         assert refused["dlq_routed"] == 1
         assert [r["reason"] for r in refused["refused"]] == ["invalid_event"]
+        assert "judge_run_id" in refused["refused"][0]["detail"]
         assert (await _counts(db))["eval_item_scores"] == 0
         assert [topic for topic, _ in published] == [
             "onex.dlq.omnimarket.projection-eval-results-malformed.v1"

@@ -39,8 +39,17 @@ outputs:
 # The probe's single request. The token budget lives here, never in the handler (OMN-24727).
 config:
   probe:
-    max_tokens: 1
+    # Not 1: claude-fable-5-2 answers a 1-token budget with HTTP 200, stop_reason max_tokens and an
+    # empty content array, which the call effect reads as a failed call, so a funded key looked
+    # unreachable (OMN-27099). 8 is the least measured to return content on Fable and Sonnet.
+    max_tokens: 16
     prompt: "Reply with the single word OK."
+
+runtime_dispatch:
+  external_trigger: "The onex models review-gateway-key-probe command builds the handler with the key catalogue, key values and ledger appender ports."
+  on_demand:
+    command: onex models review-gateway-key-probe
+    owner: OmniNode Platform Team
 
 dependencies:
   - name: key_catalog

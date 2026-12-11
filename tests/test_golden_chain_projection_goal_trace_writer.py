@@ -22,6 +22,10 @@ from uuid import UUID, uuid4
 
 import pytest
 import yaml
+from omnibase_infra.handlers.projection_failure_classification import is_content_failure
+from omnibase_infra.runtime.boundary_failure_terminal import (
+    ModelBoundaryFailureTerminal,
+)
 
 from omnimarket.enums.enum_dod_verify_status import EnumDodVerifyStatus
 from omnimarket.nodes.node_projection_dod_verdict.models import ModelDodVerdictWire
@@ -602,3 +606,51 @@ def test_an_id_conflict_leaves_the_narrow_path_for_the_full_fold() -> None:
     assert len(pair) == 2
     assert "scope_skipped" not in results[0]
     assert all(r["id_conflict"] for r in pair)
+
+
+def _failure_notice() -> dict[str, Any]:
+    """The runtime's own boundary failure notice, as the kernel seam delivers it.
+
+    Recorded from the dev runtime log of 2026-11-29: the notice rides the
+    ``dod-verify-completed`` topic, and the seam adds ``_db``, ``_event_type``,
+    ``_topic``, ``_partition`` and ``_offset`` to it before the writer sees it.
+    """
+    notice = ModelBoundaryFailureTerminal(
+        correlation_id=uuid4(),
+        failure_class="handler_error",
+        retryable=False,
+        failure_reason="node_dod_verify handler failed",
+        origin_topic="onex.cmd.omnimarket.dod-verify-start.v1",
+        terminalized_at=T0,
+    ).model_dump(mode="json")
+    return {
+        **notice,
+        "_db": object(),
+        "_event_type": "dod-verify-completed",
+        "_topic": "onex.evt.omnimarket.dod-verify-completed.v1",
+        "_partition": 0,
+        "_offset": 41,
+    }
+
+
+def test_a_runtime_failure_notice_is_declined_not_redelivered() -> None:
+    db = _FakeDb()
+    (result,) = _replay(db, [_failure_notice()])
+    assert result["rows_upserted"] == 0
+    assert result["skipped"] == "runtime failure notice"
+    assert result["projection_noop_reason"] == "skipped"
+    assert not db.events
+    assert not db.statements
+
+
+def test_a_payload_of_no_known_source_is_dead_lettered_not_redelivered() -> None:
+    """The runtime withholds the offset for any failure but a validation one.
+
+    A bare ``ValueError`` is read as a broken write path, so the same record
+    came back on every poll (354 times in 40 minutes on dev).
+    """
+    db = _FakeDb()
+    with pytest.raises(ValueError, match="neither a trace event") as raised:
+        _replay(db, [{"unrelated": "payload"}])
+    assert is_content_failure(raised.value)
+    assert not is_content_failure(ValueError("positive control"))

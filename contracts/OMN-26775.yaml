@@ -1,14 +1,28 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
 schema_version: "1.0.0"
-ticket_id: OMN-26775
+ticket_id: "OMN-26775"
 title: "The local model rung runs a lab worker as a harness handler, so own work runs local first"
-summary: >
-  The lab's 5090-host local rung moved from the retired port 8000 (Qwen3.8-27B, window 131072) to Inkling-2-Mini on port 8111
-  (max_model_len 334848). The router's input bound table for the two 5090-host rungs now holds 268288, the served window less the
-  65536 output reserve and the 1024-token wrapper margin, from a measurement of the served window.
+summary: >-
+  Acceptance for OMN-26775 in omnimarket. The lab-job runner places a lane on the local tier the way it
+  places GLM and Codex: the engine local maps to the lab-agent target, which runs the least-busy local
+  model through the local rung and reports done only on a completed answer.
+  Also on dev: the lab's 5090-host local rung moved from the retired port 8000 to Inkling-2-Mini on port 8111
+  (max_model_len 334848), and the router's input bound for the two 5090-host rungs holds 268288.
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
 requirements:
+  - id: "req-omn26775-local-tier-lane"
+    statement: >-
+      The lab-agent harness and the lab-job runner run a lane on the local tier and finish it with a report.
+    acceptance:
+      - id: "AC1"
+        statement: >-
+          the local tier's harness handler launches a lab worker on the least busy local model and the worker finishes a small task with a report -- falsifier: uv run pytest on the handler test in omnimarket, failing on the old launch_failed path, plus one placed local lane whose receipt reads done
+      - id: "AC2"
+        statement: >-
+          the remote-lane runner can place a lane on the local tier the way it places GLM and Codex -- falsifier: a unit test of the runner's model choice accepting the local tier and refusing an unknown one
   - id: "req-omn26775-local-rung-bound"
     statement: "The router's input bound for the 5090-host local rungs is the served Inkling-2-Mini window less the output reserve and the wrapper margin."
     acceptance:
@@ -25,6 +39,61 @@ emergency_bypass:
   justification: ""
   follow_up_ticket_id: ""
 dod_evidence:
+  - id: "dod-omn26775-local-tier-lab-agent-target"
+    description: >-
+      AC1: the lab-agent target finishes with the local rung's answer (exit 0, completed) and reports a
+      failing rung as failed (exit 1); without the target the lane has no local launch path.
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/delegation/test_local_tier_lab_job_engine_omn26775.py tests/unit/delegation/test_harness_lab_agent_local_rung.py -q -p no:randomly"
+        cwd: "${OMNI_HOME}/omnimarket"
+  - id: "dod-omn26775-local-engine-accepted-unknown-refused"
+    description: >-
+      AC2: the lab-job runner's engine choice accepts local (placed on the lab-agent target) and refuses an
+      unknown engine.
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/delegation/test_local_tier_lab_job_engine_omn26775.py -q -p no:randomly -k 'runner'"
+        cwd: "${OMNI_HOME}/omnimarket"
+  - id: "dod-omn26775-dead-local-backend-skipped"
+    description: >-
+      AC1: a dead local backend (model_unavailable) is skipped and the next live local backend answers; with
+      every backend dead the rung ends launch_failed naming each; a non-availability failure does not fail over.
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/delegation/test_harness_lab_agent_local_rung.py tests/nodes/node_delegation_routing_reducer/test_same_tier_fallback_reachability_omn15180.py -q -p no:randomly"
+        cwd: "${OMNI_HOME}/omnimarket"
+  - id: "dod-omn26775-pinned-terminal-class-attempt"
+    description: >-
+      AC1: the rung reads the failure class from the last attempt when a pinned run's terminal carries none, so a
+      dead pinned local backend (terminal pinned_backend_failed) is skipped and the next live one answers.
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/delegation/test_harness_lab_agent_local_rung.py -q -p no:randomly -k pinned_terminal"
+        cwd: "${OMNI_HOME}/omnimarket"
+  - id: "dod-omn26775-integration-proof"
+    description: >-
+      Run the local-tier lane tests on a lab host at the pushed head through the lab work node: the lab-job
+      runner places an engine local lane on the lab-agent target and the lane finishes done. Hosted CI cannot
+      reach the lab, so only the local Done gate runs this unbound check.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: >-
+          env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha
+          "$(git rev-parse HEAD)" --lane dod-integration-proof-26775 --kind test -- env
+          PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest
+          tests/unit/delegation/test_local_tier_lab_job_engine_omn26775.py -q --no-cov
+        cwd: "${OMNI_HOME}/omnimarket"
   - id: dod-omn26775-rung-bound
     description: >
       LOCAL_MEMBER_WINDOWS holds 334848 for local-coder and local-heavy-reasoning (GET /v1/models on the 5090 endpoint (port 8111), id Inkling-2-Mini,

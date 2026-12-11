@@ -235,6 +235,29 @@ def test_automation_liveness_relations_are_owned_and_source_created() -> None:
         ]
 
 
+def test_ledger_line_citation_is_owned_and_source_created() -> None:
+    generator = _load_generator()
+    citations = [
+        row
+        for row in generator.build_inventory()["relations"]
+        if row["name"] == "ledger_line_citation" and row["kind"] == "table"
+    ]
+
+    assert len(citations) == 1
+    citation = citations[0]
+    assert citation["classification_status"] == "classified"
+    assert citation["target_schema"] == "omninode_internal"
+    assert citation["authoritative_sources"] == [
+        "src/omnimarket/nodes/node_projection_work_ledger/migrations/"
+        "0007_work_ledger_history_import.sql"
+    ]
+    assert citation["contract_sources"] == [
+        "scripts/application-relation-ownership.yaml"
+    ]
+    assert citation["writers"] == [generator.SERVICE_OWNER]
+    assert "PRIMARY KEY (ledger_id, file_key, generation, line_no)" in citation["keys"]
+
+
 def test_node_db_table_census_requires_exact_typed_locations() -> None:
     generator = _load_generator()
 
@@ -470,6 +493,36 @@ def test_projection_freshness_alert_effect_tables_list_it_as_reader() -> None:
         ), name
 
 
+def test_c30_probe_effect_is_listed_as_delegation_events_reader() -> None:
+    node = "node_c30_claude_code_plugin_probe_effect"
+    checked_in = json.loads(
+        (
+            REPO_ROOT / "docs" / "evidence" / "OMN-15423-relation-inventory.json"
+        ).read_text()
+    )
+    events = next(
+        row
+        for row in checked_in["relations"]
+        if row["kind"] == "table" and row["name"] == "delegation_events"
+    )
+    assert node in events["readers"]
+
+
+def test_overlay_drift_effect_is_listed_as_overlay_store_reader() -> None:
+    node = "node_overlay_drift_effect"
+    checked_in = json.loads(
+        (
+            REPO_ROOT / "docs" / "evidence" / "OMN-15423-relation-inventory.json"
+        ).read_text()
+    )
+    store = next(
+        row
+        for row in checked_in["relations"]
+        if row["kind"] == "table" and row["name"] == "overlay_store"
+    )
+    assert node in store["readers"]
+
+
 def test_runtime_activity_is_not_inferred_from_checked_in_dsn_keys() -> None:
     payload = _load_generator().build_inventory()
     runtime = payload["runtime_evidence"]
@@ -676,7 +729,11 @@ def test_retained_live_census_gap_fails_closed() -> None:
     # +1 for OMN-25103's floor_integration_rows, declared and created by node_projection_floor_integration = 141.
     # +1 for OMN-25103's floor_integration_pass, the held-pass marker, declared and created in the same PR = 142.
     # +4 for OMN-26635's overlay_store_revision, _write, _provenance and _audit, declared and created in the same PR = 146.
-    assert census["source_created_tables"] == 146
+    # +1 for OMN-26708's lane_work_workflow, declared and created by node_projection_lane_work = 147.
+    # +1 for OMN-21947's ledger_line_citation migration = 148.
+    # +1 for OMN-24286's experiment_arm_results, declared and created by node_projection_experiment_result = 149.
+    # +3 for OMN-23776's hand-edit alarm tables, declared and created in the same PR = 152.
+    assert census["source_created_tables"] == 152
     # 63 as of OMN-15631 (rebased onto OMN-16316/OMN-16293): 59 as of
     # OMN-16146, +2 for OMN-16293's two omnibase_infra#2818 catalog
     # declarations (savings_injection_signals, savings_validator_catch_signals)
@@ -875,8 +932,14 @@ def test_retained_live_census_gap_fails_closed() -> None:
     # +1 for OMN-25103's floor_integration_rows, declared with its CREATE in the same change = 154.
     # +1 for OMN-25103's floor_integration_pass, declared with its CREATE in the same change = 155.
     # +4 for OMN-26635's overlay_store_revision, _write, _provenance and _audit = 159.
-    # +1 for OMN-26623's projection_delegation_quality_weekly view, declared with its CREATE in the same change = 160.
-    assert census["source_declared_tables"] == 160
+    # +1 for OMN-26708's lane_work_workflow, declared with its CREATE in the same change = 160.
+    # +1 for OMN-24286's experiment_arm_results, declared with its CREATE in the same change = 161.
+    # +1 for OMN-24528's work_state_panel_state: ownership is declared before the
+    # omnibase_infra migration 118 that creates it = 162; +1 for OMN-21947's
+    # ledger_line_citation service ownership = 163; +3 for OMN-23776's
+    # hand-edit alarm tables = 166.
+    # +1 for OMN-26623's projection_delegation_quality_weekly view, declared with its CREATE in the same change = 167.
+    assert census["source_declared_tables"] == 167
     # 27 as of OMN-15631. This figure is arithmetic, not an observation:
     # the generator computes max(0, 86 - source_created_tables), so each
     # newly source-created table (tenant_inference_credentials, then

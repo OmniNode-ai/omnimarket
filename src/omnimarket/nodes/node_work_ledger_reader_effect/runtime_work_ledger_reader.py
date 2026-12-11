@@ -15,6 +15,7 @@ import os
 import sys
 import tempfile
 from collections.abc import Mapping, Sequence
+from datetime import UTC, datetime
 from pathlib import Path
 
 from omnimarket.nodes.node_work_ledger_reader_effect.adapters import (
@@ -38,7 +39,9 @@ from omnimarket.nodes.node_work_ledger_reader_effect.models import (
 from omnimarket.nodes.node_work_ledger_reader_effect.models.model_detail_capture import (
     ModelDetailCaptureSettings,
 )
-from omnimarket.nodes.node_work_ledger_reader_effect.overlay import load_overlay
+from omnimarket.nodes.node_work_ledger_reader_effect.overlay import (
+    load_declared_overlay,
+)
 from omnimarket.nodes.node_work_ledger_reader_effect.protocols import (
     ProtocolLedgerPointRead,
     ProtocolReaderEventSink,
@@ -73,6 +76,19 @@ def write_bounded_lines(
         sys.stdout.write(dest.read_text(encoding="utf-8"))
 
 
+def utc_instant(text: str) -> datetime:
+    """An ISO 8601 instant for ``--since`` and ``--until``; a bare time with no zone is refused."""
+    try:
+        instant = datetime.fromisoformat(text)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(f"not an ISO 8601 instant: {text!r}") from exc
+    if instant.tzinfo is None:
+        raise argparse.ArgumentTypeError(
+            f"an instant names its zone (for example 2026-11-01T00:00:00Z): {text!r}"
+        )
+    return instant.astimezone(UTC)
+
+
 def main(
     argv: Sequence[str] | None = None,
     *,
@@ -90,6 +106,20 @@ def main(
     parser.add_argument("--parity", action="store_true")
     parser.add_argument("--window-hours", type=int)
     parser.add_argument(
+        "--since",
+        type=utc_instant,
+        help=(
+            "a rows read: the first instant to read (UTC, ISO 8601), at any age; "
+            "instead of --window-hours, which the 30 day cap bounds. A ruling-since read: "
+            "an earlier start than the lane's newest CLAIM"
+        ),
+    )
+    parser.add_argument(
+        "--until",
+        type=utc_instant,
+        help="a rows read only: the last instant to read (UTC, ISO 8601); needs --since",
+    )
+    parser.add_argument(
         "--kind",
         action="append",
         default=[],
@@ -102,12 +132,17 @@ def main(
         help="a rows read only: keep the rows of this lane (repeat for several)",
     )
     parser.add_argument(
+        "--at",
+        type=utc_instant,
+        help="a ruling-on read only: the ruling's timestamp (UTC, ISO 8601)",
+    )
+    parser.add_argument(
         "--term",
         help="a rows read only: a case-insensitive text the row's first line holds",
     )
     args = parser.parse_args(argv)
     env = os.environ if environ is None else environ
-    overlay = load_overlay(env)
+    overlay = load_declared_overlay(env)
     handler = HandlerWorkLedgerReader(
         overlay,
         point_read if point_read is not None else build_point_read(overlay.route, env),
@@ -121,6 +156,9 @@ def main(
             ticket=args.ticket,
             read_parity=args.parity,
             window_hours=args.window_hours,
+            since=args.since,
+            until=args.until,
+            at=args.at,
             kinds=tuple(args.kind),
             lanes=tuple(args.row_lane),
             term=args.term,
