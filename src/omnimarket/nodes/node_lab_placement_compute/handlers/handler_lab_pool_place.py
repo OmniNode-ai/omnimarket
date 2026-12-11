@@ -177,7 +177,9 @@ class HandlerLabPoolPlace:
                             else f" until {until.strftime('%Y-%m-%dT%H:%M:%SZ')}"
                         )
                     )
-                elif disk_watermark_paged(ad.tools):
+                elif disk_watermark_paged(ad.tools) and not (
+                    request.read_only and only_host == ad.host_name
+                ):
                     reason = (
                         "disk watermark: a volume is past its page mark, so this "
                         "host takes no new unit before the admission floor"
