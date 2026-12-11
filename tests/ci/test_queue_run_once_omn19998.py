@@ -274,18 +274,21 @@ def test_generated_event_chain_gate_runs_on_a_dev_push(event, ref, docs, expecte
 
 def test_pr_code_change_is_narrowed():
     # OMN-23719: the whole of tests/nodes/ summed past the selector's bound, so a node
-    # change selects that node's tests (and its dependents'), not tests/nodes/. A
-    # node that does not exist (node_example) cannot be attributed and fails closed.
+    # change selects that node's tests (and its dependents'), not tests/nodes/. The
+    # changed node is a leaf: a hub such as node_remote_lane_compute closes over about
+    # 1800 recorded seconds, the narrowed bound, so any added test file tipped it
+    # into the full suite (OMN-27128). A node that does not exist (node_example) cannot
+    # be attributed and fails closed.
     selection = compute_selection(
         [
-            "src/omnimarket/nodes/node_remote_lane_compute/handlers/"
-            "handler_remote_lane_placement.py"
+            "src/omnimarket/nodes/node_design_process_reducer/handlers/"
+            "handler_design_process.py"
         ],
         ADJACENCY,
         "feature",
     )
     assert not selection.is_full_suite
-    assert "tests/nodes/node_remote_lane_compute/" in selection.selected_paths
+    assert "tests/nodes/node_design_process_reducer/" in selection.selected_paths
     assert "tests/nodes/" not in selection.selected_paths
 
 
