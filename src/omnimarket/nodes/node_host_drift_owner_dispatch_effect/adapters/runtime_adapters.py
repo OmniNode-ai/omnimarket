@@ -294,6 +294,20 @@ class LaneBriefPreparer:
         )
 
 
+_BLOCKER_CELL = re.compile(r"BLOCKER:\s*(.+)")
+
+
+def _blocker_text(terminals: list[dict[str, str]]) -> str:
+    """The blocker text of a stopped lane: the ``BLOCKER:`` line of its TERMINAL row, else the row text of a blocked one."""
+    for row in terminals:
+        found = _BLOCKER_CELL.search(row["text"])
+        if found:
+            return " ".join(found.group(1).split())
+        if "outcome=blocked" in row["text"]:
+            return " ".join(row["text"].split())
+    return ""
+
+
 class LedgerQueryLiveLanes:
     """Reads the lanes live for a cause from the rolling ledger over the bus (``onex ledger query``).
 
@@ -370,17 +384,24 @@ class LedgerQueryLiveLanes:
     def read(self, cause_keys: tuple[str, ...]) -> ModelLiveLanes:
         causes: list[str] = []
         lanes: list[str] = []
+        stopped: dict[str, str] = {}
         for key in cause_keys:
             for row in self._rows("--kind", "CLAIM", "--term", key):
                 if row["type"] != "CLAIM" or key not in row["text"] or not row["lane"]:
                     continue
-                if self._rows("--kind", "TERMINAL", "--lane", row["lane"]):
+                terminals = self._rows("--kind", "TERMINAL", "--lane", row["lane"])
+                if terminals:
+                    # A lane that stopped on a blocker leaves its text; the newest stopped lane's text stands.
+                    blocker = _blocker_text(terminals)
+                    if blocker:
+                        stopped[key] = blocker
                     continue
                 causes.append(key)
                 lanes.append(row["lane"])
         return ModelLiveLanes(
             covered_causes=tuple(dict.fromkeys(causes)),
             covered_lanes=tuple(dict.fromkeys(lanes)),
+            stopped_blockers=stopped,
         )
 
 
