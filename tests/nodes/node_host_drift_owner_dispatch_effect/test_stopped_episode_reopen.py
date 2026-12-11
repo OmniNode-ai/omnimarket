@@ -10,6 +10,8 @@ redispatched; the same text again waits for the window.
 
 from __future__ import annotations
 
+from typing import Any
+
 import pytest
 
 from omnimarket.nodes.node_host_drift_owner_dispatch_effect.models import (
@@ -26,7 +28,7 @@ RECENT = "2026-11-13T10:00:00Z"
 BLOCKER_KEY = f"{CAUSE}#blocker"
 
 
-def _pass(r):  # type: ignore[no-untyped-def]
+def _pass(r: Any) -> Any:
     return r.handler.handle(ModelDriftOwnerRequest(dry_run=False))
 
 
