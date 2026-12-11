@@ -79,6 +79,7 @@ EXPECTED_PRE_PUSH_HOOK_IDS: tuple[str, ...] = (
     "check-direct-model-call",
     "effect-bypass-ratchet",
     "topic-naming-lint",
+    "overlay-pair-pre-push",
     "ticket-contract-prerequisite",
     "mypy-type-check",
     "main-target-guard",

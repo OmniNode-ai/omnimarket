@@ -19,14 +19,9 @@ Failure modes:
   D9  a developer install (onex@omninode-tools-dev registered) gets the
       customer plugin added beside it, and `on` then stops on the conflict
       (seen 2026-11-13 on the real CLI).
-  D10 `on --replace` does not reach the hooks step, or reaches the plugin step.
-  D11 status says "off" while the switch is on and an older hook still
-      delegates (seen 2026-11-13 on the real CLI after a Save).
-  D12 status says "on" for an older install that has only the subagent hook
-      (seen 2026-11-14: no prompt was delegated, yet status read "on").
-  D8  status tells the user to run `onex setup --action repair` for what
-      `onex delegation on` does itself (seen 2026-11-13 on the real CLI), or
-      hides a change the user made behind that one-line advice.
+  D10 The legacy --replace flag still runs a separate hook installer.
+  D11 An old hook or mask makes the customer plugin status untrue.
+  D12 A refused migration changes the plugin or guard or exposes private text.
 """
 
 from __future__ import annotations
@@ -55,12 +50,12 @@ class _Claude:
         self, plugin: list[ModelSetupObservation], hooks: list[ModelSetupObservation]
     ) -> None:
         self.seen = {"claude-plugin": list(plugin), "claude-hooks": list(hooks)}
+        self.skill = "enabled" if plugin[0].status == "success" else "not_installed"
         self.applied: list[str] = []
         self.plans: list[ModelSetupPlan] = []
         self.developer = False
         self.replace: dict[str, bool] = {}
         self.removed: list[str] = []
-        self.preserve_history: list[bool] = []
         self.remove_error = False
 
     def make(self, *, name: str, replace: bool = False) -> object:
@@ -68,25 +63,49 @@ class _Claude:
         self.replace[name] = self.replace.get(name, False) or replace
 
         class _Step:
-            def observe(self, plan: ModelSetupPlan) -> ModelSetupObservation:
+            def observe(
+                self,
+                plan: ModelSetupPlan,
+                *,
+                delegation: bool = False,
+                read_only: bool = False,
+            ) -> ModelSetupObservation:
                 outer.plans.append(plan)
                 queue = outer.seen[name]
                 return queue.pop(0) if len(queue) > 1 else queue[0]
 
             def apply(self, plan: object) -> ModelSetupObservation | None:
+                if name == "claude-plugin":
+                    outer.skill = "enabled"
                 outer.applied.append(name)
                 return None
+
+            def skill_state(self, developer: bool, *, read_only: bool = False) -> str:
+                return outer.skill
+
+            def undo_customer_install(self) -> None:
+                outer.skill = "not_installed"
+
+            def disable_customer_plugin(self) -> None:
+                outer.skill = "disabled"
+
+            def enable_customer_plugin(self) -> None:
+                outer.skill = "enabled"
 
             def developer_registered(self) -> bool:
                 return outer.developer
 
-            def remove_delegation_hooks(
-                self, *, preserve_history: bool = False
-            ) -> None:
-                outer.preserve_history.append(preserve_history)
+            def customer_version_differs(self) -> bool:
+                return False
+
+            def outdated_delegation(self) -> bool:
+                return False
+
+            def remove_legacy_delegation(self) -> bool:
                 outer.removed.append(name)
                 if outer.remove_error:
                     raise ValueError("fixture-sensitive-removal-error")
+                return False
 
         return _Step()
 
@@ -95,6 +114,8 @@ def _obs(
     step: str, status: str, claude_code: str | None = None
 ) -> ModelSetupObservation:
     evidence = {"claude_code": claude_code} if claude_code else {}
+    if step == "claude-plugin" and status == "success":
+        evidence["customer_hook"] = "installed"
     return ModelSetupObservation(
         step=step,
         status=status,
@@ -106,13 +127,19 @@ def _obs(
 def _run(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, claude: _Claude, *args: str
 ) -> tuple[int, dict[str, object], list[tuple[str, ...]]]:
+    # AC95 requires a runnable saved model before these hook scenarios.
+    monkeypatch.setattr(cli_delegation, "_has_runnable_model", lambda: True)
     switched: list[tuple[str, ...]] = []
     monkeypatch.setattr(cli_delegation, "HandlerSetupClaude", claude.make)
-    monkeypatch.setattr(
-        cli_delegation,
-        "_switch",
-        lambda on: switched.append(("on",) if on else ("off",)),
-    )
+    guard = cli_delegation.delegation_switch_enabled()
+
+    def save_guard(on: bool) -> None:
+        nonlocal guard
+        guard = on
+        switched.append(("on",) if on else ("off",))
+
+    monkeypatch.setattr(cli_delegation, "_switch", save_guard)
+    monkeypatch.setattr(cli_delegation, "delegation_switch_enabled", lambda: guard)
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     (tmp_path / "home").mkdir(exist_ok=True)
     work = tmp_path / "a work folder"
@@ -129,7 +156,7 @@ def _run(
     )
 
 
-def test_on_with_a_ready_claude_code_adds_the_plugin_hooks_and_switch(
+def test_on_with_a_ready_claude_code_adds_the_plugin_and_sets_the_guard(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """D1, D4."""
@@ -140,7 +167,8 @@ def test_on_with_a_ready_claude_code_adds_the_plugin_hooks_and_switch(
     code, document, switched = _run(monkeypatch, tmp_path, claude, "on")
     assert code == 0, document
     assert document["status"] == "on"
-    assert claude.applied == ["claude-plugin", "claude-hooks"]
+    # AC99 ships the hook inside the customer plugin.
+    assert claude.applied == ["claude-plugin"]
     assert switched == [("on",)]
 
 
@@ -175,10 +203,7 @@ def test_status_says_whether_claude_code_is_there_and_delegation_is_on(
     code, document, _ = _run(monkeypatch, tmp_path, claude, "status")
     assert code == 0
     assert (document["claude_code"], document["status"]) == ("ready", "on")
-    assert [o["step"] for o in document["observations"]] == [
-        "claude-plugin",
-        "claude-hooks",
-    ]
+    assert [o["step"] for o in document["observations"]] == ["claude-plugin"]
 
 
 def test_off_turns_the_switch_off(
@@ -192,13 +217,12 @@ def test_off_turns_the_switch_off(
     code, document, switched = _run(monkeypatch, tmp_path, claude, "off")
     assert code == 0
     assert switched == [("off",)]
-    assert claude.removed == ["claude-hooks"]
+    assert claude.removed == ["claude-plugin"]
+    assert claude.skill == "disabled"
     assert document["status"] == "off"
-    # AC43 (Amendment 14d): off keeps no history helper.
-    assert claude.preserve_history == [False]
 
 
-def test_off_disables_before_reporting_refused_owned_hook_removal(
+def test_migration_refusal_preserves_the_guard_and_plugin(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     claude = _Claude(
@@ -206,43 +230,15 @@ def test_off_disables_before_reporting_refused_owned_hook_removal(
         hooks=[_obs("claude-hooks", "action_required")],
     )
     claude.remove_error = True
+    monkeypatch.setattr(cli_delegation, "delegation_switch_enabled", lambda: True)
     code, document, switched = _run(monkeypatch, tmp_path, claude, "off")
     assert code == 1
-    assert switched == [("off",)]
-    assert claude.removed == ["claude-hooks"]
+    # AC102 restores the original guard if retiring the legacy hook fails.
+    assert switched == [("off",), ("on",)]
+    assert claude.skill == "enabled"
     assert document["status"] == "action_required"
-    assert "disabled" in str(document["fix"]).lower()
+    assert "old delegation setup" in str(document["fix"])
     assert "fixture-sensitive" not in json.dumps(document)
-
-
-@pytest.mark.parametrize(
-    ("hooks", "advice"),
-    [
-        ("unavailable", "onex delegation on"),
-        ("action_required", "action_required fix"),
-    ],
-)
-def test_status_advice_is_the_command_that_fixes_it(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, hooks: str, advice: str
-) -> None:
-    """D8."""
-    hooks_seen = ModelSetupObservation(
-        step="claude-hooks", status=hooks, fix=f"{hooks} fix"
-    )
-    claude = _Claude(
-        plugin=[
-            ModelSetupObservation(
-                step="claude-plugin",
-                status="unavailable",
-                fix="Run onex setup --action repair with the Claude plugin.",
-            )
-        ],
-        hooks=[hooks_seen],
-    )
-    _, document, _ = _run(monkeypatch, tmp_path, claude, "status")
-    assert document["status"] == "off"
-    assert advice in str(document["fix"])
-    assert "onex setup" not in str(document["fix"])
 
 
 @pytest.mark.parametrize("developer", [True, False])
@@ -262,7 +258,7 @@ def test_on_uses_the_onex_plugin_profile_already_registered(
 
 
 @pytest.mark.parametrize("flag", [True, False])
-def test_replace_reaches_only_the_hooks_step(
+def test_legacy_replace_flag_never_invokes_a_hooks_step(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, flag: bool
 ) -> None:
     """D10."""
@@ -275,47 +271,21 @@ def test_replace_reaches_only_the_hooks_step(
     )
     args = ("on", "--replace") if flag else ("on",)
     code, document, _ = _run(monkeypatch, tmp_path, claude, *args)
-    assert claude.replace.get("claude-hooks", False) is flag
+    assert "claude-hooks" not in claude.replace
     assert claude.replace.get("claude-plugin", False) is False
     assert code == 0, document
 
 
-@pytest.mark.parametrize(("switch", "expected"), [(True, "on"), (False, "off")])
-def test_an_older_hook_with_the_switch_on_is_reported_on(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, switch: bool, expected: str
+@pytest.mark.parametrize("switch", [True, False])
+def test_customer_status_ignores_old_hook_and_guard(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, switch: bool
 ) -> None:
-    """D11."""
-    older = ModelSetupObservation(
-        step="claude-hooks",
-        status="unavailable",
-        evidence={"installed": "older"},
-        fix="An older ONEX delegation hook is installed, unchanged since; onex delegation on updates it.",
-    )
-    claude = _Claude(plugin=[_obs("claude-plugin", "success")], hooks=[older])
+    # AC100 reports the vendor plugin state even after a manual change.
+    claude = _Claude(plugin=[_obs("claude-plugin", "success")], hooks=[])
     monkeypatch.setattr(cli_delegation, "delegation_switch_enabled", lambda: switch)
     _, document, _ = _run(monkeypatch, tmp_path, claude, "status")
-    assert document["status"] == expected
-    assert "older" in str(document["fix"])
-
-
-def test_an_older_hook_without_the_prompt_hook_is_reported_off(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    """D12."""
-    older = ModelSetupObservation(
-        step="claude-hooks",
-        status="unavailable",
-        evidence={
-            "installed": "older",
-            "installed_missing": "prompt (UserPromptSubmit)",
-        },
-        fix="An older ONEX delegation hook is installed without the prompt (UserPromptSubmit) hook; onex delegation on adds it.",
-    )
-    claude = _Claude(plugin=[_obs("claude-plugin", "success")], hooks=[older])
-    monkeypatch.setattr(cli_delegation, "delegation_switch_enabled", lambda: True)
-    _, document, _ = _run(monkeypatch, tmp_path, claude, "status")
-    assert document["status"] == "off"
-    assert "prompt" in str(document["fix"])
+    assert document["status"] == "on"
+    assert document["fix"] is None
 
 
 @pytest.mark.parametrize("flag", ["--prompts", "--no-prompts"])

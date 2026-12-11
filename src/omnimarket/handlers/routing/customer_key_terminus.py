@@ -72,6 +72,7 @@ from urllib.parse import urlsplit
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from omnimarket.handlers.network_bindings import network_host
 from omnimarket.nodes.node_model_setup_effect.connection_storage import (
@@ -127,10 +128,10 @@ _BOUNDARY_REMEDIATION: Final[str] = "Register a provider key for this tenant and
 # account there and need none. On the CUSTOMER_LOCAL surface the two things
 # that fix the refusal are both local, so the typed payload names them exactly.
 CUSTOMER_LOCAL_KEY_REMEDIATION: Final[str] = (
-    "Register your own provider key on this machine with "
+    "Register your own provider key on this computer with "
     "`onex secret set llm.<provider>.api_key` (the key is read from stdin), or "
     "declare a local model in ~/.omninode/delegation/bifrost_overrides.yaml, "
-    "and retry. The call then goes from this machine to your provider, on your "
+    "and retry. The call then goes from this computer to your provider, on your "
     "account."
 )
 
@@ -138,7 +139,7 @@ CUSTOMER_LOCAL_KEY_REMEDIATION: Final[str] = (
 # itself carries ``secret`` and ``api_key``, either of which collapses the whole
 # line, so the boundary says what to do and the typed payload says how.
 _BOUNDARY_REMEDIATION_CUSTOMER_LOCAL: Final[str] = (
-    "Register your own provider key on this machine, or declare a local model, "
+    "Register your own provider key on this computer, or declare a local model, "
     "and retry."
 )
 
@@ -387,6 +388,37 @@ class CustomerKeyRefusedError(Exception):
         )
 
 
+class SettingsLaneChain(BaseSettings):
+    """The settings store's lane-chain tenants, read here rather than in the shared
+    Settings model, which the canonical-file-shape ratchet keeps from growing."""
+
+    model_config = SettingsConfigDict(case_sensitive=False, extra="ignore", frozen=True)
+
+    onex_lane_chain_tenant_ids: str = Field(
+        default="",
+        description=(
+            "Comma-separated tenant ids whose delegation chain the settings store "
+            "declares for their lane (local, then OpenRouter, then Claude). Such a "
+            "tenant is a lane of ours, not a customer: its route is one rung of the "
+            "chain and a refused answer climbs to the next live tier. A customer's "
+            "own-key session is never listed here and never leaves its chosen provider. "
+            "Empty means no lane tenant."
+        ),
+    )
+
+
+def lane_chain_tenant_ids() -> frozenset[str]:
+    """Tenants the settings store gives a lane chain: ours, never a customer's (OMN-19998).
+
+    A lane tenant (the stability tenant, for one) runs on a route declared for its lane,
+    and that route is one rung of the responder chain. Listing it here is what lets a
+    refused answer climb to the chain's next live tier. A customer's own-key session is
+    not listed and keeps talking only to the provider it chose.
+    """
+    raw = SettingsLaneChain().onex_lane_chain_tenant_ids
+    return frozenset(part.strip() for part in raw.split(",") if part.strip())
+
+
 def is_customer_attributed(tenant_id: str | None) -> bool:
     """Return whether this delegation belongs to a CUSTOMER rather than to us.
 
@@ -405,6 +437,8 @@ def is_customer_attributed(tenant_id: str | None) -> bool:
         return False
     normalized = tenant_id.strip()
     if not normalized:
+        return False
+    if normalized in lane_chain_tenant_ids():
         return False
     return normalized not in {HOUSE_TENANT_SLUG, str(HOUSE_TENANT_UUID)}
 

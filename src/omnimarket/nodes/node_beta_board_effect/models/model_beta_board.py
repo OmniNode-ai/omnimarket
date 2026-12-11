@@ -187,8 +187,9 @@ class ModelBetaBoardContractRuntime(BaseModel):
     # The bus topic the delegation check probe publishes each run on: read for a probe that names a ``gateway_check``, the newest
     # scheduled run's verdict of that check. The contract names it; no handler holds it and no file path or host is involved.
     check_result_topic: str = Field(min_length=1)
-    # A scheduled run's reading older than this is no reading: the source reads unread, never a stale verdict.
-    gateway_reading_max_age_seconds: int = Field(ge=1)
+    # How far back the check result topic is read. A run older than its probe's max_age_seconds reads stale; a run older than this
+    # window is not on the read at all, so the source reads "no scheduled run" (unread).
+    gateway_reading_window_seconds: int = Field(ge=1)
     transport: ModelBetaTransport
     page_refresh_seconds: int = Field(ge=30)
 

@@ -19,9 +19,9 @@ import pytest
 from omnibase_core.event_bus.event_bus_inmemory import EventBusInmemory
 from pydantic import ValidationError
 
+from omnimarket.handlers.clone_fast_forward_script import HOST_SCRIPT
 from omnimarket.models.overlay_keys import ModelLabHostRow, ModelLabHostsTable
 from omnimarket.nodes.node_canonical_clone_refresh_effect.handlers.handler_declared_clone_refresh import (
-    HOST_SCRIPT,
     HandlerDeclaredCloneRefresh,
     TransportSubprocess,
 )

@@ -9,9 +9,13 @@ publisher dials.
 
 from __future__ import annotations
 
+from typing import Annotated
+
 from pydantic import BaseModel, ConfigDict, Field
 
 from omnimarket.models.bus_binding.model_node_event_bus import ModelNodeEventBus
+
+ConfigRoot = Annotated[str, Field(pattern=r"^/[A-Za-z0-9._/-]*$")]
 
 
 class ModelOutboxDatabaseOverlay(BaseModel):
@@ -34,6 +38,10 @@ class ModelTenantOutboxFlushOverlay(BaseModel):
     batch_limit: int = Field(ge=1, le=1000)
     database: ModelOutboxDatabaseOverlay
     event_bus: ModelNodeEventBus
+    # The directory holding config/lab/ci_bus_lanes.yaml in the runtime that runs the node. A runtime that mounts the lane
+    # declaration but exports no ONEX_WORKSPACE_CONFIG_ROOT cannot resolve the lane, and every publish then fails. The
+    # overlay declares the mount; a root the environment already names wins.
+    workspace_config_root: ConfigRoot | None = None
 
 
 __all__: list[str] = ["ModelOutboxDatabaseOverlay", "ModelTenantOutboxFlushOverlay"]

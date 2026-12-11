@@ -100,3 +100,51 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/unit/nodes/node_dod_verify/test_omn26725_clone_refresh_and_proof_budget.py -q -n 0 --no-cov -p no:cacheprovider -k 'clone'"
         cwd: "."
+  - id: "dod-omn26725-behavior-check-withholds-broker-env"
+    description: "A behaviour check run by the hosted verifier does not inherit the verifier's Kafka login (KAFKA_* and prefixed *_KAFKA_* aliases, any SASL setting), so a product test that builds its own broker config from the environment passes on dev as it does in CI; a lab-work item keeps the login. The scrub test fails on the code as it stood (no such scrubber)."
+    source: "manual"
+    binds_ac: ["AC2", "AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/nodes/node_dod_verify/test_omn26725_behavior_check_broker_env.py -q -n 0 --no-cov -p no:cacheprovider"
+        cwd: "."
+  - id: "dod-omn26725-asset-618-retried"
+    description: "A release asset download retries HTTP 618 jwt:expired from the release host's edge like a gateway failure and recovers on a later request, and still stops after the declared attempts; the 618 cases fail on origin/dev, where only 502, 503 and 504 are retried, and the statuses outside the declared set are still refused at once."
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/test_github_release_asset_retry.py tests/test_release_asset_download.py -q -n 0 --no-cov -p no:cacheprovider"
+        cwd: "."
+  - id: "dod-omn26725-local-gate-refresh-default"
+    description: "The local Done gate (--execution-audience local_done_gate) defaults DOD_VERIFY_REFRESH_PRODUCT_CLONE on with setdefault so an explicit 0 wins and hosted is unchanged; a clone one commit behind a bare upstream is fast-forwarded and its check runs, a dirty and a diverged clone are still refused, and the canonical omnimarket clone is never moved; the tests fail on origin/dev, where the audience default does not exist."
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/nodes/node_dod_verify/test_omn26725_local_gate_refresh_default.py -q -n 0 --no-cov -p no:cacheprovider"
+        cwd: "."
+  - id: "dod-omn26725-read-only-clone-measured"
+    description: "A product clone mounted read-only, whose git fetch exits 255 with Read-only file system, is measured against its host-synced remote-tracking ref instead of returned as freshness unknown with behind=None: a clone at that ref is verified and its behind count is 0, a clone behind that ref and a clone whose fetch failed for another reason are still refused with PRODUCT_CLONE_NOT_FRESH; the known-good case fails on origin/dev with the recorded refusal line."
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/nodes/node_dod_verify/test_omn26725_read_only_clone_fetch.py -q -n 0 --no-cov -p no:cacheprovider"
+        cwd: "."
+  - id: "dod-omn26725-skip-and-store-name-cause"
+    description: "A hosted skip of a local_done_gate item says why no receipt cleared it (no readable state root, no receipt for the ticket, receipts only at another contract revision, or no host's latest reading VERIFIED), and the receipt store consumer raises when a receipt arrives with no state root and logs the ticket, revision and path of each receipt it keeps; the cases fail on the code as it stood."
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_dod_verify/test_omn26725_skipped_item_names_its_cause.py tests/nodes/node_local_done_gate_receipt_store_effect/test_omn26725_store_is_never_silent.py -q -n 0 --no-cov -p no:cacheprovider"
+        cwd: "."
+  - id: "dod-omn26725-unreadable-dir-is-not-a-clone"
+    description: "The contract lookup treats a directory it may not enter (the runtime's /root, found by scanning the parent of OMNI_HOME=/app) as holding no clone instead of raising PermissionError, so the closer's dod_verify dispatcher verifies a ticket; both cases fail on origin/dev with PermissionError on <dir>/.git."
+    source: "manual"
+    binds_ac: ["AC1", "AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/nodes/node_dod_verify/test_omn26725_unreadable_sibling_dir.py tests/unit/nodes/node_dod_verify/test_omn26878_sibling_contract_lookup.py -q -n 0 --no-cov -p no:cacheprovider"
+        cwd: "."

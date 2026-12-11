@@ -37,6 +37,20 @@ emergency_bypass:
   enabled: false
   justification: ''
   follow_up_ticket_id: ''
+context:
+  ac_binding_provenance:
+    dod-omn23828-ac1:
+      - label: AC1
+        criterion_hash: fdf8746804770aa8458a55b19382ad9a4b4e212fb93c319b86fcf7fc8c12de6b
+        proposed_by: lane=dod-closeout-bind-2026-12-01T1345Z-c1
+        accepted_by: lane=dod-closeout-accept-2026-12-01T1345Z-c1
+        accepted_at: '2026-12-01T14:14:34Z'
+    dod-omn23828-ac2:
+      - label: AC2
+        criterion_hash: 5f7bd9401c680b9ec74b57b46509bfa362ca41dba03f798f27676f76f5e520fa
+        proposed_by: lane=dod-closeout-bind-2026-12-01T1345Z-c1
+        accepted_by: lane=dod-closeout-accept-2026-12-01T1345Z-c1
+        accepted_at: '2026-12-01T14:14:34Z'
 dod_evidence:
   - id: dod-omn23828-ac1
     description: AC1 reads the checked-in TLC output of each design config (exit 0, no error found) and its own list of invariants.
@@ -115,4 +129,28 @@ dod_evidence:
         cwd: .
       - check_type: test_passes
         check_value: uv run pytest tests/formal/test_ticket_sync_model.py -q -n 0 -p no:randomly --no-cov -k "digests or violation"
+        cwd: .
+  - id: dod-omn23828-ac-binding-provenance
+    description: The accepted AC1 and AC2 bindings in context.ac_binding_provenance carry the sha256 of each criterion statement as the contract states it now, and the bound design and mutant results still pass.
+    source: manual
+    binds_ac:
+      - AC1
+      - AC2
+    checks:
+      - check_type: command
+        check_value: |
+          python3 -I - <<'PY'
+          import hashlib, yaml
+          c = yaml.safe_load(open('contracts/OMN-23828.yaml'))
+          stmt = {a['id']: a['statement'] for r in c['requirements'] for a in r['acceptance']}
+          prov = c['context']['ac_binding_provenance']
+          for item, label in (('dod-omn23828-ac1', 'AC1'), ('dod-omn23828-ac2', 'AC2')):
+              rec = [r for r in prov[item] if r['label'] == label]
+              assert rec, item
+              assert rec[0]['criterion_hash'] == hashlib.sha256(stmt[label].encode()).hexdigest(), label
+              assert rec[0]['accepted_by'] and rec[0]['accepted_by'] != rec[0]['proposed_by'], label
+          PY
+        cwd: .
+      - check_type: test_passes
+        check_value: uv run pytest tests/formal/test_ticket_sync_model.py -q -n 0 -p no:randomly --no-cov -k "design_run_passes or violation or digests"
         cwd: .

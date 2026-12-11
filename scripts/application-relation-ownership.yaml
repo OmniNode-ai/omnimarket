@@ -25,6 +25,15 @@ db_io:
       migration: run-projection-migrations.py
       access: read_write
       role: projection_migration_ledger
+    # The standalone history importer reads and inserts immutable citations
+    # through its own loopback connection. This is not a live projection
+    # dependency: WorkLedgerProjectionWriter never accesses this table.
+    - name: ledger_line_citation
+      database_ref: application
+      schema: omninode_internal
+      migration: src/omnimarket/nodes/node_projection_work_ledger/migrations/0007_work_ledger_history_import.sql
+      access: read_write
+      role: ledger_line_citation
     # OMN-18887: the durable claim that stops a redelivered delegate-skill
     # command from re-running and re-billing the inference. This manifest is
     # the authority the application-domain gate reads -- a node contract's
@@ -381,6 +390,28 @@ db_io:
       migration: src/omnimarket/nodes/node_gate_store_effect/migrations/0000_create_gate_store.sql
       access: read_write
       role: gate_store_steps
+    # OMN-23776: the three relations of node_ticket_hand_edit_alarm_effect. The node opens its
+    # own connection from the overlay's DSN variable, so its contract declares no db_io
+    # projection binding (the topology grants no table to it); declared here for the same
+    # OMN-15361 SQL gate reason as the gate store above. Created directly in omninode_internal.
+    - name: ticket_hand_edit_written
+      database_ref: application
+      schema: omninode_internal
+      migration: src/omnimarket/nodes/node_ticket_hand_edit_alarm_effect/migrations/0001_create_ticket_hand_edit_tables.sql
+      access: read_write
+      role: ticket_hand_edit_written
+    - name: ticket_hand_edit_cursor
+      database_ref: application
+      schema: omninode_internal
+      migration: src/omnimarket/nodes/node_ticket_hand_edit_alarm_effect/migrations/0001_create_ticket_hand_edit_tables.sql
+      access: read_write
+      role: ticket_hand_edit_cursor
+    - name: ticket_hand_edit_open_findings
+      database_ref: application
+      schema: omninode_internal
+      migration: src/omnimarket/nodes/node_ticket_hand_edit_alarm_effect/migrations/0001_create_ticket_hand_edit_tables.sql
+      access: read_write
+      role: ticket_hand_edit_open_findings
     # OMN-17427: durable execution claims and the ordered transition outbox of
     # node_llm_delegation_call_effect's lab-job handler. Declared here for the
     # same OMN-15361 SQL gate reason as the lab job read models above. Created
@@ -1272,6 +1303,15 @@ db_io:
       migration: src/omnimarket/nodes/node_projection_overlay_store/migrations/0000_create_overlay_store.sql
       access: read_write
       role: overlay_store
+    # OMN-24528: the one saved panel state of node_work_state_panel_reducer,
+    # keyed on projector. The CREATE lives in the omnibase_infra forward
+    # migration 118 (docker/migrations/forward/118_create_work_state_panel_state.sql).
+    - name: work_state_panel_state
+      database_ref: application
+      schema: public
+      migration: docker/migrations/forward/118_create_work_state_panel_state.sql
+      access: read_write
+      role: work_state_panel_reducer_state
 
 database_objects:
   # OMN-23888: the trigger helper migration 114 creates for code_eval_trial_state.
@@ -1289,6 +1329,17 @@ database_objects:
   # The gate treats a function a migration creates, and one a trigger names, as
   # an application target needing exactly one owner; a table row does not cover it.
   - name: refresh_branch_deploy_state_updated_at
+    kind: function
+    database_ref: application
+    schema: public
+    domain: OMNINODE_INTERNAL
+    owner_declaration: service:omnimarket_projection_migration_runner
+    function_signature: ()
+    writers: []
+  # OMN-24528: the trigger helper migration 118 creates for work_state_panel_state.
+  # The gate treats a function a migration creates, and one a trigger names, as
+  # an application target needing exactly one owner; a table row does not cover it.
+  - name: refresh_work_state_panel_state_updated_at
     kind: function
     database_ref: application
     schema: public
@@ -1713,6 +1764,17 @@ database_objects:
     domain: OMNINODE_INTERNAL
     owner_declaration: service:omnimarket_projection_migration_runner
     writers: []
+  # OMN-21947: the trigger function that keeps a ledger line citation
+  # immutable. A routine identity needs an exact function_signature, and the
+  # supplemental ownership bridge only ever builds TABLE-kind identities, so
+  # the created-object check reads no owner without this row.
+  - name: ledger_line_citation_immutable
+    kind: function
+    database_ref: application
+    schema: omninode_internal
+    domain: OMNINODE_INTERNAL
+    owner_declaration: service:omnimarket_projection_migration_runner
+    function_signature: "()"
 
 relation_evidence:
   - name: consumer_flow_windows

@@ -4,8 +4,9 @@
 
 Failure modes each test catches: a placeholder left in the released script or a
 pinned value not substituted; a checksum table missing a platform or carrying a
-malformed digest; a version, Python or launcher value that would produce a
-broken install line; an unknown field slipping through; the published sha256
+malformed digest; an onex version pinned in the script, which reads the latest
+from the package index since amendment 6 (2026-12-08); a Python or launcher
+value that would produce a broken install line; an unknown field slipping through; the published sha256
 not matching the script; and the runtime command writing a script for an
 invalid request.
 """
@@ -51,18 +52,20 @@ def test_render_substitutes_every_pinned_value() -> None:
     )
     script = result.script
     assert script.startswith("#!/usr/bin/env bash\n")
-    assert "@" + "VERSION@" not in script
+    assert "version" not in data
     assert all(f"@{name}@" not in script for name in ("PACKAGE", "PYTHON", "LAUNCHERS"))
-    assert f'ONEX_VERSION="{data["version"]}"' in script
+    assert 'ONEX_VERSION=""' in script
     assert f'ONEX_PACKAGE="{data["package"]}"' in script
     assert f'ONEX_LAUNCHERS="{" ".join(data["launchers"])}"' in script
     assert f'UV_VERSION="{data["uv_version"]}"' in script
     # The URLs come from the request, never from a literal in the handler.
     assert f'UV_DEFAULT_BASE_URL="{data["uv_download_base_url"]}"' in script
     assert f'SUPPORT_URL="{data["support_url"]}"' in script
-    assert all(
-        f"@{name}@" not in script for name in ("UV_DOWNLOAD_BASE_URL", "SUPPORT_URL")
-    )
+    assert f'INDEX_DEFAULT_URL="{data["index_url"]}"' in script
+    assert f'DOCS_URL="{data["docs_url"]}"' in script
+    assert f'INSTALL_URL="{data["install_url"]}"' in script
+    names = ("UV_DOWNLOAD_BASE_URL", "SUPPORT_URL", "INDEX_URL", "DOCS_URL")
+    assert all(f"@{name}@" not in script for name in (*names, "INSTALL_URL"))
     for target in UV_TARGETS:
         assert f'{target}) echo "{data["uv_sha256"][target]}" ;;' in script
     assert result.sha256 == hashlib.sha256(script.encode("utf-8")).hexdigest()
@@ -73,8 +76,6 @@ def test_render_substitutes_every_pinned_value() -> None:
 @pytest.mark.parametrize(
     ("field", "value"),
     [
-        ("version", "latest"),
-        ("version", "0.0.1; rm -rf ~"),
         ("python", "python3"),
         ("package", "Bad Name"),
         ("launchers", []),
@@ -86,6 +87,9 @@ def test_render_substitutes_every_pinned_value() -> None:
         ("uv_download_base_url", "https://github.com/astral-sh/uv/releases/download/"),
         ("support_url", "https://omninode.ai/$(id)"),
         ("support_url", "omninode.ai"),
+        ("index_url", "http://pypi.org/pypi"),
+        ("docs_url", "https://dev.omninode.ai/docs/"),
+        ("install_url", "https://dev.omninode.ai/$(id)"),
     ],
 )
 def test_a_malformed_value_is_refused(field: str, value: object) -> None:
@@ -114,9 +118,36 @@ def test_a_malformed_checksum_is_refused() -> None:
 @pytest.mark.unit
 def test_an_unknown_field_is_refused() -> None:
     data = _request_data()
-    data["index_url"] = "https://example.invalid/simple"
+    data["pinned"] = "0.0.3"
     with pytest.raises(ValidationError):
         ModelOnexInstallerRequest.model_validate(data)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "version", ['0.0.3"; rm -rf ~; "', "0.0.3 0.0.4", "$(id)", "v0.0.3", ""]
+)
+def test_a_pinned_version_that_is_not_a_release_is_refused(version: str) -> None:
+    """The APR pin is written into the script, so it must be a plain release version."""
+    data = _request_data()
+    data["version"] = version
+    with pytest.raises(ValidationError):
+        ModelOnexInstallerRequest.model_validate(data)
+
+
+@pytest.mark.unit
+def test_only_a_pinned_request_writes_a_default_version() -> None:
+    """AC28: the onex request pins nothing; the APR packaging (OMN-25636) pins its wheel."""
+    data = _request_data()
+    unpinned = HandlerOnexInstallerRender().handle(
+        ModelOnexInstallerRequest.model_validate(data)
+    )
+    assert 'ONEX_VERSION=""\n' in unpinned.script
+    pinned = HandlerOnexInstallerRender().handle(
+        ModelOnexInstallerRequest.model_validate({**data, "version": "0.4.327"})
+    )
+    assert 'ONEX_VERSION="0.4.327"\n' in pinned.script
+    assert "@PINNED_VERSION@" not in pinned.script + unpinned.script
 
 
 @pytest.mark.unit
@@ -136,7 +167,7 @@ def test_runtime_writes_the_script_and_refuses_a_bad_request() -> None:
     assert good.stdout == expected.script
 
     bad = _request_data()
-    bad["version"] = "latest"
+    bad["python"] = "latest"
     refused = subprocess.run(
         [sys.executable, "-m", RUNTIME],
         input=json.dumps(bad),
@@ -148,3 +179,47 @@ def test_runtime_writes_the_script_and_refuses_a_bad_request() -> None:
     assert refused.returncode == 2
     assert refused.stdout == ""
     assert "invalid onex installer request" in refused.stderr
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("uv_version", "0.13.8\n"),
+        ("uv_min_version", "0.8.0\n"),
+        ("python", "3.12\n"),
+        ("package", "omninode-onex\n"),
+        ("launchers", ["onex\n"]),
+        ("version", "0.0.4\n"),
+    ],
+)
+def test_a_value_with_a_trailing_newline_is_refused(field: str, value: Any) -> None:
+    """Review w3-rev9: `$` in a Python pattern also matches before a final
+    newline, so "0.13.8\\n" passed. Each written-in value must match whole."""
+    data = _request_data()
+    data[field] = value
+    with pytest.raises(ValidationError):
+        ModelOnexInstallerRequest.model_validate(data)
+
+
+@pytest.mark.unit
+def test_a_checksum_with_a_trailing_newline_is_refused() -> None:
+    """The same `$` gap in the sha256 pattern: a digest ending in a newline passed."""
+    data = _request_data()
+    target = next(iter(data["uv_sha256"]))
+    data["uv_sha256"][target] = data["uv_sha256"][target] + "\n"
+    with pytest.raises(ValidationError):
+        ModelOnexInstallerRequest.model_validate(data)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "field",
+    ["uv_download_base_url", "index_url", "docs_url", "install_url", "support_url"],
+)
+def test_a_url_with_a_trailing_newline_is_refused(field: str) -> None:
+    """The same `$` gap in the https URL pattern, for each URL written into the script."""
+    data = _request_data()
+    data[field] = data[field] + "\n"
+    with pytest.raises(ValidationError):
+        ModelOnexInstallerRequest.model_validate(data)

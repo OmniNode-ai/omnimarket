@@ -74,6 +74,19 @@ def test_repo_file_returns_the_decoded_text_at_the_commit() -> None:
     assert (result.repo, result.head_sha, result.file_path) == (REPO, _SHA, _PATH)
 
 
+def test_repo_file_reads_a_branch_head_when_no_commit_is_named() -> None:
+    """OMN-25856: a repository's default branch is read with no clone and no sha."""
+    url = f"/repos/{REPO}/contents/{_PATH}?ref=main"
+    transport = RecordedGatewayTransport(
+        [JsonExchange(get(url), json_response(_file_body("ticket_id: OMN-1\n")))]
+    )
+    result = dispatch(_request(head_sha=None, branch="main"), transport)
+    transport.assert_drained()
+    assert isinstance(result, ModelRepoFileResult)
+    assert result.text == "ticket_id: OMN-1\n"
+    assert result.head_sha == "main"
+
+
 def test_repo_file_answers_not_found_on_a_404() -> None:
     result = _run(JsonExchange(get(_URL), json_response({}, status=404)))
     assert result.found is False
@@ -112,6 +125,7 @@ def test_repo_file_refuses_a_non_utf8_file() -> None:
     [
         {"file_path": None},
         {"head_sha": None},
+        {"branch": "main"},
         {"file_path": "../x"},
         {"file_path": "/etc/passwd"},
         {"operation": EnumGithubGatewayOperation.MERGED_PR, "pr_number": 1},

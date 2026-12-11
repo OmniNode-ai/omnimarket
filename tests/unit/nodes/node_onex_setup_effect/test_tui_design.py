@@ -44,18 +44,27 @@ def test_the_tui_source_holds_no_colour_or_glyph_literals() -> None:
 
 def test_the_shipped_design_loads_and_names_every_shortcut_action() -> None:
     design = tui_design()
-    assert {s.action for s in design.shortcuts} == {
-        "config",
-        "model",
-        "delegation",
-        "dashboard",
-        "docker",
-        "metering",
-        "themes",
-        "clear",
-        "help",
-        "quit",
-    }
+    assert (
+        {s.action for s in design.shortcuts}
+        == {
+            "config",
+            "model",
+            "delegation",
+            "dashboard",
+            "docker",
+            "metering",
+            "themes",
+            "update",  # Amended 2026-12-08 (OMN-25070 amendment 6, AC33): /update after /theme.
+            "resume",  # AC32
+            "settings",
+            "login",
+            "logout",
+            "debug",
+            "clear",
+            "help",
+            "quit",
+        }
+    )
     leave = design.shortcut_for(["exit"])
     # /config replaced the setup command, so "setup" is neither a shortcut
     # nor an alias any more: it is listed as a replaced command.

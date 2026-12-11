@@ -41,7 +41,7 @@ from omnimarket.models.floor_projection import (
     ModelFloorProjectionTickResult,
 )
 from omnimarket.nodes.node_floor_projection_read_effect.handlers import (
-    HandlerFloorProjectionRead,
+    FloorProjectionReadPass,
 )
 
 NODE = "node_floor_projection_read_effect"
@@ -104,7 +104,7 @@ async def run(
         origin="probe",
     )
     chain.start()
-    handler = HandlerFloorProjectionRead(source=source, overlay=overlay, clock=clock)
+    handler = FloorProjectionReadPass(source=source, overlay=overlay, clock=clock)
     try:
         bundle: ModelFloorProjectionBundle = await handler.handle()
     except Exception as exc:

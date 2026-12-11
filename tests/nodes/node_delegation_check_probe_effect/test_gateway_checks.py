@@ -23,6 +23,9 @@ import pytest
 from _gateway_fake import GATEWAY, TENANT, FakeClock, FakeGateway
 from pydantic import SecretStr
 
+from omnimarket.handlers.routing.delegation_check_responder_chain import (
+    ModelResponderReading,
+)
 from omnimarket.models.model_http_tenant_identity import ModelHttpTenantIdentity
 from omnimarket.models.overlay_documents.model_delegation_check_gateway_overlay import (
     ModelDelegationCheckGatewayOverlay,
@@ -344,14 +347,77 @@ def test_a_gateway_that_never_returns_is_still_not_measured_after_the_settle_win
     assert clock.now <= 40.0  # the wait is bounded by settle_s, not unbounded
 
 
+@pytest.mark.unit
+def test_a_gateway_answering_503_while_starting_is_waited_out_before_c11_reads_its_positive_control() -> (
+    None
+):
+    """The 05:12:14Z run: /health answered 503 76 s after the recreate, so C11's positive control read FAIL."""
+    gateway = FakeGateway()
+    starting = {"left": 10}  # /health answers 503 for this many calls, other routes too
+
+    def booting(m: str, p: str, a: str, b: Any) -> ModelGatewayObservation | None:
+        if starting["left"] > 0:
+            starting["left"] -= 1
+            return ModelGatewayObservation(status=503, body={"status": "starting"})
+        return None
+
+    gateway.override = booting
+    clock = FakeClock()
+    reading = run_gateway_check(
+        "C11",
+        gateway,
+        GatewayRunSettings(run_budget_s=5.0, poll_interval_s=0.0, settle_s=120.0),
+        sleep=clock.sleep,
+        monotonic=clock.monotonic,
+    )
+    assert reading.verdict() is EnumCheckVerdict.PASS
+    assert all(c.ok for c in reading.clauses)
+
+
+@pytest.mark.unit
+def test_a_gateway_that_stays_503_is_not_ready_never_a_pass_and_never_a_c11_fail() -> (
+    None
+):
+    gateway = FakeGateway()
+    gateway.override = lambda _m, _p, _a, _b: ModelGatewayObservation(
+        status=503, body={"status": "starting"}
+    )
+    clock = FakeClock()
+    reading = run_gateway_check(
+        "C11",
+        gateway,
+        GatewayRunSettings(run_budget_s=5.0, poll_interval_s=0.0, settle_s=30.0),
+        sleep=clock.sleep,
+        monotonic=clock.monotonic,
+    )
+    assert reading.verdict() is EnumCheckVerdict.NOT_MEASURED
+    assert reading.not_measured_cause == "gateway"
+    assert reading.not_measured is not None
+    assert "not ready" in reading.not_measured
+    assert not reading.clauses
+    assert clock.now <= 40.0
+
+
 _CLOCK = FakeClock()
 
 
 # The handler path: the run record names the gateway address and the tenant.
+LOCAL_BASE = "http://127.0.0.12:8000"
+
+
 def _handler(gateway: FakeGateway | None) -> HandlerDelegationCheckProbe:
     return HandlerDelegationCheckProbe(
-        responders=(ModelDelegationCheckResponder(tier="openrouter"),),
-        reader=InMemoryResponderReader({}),
+        responders=(
+            ModelDelegationCheckResponder(tier="local", base_url=LOCAL_BASE),
+            ModelDelegationCheckResponder(tier="openrouter"),
+        ),
+        reader=InMemoryResponderReader(
+            {
+                LOCAL_BASE: ModelResponderReading(
+                    base_url=LOCAL_BASE, answered=True, served_model="m", n_ctx=4096
+                )
+            }
+        ),
         machine=AbsentCustomerMachine("none"),
         publisher=InMemoryCheckPublisher(),
         topic="onex.evt.omnimarket.delegation-check-probe-completed.v1",
@@ -772,3 +838,111 @@ def test_the_submit_has_its_own_cap_and_every_other_call_keeps_the_responder_cap
     assert submit.error == "TimeoutError"
     assert status.error == "TimeoutError"
     assert seen == [("workflowsPOST", 42.0), ("statusGET", 10.0)]
+
+
+@pytest.mark.unit
+def test_the_status_poll_has_its_own_cap_and_absent_it_shares_the_responder_cap(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import urllib.request
+
+    seen: list[tuple[str, float]] = []
+
+    def fake_urlopen(request: urllib.request.Request, timeout: float) -> None:
+        seen.append((request.full_url.rsplit("/", 1)[-1] + request.method, timeout))
+        raise TimeoutError
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    row = ModelDelegationCheckGatewayOverlay.model_construct(
+        schema_version=1,
+        gateway_url="http://gateway.test.example:4100",
+        tenant_slug=TENANT,
+        credential_kind="api_key",
+    )
+    credential = DevTenantCredential(_dev_tenant_source(), _Reader("t"))
+    own = HttpGatewayCaller(
+        row, credential, 10.0, submit_timeout_s=42.0, status_timeout_s=25.0
+    )
+    own.call("GET", "/v1/workflows/x/status", auth="tenant")
+    own.call("GET", "/v1/workflows/x/receipt", auth="tenant")
+    shared = HttpGatewayCaller(row, credential, 10.0)
+    shared.call("GET", "/v1/workflows/x/status", auth="tenant")
+    assert seen == [("statusGET", 25.0), ("receiptGET", 10.0), ("statusGET", 10.0)]
+
+
+@pytest.mark.unit
+def test_a_timeout_on_the_status_poll_reads_gateway_status_timeout_never_a_check_failure() -> (
+    None
+):
+    """The 2026-12-05 hourly runs: a saturated dev gateway timed out the status poll and the check read NOT_MEASURED."""
+    gateway = FakeGateway()
+    gateway.override = lambda m, p, _a, _b: (
+        ModelGatewayObservation(status=None, error="TimeoutError")
+        if m == "GET" and p.startswith("/v1/workflows/") and p.endswith("/status")
+        else None
+    )
+    reading = _run("C28", gateway)
+    assert reading.verdict() is EnumCheckVerdict.NOT_MEASURED
+    assert reading.not_measured_cause == "gateway-status-timeout"
+    assert reading.not_measured is not None
+    assert "status" in reading.not_measured
+
+
+@pytest.mark.unit
+def test_a_status_poll_refused_without_a_timeout_stays_cause_gateway() -> None:
+    gateway = FakeGateway()
+    gateway.override = lambda m, p, _a, _b: (
+        ModelGatewayObservation(status=None, error="URLError")
+        if m == "GET" and p.startswith("/v1/workflows/") and p.endswith("/status")
+        else None
+    )
+    reading = _run("C28", gateway)
+    assert reading.verdict() is EnumCheckVerdict.NOT_MEASURED
+    assert reading.not_measured_cause == "gateway"
+
+
+def _receipt_with_attempts(
+    gateway: FakeGateway, attempts: list[dict[str, str]]
+) -> Callable[[str, str, str, Any], ModelGatewayObservation | None]:
+    """An override that adds the attempt list to the receipt of the run, leaving every other answer to the fake."""
+
+    def add_attempts(m: str, p: str, a: str, b: Any) -> ModelGatewayObservation | None:
+        if m == "GET" and p.startswith("/v1/workflows/") and "/receipt" in p:
+            base = gateway._answer(m, p, a, b)
+            if isinstance(base.body, dict) and base.status == 200:
+                return ModelGatewayObservation(
+                    status=200, body={**base.body, "attempts": attempts}
+                )
+        return None
+
+    return add_attempts
+
+
+# OMN-26043: a customer's own-key session talks only to the provider the customer chose.
+@pytest.mark.unit
+def test_c29_passes_when_only_the_chosen_provider_was_called() -> None:
+    gateway = FakeGateway()
+    gateway.override = _receipt_with_attempts(
+        gateway, [{"provider": "local", "outcome": "answered"}]
+    )
+    reading = _run("C29", gateway)
+    clauses = {c.name: c for c in reading.clauses}
+    assert clauses["only_chosen_provider_called"].ok
+    assert reading.verdict() is EnumCheckVerdict.PASS
+
+
+@pytest.mark.unit
+def test_c29_fails_when_a_second_provider_appears_in_the_receipt_attempts() -> None:
+    gateway = FakeGateway()
+    gateway.override = _receipt_with_attempts(
+        gateway,
+        [
+            {"provider": "local", "outcome": "failed"},
+            {"provider": "openrouter", "outcome": "answered"},
+        ],
+    )
+    reading = _run("C29", gateway)
+    assert reading.verdict() is EnumCheckVerdict.FAIL
+    assert "only_chosen_provider_called" in [
+        c.name for c in reading.clauses if not c.ok
+    ]

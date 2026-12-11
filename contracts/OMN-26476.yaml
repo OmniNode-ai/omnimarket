@@ -49,6 +49,21 @@ requirements:
   acceptance:
   - id: AC8
     statement: 'AC8: a key resolves before its expiry and not after it; Falsifier: tests/nodes/node_stability_gateway_key_provision_effect/test_dev_lane_expiry.py::test_store_writes_expires_at_and_the_gateway_refuses_the_key_after_it'
+- id: req-omn26476-dev-build-flush
+  statement: "A successful dev rebuild triggers the tenant outbox flush; a build of another lane, a failed build and a build with no sha flush nothing."
+  acceptance:
+  - id: AC9
+    statement: 'AC9: the flush is a declared build trigger on a successful dev rebuild and flushes nothing for a prod-lane build, a failed build or a build with no sha; Falsifier: tests/nodes/node_tenant_outbox_flush_effect/test_build_trigger.py tests/nodes/node_tenant_outbox_flush_effect/test_contract_shape.py'
+- id: req-omn26476-flush-broker-config-root
+  statement: "The outbox flush resolves the dev broker from the mounted config root inside the runtime, and the environment root wins."
+  acceptance:
+  - id: AC10
+    statement: 'AC10: the overlay names the mounted config root, a root the environment names wins, and a pass logs its build sha and outcome; Falsifier: tests/nodes/node_tenant_outbox_flush_effect/test_config_root_broker_omn26476.py'
+- id: req-omn26476-flush-over-the-bus
+  statement: "The outbox flush publishes through the platform bus the overlay's lane declares, never through a raw Kafka client."
+  acceptance:
+  - id: AC11
+    statement: 'AC11: the flush producer sends through the opened bus and closes it, a refused publish raises so the row stays unpublished, and no module of the node names a raw Kafka client; Falsifier: tests/nodes/node_tenant_outbox_flush_effect/test_bus_producer_omn26476.py'
 evidence_requirements:
 - kind: tests
   description: The node's whole test directory, the new bind tests included.
@@ -137,4 +152,31 @@ dod_evidence:
   checks:
   - check_type: command
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26476 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_dev_identity_provision_effect -m 'not e2e' -q -n 0 --no-cov --refuse-skips
+    cwd: .
+- id: dod-omn26476-dev-build-flush-trigger
+  description: 'The tenant outbox flush is a declared trigger on every successful dev rebuild, so a tenant created on dev reaches tenant_registry_mirror; a build of another lane, a failed build and a build with no sha flush nothing.'
+  source: manual
+  binds_ac:
+  - AC9
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_tenant_outbox_flush_effect/test_build_trigger.py tests/nodes/node_tenant_outbox_flush_effect/test_contract_shape.py -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn26476-flush-broker-config-root
+  description: 'The outbox flush resolves the dev broker inside the runtime: the overlay names the mounted config root, a root the environment names wins, and a pass logs its build sha and outcome.'
+  source: manual
+  binds_ac:
+  - AC10
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_tenant_outbox_flush_effect/test_config_root_broker_omn26476.py -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn26476-flush-over-the-bus
+  description: 'The outbox flush publishes through the platform bus the overlay lane declares: the producer sends through the opened bus and closes it, a refused publish raises, and no module of the node names a raw Kafka client.'
+  source: manual
+  binds_ac:
+  - AC11
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_tenant_outbox_flush_effect/test_bus_producer_omn26476.py -q -n 0 --no-cov -p no:cacheprovider
     cwd: .

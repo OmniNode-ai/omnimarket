@@ -21,7 +21,7 @@ A lane does GitHub work through this command and no ``gh`` verb:
 - **PR authoring writes** (pr-create, pr-edit, pr-ready, pr-close, pr-comment,
   pr-thread-reply, pr-thread-resolve, pr-review-post, pr-label, workflow-run,
   check-run-create, commit-status-create, required-context-apply, variable-set, variable-get, runner-list, runner-remove,
-  runner-group-get)
+  runner-group-get, org-secret-set)
   publish node_github_repo_write_effect's typed
   request. Its guards apply: quota floor, expected head, idempotency, and the claim pr-close
   needs. pr-edit, pr-ready, pr-close, pr-review-post and pr-label take the expected head from the
@@ -81,6 +81,7 @@ from omnimarket.delegated_test_loop.lane_bus import (
     LabRunBusError,
     open_lab_run_bus,
 )
+from omnimarket.handlers.node_overlay_reader import NodeOverlayError
 from omnimarket.handlers.scm.handler_scm_consumer_diagnostics import ScmNoTerminalError
 from omnimarket.handlers.scm.handler_scm_dispatch import (
     SCM_LOCAL_VERBS,
@@ -108,6 +109,7 @@ from omnimarket.models.model_github_gateway_io import (
     EnumGithubGatewayOperation,
     ModelGithubGatewayRequest,
 )
+from omnimarket.models.model_job_log_cache_miss import JOB_LOG_CACHE_MISS
 from omnimarket.models.model_pr_duplicate_guard import validate_replaces
 from omnimarket.models.scm import (
     EnumScmLocalRead,
@@ -283,6 +285,21 @@ def _call_bus(
                     }
                 )
                 continue
+            not_cached = _job_log_not_cached(spec, repo, request, result, failed)
+            if not_cached is not None:
+                return _emit(
+                    ModelScmAnswer(
+                        verb=spec.verb,
+                        node=spec.node,
+                        operation=spec.operation,
+                        repo=repo,
+                        source="bus",
+                        outcome="failed",
+                        bus=terminal.receipt,
+                        result=not_cached,
+                    ),
+                    attempts=attempt,
+                )
             return _emit(
                 ModelScmAnswer(
                     verb=spec.verb,
@@ -533,6 +550,73 @@ def _lane_job_log_flag() -> str | None:
     return lane_job_log_flag()
 
 
+# The options that ask for the raw log (a window, a step or a tail size): the record does not answer them.
+_RAW_JOB_LOG_OPTIONS: Final[tuple[str, ...]] = (
+    "offset_bytes",
+    "length_bytes",
+    "step",
+    "tail_bytes",
+)
+
+
+def _recorded_job_log(
+    repo: str, given: dict[str, object], source: str
+) -> dict[str, JsonValue] | None:
+    """The red-facts record of the asked job (OMN-23832), else None so the raw tail is read.
+
+    The record holds the failing step and failing lines, built from the whole log, so it answers
+    first and costs no GitHub read. A lane that asks for a window, a step or a tail size wants the
+    raw log, and a store that cannot be read leaves the raw read as it was.
+    """
+    job_id = given.get("job_id")
+    if (
+        source == "bus"
+        or not isinstance(job_id, int)
+        or any(name in given for name in _RAW_JOB_LOG_OPTIONS)
+    ):
+        return None
+    # Imported here: the filler node's handlers import this package.
+    from omnimarket.nodes.node_job_log_filler_effect.handlers.adapter_red_facts import (
+        answer_job_log_record,
+    )
+
+    try:
+        answer = answer_job_log_record(repo=repo, job_id=job_id)
+    except (NodeOverlayError, ValueError, OSError):
+        return None
+    return cast("dict[str, JsonValue] | None", answer)
+
+
+def _job_log_not_cached(
+    spec: ModelScmVerb,
+    repo: str,
+    request: BaseModel,
+    result: object,
+    failed: bool,
+) -> dict[str, JsonValue] | None:
+    """A job-log read the cache missed, as a typed not-cached answer that names the filler's next tick."""
+    job_id = getattr(request, "job_id", None)
+    if spec.verb != "job-log" or not isinstance(job_id, int):
+        return None
+    missed = isinstance(result, dict) and (
+        result.get("operation") == "not_found"
+        or (failed and JOB_LOG_CACHE_MISS in json.dumps(result))
+    )
+    if not missed:
+        return None
+    from omnimarket.nodes.node_job_log_filler_effect.handlers.adapter_red_facts import (
+        not_cached_job_log_result,
+    )
+
+    return cast(
+        "dict[str, JsonValue]",
+        {
+            **not_cached_job_log_result(repo=repo, job_id=job_id),
+            "cause": json.dumps(result)[:500],
+        },
+    )
+
+
 def _read_command(spec: ModelScmVerb) -> click.Command:
     pr_scoped = spec.operation in _PR_SCOPED_READS
 
@@ -642,6 +726,21 @@ def _read_command(spec: ModelScmVerb) -> click.Command:
             raise click.UsageError(f"{spec.verb} has no local answer; use the bus")
         given = {name: value for name, value in fields.items() if value is not None}
         if spec.verb == "job-log":
+            recorded = _recorded_job_log(repo, given, source)
+            if recorded is not None:
+                sys.exit(
+                    _emit(
+                        ModelScmAnswer(
+                            verb=spec.verb,
+                            node=spec.node,
+                            operation=spec.operation,
+                            repo=repo,
+                            source="record",
+                            outcome="completed",
+                            result=recorded,
+                        )
+                    )
+                )
             flag = _lane_job_log_flag()
             if flag is not None:
                 # OMN-23378: the declared policy sets a lane's job-log read's flag.
@@ -800,6 +899,7 @@ _WRITE_OPTIONS: Final[dict[str, tuple[str, ...]]] = {
     "runner_list": (),
     "runner_remove": ("runner",),
     "runner_group_get": ("runner_group",),
+    "org_secret_set": ("org_secret",),
     "pr_review_post": ("body", "body_file"),
     "workflow_dispatch": ("workflow", "ref", "input"),
     "commit_status_create": (
@@ -830,6 +930,7 @@ _REPO_SCOPED_WRITES: Final[frozenset[str]] = frozenset(
         "runner_list",
         "runner_remove",
         "runner_group_get",
+        "org_secret_set",
     }
 )
 _HEAD_FROM_WATCHER: Final[frozenset[str]] = frozenset(
@@ -975,6 +1076,15 @@ _OPTION_DECORATORS: Final[
         type=click.IntRange(min=1),
         help="The runner group's id. The pair of the repository's organization "
         "and this id must be in the write node's overlay runner_group_reads.",
+    ),
+    "org_secret": click.option(
+        "--secret",
+        "secret_name",
+        required=True,
+        help="The organization Actions secret's name. The pair of the "
+        "repository's organization and this name must be in the write node's "
+        "overlay org_secret_sets; the value is read from the secret store by "
+        "the entry's declared reference, never from this command line.",
     ),
     "add_label": click.option(
         "--add", "add_labels", multiple=True, help="A label to add (repeatable)."
@@ -1220,6 +1330,7 @@ def _refused_command(verb_name: str, handled_by: str) -> click.Command:
     @click.command(
         verb_name,
         hidden=True,
+        help=f"Not served here; it is done by {handled_by}.",
         context_settings={"ignore_unknown_options": True, "allow_extra_args": True},
     )
     def command() -> None:

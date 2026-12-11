@@ -27,12 +27,14 @@ from omnibase_core.enums.enum_delegation_terminal_failure_cause import (
     EnumDelegationTerminalFailureCause,
 )
 from omnibase_infra.cli.cli_delegate import _write_unattributed_run_files
-from omnibase_infra.cli.delegate_human_output import render_delegate_outcome
 from omnibase_infra.cli.model_delegate_run_addressing import (
     ModelDelegateRunAddressing,
 )
 from omnibase_infra.cli.model_delegate_terminal import ModelDelegateTerminal
 from omnibase_infra.enums.enum_delegate_locus import EnumDelegateLocus
+from omnibase_infra.handlers.handler_delegate_human_output import (
+    render_delegate_outcome,
+)
 
 from omnimarket.models.delegation.wire.model_delegate_skill_request import (
     ModelDelegateSkillRequest,
