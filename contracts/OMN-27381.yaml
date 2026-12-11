@@ -34,6 +34,17 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/nodes/node_lane_host_pool_snapshot_effect/test_open_claims_lanes_source.py -q --no-cov"
         cwd: "."
+  - id: "dod-omn27381-hung-read-past-bound-writes-last-good"
+    description: >-
+      A hung open-claims read after the snapshot bound has lapsed still writes the record from the last good claims while those
+      claims are inside the open-claims bound, and fails with lanes_unread once they are older than it.
+    source: "manual"
+    execution_scope: "hosted_and_local"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lane_host_pool_snapshot_effect/test_open_claims_lanes_source.py -q --no-cov -k \"hung_open_claims_read_past_the_snapshot_bound or last_good_claims_are_carried_only_for_the_open_claims_bound\""
+        cwd: "."
   - id: "dod-omn27381-integration-proof"
     description: >-
       On a lab host, at the pushed sha, the pool snapshot timeout tests run (hosted CI holds no lab bus, so only the local
