@@ -90,3 +90,16 @@ def test_verdict_names_requirements_and_summary() -> None:
         "M4_no_rollforward",
     ):
         assert mutant in text
+
+
+def test_model_directory_holds_no_shell_script() -> None:
+    """The canonical-file-shape ratchet refuses a new shell script anywhere (OMN-21332)."""
+    scripts = sorted(p.name for p in MODEL_DIR.rglob("*.sh"))
+    assert scripts == []
+
+
+def test_run_command_is_documented_without_a_script() -> None:
+    readme = _read(MODEL_DIR / "README.txt")
+    assert "tlc2.TLC" in readme
+    assert "run_tlc.sh" not in readme
+    assert "run_tlc.sh" not in _read(MODEL_DIR / "VERDICT.txt")

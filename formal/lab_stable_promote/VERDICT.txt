@@ -1,7 +1,7 @@
 LabStablePromote design verdict (OMN-27239, task T2 of the lab rings plan, section 4.3)
 =====================================================================================
 Model: formal/lab_stable_promote/LabStablePromote.tla   Results: formal/lab_stable_promote/results/SUMMARY.txt
-Run: formal/lab_stable_promote/run_tlc.sh (TLC, Temurin 21 JRE), -deadlock because finished
+Run: the tlc2.TLC command in README.txt, once per config (TLC, Temurin 21 JRE), -deadlock because finished
 and crashed actors are terminal on purpose.
 
 What it covers
