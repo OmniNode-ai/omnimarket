@@ -172,6 +172,17 @@ def test_declared_store_that_cannot_be_built_does_not_answer_and_never_reads_the
     assert backend.builds == 0
 
 
+def test_overlay_roots_that_cannot_be_searched_raise_the_oserror_of_a_file_read(
+    tmp_path: Path, backend: _FakeBackend
+) -> None:
+    """The declared source searches the roots for the provision overlay; a root that cannot be searched is the
+    same OSError the file read raises, not a store that did not answer."""
+    env = {"ONEX_SKILL_OVERLAY_ROOTS": str(tmp_path / ("r" * 300))}
+    with pytest.raises(OSError, match=r"(?i)name too long"):
+        load_structured_overlay("roles_overlay", _Roles, env)
+    assert backend.builds == 0
+
+
 def test_store_none_keeps_a_bootstrap_reader_on_its_file(
     tmp_path: Path, backend: _FakeBackend
 ) -> None:

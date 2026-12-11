@@ -219,8 +219,9 @@ def _declared_store(
 ) -> ProtocolOverlayStore | None:
     """The settings store the process's bootstrap declares, or ``None`` when it declares none (bootstrap mode).
 
-    A declared source that cannot be read or built refuses, naming the overlay and the exception type: a process that
-    declares a store never reads its settings from a file because the store could not be reached.
+    A declared source that cannot be built refuses, naming the overlay and the exception type: a process that declares a
+    store never reads its settings from a file because the store could not be reached. An ``OSError`` (overlay roots that
+    cannot be searched, a declared bootstrap file that cannot be read) is raised as it is, the same fact a file read raises.
     """
     # Imported here: the declared source reads the store provision node's overlay through this module.
     from omnimarket.handlers.overlay_store.declared_source import (
@@ -229,6 +230,8 @@ def _declared_store(
 
     try:
         return resolve_declared_overlay_store(environ)
+    except OSError:
+        raise
     except (
         Exception
     ) as exc:  # any wiring failure is one fact: the declared store did not answer
