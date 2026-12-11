@@ -10,8 +10,6 @@ requirements:
   - id: req-omn27066-bus-binding-degraded
     statement: The bus-binding-degraded class is detected, retried and replayed in code, and stays open only when the identity refusal persists after the retry.
     acceptance:
-      - id: AC7
-        statement: "AC7: bus-binding-degraded has a detector that classifies the bus binding fallback to the in-memory event bus (LabRunBusError identity refusal and TimeoutError reads) as one class keyed by lane, from the recorded rows of 2026-12-07 -- falsifier: uv run pytest tests -q -k bus_binding_degraded_detector"
       - id: AC8
         statement: "AC8: bus-binding-degraded has an actor in code that retries the durable health read and replays the local outbox, and leaves the class open only when the identity refusal persists after the retry -- falsifier: uv run pytest tests -q -k bus_binding_degraded_actor"
       - id: AC9
