@@ -247,6 +247,12 @@ class CommandLedgerRowSource:
         self._limit = row_limit
 
     def read(self, query: ModelLedgerQuery) -> ModelLedgerRead:
+        return self._read_window(query, _MAX_BOUND_SPLITS)
+
+    def _read_window(
+        self, query: ModelLedgerQuery, splits_left: int
+    ) -> ModelLedgerRead:
+        """One window's rows; a window the read node refuses for its answer bound is read as two halves (OMN-27086)."""
         request: dict[str, object] = {
             "query": "rows",
             "since": query.since.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -276,6 +282,12 @@ class CommandLedgerRowSource:
         except (OSError, subprocess.TimeoutExpired) as exc:
             return ModelLedgerRead(error=f"read-command-failed:{type(exc).__name__}")
         if done.returncode != 0:
+            if splits_left > 0 and _ANSWER_BOUND.search(done.stderr):
+                halves = _halves(query)
+                if halves is not None:
+                    return _merge_reads(
+                        [self._read_window(half, splits_left - 1) for half in halves]
+                    )
             # The read CLI prints `Work-ledger read refused (<ExceptionClass>)`; keep the class so an
             # intermittent exit names its own cause (OMN-22775). Nothing else of stderr is kept.
             refused = _READ_REFUSED.search(done.stderr)
@@ -291,6 +303,37 @@ class CommandLedgerRowSource:
         except json.JSONDecodeError:
             return ModelLedgerRead(error="read-answer-not-json")
         return read_from_answer(answer, query)
+
+
+def _halves(
+    query: ModelLedgerQuery,
+) -> tuple[ModelLedgerQuery, ModelLedgerQuery] | None:
+    """The query's window cut at its middle second, or None when it is too short to cut."""
+    since = query.since.astimezone(UTC).replace(microsecond=0)
+    until = query.until.astimezone(UTC).replace(microsecond=0)
+    if (until - since) < timedelta(seconds=2):
+        return None
+    mid = since + (until - since) / 2
+    mid = mid.replace(microsecond=0)
+    return (
+        query.model_copy(update={"until": mid}),
+        query.model_copy(update={"since": mid}),
+    )
+
+
+def _merge_reads(reads: Sequence[ModelLedgerRead]) -> ModelLedgerRead:
+    """The halves' rows once each (a row on the cut second is in both), or the first half's error."""
+    for read in reads:
+        if read.error is not None:
+            return read
+    seen: set[str] = set()
+    rows: list[ModelLedgerEvidenceRow] = []
+    for read in reads:
+        for row in read.rows:
+            if row.raw not in seen:
+                seen.add(row.raw)
+                rows.append(row)
+    return ModelLedgerRead(rows=tuple(rows))
 
 
 def read_from_answer(answer: object, query: ModelLedgerQuery) -> ModelLedgerRead:
@@ -326,6 +369,10 @@ def read_from_answer(answer: object, query: ModelLedgerQuery) -> ModelLedgerRead
 
 
 _READ_REFUSED = re.compile(r"Work-ledger read refused \(([A-Za-z_][A-Za-z0-9_]*)\)")
+_ANSWER_BOUND = re.compile(
+    r"the rows answer would be \d+ bytes against the bound of \d+ bytes"
+)
+_MAX_BOUND_SPLITS = 12
 _CLICK_ERROR = re.compile(r"^Error: .+$", re.MULTILINE)
 _CLICK_ERROR_CHARS = 200
 _ROW_START = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z \| [^|\r\n]+ \| ")

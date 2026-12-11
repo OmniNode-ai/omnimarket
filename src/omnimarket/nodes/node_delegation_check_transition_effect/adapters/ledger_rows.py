@@ -10,7 +10,8 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable, Mapping
-from datetime import UTC
+from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any, cast
 
 from omnimarket.nodes.node_delegation_check_transition_effect.models.model_regression import (
@@ -18,6 +19,7 @@ from omnimarket.nodes.node_delegation_check_transition_effect.models.model_regre
 )
 from omnimarket.nodes.node_reading_writer_effect.adapters.ledger_adapters import (
     LedgerRouteError,
+    _matches,
     build_row_source,
     process_environment,
     read_from_answer,
@@ -51,14 +53,85 @@ def _bus_query(request: dict[str, object], timeout_s: float) -> dict[str, object
     return dict(answer)
 
 
-class BusLedgerRowSource:
-    """Reads rows over the bus. A failed read is a named error, never an empty answer."""
+@dataclass(frozen=True)
+class HeldLedgerRead:
+    """One window read and the store watermark it was read at (OMN-27272)."""
 
-    def __init__(self, route: ModelBusLedgerReadRoute, query: LedgerQuery) -> None:
+    watermark: tuple[str, str]
+    newest_row_ts: datetime
+    since: datetime
+    until: datetime
+    read: ModelLedgerRead
+
+
+HeldLedgerReads = dict[tuple[str, str | None, str | None], HeldLedgerRead]
+
+#: The bus reads held by this process: one entry per row type, lane and term, shared by every scan it runs.
+HELD_BUS_READS: HeldLedgerReads = {}
+
+
+class BusLedgerRowSource:
+    """Reads rows over the bus. A failed read is a named error, never an empty answer.
+
+    A window read is held with the store's watermark (newest row time and newest projection time). The next ask
+    for the same row type, lane and term whose window starts no earlier asks the store for that watermark with
+    a limit-bounded query, which reads one row, and is answered from the held read while the watermark is
+    unchanged. The window is read again only when the ledger changed (OMN-27272).
+    """
+
+    def __init__(
+        self,
+        route: ModelBusLedgerReadRoute,
+        query: LedgerQuery,
+        held: HeldLedgerReads | None = None,
+    ) -> None:
         self._route = route
         self._query = query
+        self._held: HeldLedgerReads = HELD_BUS_READS if held is None else held
+
+    def _watermark(self) -> tuple[str, str, datetime] | None:
+        """The store's newest row time and projection time as one limit-bounded query reads them, else None."""
+        try:
+            answer = self._query(
+                {"query": "rows", "limit": 1}, float(self._route.timeout_seconds)
+            )
+            fresh = answer.get("freshness")
+            if not isinstance(fresh, dict):
+                return None
+            row_ts = fresh.get("newest_row_ts")
+            projected = fresh.get("newest_projected_at")
+            if not isinstance(row_ts, str) or not isinstance(projected, str):
+                return None
+            return row_ts, projected, datetime.fromisoformat(row_ts)
+        except (
+            Exception
+        ):  # boundary: an unreadable watermark means no held read is used
+            return None
 
     def read(self, query: ModelLedgerQuery) -> ModelLedgerRead:
+        key = (query.row_type, query.lane, query.term)
+        mark = self._watermark()
+        held = self._held.get(key)
+        if (
+            mark is not None
+            and held is not None
+            and held.watermark == mark[:2]
+            and held.since <= query.since
+            and mark[2] <= held.until
+        ):
+            return ModelLedgerRead(
+                rows=tuple(r for r in held.read.rows if _matches(r, query))
+            )
+        answer = self._read_window(query)
+        if mark is not None and answer.error is None:
+            self._held[key] = HeldLedgerRead(
+                mark[:2], mark[2], query.since, query.until, answer
+            )
+        else:
+            self._held.pop(key, None)
+        return answer
+
+    def _read_window(self, query: ModelLedgerQuery) -> ModelLedgerRead:
         request: dict[str, object] = {
             "query": "rows",
             "since": query.since.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),

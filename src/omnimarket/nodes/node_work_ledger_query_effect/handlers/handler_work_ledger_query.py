@@ -50,6 +50,7 @@ from omnimarket.nodes.node_work_ledger_query_effect.handlers.work_ledger_query_r
     ProtocolWorkLedgerAppendedRowReader,
     ProtocolWorkLedgerFilteredRowReader,
     ProtocolWorkLedgerLatestReader,
+    ProtocolWorkLedgerNewestRowReader,
     ProtocolWorkLedgerOldestRowReader,
     ProtocolWorkLedgerQueryReader,
     ProtocolWorkLedgerStateReader,
@@ -323,6 +324,12 @@ class HandlerWorkLedgerQuery:
                 answer["bounded_rows_limit"] = self._rows_limit
                 answer["truncated"] = int(str(answer["matched"])) > self._rows_limit
             freshness = read
+            if self._newest_limit(request) is not None:
+                # matched counts the newest rows read, not the window: say so (OMN-27234)
+                answer["bounded_rows_limit"] = request.limit
+                answer["truncated"] = int(str(answer["matched"])) >= (
+                    request.limit or 0
+                )
         return base.model_copy(
             update={
                 **answer,
@@ -368,6 +375,9 @@ class HandlerWorkLedgerQuery:
         is the one held from an earlier read, cut to the asked bounds (OMN-26152); a changed
         watermark reads and parses again. The parity receipts are read every time.
         """
+        newest_limit = self._newest_limit(request)
+        if newest_limit is not None:
+            return self._read_newest(request, until, effective_since, newest_limit)
         newest_ts, newest_projected = self._reader.freshness(until=until)
         key = self._read_key(request)
         held = self._held_reads.get(key)
@@ -424,6 +434,82 @@ class HandlerWorkLedgerQuery:
             rows_read,
             request.query.value,
         )
+        return self._with_parity(
+            request,
+            until,
+            effective_since,
+            oldest_held,
+            parsed,
+            rows_read,
+            newest_ts,
+            newest_projected,
+        )
+
+    def _newest_limit(self, request: ModelWorkLedgerQueryRequest) -> int | None:
+        """The limit of a rows read the store can answer from its newest rows alone, else None (OMN-27234).
+
+        Only a rows query that names a limit and narrows by nothing else qualifies: any filter, page,
+        history or principal needs the rows the newest ``limit`` may not hold.
+        """
+        if (
+            request.query is EnumWorkLedgerQueryKind.ROWS
+            and request.limit is not None
+            and request.page_size is None
+            and request.history is None
+            and not request.kinds
+            and not request.lane
+            and not request.lanes
+            and request.ticket is None
+            and request.pr is None
+            and request.row_ref is None
+            and request.term is None
+            and request.principal is None
+            and isinstance(self._reader, ProtocolWorkLedgerNewestRowReader)
+        ):
+            return request.limit
+        return None
+
+    def _read_newest(
+        self,
+        request: ModelWorkLedgerQueryRequest,
+        until: datetime,
+        effective_since: datetime | None,
+        limit: int,
+    ) -> _WindowRead:
+        """The newest ``limit`` rows of the window: the store reads them, nothing else is read."""
+        newest_ts, newest_projected = self._reader.freshness(until=until)
+        reader = self._reader
+        assert isinstance(reader, ProtocolWorkLedgerNewestRowReader)
+        records = reader.read_newest_rows(
+            since=effective_since, until=until, limit=limit
+        )
+        _LOG.info(
+            "work ledger window read path=newest rows=%d query=%s",
+            len(records),
+            request.query.value,
+        )
+        return self._with_parity(
+            request,
+            until,
+            effective_since,
+            min((r.row_ts for r in records), default=None),
+            replay.parse_rows(records),
+            len(records),
+            newest_ts,
+            newest_projected,
+        )
+
+    def _with_parity(
+        self,
+        request: ModelWorkLedgerQueryRequest,
+        until: datetime,
+        effective_since: datetime | None,
+        oldest_held: datetime | None,
+        parsed: list[replay.LedgerRow],
+        rows_read: int,
+        newest_ts: datetime | None,
+        newest_projected: datetime | None,
+    ) -> _WindowRead:
         first = effective_since
         if first is None:
             oldest = self._reader
