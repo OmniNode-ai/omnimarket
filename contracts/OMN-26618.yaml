@@ -2,6 +2,8 @@ schema_version: 1.0.0
 ticket_id: OMN-26618
 title: A model host or routing setting change and a delegation-path pull request each run the affected delegation checks, and any that turn red alarm within 15 minutes
 summary: A new effect node, node_delegation_check_regression_effect, selects the delegation checks that read what a settings-store version, a host model-serving change or a release changed, runs them after the change applied, compares each reading with the check's previous reading and raises one lab alarm, to a named owner, for each check that turned red, through the lab alarm delivery. Selection rules, owners, thresholds and the alarm deadline are settings with tested defaults; a prod target is refused in the handler. The pull-request mechanism (selection from changed files) is not part of this change.
+delivers:
+- AC6
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -97,4 +99,13 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/unit/models/test_delegation_check_regression_overlay_document_omn24562.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26618-merge-history-unavailable
+  description: The build delegation checks node reads no git history the runtime image lacks; a merge clone with no .git is refused by name as an UnresolvableRangeError (merge-history-unavailable), the build still runs its checks and a red still alarms with the suspects marked unknown. The new test file fails at collection (a no-.git clone raised no named refusal) before the fix and passes after.
+  source: manual
+  binds_ac:
+  - AC6
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_build_delegation_checks/test_merge_history_unavailable.py -q --no-cov -n 0 -p no:randomly
     cwd: .
