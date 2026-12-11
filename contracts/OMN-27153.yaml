@@ -49,6 +49,14 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run pytest tests/ci/test_omn27153_gh_cli_ceiling_lowered.py tests/ci/test_omn24432_effect_bypass_ratchet_wiring.py -q --no-cov -n 0 -p no:randomly
         cwd: .
+  - id: dod-omn27153-pr-polish-proof-of-life
+    description: "AC3: the pr_polish market skill still emits a valid report in every output format after its PR head read moved to the gateway node."
+    source: manual
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/integration/test_market_cli_proof_of_life.py -q --no-cov -n 0 -p no:randomly -k pr_polish
+        cwd: .
   - id: dod-omn27153-integration-proof
     description: "Run the placement, ratchet and migrated-handler tests on a lab host at the pushed head; the local Done gate runs this unbound check."
     source: manual
