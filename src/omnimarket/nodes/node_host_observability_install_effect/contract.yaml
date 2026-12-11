@@ -53,6 +53,13 @@ broker_acl_grants:
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.host-observability-readback.v1, operation: WRITE}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.host-observability-readback.v1, operation: DESCRIBE}
 
+# The default bus parameters of a readback that publishes: used when the host's settings declare no publish section of their own,
+# so a host unit needs no bus settings beyond the lane declaration. A host overlay's publish section overrides it.
+readback_publish:
+  bus: kafka
+  bus_lane: dev
+  timeout_s: 15
+
 # The node's own every-minute readback, installed by `schedule install --host <observer>`, removed by `schedule uninstall`.
 # A readback is read-only: it asks Prometheus and publishes one event naming each lab_hosts row's state and reading age.
 schedule:

@@ -89,13 +89,22 @@ dod_evidence:
     check_value: uv run pytest tests/unit/models/test_observability_overlay_launchd_omn26662.py tests/nodes/node_host_observability_install_effect/test_observability_textfile_and_macos.py -q -n 0 --no-cov -p no:cacheprovider
     cwd: .
 - id: dod-omn26657-ac1-readback-on-the-bus
-  description: 'AC1 (bus half): a readback run with publish puts one event on the contract-declared topic naming every lab_hosts row state and reading age, the oldest age and the failed services per host; without publish nothing is sent, a missing publish section and a failing bus are indeterminate (exit 3), never silent.'
+  description: 'AC1 (bus half): a readback run with publish puts one event on the contract-declared topic naming every lab_hosts row state and reading age, the oldest age and the failed services per host; without publish nothing is sent, a failing bus is indeterminate (exit 3), never silent.'
   source: manual
   binds_ac:
   - AC1
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_host_observability_install_effect/test_observability_readback_bus_and_schedule.py -k "publish or readback" -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn26657-ac1-readback-default-bus
+  description: 'AC1 (bus settings): a host whose settings declare no publish section still publishes its readback, on the default bus parameters the node contract carries (the lane bus, a bounded timeout), so the host unit needs no bus settings of its own; a host section overrides the default.'
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_host_observability_install_effect/test_observability_readback_bus_and_schedule.py -k "default_bus or contract_default" -q -n 0 --no-cov -p no:cacheprovider
     cwd: .
 - id: dod-omn26657-ac1-readback-schedule
   description: 'AC1 (schedule half): the contract declares an every-minute schedule; schedule install renders a systemd user timer whose service runs the readback with publish, enables it, and uninstall removes both units; a dry run writes nothing and an unsafe path is refused.'

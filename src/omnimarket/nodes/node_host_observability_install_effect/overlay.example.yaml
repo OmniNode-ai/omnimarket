@@ -101,7 +101,7 @@ alerts:
   failed_service_minutes: 1
   # A host whose newest reading is older than max_reading_age_seconds for this long raises LabHostReadingStale.
   reading_stale_minutes: 2
-# Where a readback run with publish puts its result on the bus (the scheduled run always publishes).
+# Optional: where a readback run with publish puts its result on the bus. Unset, the node contract's default applies.
 publish:
   bus: kafka
   bus_lane: dev

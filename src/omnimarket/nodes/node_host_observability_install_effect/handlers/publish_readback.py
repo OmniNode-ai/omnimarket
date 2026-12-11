@@ -61,6 +61,16 @@ def readback_topic() -> str:
     return topic
 
 
+def readback_publish_default() -> ModelObservabilityPublish:
+    """The default bus parameters, read from this node's contract: the settings of a host whose overlay declares none."""
+    package = __package__.rsplit(".", 1)[0]
+    text = resources.files(package).joinpath("contract.yaml").read_text("utf-8")
+    block = (yaml.safe_load(text) or {}).get("readback_publish")
+    if not isinstance(block, dict):
+        raise ValueError("the contract declares no readback_publish default")
+    return ModelObservabilityPublish.model_validate(block)
+
+
 def open_publisher(
     settings: ModelObservabilityPublish, environ: Mapping[str, str]
 ) -> ProtocolReadbackPublisher:

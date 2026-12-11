@@ -17,6 +17,7 @@ from omnimarket.nodes.node_host_observability_install_effect.handlers.handler_ob
     HandlerObservabilityInstall,
 )
 from omnimarket.nodes.node_host_observability_install_effect.handlers.publish_readback import (
+    readback_publish_default,
     readback_topic,
 )
 from omnimarket.nodes.node_host_observability_install_effect.handlers.schedule import (
@@ -127,13 +128,23 @@ def test_readback_without_publish_sends_nothing(tmp_path: Path) -> None:
     assert publisher.sent == []  # control: the same run with publish sends one
 
 
-def test_publish_without_a_publish_section_is_indeterminate_not_silent(
+def test_publish_without_an_overlay_publish_section_uses_the_contract_default_bus(
     tmp_path: Path,
 ) -> None:
+    """A host whose overlay holds no bus settings still publishes: the contract carries the default parameters."""
     result, publisher = _run(tmp_path, publish_section=False)
-    assert result.exit_code == 3
-    assert "no publish section" in result.stderr
-    assert publisher.sent == []
+    assert result.exit_code == 1
+    assert f"PUBLISHED {readback_topic()}" in result.stdout
+    assert len(publisher.sent) == 1
+
+
+def test_contract_default_bus_settings_are_the_lane_bus_with_a_bounded_timeout() -> (
+    None
+):
+    default = readback_publish_default()
+    assert default.bus == "kafka"
+    assert default.bus_lane
+    assert 0 < default.timeout_s <= 60
 
 
 def test_a_publisher_that_fails_is_indeterminate(tmp_path: Path) -> None:

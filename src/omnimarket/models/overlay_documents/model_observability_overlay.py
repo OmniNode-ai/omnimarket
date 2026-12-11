@@ -164,7 +164,7 @@ class ModelObservabilityOverlay(_Frozen):
     prometheus: ModelObservabilityPrometheus
     grafana: ModelObservabilityGrafana
     alerts: ModelObservabilityAlerts
-    # Unset: a readback prints and publishes nothing. Set: a readback run with publish puts its result on the bus.
+    # Unset: a readback run with publish uses the node contract's default bus parameters. Set: it overrides them for this host.
     publish: ModelObservabilityPublish | None = None
 
     @model_validator(mode="after")

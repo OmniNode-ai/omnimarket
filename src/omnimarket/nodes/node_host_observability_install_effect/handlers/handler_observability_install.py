@@ -33,6 +33,7 @@ from omnimarket.nodes.node_host_observability_install_effect.handlers.publish_re
     ProtocolReadbackPublisher,
     open_publisher,
     readback_event,
+    readback_publish_default,
     readback_topic,
 )
 from omnimarket.nodes.node_host_observability_install_effect.handlers.render_observability import (
@@ -400,16 +401,9 @@ class HandlerObservabilityInstall:
         )
         exit_code = 0 if good == len(names) else 1
         if publish:
-            if overlay.publish is None:
-                return ModelObservabilityInstallResult(
-                    exit_code=3,
-                    stdout="\n".join(lines) + "\n",
-                    stderr="INDETERMINATE: publish was asked and the settings declare no publish section\n",
-                    uncovered_hosts=uncovered,
-                )
             try:
                 publisher = self.publisher or open_publisher(
-                    overlay.publish, self.environ
+                    overlay.publish or readback_publish_default(), self.environ
                 )
                 publisher.publish(
                     readback_topic(),
