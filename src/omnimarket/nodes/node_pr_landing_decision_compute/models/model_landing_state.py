@@ -131,6 +131,20 @@ class ModelLandingPrRecord(BaseModel):
         default=None, description="Set while parked escalation_exhausted."
     )
     parked_fingerprint: str = ""
+    blocked_head: str | None = Field(
+        default=None,
+        description=(
+            "The head a worker ended blocked on: no new worker at this head while "
+            "its red set equals blocked_red_checks."
+        ),
+    )
+    blocked_red_checks: tuple[str, ...] = Field(
+        default=(),
+        description="The red checks at blocked_head when the worker ended blocked.",
+    )
+    blocked_reason: str = Field(
+        default="", description="Why that worker was blocked, as its result named it."
+    )
     exhaustion_owner: ModelLandingExhaustionOwner | None = None
     rerun_heads: tuple[str, ...] = Field(
         default=(), description="Heads that already had their one whole-run rerun (R5)."
