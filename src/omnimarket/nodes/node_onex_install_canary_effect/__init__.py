@@ -8,18 +8,11 @@ the standard library available, and the handler's models need pydantic.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:
-    from omnimarket.nodes.node_onex_install_canary_effect.handlers.handler_onex_install_canary import (
-        HandlerOnexInstallCanary,
-    )
-
-__all__ = ["HandlerOnexInstallCanary", "NodeOnexInstallCanaryEffect"]
+_LOADED_ON_FIRST_USE = ("HandlerOnexInstallCanary", "NodeOnexInstallCanaryEffect")
 
 
 def __getattr__(name: str) -> object:
-    if name not in __all__:
+    if name not in _LOADED_ON_FIRST_USE:
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
     from omnimarket.nodes.node_onex_install_canary_effect.handlers.handler_onex_install_canary import (
         HandlerOnexInstallCanary,
