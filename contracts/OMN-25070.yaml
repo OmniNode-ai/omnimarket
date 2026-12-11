@@ -278,7 +278,8 @@ dod_evidence:
       Builds the candidate wheel at this commit and runs the curl installer journey and its three controls
       with ONEX_E2E_REQUIRE_COMPLETE=1, so a missing wheel fails rather than skips. The script names no version;
       a local index names the wheel's version as latest. Needs network access to PyPI and to
-      releases.astral.sh.
+      releases.astral.sh. The second check is the installer as this change ships it: a foreign onex after
+      uv's bin directory on PATH no longer stops the install, and one before it is still refused.
     source: manual
     binds_ac:
       - AC4
@@ -287,6 +288,9 @@ dod_evidence:
       - check_type: command
         check_value: >-
           sh -c 'd="$(mktemp -d)" && uv build --wheel --out-dir "$d" packages/omninode-onex && ONEX_TEST_ONEX_WHEEL="$(ls "$d"/omninode_onex-*.whl)" ONEX_E2E_REQUIRE_COMPLETE=1 uv run pytest tests/e2e/test_setup_packaged_journey.py -q --no-cov -k curl_installer_same_release'
+        cwd: ${OMNI_HOME}/omnimarket
+      - check_type: test_passes
+        check_value: uv run pytest tests/ci/test_omninode_onex_install_sh_omn25070.py -q --no-cov -k only_a_foreign_launcher_that_shadows_the_install_is_refused
         cwd: ${OMNI_HOME}/omnimarket
   - id: dod-omn25070-ac5-run-by-lane-kept
     description: Every omnimarket console script the infra stack shape marks run_by_lane is still declared with
