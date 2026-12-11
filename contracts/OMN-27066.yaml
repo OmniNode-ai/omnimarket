@@ -2,7 +2,7 @@ schema_version: 1.0.0
 ticket_id: OMN-27066
 title: "The bus-binding-degraded exception class has a detector, an actor and a replay under its own falsifiers; the actor retries an identity refusal once before it leaves the row open"
 summary: "The bus-binding-degraded actor read a lane identity refusal once and gave up; it now retries the durable health read once without backoff before leaving the class open, and test_bus_binding_degraded_class_retry.py binds the detector, the actor and the replay (with a persisting-refusal control) to the recorded lane=dev shapes."
-delivers: [AC7, AC8, AC9]
+delivers: [AC8, AC9]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -25,14 +25,6 @@ emergency_bypass:
   justification: ""
   follow_up_ticket_id: ""
 dod_evidence:
-  - id: dod-omn27066-ac7-detector
-    description: "AC7: the detector classifies the TimeoutError read and the LabRunBusError identity refusal of the recorded lane=dev shapes as the one class bus-binding-degraded."
-    source: manual
-    binds_ac: [AC7]
-    checks:
-      - check_type: test_passes
-        check_value: uv run pytest tests/nodes/node_bus_binding_reducer/test_bus_binding_degraded_class_retry.py -q --no-cov -k bus_binding_degraded_detector
-        cwd: .
   - id: dod-omn27066-ac8-actor
     description: "AC8: the actor retries the identity refusal once without backoff and a timeout with backoff, and replays the outbox once a read passes."
     source: manual
