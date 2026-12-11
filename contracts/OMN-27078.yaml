@@ -1,0 +1,35 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-27078"
+title: "overlay store refresh: an operator setting on a removed list row does not recreate the row"
+summary: >-
+  A refresh drops an operator-set path that goes through a named list row the overlay home no longer holds, so
+  the removed row is not recreated as a partial row that the overlay's readers refuse.
+delivers: ["AC1"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn27078-refresh-drops-removed-row"
+    statement: >-
+      A refresh keeps an operator value only where the repository still holds the list row it sits on.
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: refresh_document returns no row for a removed list row and drops its operator path -- falsifier: the refreshed document holds a row with a name and one setting and no other field"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn27078-removed-row-not-recreated"
+    description: >-
+      The removal test fails at the merge base (the row is recreated) and passes with the change; the held-row control passes on both.
+    source: "manual"
+    execution_scope: "hosted_and_local"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/handlers/overlay_store/test_refresh_drops_removed_list_item_omn27078.py -q --no-cov"
+        cwd: "."
