@@ -141,6 +141,7 @@ from omnimarket.nodes.node_pr_landing_decision_compute.models.enum_landing impor
 from omnimarket.nodes.node_pr_landing_decision_compute.models.model_landing_decision import (
     BRIEF_INSTRUCTIONS,
     ModelLandingAction,
+    ModelLandingBlockedHold,
     ModelLandingCauseBrief,
     ModelLandingCompanionVerdictRow,
     ModelLandingDecision,
@@ -304,6 +305,7 @@ class _Tick:
     liveness_files: dict[str, tuple[str, ...]] = field(default_factory=dict)
     non_required_red: tuple[ModelLandingNonRequiredRed, ...] = ()
     required_unread: tuple[ModelLandingRequiredUnread, ...] = ()
+    blocked_holds: list[ModelLandingBlockedHold] = field(default_factory=list)
 
     def lifted(self, lease: ModelLandingLease) -> ModelLandingLease:
         """The lease payload with its deadline, revoked flag and recorded result read from the lease table.
@@ -506,6 +508,10 @@ def _read_result(t: _Tick, result: ModelLandingWorkerResult) -> None:
         if reason is EnumLandingOutcomeReason.NONE:
             outcome = EnumLandingOutcome.FIX_SUBMITTED
     _record(t, pr, lease.lease_id, outcome, reason)
+    if reason is EnumLandingOutcomeReason.BARE_BLOCKED:
+        # a well-formed external_blocker names a ref and is suppressed by its fingerprint (R8);
+        # only a blocked result with no ref to watch needs the head held
+        _hold_blocked_head(t, lease, reason)
     if outcome is EnumLandingOutcome.FIX_SUBMITTED:
         t.put_record(
             pr,
@@ -517,6 +523,38 @@ def _read_result(t: _Tick, result: ModelLandingWorkerResult) -> None:
             ModelLandingViolation(pr=pr, lease_id=lease.lease_id, reason=reason)
         )
         _escalate(t, pr)
+
+
+def _hold_blocked_head(
+    t: _Tick,
+    lease: ModelLandingLease,
+    reason: EnumLandingOutcomeReason,
+) -> None:
+    """A worker ended blocked at its dispatch head: hold that head, naming why.
+
+    The hold keeps the red set the worker was sent with. A new worker is dispatched
+    only when the head moves or the red set changes (``_blocked_head_held``).
+    """
+    named = reason.value
+    red = tuple(sorted(lease.dispatch_red_checks))
+    t.put_record(
+        lease.pr,
+        blocked_head=lease.dispatch_head,
+        blocked_red_checks=red,
+        blocked_reason=named,
+    )
+    t.blocked_holds.append(
+        ModelLandingBlockedHold(
+            pr=lease.pr, head_sha=lease.dispatch_head, red_checks=red, reason=named
+        )
+    )
+
+
+def _blocked_head_held(rec: ModelLandingPrRecord, p: ModelLandingPrFacts) -> bool:
+    """True while the head and its red set are those a blocked worker reported."""
+    return rec.blocked_head == p.head_sha and rec.blocked_red_checks == tuple(
+        sorted(p.red_checks)
+    )
 
 
 # -------------------------------------------------------------------- leases
@@ -2298,6 +2336,8 @@ def _product_pr(t: _Tick, p: ModelLandingPrFacts) -> None:
     suppressed = rec.outcome in BLOCKED_OUTCOMES and rec.blocker_fingerprint == fp
     if suppressed or parked:
         return
+    if needs_worker and _blocked_head_held(rec, p):
+        return  # a worker ended blocked at this head with this red set: no worker until either changes
     if needs_worker and _external_judgement_stands(t, p):
         return  # a worker judged an external blocker at this head and it still stands: no worker
     if (
@@ -2626,6 +2666,7 @@ def _decision(
         liveness_unread=_liveness_unread(t),
         non_required_red=t.non_required_red,
         required_contexts_unread=t.required_unread,
+        blocked_holds=tuple(t.blocked_holds),
         next_state=next_state,
     )
 
