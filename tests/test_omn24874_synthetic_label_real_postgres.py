@@ -98,7 +98,11 @@ async def test_experiment_survives_a_write_that_skipped_the_keep_step() -> None:
         await runner._dynamic_upsert(
             table=runner._table_delegation,
             conflict_key="correlation_id",
-            row={"correlation_id": cid, "data_source": "real"},
+            row={
+                "correlation_id": cid,
+                "tenant_id": str(PROJECTION_TENANT_UUID),
+                "data_source": "real",
+            },
             tenant=str(PROJECTION_TENANT_UUID),
         )
         assert (
@@ -137,7 +141,11 @@ async def test_a_stored_real_row_still_takes_an_experiment_label() -> None:
         await runner._dynamic_upsert(
             table=runner._table_delegation,
             conflict_key="correlation_id",
-            row={"correlation_id": cid, "data_source": "experiment"},
+            row={
+                "correlation_id": cid,
+                "tenant_id": str(PROJECTION_TENANT_UUID),
+                "data_source": "experiment",
+            },
             tenant=str(PROJECTION_TENANT_UUID),
         )
         assert (
