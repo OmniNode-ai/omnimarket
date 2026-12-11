@@ -91,7 +91,10 @@ def _store_documents(
     settings = overlay.store
     if settings is None:
         return None
-    loader = load_structured_overlay(LOADER_NODE, ModelOverlayStoreLoadOverlay, environ)
+    # The loader's overlay is the bootstrap pointer to the store's bus: read from the file only.
+    loader = load_structured_overlay(
+        LOADER_NODE, ModelOverlayStoreLoadOverlay, environ, store=None
+    )
 
     def open_bus() -> Any:
         return open_lane_bus(
