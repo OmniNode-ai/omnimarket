@@ -1,0 +1,96 @@
+Error: Invariant NotRestored is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ hostTok = 0
+/\ tok = 0
+/\ lock = "none"
+/\ writers = {"A"}
+/\ rec = "idle"
+/\ wdUsed = FALSE
+/\ myTok = (p1 :> 0 @@ p2 :> 0 @@ rb :> 0)
+/\ pc = (p1 :> "idle" @@ p2 :> "idle" @@ rb :> "idle")
+/\ serving = "A"
+/\ recTok = 0
+/\ count = 0
+
+State 2: <Acquire(p2) line 62, col 3 to line 66, col 72 of module LabStablePromote>
+/\ hostTok = 0
+/\ tok = 1
+/\ lock = p2
+/\ writers = {"A"}
+/\ rec = "idle"
+/\ wdUsed = FALSE
+/\ myTok = (p1 :> 0 @@ p2 :> 1 @@ rb :> 0)
+/\ pc = (p1 :> "idle" @@ p2 :> "locked" @@ rb :> "idle")
+/\ serving = "A"
+/\ recTok = 0
+/\ count = 0
+
+State 3: <Start(p2) line 69, col 3 to line 71, col 90 of module LabStablePromote>
+/\ hostTok = 0
+/\ tok = 1
+/\ lock = p2
+/\ writers = {"A"}
+/\ rec = "idle"
+/\ wdUsed = FALSE
+/\ myTok = (p1 :> 0 @@ p2 :> 1 @@ rb :> 0)
+/\ pc = (p1 :> "idle" @@ p2 :> "started" @@ rb :> "idle")
+/\ serving = "A"
+/\ recTok = 0
+/\ count = 0
+
+State 4: <WriteRecord(p2) line 74, col 3 to line 78, col 68 of module LabStablePromote>
+/\ hostTok = 1
+/\ tok = 1
+/\ lock = p2
+/\ writers = {"A"}
+/\ rec = "flipping"
+/\ wdUsed = FALSE
+/\ myTok = (p1 :> 0 @@ p2 :> 1 @@ rb :> 0)
+/\ pc = (p1 :> "idle" @@ p2 :> "wrote" @@ rb :> "idle")
+/\ serving = "A"
+/\ recTok = 1
+/\ count = 0
+
+State 5: <Quiet(p2) line 81, col 3 to line 85, col 72 of module LabStablePromote>
+/\ hostTok = 1
+/\ tok = 1
+/\ lock = p2
+/\ writers = {}
+/\ rec = "flipping"
+/\ wdUsed = FALSE
+/\ myTok = (p1 :> 0 @@ p2 :> 1 @@ rb :> 0)
+/\ pc = (p1 :> "idle" @@ p2 :> "quiet" @@ rb :> "idle")
+/\ serving = "A"
+/\ recTok = 1
+/\ count = 0
+
+State 6: <Enable(p2) line 88, col 3 to line 93, col 63 of module LabStablePromote>
+/\ hostTok = 1
+/\ tok = 1
+/\ lock = p2
+/\ writers = {"B"}
+/\ rec = "flipping"
+/\ wdUsed = FALSE
+/\ myTok = (p1 :> 0 @@ p2 :> 1 @@ rb :> 0)
+/\ pc = (p1 :> "idle" @@ p2 :> "on" @@ rb :> "idle")
+/\ serving = "B"
+/\ recTok = 1
+/\ count = 0
+
+State 7: <Restore(p2) line 104, col 3 to line 108, col 52 of module LabStablePromote>
+/\ hostTok = 1
+/\ tok = 1
+/\ lock = "none"
+/\ writers = {"A"}
+/\ rec = "idle"
+/\ wdUsed = FALSE
+/\ myTok = (p1 :> 0 @@ p2 :> 1 @@ rb :> 0)
+/\ pc = (p1 :> "idle" @@ p2 :> "restored" @@ rb :> "idle")
+/\ serving = "A"
+/\ recTok = 1
+/\ count = 0
+
+236 states generated, 125 distinct states found, 50 states left on queue.
+The depth of the complete state graph search is 8.
+exit=12
