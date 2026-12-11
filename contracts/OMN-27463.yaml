@@ -1,0 +1,36 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-27463"
+title: "omnimarket refuses new configuration in code: the hardcoded model config ratchet and a ratchet on overlay root reads"
+summary: >-
+  A ratchet on the source files that read an overlay root, as a pre-commit hook and as a job the CI Summary requires,
+  with a committed baseline that only shrinks.
+delivers: ["AC3"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn27463-overlay-root-ratchet"
+    statement: >-
+      No new source file that reads an overlay root enters omnimarket.
+    acceptance:
+      - id: "AC3"
+        statement: "AC3: the ratchet runs as a pre-commit hook and as a job the omnimarket CI Summary requires -- falsifier: uv run pytest tests -q -k overlay_root_ratchet_wired"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn27463-overlay-root-ratchet-wired"
+    description: >-
+      The overlay root read ratchet is a pre-commit hook and an unconditional ci.yml job named in the CI Summary's
+      strict gate list, and it refuses an added reader, a stale baseline path and a baseline above the merge base's.
+    source: "manual"
+    execution_scope: "hosted_and_local"
+    binds_ac: ["AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/ci/test_omn27463_config_ratchets.py -q --no-cov -k \"overlay_root_ratchet_wired or overlay_root_read_ratchet\""
+        cwd: "."
