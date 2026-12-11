@@ -27,6 +27,9 @@ from omnimarket.nodes.node_lab_stack_reaper_effect.handlers import (
     handler_lab_stack_reaper as reaper,
 )
 from omnimarket.nodes.node_lab_stack_reaper_effect.handlers import (
+    lab_stack_claim_read as claim_read,
+)
+from omnimarket.nodes.node_lab_stack_reaper_effect.handlers import (
     lab_stack_reaper_leases as leases,
 )
 from omnimarket.nodes.node_lab_stack_reaper_effect.handlers import (
@@ -475,7 +478,7 @@ def test_unreadable_claim_store_refuses_entire_pass(
     def sources(*args: object, **kwargs: object) -> list[object]:
         raise failure
 
-    monkeypatch.setattr(reaper, "window_sources", sources)
+    monkeypatch.setattr(claim_read, "window_sources", sources)
     result = env.reap()
     assert result.decision == "refused"
     assert result.alarms
@@ -741,7 +744,7 @@ def test_fresh_snapshot_recovers_the_installed_stale_ledger_failure(env: Env) ->
     env.calls.clear()
 
     def run(argv: Sequence[str]) -> Completed:
-        if list(argv) == ["read-ledger-host"]:
+        if list(argv)[:1] == ["read-ledger-host"]:
             return Completed(0, payload, "")
         return env.run(argv)
 
@@ -771,7 +774,7 @@ def test_unreadable_snapshot_never_falls_back_to_a_stale_file(
     env: Env, payload: str
 ) -> None:
     def run(argv: Sequence[str]) -> Completed:
-        if list(argv) == ["read-ledger-host"]:
+        if list(argv)[:1] == ["read-ledger-host"]:
             return Completed(0, payload, "")
         return env.run(argv)
 
@@ -1084,7 +1087,7 @@ def test_missing_or_invalid_ticket_inventory_refuses_before_docker(
     )
 
     def run(argv: Sequence[str]) -> Completed:
-        if list(argv) == ["read-ledger-host"]:
+        if list(argv)[:1] == ["read-ledger-host"]:
             return Completed(0, payload, "")
         return env.run(argv)
 

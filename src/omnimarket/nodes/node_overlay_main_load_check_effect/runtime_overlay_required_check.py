@@ -9,9 +9,17 @@
 overlay it holds satisfies the requirement beside overlays main. Unnamed, the store is not read and each refusal says so; a named
 root that is not a directory is INDETERMINATE, never a silent pass.
 
+``http-mounts`` (OMN-26490) refuses the node contracts a branch adds or changes when the node's HTTP mount factory loads its overlay with no
+default and the overlay repo's main holds no document for it (a separate check from ``added-nodes``).
+
 ``pair-prs`` prints the pull request numbers ``PR_BODY`` names. ``--pair-head-sha`` (OMN-24052) is this pull request's head: an open overlay-repo pull request the body names, fetched to
 ``refs/pair-overlay/<n>`` in the overlay-repo checkout, satisfies a node's requirement when it pins the node at that sha and its document
 loads through this tree's model (the paired route).
+
+``pre-push`` (OMN-26490) runs the ``added-nodes`` judgement before the push: it exports the overlay repo default branch of the clone
+named by ``--overlays-clone`` and judges the node directories the push adds against ``--base-ref``. ``OVERLAYS_PAIR_PR`` names
+the overlay-repo pull request (a merged one that added the document, or an open one that pins the node at this head and was fetched
+to ``refs/pair-overlay/<n>``); a refusal prints the overlay path to add and the body line to write.
 
 Exit codes: 0 nothing refused; 1 a node was refused; 3 a deployment fact is missing (INDETERMINATE).
 """
@@ -19,21 +27,32 @@ Exit codes: 0 nothing refused; 1 a node was refused; 3 a deployment fact is miss
 from __future__ import annotations
 
 import argparse
+import io
 import os
+import subprocess
 import sys
+import tarfile
+import tempfile
 from collections.abc import Sequence
 from pathlib import Path
 
+from omnibase_core.validators.no_unguarded_git_subprocess import (
+    scrub_git_location_env,
+)
 from pydantic import ValidationError
 
 from omnimarket.nodes.node_overlay_main_load_check_effect.handlers.adapter_git_overlay_history import (
     NODES_DIR,
     added_node_names,
+    changed_node_names,
     first_commit_subject,
     merged_pr_adds_overlay,
 )
 from omnimarket.nodes.node_overlay_main_load_check_effect.handlers.adapter_overlay_pair import (
     open_pair_refusal,
+)
+from omnimarket.nodes.node_overlay_main_load_check_effect.handlers.handler_http_mount_overlay_check import (
+    HandlerHttpMountOverlayCheck,
 )
 from omnimarket.nodes.node_overlay_main_load_check_effect.handlers.handler_overlay_required_check import (
     HandlerOverlayRequiredCheck,
@@ -45,8 +64,17 @@ from omnimarket.nodes.node_overlay_main_load_check_effect.models.model_overlay_r
     ModelOverlayRequiredCommand,
 )
 
-SUBCOMMANDS = ("added-nodes", "list-missing", "pair-prs")
+SUBCOMMANDS = (
+    "added-nodes",
+    "http-mounts",
+    "list-missing",
+    "pair-prs",
+    "pre-push",
+)
 PR_BODY_ENV = "PR_BODY"
+PAIR_PR_ENV = "OVERLAYS_PAIR_PR"
+OVERLAY_REPO = "overlay" + "s"
+DOCUMENTS_DIR = OVERLAY_REPO
 
 
 def _store_root_or_none(args: argparse.Namespace) -> str | None:
@@ -88,6 +116,107 @@ def _added_nodes(args: argparse.Namespace) -> int:
     return 0 if result.ok else 1
 
 
+DOCUMENTS_ROOT_ENV = "OVERLAY_DOCUMENTS_ROOT"
+CHECKOUT_ROOT_ENV = "OVERLAY_CHECKOUT_ROOT"
+
+
+def _http_mounts(args: argparse.Namespace) -> int:
+    """Run the http-mounts check; the document root and the checkout come from the flags or, unset, from the two env variables."""
+    repo = Path(args.repo_root)
+    documents_root = args.overlays_root or os.environ.get(DOCUMENTS_ROOT_ENV)
+    if not documents_root:
+        sys.stderr.write(
+            f"INDETERMINATE: no document root ({DOCUMENTS_ROOT_ENV} or --overlays-root)\n"
+        )
+        return 3
+    try:
+        nodes = changed_node_names(repo, args.base_ref)
+    except (OSError, ValueError) as exc:
+        sys.stderr.write(f"INDETERMINATE: {type(exc).__name__}: {exc}\n")
+        return 3
+    result = HandlerHttpMountOverlayCheck(merged_pr_adds=merged_pr_adds_overlay).handle(
+        ModelOverlayRequiredCommand(
+            repo_root=str(repo),
+            overlays_root=documents_root,
+            overlays_checkout=args.overlays_checkout
+            or os.environ.get(CHECKOUT_ROOT_ENV),
+            nodes=nodes,
+            pr_body=os.environ.get(PR_BODY_ENV, ""),
+        )
+    )
+    for finding in result.findings:
+        sys.stdout.write(f"refused {finding.node}: {finding.detail}\n")
+    sys.stdout.write(
+        f"http-mount-overlay: judged={len(nodes)} refused={len(result.findings)}\n"
+    )
+    return 0 if result.ok else 1
+
+
+def _git_out(cwd: Path, *args: str) -> subprocess.CompletedProcess[bytes]:
+    return subprocess.run(
+        ["git", *args],
+        cwd=cwd,
+        check=False,
+        capture_output=True,
+        env=scrub_git_location_env(os.environ),
+    )
+
+
+def _overlays_default_ref(clone: Path) -> str:
+    head = _git_out(clone, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")
+    name = head.stdout.decode().strip()
+    return name if head.returncode == 0 and name else "origin/main"
+
+
+def _pre_push(args: argparse.Namespace) -> int:
+    repo = Path(args.repo_root)
+    nodes = added_node_names(repo, args.base_ref)
+    if not nodes:
+        sys.stdout.write("overlay-pair-pre-push: added=0 refused=0\n")
+        return 0
+    clone = Path(args.overlays_clone) if args.overlays_clone else None
+    if clone is None or not (clone / ".git").exists():
+        sys.stderr.write(
+            f"INDETERMINATE: no overlay-repo clone at {clone} (name one with --overlays-clone, or OVERLAYS_CLONE in the hook)\n"
+        )
+        return 3
+    ref = args.overlays_ref or _overlays_default_ref(clone)
+    archive = _git_out(clone, "archive", "--format=tar", ref, DOCUMENTS_DIR)
+    if archive.returncode != 0:
+        sys.stderr.write(
+            f"INDETERMINATE: git archive {ref} {DOCUMENTS_DIR} failed: {archive.stderr.decode().strip()}\n"
+        )
+        return 3
+    head = _git_out(repo, "rev-parse", "HEAD").stdout.decode().strip()
+    raw_pr = os.environ.get(PAIR_PR_ENV, "")
+    if raw_pr and not raw_pr.isdigit():
+        sys.stderr.write(f"INDETERMINATE: {PAIR_PR_ENV}={raw_pr!r} is not a number\n")
+        return 3
+    refused = 0
+    with tempfile.TemporaryDirectory() as tmp:
+        with tarfile.open(fileobj=io.BytesIO(archive.stdout)) as tar:
+            tar.extractall(tmp, filter="data")
+        missing = missing_overlays(repo, Path(tmp) / DOCUMENTS_DIR, nodes)
+        for requirement in missing:
+            oid = requirement.overlay_id
+            if raw_pr:
+                pr = int(raw_pr)
+                if merged_pr_adds_overlay(clone, pr, oid):
+                    continue
+                reason = open_pair_refusal(clone, DOCUMENTS_DIR, pr, oid, head)
+                if reason is None:
+                    continue
+                sys.stdout.write(f"pair refused: {reason}\n")
+            refused += 1
+            sys.stdout.write(
+                f"refused {requirement.node}: {OVERLAY_REPO}/{oid}/overlay.yaml is not on {ref}\n"
+                f"  add it in an overlay-repo pull request that pins {oid} at {head[:12]}, "
+                f"then set {PAIR_PR_ENV}=<n> and write this line in the body: {OVERLAY_REPO}#<n>\n"
+            )
+    sys.stdout.write(f"overlay-pair-pre-push: added={len(nodes)} refused={refused}\n")
+    return 0 if refused == 0 else 1
+
+
 def _list_missing(args: argparse.Namespace) -> int:
     repo = Path(args.repo_root)
     store_root = _store_root_or_none(args)
@@ -119,13 +248,25 @@ def main(argv: Sequence[str]) -> int:
     parser = argparse.ArgumentParser(prog="overlay-required", description=__doc__)
     parser.add_argument("command", choices=SUBCOMMANDS)
     parser.add_argument("--repo-root", default=".")
-    parser.add_argument("--overlays-root", required=True)
+    parser.add_argument("--overlays-root")
+    parser.add_argument("--overlays-clone")
+    parser.add_argument("--overlays-ref")
     parser.add_argument("--overlays-checkout")
     parser.add_argument("--store-snapshot-root")
     parser.add_argument("--base-ref")
     parser.add_argument("--pair-head-sha")
     args = parser.parse_args(list(argv))
     try:
+        if args.command == "pre-push":
+            if not args.base_ref:
+                args.base_ref = "origin/dev"
+            return _pre_push(args)
+        if args.command == "http-mounts":
+            if not args.base_ref:
+                parser.error("http-mounts needs --base-ref")
+            return _http_mounts(args)
+        if not args.overlays_root:
+            parser.error(f"{args.command} needs --overlays-root")
         if args.command == "pair-prs":
             return _pair_prs()
         if args.command == "added-nodes":

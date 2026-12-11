@@ -54,6 +54,9 @@ runtime_dispatch:
   external_trigger: true
   # The serve tick runtime_stability_refresh_serve reads the command topic; the node is not runtime-wired.
   command_topic: onex.cmd.omnimarket.stability-refresh-requested.v1
+  # Every 60 s one host timer tick runs the serve module on a lab host (the unit is declared in the host installer's contract).
+  host_unit:
+    unit: stability-refresh-serve-systemd
 
 topics:
   stability_refresh_requested: onex.cmd.omnimarket.stability-refresh-requested.v1

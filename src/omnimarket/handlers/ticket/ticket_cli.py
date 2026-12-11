@@ -71,10 +71,10 @@ def _bus_unavailable_answer(
     return answer
 
 
-# A Done transition runs the done gate's verifier on the consumer, bounded at 300 s
-# (done_write_verify_seconds); its terminal, a completion or a refusal, comes after
+# A Done transition runs the done gate's verifier on the consumer, bounded at 540 s
+# (done_write_verify_seconds, OMN-26927); its terminal, a completion or a refusal, comes after
 # that run. The wait outlasts it, or the caller reads no_terminal for a refusal.
-_DEFAULT_WAIT_S = {"create": 60.0, "read": 60.0, "comment": 60.0, "transition": 330.0}
+_DEFAULT_WAIT_S = {"create": 60.0, "read": 60.0, "comment": 60.0, "transition": 570.0}
 
 
 @click.group("ticket")

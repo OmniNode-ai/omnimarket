@@ -29,6 +29,10 @@ red_facts_subdir: red-facts
 red_facts_tail_bytes: 65536
 red_facts_max_lines: 12
 red_facts_line_chars: 240
+# Most bytes of a red job's log (from its end, read in cache-only windows) a record is built from; a service container's output ends the log.
+red_facts_max_log_bytes: 1048576
+# Seconds between filler ticks; a not-cached `onex scm job-log` answer names this wait.
+filler_tick_seconds: 120
 default_profile: inmemory
 profiles:
   inmemory:
