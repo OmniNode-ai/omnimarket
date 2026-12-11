@@ -19,6 +19,8 @@
 # `sha256sum <root>/usr/bin/dreamsheets-desktop`, not the AppImage's.
 # Verified 2026-12-10 on Ubuntu 24.04 with Dreamsheets_0.2.10_amd64.AppImage
 # (sha256 20d1fd7378f14c7296c4a3faa8c58b596ad80807c9b42e9ec557b8d658f36da9).
+# v0.2.10 pin (ONEX_DREAMSHEETS_BINARY_SHA256):
+#   7f36d2368ea84b99481a40bcaa5640fc7b745fed557b7c3858c59305b4d56b1f
 name: "node_dreamsheets_structure_effect"
 lifecycle: experimental
 node_type: "EFFECT_GENERIC"
