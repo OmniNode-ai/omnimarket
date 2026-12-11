@@ -45,8 +45,8 @@ KINDS = (
 )
 SETTINGS = ModelHookInstallSilenceSettings(
     installs=(
-        ModelOwnedInstall(host="h101", tool="claude"),
-        ModelOwnedInstall(host="h101", tool="codex"),
+        ModelOwnedInstall(host="host-a", tool="claude"),
+        ModelOwnedInstall(host="host-a", tool="codex"),
     ),
     required_kinds=KINDS,
     lookback_minutes=240,
@@ -112,7 +112,7 @@ def _lane_row(n: int, tool: str, host: str, minutes_ago: int) -> ModelLedgerRow:
 
 def _event(tool: Tool, minutes_ago: int) -> ModelHookInstallObservedEvent:
     return ModelHookInstallObservedEvent(
-        host="h101",
+        host="host-a",
         actor=tool,
         hook_event_name="SessionStart",
         emitted_at=NOW - timedelta(minutes=minutes_ago),
@@ -134,17 +134,17 @@ def _handler(
 def test_silent_codex_alerts_by_tool_while_claude_emits() -> None:
     alarm = RecordingAlarm()
     ledger = FakeLedger(
-        (_lane_row(1, "claude", "h101", 90), _lane_row(2, "codex", "h101", 90))
+        (_lane_row(1, "claude", "host-a", 90), _lane_row(2, "codex", "host-a", 90))
     )
     result = _handler(FakeEvents((_event("claude", 80),)), ledger, alarm).handle(
         ModelHookInstallSilenceTrigger()
     )
     assert result.outcome is EnumSilenceOutcome.ALERTED
-    assert [(a.host, a.tool) for a in result.alerts] == [("h101", "codex")]
+    assert [(a.host, a.tool) for a in result.alerts] == [("host-a", "codex")]
     (sent,) = alarm.requests
     assert sent.outcome is EnumDeliveryCondition.ALARM
-    assert [a.subject for a in sent.alarms] == ["h101/codex"]
-    assert "h101" in sent.evidence
+    assert [a.subject for a in sent.alarms] == ["host-a/codex"]
+    assert "host-a" in sent.evidence
     assert "codex" in sent.evidence
     assert sent.evidence == result.alert_text
 
@@ -152,7 +152,7 @@ def test_silent_codex_alerts_by_tool_while_claude_emits() -> None:
 def test_known_good_stays_quiet() -> None:
     alarm = RecordingAlarm()
     ledger = FakeLedger(
-        (_lane_row(1, "claude", "h101", 90), _lane_row(2, "codex", "h101", 90))
+        (_lane_row(1, "claude", "host-a", 90), _lane_row(2, "codex", "host-a", 90))
     )
     events = FakeEvents((_event("claude", 80), _event("codex", 80)))
     result = _handler(events, ledger, alarm).handle(ModelHookInstallSilenceTrigger())
@@ -166,7 +166,7 @@ def test_known_good_stays_quiet() -> None:
 
 def test_unreadable_projection_alerts_as_unreadable() -> None:
     alarm = RecordingAlarm()
-    ledger = FakeLedger((_lane_row(1, "codex", "h101", 90),))
+    ledger = FakeLedger((_lane_row(1, "codex", "host-a", 90),))
     result = _handler(UnreadableEvents(), ledger, alarm).handle(
         ModelHookInstallSilenceTrigger()
     )
@@ -188,7 +188,7 @@ def test_install_with_no_session_stays_quiet() -> None:
 
 def test_remote_codex_claim_names_the_tool_through_its_model() -> None:
     alarm = RecordingAlarm()
-    row = _lane_row(1, "codex", "h101", 90)
+    row = _lane_row(1, "codex", "host-a", 90)
     row = row.model_copy(
         update={
             "raw_row": row.raw_row.replace(
@@ -200,12 +200,12 @@ def test_remote_codex_claim_names_the_tool_through_its_model() -> None:
     result = _handler(FakeEvents(), FakeLedger((row,)), alarm).handle(
         ModelHookInstallSilenceTrigger()
     )
-    assert [(a.host, a.tool) for a in result.alerts] == [("h101", "codex")]
+    assert [(a.host, a.tool) for a in result.alerts] == [("host-a", "codex")]
 
 
 def test_an_actor_sharing_a_tool_prefix_is_not_a_session_of_that_tool() -> None:
     alarm = RecordingAlarm()
-    ledger = FakeLedger((_lane_row(1, "codex-other", "h101", 90),))
+    ledger = FakeLedger((_lane_row(1, "codex-other", "host-a", 90),))
     result = _handler(FakeEvents(), ledger, alarm).handle(
         ModelHookInstallSilenceTrigger()
     )
@@ -249,9 +249,9 @@ def _postgres(rows: list[tuple[object, ...]]) -> PostgresHookInstallEventsReader
 
 
 def test_postgres_reader_maps_rows() -> None:
-    reader = _postgres([("h101", "claude", "SessionStart", NOW)])
+    reader = _postgres([("host-a", "claude", "SessionStart", NOW)])
     (event,) = reader.read(NOW)
-    assert (event.host, event.actor) == ("h101", "claude")
+    assert (event.host, event.actor) == ("host-a", "claude")
 
 
 def test_postgres_reader_refuses_rows_with_no_actor_instead_of_reading_every_install_silent() -> (
@@ -259,7 +259,7 @@ def test_postgres_reader_refuses_rows_with_no_actor_instead_of_reading_every_ins
 ):
     import pytest
 
-    reader = _postgres([("h101", None, "SessionStart", NOW)])
+    reader = _postgres([("host-a", None, "SessionStart", NOW)])
     with pytest.raises(RuntimeError, match="carry no actor"):
         reader.read(NOW)
 

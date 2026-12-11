@@ -228,7 +228,7 @@ async def test_scenarios_read_back_from_real_postgres() -> None:
         # Keep tool identity in the stored row, independently of metadata payload.
         for actor in ("claude", "codex"):
             event = json.loads((_FIXTURES / "events" / "SessionStart.json").read_text())
-            event.update(actor=actor, host="h101", event_id=str(uuid4()))
+            event.update(actor=actor, host="host-a", event_id=str(uuid4()))
             await writer._project(writer.db, SOURCE_TOPIC, event)
             stored = await conn.fetchrow(
                 f"SELECT actor, payload FROM {_SCHEMA}.claude_hook_events "
