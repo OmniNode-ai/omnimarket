@@ -12243,6 +12243,16 @@ class OnexTui(ToastApp):
                 self._write(_say("no_match", command=" ".join(words[:1])))
             return
         self._finish_welcome()  # /doctor and the like print a page: it needs the room
+        if self._active_task is None and not entry.needs_terminal:
+            # OMN-26611 AC2: the command runs as the task does, so the one busy
+            # sign (the live line, seconds and "esc cancel") shows its step and
+            # Esc ends it; a command that needs the terminal, or one typed while
+            # a task runs, keeps running here.
+            self._start_task(
+                self._run(entry, tuple(words)),
+                verb=_say("step_command", command=" ".join(words)),
+            )
+            return
         await self._run(entry, tuple(words))
 
     def _open_page_at_top(self, pane: OutputPane, first: int) -> None:
