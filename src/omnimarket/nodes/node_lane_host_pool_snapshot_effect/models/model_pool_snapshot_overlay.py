@@ -115,6 +115,13 @@ class ModelPoolSnapshotOverlay(BaseModel):
         ge=1,
         description="The freshness bound every reader of the snapshot applies.",
     )
+    open_claims_last_good_max_age_seconds: int = Field(
+        default=900,
+        ge=1,
+        description=(
+            "How long the last good open claims stand in for a timed-out open-claims read, counted from when they were read."
+        ),
+    )
     cores_per_lane: int = Field(
         ge=1,
         description=(

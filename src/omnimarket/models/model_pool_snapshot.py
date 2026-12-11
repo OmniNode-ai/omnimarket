@@ -107,6 +107,8 @@ class ModelPoolSnapshotRecord(BaseModel):
 
     correlation_id: UUID
     read_at: datetime
+    #: When the open claims behind the per-host running lanes were read; a pass that kept the last good claims carries the earlier time.
+    open_claims_read_at: datetime | None = None
     max_age_seconds: int = Field(..., ge=1)
     hosts: tuple[ModelPoolHostRow, ...]
     #: The sum over the hosts whose free slots were read; a host in ``unread_hosts`` adds nothing.
@@ -116,10 +118,10 @@ class ModelPoolSnapshotRecord(BaseModel):
     snapshot_path: str
     provenance: str
 
-    @field_validator("read_at")
+    @field_validator("read_at", "open_claims_read_at")
     @classmethod
-    def _require_timezone_aware(cls, value: datetime) -> datetime:
-        if value.tzinfo is None:
+    def _require_timezone_aware(cls, value: datetime | None) -> datetime | None:
+        if value is not None and value.tzinfo is None:
             msg = "read_at must be timezone-aware"
             raise ValueError(msg)
         return value
