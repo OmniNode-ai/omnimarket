@@ -251,6 +251,15 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_delegation_scenario_r8_effect/test_organic_row_saved_settles.py -q --no-cov -n 0 -p no:randomly
     cwd: .
+- id: dod-omn24874-r8-synthetic-label-settles
+  description: Hosted proxy for AC1. The delegation projection writes a run's row before it classifies it from the terminal event's provenance, so the first Runs list read after a send showed the synthetic run labelled organic while the totals counted it (h053 reading, runs up by 2 and tokens up by 1327 against 800). R8 now reads the synthetic row again with the organic row after each totals read and reads once more after the label turns synthetic. A lane that classifies the run after a few reads passes; a lane that keeps the synthetic run labelled organic and counted still fails, after the wait. Fails at the merge base for the lane that classifies late.
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_delegation_scenario_r8_effect/test_synthetic_label_settles.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
 - id: dod-omn24874-ac3-ac4-ac5-pinned
   description: AC3, AC4 and AC5 are readings of a deployment, an alarm run and the ledger, taken by the unbound local_done_gate items dod-omn24874-ac3-running-revision, dod-omn24874-ac4-alarm-ledger-row and dod-omn24874-ac5-clean-verdict-row, which a hosted run cannot execute and the hosted gate refuses to see bound. This item pins the three live criteria at their live hash so the criteria-drift check sees every live criterion bound; it is not proof that any of them holds. The cost fix is omnimarket#6335 (merged) and the alarm is omnimarket#6353 (merged); the live readings stay open until the dev runtime and h053 run a dev-merge tag that holds them and the CLEAN rows exist. The hosted shape test fails when a live criterion has no pin at its hash or a pinned criterion has no local reading named for it.
   source: manual
@@ -261,4 +270,13 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/ci/test_omn24874_ac_bindings.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn24874-synthetic-label-survives-rewrite
+  description: Hosted proxy for AC1. A delegation run stored as experiment (typed synthetic provenance) stays experiment when a later terminal for the same correlation carries no provenance and folds to the default real, in the sync and the deployed async writer (unit tests, and a real-Postgres test where a database is reachable), so the Runs list labels the synthetic row synthetic and the tenant totals do not count it; a later fixture seed still wins. Fails at the merge base, where the rewrite stores real. The live r8 reading is taken after the fix runs on the dev runtime.
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/test_omn24874_synthetic_label_survives_canonical_terminal.py -q --no-cov -n 0 -p no:randomly
     cwd: .

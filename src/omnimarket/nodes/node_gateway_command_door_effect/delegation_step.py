@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""The delegation step a runtime's poller hands to its own delegation call (OMN-15739).
+"""The delegation step a runtime's poller hands to its own delegation call (OMN-27128).
 
 The poller makes no model call itself. A pulled step goes through ``HandlerDelegateSkill``, the handler the ``onex
 delegate`` command runs, so the user's own model list, routing, quality gate and receipts apply exactly as they do for a

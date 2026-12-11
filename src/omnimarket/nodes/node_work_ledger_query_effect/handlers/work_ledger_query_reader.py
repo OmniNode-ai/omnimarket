@@ -130,6 +130,19 @@ class ProtocolWorkLedgerAppendedRowReader(Protocol):
 
 
 @runtime_checkable
+class ProtocolWorkLedgerNewestRowReader(Protocol):
+    """Read only the newest ``limit`` rows of a window, in the window's row order (OMN-27234).
+
+    A rows query that names a limit and narrows by nothing else needs no more than those rows;
+    reading the whole window to cut its tail held the one partition behind every other read.
+    """
+
+    def read_newest_rows(
+        self, *, since: datetime | None, until: datetime, limit: int
+    ) -> tuple[ModelWorkLedgerRowRecord, ...]: ...
+
+
+@runtime_checkable
 class ProtocolWorkLedgerOldestRowReader(Protocol):
     """Name the oldest row of the whole ledger, so a narrowed read with no start keeps its parity window (OMN-23615)."""
 
@@ -449,6 +462,33 @@ class PostgresWorkLedgerQueryReader:
                 f"SELECT {columns} FROM {{relation}} WHERE row_ts >= %s AND row_ts <= %s ORDER BY row_ts, projected_at, row_id",
                 (since, until),
             )
+        return tuple(
+            record.model_copy(update={"ledger_seq": seq, "legacy_ordinal": ordinal})
+            for record, (seq, ordinal) in zip(
+                self._records([row[:7] for row in rows]),
+                [(row[7], row[8]) for row in rows],
+                strict=True,
+            )
+        )
+
+    def read_newest_rows(
+        self, *, since: datetime | None, until: datetime, limit: int
+    ) -> tuple[ModelWorkLedgerRowRecord, ...]:
+        """The newest ``limit`` rows of the window, oldest first: the store cuts the tail, not the handler."""
+        columns = "row_id, row_ts, row_type, row_lane, raw_row, source, projected_at, ledger_seq, legacy_ordinal"
+        clauses = ["row_ts <= %s"]
+        params: list[object] = [until]
+        if since is not None:
+            clauses.insert(0, "row_ts >= %s")
+            params.insert(0, since)
+        params.append(limit)
+        rows = self._query(
+            f"SELECT * FROM (SELECT {columns} FROM {{relation}} WHERE "
+            + " AND ".join(clauses)
+            + " ORDER BY row_ts DESC, projected_at DESC, row_id DESC LIMIT %s) newest "
+            "ORDER BY row_ts, projected_at, row_id",
+            tuple(params),
+        )
         return tuple(
             record.model_copy(update={"ledger_seq": seq, "legacy_ordinal": ordinal})
             for record, (seq, ordinal) in zip(
