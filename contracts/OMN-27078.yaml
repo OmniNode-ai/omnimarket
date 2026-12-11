@@ -1,0 +1,35 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-27078"
+title: "settings store write: a lab host table with a row that has no name or no target is refused"
+summary: >-
+  A write of the lab_hosts overlay is refused before the store holds it when a host row has no name or no target, so a
+  removed host is dropped from the table and never written as a partial row that every reader refuses.
+delivers: ["AC1"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn27078-write-refuses-partial-host-row"
+    statement: >-
+      Every write of the lab_hosts overlay carries host rows that each have a name and a target.
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: a lab_hosts write whose hosts hold a row with no name or no target is refused with nothing stored -- falsifier: such a write is accepted by the store"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn27078-partial-host-row-refused"
+    description: >-
+      The write-refusal test fails at the merge base (the partial rows are accepted) and passes with the change; a table of whole rows and another overlay are still written.
+    source: "manual"
+    execution_scope: "hosted_and_local"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/models/test_overlay_store_write_lab_hosts_rows_omn27078.py -q --no-cov"
+        cwd: "."
