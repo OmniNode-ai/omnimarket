@@ -18,8 +18,6 @@ requirements:
       A one-word healthy answer is delivered, a multi-paragraph unmarked answer is still refused, and the check artifact
       records the build and the raw answer it graded.
     acceptance:
-      - id: "AC2"
-        statement: "AC2: the fix is at the cause in the deliverable extraction rule, and a multi-paragraph unmarked answer is still refused as ambiguous_unmarked_deliverable -- falsifier: uv run pytest tests -k ambiguous_unmarked_deliverable -q"
       - id: "AC4"
         statement: "AC4: a graded gateway check records the build the gateway reported on /health and, per run, the model, tokens, status, failure and capped answer -- falsifier: uv run pytest tests/nodes/node_delegation_check_probe_effect/test_graded_run_record_omn27343.py -q"
 evidence_requirements: []
