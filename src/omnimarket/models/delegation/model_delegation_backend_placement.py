@@ -126,8 +126,15 @@ class ModelPlacedDelegationBackend(BaseModel):
 
 #: Row fields a backend entry carries that the wire model does not declare, so
 #: the loader lifts them off before it validates (placement: OMN-19215;
-#: reasoning_effort: OMN-26365, read by the resolver from the merged entry).
-LIFTED_BACKEND_ROW_FIELDS: tuple[str, ...] = ("placement", "reasoning_effort")
+#: reasoning_effort: OMN-26365, read by the resolver from the merged entry;
+#: credential_refs and inference_protocol: OMN-27099, read by the resolver from
+#: the merged entry, so the pinned consumer's config model never sees them).
+LIFTED_BACKEND_ROW_FIELDS: tuple[str, ...] = (
+    "placement",
+    "reasoning_effort",
+    "credential_refs",
+    "inference_protocol",
+)
 
 
 def wire_backend_entry(entry: Mapping[str, Any]) -> dict[str, Any]:

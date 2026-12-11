@@ -2240,6 +2240,17 @@ repos:
         stages: [pre-commit]
 
 
+      # OMN-26490: a node pull request stays red on Overlay Main Load when the overlay-repo pair is made after the push. This asks before
+      # the push what CI asks after it: the node directories the push adds (against origin/dev) must have <overlay repo>/<id>/overlay.yaml
+      # on the overlay repo default branch, or OVERLAYS_PAIR_PR must name the pair. No overlay-repo clone on this host exits 3.
+      - id: overlay-pair-pre-push
+        name: Added nodes have their overlay or a named pair (OMN-26490)
+        language: system
+        entry: bash -c 'uv run --frozen python -m omnimarket.nodes.node_overlay_main_load_check_effect pre-push --base-ref origin/dev --overlays-clone "${OVERLAYS_CLONE:-}"'
+        always_run: true
+        pass_filenames: false
+        stages: [pre-push]
+
       - id: ticket-contract-prerequisite
         name: Ticket contract at pushed head (OMN-20864)
         language: system
