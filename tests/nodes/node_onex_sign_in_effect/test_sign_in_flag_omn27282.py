@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import importlib
 from pathlib import Path
+from types import ModuleType
 
 import click
 import pytest
@@ -37,7 +38,7 @@ KEY_VAR = "ONEX_API_KEY"
 SECRET = "onxk_fixture_not_a_real_key"
 
 
-def _launcher():  # type: ignore[no-untyped-def]
+def _launcher() -> ModuleType:
     return importlib.import_module(LAUNCHER)
 
 

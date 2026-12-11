@@ -115,10 +115,8 @@ from omnimarket.cloud.transport_cloud_delegation import (
     TransportCloudDelegation,
 )
 from omnimarket.inference.task_class_authority import load_task_class_authority
-from omnimarket.nodes.node_onex_sign_in_effect.handlers.cloud_delegate_credential import (
-    MachineCredentialMissing,
-    api_key_from_environment,
-    missing_credential_message,
+from omnimarket.nodes.node_onex_sign_in_effect.handlers import (
+    cloud_delegate_credential as cloud_credential,
 )
 
 __all__ = ["cloud_group"]
@@ -346,27 +344,17 @@ def _resolve_credential(
     is a half-configured client, which is the state that produces a request
     nobody meant to send.
     """
-    key = (
-        _read_key_file(api_key_file)
-        if api_key_file is not None
-        else api_key_from_environment()
+    explicit = cloud_credential.explicit_credential(
+        _read_key_file(api_key_file) if api_key_file is not None else None, base_url
     )
-    if key is not None:
-        if base_url is None:
-            raise _fail(
-                "an API key was given but no base URL. Pass --base-url "
-                "(or set $ONEX_API_BASE_URL) — there is no default gateway "
-                "origin."
-            )
-        return base_url, SecretStr(key)
+    if explicit is not None:
+        return explicit
 
     try:
         _migrate_once(onex_home)
         credential = _store(onex_home).load_read_credential()
     except ModelOnexError as exc:
-        raise MachineCredentialMissing(
-            missing_credential_message(exc, _CLOUD_LOGIN_REMEDIATION)
-        ) from exc
+        raise cloud_credential.refusal(exc, _CLOUD_LOGIN_REMEDIATION) from exc
 
     if not isinstance(credential, ModelGatewayApiKeyCredential):
         raise _fail(
