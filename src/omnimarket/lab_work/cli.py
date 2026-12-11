@@ -285,6 +285,12 @@ def hosts_command(
 @click.option(
     "--host", "only_host", default=None, help="Only this pool host (bar still applies)."
 )
+@click.option(
+    "--read-only",
+    "read_only",
+    is_flag=True,
+    help="The unit writes nothing on the host; with --host it passes a disk-paged host.",
+)
 @click.option("--max-load-per-core", type=float, default=DEFAULT_MAX_LOAD_PER_CORE)
 @click.option("--min-free-gb", type=float, default=4.0)
 @click.option(
@@ -304,6 +310,7 @@ def run_command(
     timeout_seconds: int,
     need_tools: tuple[str, ...],
     only_host: str | None,
+    read_only: bool,
     max_load_per_core: float,
     min_free_gb: float,
     window: float,
@@ -334,6 +341,7 @@ def run_command(
                     min_free_bytes=int(min_free_gb * 1024**3),
                     need_tools=need_tools,
                     only_host=only_host,
+                    read_only=read_only,
                     repo=repo,
                     kind=kind,
                 )
