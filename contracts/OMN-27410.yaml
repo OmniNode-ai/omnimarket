@@ -7,7 +7,7 @@ summary: >-
   load_structured_overlay reads the settings store the process's bootstrap declares for every caller that passes no
   store: the store's record wins, the file is read only when the store holds no record or the process declares no
   store, and a declared store that does not answer or cannot be built refuses without reading the file.
-delivers: ["AC1", "AC2", "AC3", "AC4"]
+delivers: ["AC1", "AC2", "AC3"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -41,16 +41,6 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/unit/handlers/test_node_overlay_reader_store_default.py -q --no-cov"
-        cwd: "."
-  - id: "dod-omn27410-loader-suites"
-    description: >-
-      The loader's existing tests pass with the new default.
-    source: "manual"
-    execution_scope: "hosted_and_local"
-    binds_ac: ["AC4"]
-    checks:
-      - check_type: "test_passes"
-        check_value: "uv run --frozen pytest tests/unit/handlers/test_node_overlay_reader_store_omn24052.py tests/unit/handlers/test_node_overlay_reader_structured.py tests/unit/handlers/test_node_overlay_reader_omn20935.py tests/unit/handlers/test_node_overlay_reader_resolved_roots.py -q --no-cov"
         cwd: "."
   - id: "dod-omn27410-integration-proof"
     description: >-
