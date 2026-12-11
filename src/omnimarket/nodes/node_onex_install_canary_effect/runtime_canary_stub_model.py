@@ -1,6 +1,10 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""A loopback-only, deterministic OpenAI server for the install canary."""
+"""``python runtime_canary_stub_model.py`` - a loopback-only, deterministic OpenAI server for the install canary.
+
+The canary starts it by file path with the plain ``python3`` that runs the canary, so it imports nothing
+but the standard library. Moved here from scripts/ci/install_canary/stub_openai_server.py (OMN-25070).
+"""
 
 from __future__ import annotations
 

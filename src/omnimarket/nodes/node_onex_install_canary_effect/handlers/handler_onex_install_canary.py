@@ -1,10 +1,19 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""Exercise the public installation hint in an empty customer home."""
+"""HandlerOnexInstallCanary - the public install line, run for real in an empty customer home (OMN-19454, OMN-25070).
+
+The nightly canary installs onex with the line omniclaude's marketplace file publishes, signs in with a stored test
+sign-in, runs ``onex local init``, points delegation at a loopback stub model and delegates one prompt, then checks the
+run files the delegate wrote. Each stage is recorded; the first that fails names the run.
+
+It imports only the standard library, so the canary runs under the runner's plain ``python3`` with nothing of the
+repository installed; the request and result models are imported only when the handler is called through ``handle``.
+Moved here from scripts/ci/install_canary/run_install_canary.py, which the file-shape ruling of 2026-10-01 lets only
+shrink.
+"""
 
 from __future__ import annotations
 
-import argparse
 import json
 import os
 import platform
@@ -15,10 +24,17 @@ import tempfile
 import time
 from collections.abc import Sequence
 from pathlib import Path
-from typing import TypedDict
+from typing import TYPE_CHECKING, TypedDict
+
+if TYPE_CHECKING:
+    from omnimarket.nodes.node_onex_install_canary_effect.models.model_onex_install_canary import (
+        ModelOnexInstallCanaryRequest,
+        ModelOnexInstallCanaryResult,
+    )
 
 PROMPT = "say hello in one word"
 MODEL = "canary-stub-model"
+STUB_SERVER = Path(__file__).resolve().parents[1] / "runtime_canary_stub_model.py"
 
 
 class CanaryError(Exception):
@@ -223,24 +239,17 @@ def wait_for_stub(stub: subprocess.Popen[bytes], port_file: Path) -> int:
     )
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--marketplace-json", required=True, type=Path)
-    parser.add_argument("--work-dir", type=Path)
-    parser.add_argument("--plant-bad-pin", action="store_true")
-    parser.add_argument(
-        "--pass-env",
-        action="append",
-        default=[],
-        metavar="NAME",
-        help="copy this variable into the install environment (repeatable)",
-    )
-    parser.add_argument("--summary-json", required=True, type=Path)
-    args = parser.parse_args()
+def run_canary(
+    marketplace_json: Path,
+    work_dir: Path | None = None,
+    plant: bool = False,
+    pass_env: Sequence[str] = (),
+) -> dict[str, object]:
+    """Run every stage in a fresh HOME and return the summary; ``failed_stage`` is None only when all passed."""
     stages: list[Stage] = []
     summary: dict[str, object] = {
         "hint": "",
-        "plant_bad_pin": args.plant_bad_pin,
+        "plant_bad_pin": plant,
         "platform": f"{platform.system()} {platform.machine()}",
         "stages": stages,
         "failed_stage": None,
@@ -252,17 +261,15 @@ def main() -> int:
         stages.append({"stage": stage, "status": "passed", "detail": detail})
 
     try:
-        work = (
-            args.work_dir or Path(tempfile.mkdtemp(prefix="install-canary-"))
-        ).resolve()
+        work = (work_dir or Path(tempfile.mkdtemp(prefix="install-canary-"))).resolve()
         work.mkdir(parents=True, exist_ok=True)
         home = Path(tempfile.mkdtemp(prefix="home-", dir=work))
-        env = build_env(home, args.pass_env)
-        marketplace = json.loads(args.marketplace_json.read_text(encoding="utf-8"))
+        env = build_env(home, pass_env)
+        marketplace = json.loads(marketplace_json.read_text(encoding="utf-8"))
         if not isinstance(marketplace, dict):
             raise CanaryError("marketplace: expected a JSON object")
         hint = extract_install_hint(marketplace)
-        if args.plant_bad_pin:
+        if plant:
             hint = plant_bad_pin(hint)
         summary.update(hint=hint, work_dir=str(work), home=str(home))
         if any(home.iterdir()):
@@ -300,7 +307,7 @@ def main() -> int:
             stub = subprocess.Popen(
                 [
                     sys.executable,
-                    str(Path(__file__).with_name("stub_openai_server.py")),
+                    str(STUB_SERVER),
                     "--port",
                     "0",
                     "--port-file",
@@ -350,12 +357,24 @@ def main() -> int:
             except subprocess.TimeoutExpired:
                 stub.kill()
                 stub.wait()
-        rendered = json.dumps(summary, indent=2) + "\n"
-        args.summary_json.parent.mkdir(parents=True, exist_ok=True)
-        args.summary_json.write_text(rendered, encoding="utf-8")
-        print(rendered, end="")
-    return 1 if summary["failed_stage"] is not None else 0
+    return summary
 
 
-if __name__ == "__main__":
-    raise SystemExit(main())
+class HandlerOnexInstallCanary:
+    """Run the install canary for one request and return its summary."""
+
+    def handle(
+        self, request: ModelOnexInstallCanaryRequest
+    ) -> ModelOnexInstallCanaryResult:
+        from omnimarket.nodes.node_onex_install_canary_effect.models.model_onex_install_canary import (
+            ModelOnexInstallCanaryResult,
+        )
+
+        return ModelOnexInstallCanaryResult.model_validate(
+            run_canary(
+                request.marketplace_json,
+                request.work_dir,
+                request.plant_bad_pin,
+                request.pass_env,
+            )
+        )

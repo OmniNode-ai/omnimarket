@@ -4,7 +4,6 @@
 
 from __future__ import annotations
 
-import importlib.util
 import json
 import logging
 import os
@@ -15,30 +14,25 @@ import sys
 from collections.abc import Iterator
 from pathlib import Path
 from threading import Thread
-from types import ModuleType
 from urllib.request import Request, urlopen
 
 import pytest
 import yaml
 
+from omnimarket.nodes.node_onex_install_canary_effect import (
+    runtime_canary_stub_model as stub,
+)
+from omnimarket.nodes.node_onex_install_canary_effect import (
+    runtime_onex_install_canary as runtime,
+)
+from omnimarket.nodes.node_onex_install_canary_effect.handlers import (
+    handler_onex_install_canary as canary,
+)
+
 pytestmark = pytest.mark.unit
-SCRIPTS = Path(__file__).resolve().parents[1] / "scripts/ci/install_canary"
 # The public line since omniclaude v0.28.0 (OMN-25070): one package, which
 # ships the onex command and pins the three distributions delegation needs.
 HINT = "uv tool install --python 3.12 --no-build 'omninode-onex>=0.0.2'"
-
-
-def load_script(name: str) -> ModuleType:
-    spec = importlib.util.spec_from_file_location(name, SCRIPTS / f"{name}.py")
-    assert spec is not None
-    assert spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-canary = load_script("run_install_canary")
-stub = load_script("stub_openai_server")
 
 
 @pytest.fixture
@@ -366,7 +360,7 @@ def test_main_stages(
     if fail_install:
         argv.append("--plant-bad-pin")
     monkeypatch.setattr(sys, "argv", argv)
-    assert canary.main() == int(fail_install)
+    assert runtime.main() == int(fail_install)
     summary = json.loads(summary_path.read_text())
     assert summary["plant_bad_pin"] is fail_install
     assert summary["hint"] == (canary.plant_bad_pin(HINT) if fail_install else HINT)
@@ -469,7 +463,9 @@ def test_workflow_install_uses_setup_uv_python(
         s for s in steps if s.get("uses", "").startswith("astral-sh/setup-uv@")
     )
     assert setup["with"]["python-version"] == "3.12"
-    run = next(s["run"] for s in steps if "run_install_canary.py" in s.get("run", ""))
+    run = next(
+        s["run"] for s in steps if "node_onex_install_canary_effect" in s.get("run", "")
+    )
     passthrough = re.findall(r"--pass-env\s+(UV_\w+)", run)
     python = str(Path(sys.executable).resolve())
     python_dir = str(tmp_path / "managed-python")
@@ -509,3 +505,27 @@ def test_stub_bind_does_no_name_lookup(monkeypatch: pytest.MonkeyPatch) -> None:
         assert server.server_port > 0
     finally:
         server.server_close()
+
+
+def test_canary_imports_only_the_standard_library() -> None:
+    """The workflow runs the node with the runner's plain python3 and nothing installed.
+
+    A third-party import added to the handler or runtime module would make the
+    canary fail on every runner before installing anything.
+    """
+    src = Path(__file__).resolve().parents[1] / "src"
+    probe = (
+        "import sys; sys.path.insert(0, sys.argv[1]); "
+        "import omnimarket.nodes.node_onex_install_canary_effect.runtime_onex_install_canary; "
+        "print(sorted({m.split('.')[0] for m in sys.modules} - set(sys.stdlib_module_names) "
+        "- {'omnimarket', '__main__'}))"
+    )
+    done = subprocess.run(
+        [sys.executable, "-I", "-c", probe, str(src)],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+    )
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert done.stdout.strip() == "[]", done.stdout

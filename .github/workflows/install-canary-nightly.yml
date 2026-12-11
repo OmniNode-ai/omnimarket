@@ -34,7 +34,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
-      - name: Checkout canary scripts
+      - name: Checkout the canary node
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           path: canary-src
@@ -64,7 +64,7 @@ jobs:
           # The clean HOME strips ambient uv settings. Keep only setup-uv's
           # selected Python and its installation directory, so uv does not
           # discover an unrelated system Python without dependency wheels.
-          python3 canary-src/scripts/ci/install_canary/run_install_canary.py \
+          PYTHONPATH="$PWD/canary-src/src" python3 -m omnimarket.nodes.node_onex_install_canary_effect \
             --marketplace-json omniclaude-src/.claude-plugin/marketplace.json \
             --pass-env UV_PYTHON --pass-env UV_PYTHON_INSTALL_DIR \
             --summary-json canary-summary.json "${args[@]}"
@@ -80,7 +80,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - name: Checkout canary scripts
+      - name: Checkout the canary node
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           path: canary-src
@@ -102,7 +102,7 @@ jobs:
         shell: bash
         run: |
           status=0
-          python3 canary-src/scripts/ci/install_canary/run_install_canary.py \
+          PYTHONPATH="$PWD/canary-src/src" python3 -m omnimarket.nodes.node_onex_install_canary_effect \
             --marketplace-json omniclaude-src/.claude-plugin/marketplace.json \
             --pass-env UV_PYTHON --pass-env UV_PYTHON_INSTALL_DIR \
             --summary-json canary-summary.json --plant-bad-pin || status=$?
