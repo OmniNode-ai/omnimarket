@@ -282,12 +282,14 @@ class CommandLedgerRowSource:
         except (OSError, subprocess.TimeoutExpired) as exc:
             return ModelLedgerRead(error=f"read-command-failed:{type(exc).__name__}")
         if done.returncode != 0:
-            if splits_left > 0 and _ANSWER_BOUND.search(done.stderr):
-                halves = _halves(query)
+            if _ANSWER_BOUND.search(done.stderr):
+                halves = _halves(query) if splits_left > 0 else None
                 if halves is not None:
                     return _merge_reads(
                         [self._read_window(half, splits_left - 1) for half in halves]
                     )
+                # The smallest window the source will cut is still over the bound: name it (OMN-27273).
+                return ModelLedgerRead(error=_window_refused(query))
             # The read CLI prints `Work-ledger read refused (<ExceptionClass>)`; keep the class so an
             # intermittent exit names its own cause (OMN-22775). Nothing else of stderr is kept.
             refused = _READ_REFUSED.search(done.stderr)
@@ -319,6 +321,13 @@ def _halves(
         query.model_copy(update={"until": mid}),
         query.model_copy(update={"since": mid}),
     )
+
+
+def _window_refused(query: ModelLedgerQuery) -> str:
+    """The typed error for a window the read node refuses for its answer bound at the smallest size the source cuts."""
+    since = query.since.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    until = query.until.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return f"read-window-over-answer-bound:{since}/{until}"
 
 
 def _merge_reads(reads: Sequence[ModelLedgerRead]) -> ModelLedgerRead:

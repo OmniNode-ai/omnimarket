@@ -26,6 +26,7 @@ from omnimarket.handlers.node_overlay_reader import (
     load_structured_overlay,
 )
 from omnimarket.handlers.overlay_store.bus_opener import open_lane_bus, workspace_root
+from omnimarket.handlers.overlay_store.ring_receipts_bus import BusRingReceipts
 from omnimarket.handlers.overlay_store.snapshot_root import (
     FileOverlaySnapshot,
     OverlaySnapshotError,
@@ -176,6 +177,51 @@ _BACKENDS: Mapping[str, Callable[..., tuple[Any, Any]]] = {
 }
 
 
+def _bus_ring_receipts(
+    overlay: ModelOverlayStoreReadOverlay,
+    host: str,
+    kafka_bootstrap: str | None,
+    env: Mapping[str, str],
+    ring_hosts: Mapping[str, str],
+) -> BusRingReceipts:
+    """The bus-backed receipt source, for a backend that reads the bus."""
+    bootstrap = kafka_bootstrap or overlay.kafka_bootstrap
+
+    def open_bus() -> Any:
+        return open_lane_bus(
+            bus="kafka",
+            lane=None if bootstrap else overlay.bus_lane,
+            kafka_bootstrap=bootstrap,
+            root=workspace_root(env),
+        )
+
+    return BusRingReceipts(
+        open_bus=open_bus,
+        topic=_contract()["ring_receipts"]["topic"],
+        group_prefix=f"{NODE}.{host}.ring",
+        window_s=overlay.read_window_s,
+        ring_hosts=ring_hosts,
+    )
+
+
+_RING_RECEIPT_SOURCES: dict[str, Any] = {"bus_snapshot": _bus_ring_receipts}
+
+
+def _ring_receipts(
+    overlay: ModelOverlayStoreReadOverlay,
+    host: str,
+    kafka_bootstrap: str | None,
+    env: Mapping[str, str],
+    ring_hosts: Mapping[str, str],
+) -> BusRingReceipts | None:
+    """A receipt source only where an overlay names a ring host and its backend has one."""
+    source = _RING_RECEIPT_SOURCES.get(overlay.backend)
+    if not ring_hosts or source is None:
+        return None
+    receipts: BusRingReceipts = source(overlay, host, kafka_bootstrap, env, ring_hosts)
+    return receipts
+
+
 def build_handler(
     overlay: ModelOverlayStoreReadOverlay,
     env: Mapping[str, str],
@@ -187,7 +233,7 @@ def build_handler(
     if not host:
         raise NodeOverlayError(f"{NODE}: {overlay.host_name_env} is not set")
     store, reporter = _BACKENDS[overlay.backend](overlay, host, kafka_bootstrap, env)
-    return HandlerOverlayStoreRead(
+    handler = HandlerOverlayStoreRead(
         store=store,
         snapshot=_snapshot(overlay),
         reporter=reporter,
@@ -195,6 +241,10 @@ def build_handler(
         policies=overlay.overlays,
         source_head=lambda: overlays_main_sha(env),
     )
+    handler.use_ring_receipts(
+        _ring_receipts(overlay, host, kafka_bootstrap, env, handler.ring_hosts())
+    )
+    return handler
 
 
 def read_overlay(

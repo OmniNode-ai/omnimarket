@@ -83,6 +83,26 @@ def gateway_leg_verdict(
     return "pass" if all(c.ok for c in leg) else "fail"
 
 
+#: The most characters of a graded run's answer the artifact keeps; a liveness answer is a word, a runaway reply is cut.
+GRADED_ANSWER_CHARS: Final = 500
+
+
+class ModelGradedRun(_Frozen):
+    """One delegation the check submitted and graded: enough to reproduce its grade without the gateway's database.
+
+    ``answer`` is the receipt's ``result_content`` as the gateway served it (the extracted deliverable; blank when the run was
+    refused before delivery), capped at ``GRADED_ANSWER_CHARS``. ``None`` means no receipt was read for the run.
+    """
+
+    workflow_id: str = Field(min_length=1)
+    status: str | None = None
+    model: str | None = None
+    total_tokens: int | None = None
+    answer: str | None = None
+    failure_code: str | None = None
+    failure_reason: str | None = None
+
+
 class ModelCheckPrecondition(_Frozen):
     name: str = Field(min_length=1)
     present: bool
@@ -230,6 +250,9 @@ class ModelDelegationCheckReading(_Frozen):
     tenant_slug: str | None = None
     # The backend the gateway's receipt says served the request (``<provider>:<model>``), so the fallback share is readable.
     served_by: str | None = None
+    # The build the gateway reported on /health when the check ran, and each delegation the check graded (OMN-27343).
+    build_sha: str | None = None
+    graded_runs: tuple[ModelGradedRun, ...] = ()
 
     def verdict(self) -> EnumCheckVerdict:
         if any(not p.present for p in self.preconditions):
@@ -280,6 +303,9 @@ class ModelDelegationCheckResult(_Frozen):
     gateway_url: str | None = None
     tenant_slug: str | None = None
     served_by: str | None = None
+    # The build the gateway reported on /health and each delegation graded, so a red check carries its own reproduction.
+    build_sha: str | None = None
+    graded_runs: tuple[ModelGradedRun, ...] = ()
     runner: str = "omnimarket-node"
     # Where the chain this check resolved was declared; None when no responders row was served at all.
     chain_source: ModelChainSource | None = None

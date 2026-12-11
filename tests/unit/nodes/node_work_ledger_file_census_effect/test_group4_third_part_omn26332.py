@@ -32,9 +32,11 @@ RATCHET = PACKAGE / "ratchet.yaml"
 
 ENTRY = "src/omnimarket/nodes/node_session_front_door_compute/handlers/entry.py"
 RECEIPT = "src/omnimarket/nodes/node_session_front_door_compute/handlers/receipt.py"
-CLEARED = (ENTRY, RECEIPT)
-# Still listed: the session resume handler keeps a citation grammar that names the live ledger file.
-STILL_LISTED = "src/omnimarket/nodes/node_session_resume_compute/handlers/dangling.py"
+# The session resume handler reads its rows from the rows loader over the bus and names no ledger file.
+DANGLING = "src/omnimarket/nodes/node_session_resume_compute/handlers/dangling.py"
+CLEARED = (ENTRY, RECEIPT, DANGLING)
+# Still listed: the row grammar judges a file by the ledger's name.
+STILL_LISTED = "src/omnimarket/handlers/ledger_row_grammar.py"
 
 
 def _overlay() -> ModelCensusOverlay:

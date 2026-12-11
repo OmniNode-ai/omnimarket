@@ -1,0 +1,46 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-27372"
+title: "The lab stack reaper reads claims per stack lane instead of a 14-day window"
+summary: >-
+  The lab stack reaper reads the CLAIM and TERMINAL rows of only the lanes of the stacks it judges, so one pass over a
+  ledger larger than one read slice completes inside its read bound; the writer lock and the incomplete-store refusal stay.
+delivers: ["AC1"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn27372-per-lane-claim-read"
+    statement: >-
+      The snapshot and the harness judgement read claims per judged lane, never the whole claim window.
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: a pass over a ledger larger than one read slice reads claims per stack lane and completes within its read bound -- falsifier: uv run pytest on a handler test in omnimarket with a ledger larger than one slice, which times out on the current handler and passes on the fix"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn27372-per-lane-claim-read"
+    description: >-
+      A pass over archives and a live ledger of 15000 peer rows reads a snapshot under 64 KiB holding only the leased lane's
+      rows and removes the closed stack; the test fails at the merge base with a 1224649 character snapshot.
+    source: "manual"
+    execution_scope: "hosted_and_local"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lab_stack_reaper_effect/test_per_lane_claim_read.py -q --no-cov"
+        cwd: "."
+  - id: "dod-omn27372-integration-proof"
+    description: >-
+      On a lab host, at the pushed sha, the per-lane claim read tests run through the lab work unit (hosted CI holds no lab
+      bus, so only the local Done gate runs this unbound check). It binds no acceptance criterion; the Lab line carries the reading.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-27372 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lab_stack_reaper_effect/test_per_lane_claim_read.py -q --no-cov"
+        cwd: "."

@@ -1,10 +1,18 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""Exercise the public installation hint in an empty customer home."""
+"""The install canary's stages: the public install line, run for real in an empty customer home (OMN-19454, OMN-25070).
+
+The nightly canary installs onex with the line omniclaude's marketplace file publishes, signs in with a stored test
+sign-in, runs ``onex local init``, points delegation at a loopback stub model and delegates one prompt, then checks the
+run files the delegate wrote. Each stage is recorded; the first that fails names the run.
+
+This module imports only the standard library, so the canary runs under the runner's plain ``python3`` with nothing
+of the repository installed. HandlerOnexInstallCanary wraps ``run_canary`` with the contract's typed request and result.
+Moved from scripts/ci/install_canary/run_install_canary.py, which the file-shape ruling of 2026-10-01 lets only shrink.
+"""
 
 from __future__ import annotations
 
-import argparse
 import json
 import os
 import platform
@@ -19,6 +27,16 @@ from typing import TypedDict
 
 PROMPT = "say hello in one word"
 MODEL = "canary-stub-model"
+STUB_HOST = "127.0.0.1"
+STUB_ROUTE = "/v1/chat/completions"
+
+
+def loopback_chat_url(port: int) -> str:
+    """The chat URL of the loopback model server this run starts on ``port``."""
+    return f"http://{STUB_HOST}:{port}{STUB_ROUTE}"
+
+
+STUB_SERVER = Path(__file__).resolve().parents[1] / "runtime_canary_stub_model.py"
 
 
 class CanaryError(Exception):
@@ -49,19 +67,65 @@ def extract_install_hint(marketplace: dict[str, object]) -> str:
 
 def plant_bad_pin(hint: str) -> str:
     planted, count = re.subn(
-        r"(?<![\w.-])omnibase-core>=\d+\.\d+\.\d+(?![\w.+-])",
-        "omnibase-core>=999.0.0",
+        r"(?<![\w.-])omninode-onex>=\d+\.\d+\.\d+(?![\w.+-])",
+        "omninode-onex>=999.0.0",
         hint,
     )
     if count == 0 or planted == hint:
-        raise CanaryError("plant_bad_pin: no replaceable omnibase-core version floor")
+        raise CanaryError("plant_bad_pin: no replaceable omninode-onex version floor")
     return planted
+
+
+# Since onex 0.0.4 every command but --version needs a sign-in (OMN-25070
+# amendment 8). The canary stores a test sign-in, valid for an hour, with the
+# installed onex's own sign-in store, the way onex login stores one; no account
+# or secret is involved, and delegation still answers from the local stub.
+STORE_TEST_SIGN_IN = """
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+import sys
+from typing import get_type_hints
+
+from pydantic import SecretStr
+
+from omnimarket.nodes.node_onex_sign_in_effect.handlers.sign_in_environments import (
+    load_sign_in_environments,
+)
+from omnimarket.nodes.node_onex_sign_in_effect.handlers.sign_in_session_store import (
+    StoreSignInSession,
+)
+
+# The session type the installed store's own save() declares.
+ModelSignInSession = get_type_hints(StoreSignInSession.save)["session"]
+
+default, environments = load_sign_in_environments()
+env = environments[default]
+StoreSignInSession(onex_home=Path(sys.argv[1])).save(
+    ModelSignInSession(
+        environment=env.name,
+        issuer=env.issuer,
+        client_id=env.client_id,
+        email="canary@example.test",
+        subject="canary-subject",
+        token_endpoint=env.issuer + "/protocol/openid-connect/token",
+        revocation_endpoint=env.issuer + "/protocol/openid-connect/revoke",
+        access_token=SecretStr("canary-access"),
+        refresh_token=SecretStr("canary-refresh"),
+        access_expires_at=datetime.now(UTC) + timedelta(hours=1),
+    )
+)
+"""
+
+
+def tool_python(home: Path) -> Path:
+    """The Python of the omninode-onex tool uv installed into this HOME."""
+    return home / ".local/share/uv/tools/omninode-onex/bin/python"
 
 
 def build_env(home: Path, passthrough: Sequence[str] = ()) -> dict[str, str]:
     # An allowlist also excludes future provider credentials and uv/XDG overrides.
-    # `passthrough` names the few build variables a documented install path
-    # needs (Intel macOS builds from source with OPENSSL_DIR); each must be set.
+    # `passthrough` names the few variables the install needs from the runner
+    # (setup-uv's UV_PYTHON and UV_PYTHON_INSTALL_DIR); each must be set.
     env = {
         "HOME": str(home),
         "PATH": str(home / ".local/bin")
@@ -83,7 +147,7 @@ def write_bifrost_overrides(home: Path, port: int) -> None:
         "backends:\n"
         + "".join(
             f"  - backend_id: {backend}\n"
-            f'    endpoint_url: "http://127.0.0.1:{port}/v1/chat/completions"\n'
+            f'    endpoint_url: "{loopback_chat_url(port)}"\n'
             f'    model_name: "{MODEL}"\n'
             for backend in ("local-coder", "local-heavy-reasoning")
         ),
@@ -122,7 +186,7 @@ def assert_run_artifacts(cwd: Path) -> None:
         ) from exc
     if not 1 <= port <= 65535:
         raise CanaryError("stub port: outside TCP port range")
-    if receipt.get("endpoint") != f"http://127.0.0.1:{port}/v1/chat/completions":
+    if receipt.get("endpoint") != loopback_chat_url(port):
         raise CanaryError("receipt.json endpoint: does not match stub port and route")
     if not isinstance(request, dict) or request.get("prompt") != PROMPT:
         raise CanaryError("run.json prompt: missing expected prompt text")
@@ -178,24 +242,17 @@ def wait_for_stub(stub: subprocess.Popen[bytes], port_file: Path) -> int:
     )
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--marketplace-json", required=True, type=Path)
-    parser.add_argument("--work-dir", type=Path)
-    parser.add_argument("--plant-bad-pin", action="store_true")
-    parser.add_argument(
-        "--pass-env",
-        action="append",
-        default=[],
-        metavar="NAME",
-        help="copy this variable into the install environment (repeatable)",
-    )
-    parser.add_argument("--summary-json", required=True, type=Path)
-    args = parser.parse_args()
+def run_canary(
+    marketplace_json: Path,
+    work_dir: Path | None = None,
+    plant: bool = False,
+    pass_env: Sequence[str] = (),
+) -> dict[str, object]:
+    """Run every stage in a fresh HOME and return the summary; ``failed_stage`` is None only when all passed."""
     stages: list[Stage] = []
     summary: dict[str, object] = {
         "hint": "",
-        "plant_bad_pin": args.plant_bad_pin,
+        "plant_bad_pin": plant,
         "platform": f"{platform.system()} {platform.machine()}",
         "stages": stages,
         "failed_stage": None,
@@ -207,17 +264,15 @@ def main() -> int:
         stages.append({"stage": stage, "status": "passed", "detail": detail})
 
     try:
-        work = (
-            args.work_dir or Path(tempfile.mkdtemp(prefix="install-canary-"))
-        ).resolve()
+        work = (work_dir or Path(tempfile.mkdtemp(prefix="install-canary-"))).resolve()
         work.mkdir(parents=True, exist_ok=True)
         home = Path(tempfile.mkdtemp(prefix="home-", dir=work))
-        env = build_env(home, args.pass_env)
-        marketplace = json.loads(args.marketplace_json.read_text(encoding="utf-8"))
+        env = build_env(home, pass_env)
+        marketplace = json.loads(marketplace_json.read_text(encoding="utf-8"))
         if not isinstance(marketplace, dict):
             raise CanaryError("marketplace: expected a JSON object")
         hint = extract_install_hint(marketplace)
-        if args.plant_bad_pin:
+        if plant:
             hint = plant_bad_pin(hint)
         summary.update(hint=hint, work_dir=str(work), home=str(home))
         if any(home.iterdir()):
@@ -229,6 +284,19 @@ def main() -> int:
 
         stage = "version"
         passed(run_command(["onex", "--version"], env, work, 60))
+        stage = "sign_in"
+        python = tool_python(home)
+        if not python.is_file():
+            raise CanaryError(f"sign_in: no installed onex Python at {python}")
+        passed(
+            run_command(
+                [str(python), "-c", STORE_TEST_SIGN_IN, str(home / ".onex")],
+                env,
+                work,
+                120,
+            )
+            or "stored a test sign-in"
+        )
         stage = "local_init"
         output = run_command(["onex", "local", "init"], env, work, 60)
         if "tenant_id" not in output:
@@ -242,7 +310,7 @@ def main() -> int:
             stub = subprocess.Popen(
                 [
                     sys.executable,
-                    str(Path(__file__).with_name("stub_openai_server.py")),
+                    str(STUB_SERVER),
                     "--port",
                     "0",
                     "--port-file",
@@ -292,12 +360,4 @@ def main() -> int:
             except subprocess.TimeoutExpired:
                 stub.kill()
                 stub.wait()
-        rendered = json.dumps(summary, indent=2) + "\n"
-        args.summary_json.parent.mkdir(parents=True, exist_ok=True)
-        args.summary_json.write_text(rendered, encoding="utf-8")
-        print(rendered, end="")
-    return 1 if summary["failed_stage"] is not None else 0
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())
+    return summary

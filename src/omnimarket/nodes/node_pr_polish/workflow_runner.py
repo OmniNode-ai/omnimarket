@@ -27,6 +27,15 @@ from pathlib import Path
 from typing import TypedDict
 from uuid import uuid4
 
+from omnimarket.handlers.scm.handler_gateway_read_client import (
+    GatewayReadError,
+    HandlerGatewayReadClient,
+)
+from omnimarket.models.model_github_gateway_io import (
+    EnumGithubGatewayOperation,
+    ModelGithubGatewayRequest,
+    ModelMergedPrResult,
+)
 from omnimarket.nodes.node_dispatch_worker import (
     EnumWorkerRole,
     ModelDispatchWorkerCommand,
@@ -699,6 +708,10 @@ def _run_precommit_all_files(worktree: Path) -> None:
     )
 
 
+# OMN-27153: PR head facts are read through node_github_repo_gateway_effect,
+# never the ``gh`` CLI. A module attribute so a test can substitute a fake.
+_default_gateway_client = HandlerGatewayReadClient
+
 _PRECOMMIT_HOOK_ID_RE = re.compile(r"^\s*-\s*hook id:\s*(?P<hook_id>\S+)\s*$")
 # Path-like token: a slash-containing run of path characters, e.g.
 # ``src/omnimarket/foo.py`` (trailing ``:line:col`` diagnostic noise is stripped
@@ -736,61 +749,38 @@ def _parse_precommit_failure(output: str) -> tuple[tuple[str, ...], tuple[str, .
     return tuple(hook_ids), tuple(paths)
 
 
-def _resolve_pr_head_branch(repo: str, pr_number: int) -> str:
-    output = _run_checked(
-        [
-            "gh",
-            "pr",
-            "view",
-            str(pr_number),
-            "--repo",
-            repo,
-            "--json",
-            "headRefName",
-        ],
-        cwd=_REPO_ROOT,
-        timeout=30,
-    )
+def _read_merged_pr(repo: str, pr_number: int) -> ModelMergedPrResult:
+    """Read one PR's head facts through the GitHub gateway node (OMN-27153)."""
     try:
-        payload = json.loads(output)
-    except json.JSONDecodeError as exc:
-        raise RuntimeError(
-            f"gh pr view returned invalid JSON for {repo}#{pr_number}"
-        ) from exc
-    branch = str(payload.get("headRefName") or "").strip()
-    if not branch:
-        raise RuntimeError(
-            f"gh pr view returned empty headRefName for {repo}#{pr_number}"
+        result = _default_gateway_client().read(
+            ModelGithubGatewayRequest(
+                operation=EnumGithubGatewayOperation.MERGED_PR,
+                repo=repo,
+                pr_number=pr_number,
+            )
         )
+    except GatewayReadError as exc:
+        raise RuntimeError(
+            f"gateway read failed for {repo}#{pr_number}: {exc}"
+        ) from exc
+    if not isinstance(result, ModelMergedPrResult):
+        raise RuntimeError(
+            f"gateway answered {result.operation!r} for merged_pr {repo}#{pr_number}"
+        )
+    return result
+
+
+def _resolve_pr_head_branch(repo: str, pr_number: int) -> str:
+    branch = _read_merged_pr(repo, pr_number).head_ref.strip()
+    if not branch:
+        raise RuntimeError(f"gateway returned empty head ref for {repo}#{pr_number}")
     return branch
 
 
 def _resolve_pr_head_sha(repo: str, pr_number: int) -> str:
-    output = _run_checked(
-        [
-            "gh",
-            "pr",
-            "view",
-            str(pr_number),
-            "--repo",
-            repo,
-            "--json",
-            "headRefOid",
-        ],
-        cwd=_REPO_ROOT,
-        timeout=30,
-    )
-    try:
-        payload = json.loads(output)
-    except json.JSONDecodeError as exc:
-        raise RuntimeError(
-            f"gh pr view returned invalid JSON headRefOid for {repo}#{pr_number}"
-        ) from exc
-    sha = str(payload.get("headRefOid") or "").strip()
+    sha = _read_merged_pr(repo, pr_number).head_sha.strip()
     if not sha:
-        raise RuntimeError(
-            f"gh pr view returned empty headRefOid for {repo}#{pr_number}"
-        )
+        raise RuntimeError(f"gateway returned empty head sha for {repo}#{pr_number}")
     return sha
 
 

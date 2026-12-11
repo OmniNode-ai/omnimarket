@@ -27,6 +27,14 @@ class ProtocolBusLedgerStore(Protocol):
         """Every row the store holds, in sequence order, as ledger text."""
         ...
 
+    def committed_head(self) -> int:
+        """The highest committed ledger_seq (0 for an empty ledger): the handover's fence_seq."""
+        ...
+
+    def row_id_at(self, seq: int) -> str | None:
+        """The row id (sha256 of the trimmed row) held at ``seq``, or None when no row is held there."""
+        ...
+
 
 class ProtocolBusLedgerJudge(Protocol):
     """The judge of the database-only write path: the file judge's guards, on the database's rows (OMN-19609)."""

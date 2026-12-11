@@ -21,6 +21,7 @@ ledger:
   timeout_seconds: 60
   evidence_limit: 600
   dedupe_window_minutes: 360
+  dedupe_reader: lab-alarm-deliver
 # A condition routed to an owner: when its episode ENTERS the alarm state the delivery posts one push
 # notice under the route's category and appends one MSG row addressed to the route's lane, once per
 # episode under the ledger's dedupe window. Synthetic values.

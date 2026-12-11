@@ -27,6 +27,10 @@ standalone_handlers:
     handler:
       name: HandlerOverlayRequiredCheck
       module: omnimarket.nodes.node_overlay_main_load_check_effect.handlers.handler_overlay_required_check
+  - operation: http_mounts_check
+    handler:
+      name: HandlerHttpMountOverlayCheck
+      module: omnimarket.nodes.node_overlay_main_load_check_effect.handlers.handler_http_mount_overlay_check
 
 env_dependencies:
   OVERLAYS_PAIR_PR:

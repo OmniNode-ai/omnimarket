@@ -385,6 +385,20 @@ class ModelLandingGateRow(BaseModel):
     released: bool = False
 
 
+class ModelLandingBlockedHold(BaseModel):
+    """One head held after a worker ended blocked on it with this red set.
+
+    No new worker is dispatched at the head until the head or its red set changes.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    pr: str = Field(..., pattern=PR_KEY_PATTERN)
+    head_sha: str = Field(..., pattern=SHA_PATTERN)
+    red_checks: tuple[str, ...]
+    reason: str = Field(..., min_length=1)
+
+
 class ModelLandingLandSkip(BaseModel):
     """Why one open, green, CLEAN PR got no merge on this head this tick."""
 
@@ -496,6 +510,13 @@ class ModelLandingDecision(BaseModel):
             "Open red PRs held because their base branch's required contexts were not read."
         ),
     )
+    blocked_holds: tuple[ModelLandingBlockedHold, ...] = Field(
+        default=(),
+        description=(
+            "Heads held this tick because a worker ended blocked on them with the "
+            "red set named here; one row per hold, naming the red checks and the reason."
+        ),
+    )
     next_state: ModelLandingControllerState
 
     def tick_cells(self) -> tuple[str, ...]:
@@ -521,6 +542,7 @@ __all__: list[str] = [
     "RESULT_RULE",
     "VALID_RESULT_KINDS",
     "ModelLandingAction",
+    "ModelLandingBlockedHold",
     "ModelLandingCauseBrief",
     "ModelLandingCompanionVerdictRow",
     "ModelLandingDecision",

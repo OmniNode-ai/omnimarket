@@ -16,8 +16,18 @@ import unittest.mock as mock
 from importlib.metadata import entry_points
 from pathlib import Path
 
+import pytest
 import yaml
 
+from omnimarket.handlers.scm.handler_gateway_read_client import GatewayReadError
+from omnimarket.models.model_github_gateway_io import (
+    EnumGithubGatewayOperation,
+    ModelCiChecksResult,
+    ModelGithubGatewayRequest,
+)
+from omnimarket.nodes.node_dod_sweep_orchestrator.handlers import (
+    handler_dod_sweep_orchestrator as hd_mod,
+)
 from omnimarket.nodes.node_dod_sweep_orchestrator.handlers.handler_dod_sweep_orchestrator import (
     HandlerDodSweepOrchestrator,
     _check_ci_green,
@@ -29,6 +39,40 @@ from omnimarket.nodes.node_dod_sweep_orchestrator.handlers.handler_dod_sweep_orc
 from omnimarket.nodes.node_dod_sweep_orchestrator.models.model_dod_sweep_orchestrator_request import (
     ModelDodSweepOrchestratorRequest,
 )
+
+
+class _FakeGateway:
+    """Gateway stub: ``read(request)`` returns a typed CI_CHECKS result."""
+
+    def __init__(
+        self, states: dict[str, str] | None = None, *, error: str | None = None
+    ) -> None:
+        self.states = states or {}
+        self.error = error
+        self.requests: list[ModelGithubGatewayRequest] = []
+
+    def read(self, request: ModelGithubGatewayRequest) -> ModelCiChecksResult:
+        self.requests.append(request)
+        if self.error:
+            raise GatewayReadError(self.error)
+        failing = [n for n, st in self.states.items() if st == "red"]
+        pending = [n for n, st in self.states.items() if st == "pending"]
+        passed = len(self.states) - len(failing) - len(pending)
+        return ModelCiChecksResult(
+            repo=request.repo,
+            pr_number=request.pr_number or 0,
+            overall="red" if failing else ("pending" if pending else "green"),
+            total=len(self.states),
+            passed=passed,
+            failed=len(failing),
+            pending=len(pending),
+            failing_contexts=failing,
+        )
+
+
+def _use_gateway(monkeypatch: pytest.MonkeyPatch, gateway: _FakeGateway) -> None:
+    monkeypatch.setattr(hd_mod, "_default_gateway_client", lambda: gateway)
+
 
 # ---------------------------------------------------------------------------
 # Targeted mode — contract_exists only
@@ -225,50 +269,32 @@ def test_pr_merged_fail_when_gh_unavailable(tmp_path: Path) -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_ci_green_pass_when_all_checks_succeed() -> None:
-    checks_output = json.dumps(
-        [
-            {"name": "lint", "state": "SUCCESS", "conclusion": "SUCCESS"},
-            {"name": "test", "state": "SUCCESS", "conclusion": "SUCCESS"},
-        ]
+def test_ci_green_pass_when_all_checks_succeed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    gateway = _FakeGateway({"lint": "green", "test": "green"})
+    _use_gateway(monkeypatch, gateway)
+    result = _check_ci_green(
+        "OMN-10408",
+        {"number": "42", "repo": "OmniNode-ai/omnimarket"},
     )
-
-    with mock.patch("subprocess.run") as mock_run:
-        mock_run.return_value = mock.Mock(
-            returncode=0,
-            stdout=checks_output,
-            stderr="",
-        )
-        result = _check_ci_green(
-            "OMN-10408",
-            {"number": "42", "repo": "OmniNode-ai/omnimarket"},
-        )
 
     assert result.status == "pass"
     assert "2_checks_green" in result.details["detail"]
+    assert gateway.requests[0].operation is EnumGithubGatewayOperation.CI_CHECKS
+    assert gateway.requests[0].repo == "OmniNode-ai/omnimarket"
+    assert gateway.requests[0].pr_number == 42
 
 
-def test_ci_green_fail_when_check_failed() -> None:
-    checks_output = json.dumps(
-        [
-            {"name": "lint", "state": "FAILURE", "conclusion": "FAILURE"},
-            {"name": "test", "state": "SUCCESS", "conclusion": "SUCCESS"},
-        ]
+def test_ci_green_fail_when_check_failed(monkeypatch: pytest.MonkeyPatch) -> None:
+    _use_gateway(monkeypatch, _FakeGateway({"lint": "red", "test": "green"}))
+    result = _check_ci_green(
+        "OMN-10408",
+        {"number": "42", "repo": "OmniNode-ai/omnimarket"},
     )
 
-    with mock.patch("subprocess.run") as mock_run:
-        mock_run.return_value = mock.Mock(
-            returncode=0,
-            stdout=checks_output,
-            stderr="",
-        )
-        result = _check_ci_green(
-            "OMN-10408",
-            {"number": "42", "repo": "OmniNode-ai/omnimarket"},
-        )
-
     assert result.status == "fail"
-    assert "lint" in result.details["detail"]
+    assert result.details["detail"] == "failed_checks: lint"
 
 
 def test_ci_green_skip_when_no_pr_info() -> None:
@@ -277,20 +303,35 @@ def test_ci_green_skip_when_no_pr_info() -> None:
     assert result.details["reason"] == "no_merged_pr"
 
 
-def test_ci_green_pass_vacuously_when_no_checks_defined() -> None:
-    with mock.patch("subprocess.run") as mock_run:
-        mock_run.return_value = mock.Mock(
-            returncode=0,
-            stdout="null",
-            stderr="",
-        )
-        result = _check_ci_green(
-            "OMN-10408",
-            {"number": "42", "repo": "OmniNode-ai/omnimarket"},
-        )
+def test_ci_green_pass_vacuously_when_no_checks_defined(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _use_gateway(monkeypatch, _FakeGateway({}))
+    result = _check_ci_green(
+        "OMN-10408",
+        {"number": "42", "repo": "OmniNode-ai/omnimarket"},
+    )
 
     assert result.status == "pass"
     assert result.details["detail"] == "no_checks_defined"
+
+
+def test_ci_green_fail_when_repo_missing(monkeypatch: pytest.MonkeyPatch) -> None:
+    gateway = _FakeGateway({"lint": "green"})
+    _use_gateway(monkeypatch, gateway)
+    green, detail = _gh_pr_checks_pass("42", "")
+    assert green is False
+    assert "repo is required" in detail
+    assert gateway.requests == []
+
+
+def test_ci_green_fail_when_gateway_unreadable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _use_gateway(monkeypatch, _FakeGateway(error="no answer on lane"))
+    green, detail = _gh_pr_checks_pass("42", "OmniNode-ai/omnimarket")
+    assert green is False
+    assert "no answer on lane" in detail
 
 
 # ---------------------------------------------------------------------------
@@ -486,78 +527,37 @@ def test_pr_merged_fail_when_jq_returns_null_number(tmp_path: Path) -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_gh_pr_checks_pass_does_not_request_conclusion_field() -> None:
-    """_gh_pr_checks_pass must not include 'conclusion' in --json fields.
-
-    Regression for OMN-13702 Bug 2: `gh pr checks --json name,state,conclusion`
-    exits 1 with "Unknown JSON field: conclusion", causing ci_green to ALWAYS
-    return False regardless of actual CI status.
-    After the fix the command uses `--json name,state` only.
-    """
-    checks_output = json.dumps(
-        [
-            {"name": "lint", "state": "SUCCESS"},
-            {"name": "test", "state": "SUCCESS"},
-        ]
-    )
+def test_gh_pr_checks_pass_reads_through_gateway_not_subprocess(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """_gh_pr_checks_pass asks the gateway and never shells the gh CLI (OMN-27153)."""
+    _use_gateway(monkeypatch, _FakeGateway({"lint": "green", "test": "green"}))
     with mock.patch("subprocess.run") as mock_run:
-        mock_run.return_value = mock.Mock(
-            returncode=0,
-            stdout=checks_output,
-            stderr="",
-        )
         green, detail = _gh_pr_checks_pass("42", "OmniNode-ai/omnimarket")
 
-    # Verify the subprocess call did NOT include 'conclusion' in --json arg
-    call_args = mock_run.call_args[0][0]  # positional args list
-    json_idx = call_args.index("--json") if "--json" in call_args else -1
-    assert json_idx >= 0, "--json flag not found in gh pr checks call"
-    json_fields = call_args[json_idx + 1]
-    assert "conclusion" not in json_fields, (
-        f"'conclusion' is not a valid gh pr checks JSON field but was requested: {json_fields}"
-    )
+    mock_run.assert_not_called()
     assert green is True
     assert "2_checks_green" in detail
 
 
-def test_ci_green_pass_when_state_only_checks_succeed() -> None:
-    """ci_green must evaluate state field (no conclusion) to determine pass/fail.
-
-    Regression for OMN-13702 Bug 2: old code used conclusion (unavailable)
-    so ALL real CI runs evaluated as fail. Fix: filter on state only.
-    """
-    checks_output = json.dumps(
-        [
-            {"name": "lint", "state": "SUCCESS"},
-            {"name": "test", "state": "SKIPPED"},
-        ]
+def test_ci_green_pass_when_state_only_checks_succeed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """ci_green passes on an all-green gateway rollup."""
+    _use_gateway(monkeypatch, _FakeGateway({"lint": "green", "test": "green"}))
+    result = _check_ci_green(
+        "OMN-99999", {"number": "42", "repo": "OmniNode-ai/omnimarket"}
     )
-    with mock.patch("subprocess.run") as mock_run:
-        mock_run.return_value = mock.Mock(returncode=0, stdout=checks_output, stderr="")
-        result = _check_ci_green(
-            "OMN-99999", {"number": "42", "repo": "OmniNode-ai/omnimarket"}
-        )
 
     assert result.status == "pass"
 
 
-def test_ci_green_fail_when_state_failure() -> None:
-    """ci_green must detect FAILURE via state field alone.
-
-    Regression for OMN-13702 Bug 2: ensures the state-only filter correctly
-    flags a failed check without relying on the non-existent conclusion field.
-    """
-    checks_output = json.dumps(
-        [
-            {"name": "lint", "state": "FAILURE"},
-            {"name": "test", "state": "SUCCESS"},
-        ]
+def test_ci_green_fail_when_state_failure(monkeypatch: pytest.MonkeyPatch) -> None:
+    """ci_green names the failing contexts from the gateway rollup."""
+    _use_gateway(monkeypatch, _FakeGateway({"lint": "red", "test": "green"}))
+    result = _check_ci_green(
+        "OMN-99999", {"number": "42", "repo": "OmniNode-ai/omnimarket"}
     )
-    with mock.patch("subprocess.run") as mock_run:
-        mock_run.return_value = mock.Mock(returncode=0, stdout=checks_output, stderr="")
-        result = _check_ci_green(
-            "OMN-99999", {"number": "42", "repo": "OmniNode-ai/omnimarket"}
-        )
 
     assert result.status == "fail"
     assert "lint" in result.details["detail"]

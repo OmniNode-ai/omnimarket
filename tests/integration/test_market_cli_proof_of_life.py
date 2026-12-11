@@ -82,6 +82,13 @@ def _command_for_spec(
         env["ONEX_STATE_DIR"] = str(tmp_path / "state")
         command.extend(["--input", _pr_lifecycle_input_json()])
     elif spec.smoke_kind == "pr_polish":
+        # OMN-27153: pr_polish reads PR head facts through the GitHub gateway
+        # node, so the proof runs the node's gateway-stubbed smoke entry point.
+        command = [
+            sys.executable,
+            "-m",
+            "omnimarket.nodes.node_pr_polish.smoke_gateway_bootstrap",
+        ]
         worktree = tmp_path / "worktree"
         worktree.mkdir()
         run_dir = tmp_path / "run"
@@ -92,10 +99,6 @@ def _command_for_spec(
             "gh",
             """#!/usr/bin/env bash
 if [[ "$1" == "pr" && "$2" == "view" ]]; then
-  if [[ "$7" == "headRefName" ]]; then
-    printf '{"headRefName":"feature/market-proof"}'
-    exit 0
-  fi
   printf '{}'
   exit 0
 fi
@@ -113,7 +116,7 @@ exit 1
             """#!/usr/bin/env bash
 if [[ "$1" == "-C" && "$3" == "rev-parse" ]]; then
   if [[ "$4" == "--abbrev-ref" ]]; then
-    printf 'feature/market-proof'
+    printf 'feature/market-baseline'
     exit 0
   fi
   printf 'deadbeefdeadbeefdeadbeefdeadbeefdeadbeef'

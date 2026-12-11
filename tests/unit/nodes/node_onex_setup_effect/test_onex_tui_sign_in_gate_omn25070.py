@@ -662,7 +662,12 @@ async def test_g25_one_unreadable_moment_does_not_show_the_sign_in(
         assert not app.gated()
         disk.email = None
         app._watch_gate()
-        await pilot.pause(0.8)
+        # the second look runs on a 0.5 s timer: wait for it by deadline, not by one
+        # fixed sleep, so a loaded runner cannot beat the sleep
+        for _ in range(60):
+            await pilot.pause(0.25)
+            if app.gated():
+                break
         assert app.gated()
 
 

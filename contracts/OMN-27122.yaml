@@ -1,0 +1,31 @@
+schema_version: 1.0.0
+ticket_id: OMN-27122
+title: "A degraded bus binding is repaired in code, not reported again"
+summary: "A friction replay of the recorded bus-binding-degraded shapes (897 rows, key lane=dev) runs the detector and the actor against a real local outbox: the health read is retried, the outbox replayed, and the row stays open only when the read never passes or a request stays queued."
+delivers: [AC1]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn27122-bus-binding-degraded-mechanized
+    statement: A degraded bus binding is read by the detector and repaired by the actor in code, with a friction replay scenario.
+    acceptance:
+      - id: AC1
+        statement: "AC1: a detector reads a degraded bus binding and an actor repairs it in code, with a friction replay scenario -- falsifier: uv run pytest tests -q -k bus_binding_degraded_mechanized fails at the merge base and passes on the change"
+evidence_requirements:
+  - kind: tests
+    description: The mechanized replay tests pass at the pushed head.
+    command: uv run pytest tests/nodes/node_bus_binding_reducer/test_bus_binding_degraded_mechanized.py -q --no-cov -n 0
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn27122-degraded-binding-repaired-in-code
+    description: "AC1: every recorded degraded shape is repaired by the actor against a real outbox, and a read that never passes or a request left queued keeps exactly one row open."
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_bus_binding_reducer/test_bus_binding_degraded_mechanized.py -q --no-cov -n 0 -k bus_binding_degraded_mechanized
+        cwd: .

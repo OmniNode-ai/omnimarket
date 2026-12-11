@@ -237,3 +237,35 @@ def test_contract_declares_its_terminal_topics() -> None:
 
 def test_the_policy_carries_every_category() -> None:
     assert set(load_policy().categories) == set(EnumBypassCategory)
+
+
+def test_a_constant_named_gh_call_counts_as_a_gh_cli_site(tmp_path: Path) -> None:
+    """OMN-27153 AC2: naming the gh binary through a constant does not hide the call from the count."""
+    text = (
+        '_GH_BINARY = "gh"\n'
+        "exe = shutil.which(_GH_BINARY, path=path)\n"
+        'done = subprocess.run([exe, "auth", "status"], capture_output=True)\n'
+        'claude = subprocess.run(["claude", "auth", "status"])\n'
+    )
+    inventory = _scan(tmp_path, {"src/pkg/reader.py": text})
+    assert inventory.counts.counts[EnumBypassCategory.GH_CLI] == 1
+
+
+def test_the_host_reader_gh_call_is_counted(tmp_path: Path) -> None:
+    """The reader's own file, scanned as it stands, reports its constant-named gh call."""
+    reader = (
+        Path(__file__).resolve().parents[4]
+        / "src/omnimarket/nodes/node_lab_work_unit_effect/protocols/local_host_reader.py"
+    )
+    inventory = _scan(
+        tmp_path,
+        {"src/pkg/local_host_reader.py": reader.read_text(encoding="utf-8")},
+    )
+    assert inventory.counts.counts[EnumBypassCategory.GH_CLI] >= 1
+
+
+def test_prose_naming_gh_auth_is_not_a_site(tmp_path: Path) -> None:
+    inventory = _scan(
+        tmp_path, {"src/pkg/m.py": "name = 'the gh binary is on the PATH'\n"}
+    )
+    assert inventory.counts.counts[EnumBypassCategory.GH_CLI] == 0

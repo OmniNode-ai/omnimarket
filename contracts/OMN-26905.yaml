@@ -60,3 +60,11 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/unit/nodes/node_event_emit_effect/test_harness_attempt_publish_posture_omn26905.py -q --no-cov -n 0 -p no:randomly
     cwd: .
+- id: dod-omn26905-local-rung-model-ruled
+  description: Delegation health is DEGRADED, with one FIX naming the settings-store write, while the rendered routing's first ordinary local rung names a model other than the contract's required_local_model (Qwen4-35B-A3B, RULING 2026-12-04T17:21:31Z and RULING 2026-12-06T16:41:41Z); the recorded Qwen3.8-27B rung is the known bad answer and the ruled model the known good one. This is the mechanism for the two rulings and a prerequisite of AC1 (the store write that makes the rung real follows); it does not prove AC1 to AC4 and adds no eleventh delegation check, it is a finding of the existing health check.
+  source: manual
+  binds_ac: [AC1]
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_delegation_health_compute -q --no-cov -n 0 -p no:randomly
+    cwd: .

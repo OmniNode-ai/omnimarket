@@ -7,6 +7,7 @@ from omnimarket.nodes.node_overlay_store_read_effect.handlers.handler_overlay_st
     OverlayAbsentError,
     OverlayStaleError,
     ProtocolOverlayReporter,
+    ProtocolOverlayRingReceipts,
     compare_documents,
 )
 
@@ -15,5 +16,6 @@ __all__ = [
     "OverlayAbsentError",
     "OverlayStaleError",
     "ProtocolOverlayReporter",
+    "ProtocolOverlayRingReceipts",
     "compare_documents",
 ]

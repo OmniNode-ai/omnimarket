@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""Pool placement skips a host whose gh is not logged in when the unit needs it (OMN-20266).
+"""Placement refuses a unit that declares the gh-login need (OMN-20266, reversed by OMN-27153).
 
 the binary on the PATH is not a login: a host with an invalid token was admitted and the unit failed at push or PR time.
 The reader advertises ``gh-login`` only when the GitHub CLI login check succeeds, and a unit that needs it is refused on a host
@@ -17,6 +17,7 @@ import pytest
 from omnimarket.models.model_host_capacity_advertisement import (
     ModelHostCapacityAdvertisement,
 )
+from omnimarket.models.model_lab_pool_place import EnumRefusalReason
 from omnimarket.models.overlay_keys import ModelLabHostRow, ModelLabHostsTable
 from omnimarket.nodes.node_lab_placement_compute.handlers import HandlerLabPoolPlace
 from omnimarket.nodes.node_lab_placement_compute.models import (
@@ -77,16 +78,34 @@ def test_gh_login_is_a_cached_login_check_not_a_binary_check(
     assert "gh-login" in reader.read(["gh-login"]).tools
 
 
-def test_placement_skips_parity_failed_host_without_gh_login() -> None:
+_GITHUB_EFFECT_NODES = (
+    "node_github_repo_gateway_effect",
+    "node_github_repo_write_effect",
+    "node_github_diff_effect",
+    "node_github_job_log_probe_effect",
+)
+
+
+def test_a_unit_declaring_gh_login_is_refused_even_on_a_logged_in_host() -> None:
+    """OMN-27153 AC1: the need is a defect, so a host that holds a login does not place it."""
+    placement = _place(_ad(("git", "gh-login")), ("gh-login",))
+    assert placement.decision is EnumPlacementDecision.REFUSED
+    assert not placement.host_name
+
+
+def test_the_gh_login_refusal_names_every_github_effect_node() -> None:
+    placement = _place(_ad(("git", "gh-login")), ("gh-login",))
+    assert placement.refusal is EnumRefusalReason.GH_LOGIN_DEFECT
+    for node in _GITHUB_EFFECT_NODES:
+        assert node in placement.detail
+
+
+def test_the_gh_login_refusal_holds_on_a_host_without_a_login_too() -> None:
     placement = _place(_ad(("git",)), ("gh-login",))
     assert placement.decision is EnumPlacementDecision.REFUSED
-    assert "gh-login" in placement.verdicts[0].reason
-
-
-def test_placement_places_a_host_with_gh_login() -> None:
-    placement = _place(_ad(("git", "gh-login")), ("gh-login",))
-    assert placement.decision is EnumPlacementDecision.PLACED
+    assert placement.refusal is EnumRefusalReason.GH_LOGIN_DEFECT
 
 
 def test_a_unit_that_does_not_need_gh_login_is_not_refused() -> None:
-    assert _place(_ad(("git",)), ()).decision is EnumPlacementDecision.PLACED
+    assert _place(_ad(("git", "gh-login")), ()).decision is EnumPlacementDecision.PLACED
+    assert _place(_ad(("git",)), ("git",)).decision is EnumPlacementDecision.PLACED

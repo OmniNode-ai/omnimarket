@@ -302,6 +302,16 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest -q --no-cov tests/ci/test_omninode_onex_installer_reinstall_omn25070.py
         cwd: ${OMNI_HOME}/omnimarket
+  - id: dod-omn25070-installer-unknown-uv
+    description: A uv on PATH that cannot report its version is skipped, and the installer fetches and verifies its
+      own uv instead of exiting 127 with no message. The bound test needs no network; at the merge base the
+      installer exits 127 and the test fails.
+    source: manual
+    binds_ac: [AC4]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest -q --no-cov tests/ci/test_omninode_onex_install_sh_omn25070.py -k a_uv_that_cannot_report_its_version
+        cwd: ${OMNI_HOME}/omnimarket
   - id: dod-omn25070-onex-update
     description: onex update shows what changes, upgrades the uv-installed customer package in place, keeps settings
       and refuses an onex installed any other way.
@@ -401,6 +411,24 @@ dod_evidence:
         cwd: ${OMNI_HOME}/omnimarket
       - check_type: test_passes
         check_value: uv run --frozen pytest -q --no-cov tests/nodes/node_onex_uninstall_effect/test_onex_uninstall_omn25070.py -k "older_onex_delegation or another_plugin_that_starts or dumb_terminal_is_no_terminal_for_uninstall"
+        cwd: ${OMNI_HOME}/omnimarket
+  - id: dod-omn25070-canary-one-package
+    description: Amendment 10 (2026-12-11), AC47. The nightly install canary read omniclaude v0.27.0's three-package line,
+      which installs omnibase-core as the tool; since omnibase_core#2354 that declares no onex, so every night
+      failed with "onex missing from fresh HOME/.local/bin" (run 48480390982), the AC3 one-package install broken
+      in the nightly check (also an AC6 case). The canary now reads omniclaude v0.28.1's omninode-onex line, stores
+      a test sign-in before onex local init (onex 0.0.4 refuses it signed out), plants its impossible floor on
+      omninode-onex, and drops the Intel macOS leg, which is unsupported and cannot pass with --no-build. At the
+      merge base the first check's -k selection picks no test, so it fails there; the second runs the whole canary
+      file, including the stage order with the sign-in before onex local init.
+    source: manual
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest -q --no-cov tests/test_omn19454_install_canary.py -k "one_package_line or supported_platforms_from_wheels or onex_floor"
+        cwd: ${OMNI_HOME}/omnimarket
+      - check_type: test_passes
+        check_value: uv run --frozen pytest -q --no-cov tests/test_omn19454_install_canary.py
         cwd: ${OMNI_HOME}/omnimarket
   - id: dod-omn25070-live-criteria-pinned
     description: The contract pins the live criteria AC1, AC6 and AC7 by hash and retires its claims of AC8, AC9, AC12

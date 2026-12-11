@@ -71,7 +71,9 @@ class ModelSessionResumeRequest(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     operation: Operation
-    ledger_path: str
+    ledger_path: str = (
+        ""  # no longer read: the rows come from the rows loader over the bus
+    )
     identity_claims: tuple[ModelIdentityClaim, ...] = ()
     overlay_roots: tuple[str, ...] | None = None
     since: Stamp | None = None
