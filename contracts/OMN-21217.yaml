@@ -15,6 +15,7 @@ summary: >-
   captured list on the same key. T7 dashboard management remains separate.
   AC4 (merged on dev in #4540): every onex.snapshot exposure declares its own
   cleanup.policy on that exposure item.
+delivers: ["AC2"]
 is_seam_ticket: true
 interface_change: true
 interfaces_touched: [events, protocols, public_api]
