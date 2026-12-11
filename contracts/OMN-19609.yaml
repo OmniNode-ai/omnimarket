@@ -231,3 +231,14 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/nodes/node_host_installer_registry_units/test_registry_units.py -k parity_receipt -q -n 0 --no-cov --tb=line"
         cwd: "."
+  - id: "dod-omn19609-session-resume-ledger-via-bus"
+    description: "Session recovery (node_session_resume_compute) reads its ledger rows from the rows loader over the bus and opens no ledger file: with the rows reader injected and the file absent it answers ok, the default reader runs the rows loader module with the session-resume reader name, and an unanswered read is an error, never an empty ledger. The test file is new to this pull request, so this item is its own evidence and not carried from the merge base; at the merge base the first case fails because the handler takes no rows reader and opens the file. This change delivers none of AC1 to AC5 of the ledger publisher; binds_ac only pins the live labels, as the parity unit item does, and proves none of them. The census of the ledger file's readers counts one runtime file fewer (four to three)."
+    source: "manual"
+    binds_ac: ["AC1", "AC2", "AC3", "AC4", "AC5"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_session_resume_compute/test_session_resume_ledger_via_bus.py -q -n 0 --no-cov --tb=line"
+        cwd: "."
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_session_resume_compute/test_trigger_declaration.py -q -n 0 --no-cov --tb=line"
+        cwd: "."

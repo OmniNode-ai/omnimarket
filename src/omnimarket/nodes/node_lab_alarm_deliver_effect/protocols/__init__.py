@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from datetime import datetime
 from typing import Any, Protocol
 
 from omnimarket.models.alarm_send_receipt import ModelAlarmSendReceipt
@@ -26,6 +27,21 @@ class ProtocolAlarmLedger(Protocol):
         ...
 
 
+class LedgerReadError(Exception):
+    """The ledger could not be read (unreadable, stale or not moved); the message names why."""
+
+
+class ProtocolAlarmLedgerReader(Protocol):
+    def has_friction_since(
+        self, *, friction_class: str, condition: str, subject: str, since: datetime
+    ) -> bool:
+        """True when a FRICTION row of this class, condition and subject is on the ledger at or after ``since``.
+
+        Raises LedgerReadError when the ledger could not be read: an unread ledger is never an empty one.
+        """
+        ...
+
+
 class ProtocolDeliveryStateStore(Protocol):
     def load(self) -> dict[str, Any]:
         """The episode state (``active``, ``ledger_last_row``, ``ledger_pending``), empty when there is none."""
@@ -36,7 +52,9 @@ class ProtocolDeliveryStateStore(Protocol):
 
 __all__ = [
     "LedgerAppendError",
+    "LedgerReadError",
     "ProtocolAlarmChannel",
     "ProtocolAlarmLedger",
+    "ProtocolAlarmLedgerReader",
     "ProtocolDeliveryStateStore",
 ]
