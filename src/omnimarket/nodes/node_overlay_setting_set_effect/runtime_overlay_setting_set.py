@@ -230,8 +230,9 @@ def main(argv: list[str] | None = None) -> int:
             value=json.loads(text),
             actor=args.actor,
         )
+        # The loader's overlay is the bootstrap pointer to the store's bus: read from the file only.
         overlay = load_structured_overlay(
-            LOADER_NODE, ModelOverlayStoreLoadOverlay, os.environ
+            LOADER_NODE, ModelOverlayStoreLoadOverlay, os.environ, store=None
         )
         result = asyncio.run(
             _run(
