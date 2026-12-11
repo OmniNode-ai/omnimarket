@@ -120,6 +120,7 @@ from omnimarket.pricing import build_premium_counterfactual, resolve_tier_cost
 from omnimarket.projection.discovery import load_projection_exposures_from_contract
 from omnimarket.projection.dlq import dlq_topics_from_contract
 from omnimarket.projection.envelope import (
+    DATA_SOURCE_EXPERIMENT,
     DATA_SOURCE_REAL,
     envelope_data_source,
     envelope_event_timestamp,
@@ -1487,6 +1488,17 @@ class DelegationProjectionRunner(CoalescingProjectionBase):
             if c not in conflict_keys and c not in insert_only_columns
         ]
         set_pairs = [f"{c} = EXCLUDED.{c}" for c in update_cols]
+        if table == self._table_delegation and "data_source" in update_cols:
+            # OMN-24874: the stored experiment label is kept by the statement
+            # itself. The read-then-write keep step cannot see a terminal that
+            # another worker writes between its read and its write, and that
+            # race made a synthetic run read organic and count in the totals.
+            set_pairs[update_cols.index("data_source")] = (
+                f"data_source = CASE WHEN {table}.data_source = "
+                f"'{DATA_SOURCE_EXPERIMENT}' AND EXCLUDED.data_source = "
+                f"'{DATA_SOURCE_REAL}' THEN {table}.data_source "
+                "ELSE EXCLUDED.data_source END"
+            )
         # OMN-18140: the expression is RE-EVALUATED on the UPDATE arm, not
         # copied from EXCLUDED. `EXCLUDED.writer_identity` would carry the
         # proposed row's value, which is the same expression evaluated in the
