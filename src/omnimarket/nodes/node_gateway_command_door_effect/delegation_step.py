@@ -109,7 +109,7 @@ def _failure_reason(response: Any) -> str:
     return " ".join(f"{cause_text} {detail}".split())[:240] or "no-terminal"
 
 
-class HandlerDelegationStepCall:
+class DelegationStepCall:
     """Hands one step to ``HandlerDelegateSkill`` after checking its model against the user's own list."""
 
     def __init__(

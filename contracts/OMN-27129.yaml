@@ -49,7 +49,3 @@ dod_evidence:
         check_value: "uv run pytest tests/nodes/node_gateway_command_door_effect/test_delegation_step.py -q --no-cov"
         cwd: "."
     binds_ac: ["AC1"]
-    ac_bindings:
-      - label: "AC1"
-        criterion_hash: "7732cbf4be866e25478581e0f48dc83e0893b35be70945ef512e48ac950d0e7a"
-        proposed_by: "lane=q-door7512-0428cyh"
