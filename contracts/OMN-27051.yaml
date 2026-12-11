@@ -1,0 +1,60 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-27051"
+title: "the lab dev host onex-hook-cloud-forward reads its settings from the settings store, not hook-cloud-forward.env"
+summary: >-
+  The hook-cloud-forward unit rendered by node_host_installer_registry_units declares store_environment (the two broker
+  login names as store keys under the host prefix) in place of an EnvironmentFile line, and starts its program through the
+  host store reader (omnibase_infra#6592; umbrella OMN-24239).
+delivers: ["AC1", "AC2"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn27051-forward-unit-from-store"
+    statement: >-
+      The hook-cloud-forward unit names its settings as store keys, carries no EnvironmentFile line and starts its program
+      through the host store reader.
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: a failing-first test shows the unit starts its program through the host store reader with no EnvironmentFile and starts nothing when a name is unanswered -- falsifier: uv run --frozen pytest tests/unit/nodes/test_host_store_env_exec_omn24239.py -q --no-cov"
+      - id: "AC2"
+        statement: "AC2: the tracked unit or compose definition for this reader names its settings as store keys and no env file -- falsifier: uv run --frozen pytest on the reader's own unit test fails when an EnvironmentFile line is added"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn27051-forward-unit-reader-exec"
+    description: >-
+      The rendered hook-cloud-forward service starts its program through the host store reader after the separator and
+      carries no EnvironmentFile line.
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/nodes/test_host_store_env_exec_omn24239.py -q --no-cov"
+        cwd: "."
+  - id: "dod-omn27051-forward-unit-store-keys-no-env-file"
+    description: >-
+      The hook-cloud-forward unit declares store_environment and no environment_file, with the two login names as store
+      keys under the host prefix, and a unit declaring an environment_file beside store names is refused.
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_host_installer_registry_units/test_hook_cloud_forward_host_store_omn27051.py -q --no-cov"
+        cwd: "."
+  - id: "dod-omn27051-integration-proof-lab-unit"
+    description: >-
+      The unit tests run on a lab host at the pushed head (hosted CI cannot reach the lab, so only the local Done gate
+      runs this unbound check). It binds no acceptance criterion; the Lab line of the pull request carries the installed=
+      and observed= readback.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-27051 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_host_installer_registry_units/test_hook_cloud_forward_host_store_omn27051.py -q --no-cov"
+        cwd: "."
