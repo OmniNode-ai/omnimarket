@@ -49,13 +49,58 @@ def extract_install_hint(marketplace: dict[str, object]) -> str:
 
 def plant_bad_pin(hint: str) -> str:
     planted, count = re.subn(
-        r"(?<![\w.-])omnibase-core>=\d+\.\d+\.\d+(?![\w.+-])",
-        "omnibase-core>=999.0.0",
+        r"(?<![\w.-])omninode-onex>=\d+\.\d+\.\d+(?![\w.+-])",
+        "omninode-onex>=999.0.0",
         hint,
     )
     if count == 0 or planted == hint:
-        raise CanaryError("plant_bad_pin: no replaceable omnibase-core version floor")
+        raise CanaryError("plant_bad_pin: no replaceable omninode-onex version floor")
     return planted
+
+
+# Since onex 0.0.4 every command but --version needs a sign-in (OMN-25070
+# amendment 8). The canary stores a test sign-in, valid for an hour, with the
+# installed onex's own sign-in store, the way onex login stores one; no account
+# or secret is involved, and delegation still answers from the local stub.
+STORE_TEST_SIGN_IN = """
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+import sys
+
+from pydantic import SecretStr
+
+from omnimarket.nodes.node_onex_sign_in_effect.handlers.sign_in_environments import (
+    load_sign_in_environments,
+)
+from omnimarket.nodes.node_onex_sign_in_effect.handlers.sign_in_session_store import (
+    StoreSignInSession,
+)
+from omnimarket.nodes.node_onex_sign_in_effect.models.model_sign_in_session import (
+    ModelSignInSession,
+)
+
+default, environments = load_sign_in_environments()
+env = environments[default]
+StoreSignInSession(onex_home=Path(sys.argv[1])).save(
+    ModelSignInSession(
+        environment=env.name,
+        issuer=env.issuer,
+        client_id=env.client_id,
+        email="canary@example.test",
+        subject="canary-subject",
+        token_endpoint=env.issuer + "/protocol/openid-connect/token",
+        revocation_endpoint=env.issuer + "/protocol/openid-connect/revoke",
+        access_token=SecretStr("canary-access"),
+        refresh_token=SecretStr("canary-refresh"),
+        access_expires_at=datetime.now(UTC) + timedelta(hours=1),
+    )
+)
+"""
+
+
+def tool_python(home: Path) -> Path:
+    """The Python of the omninode-onex tool uv installed into this HOME."""
+    return home / ".local/share/uv/tools/omninode-onex/bin/python"
 
 
 def build_env(home: Path, passthrough: Sequence[str] = ()) -> dict[str, str]:
@@ -229,6 +274,19 @@ def main() -> int:
 
         stage = "version"
         passed(run_command(["onex", "--version"], env, work, 60))
+        stage = "sign_in"
+        python = tool_python(home)
+        if not python.is_file():
+            raise CanaryError(f"sign_in: no installed onex Python at {python}")
+        passed(
+            run_command(
+                [str(python), "-c", STORE_TEST_SIGN_IN, str(home / ".onex")],
+                env,
+                work,
+                120,
+            )
+            or "stored a test sign-in"
+        )
         stage = "local_init"
         output = run_command(["onex", "local", "init"], env, work, 60)
         if "tenant_id" not in output:
