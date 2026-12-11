@@ -36,7 +36,7 @@ runtime_dispatch:
   external_trigger: Direct Python invocation by the session-resume skill with the session's identity claims.
 descriptor:
   node_archetype: compute
-  purity: effectful  # reads the ledger, its archive rolls and the team identity overlay; writes nothing
+  purity: effectful  # reads ledger rows from the bus rows loader and the team identity overlay; writes nothing
   runtime_profiles: []
   idempotent: true
   timeout_ms: 30000
