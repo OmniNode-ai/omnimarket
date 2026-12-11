@@ -160,6 +160,28 @@ class Refresh:
     drift: tuple[Drift, ...]
 
 
+def _names_removed_item(document: Mapping[str, JsonValue], path: str) -> bool:
+    """True when ``path`` goes through a named list item that ``document`` no longer holds (OMN-27078).
+
+    Such a path has nothing to keep a value on: ``set_at`` would create the item from its name and the one setting,
+    a partial row that the overlay's model refuses (a name and one setting, none of the required fields).
+    """
+    node: JsonValue | _Missing = dict(document)
+    for segment in parse_path(path):
+        if isinstance(node, dict):
+            node = node.get(_unescape_key(segment), MISSING)
+        elif isinstance(node, list):
+            position = _find(node, segment)
+            if position is None:
+                return _name_of(segment) is not None
+            node = node[position]
+        else:
+            return False
+        if isinstance(node, _Missing):
+            return False
+    return False
+
+
 def refresh_document(
     repository: Mapping[str, JsonValue],
     live: Mapping[str, JsonValue],
@@ -167,15 +189,17 @@ def refresh_document(
 ) -> Refresh:
     """The repository's document with each operator-set live value put back, and the differences found.
 
-    An operator path the live document holds no value at is dropped (nothing to keep). A path the repository no
-    longer holds keeps its live value until an operator clears it, and is reported as drift with no repository digest.
+    An operator path the live document holds no value at is dropped (nothing to keep). A path that goes through a
+    named list item the repository no longer holds (a list row it removed) is dropped too: the item is gone, and the
+    live value is not put back as a row of its own. Any other path the repository no longer holds keeps its live value
+    until an operator clears it, and is reported as drift with no repository digest.
     """
     merged: dict[str, JsonValue] = copy.deepcopy(dict(repository))
     kept: list[str] = []
     drift: list[Drift] = []
     for path in sorted(set(operator_paths)):
         held = get_at(dict(live), path)
-        if isinstance(held, _Missing):
+        if isinstance(held, _Missing) or _names_removed_item(repository, path):
             continue
         wanted = get_at(dict(repository), path)
         set_at(merged, path, copy.deepcopy(held))

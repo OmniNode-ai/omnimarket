@@ -302,3 +302,59 @@ def test_actor_request_reads_the_standing_tickets_from_the_overlay_file(
     assert [r.resolved for r in result.resolutions] == [True]
     assert [r.ticket for r in result.resolutions] == ["OMN-22143"]
     assert open_rows(state_dir) == []
+
+
+def _pinned_overlay(tmp_path: Path) -> Path:
+    import yaml
+
+    path = tmp_path / "pinned" / "lane_dispatch.yaml"
+    path.parent.mkdir(parents=True)
+    path.write_text(
+        yaml.safe_dump(_lane_dispatch_overlay_doc(standing_tickets=STANDING)),
+        encoding="utf-8",
+    )
+    return path
+
+
+def test_cause_ticket_unresolved_mechanized_selector_pins_the_dispatch_overlay(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """LANE_DISPATCH_OVERLAY_PATH selects the overlay file the dispatcher reads, with no root declared."""
+    from omnimarket.nodes.node_lane_dispatch_effect.overlay import (
+        load_dispatch_overlay,
+    )
+
+    monkeypatch.delenv("ONEX_SKILL_OVERLAY_ROOTS", raising=False)
+    monkeypatch.setenv("LANE_DISPATCH_OVERLAY_PATH", str(_pinned_overlay(tmp_path)))
+    assert load_dispatch_overlay().standing_tickets == STANDING
+
+
+def test_cause_ticket_unresolved_mechanized_actor_reads_the_pinned_overlay(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The actor reads the same pinned file, so the recorded row resolves under OMN-22143."""
+    monkeypatch.delenv("ONEX_SKILL_OVERLAY_ROOTS", raising=False)
+    monkeypatch.setenv("LANE_DISPATCH_OVERLAY_PATH", str(_pinned_overlay(tmp_path)))
+    state_dir = tmp_path / "state"
+    recorded_queue(state_dir)
+    result = NodeCauseTicketUnresolvedEffect().handle(
+        ModelCauseTicketUnresolvedRequest(
+            state_dir=state_dir, rows=(RECORDED[1],), ticket_states=STATES, now=NOW
+        )
+    )
+    assert [r.ticket for r in result.resolutions] == ["OMN-22143"]
+    assert open_rows(state_dir) == []
+
+
+def test_cause_ticket_unresolved_mechanized_control_unset_selector_stays_open(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("ONEX_SKILL_OVERLAY_ROOTS", raising=False)
+    monkeypatch.delenv("LANE_DISPATCH_OVERLAY_PATH", raising=False)
+    monkeypatch.setenv("OMNI_HOME", str(tmp_path / "nohome"))
+    monkeypatch.setenv("HOME", str(tmp_path / "nohome"))
+    from omnimarket.nodes.node_cause_ticket_unresolved_effect.handler import (
+        overlay_standing_tickets,
+    )
+
+    assert overlay_standing_tickets() == {}
