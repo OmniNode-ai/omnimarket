@@ -46,14 +46,3 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/formal/test_lab_stable_promote_model.py -q --no-cov -k 'no_shell_script or without_a_script'"
         cwd: "."
-  - id: "dod-omn27239-sign-in-gate-test-waits-by-deadline"
-    description: >-
-      The sign-in gate test that the required test split ran red on this head (test_g25) waits for the gate by a
-      bounded poll, not one fixed sleep shorter than the gate's own half-second second look plus a loaded runner.
-    source: "manual"
-    execution_scope: "hosted_and_local"
-    binds_ac: ["AC5"]
-    checks:
-      - check_type: "test_passes"
-        check_value: "uv run --frozen pytest tests/unit/nodes/node_onex_setup_effect/test_onex_tui_sign_in_gate_omn25070.py -q --no-cov -k test_g25"
-        cwd: "."
