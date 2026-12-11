@@ -17,6 +17,12 @@ A reader that knows the revision overlays main has reached (the clone it sits in
 the first window's record is not of that revision, a stable group keeps listening from its position for as many more
 windows as a tick may spend while each delivers records, so a link that takes a few records per window reaches the
 record of main in the tick and not one tick per window (OMN-26432).
+
+A window that is a fixed length still ends before the log does on a host whose link is slower than the lab's: under launchd the
+landing controller's window delivered 9,592 of 11,897 records and read the goal's ticket rule at revision 26 while the store held
+revision 28 (OMN-27098). A reader that sets ``idle_stop_s`` listens until no record has arrived for that long, so a replay that is
+still delivering is read to its end, and ``max_window_s`` bounds the whole listen; a reader that sets neither listens one
+``window_s`` as before.
 """
 
 from __future__ import annotations
@@ -50,6 +56,8 @@ class BusSnapshotOverlayStore:
         window_s: float,
         group_id: str | None = None,
         catch_up_budget_s: float = 0.0,
+        idle_stop_s: float = 0.0,
+        max_window_s: float = 0.0,
     ) -> None:
         self._open_bus = open_bus
         self._topic = topic
@@ -57,6 +65,8 @@ class BusSnapshotOverlayStore:
         self._window_s = window_s
         self._group_id = group_id
         self._catch_up_budget_s = catch_up_budget_s
+        self._idle_stop_s = idle_stop_s
+        self._max_window_s = max(max_window_s, window_s)
         self.delivered = 0
         self._newest: dict[str, dict[str, JsonType]] | None = None
         self.malformed = 0
@@ -111,9 +121,13 @@ class BusSnapshotOverlayStore:
     async def _listen(self) -> dict[str, dict[str, JsonType]]:
         newest: dict[str, dict[str, JsonType]] = {}
         self.delivered = 0
+        loop = asyncio.get_running_loop()
+        last_delivery = loop.time()
 
         async def on_message(message: Any) -> None:
+            nonlocal last_delivery
             self.delivered += 1
+            last_delivery = loop.time()
             try:
                 record = json.loads(bytes(message.value).decode("utf-8"))
                 overlay_id = str(record["overlay_id"])
@@ -142,10 +156,29 @@ class BusSnapshotOverlayStore:
                 **extra,
             )
             try:
-                await asyncio.sleep(self._window_s)
+                await self._wait(loop, lambda: last_delivery)
             finally:
                 await stop()
         return newest
+
+    async def _wait(
+        self, loop: asyncio.AbstractEventLoop, last_delivery: Callable[[], float]
+    ) -> None:
+        """Hold the listen open: one window, or with ``idle_stop_s`` until records stop arriving (bounded by ``max_window_s``)."""
+        started = loop.time()
+        if self._idle_stop_s <= 0:
+            await asyncio.sleep(self._window_s)
+            return
+        while True:
+            now = loop.time()
+            if now - started >= self._max_window_s:
+                return
+            quiet = now - last_delivery()
+            if now - started >= self._window_s and quiet >= self._idle_stop_s:
+                return
+            if self.delivered and quiet >= self._idle_stop_s:
+                return
+            await asyncio.sleep(min(self._idle_stop_s / 4, 0.25))
 
 
 def _is_of(record: Mapping[str, JsonType] | None, revision: str) -> bool:
