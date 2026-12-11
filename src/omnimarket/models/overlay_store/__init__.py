@@ -2,6 +2,11 @@
 # SPDX-License-Identifier: MIT
 """Models of the overlay store: one loaded overlay, its snapshot stamp, a read and the nodes' overlays."""
 
+from omnimarket.models.overlay_store.model_overlay_ring_receipt import (
+    ModelOverlayRingProbeRequest,
+    ModelOverlayRingProbeResult,
+    ModelOverlayRingReceipt,
+)
 from omnimarket.models.overlay_store.model_overlay_store import (
     EnumOverlayReadSource,
     EnumOverlayReadState,
@@ -46,6 +51,9 @@ __all__ = [
     "ModelOverlayDocumentRead",
     "ModelOverlayPathProvenance",
     "ModelOverlayReadPolicy",
+    "ModelOverlayRingProbeRequest",
+    "ModelOverlayRingProbeResult",
+    "ModelOverlayRingReceipt",
     "ModelOverlaySettingAudit",
     "ModelOverlaySnapshotStamp",
     "ModelOverlayStoreDrift",

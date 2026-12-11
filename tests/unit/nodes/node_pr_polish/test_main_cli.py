@@ -12,7 +12,59 @@ from pathlib import Path
 
 import pytest
 
+from omnimarket.models.model_github_gateway_io import (
+    EnumGithubGatewayOperation,
+    ModelGithubGatewayRequest,
+    ModelMergedPrResult,
+)
+from omnimarket.nodes.node_pr_polish import workflow_runner
+from omnimarket.nodes.node_pr_polish.__main__ import main as pr_polish_main
+
 _REPO_ROOT = Path(__file__).resolve().parents[4]
+
+
+class _FakeGateway:
+    """Stands in for the GitHub gateway read client (OMN-27153)."""
+
+    def __init__(self, head_ref: str, head_sha: str = "d" * 40) -> None:
+        self._head_ref = head_ref
+        self._head_sha = head_sha
+
+    def read(self, request: ModelGithubGatewayRequest) -> ModelMergedPrResult:
+        assert request.operation is EnumGithubGatewayOperation.MERGED_PR
+        assert request.pr_number == 42
+        return ModelMergedPrResult(
+            repo=request.repo,
+            pr_number=42,
+            state="OPEN",
+            merged=False,
+            head_sha=self._head_sha,
+            head_ref=self._head_ref,
+            base_ref="main",
+        )
+
+
+def _run_cli(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    env: dict[str, str],
+    argv: list[str],
+    head_ref: str,
+) -> subprocess.CompletedProcess[str]:
+    """Run the CLI in process so the gateway client can be substituted."""
+    for key, value in env.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.setattr(
+        workflow_runner, "_default_gateway_client", lambda: _FakeGateway(head_ref)
+    )
+    monkeypatch.setattr(sys, "argv", ["node_pr_polish", *argv])
+    returncode = 0
+    try:
+        pr_polish_main()
+    except SystemExit as exc:
+        returncode = int(exc.code or 0)
+    captured = capsys.readouterr()
+    return subprocess.CompletedProcess(argv, returncode, captured.out, captured.err)
 
 
 def _write_executable(path: Path, content: str) -> None:
@@ -21,7 +73,11 @@ def _write_executable(path: Path, content: str) -> None:
 
 
 @pytest.mark.unit
-def test_live_cli_compiles_repair_worker_and_writes_result_json(tmp_path: Path) -> None:
+def test_live_cli_compiles_repair_worker_and_writes_result_json(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     fake_bin = tmp_path / "bin"
     fake_bin.mkdir()
     worktree = tmp_path / "worktree"
@@ -32,14 +88,6 @@ def test_live_cli_compiles_repair_worker_and_writes_result_json(tmp_path: Path) 
         fake_bin / "gh",
         """#!/usr/bin/env bash
 if [[ "$1" == "pr" && "$2" == "view" ]]; then
-  if [[ "$7" == "headRefName" ]]; then
-    printf '{"headRefName":"feature/test-pr"}'
-    exit 0
-  fi
-  if [[ "$7" == "headRefOid" ]]; then
-    printf '{"headRefOid":"deadbeefdeadbeefdeadbeefdeadbeefdeadbeef"}'
-    exit 0
-  fi
   if [[ "$7" == "id" ]]; then
     printf '{"id":"PR_node_123"}'
     exit 0
@@ -115,11 +163,11 @@ exit 1
         "PATH": f"{fake_bin}{os.pathsep}{os.environ['PATH']}",
     }
 
-    completed = subprocess.run(
+    completed = _run_cli(
+        monkeypatch,
+        capsys,
+        env,
         [
-            sys.executable,
-            "-m",
-            "omnimarket.nodes.node_pr_polish",
             "--repo",
             "OmniNode-ai/omnimarket",
             "--pr-number",
@@ -131,12 +179,7 @@ exit 1
             "--max-iterations",
             "3",
         ],
-        capture_output=True,
-        check=False,
-        cwd=_REPO_ROOT,
-        env=env,
-        text=True,
-        timeout=30,
+        "feature/test-pr",
     )
 
     assert completed.returncode == 0, completed.stderr
@@ -173,7 +216,11 @@ exit 1
 
 
 @pytest.mark.unit
-def test_live_cli_no_push_skips_finalize_side_effects(tmp_path: Path) -> None:
+def test_live_cli_no_push_skips_finalize_side_effects(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     fake_bin = tmp_path / "bin"
     fake_bin.mkdir()
     worktree = tmp_path / "worktree"
@@ -184,7 +231,6 @@ def test_live_cli_no_push_skips_finalize_side_effects(tmp_path: Path) -> None:
         fake_bin / "gh",
         """#!/usr/bin/env bash
 if [[ "$1" == "pr" && "$2" == "view" ]]; then
-  printf '{"headRefName":"feature/no-push"}'
   exit 0
 fi
 if [[ "$1" == "api" && "$2" == "graphql" ]]; then
@@ -233,11 +279,11 @@ exit 1
         "PATH": f"{fake_bin}{os.pathsep}{os.environ['PATH']}",
     }
 
-    completed = subprocess.run(
+    completed = _run_cli(
+        monkeypatch,
+        capsys,
+        env,
         [
-            sys.executable,
-            "-m",
-            "omnimarket.nodes.node_pr_polish",
             "--repo",
             "OmniNode-ai/omnimarket",
             "--pr-number",
@@ -247,12 +293,7 @@ exit 1
             "--no-push",
             "--no-automerge",
         ],
-        capture_output=True,
-        check=False,
-        cwd=_REPO_ROOT,
-        env=env,
-        text=True,
-        timeout=30,
+        "feature/no-push",
     )
 
     assert completed.returncode == 0, completed.stderr
@@ -269,7 +310,11 @@ exit 1
 
 
 @pytest.mark.unit
-def test_live_cli_fails_loud_when_local_review_fails(tmp_path: Path) -> None:
+def test_live_cli_fails_loud_when_local_review_fails(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     fake_bin = tmp_path / "bin"
     fake_bin.mkdir()
     worktree = tmp_path / "worktree"
@@ -280,7 +325,6 @@ def test_live_cli_fails_loud_when_local_review_fails(tmp_path: Path) -> None:
         fake_bin / "gh",
         """#!/usr/bin/env bash
 if [[ "$1" == "pr" && "$2" == "view" ]]; then
-  printf '{"headRefName":"feature/failing-local-review"}'
   exit 0
 fi
 if [[ "$1" == "api" && "$2" == "graphql" ]]; then
@@ -337,11 +381,11 @@ exit 1
         "PATH": f"{fake_bin}{os.pathsep}{os.environ['PATH']}",
     }
 
-    completed = subprocess.run(
+    completed = _run_cli(
+        monkeypatch,
+        capsys,
+        env,
         [
-            sys.executable,
-            "-m",
-            "omnimarket.nodes.node_pr_polish",
             "--repo",
             "OmniNode-ai/omnimarket",
             "--pr-number",
@@ -351,12 +395,7 @@ exit 1
             "--worktree-path",
             str(worktree),
         ],
-        capture_output=True,
-        check=False,
-        cwd=_REPO_ROOT,
-        env=env,
-        text=True,
-        timeout=30,
+        "feature/failing-local-review",
     )
 
     assert completed.returncode == 1
