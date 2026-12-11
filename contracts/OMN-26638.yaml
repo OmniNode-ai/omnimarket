@@ -142,7 +142,7 @@ dod_evidence:
   execution_scope: local_done_gate
   checks:
   - check_type: command
-    check_value: uv run --frozen onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-h051-tick-26638 --kind test -- uv run --frozen pytest tests/settings_store -q --no-cov -n 0 -p no:randomly -k tick_from_store
+    check_value: uv run --frozen onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-lab-tick-26638 --kind test -- uv run --frozen pytest tests/settings_store -q --no-cov -n 0 -p no:randomly -k tick_from_store
     cwd: .
 - id: dod-omn26638-hosted-deploy-check
   description: 'Deploy check the hosted runner can run: the three store kinds are registered under onex.backends. This binds no criterion by itself.'
