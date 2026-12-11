@@ -92,16 +92,19 @@ async def test_the_dashboard_key_says_how_it_went(
         await pilot.press("s")
         the_app.app_focus = False  # the user looks elsewhere while it runs
         word = "Failed" if fail else "Done"
-        # wait for the terminal notification, however loaded the runner is (a
-        # fixed pause read the screen before a starved timer had written it)
+        # wait for the terminal notification and for the toast, however loaded
+        # the runner is (a fixed pause read the screen before a starved timer
+        # had written it). A toast times out on its own, so the text is kept
+        # the moment it is drawn and not read again after the wait.
+        said = ""
         deadline = asyncio.get_running_loop().time() + 15.0
-        while f"]777;notify;onex;{word}: Dashboard start" not in "".join(written):
-            if asyncio.get_running_loop().time() >= deadline:
+        while True:
+            said = _toasts(the_app) or said
+            sent = f"]777;notify;onex;{word}: Dashboard start" in "".join(written)
+            if (sent and said) or asyncio.get_running_loop().time() >= deadline:
                 break
             await pilot.pause(0.1)
-        await sup.settle(pilot, 20)
 
-        said = _toasts(the_app)
         assert ("✓" in said) is not fail, said
         assert said, "no toast"
         out = "".join(written)
