@@ -65,6 +65,9 @@ class ModelLedgerSettings(BaseModel):
     evidence_limit: int = Field(ge=1)
     #: A subject that clears and re-raises inside this many minutes appends no second row.
     dedupe_window_minutes: int = Field(ge=1)
+    #: The reader name the work ledger reader node's overlay lists in ``moved_readers``; the runtime backend reads
+    #: the window's FRICTION rows under it before every append. Empty turns the ledger-side check off.
+    dedupe_reader: str = "lab-alarm-deliver"
 
 
 class ModelOwnerRoute(BaseModel):
