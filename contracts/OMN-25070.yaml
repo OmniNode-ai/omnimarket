@@ -302,6 +302,16 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest -q --no-cov tests/ci/test_omninode_onex_installer_reinstall_omn25070.py
         cwd: ${OMNI_HOME}/omnimarket
+  - id: dod-omn25070-installer-unknown-uv
+    description: A uv on PATH that cannot report its version is skipped, and the installer fetches and verifies its
+      own uv instead of exiting 127 with no message. The bound test needs no network; at the merge base the
+      installer exits 127 and the test fails.
+    source: manual
+    binds_ac: [AC4]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest -q --no-cov tests/ci/test_omninode_onex_install_sh_omn25070.py -k a_uv_that_cannot_report_its_version
+        cwd: ${OMNI_HOME}/omnimarket
   - id: dod-omn25070-onex-update
     description: onex update shows what changes, upgrades the uv-installed customer package in place, keeps settings
       and refuses an onex installed any other way.

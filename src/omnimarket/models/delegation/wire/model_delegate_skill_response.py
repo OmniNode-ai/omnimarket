@@ -150,7 +150,14 @@ _FORTHCOMING_BASELINE_RESPONSE_KEYS: frozenset[str] = frozenset(
 # OMN-21344 declared ``budget_source`` as a real terminal field below, after
 # omniclaude's pin carried the consumer that accepted it, so the set is empty
 # until the next consumer-first terminal key.
-_FORTHCOMING_TERMINAL_KEYS: frozenset[str] = frozenset()
+#
+# OMN-27099 adds ``credential_slot`` and ``credential_slots_tried``: the slot of a
+# backend's ordered credentials that answered and each slot tried. This consumer
+# accepts and drops them first (step 1 of 2, OMN-18868 consumer-first); a later
+# change declares the fields once omniclaude's pin carries this consumer.
+_FORTHCOMING_TERMINAL_KEYS: frozenset[str] = frozenset(
+    {"credential_slot", "credential_slots_tried"}
+)
 # Accept the next receiver's keys without declaring producer fields. Keep the
 # construction-failure distinction privately: its failed topic can preserve a
 # true gate flag, and its absent score must not become a measured zero.

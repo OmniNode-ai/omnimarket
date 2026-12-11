@@ -37,7 +37,7 @@ import threading
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from queue import Queue
-from typing import Any, Final
+from typing import Any, Final, Literal
 
 import yaml
 from omnibase_infra.errors import ProtocolConfigurationError
@@ -205,6 +205,11 @@ class ModelResolvedDelegationBackend(BaseModel):
         ),
     )
     extra_headers: dict[str, str] = Field(default_factory=dict)
+    credential_refs: tuple[str, ...] = Field(
+        default=(),
+        description="OMN-27099: ordered store key names; names only, never values.",
+    )
+    inference_protocol: Literal["openai_chat", "anthropic_messages"] = "openai_chat"
     inline_reasoning_terminator: str | None = Field(default=None, min_length=1)
     reasoning_effort: str | None = Field(
         default=None,
@@ -865,6 +870,14 @@ def resolve_delegation_backend(
         max_tokens=raw_max_tokens,
         timeout_ms=raw_timeout_ms,
         extra_headers=extra_headers,
+        credential_refs=tuple(
+            str(ref) for ref in (backend.get("credential_refs") or ()) if str(ref)
+        ),
+        inference_protocol=(
+            "anthropic_messages"
+            if backend.get("inference_protocol") == "anthropic_messages"
+            else "openai_chat"
+        ),
         inline_reasoning_terminator=backend.get("inline_reasoning_terminator"),
         reasoning_effort=backend.get("reasoning_effort"),
         secret_ref=secret_ref,

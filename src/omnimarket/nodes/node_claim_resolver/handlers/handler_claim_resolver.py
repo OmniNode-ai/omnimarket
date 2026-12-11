@@ -4,13 +4,25 @@
 
 from __future__ import annotations
 
-import json
 import re
 import subprocess  # nosec: B404 - resolver executes fixed gh/git probes.
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Protocol
 
+from pydantic import ValidationError
+
+from omnimarket.handlers.scm.handler_gateway_read_client import (
+    GatewayReadError,
+    HandlerGatewayReadClient,
+)
+from omnimarket.models.model_github_gateway_io import (
+    EnumGithubGatewayOperation,
+    GithubGatewayResult,
+    ModelCiChecksResult,
+    ModelGithubGatewayRequest,
+    ModelMergedPrResult,
+)
 from omnimarket.nodes.node_claim_resolver.models import (
     EnumAgentClaimKind,
     EnumClaimResolutionStatus,
@@ -20,9 +32,10 @@ from omnimarket.nodes.node_claim_resolver.models import (
     ModelClaimResolutionResult,
 )
 
-_GH_TIMEOUT_SECONDS = 15
+# OMN-27153: PR state and check rollups are read through the GitHub gateway.
+# A module attribute so a test can substitute a recorded gateway.
+_default_gateway_client = HandlerGatewayReadClient
 _GIT_TIMEOUT_SECONDS = 10
-_SUCCESSFUL_CHECK_CONCLUSIONS = frozenset({"SUCCESS", "SKIPPED", "NEUTRAL"})
 _GH_PR_VIEW_JSON_RE = re.compile(
     r"\bgh\s+pr\s+view\b(?=.*\s--json(?:=|\s))", re.IGNORECASE | re.DOTALL
 )
@@ -60,8 +73,13 @@ def _default_runner(
 class HandlerClaimResolver:
     """Verify normalized agent claims against concrete evidence surfaces."""
 
-    def __init__(self, command_runner: CommandRunner | None = None) -> None:
+    def __init__(
+        self,
+        command_runner: CommandRunner | None = None,
+        gateway: HandlerGatewayReadClient | None = None,
+    ) -> None:
         self._run = command_runner or _default_runner
+        self._gateway = gateway if gateway is not None else _default_gateway_client()
 
     def handle(
         self, request: ModelClaimResolutionRequest
@@ -156,53 +174,34 @@ class HandlerClaimResolver:
         if parsed is None:
             return _skipped(claim, "CI claim lacks repository context")
         repo, number = parsed
-        proc = self._run(
-            [
-                "gh",
-                "pr",
-                "checks",
-                number,
-                "--repo",
-                _gh_repo(repo),
-                "--json",
-                "name,state,conclusion",
-            ],
-            cwd=None,
-            timeout=_GH_TIMEOUT_SECONDS,
+        read = self._gateway_read(
+            claim, repo, number, EnumGithubGatewayOperation.CI_CHECKS
         )
-        if proc.returncode != 0:
+        if isinstance(read, ModelClaimResolutionResult):
+            return read
+        if not isinstance(read, ModelCiChecksResult):
             return _failed(
                 claim,
-                f"CI checks for {repo}#{number} are not passing",
-                expected="all checks successful",
-                actual=proc.stderr.strip()[:300] or f"gh exit {proc.returncode}",
+                "CI checks answer was not a ci_checks result",
+                actual=read.operation,
             )
-        try:
-            checks = json.loads(proc.stdout)
-        except json.JSONDecodeError as exc:
-            return _failed(claim, "CI checks JSON was not parseable", actual=str(exc))
-        if not isinstance(checks, list) or not checks:
+        if read.total == 0:
             return _failed(
                 claim, "CI checks were absent", expected="one or more checks"
             )
-        failing = [
-            str(check.get("name", "unnamed"))
-            for check in checks
-            if str(check.get("conclusion", "")).upper()
-            not in _SUCCESSFUL_CHECK_CONCLUSIONS
-        ]
-        if failing:
+        if read.overall != "green":
+            actual = ", ".join(read.failing_contexts) or f"{read.pending} pending"
             return _failed(
                 claim,
                 f"CI checks failing for {repo}#{number}",
                 expected="all checks successful",
-                actual=", ".join(failing),
+                actual=actual,
             )
         return _verified(
             claim,
             f"CI checks passing for {repo}#{number}",
             expected="all checks successful",
-            actual=f"{len(checks)} checks successful",
+            actual=f"{read.total} checks successful",
         )
 
     def _verify_commit_sha(
@@ -246,42 +245,51 @@ class HandlerClaimResolver:
             actual=proc.stderr.strip()[:300] or f"git exit {proc.returncode}",
         )
 
+    def _gateway_read(
+        self,
+        claim: ModelAgentClaim,
+        repo: str,
+        number: str,
+        operation: EnumGithubGatewayOperation,
+    ) -> GithubGatewayResult | ModelClaimResolutionResult:
+        try:
+            request = ModelGithubGatewayRequest(
+                operation=operation, repo=_gh_repo(repo), pr_number=int(number)
+            )
+        except (ValueError, ValidationError) as exc:
+            return _failed(
+                claim, f"PR reference {repo}#{number} is invalid", actual=str(exc)[:300]
+            )
+        try:
+            return self._gateway.read(request)
+        except GatewayReadError as exc:
+            return _failed(
+                claim,
+                f"PR {repo}#{number} not found on GitHub",
+                expected="gateway read success",
+                actual=str(exc)[:300],
+            )
+
     def _gh_pr_view(
         self,
         claim: ModelAgentClaim,
         repo: str,
         number: str,
     ) -> dict[str, object] | ModelClaimResolutionResult:
-        proc = self._run(
-            [
-                "gh",
-                "pr",
-                "view",
-                number,
-                "--repo",
-                _gh_repo(repo),
-                "--json",
-                "state,number,url,headRefOid",
-            ],
-            cwd=None,
-            timeout=_GH_TIMEOUT_SECONDS,
+        read = self._gateway_read(
+            claim, repo, number, EnumGithubGatewayOperation.MERGED_PR
         )
-        if proc.returncode != 0:
+        if isinstance(read, ModelClaimResolutionResult):
+            return read
+        if not isinstance(read, ModelMergedPrResult):
             return _failed(
-                claim,
-                f"PR {repo}#{number} not found on GitHub",
-                expected="gh pr view success",
-                actual=proc.stderr.strip()[:300] or f"gh exit {proc.returncode}",
+                claim, "PR answer was not a merged_pr result", actual=read.operation
             )
-        try:
-            data = json.loads(proc.stdout)
-        except json.JSONDecodeError as exc:
-            return _failed(claim, "PR JSON was not parseable", actual=str(exc))
-        if not isinstance(data, dict):
-            return _failed(
-                claim, "PR JSON shape was invalid", actual=type(data).__name__
-            )
-        return data
+        return {
+            "state": read.state,
+            "number": read.pr_number,
+            "headRefOid": read.head_sha,
+        }
 
     @staticmethod
     def _verify_blocker_evidence(

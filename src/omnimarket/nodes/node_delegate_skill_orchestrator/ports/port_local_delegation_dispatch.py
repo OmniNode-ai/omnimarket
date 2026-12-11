@@ -5729,6 +5729,10 @@ class LocalDelegationDispatchPort:
             model_tier=_routing_tier_name(backend),
             provider=backend.backend_id,
             extra_headers=backend.extra_headers,
+            # OMN-27099: ordered store key names and the wire protocol the
+            # declaration names; both default to the single-key chat path.
+            credential_refs=backend.credential_refs,
+            inference_protocol=backend.inference_protocol,
             provider_request_options=provider_request_options,
             # OMN-13861: carry the backend's logical secret reference so the effect
             # handler can resolve it to an Authorization header at the call boundary.
