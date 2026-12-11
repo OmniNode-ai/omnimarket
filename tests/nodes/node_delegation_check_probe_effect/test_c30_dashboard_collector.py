@@ -412,3 +412,54 @@ def test_the_driver_reads_a_degraded_listing_of_the_run_table_as_not_visible() -
         reads={"bearer": (200, {"topics": []}), "run": (503, {})},
     )
     assert record["run_visible"] is False
+
+
+# ----- the token read names its cause (OMN-26856) ---------------------------------------------------------------------
+
+
+def test_the_store_read_names_an_import_failure_instead_of_swallowing_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import builtins
+
+    real_import = builtins.__import__
+
+    def refuse(name: str, *args: Any, **kwargs: Any) -> Any:
+        if name == "omnimarket.inference.local_byok_credential_adapter":
+            raise ModuleNotFoundError("No module named 'omnimarket.inference'")
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", refuse)
+    value, mode, cause = driver._store_token("setup.dashboard.session")
+    assert (value, mode) == (None, None)
+    assert cause is not None
+    assert "ModuleNotFoundError" in cause
+    assert "omnimarket.inference" in cause
+
+
+def test_the_store_read_names_a_missing_database(tmp_path: Path) -> None:
+    from omnimarket.inference.local_byok_credential_adapter import (
+        LocalByokCredentialStore,
+    )
+
+    value, mode, cause = driver._read_store(
+        LocalByokCredentialStore(tmp_path / "absent.db"), "setup.dashboard.session"
+    )
+    assert (value, mode) == (None, None)
+    assert cause is not None
+    assert "absent.db" in cause
+
+
+def test_the_record_and_the_grade_carry_the_unread_cause() -> None:
+    record = driver.build_record(
+        setup=_ok(),
+        start=_ok("{}"),
+        delegation=None,
+        store_token=None,
+        store_mode=None,
+        store_cause="ModuleNotFoundError: No module named 'omnimarket.inference'",
+        reads={},
+    )
+    assert record["token_unread_cause"].startswith("ModuleNotFoundError")
+    obs = ModelDashboardObservation(**record)
+    assert "ModuleNotFoundError" in grade_c30_dashboard(obs)[1][0].detail

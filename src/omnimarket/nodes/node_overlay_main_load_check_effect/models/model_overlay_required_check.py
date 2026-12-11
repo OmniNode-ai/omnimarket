@@ -18,6 +18,9 @@ class ModelOverlayRequirement(BaseModel):
     overlay_id: str
     required: bool
     source: Literal["contract_block", "example_file"]
+    # OMN-23963: the example's settings that have neither a contract default nor a settings store reference; empty when the
+    # example is unreadable or the node declares no example, so nothing narrows the requirement.
+    uncovered_settings: tuple[str, ...] = ()
 
 
 class ModelOverlayRequiredCommand(BaseModel):

@@ -27,6 +27,9 @@ concurrency:
   group: release-omninode-onex-${{ github.ref_name }}
   cancel-in-progress: false
 
+env:
+  UV_VERSION: "0.8.3"
+
 jobs:
   release:
     runs-on: ubuntu-latest
@@ -45,8 +48,10 @@ jobs:
           test -z "$(git ls-files --others --exclude-standard)"
 
       - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78  # v7
+        with:
+          version: ${{ env.UV_VERSION }}
 
-      - name: Validate the tag, the package version and the installer pin
+      - name: Validate the tag and the package version
         id: tag
         env:
           RELEASE_TAG: ${{ inputs.tag }}
@@ -67,24 +72,20 @@ jobs:
             echo "::error::tag $TAG does not match omninode-onex-v$VERSION"
             exit 1
           fi
-          PINNED="$(python3 -c "import json;print(json.load(open('packages/omninode-onex/installer.json'))['version'])")"
-          if [ "$PINNED" != "$VERSION" ]; then
-            echo "::error::installer.json pins $PINNED, the package is $VERSION"
-            exit 1
-          fi
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
 
       - name: Build wheel + sdist
         run: uv build --out-dir dist packages/omninode-onex
 
       # The installer is rendered by node_onex_installer_render_compute from the
-      # release's pinned values (the repository holds no shell script), before
-      # anything is published, so a bad render stops the release.
+      # pinned values in installer.json (the repository holds no shell script),
+      # before anything is published, so a bad render stops the release. It pins
+      # no onex version (OMN-25070 amendment 6): it installs the index's latest.
       - name: Render the installer
         run: |
           PYTHONPATH="$PWD/src" uv run --no-project --python 3.12 --with pydantic python -m omnimarket.nodes.node_onex_installer_render_compute.runtime_onex_installer_render \
             < packages/omninode-onex/installer.json > dist/install.sh
-          grep -qx "ONEX_VERSION=\"$(python3 -c "import json;print(json.load(open('packages/omninode-onex/installer.json'))['version'])")\"" dist/install.sh
+          grep -qx 'ONEX_VERSION=""' dist/install.sh
 
       - name: Verify PyPI dependency-pin resolvability
         env:

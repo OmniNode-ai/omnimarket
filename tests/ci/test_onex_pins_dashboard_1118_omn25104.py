@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 """The customer onex package installs the omnimarket that serves OmniDash v1.1.18.
 
-OMN-25104 AC10. omnimarket v0.4.333 is the first release cut after
+OMN-25104 AC16. omnimarket v0.4.333 is the first release cut after
 omnimarket#7270 moved the dashboard bundle pin to OmniDash v1.1.18. A customer
 install of omninode-onex that pins an older omnimarket serves v1.1.17, whose
 Overview cards overlap, and a release that keeps the old package version never
@@ -47,4 +47,6 @@ def test_onex_ships_under_a_new_version_and_its_installer_matches() -> None:
     version = str(_project()["version"])
     assert Version(version) > LAST_RELEASE_WITH_DASHBOARD_1117, version
     installer = json.loads((PACKAGE / "installer.json").read_text(encoding="utf-8"))
-    assert installer["version"] == version, installer["version"]
+    # Amended 2026-12-08 (OMN-25070 amendment 6): the installer pins no version;
+    # it installs the package index's latest, so any release matches it.
+    assert "version" not in installer, installer

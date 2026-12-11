@@ -21,6 +21,7 @@ from typing import Any
 import pytest
 
 from omnimarket.nodes.node_lab_fill_effect.models.model_lab_fill_work_sources import (
+    ModelLabFillProjectionSource,
     ModelLabFillWatcherSource,
     ModelLabFillWorkSource,
     ModelLabFillWorkSources,
@@ -29,7 +30,6 @@ from omnimarket.nodes.node_lab_fill_effect.protocols.local_lab_fill_live_work im
     LiveWorkRows,
     LiveWorkSourceError,
     read_goal_tickets,
-    read_integration_ledger,
     read_live_work,
     read_red_prs,
 )
@@ -58,16 +58,6 @@ def _stamp(epoch: float) -> str:
     from datetime import UTC, datetime
 
     return datetime.fromtimestamp(epoch, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
-
-
-def ledger_source(tmp_path: Path, *, age_s: float = 60) -> ModelLabFillWorkSource:
-    path = tmp_path / "integration-ledger.md"
-    path.write_text(
-        (FIXTURES / "integration_ledger_not_running.md").read_text("utf-8"),
-        encoding="utf-8",
-    )
-    os.utime(path, (NOW - age_s, NOW - age_s))
-    return ModelLabFillWorkSource(path=str(path), max_age_seconds=BOUND_S)
 
 
 def watcher_source(
@@ -121,57 +111,6 @@ def tickets_source(
     )
     os.utime(path, (NOW - age_s, NOW - age_s))
     return ModelLabFillWorkSource(path=str(path), max_age_seconds=BOUND_S)
-
-
-def test_the_ledgers_not_running_lines_with_a_ticket_and_no_owner_become_rows(
-    tmp_path: Path,
-) -> None:
-    read = read_integration_ledger(ledger_source(tmp_path), now=NOW)
-    assert read.source == "integration-ledger"
-    assert [(r["ticket"], r["repo"]) for r in read.rows] == [
-        ("OMN-19998", "overlays"),
-        ("OMN-22478", "overlays"),
-        ("OMN-22528", "omnimarket"),
-    ]
-    # the line that names no ticket and the line another lane owns are counted, not silently dropped
-    assert read.skipped == {"no-ticket": 1, "owned": 1}
-    first = read.rows[0]
-    assert first["kind"] == "wiring"
-    assert "\n" not in str(first["goal"])
-    assert str(first["goal"]).strip()
-    assert str(first["acceptance_check"]).strip()
-
-
-def test_a_missing_integration_ledger_refuses_with_the_source_named(
-    tmp_path: Path,
-) -> None:
-    """Failing control: a reader that returned no rows for an absent file would pass an empty pass as green."""
-    source = ModelLabFillWorkSource(
-        path=str(tmp_path / "absent.md"), max_age_seconds=BOUND_S
-    )
-    with pytest.raises(LiveWorkSourceError) as refusal:
-        read_integration_ledger(source, now=NOW)
-    assert refusal.value.source == "integration-ledger"
-    assert "FileNotFoundError" in refusal.value.reason
-
-
-def test_an_integration_ledger_older_than_its_bound_refuses(tmp_path: Path) -> None:
-    source = ledger_source(tmp_path, age_s=BOUND_S + 1)
-    with pytest.raises(LiveWorkSourceError) as refusal:
-        read_integration_ledger(source, now=NOW)
-    assert refusal.value.source == "integration-ledger"
-    assert "older than" in refusal.value.reason
-
-
-def test_a_ledger_with_no_not_running_section_refuses(tmp_path: Path) -> None:
-    path = tmp_path / "ledger.md"
-    path.write_text("## SEEN RUNNING (1)\n- omnimarket 1 | x | OMN-1\n", "utf-8")
-    os.utime(path, (NOW, NOW))
-    with pytest.raises(LiveWorkSourceError) as refusal:
-        read_integration_ledger(
-            ModelLabFillWorkSource(path=str(path), max_age_seconds=BOUND_S), now=NOW
-        )
-    assert "NOT RUNNING" in refusal.value.reason
 
 
 def test_a_red_goal_pull_request_becomes_a_row_and_a_green_one_does_not(
@@ -228,25 +167,44 @@ def test_a_goal_ticket_snapshot_older_than_its_bound_refuses(tmp_path: Path) -> 
 
 def test_the_sources_are_read_in_goal_order(tmp_path: Path) -> None:
     sources = ModelLabFillWorkSources(
-        integration_ledger=ledger_source(tmp_path),
+        integration_rows=ModelLabFillProjectionSource(
+            topic="onex.snapshot.projection.floor-integration-rows.v1",  # onex-topic-allow: test fixture
+            max_age_seconds=BOUND_S,
+            read_window_s=1.0,
+        ),
         pr_watcher=watcher_source(tmp_path),
         goal_tickets=tickets_source(tmp_path),
     )
-    reads = read_live_work(sources, ("omnimarket", "overlays"), now=NOW)
+    row = {
+        "key": "omnimarket#5",
+        "repository": "omnimarket",
+        "number": 5,
+        "title": "OMN-22528: a merged change",
+        "merged_at": "2026-12-09T10:00:00+00:00",
+        "state": "not_running",
+        "step": "install the unit",
+        "as_of": _stamp(NOW - 60),
+    }
+    reads = read_live_work(
+        sources,
+        ("omnimarket", "process_repo"),
+        now=NOW,
+        integration_publications=[json.dumps({"row": row}).encode("utf-8")],
+    )
     assert [r.source for r in reads] == [
-        "integration-ledger",
+        "integration-rows",
         "pr-watcher",
         "goal-tickets",
     ]
     rows = [row for read in reads for row in read.rows]
     # one row per ticket: a ticket two sources name keeps its first, higher-goal row
     assert len({r["id"] for r in rows}) == len(rows)
-    assert [r["kind"] for r in rows][:3] == ["wiring", "wiring", "wiring"]
+    assert [r["kind"] for r in rows][:1] == ["wiring"]
 
 
 def test_one_unreadable_declared_source_refuses_the_whole_read(tmp_path: Path) -> None:
     sources = ModelLabFillWorkSources(
-        integration_ledger=ledger_source(tmp_path),
+        integration_rows=None,
         pr_watcher=ModelLabFillWatcherSource(
             path=str(tmp_path / "absent.json"),
             max_tick_age_seconds=300,
@@ -262,7 +220,7 @@ def test_one_unreadable_declared_source_refuses_the_whole_read(tmp_path: Path) -
 def test_a_declaration_with_no_source_is_refused() -> None:
     with pytest.raises(ValueError, match="at least one"):
         ModelLabFillWorkSources(
-            integration_ledger=None, pr_watcher=None, goal_tickets=None
+            integration_rows=None, pr_watcher=None, goal_tickets=None
         )
 
 

@@ -11,7 +11,7 @@ Failure modes (drafted by onex delegate run cca1ea97, checked here):
   D3  a stopped dashboard's fix (from the CLI) is not shown.
   D4  S does not start it, or the tab closes, or the state is not re-read.
   D5  Enter does not open it.
-  D6  X does not stop it.
+  D6  S does not stop it, or X still stops it.
   D7  a failed action shows no reason and no Failed pop-up.
 """
 
@@ -27,7 +27,7 @@ from omnimarket.nodes.node_onex_setup_effect.cli_tui import (
     DelegationScreen,
     DockerScreen,
     OnexTui,
-    SetupScreen,
+    ProvidersScreen,
 )
 from tests.unit.nodes.node_onex_setup_effect.test_onex_tui import (
     _root,
@@ -118,7 +118,7 @@ async def test_dashboard_is_the_fourth_tab_after_delegation() -> None:
         assert isinstance(app.screen, DockerScreen)
         await pilot.press("tab")  # and round again to the first tab
         await _settle(pilot)
-        assert isinstance(app.screen, SetupScreen)
+        assert isinstance(app.screen, ProvidersScreen)
 
 
 async def test_a_running_dashboard_shows_its_url_and_process() -> None:
@@ -127,7 +127,7 @@ async def test_a_running_dashboard_shows_its_url_and_process() -> None:
     async with app.run_test(size=(160, 44)) as pilot:
         await _open_dashboard(pilot)
         assert isinstance(app.screen, DashboardScreen)
-        assert "● Running · pid 35653" in _state(app)
+        assert "● Running" in _state(app)
 
 
 async def test_a_stopped_dashboard_shows_the_clis_fix() -> None:
@@ -150,10 +150,10 @@ async def test_s_starts_it_keeps_the_tab_and_reads_the_state_again() -> None:
         await _settle(pilot, 16)
         assert ("dashboard", "start", "--json") in runner.calls
         assert isinstance(app.screen, DashboardScreen)
-        assert "● Running · pid 35653" in _state(app)
+        assert "● Running" in _state(app)
 
 
-async def test_enter_opens_it_and_x_stops_it() -> None:
+async def test_enter_opens_it_and_s_stops_it() -> None:
     """D5, D6."""
     runner = _Dashboard(running=True)
     app = _app(runner)
@@ -161,8 +161,11 @@ async def test_enter_opens_it_and_x_stops_it() -> None:
         await _open_dashboard(pilot)
         await pilot.press("enter")
         await _settle(pilot, 16)
-        assert ("dashboard", "open", "--json") in runner.calls
-        await pilot.press("x")
+        assert ("dashboard", "open", "--local", "--json") in runner.calls
+        await pilot.press("x")  # amendment 16 AC63: x no longer stops
+        await _settle(pilot, 16)
+        assert ("dashboard", "stop", "--json") not in runner.calls
+        await pilot.press("s")
         await _settle(pilot, 16)
         assert ("dashboard", "stop", "--json") in runner.calls
         assert isinstance(app.screen, DashboardScreen)
@@ -187,6 +190,6 @@ async def test_a_failed_start_shows_the_fix_and_pops_up_failed(
         await pilot.press("s")
         await _settle(pilot, 16)
         note = str(app.screen.query_one("#bnote").render())
-        assert "Could not start the dashboard. Run /doctor." in note
+        assert "Could not start the dashboard. Press r to refresh." in note
         assert "onex setup --action repair" not in note
-        assert ("Failed", "error") in shown
+        assert ("Failed", "warning") in shown  # AC77 uses amber for a failed start.

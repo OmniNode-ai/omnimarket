@@ -13,9 +13,10 @@ reports as unread and not as no evidence.
 
 from __future__ import annotations
 
+import asyncio
 import json
-import urllib.request
 from collections.abc import Callable, Mapping
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from typing import Any
 
@@ -71,10 +72,28 @@ def build_lab_pass_source(
     ), ""
 
 
+async def _get(url: str, timeout_seconds: int) -> str:
+    """Read through the infrastructure transport, which owns the HTTP client lifecycle."""
+    # Imported here: the infrastructure package is heavy and a test with an injected fetch never needs it.
+    from omnibase_infra.errors import InfraUnavailableError
+    from omnibase_infra.gateway.client.gateway_transport_httpx import (
+        GatewayTransportHttpx,
+    )
+
+    transport = GatewayTransportHttpx(timeout_seconds=timeout_seconds)
+    try:
+        response = await transport.get(url)
+    except InfraUnavailableError as exc:
+        raise OSError(str(exc)) from exc
+    if not 200 <= response.status < 300:
+        raise OSError(f"projection answered HTTP {response.status}")
+    return await response.text()
+
+
 def _http_get(url: str, timeout_seconds: int) -> str:
-    with urllib.request.urlopen(url, timeout=timeout_seconds) as response:
-        body: bytes = response.read()
-    return body.decode("utf-8")
+    # A worker thread owns the loop: the caller may already run inside one.
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        return pool.submit(lambda: asyncio.run(_get(url, timeout_seconds))).result()
 
 
 class SourceLabPassReceipts:

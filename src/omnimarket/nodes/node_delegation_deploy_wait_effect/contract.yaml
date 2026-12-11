@@ -1,0 +1,54 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# ONEX Node Contract - Delegation Deploy Wait Effect (OMN-26043)
+#
+# Reads the dev deploy agent's /health before the delegation nightly's wave and holds while the agent has a job on the
+# graded lane or one still settling, up to a bound. An unreadable agent is named and does not hold the wave. It
+# publishes nothing and changes no case.
+name: node_delegation_deploy_wait_effect
+contract_name: node_delegation_deploy_wait_effect
+node_name: node_delegation_deploy_wait_effect
+contract_version: {major: 1, minor: 0, patch: 0}
+node_version: {major: 1, minor: 0, patch: 0}
+node_type: effect
+lifecycle: experimental
+runtime_profiles: [effects]
+
+description: >
+  The nightly's wait for a rolling dev build. Quiet when the deploy agent has no job on the lane and none settling,
+  or when the agent cannot be read (named). Busy once the bound passes with a job still on the lane, naming the job.
+
+handler:
+  module: omnimarket.nodes.node_delegation_deploy_wait_effect.handlers.handler_deploy_wait
+  class: HandlerDeployWait
+  input_model: omnimarket.nodes.node_delegation_deploy_wait_effect.models.model_deploy_wait.ModelDeployWaitRequest
+
+# HandlerDeployWait takes the health reader, clock and sleep as constructor parameters, so the node runs through its
+# own CLI (python -m), not handler_routing.
+
+descriptor:
+  node_archetype: effect
+  runtime_profiles: [effects]
+  purity: impure
+  idempotent: true
+  side_effects: [http-read]
+  timeout_ms: 1800000
+
+input_model:
+  name: ModelDeployWaitRequest
+  module: omnimarket.nodes.node_delegation_deploy_wait_effect.models.model_deploy_wait
+  description: The graded lane, the longest wait and the poll interval.
+output_model:
+  name: ModelDeployWaitVerdict
+  module: omnimarket.nodes.node_delegation_deploy_wait_effect.models.model_deploy_wait
+  description: Whether the wave may start, the words that say why, and how many reads it took.
+
+runtime_dispatch:
+  external_trigger: Run by the delegation-regression-nightly workflow as the step before its wave; nothing on the bus starts this node.
+  on_demand:
+    command: uv run python -m omnimarket.nodes.node_delegation_deploy_wait_effect --lane <lane> --host <host>
+    owner: OmniNode Platform Team
+
+event_bus:
+  subscribe_topics: []
+  publish_topics: []

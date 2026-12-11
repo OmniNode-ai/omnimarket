@@ -51,8 +51,10 @@ from omnimarket.handlers.routing.byok_provider_backends import (
     select_byok_model,
 )
 from omnimarket.inference.provider_response_error import (
+    describe_provider_refusal,
     failure_class_for_status,
     provider_message_from_text,
+    provider_refusal_kind,
 )
 
 logger = logging.getLogger(__name__)
@@ -108,6 +110,8 @@ class ModelByokModelDiscovery(BaseModel):
     * ``rejected``: the provider refused the key itself (401/403, or Google's 400
       "API key not valid").
     * ``billing``: the provider refused on the account's billing.
+    * ``refused``: the provider accepted the key and refused the account
+      (moderation, no subscription, suspended; ``refusal_kind`` says which).
     * ``inconclusive``: anything else (a timeout, a 5xx, a throttle, an
       unreadable body). Not evidence about the key.
     """
@@ -117,8 +121,16 @@ class ModelByokModelDiscovery(BaseModel):
     provider: str
     plan: str
     outcome: Literal[
-        "resolved", "no_match", "not_listed", "rejected", "billing", "inconclusive"
+        "resolved",
+        "no_match",
+        "not_listed",
+        "rejected",
+        "billing",
+        "refused",
+        "inconclusive",
     ]
+    #: OMN-26620 Amendment 23, item 5: which account refusal ``refused`` was.
+    refusal_kind: str | None = None
     model: str | None = None
     listed_count: int = 0
     http_status: int | None = None
@@ -146,6 +158,12 @@ def _model_ids(body: Any) -> tuple[str, ...]:
         raw = entry.get(key) or entry.get("id") or entry.get("name")
         if not isinstance(raw, str) or not raw.strip():
             continue
+        # OMN-26620 Amendment 23, item 13: Anthropic's list states each model's
+        # lifecycle (platform.claude.com/docs/en/api/models-list): a deprecated
+        # or retired model is not offered as a default or a pick. A list with no
+        # such field means active, the docs' default.
+        if entry.get("lifecycle", "active") != "active":
+            continue
         model = raw.strip()
         if model.startswith(_RESOURCE_PREFIX):
             model = model[len(_RESOURCE_PREFIX) :]
@@ -172,9 +190,60 @@ def models_request_headers(
         headers[backend.workspace_header] = workspace_id
     if backend.models_auth == "x_api_key":
         headers["x-api-key"] = secret
+    elif backend.models_auth == "x_goog_api_key":
+        # Google's native list: the key in x-goog-api-key, never in the URL
+        # (a fake key there answered 400 API_KEY_INVALID, none 403, 2026-11-26).
+        headers["x-goog-api-key"] = secret
     else:
         headers["Authorization"] = f"Bearer {secret}"
     return headers
+
+
+def _can_chat(entry: Any) -> bool:
+    """A model that names its endpoint families (Hopscotch's ``uniblock``) and
+    lists no ``chat_completions`` among them (an embedding model) cannot chat;
+    one that names none stays eligible."""
+    block = entry.get("uniblock") if isinstance(entry, dict) else None
+    families = block.get("endpoint_families") if isinstance(block, dict) else None
+    if not isinstance(families, list) or not families:
+        return True
+    return "chat_completions" in families
+
+
+def _listed_default(
+    backend: ModelByokProviderBackend, body: Any, skip: Iterable[str]
+) -> str | None:
+    """A row with no ``default_models`` takes its default from the key's own list.
+
+    OMN-26620 Amendment 23, item 14 (AC126). Only a row the customer chooses on
+    and that names no default (Hopscotch: its docs publish no model list). The
+    cheapest listed chat model when the list prices any model (input plus output
+    dollars per million; a price the list does not state is unknown, never
+    free), otherwise the first listed chat model. A model the list marks retired
+    or deprecated is never listed. ``None`` for every other row.
+    """
+    if backend.default_models or not backend.customer_chooses_model:
+        return None
+    # Lazy: the listing module imports this one.
+    from omnimarket.handlers.routing.byok_model_listing import _entries, _listed
+
+    skipped = frozenset(skip)
+    models = [
+        listed
+        for entry in _entries(body)
+        if (listed := _listed(entry)) is not None
+        and listed.id not in skipped
+        and _can_chat(entry)
+    ]
+    priced = [
+        (listed.input_usd_per_million + listed.output_usd_per_million, listed.id)
+        for listed in models
+        if listed.input_usd_per_million is not None
+        and listed.output_usd_per_million is not None
+    ]
+    if priced:
+        return min(priced)[1]
+    return models[0].id if models else None
 
 
 def discover_byok_model_sync(
@@ -213,14 +282,21 @@ def discover_byok_model_sync(
         status = exc.response.status_code
         text = exc.response.text if isinstance(exc.response.text, str) else ""
         failure = failure_class_for_status(status, text)
-        outcome: Literal["rejected", "billing", "inconclusive"] = "inconclusive"
+        outcome: Literal["rejected", "billing", "refused", "inconclusive"] = (
+            "inconclusive"
+        )
         if failure is EnumDelegationFailureClass.PROVIDER_AUTH_FAILED:
             outcome = "rejected"
         elif failure is EnumDelegationFailureClass.PROVIDER_BILLING:
             outcome = "billing"
+        elif failure is EnumDelegationFailureClass.PROVIDER_ACCOUNT_REFUSED:
+            outcome = "refused"
         return ModelByokModelDiscovery(
             **base,
             outcome=outcome,
+            refusal_kind=(
+                provider_refusal_kind(status, text) if outcome == "refused" else None
+            ),
             http_status=status,
             provider_message=provider_message_from_text(text),
         )
@@ -246,7 +322,9 @@ def discover_byok_model_sync(
             http_status=200,
             chosen=chosen,
         )
-    model = select_byok_model(
+    model = _listed_default(
+        backend, response, (*exclude, *exclude_families_of)
+    ) or select_byok_model(
         backend, ids, exclude=exclude, exclude_families_of=exclude_families_of
     )
     return ModelByokModelDiscovery(
@@ -303,23 +381,34 @@ def describe_discovery_refusal(discovery: ModelByokModelDiscovery) -> str | None
     and the second is not evidence about the key (the model is resolved at call
     time instead).
     """
-    said = (
-        f' The provider said: "{discovery.provider_message}".'
-        if discovery.provider_message
-        else ""
-    )
+    # Amended 2026-12-06 (OMN-26620 Amendment 23, provider-text ruling): the
+    # provider's own sentence goes to the debug log only, never the customer.
+    if discovery.provider_message:
+        logger.debug(
+            "provider discovery refusal text (%s, %s): %s",
+            discovery.provider,
+            discovery.outcome,
+            discovery.provider_message,
+        )
     status = f"HTTP {discovery.http_status}" if discovery.http_status else "no status"
     if discovery.outcome == "rejected":
         return (
             f"PROVIDER_AUTH_FAILED ({status}): {discovery.provider} refused that "
-            f"key when asked which models it can use.{said} Copy the whole key "
+            f"key when asked which models it can use. Copy the whole key "
             "from the provider's key page and try again."
         )
     if discovery.outcome == "billing":
         return (
             f"PROVIDER_BILLING ({status}): {discovery.provider} refused that key on "
-            f"the account's billing.{said} The key is yours and so is the bill: "
+            f"the account's billing. The key is yours and so is the bill: "
             "add credits or enable billing on that provider account first."
+        )
+    if discovery.outcome == "refused":
+        return describe_provider_refusal(
+            EnumDelegationFailureClass.PROVIDER_ACCOUNT_REFUSED,
+            status_code=discovery.http_status,
+            provider_text=discovery.provider_message,
+            kind=discovery.refusal_kind,
         )
     if discovery.outcome == "not_listed":
         return (

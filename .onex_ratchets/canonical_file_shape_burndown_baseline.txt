@@ -11,7 +11,6 @@ src/omnimarket/handlers/handler_harness_eval.py
 src/omnimarket/handlers/handler_lab_fill_live_tickets.py
 src/omnimarket/handlers/handler_lane_intake.py
 src/omnimarket/handlers/handler_lane_write_identity.py
-src/omnimarket/handlers/handler_ledger_claims.py
 src/omnimarket/handlers/handler_local_access_mode.py
 src/omnimarket/handlers/handler_local_environment_judgement.py
 src/omnimarket/handlers/handler_local_environment_store.py
@@ -88,7 +87,6 @@ src/omnimarket/nodes/node_dispatch_outcome_bridge_effect/handlers/handler_bridge
 src/omnimarket/nodes/node_dispatch_queue_drainer/__main__.py
 src/omnimarket/nodes/node_dispatch_watchdog_orchestrator/handlers/handler_watchdog_state_store.py
 src/omnimarket/nodes/node_dispatch_worker/__main__.py
-src/omnimarket/nodes/node_dod_verify/__main__.py
 src/omnimarket/nodes/node_dod_verify/handlers/handler_dod_evidence_github_effect.py
 src/omnimarket/nodes/node_dod_verify/handlers/handler_occ_replay.py
 src/omnimarket/nodes/node_dod_verify/handlers/handler_runtime_sha_verify.py
@@ -233,7 +231,6 @@ src/omnimarket/nodes/node_skill_dispatch_engine_orchestrator/handlers/handler_di
 src/omnimarket/nodes/node_skill_hygiene_validate_compute/__main__.py
 src/omnimarket/nodes/node_skill_tree_read_effect/__main__.py
 src/omnimarket/nodes/node_slack_publish_effect/__main__.py
-src/omnimarket/nodes/node_standup_draft_check_compute/__main__.py
 src/omnimarket/nodes/node_task_execution_orchestrator/__main__.py
 src/omnimarket/nodes/node_ticket_contract_prerequisite_effect/__main__.py
 src/omnimarket/nodes/node_ticket_pipeline/__main__.py

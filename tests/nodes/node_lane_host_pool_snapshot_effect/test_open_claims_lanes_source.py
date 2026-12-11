@@ -292,3 +292,100 @@ def test_failing_control_an_overlay_naming_both_reads_or_neither_is_refused() ->
         ModelPoolSnapshotOverlay.model_validate(both)
     only_rows = {k: v for k, v in both.items() if k != "open_claims_read"}
     assert ModelPoolSnapshotOverlay.model_validate(only_rows).open_claims_read is None
+
+
+# One timed-out open-claims read keeps the last good open claims (OMN-27381).
+# Measured 2026-12-11: 120 of the last 400 snapshot runs took one TimeoutExpired on the open-claims read; each voided the whole record and
+# the lab-fill tick refused 214 passes (exit 69) against the snapshot's freshness bound.
+
+
+def _previous_record(store: InMemoryPoolSnapshotStore, at: object) -> None:
+    good = ScriptedPointRead(
+        ModelPointAnswer(
+            lines=(
+                _HEADER,
+                _claim("lane-a", "h1"),
+                _claim("lane-b", "h1"),
+                _claim("lane-c", "h2"),
+            )
+        )
+    )
+    first = _chain(
+        LedgerOpenClaimsLanesSource(good, 6), store, InMemoryPoolSnapshotPublisher()
+    )
+    assert first.handle(pool_request()).status is EnumPoolSnapshotStatus.WRITTEN
+
+
+def test_golden_one_timeout_on_the_open_claims_read_still_writes_the_record_from_the_last_good_claims() -> (
+    None
+):
+    store, publisher = InMemoryPoolSnapshotStore(), InMemoryPoolSnapshotPublisher()
+    _previous_record(store, T0)
+    timed_out = ScriptedPointRead(
+        ModelPointAnswer(error="read-command-failed:TimeoutExpired")
+    )
+    result = _chain(LedgerOpenClaimsLanesSource(timed_out, 6), store, publisher).handle(
+        pool_request()
+    )
+    assert result.status is EnumPoolSnapshotStatus.WRITTEN
+    assert result.record is not None
+    by_host = {row.host: row for row in result.record.hosts}
+    assert by_host["h1"].running_lanes == 2
+    assert by_host["h2"].running_lanes == 1
+    assert "last-good-open-claims" in result.record.provenance
+    assert store.record is result.record
+    assert [t for t, _ in publisher.published] == [overlay().snapshot_topic]
+
+
+def test_error_a_timeout_with_no_last_good_record_still_fails_lanes_unread() -> None:
+    store, publisher = InMemoryPoolSnapshotStore(), InMemoryPoolSnapshotPublisher()
+    timed_out = ScriptedPointRead(
+        ModelPointAnswer(error="read-command-failed:TimeoutExpired")
+    )
+    result = _chain(LedgerOpenClaimsLanesSource(timed_out, 6), store, publisher).handle(
+        pool_request()
+    )
+    assert result.status is EnumPoolSnapshotStatus.FAILED
+    assert result.failure_reason is EnumPoolSnapshotFailureReason.LANES_UNREAD
+    assert store.record is None
+
+
+def test_error_a_timeout_after_a_last_good_record_older_than_the_bound_still_fails() -> (
+    None
+):
+    store = InMemoryPoolSnapshotStore()
+    _previous_record(store, T0)
+    late = T0 + timedelta(seconds=overlay().snapshot_max_age_seconds + 1)
+    h = handler(
+        ads=(
+            advertisement("h1", advertised_at=late),
+            advertisement("h2", advertised_at=late),
+        ),
+        rows=(host_row("h1"), host_row("h2")),
+        accs=(accounts("h1"), accounts("h2")),
+        store=store,
+        at=late,
+    )
+    h._lanes_source = LedgerOpenClaimsLanesSource(
+        ScriptedPointRead(ModelPointAnswer(error="read-command-failed:TimeoutExpired")),
+        6,
+    )
+    result = h.handle(pool_request())
+    assert result.status is EnumPoolSnapshotStatus.FAILED
+    assert result.failure_reason is EnumPoolSnapshotFailureReason.LANES_UNREAD
+
+
+def test_failing_control_a_non_timeout_answer_error_is_not_masked_by_the_last_good_claims() -> (
+    None
+):
+    store = InMemoryPoolSnapshotStore()
+    _previous_record(store, T0)
+    result = _chain(
+        LedgerOpenClaimsLanesSource(
+            ScriptedPointRead(ModelPointAnswer(error="read-command-exit-1")), 6
+        ),
+        store,
+        InMemoryPoolSnapshotPublisher(),
+    ).handle(pool_request())
+    assert result.status is EnumPoolSnapshotStatus.FAILED
+    assert result.failure_reason is EnumPoolSnapshotFailureReason.LANES_UNREAD
