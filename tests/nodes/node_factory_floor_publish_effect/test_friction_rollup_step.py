@@ -396,7 +396,7 @@ def test_control_an_answer_over_the_nodes_bound_refuses_the_old_window_read_and_
     )
     assert refused.rows == ()
     assert refused.error is not None
-    assert refused.error.startswith("read-command-exit-1")
+    assert refused.error.startswith("read-window-over-answer-bound:")  # OMN-27273
 
     status, detail, path = run_step(
         tmp_path, env, step=friction_step(ledger_page_size=5)
