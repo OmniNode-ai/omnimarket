@@ -46,6 +46,10 @@ externally_consumed_topics:
 snapshot_read:
   # onex-topic-allow: a projection snapshot topic has the projection's own name form.
   topic: onex.snapshot.projection.overlay-store.v1
+# The ring host's receipts (OMN-27316): read by every host's bus client within read_window_s, published by
+# node_overlay_ring_receipt_effect.
+ring_receipts:
+  topic: onex.evt.omnimarket.overlay-ring-receipt.v1
 # The tick publishes this host's view of the fleet, keyed by the projection id, so the floor does not depend on one host's file.
 fleet_projection:
   # onex-topic-allow: a projection snapshot topic has the projection's own name form.

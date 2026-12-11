@@ -31,10 +31,14 @@ from omnimarket.handlers.node_overlay_reader import (
 from omnimarket.handlers.overlay_store.bus_opener import open_lane_bus, workspace_root
 from omnimarket.models.floor_projection import ModelFloorProjectionEnvelope
 from omnimarket.models.overlay_store import ModelOverlayStoreReadOverlay
+from omnimarket.nodes.node_overlay_ring_receipt_effect.runtime_overlay_ring_receipt import (
+    write_ring_receipts,
+)
 from omnimarket.nodes.node_overlay_store_read_effect.runtime_overlay_store_read import (
     EXIT_UNREADABLE,
     NODE,
     _contract,
+    _snapshot,
     build_handler,
     exit_for,
     fleet,
@@ -211,6 +215,16 @@ def main(argv: list[str] | None = None) -> int:
             return EXIT_UNREADABLE
         readings = asyncio.run(handler.refresh_all())
         summary = [reading.model_dump(mode="json") for reading in readings]
+        # On the ring host, a snapshot that took a new digest gets its placement probe, lab-run and receipt (OMN-27316).
+        asyncio.run(
+            write_ring_receipts(
+                overlay,
+                env,
+                _snapshot(overlay),
+                env.get(overlay.host_name_env, "").strip(),
+                handler.ring_hosts(),
+            )
+        )
         sys.stdout.write(json.dumps(summary, sort_keys=True) + "\n")
         if overlay.fleet_record_relpath:
             record = args.registry_root / overlay.fleet_record_relpath
