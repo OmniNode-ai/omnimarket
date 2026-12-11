@@ -116,7 +116,9 @@ def _send(
     return serve.handle(request, writer_principal="developer")
 
 
-def _reaches_table(path: Path, store: InMemoryBusLedgerStore):  # type: ignore[no-untyped-def]
+def _reaches_table(
+    path: Path, store: InMemoryBusLedgerStore
+) -> Callable[[str | None], str | None]:
     """The emit journal's job: every row the file judge took reaches the table before the handover goes on."""
 
     def check(text: str | None) -> str | None:

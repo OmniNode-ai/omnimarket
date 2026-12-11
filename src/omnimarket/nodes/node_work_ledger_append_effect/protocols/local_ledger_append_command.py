@@ -122,6 +122,10 @@ class LocalLedgerAppendCommand:
         self._write_via = write_via
         self._export_marker = export_marker
 
+    def guard_export(self, marker: Path) -> None:
+        """Refuse appends once the export watermark file at `marker` exists."""
+        self._export_marker = marker
+
     def append(self, rows: str) -> ModelAppendCommandResult:
         if self._export_marker is not None and self._export_marker.exists():
             return ModelAppendCommandResult(

@@ -70,7 +70,6 @@ from omnimarket.nodes.node_work_ledger_append_effect.adapters.database_flip impo
 )
 from omnimarket.nodes.node_work_ledger_append_effect.adapters.ledger_export import (
     export_command,
-    export_watermark_path,
 )
 from omnimarket.nodes.node_work_ledger_append_effect.local_serve import (
     local_serve_handler,
@@ -165,9 +164,7 @@ def serve_command(
     # finishing after a rebalance) would let two check-then-append steps overlap
     # (model review, the ledger bus append model's REVIEW.md).
     take_serve_lock(ledger)
-    append_runner = LocalLedgerAppendCommand(
-        argv, export_marker=export_watermark_path(ledger)
-    )
+    append_runner = LocalLedgerAppendCommand(argv)
     handler = local_serve_handler(
         append_runner, ledger, host_name, writer_principal, operator_principal
     )
