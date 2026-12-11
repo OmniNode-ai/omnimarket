@@ -36,6 +36,7 @@ from omnimarket.models.model_omnidash_host import (
     contract_local_text,
     declared_env_file_of,
     service_unit_of,
+    store_key_of,
 )
 from omnimarket.models.overlay_keys import ModelLabHostsTable
 
@@ -132,6 +133,30 @@ def _env(name: str, value: str) -> str:
     return f'Environment="{name}={escaped}"\n'
 
 
+def store_reader_words(
+    schedule: ModelOmnidashHostSchedule, row: ModelOmnidashHostRow, home: Path
+) -> str:
+    """The words that start the server entry through the host store reader, else an empty string (OMN-27050).
+
+    The reader reads every name from the store before it runs the program and runs nothing when one is unanswered, so
+    the unit carries no EnvironmentFile line and no value.
+    """
+    if not row.store_names:
+        return ""
+    words = [
+        schedule.store_interpreter,
+        f"{row.registry_root.rstrip('/')}/{schedule.store_reader}",
+        f"{home}/{schedule.store_identity_file}",
+        "--folder",
+        schedule.store_folder,
+        "--timeout-seconds",
+        str(schedule.store_timeout_seconds),
+        *(f"{name}={store_key_of(row, name)}" for name in row.store_names),
+        "--",
+    ]
+    return " ".join(_safe(word, "store reader word") for word in words) + " "
+
+
 def render_units(
     schedule: ModelOmnidashHostSchedule,
     row: ModelOmnidashHostRow,
@@ -166,7 +191,7 @@ def render_units(
                     *filter(None, (declared_env_file_of(row),)),
                 )
             )
-            + f"ExecStart={root}/{schedule.current_link}/{_safe(schedule.serve_runner, 'serve_runner')} "
+            + f"ExecStart={store_reader_words(schedule, row, home)}{root}/{schedule.current_link}/{_safe(schedule.serve_runner, 'serve_runner')} "
             f"{_safe(schedule.serve_entry, 'serve_entry')}\n"
             "Restart=on-failure\nRestartSec=10\n"
             f"SyslogIdentifier={service_unit_of(row, schedule)}\n"

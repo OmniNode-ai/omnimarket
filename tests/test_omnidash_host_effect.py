@@ -1164,3 +1164,33 @@ def test_omnidash_host_build_directory_follows_the_rendered_contract(
     assert build_dir_name(plain, SHA_A) != build_dir_name(bridged, SHA_A)
     assert build_dir_name(plain, SHA_A) == build_dir_name(plain, SHA_A)
     assert build_dir_name(plain, SHA_A).startswith(SHA_A)
+
+
+# -- serve mode: settings come from the settings store, not an env file (OMN-27050) ------------
+def test_omnidash_host_serve_unit_with_store_names_carries_no_environment_file_line(
+    tmp_path: Path,
+) -> None:
+    host = serve_row(
+        tmp_path,
+        env_files=[],
+        store_names=["OMNIDASH_DATA_SOURCE"],
+        registry_root=str(tmp_path / "registry"),
+    )
+    service = render_units(
+        load_schedule(), host, overlay_path=tmp_path / "o.yaml", home=tmp_path
+    )[0]
+    # An EnvironmentFile line added to the renderer for a store row turns this assertion red.
+    assert "EnvironmentFile" not in service
+    assert ".env" not in service.replace("/.omnibase/.env", "")
+
+
+def test_omnidash_host_install_writes_no_declared_env_file_for_a_store_row(
+    tmp_path: Path,
+) -> None:
+    host = serve_row(
+        tmp_path,
+        env_files=[],
+        store_names=["OMNIDASH_DATA_SOURCE"],
+        registry_root=str(tmp_path / "registry"),
+    )
+    assert declared_env_file_of(host) == ""

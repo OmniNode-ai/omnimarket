@@ -29,3 +29,9 @@ hosts:
     # serve_ref: dev   # a branch name or a commit
     # env_files:
     #   - /srv/dashboard-host/env/server.env
+    # Settings from the settings store, not an env file (OMN-27050): the unit starts the server entry through the host
+    # store reader, which reads each name from the store key <HOST>_OMNIDASH_<NAME> and starts nothing when a name is
+    # unanswered. Replaces env_files and env; names only, never a value.
+    # store_names:
+    #   - OMNIDASH_DATA_SOURCE
+    # registry_root: /srv/dashboard-host/registry
