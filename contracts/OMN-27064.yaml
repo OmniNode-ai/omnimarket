@@ -1,0 +1,38 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-27064"
+title: "Delegation dashboard views apply over an older view shape"
+summary: >-
+  The cloud dev database update failed on migration 0010 of node_projection_delegation because the four dashboard read
+  views already existed in an older column shape. A lexical predecessor, 0009b, drops them while 0010 is not recorded
+  as applied. The ticket's own criteria concern the projection writers' database binding and are not proved here; the
+  criterion below is this change's own.
+delivers: ["AC3"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn27064-views-apply-over-older-shape"
+    statement: >-
+      The four delegation dashboard views apply over an older view shape without dropping a dependent view by cascade.
+    acceptance:
+      - id: "AC3"
+        statement: "AC3: the four delegation dashboard views apply over an older view shape on a scratch Postgres, and the new test fails without the 0009b migration -- falsifier: uv run pytest tests/nodes/test_delegation_dashboard_views_stale_shape_omn27064.py -q"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn27064-views-apply-over-older-shape"
+    description: >-
+      On a scratch Postgres, 0010 applies over the four views in an older shape, 0009b leaves the views alone when 0010
+      is recorded as applied, and a dependent view is refused and never cascaded.
+    source: "manual"
+    binds_ac: ["AC3"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/test_delegation_dashboard_views_stale_shape_omn27064.py -q --no-cov"
+        cwd: "."
