@@ -210,6 +210,7 @@ async def test_ring_a_receipt_that_cannot_be_published_is_not_swallowed(
 
 def test_ring_receipt_topic_is_the_one_the_reader_contract_declares() -> None:
     assert ring_receipt_topic() == read_contract()["ring_receipts"]["topic"]
+    assert ring_receipt_topic() == "onex.evt.omnimarket.overlay-ring-receipt.v1"
 
 
 class _Bus:
