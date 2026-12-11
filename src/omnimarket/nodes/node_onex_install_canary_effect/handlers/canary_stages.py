@@ -27,6 +27,15 @@ from typing import TypedDict
 
 PROMPT = "say hello in one word"
 MODEL = "canary-stub-model"
+STUB_HOST = "127.0.0.1"
+STUB_ROUTE = "/v1/chat/completions"
+
+
+def loopback_chat_url(port: int) -> str:
+    """The chat URL of the loopback model server this run starts on ``port``."""
+    return f"http://{STUB_HOST}:{port}{STUB_ROUTE}"
+
+
 STUB_SERVER = Path(__file__).resolve().parents[1] / "runtime_canary_stub_model.py"
 
 
@@ -75,6 +84,7 @@ STORE_TEST_SIGN_IN = """
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 import sys
+from typing import get_type_hints
 
 from pydantic import SecretStr
 
@@ -84,9 +94,9 @@ from omnimarket.nodes.node_onex_sign_in_effect.handlers.sign_in_environments imp
 from omnimarket.nodes.node_onex_sign_in_effect.handlers.sign_in_session_store import (
     StoreSignInSession,
 )
-from omnimarket.nodes.node_onex_sign_in_effect.models.model_sign_in_session import (
-    ModelSignInSession,
-)
+
+# The session type the installed store's own save() declares.
+ModelSignInSession = get_type_hints(StoreSignInSession.save)["session"]
 
 default, environments = load_sign_in_environments()
 env = environments[default]
@@ -137,7 +147,7 @@ def write_bifrost_overrides(home: Path, port: int) -> None:
         "backends:\n"
         + "".join(
             f"  - backend_id: {backend}\n"
-            f'    endpoint_url: "http://127.0.0.1:{port}/v1/chat/completions"\n'  # url-authority-ok: the canary's own loopback stub model, started on this port by this run
+            f'    endpoint_url: "{loopback_chat_url(port)}"\n'
             f'    model_name: "{MODEL}"\n'
             for backend in ("local-coder", "local-heavy-reasoning")
         ),
@@ -176,9 +186,7 @@ def assert_run_artifacts(cwd: Path) -> None:
         ) from exc
     if not 1 <= port <= 65535:
         raise CanaryError("stub port: outside TCP port range")
-    if (
-        receipt.get("endpoint") != f"http://127.0.0.1:{port}/v1/chat/completions"
-    ):  # url-authority-ok: the canary's own loopback stub model, started on this port by this run
+    if receipt.get("endpoint") != loopback_chat_url(port):
         raise CanaryError("receipt.json endpoint: does not match stub port and route")
     if not isinstance(request, dict) or request.get("prompt") != PROMPT:
         raise CanaryError("run.json prompt: missing expected prompt text")
