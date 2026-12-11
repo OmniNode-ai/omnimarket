@@ -271,3 +271,12 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/ci/test_omn24874_ac_bindings.py -q --no-cov -n 0 -p no:randomly
     cwd: .
+- id: dod-omn24874-synthetic-label-survives-rewrite
+  description: Hosted proxy for AC1. A delegation run stored as experiment (typed synthetic provenance) stays experiment when a later terminal for the same correlation carries no provenance and folds to the default real, in the sync and the deployed async writer (unit tests, and a real-Postgres test where a database is reachable), so the Runs list labels the synthetic row synthetic and the tenant totals do not count it; a later fixture seed still wins. Fails at the merge base, where the rewrite stores real. The live r8 reading is taken after the fix runs on the dev runtime.
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/test_omn24874_synthetic_label_survives_canonical_terminal.py -q --no-cov -n 0 -p no:randomly
+    cwd: .

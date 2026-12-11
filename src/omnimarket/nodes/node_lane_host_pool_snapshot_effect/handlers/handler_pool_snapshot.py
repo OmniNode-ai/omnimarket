@@ -40,6 +40,7 @@ from omnimarket.nodes.node_lane_host_pool_snapshot_effect.handlers.pool_snapshot
     ACCOUNTS_UNREAD_PREFIX,
 )
 from omnimarket.nodes.node_lane_host_pool_snapshot_effect.handlers.snapshot_errors import (
+    PoolSnapshotReadTimedOutError,
     PoolSnapshotSourceError,
 )
 from omnimarket.nodes.node_lane_host_pool_snapshot_effect.models.model_pool_snapshot import (
@@ -304,8 +305,19 @@ class HandlerPoolSnapshot:
                     "host table is empty",
                 )
 
+            lanes_source_name = self._lanes_source.name
             try:
                 lanes = lanes_read.result()
+            except PoolSnapshotReadTimedOutError as exc:
+                # One timed-out open-claims read keeps the last good open claims, the previous record's per-host counts, while that
+                # record is still inside the freshness bound; with none, the pass ends failed as before (OMN-27381).
+                last_good = self._last_good_lanes(read_at)
+                if last_good is None:
+                    return self._fail(
+                        request, EnumPoolSnapshotFailureReason.LANES_UNREAD, str(exc)
+                    )
+                lanes = last_good
+                lanes_source_name = f"{lanes_source_name}(last-good-open-claims)"
             except PoolSnapshotSourceError as exc:
                 return self._fail(
                     request, EnumPoolSnapshotFailureReason.LANES_UNREAD, str(exc)
@@ -334,7 +346,7 @@ class HandlerPoolSnapshot:
                 [
                     self._advertisement_source.name,
                     self._host_table_source.name,
-                    self._lanes_source.name,
+                    lanes_source_name,
                     self._accounts_source.name,
                 ]
             ),
@@ -366,6 +378,19 @@ class HandlerPoolSnapshot:
             status=EnumPoolSnapshotStatus.WRITTEN,
             record=record,
         )
+
+    def _last_good_lanes(self, read_at: datetime) -> dict[str, int] | None:
+        """The previous record's running lanes per host when it is within the freshness bound, else None."""
+        try:
+            previous = self._store.read_record()
+        except PoolSnapshotSourceError:
+            return None
+        if previous is None:
+            return None
+        age = (read_at - previous.read_at).total_seconds()
+        if age < 0 or age > self._overlay.snapshot_max_age_seconds:
+            return None
+        return {row.host: row.running_lanes for row in previous.hosts}
 
     def _publish(self, topic: str, event: BaseModel) -> str | None:
         """Publish through the injected transport; the error text when it refuses, else None."""
