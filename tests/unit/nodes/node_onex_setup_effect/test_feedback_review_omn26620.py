@@ -80,7 +80,7 @@ async def test_the_dashboard_key_says_how_it_went(
     fail: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(cli_tui, "_notify_after_seconds", lambda: 0.0)
-    the_app = sup.app(_Dashboard(fail=fail, delay=4.0))
+    the_app = sup.app(_Dashboard(fail=fail, delay=0.6))
     async with the_app.run_test(size=(120, 34), notifications=True) as pilot:
         await sup.start(pilot)
         await sup.command(pilot, "dashboard")
@@ -95,20 +95,19 @@ async def test_the_dashboard_key_says_how_it_went(
         # wait for the terminal notification, however loaded the runner is (a
         # fixed pause read the screen before a starved timer had written it)
         deadline = asyncio.get_running_loop().time() + 15.0
-        # A toast times out, and the terminal notification and the toast do not
-        # come in a fixed order (the failure toast is raised after it, the done
-        # toast before it), so keep the toast text when it is on screen rather
-        # than reading it after the wait, when a starved runner has expired it.
-        said = ""
-        while True:
-            said = _toasts(the_app) or said
-            heard = f"]777;notify;onex;{word}: Dashboard start" in "".join(written)
-            if heard and said:
-                break
+        while f"]777;notify;onex;{word}: Dashboard start" not in "".join(written):
             if asyncio.get_running_loop().time() >= deadline:
                 break
-            await pilot.pause(0.05)
-        said = _toasts(the_app) or said
+            await pilot.pause(0.1)
+        await sup.settle(pilot, 20)
+        # the toast is a separate timer from the terminal notification: wait for
+        # it too, so a starved runner does not read the screen before it is up
+        while not _toasts(the_app).strip():
+            if asyncio.get_running_loop().time() >= deadline:
+                break
+            await pilot.pause(0.1)
+
+        said = _toasts(the_app)
         assert ("✓" in said) is not fail, said
         assert said, "no toast"
         out = "".join(written)

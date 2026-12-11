@@ -139,6 +139,8 @@ class ModelAttemptFact(BaseModel):
     size_band: str | None = None
     #: The host that served the attempt, from the attempt record's lineage; None when the record names none.
     host: str | None = None
+    #: The model the attempt's record names as the one that answered; None when the record names none.
+    model_id: str | None = None
 
 
 class ModelLegOutcome(BaseModel):
@@ -156,6 +158,8 @@ class ModelLegOutcome(BaseModel):
     attempts: tuple[ModelAttemptFact, ...]
     #: The run's total spend as the terminal's metrics report it.
     cost_usd: float = 0.0
+    #: The model the terminal names as the one that answered; None when it names none.
+    model_name: str | None = None
     #: Budget evidence of the terminal: where the ceiling came from, the ceiling the run was held to, what was asked and, on a
     #: refusal before dispatch, the refusal's reason.
     budget_source: str | None = None
@@ -247,6 +251,8 @@ class ScriptedLegTransport:
                     request,
                     content=self._answers[request.endpoint_ref],
                     cost_usd=rung.scripted_cost_usd,
+                    # A real endpoint names the model that served the answer; the scripted one names the rung's model.
+                    served_model_id=rung.model_id,
                 )
             failure = (
                 _class_for_scripted_status(rung.status_code or 503)
@@ -271,6 +277,7 @@ def _result(
     failure: EnumDelegationFailureClass | None = None,
     status: int | None = None,
     cost_usd: Decimal = Decimal("0"),
+    served_model_id: str | None = None,
 ) -> ModelLlmDelegationCallResult:
     failed = failure is not None
     return ModelLlmDelegationCallResult(
@@ -290,6 +297,7 @@ def _result(
         if cost_usd > 0
         else EnumCostBasis.UNKNOWN,
         http_status=status,
+        served_model_id=served_model_id,
         failure_class=failure,
         error_message=f"scripted {failure.value}" if failure is not None else None,
     )
@@ -512,10 +520,12 @@ def run_leg(
                     else None
                 ),
                 host=attempt.host,
+                model_id=attempt.model_id or None,
             )
             for attempt in response.attempts
         ),
         cost_usd=response.metrics.cost_usd,
+        model_name=response.model_name or None,
         budget_source=response.budget_source,
         budget_ceiling_seconds=(
             evidence.task_class_timeout_ceiling_seconds

@@ -405,6 +405,7 @@ class ModelOpenPrSummary(BaseModel):
     is_draft: bool
     merge_state_status: str
     review_decision: str | None = None
+    head_ref: str
 
 
 class ModelOpenPrsResult(BaseModel):

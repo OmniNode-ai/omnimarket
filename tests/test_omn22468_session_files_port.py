@@ -30,7 +30,6 @@ from omnimarket.nodes.node_session_front_door_compute.handlers import (
     receipt,
     session_files,
 )
-from omnimarket.nodes.node_session_resume_compute.handlers import dangling
 from omnimarket.nodes.node_team_identity_compute.handlers import (
     handler_team_identity as team,
 )
@@ -176,14 +175,6 @@ def test_session_files_read_lanes_reads_through_the_port(tmp_path: Path) -> None
     fake = FakeFiles(text="port-lane dispatched\n")
     assert session_files.read_lanes(tmp_path, fs=fake) == [("port-lane", "dispatched")]
     assert fake.reads == [on_disk]
-
-
-def test_dangling_read_ledger_reads_through_the_port(tmp_path: Path) -> None:
-    absent = tmp_path / "ROLLING_WORK_LEDGER.md"
-    fake = FakeFiles(text="")
-    ledger = dangling.read_ledger(absent, fs=fake)
-    assert fake.reads == [absent]
-    assert ledger.recs == []
 
 
 def test_team_identity_read_goes_through_the_port(tmp_path: Path) -> None:

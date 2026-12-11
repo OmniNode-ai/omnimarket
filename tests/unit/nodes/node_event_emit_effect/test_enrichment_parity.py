@@ -536,10 +536,10 @@ def test_every_registered_event_partition_key_field_resolves() -> None:
 
 
 def test_fan_out_topics_carry_different_payloads(tmp_path: Path) -> None:
-    """prompt.submitted's evt topic is strip_prompt'd; its cmd topic is not.
+    """prompt.submitted fans out to two topics, each with its own payload copy.
 
-    A single shared payload for both topics -- the pre-OMN-16048 shape --
-    cannot represent this.
+    Since OMN-27212 neither is redacted; each topic still gets its own
+    enriched copy.
     """
     handler, adapter = _handler(tmp_path)
     handler.handle(
@@ -559,19 +559,9 @@ def test_fan_out_topics_carry_different_payloads(tmp_path: Path) -> None:
     assert isinstance(evt, dict)
 
     assert cmd["prompt"] == "hello world"  # untransformed rule
-    assert "prompt" not in evt  # dropped: never_capture
-    # OMN-17209 replaced strip_prompt here with the contract-resolved
-    # redact_capture. The two properties this test exists for are unchanged --
-    # the two fan-out topics of one event carry DIFFERENT payloads, and the
-    # prompt does not reach the observability topic. Two things did change,
-    # both declared in contracts/capture_redaction.yaml: prompt_preview is now
-    # reduced to its shape rather than truncated to 100 chars (OMN-16019 named
-    # the preview as the residual disclosure surface), and prompt_length is
-    # still derived from the dropped prompt, now via a declared derivation
-    # rather than a hardcoded branch inside the transform.
-    assert evt["prompt_length"] == len("hello world")
-    assert evt["prompt_preview"] == {"type": "str", "length": len("hello")}
-    assert evt["redaction_state"] == "redacted"
+    # OMN-27212: the evt topic carries the full payload too, no redaction.
+    assert evt["prompt"] == "hello world"
+    assert evt["prompt_preview"] == "hello"
 
 
 def test_strip_body_transform_matches_daemon() -> None:
@@ -621,9 +611,8 @@ def test_transform_registry_covers_every_declared_registry_transform() -> None:
 
 def test_resolved_topics_carry_their_transform_name() -> None:
     topics = {t.topic: t.transform_name for t in resolve_event_type("prompt.submitted")}
-    # OMN-17209: strip_prompt on this rule was superseded by the
-    # contract-resolved redact_capture (contracts/capture_redaction.yaml).
-    assert topics["onex.evt.omniclaude.prompt-submitted.v1"] == "redact_capture"
+    # OMN-27212: no redaction on the hook topics; the route is passthrough.
+    assert topics["onex.evt.omniclaude.prompt-submitted.v1"] == "passthrough"
 
 
 # ---------------------------------------------------------------------------
