@@ -147,6 +147,8 @@ def test_check_change_scan_ledger_read_defaults_read_through_the_process_login()
     asked: list[dict[str, object]] = []
 
     def query(request: dict[str, object], timeout_s: float) -> dict[str, object]:
+        if "kinds" not in request:
+            return _answer()  # the watermark read: no freshness, so the window is read
         asked.append(request)
         kinds = request["kinds"]
         assert isinstance(kinds, list)

@@ -125,6 +125,9 @@ from omnimarket.nodes.node_llm_delegation_call_effect.handlers import (
     anthropic_messages,
     transport,
 )
+from omnimarket.nodes.node_llm_delegation_call_effect.handlers.credential_failover import (
+    run_across_credentials,
+)
 from omnimarket.nodes.node_llm_delegation_call_effect.handlers.read_only_file_tools import (
     ReadOnlyFileTools,
     run_tool_loop,
@@ -883,6 +886,14 @@ class HandlerLlmDelegationCall:
         same customer route asking its own provider which model it offers. A
         house route (house-shaped reference) is never touched.
         """
+        if request.credential_refs:
+            # OMN-27099: ordered keys for one backend, tried inside this request.
+            return run_across_credentials(
+                request,
+                lambda slot_request: self._execute_call_attempts(
+                    slot_request, endpoint_url, event_publisher
+                ),
+            )
         byok = self._customer_byok_row(request, endpoint_url)
         if byok is None:
             return self._execute_call_once(request, endpoint_url, event_publisher)

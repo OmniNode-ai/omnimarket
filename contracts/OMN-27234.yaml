@@ -1,0 +1,59 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-27234"
+title: "A limit-bounded work ledger rows query reads only the newest rows; the held window reads keep the most used shape"
+summary: >-
+  The work ledger query node answers a rows query that names a limit and no other filter from the newest rows in the store,
+  never the whole window, and its held whole-window reads evict the shape used least recently. This does not deliver the
+  ticket's AC1 (the onset bisect), which stays unbound.
+delivers: ["AC2", "AC3"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn27234-newest-rows"
+    statement: >-
+      A limit-bounded rows query reads only the newest rows, and the held window reads keep the most used shape.
+    acceptance:
+      - id: "AC2"
+        statement: "AC2: a rows query with limit=N and no other filter reads at most N rows from the store -- falsifier: a 140000 row fixture with limit=1 asserts at most 1 row was read"
+      - id: "AC3"
+        statement: "AC3: a held whole-window read that is asked again is not evicted by a new shape before one used less recently -- falsifier: a cache test asserts the asked shape survives a third shape"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn27234-limit-reads-newest-rows"
+    description: >-
+      A limit=1 and a limit=25 rows query against a 140000 row fixture hand back at most that many rows from the store; a lane
+      filtered query still reads the window. The test file does not exist at the merge base.
+    source: "manual"
+    execution_scope: "hosted_and_local"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/nodes/node_work_ledger_query_effect/test_limit_bounded_rows_read.py -q --no-cov"
+        cwd: "."
+  - id: "dod-omn27234-hot-shape-kept"
+    description: >-
+      A held whole-window read that hits its hold is not evicted by a new shape ahead of one used less recently.
+    source: "manual"
+    execution_scope: "hosted_and_local"
+    binds_ac: ["AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/nodes/node_work_ledger_query_effect/test_read_cache_recency_omn27234.py -q --no-cov"
+        cwd: "."
+  - id: "dod-omn27234-integration-proof"
+    description: >-
+      On a lab host, at the pushed sha, the limit bounded read and read cache tests run (hosted CI holds no lab bus, so only the
+      local Done gate runs this unbound check). It binds no acceptance criterion; the Lab line of the pull request carries the reading.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-27234 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_work_ledger_query_effect/test_limit_bounded_rows_read.py tests/unit/nodes/node_work_ledger_query_effect/test_read_cache_recency_omn27234.py -q --no-cov"
+        cwd: "."

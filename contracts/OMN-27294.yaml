@@ -1,0 +1,36 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-27294"
+title: "omnimarket CI: postgres service health check runs as the postgres user"
+summary: >-
+  Every workflow postgres service starts its health check as pg_isready -U postgres, so postgres no longer logs
+  a role root error every health interval into the job log.
+delivers: ["AC1"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn27294-pg-isready-user"
+    statement: >-
+      Every workflow postgres service health check names the postgres user.
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: every workflow's postgres service uses pg_isready -U postgres -- falsifier: a Split job log still holds \"role root does not exist\""
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn27294-pg-isready-names-postgres-user"
+    description: >-
+      Every postgres service in every workflow runs pg_isready with -U postgres; the test fails at the merge base for all
+      four services (ci.yml twice, nightly-full-suite.yml, omn20025-ac1-postgres-proof.yml).
+    source: "manual"
+    execution_scope: "hosted_and_local"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/test_workflow_postgres_health_user_omn27294.py -q --no-cov"
+        cwd: "."

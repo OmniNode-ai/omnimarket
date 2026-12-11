@@ -29,6 +29,8 @@ class EnumRefusalReason(StrEnum):
     OVER_CAPACITY = "over_capacity"
     MISSING_TOOLS = "missing_tools"
     HOST_TABLE = "host_table"
+    #: A unit declared the gh-login need (OMN-27153): a defect, refused on every host.
+    GH_LOGIN_DEFECT = "gh_login_defect"
 
 
 class ModelHostVerdict(BaseModel):

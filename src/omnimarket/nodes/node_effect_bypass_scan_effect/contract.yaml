@@ -119,6 +119,8 @@ config:
       gh_cli:
         - '(?:^|[\s"''`(=;&|])gh\s+(?:pr|api|run|issue|repo|workflow|search|variable|secret|release|label|auth|ruleset)\b'
         - '["'']gh["'']\s*,'
+        # OMN-27153: the gh binary named through a constant is the same call as the bare word.
+        - '^\s*\w+\s*(?::\s*[\w\[\]., |]+)?=\s*["'']gh["'']\s*$'
       github_api:
         - 'api\.github\.com|uploads\.github\.com|raw\.githubusercontent\.com'
       git_remote:

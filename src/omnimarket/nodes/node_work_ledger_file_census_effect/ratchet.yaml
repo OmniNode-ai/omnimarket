@@ -89,8 +89,6 @@ files:
     src/omnimarket/nodes/node_host_installer_registry_units/contract.yaml: 5
     src/omnimarket/nodes/node_host_installer_registry_units/handlers/handler_registry_units.py: 2
     src/omnimarket/nodes/node_host_reading_effect/overlay.example.yaml: 4
-    src/omnimarket/nodes/node_retention_cleanup/contract.yaml: 1
-    src/omnimarket/nodes/node_session_resume_compute/handlers/dangling.py: 1
     src/omnimarket/nodes/node_work_ledger_copy_effect/overlay.example.yaml: 2
     src/omnimarket/nodes/node_work_ledger_file_census_effect/overlay.example.yaml: 3
     tests/fixtures/context_compaction/manifest.yaml: 8
@@ -142,13 +140,12 @@ files:
     tests/nodes/node_session_resume_compute/test_golden_chain_session_resume_compute.py: 1
     tests/nodes/node_session_resume_compute/test_member_session_resume.py: 2
     tests/nodes/test_file_retention_archive_safety.py: 1
-    tests/nodes/test_omn17427_file_retention.py: 3
+    tests/nodes/test_omn17427_file_retention.py: 2
     tests/session_front_door_machine.py: 4
     tests/test_golden_chain_board_truth_reconcile_effect.py: 1
     tests/test_golden_chain_relay_effect.py: 1
     tests/test_golden_chain_work_ledger_query.py: 1
     tests/test_host_reconcile_effect.py: 1
-    tests/test_omn22468_session_files_port.py: 1
     tests/unit/clone_dirty_converge/test_canonical_clone_dirty_converge.py: 2
     tests/unit/handlers/test_work_ledger_roll_boundary.py: 4
     tests/unit/nodes/node_context_source_ledger_effect/test_context_source_ledger.py: 2
@@ -173,5 +170,5 @@ ratchet:
   omniclaude: 45
   omnidash: 0
   omniintelligence: 0
-  omnimarket: 82
+  omnimarket: 79
   omnimemory: 0
