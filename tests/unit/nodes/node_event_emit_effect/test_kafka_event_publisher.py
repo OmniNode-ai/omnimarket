@@ -195,10 +195,11 @@ def test_capture_handler_serializes_post_redaction_identity_on_first_publish(
 
     result = handler.handle(
         ModelEmitRequest(
-            event_type="tool.executed",
+            event_type="skill.started",
             payload={
-                "session_id": "header-session",
-                "tool_name": "Read",
+                "run_id": "header-run",
+                "skill_name": "x",
+                "correlation_id": "c-1",
                 "details": {"b": "\u03b1", "a": [1, True]},
             },
         )

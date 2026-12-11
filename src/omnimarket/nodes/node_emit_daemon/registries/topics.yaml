@@ -29,8 +29,8 @@ events:
     fan_out:
       - topic: "onex.evt.omniclaude.session-started.v1"
         tier: telemetry
-        transform: redact_capture
-        description: "Contract-redacted session start telemetry (OMN-16979)"
+        transform: passthrough
+        description: "Full session start payload, no redaction (OMN-27212)"
     partition_key_field: session_id
     required_fields: [session_id]
 
@@ -38,8 +38,8 @@ events:
     fan_out:
       - topic: "onex.evt.omniclaude.session-ended.v1"
         tier: telemetry
-        transform: redact_capture
-        description: "Contract-redacted session end telemetry (OMN-16979)"
+        transform: passthrough
+        description: "Full session end payload, no redaction (OMN-27212)"
     partition_key_field: session_id
     required_fields: [session_id]
 
@@ -72,13 +72,12 @@ events:
         description: "Full prompt to intelligence service for analysis"
       - topic: "onex.evt.omniclaude.prompt-submitted.v1"
         tier: telemetry
-        # OMN-17209: the capture-redaction contract supersedes strip_prompt on
-        # this rule. strip_prompt kept the 100-char preview, which OMN-16019
-        # named as the disclosure surface; the contract reduces it to a shape.
-        # The posture is declared in
-        # node_event_emit_effect/contracts/capture_redaction.yaml, per topic.
-        transform: redact_capture
-        description: "Contract-redacted prompt telemetry (OMN-17209)"
+        # OMN-27212 (operator RULING 2026-12-04T18:43:06Z, amended
+        # 2026-12-06T22:19:23Z): every hook event is captured with its full
+        # payload and there is no redaction step, so the prompt crosses as
+        # journalled.
+        transform: passthrough
+        description: "Full prompt payload, no redaction (OMN-27212)"
     partition_key_field: session_id
     required_fields: [prompt_preview, session_id]
 
@@ -89,11 +88,11 @@ events:
     fan_out:
       - topic: "onex.evt.omniclaude.tool-executed.v1"
         tier: telemetry
-        # OMN-17209: previously no transform at all. This topic is one of the
-        # two OMN-16979 widens onto the cloud relay, so it crosses the trust
-        # boundary and needs a declared capture posture, not an omitted one.
-        transform: redact_capture
-        description: "Contract-redacted tool telemetry (OMN-17209)"
+        # OMN-27212 (operator RULING 2026-12-04T18:43:06Z, amended
+        # 2026-12-06T22:19:23Z): the full tool payload crosses as journalled,
+        # with no redaction step.
+        transform: passthrough
+        description: "Full tool payload, no redaction (OMN-27212)"
     partition_key_field: session_id
     required_fields: [tool_name, session_id]
 

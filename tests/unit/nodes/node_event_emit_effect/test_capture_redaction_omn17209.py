@@ -692,6 +692,11 @@ RAW_CAPTURE_TOPICS = frozenset(
     {
         "onex.evt.omniclaude.hook-event.v1",
         "onex.cmd.omniintelligence.content-captured.v1",
+        # OMN-27212: hook events cross with their full payload, no redaction.
+        "onex.evt.omniclaude.session-started.v1",
+        "onex.evt.omniclaude.session-ended.v1",
+        "onex.evt.omniclaude.prompt-submitted.v1",
+        "onex.evt.omniclaude.tool-executed.v1",
     }
 )
 
