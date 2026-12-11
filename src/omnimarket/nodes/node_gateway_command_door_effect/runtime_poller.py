@@ -209,14 +209,14 @@ def main(
 
     Every value is the runtime's own configuration and is read from the environment: the door's base URL, the file the
     bearer token is read from (never an argument, which ``ps`` shows), the runtime id and the tenant. The model call is
-    ``HandlerDelegationStepCall``, so the runtime's own model list and routing answer each step. ``--once`` polls until
+    ``DelegationStepCall``, so the runtime's own model list and routing answer each step. ``--once`` polls until
     one command has been handled (or the wait lapses once with none) and exits; without it the poller runs until stopped.
     """
     import argparse
     from pathlib import Path
 
     from omnimarket.nodes.node_gateway_command_door_effect.delegation_step import (
-        HandlerDelegationStepCall,
+        DelegationStepCall,
     )
 
     env = os.environ if environ is None else environ
@@ -239,7 +239,7 @@ def main(
     token = Path(env["GATEWAY_DOOR_TOKEN_FILE"]).read_text(encoding="utf-8").strip()
     poller = RuntimePoller(
         transport=HttpDoorTransport(env["GATEWAY_DOOR_URL"], token),
-        delegation=HandlerDelegationStepCall(),
+        delegation=DelegationStepCall(),
         runtime_id=env["GATEWAY_RUNTIME_ID"],
         tenant_id=env["GATEWAY_TENANT_ID"],
         wait_s=float(env.get("GATEWAY_POLL_WAIT_S", "20")),
