@@ -64,7 +64,7 @@ def pool(tmp: Path, reader: FakeReader) -> HandlerClaudeTokenPool:
         store=LocalByokCredentialStore(db_path=tmp / "store" / "e.sqlite"),
         token_reader=reader,
         status_path=tmp / "cache" / "claude-token-pool.json",
-        host="h202",
+        host="host-a",
     )
 
 
