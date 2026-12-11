@@ -107,6 +107,10 @@ def _token(text: str) -> str:
     return "-".join(part for part in out.split("-") if part)[:80] or "unknown"
 
 
+# The query node's refusal of an answer over its bound (work_ledger_answer_bound), as the point read carries it.
+_ANSWER_BOUND = re.compile(
+    r"the rows answer would be \d+ bytes against the bound of (?P<bound>\d+) bytes"
+)
 _RULING_LOOKUPS = frozenset({EnumReaderQuery.RULING_SINCE, EnumReaderQuery.RULING_ON})
 # A refusal the node names, carried through the bus client's message (OMN-18645).
 _REFUSED = re.compile(r"refused the request: (?P<why>.+)$", re.S)
@@ -235,7 +239,13 @@ class HandlerWorkLedgerReader:
             and self._overlay.range_max_pages is not None
         ):
             max_pages = self._overlay.range_max_pages
-        for _ in range(max_pages):
+        # A page the node refuses for its answer bound is asked again at half the rows from the same cursor, and the
+        # smaller page is kept for the rest of the window, so no single answer passes the bound (OMN-27273). A
+        # refused ask is not a page: it does not count against max_pages.
+        page_size = self._overlay.page_size_by_query.get(
+            request.query, self._overlay.page_size
+        )
+        while len(pages) < max_pages:
             page = self._read.read(
                 ModelPointQuery(
                     query="rows" if is_rows else request.query.value,
@@ -255,15 +265,23 @@ class HandlerWorkLedgerReader:
                     ),
                     kinds=request.kinds,
                     term=request.term,
-                    page_size=self._overlay.page_size_by_query.get(
-                        request.query, self._overlay.page_size
-                    ),
+                    page_size=page_size,
                     cursor=cursor,
                     lines_only=self._overlay.rows_lines_only and is_rows,
                 )
             )
             if page.error is not None:
-                return page
+                over = _ANSWER_BOUND.search(page.error)
+                if over is None:
+                    return page
+                if page_size <= 1:
+                    return ModelPointAnswer(
+                        error=(
+                            f"read-page-over-answer-bound:one row passes the bound of {over['bound']} bytes"
+                        )
+                    )
+                page_size //= 2
+                continue
             pages.append(page)
             cursor = page.next_cursor
             if cursor is None:

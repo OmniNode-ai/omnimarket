@@ -7,7 +7,7 @@ summary: >-
   The command ledger read source reads the two halves of a window the read node refuses for its answer bound and merges
   them in order without duplicates. A window still refused at the smallest size the source cuts now fails with a typed
   error naming the window, where it used to fail with the bare refusal class.
-delivers: ["AC2"]
+delivers: ["AC1", "AC2"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -16,6 +16,8 @@ requirements:
     statement: >-
       A refused window is read as two halves and merged; a window refused at the smallest size is a typed error naming it.
     acceptance:
+      - id: "AC1"
+        statement: "AC1: a command ledger read refused with the answer-bound text splits the window in two and returns the merged rows of both halves, in order and without duplicates -- falsifier: uv run pytest tests -q -k ledger_read_halves_refused_window fails at the merge base and passes on the fix"
       - id: "AC2"
         statement: "AC2: a window that still refuses at the smallest allowed size fails with a typed error naming the window, never a hang or an empty answer -- falsifier: uv run pytest tests -q -k ledger_read_smallest_window_refusal"
 evidence_requirements: []
@@ -32,6 +34,16 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/nodes/node_reading_writer_effect/test_command_read_bound_split_omn27086.py -q --no-cov -n 0 -p no:randomly -k ledger_read_smallest_window_refusal"
+        cwd: "."
+  - id: "dod-omn27273-reader-pages-under-bound"
+    description: >-
+      A reader window of 1573206 bytes of rows, the recorded live size, is read in pages whose every answer is under the
+      917516 byte bound: a page the node refuses is asked again at half the rows and the smaller page is kept. Red at the merge base.
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/nodes/node_work_ledger_reader_effect/test_reader_pages_under_answer_bound_omn27273.py -q --no-cov -n 0 -p no:randomly -k ledger_read_halves_refused_window"
         cwd: "."
   - id: "dod-omn27273-integration-proof"
     description: >-
