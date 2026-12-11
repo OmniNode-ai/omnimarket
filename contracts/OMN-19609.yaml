@@ -242,3 +242,11 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/nodes/node_session_resume_compute/test_trigger_declaration.py -q -n 0 --no-cov --tb=line"
         cwd: "."
+  - id: "dod-omn19609-l13-fenced-handover-fence-seq"
+    description: "Plan task L13, the handover: the serve fences new commands with a retry receipt, waits for every in-flight append, records fence_seq (the highest committed ledger_seq), drains the unpublished accepted rows through it, refuses unless the file's last row is the table's row at fence_seq, then switches authority; a local append of a read-only export exits 65 naming the rule. The handover test sends commands throughout the fence with one append in flight and one accepted row unpublished, and every command ends with one row and one receipt. The test file is new to this pull request and fails at the merge base, where it cannot import the refusal rule. This change delivers none of AC1 to AC5 of the ledger publisher; it is evidence of its own for the handover. binds_ac only pins the live labels, as the parity unit item does, because the repo evidence gate reads only items that carry a binding; it proves none of them."
+    source: "manual"
+    binds_ac: ["AC1", "AC2", "AC3", "AC4", "AC5"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest src/omnimarket/nodes/node_work_ledger_append_effect/tests/test_fence_seq_handover.py src/omnimarket/nodes/node_work_ledger_append_effect/tests/test_fenced_flip.py tests/unit/work_ledger_bus/test_database_only_flip.py -q -n 0 --no-cov --tb=line -k 'fence or handover or append_refused or flip'"
+        cwd: "."
