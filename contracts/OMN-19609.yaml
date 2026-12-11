@@ -239,3 +239,6 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/nodes/node_session_resume_compute/test_session_resume_ledger_via_bus.py -q -n 0 --no-cov --tb=line"
         cwd: "."
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_session_resume_compute/test_trigger_declaration.py -q -n 0 --no-cov --tb=line"
+        cwd: "."
