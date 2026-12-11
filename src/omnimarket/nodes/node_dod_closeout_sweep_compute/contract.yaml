@@ -115,6 +115,8 @@ inputs:
   scope_overlay: {type: object, required: false, description: "scope_bundle, pr_rows, refuse_binding: the overlay (rank rules, no-contract reserve, caps, eligible states, the PR repositories with their default branches); absent loads this node's overlay.yaml."}
   scope_examined: {type: object, required: false, description: "scope_bundle: what was recorded of each ticket's last selection ({id: {examined_at, key, streak}}); the ranking uses the time, and a ticket whose recorded key reads unchanged for the overlay's number of selections is held (OMN-23282)."}
   scope_now: {type: str, required: false, description: "scope_bundle: the instant of this selection; given, the result returns scope_examined_next, the memory after it (OMN-23282)."}
+  scope_refusals: {type: list, required: false, description: "scope_bundle: the refusals the previous run reached ({id, signature}); each is recorded in the memory against the ticket's description hash and contract state, and a ticket whose recorded refusal still reads against the same state is held, comment or no comment (OMN-20521)."}
+  prior_signature: {type: str, required: false, description: "decide_ticket: the signature of the refusal already commented on the ticket; a refusal with the same signature is not commented again (OMN-20521)."}
   pr_tickets: {type: list, required: false, description: "pr_rows: the ticket ids to report on."}
   pr_subjects: {type: object, required: false, description: "pr_rows: repository name -> the squash-merge subjects on its own default branch (the overlay's pr_repositories); a repository the caller could not read is absent, and is named in unread_repositories."}
   pr_watcher_state: {type: object, required: false, description: "pr_rows: the PR watcher's state, read fresh; absent means it was not read and every row carries pr_watcher_error."}
@@ -166,6 +168,8 @@ outputs:
   scope_examined_next: {type: object, description: "scope_bundle: the memory after this selection, for the tickets in scope only; absent when scope_now was not given (OMN-23282)."}
   pr_rows: {type: list, description: "pr_rows: one {id, merged, open, error} per ticket, input order."}
   unread_repositories: {type: list, description: "pr_rows: overlay repositories whose merge subjects were not given."}
+  comment_due: {type: bool, description: "decide_ticket: false when the refusal carries the signature already commented, so comment_text is absent (OMN-20521)."}
+  read_failure: {type: bool, description: "completion: true when the run selected no ticket after a deferred backlog; the rows carry a read-failure STATUS and the TERMINAL names outcome=read-failure, never a zero-flip reading (OMN-20521)."}
   decision: {type: str, enum: [done, open]}
   ticket_unmet: {type: list}
   needs_amendment: {type: bool}
@@ -196,4 +200,4 @@ metadata:
   description: DoD closeout sweep decisions
   author: OmniNode Team
   created: "2026-10-09"
-  related_tickets: [OMN-20675]
+  related_tickets: [OMN-20675, OMN-20521]
