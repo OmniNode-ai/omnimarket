@@ -41,7 +41,7 @@ def _request(
         if emit_minutes is None
         else (
             ModelHookInstallObservedEvent(
-                host="h101",
+                host="host-a",
                 actor=tool,
                 hook_event_name="SessionStart",
                 emitted_at=T0 + timedelta(minutes=emit_minutes),
@@ -51,7 +51,7 @@ def _request(
     return ModelHookInstallEmissionRequest(
         installs=(
             ModelHookInstallDeclared(
-                host="h101",
+                host="host-a",
                 tool=tool,
                 last_session_at=session,
             ),
@@ -68,9 +68,9 @@ def test_session_ran_and_nothing_emitted_for_30_minutes_alerts_with_host_and_too
 ):
     result = HandlerHookInstallEmission().handle(_request(5, None))
     assert len(result.alerts) == 1
-    assert result.alerts[0].host == "h101"
+    assert result.alerts[0].host == "host-a"
     assert result.alerts[0].tool == "codex"
-    assert "h101" in result.alert_text
+    assert "host-a" in result.alert_text
     assert "codex" in result.alert_text
 
 

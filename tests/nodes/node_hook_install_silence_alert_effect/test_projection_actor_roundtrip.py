@@ -126,7 +126,7 @@ def _wire(actor: Actor, sequence: int | None = None) -> dict[str, Any]:
     )
     event.update(
         actor=actor,
-        host="h101",
+        host="host-a",
         event_id=str(uuid4()),
         emitted_at=(NOW - timedelta(minutes=80)).isoformat(),
     )
@@ -156,7 +156,7 @@ def test_wire_actor_survives_runtime_writer_and_reader(
     _, writer, reader = projection
     assert writer.handle(_wire(actor))["event_inserted"] is True
     (event,) = reader.read(NOW - timedelta(hours=4))
-    assert (event.host, event.actor) == ("h101", actor)
+    assert (event.host, event.actor) == ("host-a", actor)
 
 
 @pytest.mark.parametrize("codex_emits", [False, True])
@@ -171,7 +171,7 @@ def test_projected_claude_cannot_hide_a_silent_codex(
         ModelHookInstallEmissionRequest(
             installs=tuple(
                 ModelHookInstallDeclared(
-                    host="h101",
+                    host="host-a",
                     tool=tool,
                     last_session_at=NOW - timedelta(minutes=90),
                 )
@@ -188,7 +188,7 @@ def test_projected_claude_cannot_hide_a_silent_codex(
         )
     )
     assert [(alert.host, alert.tool) for alert in result.alerts] == (
-        [] if codex_emits else [("h101", "codex")]
+        [] if codex_emits else [("host-a", "codex")]
     )
 
 
