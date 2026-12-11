@@ -54,6 +54,12 @@ _REMOTE_LANE_HANDLER = (
 # selector's 1800 s bound, so every contract change there took the full suite and the two tests that
 # need the narrowed path failed on dev. A node nothing else imports keeps the margin as tests are added.
 _NARROWING_CONTRACT = "src/omnimarket/nodes/node_merge_sweep_effect/contract.yaml"
+# The same node's handler, for the tests that assert the narrowed path on a handler change; the
+# remote-lane compute handler's selection sat 0.7 s under the bound and tipped over with added tests.
+_NARROWING_HANDLER = (
+    "src/omnimarket/nodes/node_merge_sweep_effect/handlers/"
+    "handler_merge_sweep_lane_run.py"
+)
 
 
 def _adjacency_with_unit_rule(tmp_path: Path, enabled: bool) -> Path:
@@ -520,7 +526,7 @@ def test_node_change_still_selects_the_cross_node_reach_in_test() -> None:
     """
     sel = compute_selection(
         changed_files=[
-            "src/omnimarket/nodes/node_remote_lane_compute/handlers/handler_remote_lane_placement.py",
+            _NARROWING_HANDLER,
         ],
         adjacency_path=ADJACENCY_PATH,
         ref_name="jonah/feature",
@@ -547,7 +553,7 @@ def test_node_change_still_selects_the_contract_binding_test() -> None:
     """
     sel = compute_selection(
         changed_files=[
-            "src/omnimarket/nodes/node_remote_lane_compute/handlers/handler_remote_lane_placement.py",
+            _NARROWING_HANDLER,
         ],
         adjacency_path=ADJACENCY_PATH,
         ref_name="jonah/feature",
@@ -598,7 +604,7 @@ def test_node_handler_change_does_not_select_the_node_inventory_test() -> None:
     inventory test's recorded time is not added to every narrowed selection."""
     sel = compute_selection(
         changed_files=[
-            "src/omnimarket/nodes/node_remote_lane_compute/handlers/handler_remote_lane_placement.py",
+            _NARROWING_HANDLER,
         ],
         adjacency_path=ADJACENCY_PATH,
         ref_name="jonah/feature",
@@ -1333,7 +1339,7 @@ def test_real_node_change_narrows_under_the_bound() -> None:
     # The red this closes: on dev a one-node change summed tests/nodes/ (1800.75 s)
     # past the 1800 s bound and took the full-suite matrix.
     sel = compute_selection(
-        [_REMOTE_LANE_HANDLER], ADJACENCY_PATH, ref_name="omn-23719-x"
+        [_NARROWING_HANDLER], ADJACENCY_PATH, ref_name="omn-23719-x"
     )
     assert sel.is_full_suite is False
     assert "tests/nodes/" not in sel.selected_paths
