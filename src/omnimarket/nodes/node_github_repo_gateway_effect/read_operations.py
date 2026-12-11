@@ -224,6 +224,7 @@ def read_open_prs_list(
             is_draft=bool(pr.get("isDraft", False)),
             merge_state_status=_normalize_merge_state(pr.get("mergeStateStatus")),
             review_decision=pr.get("reviewDecision"),
+            head_ref=str(pr.get("headRefName", "")),
         )
         for pr in raw
     ]
