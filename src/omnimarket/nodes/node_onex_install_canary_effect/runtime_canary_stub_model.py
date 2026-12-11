@@ -21,7 +21,7 @@ from threading import Lock
 MODEL = "canary-stub-model"
 
 
-class LoopbackServer(ThreadingHTTPServer):
+class _LoopbackServer(ThreadingHTTPServer):
     """HTTPServer.server_bind resolves the host name with getfqdn, which can
     stall for tens of seconds on hosted macOS runners. A loopback stub needs
     no name, so bind without the lookup."""
@@ -87,7 +87,7 @@ def serve(port: int) -> ThreadingHTTPServer:
                 }
             )
 
-    return LoopbackServer(("127.0.0.1", port), Handler)
+    return _LoopbackServer(("127.0.0.1", port), Handler)
 
 
 def main() -> None:

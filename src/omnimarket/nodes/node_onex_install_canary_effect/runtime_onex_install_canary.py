@@ -17,7 +17,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from omnimarket.nodes.node_onex_install_canary_effect.handlers import (
-    handler_onex_install_canary as canary,
+    canary_stages as canary,
 )
 
 
