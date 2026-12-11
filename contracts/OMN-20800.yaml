@@ -54,7 +54,7 @@ dod_evidence:
     source: "manual"
     checks:
       - check_type: "test_passes"
-        check_value: "uv run pytest tests/test_market_node_runtime_dogfood.py -k 'inventory_fails_on_a_missing_or_extra_node and _without_entry_point' -q -n 0 --no-cov -p no:randomly"
+        check_value: "uv run pytest tests/nodes/node_session_round_effect/test_session_round_registration.py -q -n 0 --no-cov -p no:randomly"
         cwd: "."
     binds_ac: ["DoD1"]
   - id: "dod-omn20800-integration-proof"
