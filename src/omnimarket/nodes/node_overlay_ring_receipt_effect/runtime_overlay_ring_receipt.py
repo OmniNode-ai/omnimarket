@@ -5,7 +5,9 @@
 from __future__ import annotations
 
 import sys
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
+from contextlib import AbstractAsyncContextManager
+from typing import Any
 
 from omnimarket.handlers.overlay_store.bus_opener import open_lane_bus, workspace_root
 from omnimarket.handlers.overlay_store.ring_receipts_bus import BusRingReceipts
@@ -27,11 +29,13 @@ NODE = "node_overlay_ring_receipt_effect"
 
 
 class _BusPublisher:
-    def __init__(self, open_bus: object) -> None:
+    def __init__(
+        self, open_bus: Callable[[], AbstractAsyncContextManager[Any]]
+    ) -> None:
         self._open_bus = open_bus
 
     async def publish(self, topic: str, receipt: ModelOverlayRingReceipt) -> None:
-        async with self._open_bus() as bus:  # type: ignore[operator]
+        async with self._open_bus() as bus:
             await bus.publish(
                 topic,
                 f"{receipt.ring_host}:{receipt.overlay_id}".encode(),
@@ -48,7 +52,7 @@ def build_writer(
 ) -> HandlerOverlayRingReceiptWrite:
     bootstrap = overlay.kafka_bootstrap
 
-    def open_bus() -> object:
+    def open_bus() -> AbstractAsyncContextManager[Any]:
         return open_lane_bus(
             bus="kafka",
             lane=None if bootstrap else overlay.bus_lane,

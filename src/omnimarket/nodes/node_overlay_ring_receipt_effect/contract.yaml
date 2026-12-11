@@ -25,7 +25,9 @@ descriptor:
   timeout_ms: 900000
   runtime_profiles: [effects]
 runtime_dispatch:
-  external_trigger: true
+  external_trigger: "node_overlay_store_read_effect's runtime tick calls write_ring_receipts in process after its refresh, on the ring host only."
+  callers:
+    - path: src/omnimarket/nodes/node_overlay_store_read_effect/runtime_overlay_store_tick.py
 event_bus:
   subscribe_topics: []
   publish_topics:

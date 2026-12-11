@@ -177,16 +177,14 @@ _BACKENDS: Mapping[str, Callable[..., tuple[Any, Any]]] = {
 }
 
 
-def _ring_receipts(
+def _bus_ring_receipts(
     overlay: ModelOverlayStoreReadOverlay,
     host: str,
     kafka_bootstrap: str | None,
     env: Mapping[str, str],
     ring_hosts: Mapping[str, str],
-) -> BusRingReceipts | None:
-    """The bus-backed receipt source, wired only where an overlay names a ring host and the backend reads the bus."""
-    if not ring_hosts or overlay.backend != "bus_snapshot":
-        return None
+) -> BusRingReceipts:
+    """The bus-backed receipt source, for a backend that reads the bus."""
     bootstrap = kafka_bootstrap or overlay.kafka_bootstrap
 
     def open_bus() -> Any:
@@ -204,6 +202,24 @@ def _ring_receipts(
         window_s=overlay.read_window_s,
         ring_hosts=ring_hosts,
     )
+
+
+_RING_RECEIPT_SOURCES: dict[str, Any] = {"bus_snapshot": _bus_ring_receipts}
+
+
+def _ring_receipts(
+    overlay: ModelOverlayStoreReadOverlay,
+    host: str,
+    kafka_bootstrap: str | None,
+    env: Mapping[str, str],
+    ring_hosts: Mapping[str, str],
+) -> BusRingReceipts | None:
+    """A receipt source only where an overlay names a ring host and its backend has one."""
+    source = _RING_RECEIPT_SOURCES.get(overlay.backend)
+    if not ring_hosts or source is None:
+        return None
+    receipts: BusRingReceipts = source(overlay, host, kafka_bootstrap, env, ring_hosts)
+    return receipts
 
 
 def build_handler(

@@ -75,7 +75,8 @@ class Probe:
 
 class LabRun:
     def __init__(self, error: str | None = None) -> None:
-        self.error, self.digests = error, []  # type: ignore[var-annotated]
+        self.error = error
+        self.digests: list[str] = []
 
     async def run(
         self, overlay_id: str, digest: str, document: Mapping[str, Any]
