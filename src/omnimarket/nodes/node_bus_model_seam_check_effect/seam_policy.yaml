@@ -32,6 +32,25 @@ external_producers:
 #   does not state outright) can be pinned, and the pin must equal the pair's refused and
 #   missing names exactly, so it can only shrink as a seam is fixed.
 pins:
+- topic: onex.evt.omnimarket.code-graph-lookup-answered.v1
+  producer_model: omnimarket.models.model_code_graph.ModelCodeGraphResult
+  consumer_model: omnimarket.nodes.node_pr_handoff_orchestrator.models.model_pr_handoff_impact_answer_ingress.ModelPrHandoffImpactAnswerIngress
+  refused:
+  - failure
+  - fault
+  - ledger
+  - memgraph
+  - outcome
+  - reasons
+  - repos
+  - row
+  - row_key
+  - sample
+  - skipped
+  - verdict
+  missing:
+  - question
+  - repo
 - topic: onex.evt.omnimarket.evidence-collected.v1
   producer_model: omnimarket.models.evidence_pipeline.wire.model_raw_evidence_payload.ModelRawEvidencePayload
   consumer_model: omnimarket.models.evidence_pipeline.wire.model_dashboard_event.ModelDashboardEvent

@@ -237,11 +237,16 @@ event_bus:
     - onex.evt.omnimarket.pr-state-observed.v1
     # The ledger effect's answer for each append attempt.
     - onex.evt.omnimarket.pr-handoff-ledger-appended.v1
+    # The code graph's answers to the impact step's lookups (OMN-21877); answers whose
+    # correlation id is not an impact ask's are other callers' and are refused at ingress.
+    - onex.evt.omnimarket.code-graph-lookup-answered.v1
   publish_topics:
     - onex.evt.omnimarket.pr-handoff-accepted.v1
     - onex.evt.omnimarket.pr-handoff-handed-off.v1
     - onex.evt.omnimarket.pr-handoff-failed.v1
     - onex.cmd.omnimarket.pr-handoff-ledger-append-requested.v1
+    # The impact step's reach and importers lookups, sent on accept (OMN-21877).
+    - onex.cmd.omnimarket.code-graph-lookup-requested.v1
 published_events:
   - event_type: "PrHandoffAccepted"
     topic: onex.evt.omnimarket.pr-handoff-accepted.v1
@@ -255,6 +260,9 @@ published_events:
   - event_type: "PrHandoffLedgerAppendCommand"
     topic: onex.cmd.omnimarket.pr-handoff-ledger-append-requested.v1
     description: "The handoff rows for the ledger effect; one ledger request id per handoff."
+  - event_type: "CodeGraphLookupCommand"
+    topic: onex.cmd.omnimarket.code-graph-lookup-requested.v1
+    description: "The impact step's lookups of the changed files, keyed by handoff row, request and question; answered by node_code_graph_effect."
 externally_produced_topics:
   - topic: onex.cmd.omnimarket.pr-handoff-requested.v1
     producer: "pr-handoff's handoff.sh on the requesting lane's host, through `onex work-ledger handoff`, not a node contract"
@@ -296,6 +304,24 @@ handler_routing:
         module: "omnimarket.models.pr_handoff"
       topic: onex.evt.omnimarket.pr-handoff-ledger-appended.v1
       description: "The ledger effect's answer for the request in flight: handed off, resent, or failed."
+    - operation: "pr_handoff.orchestrate.impact_answered"
+      message_category: "event"
+      handler:
+        name: "HandlerPrHandoffOrchestrator"
+        module: "omnimarket.nodes.node_pr_handoff_orchestrator.handlers.handler_pr_handoff_orchestrator"
+      event_model:
+        name: "ModelPrHandoffImpactAnswerIngress"
+        module: "omnimarket.nodes.node_pr_handoff_orchestrator.models.model_pr_handoff_impact_answer_ingress"
+      topic: onex.evt.omnimarket.code-graph-lookup-answered.v1
+      description: "Keep a code graph answer on the waiting request it was asked for under its key; a late, duplicate, unasked or other-request answer is dropped. Never changes the handoff's state."
+# The runtime principal reads the code graph's answers and writes its lookup commands (OMN-21877).
+broker_acl_grants:
+- principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+  grants:
+  - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.code-graph-lookup-answered.v1, operation: READ}
+  - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.code-graph-lookup-answered.v1, operation: DESCRIBE}
+  - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.code-graph-lookup-requested.v1, operation: WRITE}
+  - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.code-graph-lookup-requested.v1, operation: DESCRIBE}
 metadata:
   description: "Deterministic PR handoff over the bus: a lane's request decided on live PR state and appended to the ledger."
   author: "OmniNode Team"
@@ -309,3 +335,4 @@ metadata:
     - workflow
   related_tickets:
     - "OMN-20636"
+    - "OMN-21877"

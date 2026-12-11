@@ -11,6 +11,7 @@ from uuid import UUID
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
 from omnimarket.events.pr_state import ModelPrStateEmitRequest
+from omnimarket.models.model_code_graph_lookup import ModelCodeGraphLookupCommand
 from omnimarket.models.pr_handoff import (
     EnumPrHandoffState,
     ModelPrHandoffAccepted,
@@ -23,6 +24,10 @@ from omnimarket.models.pr_handoff import (
 
 # How many answered request ids a row remembers, so a replayed request that
 # already has its terminal is dropped instead of starting again.
+from omnimarket.nodes.node_pr_handoff_orchestrator.models.model_pr_handoff_impact import (
+    ModelPrHandoffImpact,
+)
+
 ANSWERED_MEMORY = 64
 
 
@@ -37,6 +42,14 @@ class ModelPrHandoffEpisode(BaseModel):
     last_decision: ModelPrHandoffDecision | None = None
     ledger_request_id: UUID | None = None
     rows: str | None = None
+    impact: ModelPrHandoffImpact | None = Field(
+        default=None,
+        description="The impact step's asks and answers (OMN-21877); None when no lookups were sent.",
+    )
+    impact_table: str | None = Field(
+        default=None,
+        description="The table rendered at ready, from the answers then held.",
+    )
     append_attempts: int = Field(default=0, ge=0)
     append_abandoned: bool = Field(
         default=False,
@@ -69,7 +82,8 @@ class ModelPrHandoffWorkflowRow(BaseModel):
         ModelPrHandoffAccepted
         | ModelPrHandoffHandedOff
         | ModelPrHandoffFailed
-        | ModelPrHandoffLedgerAppendCommand,
+        | ModelPrHandoffLedgerAppendCommand
+        | ModelCodeGraphLookupCommand,
         ...,
     ] = Field(
         default=(),
