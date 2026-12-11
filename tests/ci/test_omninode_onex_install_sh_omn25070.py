@@ -332,6 +332,44 @@ def test_uv_with_a_wrong_checksum_is_never_installed(tmp_path: Path) -> None:
 
 
 @pytest.mark.unit
+def test_a_uv_that_cannot_report_its_version_is_skipped(tmp_path: Path) -> None:
+    """A uv on PATH whose --version fails is passed over, not fatal (OMN-25070 AC4).
+
+    Before the fix the installer's pipefail ended it with exit 127 and no
+    message. Now it fetches its own uv: here a local archive whose sha256 is
+    wrong, so reaching the checksum refusal proves the broken uv was skipped.
+    """
+    target = _native_target()
+    if target == "x86_64-apple-darwin":
+        pytest.skip(
+            "Intel Macs are not supported yet; the installer refuses before this step"
+        )
+    release = tmp_path / "release" / _script_value("UV_VERSION")
+    payload = tmp_path / "payload" / f"uv-{target}"
+    payload.mkdir(parents=True)
+    (payload / "uv").write_text("#!/bin/sh\nexit 0\n")
+    (payload / "uv").chmod(0o755)
+    release.mkdir(parents=True)
+    with tarfile.open(release / f"uv-{target}.tar.gz", "w:gz") as archive:
+        archive.add(payload, arcname=f"uv-{target}")
+    home = tmp_path / "home"
+    home.mkdir()
+    broken = tmp_path / "broken"
+    _stub(broken, "uv", "exit 127")
+    tools = _toolbox(tmp_path / "tools")
+    result = _run(
+        {
+            "HOME": str(home),
+            "PATH": f"{broken}{os.pathsep}{tools}",
+            "ONEX_INSTALL_UV_BASE_URL": (tmp_path / "release").as_uri(),
+            "ONEX_INSTALL_INDEX_URL": _index(tmp_path, "0.0.3"),
+        }
+    )
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "does not match its published sha256" in result.stderr
+
+
+@pytest.mark.unit
 def test_a_launcher_another_tool_owns_is_left_alone(tmp_path: Path) -> None:
     uv = shutil.which("uv")
     if uv is None:

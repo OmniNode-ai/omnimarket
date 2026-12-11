@@ -304,15 +304,13 @@ dod_evidence:
         cwd: ${OMNI_HOME}/omnimarket
   - id: dod-omn25070-installer-unknown-uv
     description: A uv on PATH that cannot report its version is skipped, and the installer fetches and verifies its
-      own uv instead of exiting 127 with no message; the update test signs in first. Both bound tests need the
-      wheels built from the checkout and skip without them, so the onex installer workflow runs them with
-      ONEX_E2E_REQUIRE_COMPLETE=1 on Linux x86_64, Linux arm64 and Apple Silicon (2 failed at dev 404c30fa, 23
-      passed with this change, on the NUC).
+      own uv instead of exiting 127 with no message. The bound test needs no network; at the merge base the
+      installer exits 127 and the test fails.
     source: manual
     binds_ac: [AC4]
     checks:
       - check_type: test_passes
-        check_value: uv run --frozen pytest -q --no-cov tests/ci/test_omninode_onex_install_sh_omn25070.py -k "install_reinstall_and_upgrade_for_real or onex_update_for_real"
+        check_value: uv run --frozen pytest -q --no-cov tests/ci/test_omninode_onex_install_sh_omn25070.py -k a_uv_that_cannot_report_its_version
         cwd: ${OMNI_HOME}/omnimarket
   - id: dod-omn25070-onex-update
     description: onex update shows what changes, upgrades the uv-installed customer package in place, keeps settings
