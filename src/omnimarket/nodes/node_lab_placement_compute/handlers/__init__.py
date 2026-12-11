@@ -2,12 +2,19 @@
 # SPDX-License-Identifier: MIT
 """Packaged handlers for node_lab_placement_compute."""
 
+from .handler_lab_admission import (
+    HandlerLabAdmission,
+    lane_family,
+    load_admission_rules,
+    parse_ledger_row,
+)
 from .handler_lab_lane_priority import (
     HandlerLabLanePriority,
     class_line,
     load_factory_epics,
     load_priority_rules,
     priority_class_args,
+    read_red_checks,
 )
 from .handler_lab_placement import (
     HandlerLabPlacement,
@@ -21,20 +28,27 @@ from .handler_lab_pool_place import (
     HandlerLabPoolPlace,
     newest_per_host,
 )
+from .handler_lab_reconcile_lock_probe import HandlerLabReconcileLockProbe
 
 __all__ = [
+    "HandlerLabAdmission",
     "HandlerLabLanePriority",
     "HandlerLabPlacement",
     "HandlerLabPluginParity",
     "HandlerLabPoolPlace",
+    "HandlerLabReconcileLockProbe",
     "HostTableError",
     "class_line",
+    "lane_family",
+    "load_admission_rules",
     "load_factory_epics",
     "load_host_table",
     "load_parity_rules",
     "load_placement_rules",
     "load_priority_rules",
     "newest_per_host",
+    "parse_ledger_row",
     "priority_class_args",
+    "read_red_checks",
     "repo_name",
 ]

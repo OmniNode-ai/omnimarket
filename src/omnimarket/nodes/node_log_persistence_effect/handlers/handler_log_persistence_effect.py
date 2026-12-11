@@ -94,6 +94,13 @@ class ModelLogPersistenceResult(BaseModel):
     entry_id: str = Field(..., description="entry_id of the persisted log entry.")
     status: Literal["written", "skipped", "idempotent", "error"] = Field(...)
     error_message: str | None = Field(default=None)
+    terminal_failure_cause: str | None = Field(
+        default=None,
+        description=(
+            "Set on an error result; the runtime's failure-terminal guard "
+            "publishes a result carrying it on the declared failure terminal."
+        ),
+    )
 
 
 class NodeLogPersistenceEffect:
@@ -263,6 +270,7 @@ class NodeLogPersistenceEffect:
                 entry_id=entry.entry_id,
                 status="error",
                 error_message=str(exc),
+                terminal_failure_cause=str(exc),
             )
 
     async def _insert(self, pool: asyncpg.Pool, entry: ModelLogEntry) -> bool:

@@ -43,7 +43,6 @@ Receipt persistence (OMN-10046, OMN-12403):
 
 from __future__ import annotations
 
-import argparse
 import json
 import logging
 import subprocess
@@ -56,9 +55,6 @@ from typing import Final
 from omnibase_core.enums.ticket.enum_receipt_status import EnumReceiptStatus
 from omnibase_core.models.contracts.ticket.model_dod_receipt import ModelDodReceipt
 
-from omnimarket.enums.enum_dod_verify_execution_audience import (
-    EnumDodVerifyExecutionAudience,
-)
 from omnimarket.enums.enum_dod_verify_unresolved_cause import (
     EnumDodVerifyUnresolvedCause,
 )
@@ -79,24 +75,11 @@ from omnimarket.nodes.node_dod_verify.models.model_dod_verify_state import (
     EnumDodVerifyStatus,
     ModelDodVerifyState,
 )
-from omnimarket.nodes.node_dod_verify.models.model_occ_replay import (
-    DEFAULT_OCC_CONTEXT,
-    ModelOccReplayRecord,
-    ModelOccReplayRequest,
-)
+from omnimarket.nodes.node_dod_verify.services.cli_parser import build_verify_parser
 from omnimarket.nodes.node_dod_verify.services.evidence_home import (
     open_receipt_destinations,
 )
-from omnimarket.nodes.node_dod_verify.services.occ_replay import (
-    render_replay_table,
-    replay_exit_code,
-    replay_records,
-)
-from omnimarket.nodes.node_dod_verify.services.occ_verdict_difference import (
-    classify,
-    load_new_verdict,
-    load_occ_verdict,
-)
+from omnimarket.nodes.node_dod_verify.services.subcommands import run_subcommand
 from omnimarket.protocols.protocol_dod_verify_retry_ledger import (
     FilesystemDodVerifyRetryLedger,
 )
@@ -382,159 +365,14 @@ def _close_attempt(
     )
 
 
-def _occ_replay_main(argv: list[str]) -> None:
-    """Replay a repository's last merged PRs through both paths (OMN-20917)."""
-    parser = argparse.ArgumentParser(
-        prog=f"{sys.argv[0]} occ-difference replay",
-        description="Classify OCC versus new-path verdicts over merged PRs.",
-    )
-    parser.add_argument("--repository", required=True)
-    parser.add_argument("--count", type=int, default=30)
-    parser.add_argument("--rows-file", type=Path, default=None)
-    parser.add_argument("--work-dir", type=Path, default=None)
-    parser.add_argument("--occ-context", default=DEFAULT_OCC_CONTEXT)
-    parser.add_argument("--max-examined", type=int, default=200)
-    parser.add_argument("--record-to", type=Path, default=None)
-    parser.add_argument("--table-to", type=Path, default=None)
-    args = parser.parse_args(argv)
-    if args.rows_file is not None:
-        raw = json.loads(args.rows_file.read_text(encoding="utf-8"))
-        records = [ModelOccReplayRecord.model_validate(item) for item in raw]
-    else:
-        if args.work_dir is None:
-            parser.error("--work-dir is required without --rows-file")
-        # Imported here: the live path's git and verifier I/O is never loaded
-        # for a recorded replay.
-        from omnimarket.nodes.node_dod_verify.handlers.handler_occ_replay import (
-            HandlerOccReplay,
-        )
-
-        records = HandlerOccReplay().gather(
-            ModelOccReplayRequest(
-                repository=args.repository,
-                count=args.count,
-                occ_context=args.occ_context,
-                max_examined=args.max_examined,
-                work_dir=args.work_dir,
-                verifier_python=Path(sys.executable),
-            )
-        )
-    if args.record_to is not None:
-        args.record_to.write_text(
-            json.dumps([record.model_dump(mode="json") for record in records], indent=2)
-            + "\n",
-            encoding="utf-8",
-        )
-    report = replay_records(records, repository=args.repository, count=args.count)
-    if args.rows_file is not None:
-        for row in report.rows:
-            sys.stderr.write(
-                f"replay {args.repository}#{row.pr} head={row.head_sha} "
-                f"occ={row.occ_conclusion} new={row.new_admitted} outcome={row.outcome} "
-                f"new_reason={row.new_reason} note={row.note}\n"
-            )
-    if args.table_to is not None:
-        args.table_to.write_text(render_replay_table(report), encoding="utf-8")
-    sys.stdout.write(report.model_dump_json() + "\n")
-    code = replay_exit_code(report)
-    if code:
-        summary = report.summary
-        sys.stderr.write(
-            f"::error::replay of {summary.repository}: compared={summary.compared} "
-            f"of {summary.target}, unclassified={summary.unclassified}, "
-            f"forbidden={summary.forbidden}, unknown={summary.unknown}\n"
-        )
-    sys.exit(code)
-
-
-def _occ_difference_main() -> None:
-    """Compare caller-supplied same-head verdict files (OMN-20072)."""
-    if len(sys.argv) > 2 and sys.argv[2] == "replay":
-        _occ_replay_main(sys.argv[3:])
-        return
-    parser = argparse.ArgumentParser(
-        prog=f"{sys.argv[0]} occ-difference",
-        description="Classify receipt-gate versus OCC verdict differences.",
-    )
-    parser.add_argument("--dod-dir", type=Path, required=True)
-    parser.add_argument("--tickets-file", type=Path, required=True)
-    parser.add_argument("--occ-check-run", type=Path, required=True)
-    parser.add_argument("--negative-control", action="store_true")
-    args = parser.parse_args(sys.argv[2:])
-    tickets = [
-        line.strip()
-        for line in args.tickets_file.read_text(encoding="utf-8").splitlines()
-        if line.strip()
-    ]
-    result = classify(
-        load_occ_verdict(args.occ_check_run),
-        load_new_verdict(args.dod_dir, tickets),
-        negative_control=args.negative_control,
-    )
-    sys.stdout.write(result.model_dump_json() + "\n")
-    if not result.passed:
-        sys.stderr.write(f"::error::{result.message}\n")
-    sys.exit(0 if result.passed else 1)
-
-
 def main() -> None:
-    if len(sys.argv) > 1 and sys.argv[1] == "occ-difference":
-        _occ_difference_main()
-        return
+    code = run_subcommand(sys.argv)
+    if code is not None:
+        sys.exit(code)
 
     logging.basicConfig(level=logging.WARNING, format="%(levelname)s: %(message)s")
 
-    parser = argparse.ArgumentParser(
-        description="Run DoD evidence verification for a Linear ticket."
-    )
-    parser.add_argument(
-        "--ticket-id",
-        type=str,
-        required=True,
-        help="Linear ticket ID (e.g. OMN-1234)",
-    )
-    parser.add_argument(
-        "--contract-path",
-        type=str,
-        default=None,
-        help="Override path to contract YAML (default: auto-discovered from ticket ID)",
-    )
-    parser.add_argument(
-        "--dry-run",
-        action="store_true",
-        default=False,
-        help="Run verification checks but do not emit events",
-    )
-    parser.add_argument(
-        "--execution-audience",
-        type=EnumDodVerifyExecutionAudience,
-        choices=list(EnumDodVerifyExecutionAudience),
-        required=True,
-        help="Authorized execution boundary: hosted or local_done_gate",
-    )
-    parser.add_argument(
-        "--correlation-id",
-        type=uuid.UUID,
-        default=None,
-        help="Correlation ID (UUID) for this run (default: auto-generated)",
-    )
-    parser.add_argument(
-        "--delegation-correlation-id",
-        type=uuid.UUID,
-        default=None,
-        help="Correlation ID (UUID) of the delegation run this verification judges",
-    )
-    parser.add_argument(
-        "--output-path",
-        type=Path,
-        default=None,
-        help=(
-            "Write the Hook-2-compatible dod_report.json receipt to this path. "
-            "When omitted, ONEX_EVIDENCE_ROOT (if set) is used to derive "
-            "<root>/<ticket-id>/dod_report.json. When neither is set, only "
-            "the state JSON is printed to stdout."
-        ),
-    )
+    parser = build_verify_parser()
 
     args = parser.parse_args()
 
@@ -547,6 +385,7 @@ def main() -> None:
         delegation_correlation_id=args.delegation_correlation_id,
         ticket_id=args.ticket_id,
         contract_path=args.contract_path,
+        full_contract_path=args.full_contract_path,
         dry_run=args.dry_run,
         execution_audience=args.execution_audience,
         requested_at=datetime.now(tz=UTC),

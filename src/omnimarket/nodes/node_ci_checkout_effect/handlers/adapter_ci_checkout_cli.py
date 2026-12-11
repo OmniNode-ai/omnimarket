@@ -210,7 +210,9 @@ def _checkout_command() -> click.Command:
         click.option("--timeout-s", default=60.0, type=click.FloatRange(min=0.1)),
     ):
         decorated = option(decorated)
-    return click.command("checkout")(decorated)
+    return click.command(
+        "checkout", help="Check one commit out from a host's clones, over the bus."
+    )(decorated)
 
 
 ci_group.add_command(_checkout_command())

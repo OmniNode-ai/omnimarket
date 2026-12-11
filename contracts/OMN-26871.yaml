@@ -1,0 +1,34 @@
+schema_version: 1.0.0
+ticket_id: OMN-26871
+title: 'Integration batch: dev-runtime run readings for six L0 lines (act 2026-12-03T21Z)'
+summary: The scheduled ticket closer reads tickets on the dev runtime because its schedule overlay can name the mounted workspace config root that holds config/lab/ci_bus_lanes.yaml; this change carries the closer line of the batch only.
+requirements:
+- id: req-omn26871-closer-config-root
+  statement: The scheduled ticket closer's ticket bus call names the overlay's mounted workspace config root for the lane resolver while the bus opens.
+  acceptance:
+  - id: AC1
+    statement: 'AC1: the closer names the overlay workspace_config_root for the lane resolver only while the bus opens, a root the environment already names wins, and the environment is restored after -- falsifier: uv run --frozen pytest tests/nodes/node_ticket_closer_scheduled_effect/test_ticket_bus_call.py tests/nodes/node_ticket_closer_scheduled_effect/test_bound_profile.py -q --no-cov -p no:randomly fails on dev (the keyword and the overlay key do not exist) and passes at this head'
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+- id: dod-omn26871-closer-overlay-config-root
+  description: The closer's ticket bus call names the overlay's workspace config root for the lane resolver while the bus opens, lets a root the environment names win, and restores the environment.
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_ticket_closer_scheduled_effect/test_ticket_bus_call.py tests/nodes/node_ticket_closer_scheduled_effect/test_bound_profile.py tests/contracts/test_omn26871_contract_binds_closer_test.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26871-integration-proof
+  description: the closer's bus-call and bound-profile tests run on a lab host at the pushed head; hosted CI cannot reach the lab, so only the local Done gate runs this unbound check
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --omnibase-path "$PWD" --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26871 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_ticket_closer_scheduled_effect/test_ticket_bus_call.py tests/nodes/node_ticket_closer_scheduled_effect/test_bound_profile.py -q --no-cov -p no:randomly

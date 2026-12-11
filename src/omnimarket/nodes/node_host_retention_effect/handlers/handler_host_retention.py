@@ -26,6 +26,11 @@ from omnimarket.handlers.node_overlay_reader import (
     NodeOverlayError,
     load_structured_overlay,
 )
+from omnimarket.nodes.node_host_retention_effect.handlers.host_retention_cold_store import (
+    ColdStoreIO,
+    cold_store_refusals,
+    run_cold_store,
+)
 from omnimarket.nodes.node_host_retention_effect.handlers.host_retention_pass import (
     _Pass,
     describe_error,
@@ -290,6 +295,11 @@ def validate_declarations(
             )
         except RefusalError as exc:
             refusals.append(str(exc))
+        if cache.timeout_seconds > bounds.uv_cache_max_timeout_seconds:
+            refusals.append(
+                f"uv cache {cache.path}: timeout_seconds {cache.timeout_seconds:g} is above the "
+                f"contract maximum {bounds.uv_cache_max_timeout_seconds:g}"
+            )
         for label, rule in (("cap", cache.cap), ("free_disk", cache.free_disk)):
             if rule is None:
                 continue
@@ -305,6 +315,14 @@ def validate_declarations(
                     f"uv cache {cache.path}: {label} keep_days {rule.keep_days} is below the "
                     f"contract minimum {bounds.min_keep_days}"
                 )
+            urgent = getattr(rule, "urgent_keep_days", None)
+            if urgent is not None and urgent < bounds.min_keep_days:
+                refusals.append(
+                    f"uv cache {cache.path}: {label} urgent_keep_days {urgent} is below the "
+                    f"contract minimum {bounds.min_keep_days}"
+                )
+    if row.cold_store is not None and runs("cold_store"):
+        refusals.extend(cold_store_refusals(row.cold_store, bounds.cold_store))
     return refusals
 
 
@@ -398,6 +416,8 @@ def _age_class(
     protected = [re.compile(pattern) for pattern in age.protected_name_patterns]
     archive_root = archive.root() if age.archive else None
     archive_unavailable_reported = False
+    unarchived_count = 0
+    unarchived_bytes = 0
     for entry in sorted(root.iterdir(), key=lambda item: item.name):
         if out.spent():
             out.errors.append(f"{age.name}: time budget spent")
@@ -447,16 +467,18 @@ def _age_class(
         dest: Path | None = None
         if age.archive:
             if archive_root is None:
-                if dry_run:
-                    # One error per class, not per entry: a dry run removes nothing anyway.
-                    if not archive_unavailable_reported:
-                        out.errors.append(
-                            f"{age.name}: archive root unavailable: a real run would "
-                            "remove nothing"
-                        )
-                        archive_unavailable_reported = True
-                else:
+                # One error per class, not per entry. The dry run says a real run would remove
+                # nothing; the real run counts what it kept after the entry loop.
+                if dry_run and not archive_unavailable_reported:
+                    out.errors.append(
+                        f"{age.name}: archive root unavailable: a real run would "
+                        "remove nothing"
+                    )
+                    archive_unavailable_reported = True
+                if not dry_run:
                     out.keep(age.name, path, "archive_unavailable")
+                    unarchived_count += 1
+                    unarchived_bytes += tree_bytes(entry)
                     continue
             else:
                 suffix = ".tar.gz" if entry.is_dir() else ".gz"
@@ -503,6 +525,12 @@ def _age_class(
             out.errors.append(f"{entry}: {describe_error(exc)}")
             continue
         out.done(age.name, size, path)
+    if unarchived_count:
+        # One error per class, not per entry: the real run kept these and removed nothing, so the pass must not read ok.
+        out.errors.append(
+            f"{age.name}: archive root unavailable: kept {unarchived_count} entries "
+            f"({unarchived_bytes} bytes), removed nothing"
+        )
 
 
 def _runner_mount(
@@ -741,6 +769,8 @@ def _declared_paths(row: ModelHostRetention) -> list[str]:
         for mount in group.mounts:
             paths.extend(mount.host_root_template.format(id=i) for i in group.ids)
     paths.extend(cache.path for cache in row.uv_caches)
+    if row.cold_store is not None and row.cold_store.archive_target is not None:
+        paths.append(row.cold_store.archive_target)
     return paths
 
 
@@ -755,7 +785,9 @@ class HandlerHostRetention:
         ports: HostRetentionPorts | None = None,
         uid: int | None = None,
         clock: Callable[[], float] = time.monotonic,
+        cold_store_io: ColdStoreIO | None = None,
     ) -> None:
+        self.cold_store_io = cold_store_io
         self.clock = clock
         self.on_removed: Callable[[str, str, int], None] | None = None
         self.now = now
@@ -794,8 +826,10 @@ class HandlerHostRetention:
             return not wanted or kind in wanted
 
         out = _Pass(on_removed=self.on_removed, clock=self.clock)
+        total_deadline: float | None = None
         if request.class_budget_seconds > 0:
-            out.deadline = self.clock() + request.class_budget_seconds
+            total_deadline = self.clock() + request.class_budget_seconds
+            out.deadline = total_deadline
         before = _disk_readings(_declared_paths(row), ports)
         now = self.now()
         unreadable = 0
@@ -839,7 +873,13 @@ class HandlerHostRetention:
                 closures: dict[
                     ModelLedgerLoader, dict[str, LaneLedgerState] | None
                 ] = {}
-                for age in age_classes:
+                for position, age in enumerate(age_classes):
+                    if total_deadline is not None:
+                        # Each age class gets an equal share of what is left of the kind's budget (OMN-26097):
+                        # a slow first class cannot starve the classes after it, and an unused share carries on.
+                        now_s = self.clock()
+                        left = max(0.0, total_deadline - now_s)
+                        out.deadline = now_s + left / (len(age_classes) - position)
                     terminal = age.terminal
                     states: dict[str, LaneLedgerState] | None = None
                     if terminal is not None:
@@ -870,6 +910,7 @@ class HandlerHostRetention:
                         host=request.host_name,
                         out=out,
                     )
+        out.deadline = total_deadline
         if runs("runner_work"):
             for group in row.runner_groups:
                 _runner_group(
@@ -890,6 +931,21 @@ class HandlerHostRetention:
                     ports=ports,
                     out=out,
                 )
+        if (
+            runs("cold_store")
+            and row.cold_store is not None
+            and bounds.cold_store is not None
+        ):
+            run_cold_store(
+                row.cold_store,
+                bounds.cold_store,
+                host=request.host_name,
+                now=now,
+                uid=self.uid,
+                dry_run=request.dry_run,
+                out=out,
+                io=self.cold_store_io,
+            )
         totals = tuple(
             ModelClassTotals(
                 class_name=name,

@@ -1,0 +1,246 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+"""Review findings on the action feedback (OMN-26620 AC27, AC28).
+
+Each action is driven by the keys that run it, so a handler no key reaches
+cannot pass for it.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from pathlib import Path
+from typing import cast
+
+import pytest
+from rich.text import Text
+from textual.pilot import Pilot
+from textual.widgets import Static
+from textual.widgets._toast import Toast
+
+from omnimarket.nodes.node_onex_setup_effect import cli_tui
+from omnimarket.nodes.node_onex_setup_effect.cli_tui import OnexTui, tui_design
+from tests.unit.nodes.node_onex_setup_effect import dplus_support as sup
+from tests.unit.nodes.node_onex_setup_effect.dplus_support import offline
+
+__all__ = ["offline"]
+
+pytestmark = pytest.mark.unit
+
+_TITLE = "Summarise the release notes"
+_ANSWER = json.dumps(
+    {"result": {"response": "done", "model_name": sup.QWEN, "metrics": {}}}
+)
+
+
+@pytest.fixture(autouse=True)
+def _own_home(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))
+
+
+class _Dashboard(sup.Backend):
+    """A dashboard that is stopped, and starts or refuses to."""
+
+    def __init__(self, *, fail: bool = False, delay: float = 0.0) -> None:
+        super().__init__(by_command={**sup.replies(), ("delegate", _TITLE): _ANSWER})
+        self.refuse = fail
+        self.slow = delay
+
+    async def capture(
+        self, argv: tuple[str, ...], stdin: str | None = None
+    ) -> tuple[int, str, str]:
+        if argv[:2] == ("dashboard", "start"):
+            await asyncio.sleep(self.slow)
+            self.calls.append(argv)
+            if self.refuse:
+                return 1, "", "it did not start"
+            return 0, json.dumps({"status": "success", "evidence": {}}), ""
+        if argv[:2] == ("dashboard", "status"):
+            return 0, json.dumps({"status": "success", "running": False}), ""
+        if argv[:1] == ("delegate",):
+            await asyncio.sleep(self.slow)
+        return await super().capture(argv, stdin)
+
+
+def _toasts(the_app: OnexTui) -> str:
+    return " ".join(
+        f"{t._notification.title} {t._notification.message}"
+        for t in the_app.screen.query(Toast)
+    )
+
+
+async def _chip_after_a_while(the_app: OnexTui, pilot: Pilot[int]) -> list[str]:
+    await pilot.pause(0.8)
+    return [sup.text_in(the_app, chip) for chip in the_app.screen.query("#job-chip")]
+
+
+@pytest.mark.parametrize("fail", [False, True])
+async def test_the_dashboard_key_says_how_it_went(
+    fail: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(cli_tui, "_notify_after_seconds", lambda: 0.0)
+    the_app = sup.app(_Dashboard(fail=fail, delay=0.6))
+    async with the_app.run_test(size=(120, 34), notifications=True) as pilot:
+        await sup.start(pilot)
+        await sup.command(pilot, "dashboard")
+        written: list[str] = []
+        assert the_app._driver is not None
+        monkeypatch.setattr(the_app._driver, "write", written.append)
+        the_app.clear_notifications()
+
+        await pilot.press("s")
+        the_app.app_focus = False  # the user looks elsewhere while it runs
+        word = "Failed" if fail else "Done"
+        # wait for the terminal notification, however loaded the runner is (a
+        # fixed pause read the screen before a starved timer had written it)
+        deadline = asyncio.get_running_loop().time() + 15.0
+        while f"]777;notify;onex;{word}: Dashboard start" not in "".join(written):
+            if asyncio.get_running_loop().time() >= deadline:
+                break
+            await pilot.pause(0.1)
+        await sup.settle(pilot, 20)
+
+        said = _toasts(the_app)
+        assert ("✓" in said) is not fail, said
+        assert said, "no toast"
+        out = "".join(written)
+        assert f"]777;notify;onex;{word}: Dashboard start" in out, repr(out)
+
+
+async def _chip_within(
+    the_app: OnexTui, pilot: Pilot[int], seconds: float = 6.0
+) -> list[str]:
+    """The chip once it is drawn, however loaded the runner is (a fixed pause
+    read the screen before a starved timer had fired, OMN-19998)."""
+    deadline = asyncio.get_running_loop().time() + seconds
+    while True:
+        await pilot.pause(0.1)
+        chips = [
+            sup.text_in(the_app, chip) for chip in the_app.screen.query("#job-chip")
+        ]
+        if chips or asyncio.get_running_loop().time() >= deadline:
+            return chips
+
+
+async def _no_chip_within(
+    the_app: OnexTui, pilot: Pilot[int], seconds: float = 12.0
+) -> bool:
+    deadline = asyncio.get_running_loop().time() + seconds
+    while the_app.screen.query("#job-chip"):
+        if asyncio.get_running_loop().time() >= deadline:
+            return False
+        await pilot.pause(0.1)
+    return True
+
+
+async def test_a_slow_dashboard_start_has_a_chip() -> None:
+    the_app = sup.app(_Dashboard(delay=5.0))
+    async with the_app.run_test(size=(120, 34)) as pilot:
+        await sup.start(pilot)
+        await sup.command(pilot, "dashboard")
+        await pilot.press("s")
+        assert await _chip_within(the_app, pilot)
+
+
+async def test_a_slow_delegation_switch_spins_on_its_running_step() -> None:
+    """Amended 2026-12-05 (operator: one busy sign, then "live steps"): the
+    switch and its heading say what runs, so the one spinner sits on the step
+    that is running and the bottom line has no chip (AC27's spot-only case)."""
+    backend = _Dashboard()
+    the_app = sup.app(backend)
+    async with the_app.run_test(size=(120, 34)) as pilot:
+        await sup.start(pilot)
+        await sup.command(pilot, "delegation")
+        backend.delay = 1.5
+        await pilot.press("space")
+        chips = await _chip_after_a_while(the_app, pilot)
+        steps = sup.text_in(the_app, the_app.screen.query_one("#dsteps"))
+    assert not chips, chips
+    frames = tui_design().spinner.frames
+    assert sum(any(f in line for f in frames) for line in steps.splitlines()) == 1
+
+
+async def test_a_slow_task_has_a_chip_at_the_right_of_the_bottom_line() -> None:
+    the_app = sup.app(_Dashboard(delay=5.0))
+    async with the_app.run_test(size=(120, 34)) as pilot:
+        await sup.start(pilot)
+        for key in "hi":
+            await pilot.press(key)
+        await pilot.press("enter")
+
+        chips = await _chip_within(the_app, pilot)
+
+        assert chips, "no job chip while a task runs"
+        frames = tui_design().spinner.frames
+        assert any(frame in chips[0] for frame in frames), chips
+        chip = the_app.screen.query_one("#job-chip")
+        bottom = the_app.screen.query_one("#status")
+        assert chip.region.y == bottom.region.bottom - 1, (chip.region, bottom.region)
+        assert await _no_chip_within(the_app, pilot), "the chip outlived the task"
+
+
+@pytest.mark.parametrize("words", ["Testing [/x] now", "Removing [bold] model"])
+async def test_a_note_with_brackets_survives_the_spinner(words: str) -> None:
+    the_app = sup.app()
+    async with the_app.run_test(size=(120, 34)) as pilot:
+        await sup.start(pilot)
+        await sup.command(pilot, "model")
+        screen = cast(cli_tui.ModelPickScreen, the_app.screen)
+        note = screen.query_one(screen.NOTE, Static)
+        note.display = True
+        note.update(Text(words))
+
+        job = cli_tui._slow_job(screen, "job_working", lambda: note)
+        await pilot.pause(0.9)
+
+        assert str(note.render()).endswith(words), str(note.render())
+        job.stop()
+        await pilot.pause()
+        assert str(note.render()) == words
+
+
+async def test_two_jobs_on_one_screen_share_one_chip() -> None:
+    the_app = sup.app()
+    async with the_app.run_test(size=(120, 34)) as pilot:
+        await sup.start(pilot)
+        await sup.command(pilot, "model")
+        screen = the_app.screen
+
+        first = cli_tui._slow_job(screen, "job_testing", lambda: None)
+        second = cli_tui._slow_job(screen, "job_removing", lambda: None)
+        await pilot.pause(0.9)
+        assert len(screen.query("#job-chip")) == 1
+        assert "removing" in sup.text_in(the_app, screen.query_one("#job-chip"))
+
+        second.stop()
+        await pilot.pause(0.4)
+        assert len(screen.query("#job-chip")) == 1, "a job still runs"
+        assert "testing" in sup.text_in(the_app, screen.query_one("#job-chip"))
+
+        first.stop()
+        await pilot.pause()
+        assert not screen.query("#job-chip")
+
+
+@pytest.mark.parametrize("action", ["docker_start", "docker_stop"])
+async def test_a_docker_failure_toast_names_one_fix(
+    action: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def start_stack() -> tuple[int, str, str]:
+        return 1, "no space left", ""
+
+    monkeypatch.setattr(
+        "omnimarket.nodes.node_onex_setup_effect.cli_stack.start_stack", start_stack
+    )
+    the_app = sup.app(sup.Backend(fail=(("stack",),)))
+    async with the_app.run_test(size=(120, 34), notifications=True) as pilot:
+        await sup.start(pilot)
+        the_app.clear_notifications()
+
+        await getattr(the_app, action)()
+        await sup.settle(pilot)
+
+        said = " ".join(_toasts(the_app).split())
+        assert said.lower().endswith(("press s to retry.", "then press s.")), said
+        assert "onex doctor" not in said, said

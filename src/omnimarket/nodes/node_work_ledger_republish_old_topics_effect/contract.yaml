@@ -1,0 +1,44 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_work_ledger_republish_old_topics_effect
+contract_version: {major: 1, minor: 0, patch: 0}
+node_type: EFFECT_GENERIC
+lifecycle: experimental
+node_version: {major: 0, minor: 1, patch: 0}
+description: >
+  OMN-25630, L12. The rollback command: replays the accepted-row topic into the 22 old row topics so a consumer of an
+  old topic sees every row once however often it runs. Consumers dedupe on row_id. Driven by a host command that
+  injects the old-topic port.
+
+handler:
+  module: omnimarket.nodes.node_work_ledger_republish_old_topics_effect.handlers.handler_work_ledger_republish_old_topics
+  class: HandlerWorkLedgerRepublishOldTopics
+
+input_model:
+  name: ModelRepublishRequest
+  module: omnimarket.nodes.node_work_ledger_republish_old_topics_effect.models.model_work_ledger_republish_old_topics
+  description: "The accepted-row topic read back, in offset order, to be written to the old row topics."
+output_model:
+  name: ModelRepublishResult
+  module: omnimarket.nodes.node_work_ledger_republish_old_topics_effect.models.model_work_ledger_republish_old_topics
+  description: "Each distinct row written to the one old topic of its row type and version, once."
+
+descriptor:
+  node_archetype: effect
+  purity: effectful
+  runtime_profiles: [effects]
+  idempotent: true
+  timeout_ms: 600000
+
+runtime_dispatch:
+  external_trigger: A host command builds the handler with the old-topic port it owns and passes one request.
+  on_demand:
+    command: the host command that rolls back the work ledger builds the handler in process with the old-topic port and prints the typed result
+    owner: OmniNode Platform Team
+
+# The republish writes the 22 old row topics through the port the host command injects, so the node declares no topic
+# of its own: node_projection_work_ledger/contract.yaml owns the accepted-row topic's declaration and its rollback
+# block lists the 22 old ones.
+event_bus:
+  subscribe_topics: []
+  publish_topics: []

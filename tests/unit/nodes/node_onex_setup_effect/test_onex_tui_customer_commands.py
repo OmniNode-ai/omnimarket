@@ -38,17 +38,23 @@ pytestmark = pytest.mark.unit
 _SWITCH = "ONEX_CLI_SHOW_ALL_COMMANDS"
 
 #: What the operator chose (OMN-26610), in the order a customer sees them.
+# Amended 2026-12-06 (OMN-26620, operator ruling: /config and /model only): the menu and every hint name /config and /model, not /providers or /models.
 _CUSTOMER = [
+    # Amended 2026-12-06 (OMN-26620, operator ruling: /config and /model only): the command is /config or /model; /providers and /models are no longer commands.
     "/config",
+    # Amended 2026-12-06 (OMN-26620, operator ruling: /config and /model only): the command is /config or /model; /providers and /models are no longer commands.
     "/model",
     "/delegation",
     "/dashboard",
     "/docker",
     "/doctor",
-    "/metering",
+    # AC48: /metering is no longer listed; it opens the Dashboard's Usage panel.
     # OMN-25070: a person's sign-in, in the places its spec names.
+    "/resume",
     "/settings",
     "/theme",
+    # Amended 2026-12-08 (OMN-25070 amendment 6, AC33): /update after /theme.
+    "/update",
     "/login",
     "/logout",
     "/clear",
@@ -77,9 +83,13 @@ def _palette(app: OnexTui) -> list[str]:
 
 def test_first_launch_tip_does_not_promise_every_command() -> None:
     """C1: the first-launch tip must not say 'every command' when only nine are listed."""
-    tip = tui_design().words["tips_first_launch"]
-    assert tip
-    assert "every command" not in tip
+    # Amended 2026-12-06 (OMN-26620 Amendment 23, item 21): three tips, one per
+    # setup state (AC133); none of them promises every command.
+    # Amended 2026-12-06 (OMN-26620, screen review R1-10): the tips are the next-step line, one per setup state.
+    for key in ("next_none", "next_provider", "next_models", "next_ready"):
+        tip = tui_design().words[key]
+        assert tip
+        assert "every command" not in tip
 
 
 async def test_slash_lists_exactly_the_customer_commands_in_order() -> None:
@@ -100,9 +110,11 @@ async def test_the_customer_list_is_declared_once_in_tui_design_yaml(
     assert declared == _CUSTOMER
 
     patched = tui_design().model_copy(
+        # Amended 2026-12-06 (OMN-26620, operator ruling: /config and /model only): the command is /config or /model; /providers and /models are no longer commands.
         update={"customer_commands": (("config",), ("quit",))}
     )
     monkeypatch.setattr(cli_tui, "tui_design", lambda: patched)
+    # Amended 2026-12-06 (OMN-26620, operator ruling: /config and /model only): the menu and every hint name /config and /model, not /providers or /models.
     assert cli_tui._is_customer_command(("config",))
     assert cli_tui._is_customer_command(("config", "init"))
     assert not cli_tui._is_customer_command(("delegation",))
@@ -110,6 +122,7 @@ async def test_the_customer_list_is_declared_once_in_tui_design_yaml(
     app = _app(_Runner([]))
     async with app.run_test() as pilot:
         await pilot.press("slash")
+        # Amended 2026-12-06 (OMN-26620, operator ruling: /config and /model only): the command is /config or /model; /providers and /models are no longer commands.
         assert _palette(app) == ["/config", "/quit"]
 
 
@@ -118,12 +131,18 @@ async def test_a_typed_hidden_command_runs_nothing_and_says_so() -> None:
     runner = _Runner(["this must never be printed"])
     app = _app(runner)
     async with app.run_test() as pilot:
+        # Amended 2026-12-06 (OMN-26620, operator ruling: /config and /model only): the command is /config or /model; /providers and /models are no longer commands.
         await _type(pilot, "/models list")
         await pilot.press("enter")
         await pilot.pause()
         assert _commands(runner) == []
         assert runner.terminal_calls == []
-        assert "Not a TUI command: run onex models list in a terminal" in _log_text(app)
+        # Amended 2026-12-06 (OMN-26620 Amendment 23, item 7): "onex CLI command".
+        # Amended 2026-12-06 (OMN-26620, integration: orchestrator decision 2026-12-06: a real onex CLI command typed in the TUI is sent to the terminal with its full words)
+        assert (
+            "That is an onex CLI command: run onex models list in a terminal."
+            in _log_text(app)
+        )
         assert "this must never be printed" not in _log_text(app)
 
 
@@ -134,8 +153,11 @@ async def test_a_command_that_does_not_exist_is_still_no_match() -> None:
         await _type(pilot, "/nosuchcommand")
         await pilot.press("enter")
         await pilot.pause()
-        assert "Not a TUI command" not in _log_text(app)
-        assert "no onex command matches '/nosuchcommand'" in _log_text(app)
+        assert "That is an onex CLI command" not in _log_text(app)
+        # Amended 2026-12-06 (OMN-26620, screen review R1-19)
+        assert "No command called /nosuchcommand. Type / to see the list." in _log_text(
+            app
+        )
 
 
 async def test_no_environment_switch_widens_the_list_or_runs_hidden_commands(
@@ -150,12 +172,15 @@ async def test_no_environment_switch_widens_the_list_or_runs_hidden_commands(
         assert _palette(app) == _CUSTOMER
     app = _app(runner)
     async with app.run_test() as pilot:
+        # Amended 2026-12-06 (OMN-26620, operator ruling: /config and /model only): the command is /config or /model; /providers and /models are no longer commands.
         await _type(pilot, "/models connections")
         await pilot.press("enter")
         await pilot.pause()
         assert _commands(runner) == []
-        assert "Not a TUI command: run onex models connections in a terminal" in (
-            _log_text(app)
+        # Amended 2026-12-06 (OMN-26620, integration: orchestrator decision 2026-12-06: a real onex CLI command typed in the TUI is sent to the terminal with its full words)
+        assert (
+            "That is an onex CLI command: run onex models connections in a terminal."
+            in _log_text(app)
         )
 
 
@@ -172,7 +197,7 @@ async def test_doctor_and_metering_run_and_show_their_output(name: str) -> None:
         await pilot.pause()
         assert _commands(runner) == [(name,)]
         assert f"{name} output line" in _log_text(app)
-        assert "Not a TUI command" not in _log_text(app)
+        assert "That is an onex CLI command" not in _log_text(app)
 
 
 @pytest.mark.parametrize(
@@ -187,6 +212,6 @@ async def test_typed_subcommands_of_a_customer_command_still_run(typed: str) -> 
         await _type(pilot, typed)
         await pilot.press("enter")
         await pilot.pause()
-        assert "Not a TUI command" not in _log_text(app)
+        assert "That is an onex CLI command" not in _log_text(app)
         assert _commands(runner) == [tuple(typed.lstrip("/").split())]
         assert "subcommand ran" in _log_text(app)

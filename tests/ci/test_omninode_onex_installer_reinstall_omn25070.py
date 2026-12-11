@@ -14,6 +14,12 @@ failed dashboard restart failing a good install; an interactive terminal without
 the header, step rail, ready card or the Open now / Later choice; Later or a
 non-terminal run launching ``onex``; box drawing or colour where the terminal
 cannot show it; and the header logo drifting from the TUI's wordmark.
+
+Amended 2026-12-08 (OMN-25070 amendment 6): the header card, step rail and
+Open now / Later card are replaced by the opencode-style screens (AC25, AC30),
+so those cases now check that a terminal shows the one bar and the logo and
+never launches onex. The script pins no version: each machine serves a local
+package index whose latest is the version under test.
 """
 
 from __future__ import annotations
@@ -21,7 +27,6 @@ from __future__ import annotations
 import json
 import os
 import pty
-import re
 import select
 import shutil
 import subprocess
@@ -132,16 +137,11 @@ class Machine:
     """One empty home with a stand-in uv."""
 
     def __init__(self, root: Path, version: str | None = None) -> None:
-        self.script = (
-            HandlerOnexInstallerRender()
-            .handle(
-                REQUEST
-                if version is None
-                else REQUEST.model_copy(update={"version": version})
-            )
-            .script
-        )
-        self.version = version or REQUEST.version
+        self.script = HandlerOnexInstallerRender().handle(REQUEST).script
+        self.version = version or "0.0.3"
+        index = root / "index" / "omninode-onex"
+        index.mkdir(parents=True)
+        (index / "json").write_text(json.dumps({"info": {"version": self.version}}))
         self.home = root / "home"
         self.bin = self.home / ".local" / "bin"
         self.state = root / "state"
@@ -165,9 +165,13 @@ class Machine:
             "PATH": f"{self.stubs}:{tools}",
             "SHELL": "/bin/bash",
             "LANG": "en_US.UTF-8",
+            # A real terminal names itself; bash reads an unset TERM as dumb,
+            # which gets plain text (amendment 6).
+            "TERM": "xterm-256color",
             "FAKE_BIN": str(self.bin),
             "FAKE_TOOLS": str(root / "tool-envs"),
             "FAKE_STATE": str(self.state),
+            "ONEX_INSTALL_INDEX_URL": (root / "index").as_uri(),
         }
 
     def stub(self, name: str, body: str, directory: Path | None = None) -> Path:
@@ -243,6 +247,8 @@ class Machine:
                 break
             output += chunk
             if not answered and b"Enter = Open now" in output:
+                # Amendment 6: there is no question any more; kept so a
+                # question coming back is answered and caught by the test.
                 os.write(master, answer.encode() + b"\n")
                 answered = True
         else:
@@ -289,7 +295,8 @@ def test_an_older_install_is_updated_and_named(tmp_path: Path) -> None:
     machine.preinstall("0.0.2.post2")
     result = machine.run()
     assert result.returncode == 0, result.stderr
-    assert "Updating onex 0.0.2.post2 to 0.0.2.post10" in result.stderr
+    assert "Installed version: onex 0.0.2.post2." in result.stdout
+    assert "Updated to onex 0.0.2.post10. To start:" in result.stdout
     assert machine.log("installs")[-1].endswith("omninode-onex==0.0.2.post10")
 
 
@@ -304,7 +311,8 @@ def test_an_earlier_pre_release_is_updated(
     machine.preinstall(installed)
     result = machine.run()
     assert result.returncode == 0, result.stderr
-    assert f"Updating onex {installed} to {offered}" in result.stderr
+    assert f"Installed version: onex {installed}." in result.stdout
+    assert f"Updated to onex {offered}. To start:" in result.stdout
     assert machine.log("installs")[-1].endswith(f"omninode-onex=={offered}")
 
 
@@ -326,8 +334,10 @@ def test_the_same_version_is_reported_as_already_installed(tmp_path: Path) -> No
     machine.preinstall(machine.version)
     result = machine.run()
     assert result.returncode == 0, result.stderr
-    assert f"onex {machine.version} is already installed" in result.stderr
-    assert "Updating" not in result.stderr
+    assert result.stdout.splitlines() == [
+        f"Installed version: onex {machine.version}.",
+        f"Version {machine.version} already installed",
+    ]
 
 
 @pytest.mark.parametrize(
@@ -349,8 +359,8 @@ def test_a_newer_install_is_never_downgraded(
     before = (machine.bin / "onex").read_bytes()
     result = machine.run()
     assert result.returncode == 0, result.stderr
-    assert f"onex {installed} is newer than this installer" in result.stderr
-    assert "onex update" in result.stderr
+    assert f"onex {installed} is newer than {offered}" in result.stdout
+    assert "onex update" in result.stdout
     assert machine.log("installs") == []
     assert (machine.bin / "onex").read_bytes() == before
 
@@ -395,12 +405,12 @@ def test_a_dashboard_that_will_not_restart_is_a_warning(tmp_path: Path) -> None:
     (machine.state / "dashboard.broken").touch()
     result = machine.run()
     assert result.returncode == 0, result.stderr
-    assert "onex dashboard start" in result.stderr
-    assert "warning:" in result.stderr
+    assert "onex dashboard start" in result.stdout
+    assert "Your dashboard could not be restarted:" in result.stdout
     # OMN-25070: the warning names the reason, the last line the dashboard printed.
     assert (
         "could not be restarted: Error: Could not read the local onex database"
-        in result.stderr
+        in result.stdout
     )
 
 
@@ -415,25 +425,28 @@ def test_a_command_that_cannot_load_fails_the_install(tmp_path: Path) -> None:
     assert "Done." not in result.stderr
 
 
-def test_a_terminal_shows_the_header_rail_and_ready_card(tmp_path: Path) -> None:
+def test_a_terminal_shows_the_bar_and_logo_and_asks_nothing(tmp_path: Path) -> None:
     machine = Machine(tmp_path)
     code, screen = machine.run_in_terminal("l")
     assert code == 0, screen
     assert "▄▀▄ █▄ █ █▀▀ ▀▄▀" in screen
-    assert [int(n) for n in re.findall(r"\[(\d)/5\]", screen)] == [1, 2, 3, 4, 5]
-    assert "█████" in screen  # the full bar on the last step
-    assert "onex is ready" in screen
-    assert "Open now" in screen
-    assert "Later" in screen
+    assert "100%" in screen
+    assert "Open now" not in screen
+    assert "[5/5]" not in screen
     assert machine.log("launched") == []
 
 
 @pytest.mark.parametrize("answer", ["", "o"])
-def test_open_now_launches_onex(tmp_path: Path, answer: str) -> None:
+def test_a_key_after_the_install_never_launches_onex(
+    tmp_path: Path, answer: str
+) -> None:
+    """Amendment 6 replaced Open now / Later (AC19): onex is started by the
+    person, as the closing lines say, never by the installer."""
     machine = Machine(tmp_path)
     code, screen = machine.run_in_terminal(answer)
     assert code == 0, screen
-    assert machine.log("launched") == [f"launched {machine.version}"]
+    assert "# Sign in and start" in screen
+    assert machine.log("launched") == []
 
 
 def test_without_a_terminal_nothing_is_asked_or_launched(tmp_path: Path) -> None:
@@ -443,7 +456,7 @@ def test_without_a_terminal_nothing_is_asked_or_launched(tmp_path: Path) -> None
     combined = result.stdout + result.stderr
     assert "Open now" not in combined
     assert "\x1b[" not in combined
-    assert "▄▀▄" not in combined
+    assert "\r" not in combined
     assert machine.log("launched") == []
 
 
@@ -455,8 +468,8 @@ def test_a_terminal_without_utf8_or_colour_gets_plain_text(tmp_path: Path) -> No
     assert code == 0, screen
     assert screen.isascii(), screen
     assert "\x1b[" not in screen
-    assert "onex is ready" in screen
-    assert "[5/5]" in screen
+    assert "ONEX" in screen
+    assert "100%" in screen
 
 
 def test_the_header_logo_is_the_tui_wordmark() -> None:
@@ -470,32 +483,59 @@ def test_the_header_logo_is_the_tui_wordmark() -> None:
         assert row in script
 
 
-@pytest.mark.parametrize(
-    ("colorterm", "code"), [("truecolor", "38;2;240;185;11"), ("", "38;5;214")]
-)
-def test_the_header_card_reads_like_the_tui_start_screen(
-    tmp_path: Path, colorterm: str, code: str
-) -> None:
+def _nearest_of_256(red: int, green: int, blue: int) -> int:
+    """The xterm 256-colour index nearest to an RGB colour (6x6x6 cube or grey)."""
+    levels = (0, 95, 135, 175, 215, 255)
+
+    def step(value: int) -> int:
+        return min(range(6), key=lambda i: abs(levels[i] - value))
+
+    r, g, b = step(red), step(green), step(blue)
+    cube = 16 + 36 * r + 6 * g + b
+    cube_rgb = (levels[r], levels[g], levels[b])
+    grey_index = min(
+        range(24), key=lambda i: abs(8 + 10 * i - (red + green + blue) // 3)
+    )
+    grey = 8 + 10 * grey_index
+
+    def distance(other: tuple[int, int, int]) -> int:
+        return sum((x - y) ** 2 for x, y in zip(other, (red, green, blue), strict=True))
+
+    return (
+        cube if distance(cube_rgb) <= distance((grey, grey, grey)) else 232 + grey_index
+    )
+
+
+def test_the_nearest_of_256_control() -> None:
+    # Positive controls: the old gold and the xterm cube's own corners.
+    assert _nearest_of_256(240, 185, 11) == 214
+    assert _nearest_of_256(255, 255, 255) == 231
+    assert _nearest_of_256(0, 0, 0) == 16
+
+
+# Amended 2026-12-07 (OMN-26620, operator ruling "Blue, like the TUI"): the header card
+# takes the onex TUI's main colour, read here from tui_design.yaml rather than
+# pinned, so the installer cannot drift from the TUI again. Direction D moved the
+# TUI from gold #F0B90B to blue #60A5FA.
+@pytest.mark.parametrize("colorterm", ["truecolor", ""])
+def test_the_logo_takes_the_tui_colour(tmp_path: Path, colorterm: str) -> None:
     design = yaml.safe_load(
         (
             REPO_ROOT / "src/omnimarket/nodes/node_onex_setup_effect/tui_design.yaml"
         ).read_text(encoding="utf-8")
     )
-    welcome = design["welcome"]
     # The primary colour as the truecolour sequence a terminal takes.
     primary = design["theme"]["primary"].lstrip("#")
-    rgb = ";".join(str(int(primary[i : i + 2], 16)) for i in (0, 2, 4))
-    assert rgb == "240;185;11"
+    red, green, blue = (int(primary[i : i + 2], 16) for i in (0, 2, 4))
+    code = (
+        f"38;2;{red};{green};{blue}"
+        if colorterm
+        else f"38;5;{_nearest_of_256(red, green, blue)}"
+    )
     machine = Machine(tmp_path)
     machine.env["COLORTERM"] = colorterm
     status, screen = machine.run_in_terminal("l")
     assert status == 0, screen
-    for line in (
-        welcome["headline"],
-        welcome["subline"],
-        welcome["brand"].format(version=machine.version),
-    ):
-        assert line in screen
     row = design["wordmark"]["rows"][0]
     assert f"\x1b[{code}m{row}\x1b[0m" in screen
 
@@ -509,12 +549,11 @@ def _receipt(machine: Machine, *added: str) -> None:
     )
 
 
-@pytest.mark.parametrize("installed", [None, "0.0.0"])
-def test_a_reinstall_keeps_the_packages_the_person_added(
-    tmp_path: Path, installed: str | None
-) -> None:
+def test_a_reinstall_keeps_the_packages_the_person_added(tmp_path: Path) -> None:
+    # Amended 2026-12-08 (amendment 6, AC30): the same version that works is
+    # left as it is, so the case that installs is an older version.
     machine = Machine(tmp_path)
-    machine.preinstall(installed or machine.version)
+    machine.preinstall("0.0.0")
     _receipt(
         machine,
         '{ name = "extra-plugin", specifier = "==1.0.0" }',
@@ -547,4 +586,7 @@ def test_a_broken_install_can_still_be_repaired(tmp_path: Path) -> None:
     (Path(machine.env["FAKE_TOOLS"]) / "omninode-onex" / "bin" / "python").unlink()
     result = machine.run()
     assert len(machine.log("installs")) == 1, result.stderr
-    assert "add them again" in result.stderr
+    # Amended 2026-12-08 (amendment 6): the screen names it after a finished
+    # install; this stand-in install cannot finish, so the log holds it.
+    log = (machine.home / ".onex" / "install.log").read_text()
+    assert "packages added to it cannot be read" in log, log

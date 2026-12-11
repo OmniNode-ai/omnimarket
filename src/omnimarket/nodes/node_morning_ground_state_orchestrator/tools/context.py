@@ -29,6 +29,8 @@ ARTIFACT_VALUES: dict[str, str] = {
     "decisions_md": "DECISIONS_MD_PATH",
     "decisions_json": "DECISIONS_JSON_PATH",
 }
+#: The overlay fact a hosted ``dod_verify`` child reads as its start budget (no code default).
+START_BUDGET_ENV = "DOD_VERIFY_START_BUDGET_S"
 #: The overlay texts naming the programs the tools run (each a command line).
 COMMAND_TEXTS = (
     "ledger_reconcile_command",
@@ -60,6 +62,7 @@ PLACE_TEXTS = (
 )
 #: Optional overlay values the tools read as plain facts (not places, not programs).
 FACT_VALUES = (
+    "DOD_VERIFY_START_BUDGET_S",
     "LINEAR_TEAM_ID",
     "PLANS_DIR",
     "PLAN_LIFECYCLE_PATH",

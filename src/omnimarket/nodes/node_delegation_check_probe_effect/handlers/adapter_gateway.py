@@ -14,7 +14,7 @@ import json
 import urllib.error
 import urllib.request
 from collections.abc import Mapping
-from typing import Any, Final, Protocol
+from typing import Any, Final, Literal, Protocol
 
 from pydantic import SecretStr
 
@@ -37,6 +37,26 @@ from omnimarket.nodes.node_delegation_check_probe_effect.protocols.protocol_dele
 
 GATEWAY_OVERLAY_ID: Final = "delegation_check_gateway"
 GATEWAY_FILE_ENV: Final = "ONEX_DELEGATION_CHECK_GATEWAY_OVERLAY"
+#: The declared check targets (OMN-27115): the store row each target's gateway is read from. ``lab`` is the row the probe has
+#: always read; ``cloud_dev`` is its own row, so running the checks against cloud dev never changes the lab row.
+CheckTarget = Literal["lab", "cloud_dev"]
+DEFAULT_CHECK_TARGET: Final[CheckTarget] = "lab"
+GATEWAY_OVERLAY_BY_TARGET: Final[dict[str, str]] = {
+    "lab": GATEWAY_OVERLAY_ID,
+    "cloud_dev": "delegation_check_gateway_cloud_dev",
+}
+GATEWAY_FILE_ENV_BY_TARGET: Final[dict[str, str]] = {
+    "lab": GATEWAY_FILE_ENV,
+    "cloud_dev": "ONEX_DELEGATION_CHECK_GATEWAY_CLOUD_DEV_OVERLAY",
+}
+RESPONDERS_OVERLAY_BY_TARGET: Final[dict[str, str]] = {
+    "lab": "delegation_check_responders",
+    "cloud_dev": "delegation_check_responders_cloud_dev",
+}
+RESPONDERS_FILE_ENV_BY_TARGET: Final[dict[str, str]] = {
+    "lab": "ONEX_DELEGATION_CHECK_RESPONDERS_OVERLAY",
+    "cloud_dev": "ONEX_DELEGATION_CHECK_RESPONDERS_CLOUD_DEV_OVERLAY",
+}
 DEV_TENANT_NODE: Final = "node_dev_proof_tenant_token_effect"
 API_KEY_HEADER: Final = "x-api-key"
 AUTHORIZATION_HEADER: Final = "authorization"
@@ -127,6 +147,7 @@ class HttpGatewayCaller:
         credential: ProtocolTenantCredential,
         timeout_s: float,
         submit_timeout_s: float | None = None,
+        status_timeout_s: float | None = None,
         tenant_slug: str | None = None,
     ) -> None:
         self.gateway_url = row.gateway_url
@@ -140,12 +161,23 @@ class HttpGatewayCaller:
         self._submit_timeout_s = (
             timeout_s if submit_timeout_s is None else submit_timeout_s
         )
+        # The workflow status poll has its own cap (overlay ``status_timeout_s``); absent, it shares the responder cap.
+        self._status_timeout_s = (
+            timeout_s if status_timeout_s is None else status_timeout_s
+        )
 
     def _credential_headers(self, value: str) -> dict[str, str]:
         """An API key goes in the API key header; a signed JWT goes in the Authorization header as a bearer token."""
         if self._credential_kind == "jwt":
             return {AUTHORIZATION_HEADER: f"Bearer {value}"}
         return {API_KEY_HEADER: value}
+
+    def _timeout_for(self, method: str, path: str) -> float:
+        if method == "POST" and path == "/v1/workflows":
+            return self._submit_timeout_s
+        if method == "GET" and is_status_path(path):
+            return self._status_timeout_s
+        return self._timeout_s
 
     def call(
         self,
@@ -169,11 +201,7 @@ class HttpGatewayCaller:
         request = urllib.request.Request(
             self.gateway_url + path, data=data, headers=headers, method=method
         )
-        timeout_s = (
-            self._submit_timeout_s
-            if method == "POST" and path == "/v1/workflows"
-            else self._timeout_s
-        )
+        timeout_s = self._timeout_for(method, path)
         try:
             with urllib.request.urlopen(request, timeout=timeout_s) as response:
                 return ModelGatewayObservation(
@@ -181,11 +209,27 @@ class HttpGatewayCaller:
                 )
         except urllib.error.HTTPError as exc:
             return ModelGatewayObservation(
-                status=exc.code, body=_parse(exc.read(BODY_LIMIT))
+                status=exc.code,
+                body=_parse(exc.read(BODY_LIMIT)),
+                retry_after=exc.headers.get("Retry-After") if exc.headers else None,
             )
-        except (urllib.error.URLError, OSError, ValueError) as exc:
+        except urllib.error.URLError as exc:
+            # A timeout inside a URLError is still a timeout; its name is the reason's type, never its message.
+            reason = exc.reason
+            name = (
+                type(reason).__name__
+                if isinstance(reason, TimeoutError)
+                else type(exc).__name__
+            )
+            return ModelGatewayObservation(status=None, error=name)
+        except (OSError, ValueError) as exc:
             # The exception type, never its message: it can echo the request, and a request carries a credential.
             return ModelGatewayObservation(status=None, error=type(exc).__name__)
+
+
+def is_status_path(path: str) -> bool:
+    """GET /v1/workflows/<id>/status, the workflow status poll."""
+    return path.startswith("/v1/workflows/") and path.endswith("/status")
 
 
 def _parse(raw: bytes) -> Any:
@@ -199,22 +243,30 @@ def load_gateway_row(
     environ: Mapping[str, str] | None = None,
     *,
     explicit: object | None = None,
+    target: CheckTarget = DEFAULT_CHECK_TARGET,
 ) -> ModelDelegationCheckGatewayOverlay:
-    """The settings store's gateway row; with none served the node loads no gateway and its checks read PRECONDITION-ABSENT."""
+    """The settings store's gateway row of the check target; with none served the node loads no gateway and its checks read PRECONDITION-ABSENT."""
     return load_structured_overlay(
-        GATEWAY_OVERLAY_ID,
+        GATEWAY_OVERLAY_BY_TARGET[target],
         ModelDelegationCheckGatewayOverlay,
         environ,
         explicit=explicit,
-        file_env=GATEWAY_FILE_ENV,
+        file_env=GATEWAY_FILE_ENV_BY_TARGET[target],
     )
 
 
 __all__ = [
+    "DEFAULT_CHECK_TARGET",
+    "GATEWAY_FILE_ENV_BY_TARGET",
+    "GATEWAY_OVERLAY_BY_TARGET",
     "GATEWAY_OVERLAY_ID",
+    "RESPONDERS_FILE_ENV_BY_TARGET",
+    "RESPONDERS_OVERLAY_BY_TARGET",
+    "CheckTarget",
     "DevTenantCredential",
     "HttpGatewayCaller",
     "ProtocolSecretReader",
     "ProtocolTenantCredential",
+    "is_status_path",
     "load_gateway_row",
 ]

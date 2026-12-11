@@ -42,7 +42,9 @@ output_model:
   description: Whether the round ran (finished, timed-out, not-started) or was refused (busy), its exit code and the lock holder.
 
 runtime_dispatch:
-  external_trigger: true
+  external_trigger: Four host timer units of the registry installer (round-fill, round-integration-pass, round-integration-sweep, round-review) each run one round.
+  host_unit:
+    unit: round-fill
 
 event_bus:
   subscribe_topics: []

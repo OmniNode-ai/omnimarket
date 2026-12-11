@@ -9,8 +9,12 @@ separate keystrokes with no pause between them).
 
 from __future__ import annotations
 
+import asyncio
+from typing import Any
+
 import pytest
 from textual import events
+from textual.css.query import NoMatches
 
 from omnimarket.nodes.node_onex_setup_effect.cli_tui import (
     DashboardScreen,
@@ -40,7 +44,7 @@ def _burst(app: OnexTui, keys: str) -> None:
         app.post_message(events.Key(_NAMED.get(char, char), char))
 
 
-async def _run(keys: str) -> object:
+async def _run(keys: str, want: type) -> object:
     app = OnexTui(
         root=_root,
         runner=_Runner([], by_command=_selected_rows(connection=False)),
@@ -51,7 +55,14 @@ async def _run(keys: str) -> object:
             await pilot.pause()
         _burst(app, keys)
         # A loaded runner opens screens later than a fixed count of pauses
-        # allows: wait until the screen has held still for 12 pauses in a row.
+        # allows (Tests (Split 13/20) read the main screen before the second
+        # screen of K2 had opened): wait, up to twenty seconds of wall time,
+        # until the screen the keys lead to is up, then until it has held still
+        # for 12 pauses in a row. A swallowed command never opens it.
+        loop = asyncio.get_running_loop()
+        started = loop.time()
+        while not isinstance(app.screen, want) and loop.time() - started < 20.0:
+            await pilot.pause(0.01)
         held, seen = 0, app.screen
         for _ in range(400):
             await pilot.pause(0.01)
@@ -66,9 +77,56 @@ async def _run(keys: str) -> object:
 
 async def test_tabs_typed_right_after_enter_move_between_tabs() -> None:
     """K1."""
-    assert isinstance(await _run("/model\r\t\t"), DashboardScreen)
+    assert isinstance(await _run("/model\r\t\t", DashboardScreen), DashboardScreen)
 
 
 async def test_esc_and_a_command_typed_right_after_enter() -> None:
     """K2."""
-    assert isinstance(await _run("/dashboard\r\x1b/delegation\r"), DelegationScreen)
+    assert isinstance(
+        await _run("/dashboard\r\x1b/delegation\r", DelegationScreen), DelegationScreen
+    )
+
+
+@pytest.mark.parametrize("short", [False, True])
+async def test_fit_week_before_by_model_is_mounted(short: bool) -> None:
+    """K2 on a loaded runner: a layout pass reached the dashboard after the
+    board and the 7-day panel had mounted and before By model had; the
+    fit read `#by-model` unguarded and raised NoMatches (Tests (Split 16/20),
+    2026-12-09). A panel not yet mounted is a pass with nothing to fit."""
+    app = OnexTui(
+        root=_root,
+        runner=_Runner([], by_command=_selected_rows(connection=False)),
+        load_status=_status,
+    )
+    async with app.run_test(size=(120, 36)) as pilot:
+        for _ in range(6):
+            await pilot.pause()
+        _burst(app, "/dashboard\r")
+        for _ in range(100):
+            await pilot.pause(0.01)
+            if isinstance(app.screen, DashboardScreen):
+                break
+        screen = app.screen
+        assert isinstance(screen, DashboardScreen)
+        for _ in range(20):
+            await pilot.pause(0.01)
+        screen.set_class(short, "-short")
+        real_query, real_query_one = screen.query, screen.query_one
+
+        def query(selector: str | None = None) -> object:
+            return real_query("#not-mounted" if selector == "#by-model" else selector)
+
+        def query_one(selector: str, *args: Any) -> object:
+            if selector == "#by-model":
+                raise NoMatches(f"No nodes match {selector!r}")
+            return real_query_one(selector, *args)
+
+        # Board and week panel mounted, By model not yet: the state the layout
+        # pass met on the loaded runner.
+        patched: Any = screen
+        patched.query = query
+        patched.query_one = query_one
+        try:
+            screen._fit_week()
+        finally:
+            del patched.query, patched.query_one

@@ -63,6 +63,7 @@ from omnimarket.models.model_delegation_scenario_settings import (
 )
 from omnimarket.nodes.node_delegation_scenario_r8_effect.handlers.adapter_r8_bus_request import (
     build_bus_request,
+    build_responder_probe,
 )
 from omnimarket.nodes.node_delegation_scenario_r8_effect.handlers.adapter_r8_lane import (
     BusLane,
@@ -168,6 +169,7 @@ class HandlerScenarioR8(ReadinessScenarioBase):
         clock: Clock = lambda: datetime.now(UTC),
         inputs_path: Path | None = None,
         check_dev_ready: bool = False,
+        responders_present: Callable[[], bool] | None = None,
         sleep: Callable[[float], None] = time.sleep,
         monotonic: Callable[[], float] = time.monotonic,
     ) -> None:
@@ -183,6 +185,7 @@ class HandlerScenarioR8(ReadinessScenarioBase):
             trigger=trigger,
             clock=clock,
             check_dev_ready=check_dev_ready,
+            responders_present=responders_present,
         )
         self._inputs_path = inputs_path or NODE_DIR / runtime.inputs_relpath
         self._lane_factory = lane_factory
@@ -205,6 +208,35 @@ class HandlerScenarioR8(ReadinessScenarioBase):
                 return {item: held[item] for item in wanted}
             if self._monotonic() >= deadline:
                 return None
+            self._sleep(inputs.poll_interval_seconds)
+
+    def _read_settled_totals(
+        self,
+        lane: ProtocolR8Lane,
+        before: ModelTotals,
+        organic: ModelRunRow,
+        inputs: ModelR8Inputs,
+    ) -> ModelTotals:
+        """The totals once they have caught up with the Runs list, or the last read when the wait ran out.
+
+        The metering summary refreshes on an interval, so the Runs list can hold the organic control while the totals
+        still read the old figures. A total that is still below the organic run's own value is lag and is read again; a
+        total at or above it is judged as it stands, so a counted synthetic run fails without waiting.
+        """
+        quantum = inputs.quantum()
+        deadline = self._monotonic() + inputs.wait_timeout_seconds
+        while True:
+            after = lane.read_totals()
+            behind = (
+                after.runs - before.runs < 1
+                or after.tokens - before.tokens < organic.tokens
+                or (after.spend_usd - before.spend_usd).quantize(quantum)
+                < organic.cost_usd.quantize(quantum)
+                or (after.savings_usd - before.savings_usd).quantize(quantum)
+                < organic.saved_usd.quantize(quantum)
+            )
+            if not behind or self._monotonic() >= deadline:
+                return after
             self._sleep(inputs.poll_interval_seconds)
 
     def _scenario(self, assertions: list[str]) -> str:
@@ -265,7 +297,7 @@ class HandlerScenarioR8(ReadinessScenarioBase):
         synthetic_row, organic_row = rows[synthetic_id], rows[organic_id]
 
         try:
-            after = lane.read_totals()
+            after = self._read_settled_totals(lane, before, organic_row, inputs)
             check("totals_read_after", True)
         except LaneReadError as exc:
             assertions.append("-totals_read_after")
@@ -443,6 +475,18 @@ def build_runner(
             settings, environment, load_tenant_read_overlay(NODE_NAME, environment)
         )
 
+    tenant_read = load_tenant_read_overlay(NODE_NAME, environment)
+    responders_present = (
+        build_responder_probe(
+            tenant_read,
+            nodes=(settings.bus.savings_node, settings.bus.delegations_node),
+            workspace_env=settings.bus.workspace_env,
+            environment=environment,
+        )
+        if check_dev_ready and tenant_read is not None and settings.bus is not None
+        else None
+    )
+
     return HandlerScenarioR8(
         runtime,
         home=home,
@@ -459,4 +503,5 @@ def build_runner(
         lane_factory=lane_factory,
         trigger=trigger,
         check_dev_ready=check_dev_ready,
+        responders_present=responders_present,
     )

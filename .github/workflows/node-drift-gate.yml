@@ -34,6 +34,9 @@ concurrency:
   group: node-drift-gate-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  UV_VERSION: "0.8.3"
+
 jobs:
   node-drift-gate:
     name: node-drift-gate
@@ -53,7 +56,7 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@38f3f104447c67c051c4a08e39b64a148898af3a  # v4
         with:
-          version: "latest"
+          version: ${{ env.UV_VERSION }}
 
       - name: Set up Python 3.12
         run: uv python install 3.12

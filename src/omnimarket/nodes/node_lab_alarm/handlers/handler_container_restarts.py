@@ -91,7 +91,9 @@ class HandlerContainerRestarts:
         if request.fault is EnumContainerRestartsFault.RESTARTS_OVER_BOUND:
             container = sorted(bounds)[0]
             restarts = bounds[container] + 1
-            line = self._alarm_line(container, restarts, bounds[container], "running")
+            line = self._alarm_line(
+                container, restarts, bounds[container], "running", "injected"
+            )
             return self._finish(
                 request,
                 EnumContainerRestartsOutcome.ALARM,
@@ -114,7 +116,12 @@ class HandlerContainerRestarts:
                 continue
             readings.append(f"{container}={restarts}/{bound} {status}")
             if restarts > bound:
-                alarms.append(self._alarm_line(container, restarts, bound, status))
+                crash = self._reader.crash_line(
+                    container, self._settings.timeout_seconds
+                )
+                alarms.append(
+                    self._alarm_line(container, restarts, bound, status, crash)
+                )
         evidence = f"restart counts read: {', '.join(readings) or 'none'}"
         if unreadable:
             return self._finish(
@@ -144,10 +151,13 @@ class HandlerContainerRestarts:
         )
 
     @staticmethod
-    def _alarm_line(container: str, restarts: int, bound: int, status: str) -> str:
+    def _alarm_line(
+        container: str, restarts: int, bound: int, status: str, crash: str
+    ) -> str:
         return (
             f"{container}: container {container} has restarted {restarts} times, "
-            f"past its declared bound of {bound}; status {status}"
+            f"past its declared bound of {bound}; status {status}; "
+            f"crash: {crash or 'none found'}"
         )
 
     def _finish(

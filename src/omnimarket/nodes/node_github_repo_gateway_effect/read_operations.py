@@ -49,10 +49,14 @@ from omnimarket.github_landing.model_github_http_exchange import (
     ModelGithubHttpRequest,
     ModelGithubHttpResponse,
 )
-from omnimarket.models.github_landing.model_transport_error import GitHubTransportError
+from omnimarket.models.github_landing.model_transport_error import (
+    GitHubNotFoundError,
+    GitHubTransportError,
+)
 from omnimarket.models.model_github_gateway_io import (
     DEFAULT_ARTIFACT_MAX_BYTES,
     DEFAULT_LOG_TAIL_BYTES,
+    MAX_LIST_LIMIT,
     MAX_TEXT_CHARS,
     EnumArtifactFetchRefusal,
     ModelArtifactContent,
@@ -288,7 +292,8 @@ def _checked(
 ) -> dict[str, object]:
     """The response body of a 2xx answer; any other status raises."""
     if not 200 <= response.status < 300:
-        raise GitHubTransportError(
+        error = GitHubNotFoundError if response.status == 404 else GitHubTransportError
+        raise error(
             f"GitHub {request.method} {request.path} answered HTTP "
             f"{response.status}: {response.message()}"
         )
@@ -386,14 +391,24 @@ def read_workflow_runs(
 def read_run_jobs(
     transport: GitHubReadTransportProtocol, request: ModelGithubGatewayRequest
 ) -> ModelRunJobsResult:
-    """Every job of one run across its attempts, with steps (``gh run view``)."""
+    """Every job of one run across its attempts, with steps (``gh run view``).
+
+    One call returns the whole run (up to ``MAX_LIST_LIMIT`` jobs) unless the
+    caller names a smaller ``limit``; jobs that did not succeed come first so a
+    cut list still names the failing job.
+    """
     run_id = _require(request.run_id, "run_id")
-    raw, total, truncated = _collect(
+    limit = request.limit if "limit" in request.model_fields_set else MAX_LIST_LIMIT
+    everything, total, more = _collect(
         transport,
         run_jobs_request(request.repo, run_id),
         item_key="jobs",
-        limit=request.limit,
+        limit=MAX_LIST_LIMIT,
     )
+    # sorted() is stable: GitHub's order holds within each group.
+    ordered = sorted(everything, key=lambda job: job.get("conclusion") == "success")
+    raw = ordered[:limit]
+    truncated = more or len(ordered) > limit
     jobs: list[ModelRunJob] = []
     for job in raw:
         steps_raw = job.get("steps")
@@ -481,7 +496,8 @@ def _check_log(
     log_request: ModelGithubHttpRequest, response: ModelGithubBytesResponse
 ) -> None:
     if not 200 <= response.status < 300:
-        raise GitHubTransportError(
+        error = GitHubNotFoundError if response.status == 404 else GitHubTransportError
+        raise error(
             f"GitHub GET {log_request.path} answered HTTP {response.status}: "
             f"{response.content.decode('utf-8', errors='replace')}"
         )
@@ -1042,10 +1058,12 @@ def read_repo_file(
     ``DEFAULT_ARTIFACT_MAX_BYTES`` bytes, or does not decode as UTF-8 raises
     ``ValueError`` naming the repo, path and the reason.
     """
-    head_sha = request.head_sha
+    # A commit, or a branch name when the caller has no commit (a repository's
+    # default branch head, read with no clone); the contents API takes either.
+    head_sha = request.head_sha or request.branch
     file_path = request.file_path
     if head_sha is None or file_path is None:  # defensive; the validator enforces it
-        raise ValueError("this operation requires head_sha and file_path.")
+        raise ValueError("this operation requires head_sha or branch, and file_path.")
     quoted_path = quote(file_path, safe="/")
     req = ModelGithubHttpRequest(
         method="GET",

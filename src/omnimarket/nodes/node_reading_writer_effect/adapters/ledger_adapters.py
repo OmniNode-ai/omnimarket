@@ -38,6 +38,11 @@ from omnimarket.nodes.node_reading_writer_effect.protocols import (
 )
 
 
+def process_environment() -> Mapping[str, str]:
+    """The environment this process holds, for callers that must not read it themselves."""
+    return os.environ
+
+
 class LedgerRouteError(RuntimeError):
     """A route the overlay names is not configured; the message names the variable."""
 
@@ -274,43 +279,55 @@ class CommandLedgerRowSource:
             # The read CLI prints `Work-ledger read refused (<ExceptionClass>)`; keep the class so an
             # intermittent exit names its own cause (OMN-22775). Nothing else of stderr is kept.
             refused = _READ_REFUSED.search(done.stderr)
-            suffix = f":{refused.group(1)}" if refused else ""
+            if refused:
+                suffix = f":{refused.group(1)}"
+            else:
+                # A click usage error (`Error: No such command 'ledger'.`) says why a command exited 2; keep its line (OMN-26578).
+                usage = _CLICK_ERROR.search(done.stderr)
+                suffix = f":{usage.group(0)[:_CLICK_ERROR_CHARS]}" if usage else ""
             return ModelLedgerRead(error=f"read-command-exit-{done.returncode}{suffix}")
         try:
             answer = json.loads(done.stdout)
         except json.JSONDecodeError:
             return ModelLedgerRead(error="read-answer-not-json")
-        if (
-            not isinstance(answer, dict)
-            or answer.get("status", "ok") != "ok"
-            or answer.get("error")
-        ):
-            return ModelLedgerRead(error="read-answer-error")
-        raw_rows = answer.get("rows")
-        if not isinstance(raw_rows, list):
-            return ModelLedgerRead(error="read-answer-without-rows")
-        matched = answer.get("matched")
-        if answer.get("next_cursor") or (
-            isinstance(matched, int) and matched > len(raw_rows)
-        ):
-            return ModelLedgerRead(error="read-answer-truncated")
-        rows: list[ModelLedgerEvidenceRow] = []
-        for item in raw_rows:
-            if not isinstance(item, dict):
-                return ModelLedgerRead(error="read-answer-malformed-row")
-            text = item.get("raw_row")
-            projected = item.get("projected_at")
-            if not isinstance(text, str):
-                return ModelLedgerRead(error="read-answer-malformed-row")
-            row = evidence_row_from_text(
-                text, _parse_time(projected) if isinstance(projected, str) else None
-            )
-            if row is not None and _matches(row, query):
-                rows.append(row)
-        return ModelLedgerRead(rows=tuple(rows))
+        return read_from_answer(answer, query)
+
+
+def read_from_answer(answer: object, query: ModelLedgerQuery) -> ModelLedgerRead:
+    """The rows of one typed ledger answer, or the named error. Shared by every transport that gets the answer JSON."""
+    if (
+        not isinstance(answer, dict)
+        or answer.get("status", "ok") != "ok"
+        or answer.get("error")
+    ):
+        return ModelLedgerRead(error="read-answer-error")
+    raw_rows = answer.get("rows")
+    if not isinstance(raw_rows, list):
+        return ModelLedgerRead(error="read-answer-without-rows")
+    matched = answer.get("matched")
+    if answer.get("next_cursor") or (
+        isinstance(matched, int) and matched > len(raw_rows)
+    ):
+        return ModelLedgerRead(error="read-answer-truncated")
+    rows: list[ModelLedgerEvidenceRow] = []
+    for item in raw_rows:
+        if not isinstance(item, dict):
+            return ModelLedgerRead(error="read-answer-malformed-row")
+        text = item.get("raw_row")
+        projected = item.get("projected_at")
+        if not isinstance(text, str):
+            return ModelLedgerRead(error="read-answer-malformed-row")
+        row = evidence_row_from_text(
+            text, _parse_time(projected) if isinstance(projected, str) else None
+        )
+        if row is not None and _matches(row, query):
+            rows.append(row)
+    return ModelLedgerRead(rows=tuple(rows))
 
 
 _READ_REFUSED = re.compile(r"Work-ledger read refused \(([A-Za-z_][A-Za-z0-9_]*)\)")
+_CLICK_ERROR = re.compile(r"^Error: .+$", re.MULTILINE)
+_CLICK_ERROR_CHARS = 200
 _ROW_START = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z \| [^|\r\n]+ \| ")
 
 

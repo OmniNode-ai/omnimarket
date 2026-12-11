@@ -84,6 +84,15 @@ gates:
     skip_semantics: never
     rationale: "OMN-26215: installs the newest omnibase-core without the lockfile and imports every onex.nodes entry point and its submodules (core#2335 removing run_node_in_process was seen first about 43 hours late). The job runs on every pull_request, merge_group and push (needs repo-evidence-preflight, if: always()) and sits in the strict CI Summary slot. Added to this manifest with the job; the live branch-protection context is added by the operator."
 
+  - name: "Installed Wheel Imports"
+    mode: REQUIRED
+    branch: dev
+    producer_kind: local
+    workflow: ci.yml
+    job_path: ["installed-wheel-imports"]
+    skip_semantics: never
+    rationale: "OMN-27052: builds this head's wheel, installs only that wheel into a clean venv and imports every module it ships from an empty directory, and refuses a module-level import of an undeclared bare name (omnibase_infra#6597 raised ModuleNotFoundError only once installed). The job runs on every pull_request, merge_group and push (needs repo-evidence-preflight, if: always()) and sits in the strict CI Summary slot. Added to this manifest with the job; the live branch-protection context is added by the operator."
+
   - name: "CI Summary"
     mode: REQUIRED
     producer_kind: local

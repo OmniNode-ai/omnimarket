@@ -61,7 +61,10 @@ from omnimarket.nodes.node_delegation_check_probe_effect.handlers.adapter_delega
     HttpResponderReader,
 )
 from omnimarket.nodes.node_delegation_check_probe_effect.handlers.adapter_gateway import (
-    GATEWAY_OVERLAY_ID,
+    DEFAULT_CHECK_TARGET,
+    GATEWAY_OVERLAY_BY_TARGET,
+    RESPONDERS_FILE_ENV_BY_TARGET,
+    RESPONDERS_OVERLAY_BY_TARGET,
     DevTenantCredential,
     HttpGatewayCaller,
     load_gateway_row,
@@ -169,6 +172,14 @@ def evidence_for(result: ModelDelegationCheckResult) -> dict[str, Any]:
         "chosen_tier": result.chosen_tier,
         "chosen_responder": result.chosen_responder,
         "served_model": result.served_model,
+        "window": result.window,
+        "capabilities": result.capabilities,
+        "input_usd_per_million": str(result.input_usd_per_million)
+        if result.input_usd_per_million is not None
+        else None,
+        "output_usd_per_million": str(result.output_usd_per_million)
+        if result.output_usd_per_million is not None
+        else None,
         "chain": [f"{a.base_url or a.tier}:{a.outcome}" for a in result.chain],
         "failed_clauses": [c.name for c in result.clauses if not c.ok],
         "failed_clause_details": {c.name: c.detail for c in result.clauses if not c.ok},
@@ -187,16 +198,16 @@ def evidence_for(result: ModelDelegationCheckResult) -> dict[str, Any]:
 
 
 def _read_store_row(
-    reader: StoreOverlayReader,
+    reader: StoreOverlayReader, responders_id: str = RESPONDERS_OVERLAY_ID
 ) -> tuple[ModelDelegationCheckRespondersOverlay, ModelChainSource]:
     """The responders row through the injected store reader, with the record's own source_ref and loaded_at."""
-    record = asyncio.run(reader.read_record(RESPONDERS_OVERLAY_ID))
+    record = asyncio.run(reader.read_record(responders_id))
     document = record.get("document")
     row = ModelDelegationCheckRespondersOverlay.model_validate(document)
     loaded = record.get("loaded_at")
     return row, ModelChainSource(
         source="store",
-        source_ref=str(record.get("source_ref") or RESPONDERS_OVERLAY_ID),
+        source_ref=str(record.get("source_ref") or responders_id),
         loaded_at=datetime.fromisoformat(str(loaded)) if loaded else None,
         rows=row.responders,
     )
@@ -313,9 +324,17 @@ def main(
     parser.add_argument("--state-dir", required=True, type=Path)
     parser.add_argument("--trigger", choices=("schedule", "manual"), default="schedule")
     parser.add_argument("--check", choices=get_args(CheckId), default=None)
+    parser.add_argument(
+        "--check-target",
+        choices=tuple(GATEWAY_OVERLAY_BY_TARGET),
+        default=DEFAULT_CHECK_TARGET,
+        help="The declared target the checks run against; each target reads its own store rows (OMN-27115).",
+    )
     args = parser.parse_args(argv)
     faulthandler.dump_traceback_later(tick_deadline_s(), exit=True)
     stamp = now or datetime.now(UTC)
+    responders_id = RESPONDERS_OVERLAY_BY_TARGET[args.check_target]
+    gateway_id = GATEWAY_OVERLAY_BY_TARGET[args.check_target]
     reader: ProtocolStoreDocumentReader
     if isinstance(store_reader, StoreOverlayReader):
         reader = _document_reader(store_reader)
@@ -338,24 +357,24 @@ def main(
         if isinstance(store_reader, StoreOverlayReader):
             # The record reader is the source: no file is consulted for the chain.
             try:
-                row, chain_source = _read_store_row(store_reader)
+                row, chain_source = _read_store_row(store_reader, responders_id)
             except OverlayAbsentFromStoreError:
                 row = None
         else:
             try:
-                document = reader(RESPONDERS_OVERLAY_ID)
+                document = reader(responders_id)
                 row = load_structured_overlay(
-                    RESPONDERS_OVERLAY_ID,
+                    responders_id,
                     ModelDelegationCheckRespondersOverlay,
                     explicit=document,
-                    file_env=RESPONDERS_FILE_ENV,
+                    file_env=RESPONDERS_FILE_ENV_BY_TARGET[args.check_target],
                 )
                 chain_source = ModelChainSource(
                     source="store" if document is not None else "overlay",
                     source_ref=(
-                        f"store:{RESPONDERS_OVERLAY_ID}"
+                        f"store:{responders_id}"
                         if document is not None
-                        else f"overlay:{RESPONDERS_OVERLAY_ID}"
+                        else f"overlay:{responders_id}"
                     ),
                     rows=row.responders,
                 )
@@ -378,12 +397,15 @@ def main(
         # The gateway address and the test tenant are the settings store's row; with none served the gateway checks read
         # PRECONDITION-ABSENT. A row that is served but broken ends the tick like any other unreadable overlay.
         try:
-            gateway_row = load_gateway_row(explicit=reader(GATEWAY_OVERLAY_ID))
+            gateway_row = load_gateway_row(
+                explicit=reader(gateway_id), target=args.check_target
+            )
             gateway = HttpGatewayCaller(
                 gateway_row,
                 DevTenantCredential(secret_name=gateway_row.secret_name),
                 overlay.responder_timeout_s,
                 submit_timeout_s=overlay.submit_timeout_s,
+                status_timeout_s=overlay.status_timeout_s,
             )
             if gateway_row.chain_tenant_slug is not None:
                 chain_gateway = HttpGatewayCaller(
@@ -391,6 +413,7 @@ def main(
                     DevTenantCredential(secret_name=gateway_row.chain_secret_name),
                     overlay.responder_timeout_s,
                     submit_timeout_s=overlay.submit_timeout_s,
+                    status_timeout_s=overlay.status_timeout_s,
                     tenant_slug=gateway_row.chain_tenant_slug,
                 )
         except NodeOverlayNotFoundError:

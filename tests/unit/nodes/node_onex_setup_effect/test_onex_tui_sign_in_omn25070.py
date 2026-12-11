@@ -38,9 +38,9 @@ from collections.abc import Callable
 import pytest
 from omnibase_core.cli.cli_commands import cli
 from textual.pilot import Pilot
-from textual.widgets import Tabs
 
 from omnimarket.nodes.node_onex_setup_effect import cli_tui
+from omnimarket.nodes.node_onex_setup_effect.cli_theme import theme_label
 from omnimarket.nodes.node_onex_setup_effect.cli_tui import (
     DashboardScreen,
     ModelTuiStatus,
@@ -59,16 +59,22 @@ from tests.unit.nodes.node_onex_setup_effect.test_onex_tui import (
 
 pytestmark = pytest.mark.unit
 
+# Amended 2026-12-06 (OMN-26620, operator ruling: /config and /model only): the menu and every hint name /config and /model, not /providers or /models.
 _CUSTOMER = [
+    # Amended 2026-12-06 (OMN-26620, operator ruling: /config and /model only): the command is /config or /model; /providers and /models are no longer commands.
     "/config",
+    # Amended 2026-12-06 (OMN-26620, operator ruling: /config and /model only): the command is /config or /model; /providers and /models are no longer commands.
     "/model",
     "/delegation",
     "/dashboard",
     "/docker",
     "/doctor",
-    "/metering",
+    # AC48: /metering is no longer listed; it opens the Dashboard's Usage panel.
+    "/resume",
     "/settings",
     "/theme",
+    # Amended 2026-12-08 (OMN-25070 amendment 6, AC33): /update after /theme.
+    "/update",
     "/login",
     "/logout",
     "/clear",
@@ -204,8 +210,11 @@ async def test_settings_shows_account_environment_dashboard_and_theme(
         shown = app.screen.shown_text()
         assert _EMAIL in shown
         assert "dev" in shown
-        assert "https://dashboard.dev.test" in shown.split()
-        assert app.theme in shown
+        # Amended 2026-12-07 (OMN-26620, CodeQL py/incomplete-url-substring-sanitization):
+        # the same whole-word check, written as a set so it reads as one.
+        assert {"https://dashboard.dev.test"} <= set(shown.split())
+        # Amended 2026-12-06 (OMN-26620, screen review R1-16)
+        assert theme_label(app.theme) in shown
         assert view.asked == [None]
 
 
@@ -494,9 +503,27 @@ async def test_a_blocked_click_on_the_dashboard_keeps_the_open_tab_selected() ->
         await app.workers.wait_for_complete()
         await app._run_prompt("/delegation")
         await pilot.pause()
-        bar = app.screen.query_one(Tabs)
-        bar.active = "tab-dashboard"
+        # Tabs on top (operator 2026-12-04).
+        await pilot.click("#tab-dashboard")
         await pilot.pause()
         await app.workers.wait_for_complete()
         await pilot.pause()
-        assert app.screen.query_one(Tabs).active == "tab-delegation"
+        assert app.screen.query_one("#tab-delegation").has_class("-open")
+
+
+async def test_settings_says_what_the_environment_is(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    service = "the OmniNode development service"
+    monkeypatch.setattr(
+        cli_tui,
+        "settings_view",
+        lambda _env, _say: {**_view(account=_EMAIL), "environment_label": service},
+    )
+    app = _app(_Runner([]), _Account(_EMAIL))
+    async with app.run_test() as pilot:
+        await _type(pilot, "/settings")
+        await pilot.press("enter")
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+        assert f"dev ({service})" in app.screen.shown_text()

@@ -16,6 +16,13 @@ every command under an environment built from nothing -- ``HOME``, ``PATH``,
 The local model is an OpenAI-compatible stub on loopback that records every
 request, so "the delegation reached the customer's model" is a measurement.
 
+Since amendment 8 of OMN-25070 every onex command but a few needs a sign-in, so
+the probe starts signed out and then signs in the way a customer's machine holds it:
+
+0. Signed out, ``onex delegate`` prints the sign-in sentence, exits 1 and reaches
+   no model. The run stops here if it does not. The probe then writes a test
+   sign-in (made-up values, in the fresh HOME only, never a real token).
+
 It asserts, in order:
 
 1. ``onex local init`` mints the install's identity.
@@ -94,6 +101,24 @@ FORBIDDEN_ENV_KEYS: Final[frozenset[str]] = frozenset(
 )
 
 UNDECLARED_MODEL_MARKER: Final[str] = "No local model is declared"
+
+SIGN_IN_SENTENCE: Final[str] = "Sign in first: run onex login."
+
+#: Run by the venv's python in the fresh HOME: the stored sign-in `onex login` leaves,
+#: with made-up values that no server knows.
+_SIGN_IN_NODE: Final[str] = "omnimarket.nodes.node_onex_sign_in_effect"
+WRITE_TEST_SIGN_IN: Final[str] = (
+    "import datetime as d, pathlib; from pydantic import SecretStr as S; "
+    f"from {_SIGN_IN_NODE}.handlers.sign_in_environments import load_sign_in_environments as L; "
+    f"from {_SIGN_IN_NODE}.handlers.sign_in_session_store import StoreSignInSession as T; "
+    f"from {_SIGN_IN_NODE}.models.model_sign_in_session import ModelSignInSession as M; "
+    "n, k = L(); e = k[n]; "
+    "T(onex_home=pathlib.Path.home() / '.onex').save(M(environment=e.name, "
+    "issuer=e.issuer, client_id=e.client_id, email='probe@example.test', "
+    "subject='probe', token_endpoint=e.issuer + '/t', revocation_endpoint=e.issuer + '/r', "
+    "access_token=S('probe-access'), refresh_token=S('probe-refresh'), "
+    "access_expires_at=d.datetime.now(d.UTC) + d.timedelta(hours=1)))"
+)
 
 
 class ProbeError(RuntimeError):
@@ -271,25 +296,33 @@ def probe(onex: Path, *, timeout: int) -> list[str]:
         if leaked:
             raise ProbeError(f"probe env carries {leaked}; it must not")
 
+        def run(*args: str) -> subprocess.CompletedProcess[str]:
+            return _run([str(onex), *args], env=env, cwd=work, timeout=timeout)
+
         with _StubModel() as model:
-            init = _run(
-                [str(onex), "local", "init", "--json"],
-                env=env,
-                cwd=work,
-                timeout=timeout,
-            )
+            signed_out = run("delegate", PROMPT, "--json")
+            if (
+                signed_out.returncode != 1
+                or SIGN_IN_SENTENCE not in signed_out.stdout + signed_out.stderr
+                or model.requests
+            ):
+                return [
+                    f"signed out, onex delegate did not refuse with {SIGN_IN_SENTENCE!r}"
+                    f" (exit {signed_out.returncode}, model requests {model.requests})"
+                ]
+            python = str(onex.parent / "python")
+            if _run(
+                [python, "-c", WRITE_TEST_SIGN_IN], env=env, cwd=work, timeout=timeout
+            ).returncode:
+                raise ProbeError("could not write the test sign-in")
+            init = run("local", "init", "--json")
             if init.returncode != 0:
                 failures.append(
                     f"onex local init exited {init.returncode}: {init.stderr[-800:]}"
                 )
                 return failures
 
-            refused = _run(
-                [str(onex), "delegate", PROMPT, "--json"],
-                env=env,
-                cwd=work,
-                timeout=timeout,
-            )
+            refused = run("delegate", PROMPT, "--json")
             overlay = home / ".omninode" / "delegation" / "bifrost_overrides.yaml"
             refusal_text = refused.stdout + refused.stderr
             if refused.returncode == 0:
@@ -310,12 +343,7 @@ def probe(onex: Path, *, timeout: int) -> list[str]:
 
             overlay.parent.mkdir(parents=True, exist_ok=True)
             overlay.write_text(customer_overlay_yaml(model.port), encoding="utf-8")
-            done = _run(
-                [str(onex), "delegate", PROMPT, "--json"],
-                env=env,
-                cwd=work,
-                timeout=timeout,
-            )
+            done = run("delegate", PROMPT, "--json")
             terminal = _terminal(done.stdout)
             if done.returncode != 0:
                 failures.append(
@@ -343,12 +371,7 @@ def probe(onex: Path, *, timeout: int) -> list[str]:
                 encoding="utf-8",
             )
             posts_before = len(model.chat_posts())
-            short = _run(
-                [str(onex), "delegate", TWO_WORD_PROMPT, "--json"],
-                env=env,
-                cwd=work,
-                timeout=timeout,
-            )
+            short = run("delegate", TWO_WORD_PROMPT, "--json")
             short_terminal = _terminal(short.stdout)
             if short.returncode != 0:
                 failures.append(
@@ -381,29 +404,8 @@ def probe(onex: Path, *, timeout: int) -> list[str]:
                     f"than an unauthenticated call to the declared model: "
                     f"{short_posts}"
                 )
-            print(
-                json.dumps(
-                    {
-                        "model_requests": model.requests,
-                        "terminal_status": terminal.get("status"),
-                        "quality_gate_passed": terminal.get("quality_gate_passed"),
-                        "quality_gates_failed": terminal.get("quality_gates_failed"),
-                        "error_message": terminal.get("error_message"),
-                        "cost_usd": (terminal.get("metrics") or {}).get("cost_usd"),
-                        "two_word": {
-                            "exit_code": short.returncode,
-                            "task_type": short_terminal.get("task_type"),
-                            "terminal_status": short_terminal.get("status"),
-                            "response": short_terminal.get("response"),
-                            "quality_gates_failed": short_terminal.get(
-                                "quality_gates_failed"
-                            ),
-                            "error_message": short_terminal.get("error_message"),
-                        },
-                    },
-                    indent=2,
-                )
-            )
+            summary = {"model_requests": model.requests, "terminal": terminal}
+            print(json.dumps({**summary, "two_word": short_terminal}, indent=2))
     return failures
 
 

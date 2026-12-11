@@ -1,0 +1,93 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# ONEX Node Contract - Ask Done Check Schedule Compute (OMN-27026)
+#
+# Pure definition-B compute: handle(ModelRuntimeTick) -> ModelAskDoneCheckRequest | None.
+# node_ask_done_check_effect (OMN-22478, piece 6) subscribes to onex.cmd.omnimarket.ask-done-check-requested.v1 and
+# runs the done checks a request carries, but it owns no schedule and nothing published that topic. This node is the
+# schedule: once per interval the tick that opens a window returns the standing asks below, which the runtime
+# publishes on the effect's command topic. The request is read only (write: false): it appends no ledger row, so a
+# scheduled run costs one run line on the runtime and one completed (or failed) event, never a verdict row.
+# Stateless: the window is derived from the tick's own clock and interval.
+name: node_ask_done_check_schedule_compute
+contract_name: node_ask_done_check_schedule_compute
+node_name: node_ask_done_check_schedule_compute
+contract_version: {major: 0, minor: 1, patch: 0}
+node_version: {major: 0, minor: 1, patch: 0}
+node_type: compute
+lifecycle: experimental
+runtime_profiles: [main]
+
+description: >
+  Interval schedule for the ask done check. Subscribes to the platform runtime tick; the tick that opens a window of
+  config.ask_done_check.schedule returns the request for config.ask_done_check.standing_asks (write false), every
+  other tick returns nothing. No clock read, no state, no I/O.
+
+handler_routing:
+  routing_strategy: payload_type_match
+  handlers:
+    - handler:
+        name: HandlerAskDoneCheckSchedule
+        module: omnimarket.nodes.node_ask_done_check_schedule_compute.handlers.handler_ask_done_check_schedule
+      event_model: omnibase_infra.runtime.models.model_runtime_tick.ModelRuntimeTick
+      event_type: platform.runtime-tick
+
+handler:
+  module: omnimarket.nodes.node_ask_done_check_schedule_compute.handlers.handler_ask_done_check_schedule
+  class: HandlerAskDoneCheckSchedule
+  input_model: omnibase_infra.runtime.models.model_runtime_tick.ModelRuntimeTick
+
+descriptor:
+  node_archetype: compute
+  purity: pure
+  idempotent: true
+  timeout_ms: 1000
+
+input_subscriptions:
+  - topic: "onex.intent.platform.runtime-tick.v1"
+    operation: "ask_done_check_schedule"
+
+output_model:
+  name: ModelAskDoneCheckRequest
+  module: omnimarket.models.model_ask_done_check_request
+  description: The standing asks to check for the window this tick opens, or no output on any other tick.
+
+config:
+  ask_done_check:
+    schedule:
+      workflow: ask-done-check
+      interval_seconds: 900
+      offset_seconds: 0
+    # The standing asks every window sends. This one is a liveness probe of the check lane, not an operator ask: it
+    # reads TRUE once any STATUS row of the ask-check lane is stamped after said_at, FALSE before, and UNKNOWN when
+    # the ledger read fails. Asks an operator states are added here with the done check they declared.
+    standing_asks:
+      - ask_id: ask-5ca1ab1e00
+        said_at: "2026-12-08T00:00:00Z"
+        done_check: "row:lane=ask-check,type=STATUS"
+
+# The command the runtime publishes on the handler's behalf when a window opens.
+terminal_event: onex.cmd.omnimarket.ask-done-check-requested.v1
+
+event_bus:
+  subscribe_topics:
+    - onex.intent.platform.runtime-tick.v1
+  publish_topics:
+    - onex.cmd.omnimarket.ask-done-check-requested.v1
+
+# The runtime login reads the tick and writes the request the effect subscribes to.
+broker_acl_grants:
+  - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.intent.platform.runtime-tick.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.intent.platform.runtime-tick.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.ask-done-check-requested.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.ask-done-check-requested.v1, operation: DESCRIBE}
+
+metadata:
+  description: "Runtime-tick schedule of the ask done check"
+  author: "OmniNode Team"
+  license: MIT
+  created: "2026-12-08"
+  tags: [compute, ask-check, schedule, pure]
+  related_tickets: ["OMN-27026"]

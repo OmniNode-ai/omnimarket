@@ -44,6 +44,7 @@ from omnimarket.handlers import ledger_claim_contract as claim_contract
 from omnimarket.handlers import ledger_running_path_cell as running_path_cell
 from omnimarket.handlers import ledger_worktree_cell as worktree_cell
 from omnimarket.handlers.ledger_accounting_cells import accounting_cells
+from omnimarket.handlers.ledger_host_reads import host_reads_enabled
 
 __all__ = [
     "CANONICAL_TYPES",
@@ -922,7 +923,7 @@ def _delegation_shape_reason(line: str) -> str | None:
 def _undisposed_receipt_reason(line: str) -> str | None:
     """Refuse named successful delegation receipts that have no disposition."""
     row = _governed_terminal_row(line)
-    if row is None:
+    if row is None or not host_reads_enabled():
         return None
     home = os.environ.get("OMNI_HOME")
     lane = row.token("lane")
@@ -1603,7 +1604,13 @@ class _ClaimIndex:
 def _terminal_worktree_refusal(terminal: Row, claims: _ClaimIndex) -> str | None:
     closed = claims.closed_by(terminal)
     claimed_value = closed.value("worktree") if closed is not None else None
-    claimed = claimed_value if worktree_cell.names_a_worktree(claimed_value) else None
+    # OMN-22196: through `claimed_path`, so a CLAIM cell spelled as a TERMINAL disposition is
+    # compared path against path.
+    claimed = (
+        worktree_cell.claimed_path(claimed_value)
+        if claimed_value is not None and worktree_cell.names_a_worktree(claimed_value)
+        else None
+    )
     values = terminal.fields.get("worktree", [])
     if not values:
         if claimed is not None and not worktree_cell.exempt_identity(terminal.text):

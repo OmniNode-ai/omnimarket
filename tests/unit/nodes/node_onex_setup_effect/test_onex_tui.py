@@ -225,6 +225,28 @@ def _commands(runner: _Runner) -> list[tuple[str, ...]]:
     return [c for c in runner.calls if c not in _SETUP_READS]
 
 
+async def stack_cli(argv: tuple[str, ...]) -> tuple[int, str, str]:
+    """`onex stack ...` run for real, in-process (OMN-26620 amendment 24, AC161).
+
+    The /docker keys run onex stack commands, so a test that fakes compose
+    (cli_stack.run_compose, a docker on PATH) still reaches compose through
+    the command the onex CLI runs. Whether Docker answers is not these tests'
+    subject (test_stack_commands_omn26620_a24 owns it), so it answers here. A
+    thread, because the command runs its own event loop."""
+    from unittest import mock
+
+    from click.testing import CliRunner
+
+    from omnimarket.nodes.node_onex_setup_effect import cli_stack
+
+    def invoke() -> tuple[int, str, str]:
+        with mock.patch.object(cli_stack, "ensure_docker", return_value=None):
+            result = CliRunner().invoke(cli_stack.stack_group, list(argv[1:]))
+        return result.exit_code, result.stdout, ""
+
+    return await asyncio.to_thread(invoke)
+
+
 class _Runner:
     def __init__(
         self,
@@ -248,6 +270,8 @@ class _Runner:
     ) -> tuple[int, str, str]:
         self.calls.append(argv)
         self.stdins.append(stdin)
+        if argv[:2] == ("stack", "start") and argv[:2] not in self._by_command:
+            return await stack_cli(argv)
         return self._code, self._by_command.get(argv[:2], self._captured), self._errors
 
     async def stream(
@@ -272,6 +296,17 @@ class _Runner:
         return 0
 
 
+class _SetupFailureRunner(_Runner):
+    # AC86 requires a successful selection read before the failing setup step.
+    async def capture(
+        self, argv: tuple[str, ...], stdin: str | None = None
+    ) -> tuple[int, str, str]:
+        code, output, error = await super().capture(argv, stdin)
+        if argv[:2] in (("models", "list"), ("models", "connections")):
+            return 0, output, ""
+        return code, output, error
+
+
 async def _status() -> ModelTuiStatus:
     return ModelTuiStatus(model="Qwen3.8-27B", delegation="off")
 
@@ -280,7 +315,12 @@ def _app(runner: _Runner) -> OnexTui:
     return OnexTui(root=_root, runner=runner, load_status=_status)
 
 
-_READS = {("models", "list"), ("models", "connections")}
+_READS = {
+    ("models", "list"),
+    ("models", "connections"),
+    ("dashboard", "status"),  # the sidebar's state words (OMN-26620 AC22)
+    ("stack", "status"),
+}
 
 
 def _actions(runner: _Runner) -> list[tuple[str, ...]]:
@@ -417,8 +457,12 @@ async def test_a_failed_command_shows_its_exit_and_the_app_keeps_running() -> No
         await pilot.press("enter")
         await pilot.pause()
         text = _log_text(app)
-        assert "quality_gate_refused" in text
-        assert "exit 1" in text
+        # Amended 2026-12-06 (OMN-26620 Amendment 23, item 1): a failed task is
+        # one plain sentence with its cause and fix; the internal code and the
+        # "exit 1" line no longer reach the screen (AC113).
+        assert "quality_gate_refused" not in text
+        assert "exit 1" not in text
+        assert "no answer passed its quality check" in text
         assert app.is_running
 
 
@@ -501,17 +545,21 @@ async def test_shortcuts_lead_the_palette_like_coding_agent_tuis() -> None:
         shown = [str(option.prompt) for option in app.query_one("#palette").options]
         names = [next(w for w in t.split() if w.startswith("/")) for t in shown]
         assert names[:4] == [
+            # Amended 2026-12-06 (OMN-26620, operator ruling: /config and /model only): the menu and every hint name /config and /model, not /providers or /models.
             "/config",
+            # Amended 2026-12-06 (OMN-26620, operator ruling: /config and /model only): the command is /config or /model; /providers and /models are no longer commands.
             "/model",
             "/delegation",
             "/dashboard",
         ]
         assert "/setup" not in names
+        # Amended 2026-12-06 (OMN-26620, operator ruling: /config and /model only): the command is /config or /model; /providers and /models are no longer commands.
         assert not any("/models connections" in text for text in shown)
 
 
-async def _press[T](pilot: Pilot[T], app: OnexTui, button_id: str) -> None:
-    app.screen.query_one(f"#{button_id}").press()
+async def _press[T](pilot: Pilot[T], app: OnexTui, action: str) -> None:
+    """The page's key for ``action``: the D+ pages have no buttons (review R9)."""
+    await pilot.press({"save": "ctrl+s"}[action])
     await pilot.pause()
 
 
@@ -808,7 +856,12 @@ async def test_a_refused_key_shows_the_provider_message_and_lists_nothing() -> N
         await pilot.pause()
         screen.query_one("#key").value = "sk-bad-key-value"
         await _wait_for_models(pilot)
-        assert "Invalid API key" in str(screen.query_one("#note").render())
+        # Amended 2026-12-06 (OMN-26620 Amendment 23, item 5): the note shows our
+        # own plain words for a refused key, never the provider's text
+        # ("Invalid API key"); test_a23_w15_config_note_omn26620.py asserts the words.
+        note = str(screen.query_one("#note").render())
+        assert "Invalid API key" not in note
+        assert "refused this key" in " ".join(note.split())
         assert not screen.query_one("#found").display
 
 
@@ -912,7 +965,16 @@ async def test_delegation_hook_mode_runs_the_design_commands_on_and_off() -> Non
 
     hook = tui_design().delegation
     runner = _Runner([], by_command=_selected_rows(connection=False))
-    app = _app(runner)
+
+    # Amended 2026-12-06 (OMN-26620 Amendment 23, item 26): status read again
+    # follows the switch, as Claude Code's does; a read that disagrees is now
+    # said in amber, not with a tick.
+    async def follows() -> ModelTuiStatus:
+        switched = [c[1] for c in runner.calls if c[:1] == ("delegation",)]
+        on = [s for s in switched if s in ("on", "off")][-1:] == ["on"]
+        return ModelTuiStatus(model="Qwen3.8-27B", delegation="hook" if on else "off")
+
+    app = OnexTui(root=_root, runner=runner, load_status=follows)
     async with app.run_test(size=(140, 44)) as pilot:
         await _type(pilot, "/delegation")
         await pilot.press("enter")
@@ -962,7 +1024,7 @@ async def test_delegation_refuses_to_turn_on_with_no_selected_model() -> None:
 
 
 async def test_model_lists_set_up_models_and_makes_the_choice_first() -> None:
-    """F9: /model shows the same table; Enter makes a model first, A goes back to Auto."""
+    """F9: /model shows the same table; Enter makes a model first."""
     from textual.widgets import DataTable
 
     rows = "\n".join(
@@ -975,6 +1037,12 @@ async def test_model_lists_set_up_models_and_makes_the_choice_first() -> None:
                 "models": ["llama3.2", "qwen3:8b"],
                 "tried_first": True,
                 "first_model": "llama3.2",
+                "local_models": [
+                    {"model": name, "base_url": f"http://192.0.2.10:{port}"}
+                    | {"backend_id": f"local-{port}"}
+                    | {"last_test": {"model": name, "status": "passed"}}
+                    for name, port in (("llama3.2", 8000), ("qwen3:8b", 8001))
+                ],
             },
         )
     )
@@ -987,19 +1055,24 @@ async def test_model_lists_set_up_models_and_makes_the_choice_first() -> None:
         await pilot.pause()
         table = app.screen.query_one("#models")
         assert [e.model_id for e in table.entries] == ["llama3.2", "qwen3:8b"]
-        assert "Tried first: ◈ llama3.2" in str(app.screen.query_one("#pnow").render())
+        # AC73: the pick is row 1.
+        first = [str(c) for c in table.query_one(DataTable).get_row_at(0)]
+        assert first[:2] == ["1", "llama3.2 on 192.0.2.10:8000"], first
         assert table.query_one(DataTable).has_focus
         await pilot.press("down", "enter")
         for _ in range(6):
             await pilot.pause()
-        assert _actions(runner)[-1] == ("models", "first", "local", "qwen3:8b")
-        assert "qwen3:8b is now tried first (Local Model)" in _log_text(app)
-
-        # The tab stays open: A goes back to Auto from the same screen.
-        await pilot.press("a")
+        url = ("--url", "http://192.0.2.10:8001")
+        assert _actions(runner)[-1] == ("models", "first", "local", "qwen3:8b", *url)
+        said = "qwen3:8b on 192.0.2.10:8001 is now tried first (Local Model)"
+        assert said in " ".join(_log_text(app).split())
+        # AC75: no Auto key on this page.
+        # amendment 16 AC63: o (Auto) is gone; it runs nothing.
+        done = len(_actions(runner))
+        await pilot.press("o")
         for _ in range(6):
             await pilot.pause()
-        assert _actions(runner)[-1] == ("models", "first", "--clear")
+        assert len(_actions(runner)) == done
 
 
 async def test_the_table_says_when_a_provider_list_has_expired(
@@ -1038,8 +1111,11 @@ async def test_the_table_says_when_a_provider_list_has_expired(
             await pilot.pause()
             await pilot.pause()
             grid = app.screen.query_one("#models").query_one(DataTable)
-            assert grid.row_count == 1
-            return "  ".join(str(cell) for cell in grid.get_row_at(0))
+            assert len(app.screen.query_one("#models").entries) == 1
+            # Review R6: the context is in Details, not in the row.
+            details = app.screen.query_one("#model-text").render()
+            row = "  ".join(str(cell) for cell in grid.get_row_at(0))
+            return f"{row}  {details}"
 
     # No list was ever kept: nothing has expired, so no marker either.
     never = await shown_row()
@@ -1091,8 +1167,10 @@ async def test_model_with_nothing_set_up_points_to_setup() -> None:
         for _ in range(6):  # the tab opens at once; the setup read fills it
             await pilot.pause()
         note = str(app.screen.query_one("#pnote").render())
-        assert cli_tui._say("nothing_set_up") in note, note
-        assert "Config tab" in note, note
+        # AC75: the new sentence for no models.
+        assert cli_tui._say("model_none") in note, note
+        # Amended 2026-12-06 (OMN-26620, operator ruling: /config and /model only): the menu and every hint name /config and /model, not /providers or /models.
+        assert "on Providers (/config)" in note, note
 
 
 async def test_clear_empties_the_output() -> None:
@@ -1171,8 +1249,9 @@ async def test_entering_a_key_loads_the_models_without_pressing_find() -> None:
         screen.query_one("#key").value = "sk-or"
         await pilot.pause(1.2)
         assert seen == []  # too short to be a key: nothing is sent
+        # No wall-clock gap between the two keys: a loaded runner stretched the
+        # old 0.2 s pause past the debounce, so the first key was read in time.
         screen.query_one("#key").value = "sk-or-first-attempt"
-        await pilot.pause(0.2)
         screen.query_one("#key").value = "sk-or-final-key-value"
         await pilot.pause(1.5)
         assert seen == [("openrouter", "sk-or-final-key-value")]
@@ -1180,11 +1259,33 @@ async def test_entering_a_key_loads_the_models_without_pressing_find() -> None:
         assert "2 models found" in str(screen.query_one("#note").render())
 
 
+async def test_a_second_debounce_for_the_key_already_read_does_not_read_it_again() -> (
+    None
+):
+    """A debounce that fires late (a loaded runner) finds the list already read."""
+    list_models, seen = _hosted_listing()
+    app = OnexTui(
+        root=_root, runner=_Runner([]), load_status=_status, list_models=list_models
+    )
+    async with app.run_test(size=(120, 50)) as pilot:
+        await _open_config(pilot, app)
+        screen = app.screen
+        screen.query_one("#provider").value = "openrouter"
+        await pilot.pause()
+        screen.query_one("#key").value = "sk-or-final-key-value"
+        await pilot.pause(1.5)
+        assert seen == [("openrouter", "sk-or-final-key-value")]
+        screen._auto_find()
+        await pilot.pause(0.5)
+        assert seen == [("openrouter", "sk-or-final-key-value")]
+
+
 async def test_enter_on_a_partial_command_runs_the_highlighted_entry() -> None:
     from omnimarket.nodes.node_onex_setup_effect.cli_tui import ProvidersScreen
 
     app = _app(_Runner([]))
     async with app.run_test(size=(120, 50)) as pilot:
+        # Amended 2026-12-06 (OMN-26620, operator ruling: /config and /model only): the menu and every hint name /config and /model, not /providers or /models.
         await _type(pilot, "/conf")
         await pilot.press("enter")
         await pilot.pause()
@@ -1266,34 +1367,13 @@ async def test_setup_is_not_a_tui_command_config_is() -> None:
         await pilot.press("backspace", "enter")
         await pilot.pause()
         assert not isinstance(app.screen, SetupScreen)
-        assert "no onex command matches '/setup'" in _log_text(app)
+        # Amended 2026-12-06 (OMN-26620, screen review R1-19)
+        assert "No command called /setup. Type / to see the list." in _log_text(app)
         assert not [call for call in runner.calls if call[0] == "setup"]
 
 
-@pytest.mark.parametrize("code", [0, 3])
-async def test_guided_setup_uses_the_cli_terminal_from_the_config_tab(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, code: int
-) -> None:
-    from textual.widgets import Button
-
-    class WorkspaceRunner(_Runner):
-        def in_terminal(self, argv: tuple[str, ...]) -> int:
-            assert Path.cwd() == tmp_path
-            super().in_terminal(argv)
-            return code
-
-    monkeypatch.chdir(tmp_path)
-    runner = WorkspaceRunner([])
-    app = _app(runner)
-    async with app.run_test(size=(80, 24)) as pilot:
-        await _type(pilot, "/config")
-        await pilot.press("enter", "ctrl+g")
-        await pilot.pause()
-        assert runner.terminal_calls == [("setup",)]
-        assert app.screen.query_one("#guided-setup", Button).display
-        if code:  # said plainly, not as the exit code (verify pass 2026-11-26)
-            assert "did not finish" in str(app.screen.query_one("#note").render())
-        assert not [call for call in runner.calls if call[:2] == ("models", "add")]
+# The Config tab's guided-setup test went with Ctrl+G (AC61); see
+# test_add_provider_in_app_omn26620.
 
 
 async def test_save_stays_on_screen_with_a_long_list_and_ctrl_s_saves(
@@ -1316,14 +1396,11 @@ async def test_save_stays_on_screen_with_a_long_list_and_ctrl_s_saves(
         await pilot.pause()
         screen.query_one("#key").value = "sk-or-long-list"
         await _wait_for_models(pilot)
-        for button in ("save", "cancel"):
-            region = screen.query_one(f"#{button}").region
-            assert region.height > 0, button
-            assert region.bottom <= 30, button
-        assert (
-            str(screen.query_one("#keys").render())
-            == (tui_design().words["tab_hint_add_models"])
-        )
+        # Review R9 replaced the Save and Cancel buttons with the hint line.
+        hint = screen.query_one("#hint")
+        assert hint.region.height == 1
+        assert hint.region.bottom <= 30
+        assert str(hint.render()) == tui_design().words["hint_add_models"]
         _tick(app, "qwen/qwen3.8-27b")
         await pilot.pause()
         await pilot.press("ctrl+s")
@@ -1395,9 +1472,6 @@ async def test_model_names_each_local_model_by_the_server_that_runs_it() -> None
     from textual.widgets import DataTable
 
     from omnimarket.models.model_local_server_details import ModelLocalServerDetails
-    from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import (
-        tui_design,
-    )
 
     rows = json.dumps(
         {
@@ -1450,18 +1524,28 @@ async def test_model_names_each_local_model_by_the_server_that_runs_it() -> None
         grid = app.screen.query_one("#models").query_one(DataTable)
         # OMN-26620: the Model tab names the server in the model cell.
         cells = {
-            str(grid.get_row_at(i)[0]): [str(c) for c in grid.get_row_at(i)]
+            str(grid.get_row_at(i)[1]): [str(c) for c in grid.get_row_at(i)]
             for i in range(grid.row_count)
+            if str(grid.get_row_at(i)[1])
         }
-        mark = tui_design().model_table.unknown_mark
         ollama = next(v for k, v in cells.items() if "saluki:latest" in k)
         vllm = next(v for k, v in cells.items() if "Qwen3.8-27B" in k)
-        assert "saluki:latest on ollama.test:11434" in ollama[0]
-        assert ollama[1] == "41k"
-        assert "Qwen3.8-27B on vllm.test:8000" in vllm[0]
-        assert vllm[1] == mark
+        assert "saluki:latest on ollama.test:11434" in ollama[1].replace("\n", " ")
+        assert "Ollama" in ollama[2], ollama
+        assert "Qwen3.8-27B on vllm.test:8000" in vllm[1].replace("\n", " ")
+        # Review R6: the context is in Details, for the row under the cursor.
+        said = {}
+        for at in range(grid.row_count):
+            if not str(grid.get_row_at(at)[1]):
+                continue
+            grid.move_cursor(row=at)
+            await pilot.pause()
+            shown = str(app.screen.query_one("#model-text").render())
+            said[str(grid.get_row_at(at)[1]).split()[0]] = " ".join(shown.split())
+        assert "Context 41k tokens" in said["saluki:latest"], said
+        assert "Context Not measured" in said["Qwen3.8-27B"], said
         assert not any("?" in c for row in cells.values() for c in row)
-        assert isinstance(grid.get_row_at(0)[0], Text)
+        assert isinstance(grid.get_row_at(0)[1], Text)
 
 
 # The regressions the tabs and one-click ticks guard against:
@@ -1511,7 +1595,7 @@ async def test_tab_and_shift_tab_cycle_the_three_screens_and_a_click_opens_one()
         for _ in range(4):
             await pilot.pause()
         assert isinstance(app.screen, ProvidersScreen)
-        await pilot.click("#tab-model")
+        await pilot.click("#tab-model")  # tabs on top (operator 2026-12-04)
         await pilot.pause()
         await pilot.pause()
         assert isinstance(app.screen, ModelPickScreen)
@@ -1618,7 +1702,7 @@ async def test_a_failed_switch_prints_one_line_with_the_step_and_its_fix() -> No
         }
     )
     rows = _selected_rows(connection=False)
-    runner = _Runner(
+    runner = _SetupFailureRunner(
         ["Welcome To OmniNode Delegation Onboarding"],
         code=1,
         by_command={**rows, ("delegation", "on"): stopped},  # OMN-23413: global switch
@@ -1636,8 +1720,9 @@ async def test_a_failed_switch_prints_one_line_with_the_step_and_its_fix() -> No
         text = _log_text(app)
         # The outcome shows on the tab: read it as plain text, wrap undone.
         flat = " ".join(str(app.screen.query_one("#dnote").render()).split())
-        assert "not switched on: claude-plugin" in flat
-        assert "Install or repair the customer asset bundle" in flat
+        # Amended 2026-12-06 (OMN-26620, operator report and screen review R1: one plain sentence, the switch agrees) (R1-03)
+        assert "onex could not turn on the onex plugin in Claude Code." in flat, flat
+        assert "Install or repair the customer asset bundle" not in flat
         assert "Welcome To OmniNode" not in text
         assert "The rest" not in text
 

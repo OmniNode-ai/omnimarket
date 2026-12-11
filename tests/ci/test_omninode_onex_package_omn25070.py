@@ -48,6 +48,10 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 PACKAGE_DIR = REPO_ROOT / "packages" / "omninode-onex"
 PYPROJECT = PACKAGE_DIR / "pyproject.toml"
 CUSTOMER_LAUNCHERS = {"onex"}
+# OMN-25070 amendment 8: onex starts at the omnimarket launcher, which checks the
+# sign-in and then runs omnibase_core's cli.
+ONEX_LAUNCHER_TARGET = "omnimarket.nodes.node_onex_sign_in_effect.launcher:main"
+CORE_CLI_TARGET = "omnibase_core.cli.cli_commands:cli"
 # Every first-party distribution a customer install contains, so a later
 # release of any of them cannot change what a customer gets.
 PINNED_DISTRIBUTIONS = {
@@ -89,25 +93,39 @@ def test_package_declares_exactly_the_customer_launchers() -> None:
 
 
 @pytest.mark.unit
-def test_launchers_load_the_cli_from_the_installed_omnibase_core() -> None:
+def test_the_launcher_checks_the_sign_in_before_the_installed_omnibase_core_cli() -> (
+    None
+):
     scripts = _project()["scripts"]
     assert isinstance(scripts, dict)
     for name in CUSTOMER_LAUNCHERS:
+        assert scripts[name] == ONEX_LAUNCHER_TARGET, name
         entry = importlib.metadata.EntryPoint(name, scripts[name], "console_scripts")
-        assert entry.module.split(".")[0] == "omnibase_core", name
+        assert entry.module.split(".")[0] == "omnimarket", name
         assert callable(entry.load()), name
-    # omnibase-core 0.47.85 on declares neither launcher. An earlier core that
-    # still does must name the same target, or the two installs would disagree.
-    for name, declared in _core_launcher_targets().items():
-        if name in CUSTOMER_LAUNCHERS:
-            assert scripts[name] == declared, name
+    assert importlib.metadata.EntryPoint(
+        "onex", CORE_CLI_TARGET, "console_scripts"
+    ).load()
 
 
 @pytest.mark.unit
 def test_every_dependency_is_pinned_exactly() -> None:
     dependencies = _project()["dependencies"]
     assert isinstance(dependencies, list)
-    assert "omninode-claude==0.28.0" in dependencies
+    # Amended 2026-12-07 (OMN-26620, onex 0.0.3): the latest release of every
+    # pinned distribution; omninode-claude 0.28.1 carries the --developer-hooks
+    # plugin (omniclaude #3374).
+    assert "omninode-claude==0.28.1" in dependencies
+    # Amended 2026-12-09 (OMN-25070): omnibase-core 0.47.91, the release that frees `onex uninstall`.
+    assert "omnibase-core==0.47.91" in dependencies
+    # Amended 2026-12-09 (OMN-25070, onex 0.0.4): the latest omnibase-infra and
+    # omninode-memory releases on PyPI, and the 0.0.4 version.
+    # Amended 2026-12-10 (OMN-25070, onex 0.0.5): omnibase-infra 0.38.99, the
+    # latest on PyPI, and the 0.0.5 version.
+    assert "omnibase-infra==0.38.99" in dependencies
+    assert "omnibase-spi==0.23.16" in dependencies
+    assert "omninode-memory==0.18.19" in dependencies
+    assert _project()["version"] == "0.0.5"
     requirements = [Requirement(str(item)) for item in dependencies]
     assert {r.name for r in requirements} == PINNED_DISTRIBUTIONS
     for requirement in requirements:
@@ -383,7 +401,7 @@ def test_retargeted_run_by_lane_script_is_caught(tmp_path: Path) -> None:
 @pytest.mark.unit
 def test_run_by_lane_script_in_customer_package_is_caught(tmp_path: Path) -> None:
     name, target = next(iter(RUN_BY_LANE_LITERAL.items()))
-    old = 'onex = "omnibase_core.cli.cli_commands:cli"\n'
+    old = f'onex = "{ONEX_LAUNCHER_TARGET}"\n'
     scratch = _scratch_pyproject(
         tmp_path, PYPROJECT, old, old + f'{name} = "{target}"\n'
     )
@@ -395,7 +413,7 @@ def test_run_by_lane_script_in_customer_package_is_caught(tmp_path: Path) -> Non
 def test_a_leaked_omni_agent_launcher_is_caught(tmp_path: Path) -> None:
     # Negative control (OMN-25070 ruling 2026-11-25): the customer install
     # exposes only onex, so a re-added omni-agent must fail the launcher check.
-    old = 'onex = "omnibase_core.cli.cli_commands:cli"\n'
+    old = f'onex = "{ONEX_LAUNCHER_TARGET}"\n'
     scratch = _scratch_pyproject(
         tmp_path,
         PYPROJECT,
@@ -404,3 +422,53 @@ def test_a_leaked_omni_agent_launcher_is_caught(tmp_path: Path) -> None:
     )
     with pytest.raises(AssertionError):
         check_customer_package_scripts(scratch, RUN_BY_LANE_LITERAL)
+
+
+# Amended 2026-12-07 (OMN-26620, onex 0.0.3): omnimarket 0.4.340 is the first
+# release that carries omnimarket#7450, the onex 0.0.3 work (the merge commit
+# 5b44032bb3228b0e09e91ed62bf3966ffe5fdad8 is an ancestor of tag v0.4.340;
+# v0.4.339 diverges from it). An onex 0.0.3 that pins an older omnimarket
+# installs the 0.0.2 code under the 0.0.3 name.
+ONEX_003_CODE_RELEASE = Version("0.4.340")
+
+
+@pytest.mark.unit
+def test_the_omnimarket_pin_carries_the_onex_003_code() -> None:
+    pins = {Requirement(r).name: Requirement(r) for r in _project()["dependencies"]}
+    spec = list(pins["omnimarket"].specifier)
+    assert len(spec) == 1, spec
+    assert spec[0].operator == "==", spec
+    assert Version(spec[0].version) >= ONEX_003_CODE_RELEASE, spec[0].version
+
+
+# Amended 2026-12-09 (OMN-25070, onex 0.0.4): omnimarket 0.4.344 is the release
+# cut after omnimarket#7504 (the onex stack) and omnimarket#7536 (this installer,
+# update and uninstall work) merge; dev declares 0.4.344 and PyPI's latest is
+# 0.4.343, which carries neither. An onex 0.0.4 that pins an older omnimarket
+# installs the 0.0.3 code under the 0.0.4 name.
+ONEX_004_CODE_RELEASE = Version("0.4.344")
+
+
+@pytest.mark.unit
+def test_the_omnimarket_pin_carries_the_onex_004_code() -> None:
+    pins = {Requirement(r).name: Requirement(r) for r in _project()["dependencies"]}
+    spec = list(pins["omnimarket"].specifier)
+    assert len(spec) == 1, spec
+    assert spec[0].operator == "==", spec
+    assert Version(spec[0].version) >= ONEX_004_CODE_RELEASE, spec[0].version
+
+
+# Amended 2026-12-10 (OMN-25070, onex 0.0.5): omnimarket 0.4.345 is the first
+# release carrying omnimarket#7588 (uninstall and installer review notes);
+# 0.4.344 does not. An onex
+# 0.0.5 that pins an older omnimarket installs the 0.0.4 code under the 0.0.5 name.
+ONEX_005_CODE_RELEASE = Version("0.4.345")
+
+
+@pytest.mark.unit
+def test_the_omnimarket_pin_carries_the_onex_005_code() -> None:
+    pins = {Requirement(r).name: Requirement(r) for r in _project()["dependencies"]}
+    spec = list(pins["omnimarket"].specifier)
+    assert len(spec) == 1, spec
+    assert spec[0].operator == "==", spec
+    assert Version(spec[0].version) >= ONEX_005_CODE_RELEASE, spec[0].version
