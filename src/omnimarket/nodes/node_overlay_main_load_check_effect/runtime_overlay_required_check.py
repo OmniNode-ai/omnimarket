@@ -9,6 +9,9 @@
 overlay it holds satisfies the requirement beside overlays main. Unnamed, the store is not read and each refusal says so; a named
 root that is not a directory is INDETERMINATE, never a silent pass.
 
+``http-mounts`` (OMN-26490) refuses the node contracts a branch adds or changes when the node's HTTP mount factory loads its overlay with no
+default and the overlay repo's main holds no document for it (a separate check from ``added-nodes``).
+
 ``pair-prs`` prints the pull request numbers ``PR_BODY`` names. ``--pair-head-sha`` (OMN-24052) is this pull request's head: an open overlay-repo pull request the body names, fetched to
 ``refs/pair-overlay/<n>`` in the overlay-repo checkout, satisfies a node's requirement when it pins the node at that sha and its document
 loads through this tree's model (the paired route).
@@ -41,11 +44,15 @@ from pydantic import ValidationError
 from omnimarket.nodes.node_overlay_main_load_check_effect.handlers.adapter_git_overlay_history import (
     NODES_DIR,
     added_node_names,
+    changed_node_names,
     first_commit_subject,
     merged_pr_adds_overlay,
 )
 from omnimarket.nodes.node_overlay_main_load_check_effect.handlers.adapter_overlay_pair import (
     open_pair_refusal,
+)
+from omnimarket.nodes.node_overlay_main_load_check_effect.handlers.handler_http_mount_overlay_check import (
+    HandlerHttpMountOverlayCheck,
 )
 from omnimarket.nodes.node_overlay_main_load_check_effect.handlers.handler_overlay_required_check import (
     HandlerOverlayRequiredCheck,
@@ -57,7 +64,13 @@ from omnimarket.nodes.node_overlay_main_load_check_effect.models.model_overlay_r
     ModelOverlayRequiredCommand,
 )
 
-SUBCOMMANDS = ("added-nodes", "list-missing", "pair-prs", "pre-push")
+SUBCOMMANDS = (
+    "added-nodes",
+    "http-mounts",
+    "list-missing",
+    "pair-prs",
+    "pre-push",
+)
 PR_BODY_ENV = "PR_BODY"
 PAIR_PR_ENV = "OVERLAYS_PAIR_PR"
 OVERLAY_REPO = "overlay" + "s"
@@ -99,6 +112,42 @@ def _added_nodes(args: argparse.Namespace) -> int:
     sys.stdout.write(
         f"overlay-required: added={len(nodes)} refused={len(result.findings)} "
         f"store={'read' if store_root else 'unread'}\n"
+    )
+    return 0 if result.ok else 1
+
+
+DOCUMENTS_ROOT_ENV = "OVERLAY_DOCUMENTS_ROOT"
+CHECKOUT_ROOT_ENV = "OVERLAY_CHECKOUT_ROOT"
+
+
+def _http_mounts(args: argparse.Namespace) -> int:
+    """Run the http-mounts check; the document root and the checkout come from the flags or, unset, from the two env variables."""
+    repo = Path(args.repo_root)
+    documents_root = args.overlays_root or os.environ.get(DOCUMENTS_ROOT_ENV)
+    if not documents_root:
+        sys.stderr.write(
+            f"INDETERMINATE: no document root ({DOCUMENTS_ROOT_ENV} or --overlays-root)\n"
+        )
+        return 3
+    try:
+        nodes = changed_node_names(repo, args.base_ref)
+    except (OSError, ValueError) as exc:
+        sys.stderr.write(f"INDETERMINATE: {type(exc).__name__}: {exc}\n")
+        return 3
+    result = HandlerHttpMountOverlayCheck(merged_pr_adds=merged_pr_adds_overlay).handle(
+        ModelOverlayRequiredCommand(
+            repo_root=str(repo),
+            overlays_root=documents_root,
+            overlays_checkout=args.overlays_checkout
+            or os.environ.get(CHECKOUT_ROOT_ENV),
+            nodes=nodes,
+            pr_body=os.environ.get(PR_BODY_ENV, ""),
+        )
+    )
+    for finding in result.findings:
+        sys.stdout.write(f"refused {finding.node}: {finding.detail}\n")
+    sys.stdout.write(
+        f"http-mount-overlay: judged={len(nodes)} refused={len(result.findings)}\n"
     )
     return 0 if result.ok else 1
 
@@ -212,6 +261,10 @@ def main(argv: Sequence[str]) -> int:
             if not args.base_ref:
                 args.base_ref = "origin/dev"
             return _pre_push(args)
+        if args.command == "http-mounts":
+            if not args.base_ref:
+                parser.error("http-mounts needs --base-ref")
+            return _http_mounts(args)
         if not args.overlays_root:
             parser.error(f"{args.command} needs --overlays-root")
         if args.command == "pair-prs":

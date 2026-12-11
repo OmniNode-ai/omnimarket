@@ -150,3 +150,12 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/ci/test_sibling_core_pin_pair_omn17427.py tests/ci/test_infra_pin_aa87c2dd6abe_work_contracts_omn23865.py -q --no-cov
     cwd: .
+- id: dod-omn26658-merged-with-dev-head
+  description: Runs the tests at the head that merges the dev branch into this change, where the install silence alert and emission judge tests, the queue selector test taken from dev and the infra pin tests all pass together.
+  source: manual
+  binds_ac:
+  - AC4
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_hook_install_emission_compute tests/nodes/node_hook_install_silence_alert_effect tests/ci/test_queue_run_once_omn19998.py tests/ci/test_sibling_core_pin_pair_omn17427.py tests/ci/test_infra_pin_aa87c2dd6abe_work_contracts_omn23865.py tests/nodes/test_work_contract_pins_current.py -q --no-cov
+    cwd: .

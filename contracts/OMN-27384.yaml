@@ -1,0 +1,47 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-27384"
+title: "A stopped host drift fix episode reopens when its blocker text changes"
+summary: >-
+  The host drift owner dispatch redispatches a cause whose last fix lane stopped on a blocker text the dispatch
+  record has not answered, instead of holding it inside the redispatch window.
+delivers: ["AC1"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn27384-stopped-episode-reopen"
+    statement: >-
+      A stopped fix episode with a new blocker text is redispatched.
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: a test where a stopped fix episode with a new blocker text is redispatched -- falsifier: uv run pytest on the new episode reopen test fails when the episode stays stopped"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn27384-stopped-episode-reopen"
+    description: >-
+      A cause inside its redispatch window whose lane stopped on a new blocker text is redispatched; the same text
+      waits; a live covering lane still blocks. Fails at the merge base (the episode stays stopped).
+    source: "manual"
+    execution_scope: "hosted_and_local"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_host_drift_owner_dispatch_effect/test_stopped_episode_reopen.py -q --no-cov"
+        cwd: "."
+  - id: "dod-omn27384-integration-proof"
+    description: >-
+      On a lab host, at the pushed sha, the host drift owner dispatch tests run (hosted CI holds no lab bus, so only the
+      local Done gate runs this unbound check). It binds no acceptance criterion; the Lab line of the pull request
+      carries the reading.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-27384 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_host_drift_owner_dispatch_effect -q --no-cov"
+        cwd: "."

@@ -40,6 +40,7 @@ from omnimarket.nodes.node_lane_host_pool_snapshot_effect.handlers.pool_snapshot
     ACCOUNTS_UNREAD_PREFIX,
 )
 from omnimarket.nodes.node_lane_host_pool_snapshot_effect.handlers.snapshot_errors import (
+    PoolSnapshotReadTimedOutError,
     PoolSnapshotSourceError,
 )
 from omnimarket.nodes.node_lane_host_pool_snapshot_effect.models.model_pool_snapshot import (
@@ -304,8 +305,22 @@ class HandlerPoolSnapshot:
                     "host table is empty",
                 )
 
+            lanes_source_name = self._lanes_source.name
+            open_claims_read_at = read_at
             try:
                 lanes = lanes_read.result()
+            except PoolSnapshotReadTimedOutError as exc:
+                # One timed-out open-claims read keeps the last good open claims, the previous record's per-host counts, while the
+                # claims' own read time is inside the open-claims bound; with none, the pass ends failed as before (OMN-27381). The
+                # bound runs from the claims' read time, which a fallback write carries forward, so the record's own freshness (three
+                # ticks) never voids claims that are still good and a hang cannot be carried forever.
+                last_good = self._last_good_lanes(read_at)
+                if last_good is None:
+                    return self._fail(
+                        request, EnumPoolSnapshotFailureReason.LANES_UNREAD, str(exc)
+                    )
+                lanes, open_claims_read_at = last_good
+                lanes_source_name = f"{lanes_source_name}(last-good-open-claims)"
             except PoolSnapshotSourceError as exc:
                 return self._fail(
                     request, EnumPoolSnapshotFailureReason.LANES_UNREAD, str(exc)
@@ -325,6 +340,7 @@ class HandlerPoolSnapshot:
         record = ModelPoolSnapshotRecord(
             correlation_id=request.correlation_id,
             read_at=read_at,
+            open_claims_read_at=open_claims_read_at,
             max_age_seconds=self._overlay.snapshot_max_age_seconds,
             hosts=host_rows,
             free_slots_total=sum(r.free_slots or 0 for r in host_rows),
@@ -334,7 +350,7 @@ class HandlerPoolSnapshot:
                 [
                     self._advertisement_source.name,
                     self._host_table_source.name,
-                    self._lanes_source.name,
+                    lanes_source_name,
                     self._accounts_source.name,
                 ]
             ),
@@ -366,6 +382,22 @@ class HandlerPoolSnapshot:
             status=EnumPoolSnapshotStatus.WRITTEN,
             record=record,
         )
+
+    def _last_good_lanes(
+        self, read_at: datetime
+    ) -> tuple[dict[str, int], datetime] | None:
+        """The previous record's running lanes per host and when they were read, while that is inside the open-claims bound, else None."""
+        try:
+            previous = self._store.read_record()
+        except PoolSnapshotSourceError:
+            return None
+        if previous is None:
+            return None
+        claims_read_at = previous.open_claims_read_at or previous.read_at
+        age = (read_at - claims_read_at).total_seconds()
+        if age < 0 or age > self._overlay.open_claims_last_good_max_age_seconds:
+            return None
+        return {row.host: row.running_lanes for row in previous.hosts}, claims_read_at
 
     def _publish(self, topic: str, event: BaseModel) -> str | None:
         """Publish through the injected transport; the error text when it refuses, else None."""

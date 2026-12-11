@@ -19,6 +19,9 @@ from omnimarket.models.overlay_store.model_overlay_store import (
     OverlayId,
 )
 
+_LAB_HOSTS_OVERLAY_ID = "lab_hosts"
+_LAB_HOST_REQUIRED_FIELDS = ("name", "target")
+
 
 class _Frozen(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -56,6 +59,36 @@ class ModelOverlayStoreWrite(ModelOverlayStoreRecord):
     write_id: str | None = Field(default=None, min_length=1)
     based_on_revision: int | None = Field(default=None, ge=0)
     audit: ModelOverlaySettingAudit | None = None
+
+    @model_validator(mode="after")
+    def _a_lab_host_table_has_whole_rows(self) -> ModelOverlayStoreWrite:
+        """The lab host table is refused, before the store holds it, when a row has no name or no target (OMN-27078).
+
+        The 00:52Z projection of 2026-12-11 stored two retired hosts as rows of a name and a cap and every reader failed on
+        the missing target. A removed host is dropped from the table, never written as a half row.
+        """
+        if self.overlay_id != _LAB_HOSTS_OVERLAY_ID:
+            return self
+        hosts = self.document.get("hosts")
+        if hosts is None:
+            return self
+        if not isinstance(hosts, list):
+            raise ValueError(f"overlay {self.overlay_id}: hosts is not a list")
+        for position, row in enumerate(hosts):
+            if not isinstance(row, dict):
+                raise ValueError(
+                    f"overlay {self.overlay_id}: hosts[{position}] is not a mapping"
+                )
+            name = row.get("name")
+            label = name if isinstance(name, str) and name else f"[{position}]"
+            for field in _LAB_HOST_REQUIRED_FIELDS:
+                value = row.get(field)
+                if not isinstance(value, str) or not value:
+                    raise ValueError(
+                        f"overlay {self.overlay_id}: host {label} has no {field}; "
+                        "a removed host is dropped from the table, never written as a stub"
+                    )
+        return self
 
     @model_validator(mode="after")
     def _a_set_is_whole(self) -> ModelOverlayStoreWrite:
