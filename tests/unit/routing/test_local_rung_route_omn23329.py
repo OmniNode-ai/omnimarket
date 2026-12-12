@@ -49,6 +49,15 @@ _LEAD_REF = "llm.local_small.api_key"
 _LEAD_URL = "http://198.51.100.30:8110/v1/chat/completions"
 _LEAD_MODEL = "small-local-model-q4"
 _TIER_RUNG = "local-heavy-reasoning"
+# OMN-21344: the summarization family is served first by the fast local rung.
+_FAST_TIER_RUNG = "local-coder"
+_FAST_CLASSES = ("summarization", "tail_summary")
+
+
+def _tier_rung(task_type: str) -> str:
+    return _FAST_TIER_RUNG if task_type in _FAST_CLASSES else _TIER_RUNG
+
+
 _SERVED = ("summarization", "evidence_comment", "tail_summary")
 _NOT_SERVED = ("document", "research", "planning")
 
@@ -141,7 +150,7 @@ def test_local_rung_route_after_a_miss_lands_on_the_tiers_own_rung() -> None:
         min_tier_name="local",
         excluded_backend_refs=frozenset({_LEAD}),
     )
-    assert decision.selected_backend_ref == _TIER_RUNG
+    assert decision.selected_backend_ref == _tier_rung("summarization")
     assert decision.tier_name == "local"
 
 
@@ -156,7 +165,7 @@ def test_local_rung_route_unresolved_credential_is_not_routed(
     _bind(monkeypatch, _FIXTURE, credential=False)
     try:
         decision = routing.delta(_request("summarization"))
-        assert decision.selected_backend_ref == _TIER_RUNG
+        assert decision.selected_backend_ref == _tier_rung("summarization")
     finally:
         _reset()
 
@@ -170,7 +179,7 @@ def test_local_rung_route_without_the_overlay_entry_leads_nothing(
         assert routing.lead_backend_refs() == frozenset()
         for task_type in _SERVED:
             decision = routing.delta(_request(task_type))
-            assert decision.selected_backend_ref == _TIER_RUNG
+            assert decision.selected_backend_ref == _tier_rung(task_type)
             assert decision.selected_model != _LEAD_MODEL
     finally:
         _reset()
