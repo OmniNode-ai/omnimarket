@@ -2597,6 +2597,25 @@ class KeyScreen(ModalScreen[str | None]):
         self._testing: str | None = None
         #: Enter came before the check ended: save when it passes.
         self._save_when_passed = False
+        #: A Save that passed while a window over this one was open.
+        self._passed_under: str | None = None
+
+    @property
+    def _busy(self) -> bool:
+        """A Save waiting on its check is this window's job: Ctrl+C asks before
+        it is cut (AC39). A check nobody asked to save is not."""
+        return self._save_when_passed
+
+    def on_screen_resume(self) -> None:
+        kept, self._passed_under = self._passed_under, None
+        if kept is not None and kept == self._passed:
+            self.dismiss(kept)
+
+    def forget_save(self) -> None:
+        """Stop it and quit: a Save still checked, or passed under the
+        question, is not kept (AC39)."""
+        self._save_when_passed = False
+        self._passed_under = None
 
     def compose(self) -> ComposeResult:
         hosted = _hosted(self._provider)
@@ -2722,7 +2741,10 @@ class KeyScreen(ModalScreen[str | None]):
         self._passed = value if ok else None
         if ok and self._save_when_passed:
             self._save_when_passed = False  # one close, however many checks end
-            self.dismiss(value)
+            if self.app.screen is self:
+                self.dismiss(value)
+            else:  # closing now would close the window over this one
+                self._passed_under = value
             return
         self._save_when_passed = False
         if ok:
@@ -7405,7 +7427,12 @@ class QuitWhileBusyScreen(ModalScreen[bool]):
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         event.stop()
-        self.dismiss(event.button.id == "quit-yes")
+        quit_now = event.button.id == "quit-yes"
+        if quit_now:  # before the close: the app ends only after it
+            for screen in self.app.screen_stack:
+                if isinstance(screen, KeyScreen):
+                    screen.forget_save()
+        self.dismiss(quit_now)
 
 
 class DockerLogScreen(ModalScreen[None]):
