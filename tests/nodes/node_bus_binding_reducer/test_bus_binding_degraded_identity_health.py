@@ -12,16 +12,19 @@ from __future__ import annotations
 import contextlib
 import json
 from collections.abc import AsyncIterator
+from contextlib import AbstractAsyncContextManager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
+from omnibase_infra.event_bus.event_bus_inmemory import EventBusInmemory
 
 from omnimarket.delegated_test_loop.lane_bus import LabRunBusError
 from omnimarket.handlers.bus_binding import outbox, recovery, select
 from omnimarket.models.work_ledger_append import (
     EnumWorkLedgerAppendStatus,
     ModelWorkLedgerAppendReceipt,
+    ModelWorkLedgerAppendRequest,
 )
 from tests.unit.bus_binding.test_bus_binding_fallback import (
     LANE,
@@ -40,7 +43,7 @@ MACHINE = "machine-under-test"
 
 class _NoIdentity(_Switch):
     @contextlib.asynccontextmanager
-    async def _open(self, bus: str) -> AsyncIterator[object]:
+    async def _open(self, bus: str) -> AsyncIterator[EventBusInmemory]:
         if bus == "kafka" and not self.up:
             raise LabRunBusError(
                 "lane dev declares SASL_PLAINTEXT ... and this machine holds no identity for it"
@@ -49,7 +52,9 @@ class _NoIdentity(_Switch):
             yield opened
 
 
-def _open(switch: _Switch, workspace: Path, state: Path, at: datetime):  # type: ignore[no-untyped-def]
+def _open(
+    switch: _Switch, workspace: Path, state: Path, at: datetime
+) -> AbstractAsyncContextManager[select.BoundBus]:
     return select.open_bound_bus(
         bus="kafka",
         lane=LANE,
@@ -131,12 +136,14 @@ async def test_bus_binding_degraded_mechanized_the_outbox_replays_on_the_first_s
         outbox.queue_request(state, _request("queued while degraded"))
     assert outbox.pending_count(state) == 1
     switch.up = True
-    sent: list[object] = []
+    sent: list[ModelWorkLedgerAppendRequest] = []
 
-    async def send(queued: object) -> ModelWorkLedgerAppendReceipt:
+    async def send(
+        queued: ModelWorkLedgerAppendRequest,
+    ) -> ModelWorkLedgerAppendReceipt:
         sent.append(queued)
         return ModelWorkLedgerAppendReceipt(
-            request_id=queued.request_id,  # type: ignore[attr-defined]
+            request_id=queued.request_id,
             status=EnumWorkLedgerAppendStatus.ACCEPTED,
             exit_code=0,
             message="",

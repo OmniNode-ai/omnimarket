@@ -48,6 +48,9 @@ runtime_dispatch:
   terminal_events:
     success: "onex.evt.omnimarket.bus-binding-decided.v1"
     failure: "onex.evt.omnimarket.bus-binding-decide-failed.v1"
+  # Every command's bus open (open_bound_bus) runs this reducer in process; no timer or subscription starts it.
+  callers:
+    - path: src/omnimarket/handlers/bus_binding/select.py
 externally_consumed_topics:
   - "onex.evt.omnimarket.bus-binding-decided.v1"
 descriptor:
