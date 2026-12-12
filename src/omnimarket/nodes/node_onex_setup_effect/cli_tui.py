@@ -7613,6 +7613,15 @@ class DockerScreen(_TabbedScreen[None]):
         """The last start is not said twice: when the start's outcome already
         says its one line (a failed start's cause), the last start folds."""
         with contextlib.suppress(NoMatches):
+            # A specific start failure is more useful than a failed status read.
+            # Refresh and re-entry clear the note but retain the Last start panel.
+            app = cast(OnexTui, self.app)
+            reason = app.docker_start_reason
+            self.query_one("#xstate", Static).display = not (
+                app.docker_problem
+                and reason
+                and (self._noted == reason or reason in self._last_shown)
+            )
             self.query_one("#docker-last", Static).display = not (
                 self._noted and self._last_shown == (self._noted,)
             )
@@ -10654,6 +10663,7 @@ class OnexTui(ToastApp):
         self.docker_log = ""
         #: The last start in onex's own words, shown when docker's say nothing plain.
         self.docker_note = ""
+        self.docker_start_reason = ""
         self.docker_problem: str | None = None
         self.docker_since: datetime | None = None
         self._stack_last: tuple[tuple[str, str], ...] | None = None
@@ -13136,12 +13146,15 @@ class OnexTui(ToastApp):
         # The cause in onex's words, never docker's (f35, item 1; AC164), with
         # this page's own key, as before amendment 24.
         note = words.started
+        self.docker_start_reason = ""
         if code:
             cause, problem = report.get("cause"), report.get("problem")
             if isinstance(cause, str) and cause:
                 note = cause
+                self.docker_start_reason = note
             elif problem in ("permission", "unavailable"):
                 note = _say(f"docker_{problem}")
+                self.docker_start_reason = note
             else:
                 note = words.failed
         output = report.get("log")
