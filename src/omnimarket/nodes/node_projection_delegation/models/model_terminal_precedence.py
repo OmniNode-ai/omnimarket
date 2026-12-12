@@ -18,6 +18,8 @@ from omnibase_core.enums.enum_delegation_terminal_failure_cause import (
     EnumDelegationTerminalFailureCause,
 )
 
+from omnimarket.projection.envelope import DATA_SOURCE_EXPERIMENT, DATA_SOURCE_REAL
+
 HANDLER_LOCAL_FAILURE_CAUSES: frozenset[str] = frozenset(
     {
         EnumDelegationTerminalFailureCause.TIMEOUT.value,
@@ -204,6 +206,22 @@ def keep_stored_terminal(
         row["content_verdict"] = verdict
 
 
+def keep_stored_experiment(
+    existing: Mapping[str, object], row: dict[str, object]
+) -> None:
+    """Keep a run stored as ``experiment`` when a later terminal states no provenance (OMN-24874).
+
+    A later terminal for the same correlation that carries no provenance folds to the
+    envelope default ``real``; that rewrite made a synthetic run read organic and count in
+    the tenant totals. Any other incoming value, a fixture seed included, wins.
+    """
+    if (
+        existing.get("data_source") == DATA_SOURCE_EXPERIMENT
+        and row.get("data_source") == DATA_SOURCE_REAL
+    ):
+        row["data_source"] = DATA_SOURCE_EXPERIMENT
+
+
 def fold_terminal_ownership(
     existing: Mapping[str, object], row: dict[str, object]
 ) -> bool:
@@ -218,6 +236,7 @@ def fold_terminal_ownership(
     * A failure that replaces another failure states the outcome its own cause
       maps to, so the older cause's outcome does not outlive it.
     """
+    keep_stored_experiment(existing, row)
     if stored_terminal_owns_outcome(existing, row):
         keep_stored_terminal(existing, row)
         return True

@@ -39,7 +39,8 @@ drain T3 model-before-build prerequisite), in the order one tick applies them:
    moves (one more diagnosis attempt) or on a RELEASE row. Only a cause whose
    worker returned a decision, approval or credential blocker asks the operator,
    once, and its park ends on the RELEASE row alone.
-8. Product PRs: chain roots only (R3), update-branch once per head (a typed
+8. Product PRs: a shared-red cause PR first (R4), chain roots only (R3), update-branch
+   once per head, and a red head once per base head (a typed
    no-new-commits response permits one same-head retry after backoff), a head
    held at BLOCKED only by stale cancelled check copies refreshed once per
    head and at most ``max_stale_refreshes`` times per PR (then DEGRADED, no
@@ -94,6 +95,11 @@ from omnimarket.nodes.node_lab_placement_compute.handlers.handler_lab_lane_prior
 from omnimarket.nodes.node_lane_model_policy_compute.handlers.handler_lane_model_policy import (
     resolve_lane_model,
 )
+from omnimarket.nodes.node_pr_landing_decision_compute.adapters.lease_table_adapter import (
+    LandingLeaseBridge,
+    LeaseTableAdapterError,
+    landing_from_table,
+)
 from omnimarket.nodes.node_pr_landing_decision_compute.downstream_gate import (
     SKIP_FOR_DOWNSTREAM,
     read_downstream_gate,
@@ -135,6 +141,7 @@ from omnimarket.nodes.node_pr_landing_decision_compute.models.enum_landing impor
 from omnimarket.nodes.node_pr_landing_decision_compute.models.model_landing_decision import (
     BRIEF_INSTRUCTIONS,
     ModelLandingAction,
+    ModelLandingBlockedHold,
     ModelLandingCauseBrief,
     ModelLandingCompanionVerdictRow,
     ModelLandingDecision,
@@ -158,6 +165,7 @@ from omnimarket.nodes.node_pr_landing_decision_compute.models.model_landing_fact
     ModelLandingFacts,
     ModelLandingPrFacts,
     ModelLandingRefUpdate,
+    ModelLandingRepoChecks,
     ModelLandingRerunRun,
     ModelLandingSharedCheckVerdict,
     ModelLandingWorkerResult,
@@ -269,11 +277,10 @@ class _Tick:
     records: dict[str, ModelLandingPrRecord]
     rebuilds: dict[str, ModelLandingRebuildRecord]
     uncovered: dict[str, ModelLandingUncovered]
-    revoked: set[int]
+    bridge: LandingLeaseBridge
     draining: set[str]
     observe: set[str]
     token: str | None
-    next_lease_id: int
     close_requested: set[str]
     causes: dict[str, ModelLandingCauseRecord] = field(default_factory=dict)
     hold: set[str] = field(default_factory=set)
@@ -298,6 +305,15 @@ class _Tick:
     liveness_files: dict[str, tuple[str, ...]] = field(default_factory=dict)
     non_required_red: tuple[ModelLandingNonRequiredRed, ...] = ()
     required_unread: tuple[ModelLandingRequiredUnread, ...] = ()
+    blocked_holds: list[ModelLandingBlockedHold] = field(default_factory=list)
+
+    def lifted(self, lease: ModelLandingLease) -> ModelLandingLease:
+        """The lease payload with its deadline, revoked flag and recorded result read from the lease table.
+
+        The table owns those three fields (OMN-24484): the handler keeps the payload only for
+        what the table cannot express, and never writes them itself.
+        """
+        return self.bridge.lifted(lease)
 
     def emit(self, action: ModelLandingAction) -> None:
         if repo_of(action.subject) in self.observe:
@@ -444,15 +460,17 @@ def _read_result(t: _Tick, result: ModelLandingWorkerResult) -> None:
         subject=result.pr,
         lease_id=result.lease_id,
     )
-    if (
-        result.lease_id in t.revoked
-        or lease is None
-        or lease.revoked
-        or lease.result_recorded_at is not None
-        or lease.pr != result.pr
-    ):
+    # The reducer decides whether a worker result is taken: a revoked, unknown, already
+    # recorded or foreign-subject lease number is refused and the result discarded.
+    if not t.bridge.record_result(result.pr, result.lease_id, t.now, result.kind.value):
         t.emit(discard)
         return
+    if (
+        lease is None
+    ):  # the reducer took a result no live lease carries: the table and the state differ
+        raise LandingLeaseTableError(
+            f"lease {result.lease_id} is in the lease table and not in the state"
+        )
     if is_cause(lease.pr):
         _read_cause_result(t, lease, result)
         return
@@ -489,8 +507,11 @@ def _read_result(t: _Tick, result: ModelLandingWorkerResult) -> None:
         reason = _verify_fix(lease, result, subj)
         if reason is EnumLandingOutcomeReason.NONE:
             outcome = EnumLandingOutcome.FIX_SUBMITTED
-    t.leases[pr] = lease.model_copy(update={"result_recorded_at": t.now})
     _record(t, pr, lease.lease_id, outcome, reason)
+    if reason is EnumLandingOutcomeReason.BARE_BLOCKED:
+        # a well-formed external_blocker names a ref and is suppressed by its fingerprint (R8);
+        # only a blocked result with no ref to watch needs the head held
+        _hold_blocked_head(t, lease, reason)
     if outcome is EnumLandingOutcome.FIX_SUBMITTED:
         t.put_record(
             pr,
@@ -502,6 +523,38 @@ def _read_result(t: _Tick, result: ModelLandingWorkerResult) -> None:
             ModelLandingViolation(pr=pr, lease_id=lease.lease_id, reason=reason)
         )
         _escalate(t, pr)
+
+
+def _hold_blocked_head(
+    t: _Tick,
+    lease: ModelLandingLease,
+    reason: EnumLandingOutcomeReason,
+) -> None:
+    """A worker ended blocked at its dispatch head: hold that head, naming why.
+
+    The hold keeps the red set the worker was sent with. A new worker is dispatched
+    only when the head moves or the red set changes (``_blocked_head_held``).
+    """
+    named = reason.value
+    red = tuple(sorted(lease.dispatch_red_checks))
+    t.put_record(
+        lease.pr,
+        blocked_head=lease.dispatch_head,
+        blocked_red_checks=red,
+        blocked_reason=named,
+    )
+    t.blocked_holds.append(
+        ModelLandingBlockedHold(
+            pr=lease.pr, head_sha=lease.dispatch_head, red_checks=red, reason=named
+        )
+    )
+
+
+def _blocked_head_held(rec: ModelLandingPrRecord, p: ModelLandingPrFacts) -> bool:
+    """True while the head and its red set are those a blocked worker reported."""
+    return rec.blocked_head == p.head_sha and rec.blocked_red_checks == tuple(
+        sorted(p.red_checks)
+    )
 
 
 # -------------------------------------------------------------------- leases
@@ -538,35 +591,38 @@ def _observe_lease(t: _Tick, lease: ModelLandingLease) -> None:
     probe = next((p for p in t.facts.probes if p.lease_id == lease.lease_id), None)
     alive = probe is None or probe.group_alive or probe.tagged_alive
     if not alive:
+        ended = t.lifted(lease)  # read before the release removes the table's row
+        t.bridge.release(pr, lease.lease_id, t.now)
         del t.leases[pr]
         if is_cause(pr):
-            _cause_lease_ended(t, lease)
+            _cause_lease_ended(t, ended)
             return
-        if lease.result_recorded_at is None:
-            if lease.revoked:
+        if ended.result_recorded_at is None:
+            if ended.revoked:
                 why = EnumLandingOutcomeReason.REVOKED
-            elif t.now >= lease.deadline_at:
+            elif t.now >= ended.deadline_at:
                 why = EnumLandingOutcomeReason.DEADLINE
             else:
                 why = EnumLandingOutcomeReason.EXITED
             _record(t, pr, lease.lease_id, EnumLandingOutcome.TIMED_OUT, why)
-            if not lease.revoked:
+            if not ended.revoked:
                 _escalate(t, pr)
         return
+    view = t.lifted(lease)
     if (
         (repo_of(pr) in t.draining or t.held(repo_of(pr), pr))
-        and lease.result_recorded_at is None
-        and not lease.revoked
+        and view.result_recorded_at is None
+        and not view.revoked
     ):
-        lease = lease.model_copy(update={"revoked": True})
-        t.revoked.add(lease.lease_id)
+        t.bridge.revoke(pr, lease.lease_id, t.now)
+        view = t.lifted(lease)
     grace = timedelta(seconds=t.facts.policy.exit_grace_seconds)
     due = (
-        lease.revoked
-        or t.now >= lease.deadline_at
+        view.revoked
+        or t.now >= view.deadline_at
         or (
-            lease.result_recorded_at is not None
-            and t.now >= lease.result_recorded_at + grace
+            view.result_recorded_at is not None
+            and t.now >= view.result_recorded_at + grace
         )
     )
     if due:
@@ -745,9 +801,8 @@ def _try_dispatch(
     )
     if engine is None:
         return False
-    lease_id = t.next_lease_id
-    t.next_lease_id += 1
     deadline = t.now + timedelta(seconds=policy.lease_seconds)
+    lease_id = t.bridge.acquire(subject, t.now, deadline)
     t.leases[subject] = ModelLandingLease(
         pr=subject,
         lease_id=lease_id,
@@ -1051,7 +1106,6 @@ def _read_cause_result(
         reason = _INVALID_REASON[kind]
     else:  # a per-PR result from a cause worker
         reason = EnumLandingOutcomeReason.UNVERIFIED_CLAIM
-    t.leases[key] = lease.model_copy(update={"result_recorded_at": t.now})
     t.recorded.append(
         ModelLandingRecordedOutcome(
             pr=key, lease_id=lease.lease_id, outcome=outcome, reason=reason
@@ -1631,9 +1685,8 @@ def _try_dispatch_cause(t: _Tick, rec: ModelLandingCauseRecord) -> bool:
         if diagnosis
         else EnumLandingBriefClass.SHARED_CAUSE
     )
-    lease_id = t.next_lease_id
-    t.next_lease_id += 1
     deadline = t.now + timedelta(seconds=policy.cause_lease_seconds)
+    lease_id = t.bridge.acquire(key, t.now, deadline)
     head = rec.members[0].head_sha
     checks = tuple(sorted({pair.check for pair in rec.pairs}))
     t.leases[key] = ModelLandingLease(
@@ -1905,10 +1958,20 @@ def _red_from_older_base(t: _Tick, p: ModelLandingPrFacts) -> bool:
     branch was cut; the PR touched no package file, so lease 28879 and lease
     28915 each wrote ``blocked reason=nothing_to_fix`` and the branch was never
     updated. The head is red from its base when it lacks the base's newest head,
-    it has at least one red check outside the follower checks, and every such
-    check is green on that base head. A repo whose base head or green checks are
-    unread, a conflicting head and a head with a red the base also fails are the
-    PR's own: they keep the worker path.
+    it has at least one red check outside the follower checks, at least one of
+    those is green on that base head, and none is a red of its own.
+
+    Only the reds that count are judged (RULING 2026-11-20T14:09:54Z: decide on
+    the base branch's required contexts): a repo whose required contexts are read
+    (``base_required_checks``) counts its required reds plus the reds the base
+    head also fails; a repo whose required contexts are unread counts every red.
+    A counted red that the base also fails is base-identical, so no branch of
+    this PR could fix it: it is set aside rather than blocking the update
+    (omnimarket#6486 read red on the dependency scan, green on dev, and on the
+    Delegation Health Check, red on dev too, and was never refreshed). A counted
+    red that is neither green nor red on the base is unread, the PR's own. A repo
+    whose base head or green checks are unread, a conflicting head and a head
+    with a red of its own keep the worker path.
     """
     if (
         p.ci is not EnumLandingCi.RED
@@ -1922,15 +1985,23 @@ def _red_from_older_base(t: _Tick, p: ModelLandingPrFacts) -> bool:
         return False
     followers = set(t.facts.policy.cluster_excluded_checks)
     fixable = [c for c in p.red_checks if c not in followers]
-    if not fixable:
+    green = _repo_checks(t.facts.base_green_checks, repo)
+    base_red = _repo_checks(t.facts.base_red_checks, repo)
+    required = (
+        _repo_checks(t.facts.base_required_checks, repo)
+        if any(rc.repo == repo for rc in t.facts.base_required_checks)
+        else None
+    )
+    counted = [c for c in fixable if required is None or c in required or c in base_red]
+    if not counted:
         return False
-    green = {
-        check
-        for repo_checks in t.facts.base_green_checks
-        if repo_checks.repo == repo
-        for check in repo_checks.checks
-    }
-    return set(fixable) <= green
+    return any(c in green for c in counted) and all(
+        c in green or c in base_red for c in counted
+    )
+
+
+def _repo_checks(rows: tuple[ModelLandingRepoChecks, ...], repo: str) -> set[str]:
+    return {check for row in rows if row.repo == repo for check in row.checks}
 
 
 def _cross_repo_owner(t: _Tick, p: ModelLandingPrFacts) -> str | None:
@@ -2006,8 +2077,17 @@ def _update_behind(t: _Tick, p: ModelLandingPrFacts, rec: ModelLandingPrRecord) 
     red head that lacks a base which already passes its reds is updated the
     same way (see ``_red_from_older_base``), before any worker or rerun.
     """
-    if p.merge_state is not EnumLandingMergeState.BEHIND and not _red_from_older_base(
-        t, p
+    behind = p.merge_state is EnumLandingMergeState.BEHIND
+    from_older_base = not behind and _red_from_older_base(t, p)
+    if not behind and not from_older_base:
+        return False
+    base_head = _base_head(t, repo_of(p.pr))
+    # A red head is updated once per base head: a new head of the same PR that
+    # still lacks a base head it was already updated onto is not updated again.
+    if (
+        from_older_base
+        and p.head_sha not in rec.update_heads
+        and base_head in rec.update_base_heads
     ):
         return False
     # OMN-19998: the merge queue rebuilds every entry on the latest base, so an
@@ -2033,6 +2113,9 @@ def _update_behind(t: _Tick, p: ModelLandingPrFacts, rec: ModelLandingPrRecord) 
     t.put_record(
         p.pr,
         update_heads=tuple(sorted({*rec.update_heads, p.head_sha})),
+        update_base_heads=tuple(
+            sorted({*rec.update_base_heads, *([base_head] if base_head else [])})
+        ),
         update_no_new_commits_at=retry_at,
     )
     t.emit(
@@ -2143,6 +2226,42 @@ def _external_judgement_stands(t: _Tick, p: ModelLandingPrFacts) -> bool:
     return False
 
 
+def _cause_pr_dirty_watch(t: _Tick, p: ModelLandingPrFacts) -> None:
+    """A shared-red cause PR whose head stays DIRTY past the window raises one MSG per head.
+
+    omnimarket#6486 read DIRTY five times, each rebase re-hashing 70 contracts, and the
+    stall was read as the release chain's for an hour. The first tick that reads the head
+    CONFLICTING dates it; a head that reads CONFLICTING for longer than
+    ``policy.cause_pr_dirty_msg_seconds`` emits one ``escalate_operator`` (the typed
+    operator MSG the park already uses) keyed on that head, and the head is then on
+    record so no later tick repeats it. A head that stops reading CONFLICTING clears the
+    date; a new head starts its own.
+    """
+    if p.state is not EnumLandingPrState.OPEN or not p.shared_red_cause:
+        return
+    rec = t.record_of(p.pr)
+    if p.merge_state is not EnumLandingMergeState.CONFLICTING:
+        if rec.conflict_since is not None or rec.conflict_head is not None:
+            t.put_record(p.pr, conflict_since=None, conflict_head=None)
+        return
+    if rec.conflict_head != p.head_sha or rec.conflict_since is None:
+        rec = t.put_record(p.pr, conflict_head=p.head_sha, conflict_since=t.now)
+    window = timedelta(seconds=t.facts.policy.cause_pr_dirty_msg_seconds)
+    assert rec.conflict_since is not None
+    if t.now - rec.conflict_since <= window or p.head_sha in rec.dirty_msg_heads:
+        return
+    t.put_record(p.pr, dirty_msg_heads=(*rec.dirty_msg_heads, p.head_sha))
+    t.emit(
+        ModelLandingAction(
+            kind=EnumLandingActionKind.ESCALATE_OPERATOR,
+            subject=p.pr,
+            owner=t.facts.policy.exhaustion_owner,
+            members=(ModelLandingMemberRef(pr=p.pr, head_sha=p.head_sha),),
+            dedupe_key=f"{p.pr}@{p.head_sha}:dirty",
+        )
+    )
+
+
 def _product_pr(t: _Tick, p: ModelLandingPrFacts) -> None:
     if p.state is not EnumLandingPrState.OPEN:
         return
@@ -2217,6 +2336,8 @@ def _product_pr(t: _Tick, p: ModelLandingPrFacts) -> None:
     suppressed = rec.outcome in BLOCKED_OUTCOMES and rec.blocker_fingerprint == fp
     if suppressed or parked:
         return
+    if needs_worker and _blocked_head_held(rec, p):
+        return  # a worker ended blocked at this head with this red set: no worker until either changes
     if needs_worker and _external_judgement_stands(t, p):
         return  # a worker judged an external blocker at this head and it still stands: no worker
     if (
@@ -2347,6 +2468,14 @@ def _uncovered(
     )
 
 
+class LandingLeaseTableError(RuntimeError):
+    """The reducer's lease table and the controller's state disagree on a lease.
+
+    Raised, like ``LandingCoverageError``, instead of returning a decision built on a
+    state the two halves read differently: the caller acts on nothing from that tick.
+    """
+
+
 class LandingCoverageError(RuntimeError):
     """A green, CLEAN, open PR left this tick with no merge and no named reason.
 
@@ -2383,14 +2512,20 @@ def _cause_fix_prs(t: _Tick) -> set[str]:
 
 def _priority(
     t: _Tick, p: ModelLandingPrFacts, cause_fixes: set[str]
-) -> tuple[bool, bool, int, int, datetime, str]:
-    """R4: green and mergeable, a cause fix, chain root by PRs unblocked, lane priority class, age."""
+) -> tuple[bool, bool, bool, int, int, datetime, str]:
+    """R4: a shared-red cause PR first, green and mergeable, a cause fix, chain root by PRs unblocked, lane priority class, age.
+
+    A PR flagged ``shared_red_cause`` is decided before every other PR on the tick, so
+    it takes the lease, the runtime token and the worker slots first: the PRs held red by
+    the shared cause cannot take them from the PR that fixes it (omnimarket#6486).
+    """
     unblocks = sum(
         1
         for q in t.prs.values()
         if q.state is EnumLandingPrState.OPEN and p.pr in q.parents
     )
     return (
+        not p.shared_red_cause,
         not _mergeable(p),
         p.pr not in cause_fixes,
         -unblocks,
@@ -2416,11 +2551,12 @@ def decide_landing(facts: ModelLandingFacts) -> ModelLandingDecision:
         records={r.pr: r for r in state.records},
         rebuilds={r.key: r for r in state.rebuilds},
         uncovered={u.pr: u for u in state.uncovered},
-        revoked=set(state.revoked_lease_ids),
+        bridge=LandingLeaseBridge(
+            state.leases, state.revoked_lease_ids, state.next_lease_id
+        ),
         draining=set(state.draining_repos) | set(facts.drain_requested),
         observe=set(state.observe_only_repos),
         token=state.token_holder,
-        next_lease_id=state.next_lease_id,
         close_requested=set(state.close_requested),
         causes={c.key: c for c in state.causes},
         hold=set(facts.fixer_hold),
@@ -2451,6 +2587,7 @@ def decide_landing(facts: ModelLandingFacts) -> ModelLandingDecision:
     _dispatch_causes(t)
     cause_fixes = _cause_fix_prs(t)
     for p in sorted(t.prs.values(), key=lambda p: _priority(t, p, cause_fixes)):
+        _cause_pr_dirty_watch(t, p)
         _product_pr(t, p)
     # The tick is local to this call: a raise here leaves no decision, no
     # action and no state behind, so the caller has nothing to act on.
@@ -2477,12 +2614,20 @@ def _decision(
         if pr in open_subjects or pr in t.leases
     )
     reruns = sorted({(e.pr, e.companion) for e in t.elig_reruns})
+    # The lease table, not the handler, is the source of every lease's deadline, revoked flag
+    # and recorded result, of the revoked ids and of the next lease id (OMN-24484).
+    try:
+        leases, revoked_lease_ids, next_lease_id = landing_from_table(
+            t.bridge.table, {lease.lease_id: lease for lease in t.leases.values()}
+        )
+    except LeaseTableAdapterError as error:
+        raise LandingLeaseTableError(str(error)) from error
     next_state = ModelLandingControllerState(
         last_tick=t.facts.tick,
-        next_lease_id=t.next_lease_id,
-        leases=tuple(t.leases[pr] for pr in sorted(t.leases)),
+        next_lease_id=next_lease_id,
+        leases=leases,
         records=records,
-        revoked_lease_ids=tuple(sorted(t.revoked)),
+        revoked_lease_ids=revoked_lease_ids,
         token_holder=t.token,
         draining_repos=tuple(sorted(t.draining)),
         observe_only_repos=tuple(sorted(t.observe)),
@@ -2521,6 +2666,7 @@ def _decision(
         liveness_unread=_liveness_unread(t),
         non_required_red=t.non_required_red,
         required_contexts_unread=t.required_unread,
+        blocked_holds=tuple(t.blocked_holds),
         next_state=next_state,
     )
 

@@ -130,6 +130,19 @@ class ProtocolWorkLedgerAppendedRowReader(Protocol):
 
 
 @runtime_checkable
+class ProtocolWorkLedgerNewestRowReader(Protocol):
+    """Read only the newest ``limit`` rows of a window, in the window's row order (OMN-27234).
+
+    A rows query that names a limit and narrows by nothing else needs no more than those rows;
+    reading the whole window to cut its tail held the one partition behind every other read.
+    """
+
+    def read_newest_rows(
+        self, *, since: datetime | None, until: datetime, limit: int
+    ) -> tuple[ModelWorkLedgerRowRecord, ...]: ...
+
+
+@runtime_checkable
 class ProtocolWorkLedgerOldestRowReader(Protocol):
     """Name the oldest row of the whole ledger, so a narrowed read with no start keeps its parity window (OMN-23615)."""
 
@@ -436,17 +449,54 @@ class PostgresWorkLedgerQueryReader:
     def read_rows(
         self, *, since: datetime | None, until: datetime
     ) -> tuple[ModelWorkLedgerRowRecord, ...]:
+        """The window's rows. The SQL order is only a stable base; the handler puts them
+        in the ordering contract's order (``ledger_seq`` and ``legacy_ordinal`` ride along)."""
+        columns = "row_id, row_ts, row_type, row_lane, raw_row, source, projected_at, ledger_seq, legacy_ordinal"
         if since is None:
             rows = self._query(
-                "SELECT row_id, row_ts, row_type, row_lane, raw_row, source, projected_at FROM {relation} WHERE row_ts <= %s ORDER BY row_ts, projected_at, row_id",
+                f"SELECT {columns} FROM {{relation}} WHERE row_ts <= %s ORDER BY row_ts, projected_at, row_id",
                 (until,),
             )
         else:
             rows = self._query(
-                "SELECT row_id, row_ts, row_type, row_lane, raw_row, source, projected_at FROM {relation} WHERE row_ts >= %s AND row_ts <= %s ORDER BY row_ts, projected_at, row_id",
+                f"SELECT {columns} FROM {{relation}} WHERE row_ts >= %s AND row_ts <= %s ORDER BY row_ts, projected_at, row_id",
                 (since, until),
             )
-        return self._records(rows)
+        return tuple(
+            record.model_copy(update={"ledger_seq": seq, "legacy_ordinal": ordinal})
+            for record, (seq, ordinal) in zip(
+                self._records([row[:7] for row in rows]),
+                [(row[7], row[8]) for row in rows],
+                strict=True,
+            )
+        )
+
+    def read_newest_rows(
+        self, *, since: datetime | None, until: datetime, limit: int
+    ) -> tuple[ModelWorkLedgerRowRecord, ...]:
+        """The newest ``limit`` rows of the window, oldest first: the store cuts the tail, not the handler."""
+        columns = "row_id, row_ts, row_type, row_lane, raw_row, source, projected_at, ledger_seq, legacy_ordinal"
+        clauses = ["row_ts <= %s"]
+        params: list[object] = [until]
+        if since is not None:
+            clauses.insert(0, "row_ts >= %s")
+            params.insert(0, since)
+        params.append(limit)
+        rows = self._query(
+            f"SELECT * FROM (SELECT {columns} FROM {{relation}} WHERE "
+            + " AND ".join(clauses)
+            + " ORDER BY row_ts DESC, projected_at DESC, row_id DESC LIMIT %s) newest "
+            "ORDER BY row_ts, projected_at, row_id",
+            tuple(params),
+        )
+        return tuple(
+            record.model_copy(update={"ledger_seq": seq, "legacy_ordinal": ordinal})
+            for record, (seq, ordinal) in zip(
+                self._records([row[:7] for row in rows]),
+                [(row[7], row[8]) for row in rows],
+                strict=True,
+            )
+        )
 
     def read_rows_matching(
         self,
@@ -538,13 +588,16 @@ class PostgresWorkLedgerQueryReader:
 
         Unsequenced/untimed legacy rows remain visible so the caller cannot
         mistake a partial historical backfill for complete retained history.
+        A projection-assigned (provisional) sequence is not the judge's: such a
+        row is returned unsequenced, whatever number it holds (OMN-24634).
         """
         rows = self._query(
-            "SELECT row_id, row_ts, row_type, row_lane, raw_row, source, projected_at, ledger_seq, ingested_at "
+            "SELECT row_id, row_ts, row_type, row_lane, raw_row, source, projected_at, ledger_seq, ingested_at, "
+            "ledger_seq_provisional "
             "FROM {relation} WHERE ledger_id = %s "
-            "AND (ledger_seq BETWEEN %s AND %s OR ledger_seq IS NULL) "
+            "AND (ledger_seq BETWEEN %s AND %s OR ledger_seq IS NULL OR ledger_seq_provisional) "
             "AND (ingested_at < %s OR ingested_at IS NULL) "
-            "ORDER BY ledger_seq NULLS LAST, row_id",
+            "ORDER BY ledger_seq_provisional, ledger_seq NULLS LAST, row_id",
             (ledger_id, first_seq, last_seq, until),
         )
         # model_construct: the rows were validated when they were written, and a validated model
@@ -559,10 +612,21 @@ class PostgresWorkLedgerQueryReader:
                 raw_row=raw_row,
                 source=source,
                 projected_at=projected_at,
-                ledger_seq=ledger_seq,
+                ledger_seq=None if provisional else ledger_seq,
                 ingested_at=ingested_at,
             )
-            for row_id, row_ts, row_type, row_lane, raw_row, source, projected_at, ledger_seq, ingested_at in rows
+            for (
+                row_id,
+                row_ts,
+                row_type,
+                row_lane,
+                raw_row,
+                source,
+                projected_at,
+                ledger_seq,
+                ingested_at,
+                provisional,
+            ) in rows
         )
 
     def read_parity_receipts(
@@ -657,6 +721,30 @@ class PostgresWorkLedgerQueryReader:
             watermark=watermark,
             has_more=len(entries) > query.limit,
         )
+
+    def read_rulings_since(self, *, lane: str, since: datetime | None) -> Any:
+        """The direct ruling lookup of a lane (OMN-18645): indexed reads, never a window parse."""
+        from omnimarket.nodes.node_work_ledger_query_effect.handlers import (
+            work_ledger_ruling_lookup as rulings,
+        )
+
+        names = rulings.required_names(
+            self._source.relation, self._source.latest_relation
+        )
+        return rulings.postgres_rulings_since(
+            self._query, names, lane=lane, since=since
+        )
+
+    def read_ruling_at(self, *, at: datetime, lane: str | None) -> Any:
+        """The RULING rows at one key (OMN-18645), by the rows table's row_ts index."""
+        from omnimarket.nodes.node_work_ledger_query_effect.handlers import (
+            work_ledger_ruling_lookup as rulings,
+        )
+
+        names = rulings.required_names(
+            self._source.relation, self._source.latest_relation
+        )
+        return rulings.postgres_ruling_at(self._query, names, at=at, lane=lane)
 
     @staticmethod
     def _entity(row: dict[str, Any]) -> ModelWorkLedgerStateEntity:

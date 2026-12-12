@@ -60,6 +60,13 @@ Rules this handler enforces:
   that cannot be read (set only; get reports ``variable_in_sync`` as None), or a
   name or value carrying a refuse marker is refused before any GitHub call, in
   either mode, and only the /actions/variables endpoints are called.
+- **Organization secrets.** org_secret_set sets one organization Actions secret from
+  the secret store. The allowed (organization, name) pairs, their visibility and the
+  store reference each value is read under are overlay values (``org_secret_sets`` in
+  ``overlay.py``); the value is never on the request, a result, an event or a log, and
+  the result records the PUT with the sealed value withheld. A name the overlay does
+  not allow is refused ``org_secret_not_allowed`` before any store read or GitHub call,
+  in either mode. The ``repo_variables`` path above is unchanged and still refuses a secret.
 - **Runners.** runner_list pages a self-hosted runner organization's registrations
   and answers with every one of them; runner_remove deletes one offline, idle
   runner by name. The organizations and runner names a lane may act on are only
@@ -87,6 +94,7 @@ import asyncio
 import base64
 import binascii
 import hashlib
+import hmac
 import json
 import logging
 import os
@@ -191,6 +199,16 @@ from omnimarket.nodes.node_github_repo_write_effect.protocols import (
 )
 from omnimarket.nodes.node_github_repo_write_effect.services.commit_status import (
     commit_status_request,
+)
+from omnimarket.nodes.node_github_repo_write_effect.services.org_secret import (
+    ModelOrgSecretPlan,
+    OrgSecretReader,
+    OrgSecretSourceError,
+    apply_org_secret,
+    org_secret_plan,
+    org_secret_value_digest,
+    planned_org_secret_requests,
+    read_org_secret_value,
 )
 from omnimarket.nodes.node_github_repo_write_effect.services.pr_label import (
     add_labels_request,
@@ -353,6 +371,10 @@ class _Run:
         self.statuses: list[int] = []
         self.quota: ModelGithubQuotaReading | None = None
         self.variable_plan: _VariablePlan | None = None
+        self.org_secret_plan: ModelOrgSecretPlan | None = None
+        # Keyed digest of the value this run sealed (never the value).
+        self.org_secret_digest: str | None = None
+        self.handler_org_secret_salt = handler.org_secret_salt
 
     def refused(
         self,
@@ -403,6 +425,8 @@ class _Run:
         runner_group: ModelRepoWriteRunnerGroup | None = None,
         runner_name: str | None = None,
         runner_removed: bool | None = None,
+        secret_name: str | None = None,
+        secret_key_id: str | None = None,
     ) -> ModelRepoWriteCompleted:
         c = self.command
         return ModelRepoWriteCompleted(
@@ -432,10 +456,16 @@ class _Run:
             runner_group=runner_group,
             runner_name=runner_name,
             runner_removed=runner_removed,
+            secret_name=secret_name,
+            secret_key_id=secret_key_id,
         )
 
     async def send(
-        self, request: ModelGithubHttpRequest, *, allow_not_found: bool = False
+        self,
+        request: ModelGithubHttpRequest,
+        *,
+        allow_not_found: bool = False,
+        recorded: ModelGithubHttpRequest | None = None,
     ) -> ModelGithubHttpResponse:
         """Send one request; raise :class:`_RefusedError` with the typed failure."""
         resource = _resource_of(request)
@@ -453,7 +483,7 @@ class _Run:
             response = await self._transport.send(request)
         except (GithubLandingTransportError, OSError) as exc:
             raise self.refused(EnumRepoWriteRefusal.TRANSPORT_ERROR, str(exc)) from None
-        self.sent.append(request)
+        self.sent.append(recorded if recorded is not None else request)
         self.statuses.append(response.status)
         try:
             reading = ModelGithubQuotaReading.from_response_headers(
@@ -534,8 +564,14 @@ class HandlerGithubRepoWriteEffect:
         quota_readings: GithubQuotaReadings | None = None,
         overlay: ModelRepoWriteOverlay | None = None,
         variable_source_root: Path | None = None,
+        org_secret_reader: OrgSecretReader | None = None,
     ) -> None:
         self._write_overlay = overlay
+        self._org_secret_reader = org_secret_reader or read_org_secret_value
+        # Keyed digests of the values the completed org_secret_set writes sealed,
+        # by the same key as ``_done``. In process memory only; never logged.
+        self.org_secret_salt = os.urandom(32)
+        self._org_secret_digests: dict[tuple[str, str, str], str] = {}
         self._variable_source_root = variable_source_root
         self._transport = transport
         self._fence = fence_port
@@ -655,6 +691,59 @@ class HandlerGithubRepoWriteEffect:
                     "carries a refuse marker; no call made",
                 )
         return _VariablePlan(value=source_value, source_value=source_value)
+
+    async def _org_secret_rotated(
+        self, request: ModelRepoWriteRequest, key: tuple[str, str, str]
+    ) -> bool:
+        """Whether a replay of an org_secret_set must be written, not skipped.
+
+        A recorded org_secret_set is replayed only while the store still holds the
+        value it sealed: the store is read again and a keyed digest of the value is
+        compared with the one recorded. A different digest means the value was
+        rotated since, so the write goes through. A store that cannot give a value, a
+        plan the overlay no longer allows or a missing digest also falls through, so
+        the write path refuses with its own fixed text. Only the digest is compared;
+        the value is dropped here and nothing is logged.
+        """
+        if request.operation is not EnumRepoWriteOperation.ORG_SECRET_SET:
+            return False
+        recorded = self._org_secret_digests.get(key)
+        plan = self._org_secret_plan(request)
+        if recorded is None or not isinstance(plan, ModelOrgSecretPlan):
+            return True
+        try:
+            stored = await self._org_secret_reader(plan.entry.secret_ref)
+        except OrgSecretSourceError:
+            return True
+        if stored is None:
+            return True
+        current = org_secret_value_digest(
+            self.org_secret_salt, plan.entry.name, stored.get_secret_value()
+        )
+        del stored
+        return not hmac.compare_digest(current, recorded)
+
+    def _org_secret_plan(
+        self, request: ModelRepoWriteRequest
+    ) -> ModelRepoWriteFailed | ModelOrgSecretPlan | None:
+        """Refuse an org_secret_set the overlay does not list, before any store read or call."""
+        if request.operation is not EnumRepoWriteOperation.ORG_SECRET_SET:
+            return None
+        name = request.secret_name or ""
+        try:
+            if self._write_overlay is None:
+                self._write_overlay = load_overlay()
+        except NodeOverlayError:
+            self._write_overlay = None
+        plan = org_secret_plan(self._write_overlay, request.repo, name)
+        if plan is not None:
+            return plan
+        return self._preflight_refusal(
+            request,
+            EnumRepoWriteRefusal.ORG_SECRET_NOT_ALLOWED,
+            f"org secret {name} of {request.repo.partition('/')[0]} is not in the "
+            "node's org_secret_sets overlay; no store read and no call made",
+        )
 
     def _runner_preflight(
         self, request: ModelRepoWriteRequest
@@ -852,9 +941,10 @@ class HandlerGithubRepoWriteEffect:
                     f"differs in {', '.join(differing)}; the recorded write's "
                     "result is not replayed and no call is made",
                 )
-            return done.model_copy(
-                update={"correlation_id": request.correlation_id, "replayed": True}
-            )
+            if not await self._org_secret_rotated(request, key):
+                return done.model_copy(
+                    update={"correlation_id": request.correlation_id, "replayed": True}
+                )
         refused = await self._lease_refusal(request)
         if refused is not None:
             return refused
@@ -870,6 +960,9 @@ class HandlerGithubRepoWriteEffect:
         variable_plan = self._variable_plan(request)
         if isinstance(variable_plan, ModelRepoWriteFailed):
             return variable_plan
+        secret_plan = self._org_secret_plan(request)
+        if isinstance(secret_plan, ModelRepoWriteFailed):
+            return secret_plan
         runner_refusal = self._runner_preflight(request)
         if runner_refusal is not None:
             return runner_refusal
@@ -887,7 +980,7 @@ class HandlerGithubRepoWriteEffect:
                 idempotency_key=request.idempotency_key,
                 requested_by_lane=request.requested_by_lane,
                 pr_number=request.pr_number,
-                requests=planned_requests(request),
+                requests=planned_requests(request, secret_plan),
             )
         try:
             transport = self._transport or await self._live_transport(request.repo)
@@ -897,6 +990,7 @@ class HandlerGithubRepoWriteEffect:
             )
         run = _Run(self, request, transport)
         run.variable_plan = variable_plan
+        run.org_secret_plan = secret_plan
         try:
             result: Result = await self._run(run)
         except _RefusedError as exc:
@@ -913,8 +1007,13 @@ class HandlerGithubRepoWriteEffect:
             EnumRepoWriteOperation.RUNNER_GROUP_GET,
         ):
             self._done[key] = (digests, result)
+            if run.org_secret_digest is not None:
+                self._org_secret_digests[key] = run.org_secret_digest
+            else:
+                self._org_secret_digests.pop(key, None)
             while len(self._done) > _IDEMPOTENCY_RECORD_SIZE:
-                self._done.popitem(last=False)
+                evicted, _ = self._done.popitem(last=False)
+                self._org_secret_digests.pop(evicted, None)
         _log.info(
             "repo-write %s %s lane=%s -> %s",
             request.operation.value,
@@ -1135,6 +1234,8 @@ class HandlerGithubRepoWriteEffect:
             return await _runner_remove(run)
         if op is EnumRepoWriteOperation.RUNNER_GROUP_GET:
             return await _runner_group_get(run)
+        if op is EnumRepoWriteOperation.ORG_SECRET_SET:
+            return await _org_secret_set(run, self._org_secret_reader)
         if op is EnumRepoWriteOperation.PR_REVIEW_POST:
             return await _pr_review_post(run)
         if op is EnumRepoWriteOperation.CHECK_RUN_CREATE:
@@ -1470,6 +1571,27 @@ async def _repo_variable_set(run: _Run) -> ModelRepoWriteCompleted:
     return run.completed(variable_name=name, variable_digest=variable_digest(value))
 
 
+async def _org_secret_set(
+    run: _Run, read_value: OrgSecretReader
+) -> ModelRepoWriteCompleted:
+    plan = run.org_secret_plan
+    if plan is None:  # defensive; handle() plans every org_secret_set
+        raise ValueError("org_secret_set was run without a plan")
+
+    async def read_and_digest(ref: str) -> SecretStr | None:
+        stored = await read_value(ref)
+        if stored is not None:
+            run.org_secret_digest = org_secret_value_digest(
+                run.handler_org_secret_salt, plan.entry.name, stored.get_secret_value()
+            )
+        return stored
+
+    key_id = await apply_org_secret(
+        plan, send=run.send, refuse=run.refused, read_value=read_and_digest
+    )
+    return run.completed(secret_name=plan.entry.name, secret_key_id=key_id)
+
+
 async def _repo_variable_get(run: _Run) -> ModelRepoWriteCompleted:
     c = run.command
     name = c.variable_name or ""
@@ -1526,6 +1648,29 @@ async def _runner_list(run: _Run) -> ModelRepoWriteCompleted:
     return run.completed(runners=tuple(await _runners_pages(run, organization)))
 
 
+def _exposure_field_faults(meta: dict[str, object]) -> list[str]:
+    """Each exposure field the group body is missing or holds with a wrong type.
+
+    ``name`` must be a string and ``allows_public_repositories`` and
+    ``restricted_to_workflows`` booleans; the model needs all three to tell an
+    exposed group from an unexposed one, so each faulty field is named in the
+    refusal instead of filled with a default. The model attribute keeps its
+    name ``restricted_to_selected_workflows``; the checked key is the one
+    GitHub's REST answer for an organization runner group carries.
+    """
+    faults: list[str] = []
+    for field, kind in (
+        ("name", str),
+        ("allows_public_repositories", bool),
+        ("restricted_to_workflows", bool),
+    ):
+        if field not in meta:
+            faults.append(f"{field} (absent)")
+        elif not isinstance(meta[field], kind):
+            faults.append(f"{field} (wrong type)")
+    return faults
+
+
 async def _runner_group_get(run: _Run) -> ModelRepoWriteCompleted:
     """One runner group's settings and every repository it is open to.
 
@@ -1565,17 +1710,27 @@ async def _runner_group_get(run: _Run) -> ModelRepoWriteCompleted:
         or not isinstance(allows_public, bool)
         or not isinstance(restricted, bool)
     ):
+        held = ", ".join(sorted(meta)) or "none"
         raise run.refused(
             EnumRepoWriteRefusal.GITHUB_REFUSED,
-            f"runner group {group_id} on {organization} answered a body without "
-            "name, allows_public_repositories and boolean restricted_to_workflows",
+            f"runner group {group_id} on {organization} answered a body with "
+            + ", ".join(_exposure_field_faults(meta))
+            + f"; it held the keys {held}",
+        )
+    if restricted and not isinstance(selected, list):
+        # A restricted group whose pinned list is absent is a half-read group: with no list
+        # the verdict would read it as pinning nothing, which can read as unexposed.
+        raise run.refused(
+            EnumRepoWriteRefusal.GITHUB_REFUSED,
+            f"runner group {group_id} on {organization} is restricted to workflows "
+            "but answered a body without a selected_workflows list",
         )
     return run.completed(
         runner_group=ModelRepoWriteRunnerGroup(
             id=group_id,
             name=name,
             allows_public_repositories=allows_public,
-            restricted_to_selected_workflows=restricted,
+            restricted_to_workflows=restricted,
             selected_workflows=tuple(
                 str(w) for w in (selected if isinstance(selected, list) else ())
             ),
@@ -1710,6 +1865,7 @@ async def _workflow_dispatch(run: _Run) -> ModelRepoWriteCompleted:
 
 def planned_requests(
     request: ModelRepoWriteRequest,
+    secret_plan: ModelOrgSecretPlan | None = None,
 ) -> tuple[ModelGithubHttpRequest, ...]:
     """The requests an enforce run would send, before any answer is known.
 
@@ -1744,6 +1900,8 @@ def planned_requests(
         # runner is offline and idle; the DELETE it may send is only known
         # after that read answers.
         return (list_runners_request(split_repository(c.repo)[0], 1),)
+    if op is EnumRepoWriteOperation.ORG_SECRET_SET and secret_plan is not None:
+        return planned_org_secret_requests(secret_plan.entry)
     if op is EnumRepoWriteOperation.RUNNER_GROUP_GET:
         # The repositories read follows the group read; its first page is only
         # known to be needed once the group answers, so a plan shows the group read.

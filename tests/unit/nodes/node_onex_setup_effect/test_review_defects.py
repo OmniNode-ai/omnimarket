@@ -76,17 +76,17 @@ async def test_d1_a_recorded_answer_is_drawn_as_a_task_card() -> None:
             }
         )
     )
-    card = tui_design().task_card
-    assert f"{card.glyphs['done']} {card.labels['done']}" in shown, shown
-    for fact in ("Qwen3.8-27B", "1.5k tokens", "2.4 s", "$0.0042"):
+    # The card is the operator's design of 2026-12-01 (OMN-25070).
+    words = tui_design().words
+    assert f"{tui_design().glyphs.done} {words['card_done']}" in shown, shown
+    for fact in ("Qwen3.8-27B", "1540", "2.4 s", "$0.0042"):
         assert fact in shown, (fact, shown)
-    assert tui_design().drawing.card_bar in shown, shown
 
 
-async def test_d1_a_record_without_a_cost_says_not_recorded() -> None:
+async def test_d1_a_record_without_a_cost_says_not_measured() -> None:
     shown = await _submit(_answer({"total_tokens": 2257, "latency_ms": 6724}))
     assert "None" not in shown, shown
-    assert "not recorded" in shown, shown
+    assert "not measured" in shown, shown
 
 
 def test_d1_a_card_missing_every_figure_never_says_none() -> None:
@@ -103,13 +103,14 @@ async def test_d2_the_config_tab_draws_footer_screens_config(width: int) -> None
     the_app = sup.app()
     async with the_app.run_test(size=(width, 40)) as pilot:
         await sup.open_tab(pilot, the_app, "config")
-        keys = the_app.screen.query_one("#keys")
+        keys = the_app.screen.query_one("#hint")
         drawn = str(keys.render())
         assert keys.region.height == 1, (width, keys.region)
         assert "\n" not in drawn, drawn
         assert "…" not in drawn, drawn
-        for key in tui_design().footer.screens["config"].keys:
-            assert f"{key.label} {key.words}".strip() in drawn, (key, drawn)
+        expected = tui_design().words["hint_config"]
+        for word in expected.replace("·", " ").split():
+            assert word in drawn, (word, drawn)
 
 
 # ---------------------------------------------------------------- D3
@@ -138,7 +139,9 @@ def test_d3_a_row_that_needs_attention_gives_its_reason() -> None:
         if "Delegation local model" in line
     )
     assert "No model is set up, local or hosted." in row, row
-    assert "fix: /config" in row, row
+    # Amended 2026-12-06 (OMN-26620, operator ruling: /config and /model only): the menu and every hint name /config and /model, not /providers or /models.
+    # Amended 2026-12-06 (OMN-26620, screen review R1-20)
+    assert "Fix: run /config." in row, row
     assert "`" not in row, row
 
 

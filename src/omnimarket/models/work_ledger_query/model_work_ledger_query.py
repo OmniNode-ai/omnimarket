@@ -23,7 +23,9 @@ from omnimarket.models.work_ledger_query.model_work_ledger_latest import (
     ModelWorkLedgerLatestEntry,
 )
 from omnimarket.models.work_ledger_query.model_work_ledger_refusal import (
+    ModelWorkLedgerFullReadRefusal,
     ModelWorkLedgerRefusal,
+    ModelWorkLedgerStateRefusal,
 )
 
 _LANE = r"^[A-Za-z0-9][A-Za-z0-9_.:-]*$"
@@ -159,8 +161,18 @@ class ModelWorkLedgerQueryRequest(BaseModel):
 
     @model_validator(mode="after")
     def _history_boundary(self) -> ModelWorkLedgerQueryRequest:
-        if self.query is EnumWorkLedgerQueryKind.OPEN_RULINGS and self.ticket is None:
-            raise ValueError("open-rulings requires a ticket")
+        if self.query is EnumWorkLedgerQueryKind.OPEN_RULINGS:
+            # Three forms (OMN-18645): a ticket's open rulings; the rulings since a lane's newest
+            # CLAIM (``lane``, optionally an earlier ``since``); the ruling at one key (``row_ref``).
+            forms = (
+                self.ticket is not None,
+                self.lane is not None,
+                self.row_ref is not None,
+            )
+            if sum(forms) != 1:
+                raise ValueError(
+                    "open-rulings names exactly one of a ticket, a lane or a row_ref"
+                )
         if self.query is EnumWorkLedgerQueryKind.INBOX and not (
             self.lane or self.lanes
         ):
@@ -226,6 +238,7 @@ class ModelWorkLedgerRowRecord(BaseModel):
     source: str
     projected_at: datetime | None = None
     ledger_seq: int | None = Field(default=None, ge=1)
+    legacy_ordinal: int | None = Field(default=None, ge=1)
     ingested_at: AwareDatetime | None = None
 
 
@@ -235,6 +248,9 @@ class ModelWorkLedgerOpenClaim(BaseModel):
     lane: str
     claim: ModelWorkLedgerRowRecord
     ticket: str
+    # The CLAIM row's own ``pr=`` and ``plan=`` cells (first word), ``none`` when it has none.
+    pr: str = "none"
+    plan: str = "none"
     newest_row_stamp: str
     newest_row_kind: str
     rows: int
@@ -253,6 +269,7 @@ class ModelWorkLedgerHoldInForce(BaseModel):
     pr: str | None = None
     surface: str | None = None
     until: str | None = None
+    freed: tuple[str, ...] = ()
     row: ModelWorkLedgerRowRecord
 
 
@@ -299,6 +316,7 @@ class ModelWorkLedgerParityDay(BaseModel):
     missing: int | None = None
     extra: int | None = None
     receipt_row_id: str | None = None
+    exact_kinds: dict[str, bool] = Field(default_factory=dict)
 
 
 class ModelWorkLedgerParity(BaseModel):
@@ -332,7 +350,16 @@ class ModelWorkLedgerQueryResult(BaseModel):
     # ``refused`` is a well-formed request whose answer would not fit under the
     # contract's answer bound: ``refusal`` names the bound and the bounded form,
     # and no section is filled. It is a terminal answer, never a raised error.
-    refusal: ModelWorkLedgerRefusal | None = None
+    # A direct ruling lookup whose table or index is missing refuses with ``missing_state`` (OMN-18645).
+    refusal: (
+        Annotated[
+            ModelWorkLedgerRefusal
+            | ModelWorkLedgerStateRefusal
+            | ModelWorkLedgerFullReadRefusal,
+            Field(discriminator="code"),
+        ]
+        | None
+    ) = None
     # A point query (OMN-21948) answers from work_ledger_state: ``status`` is
     # ``error`` exactly when ``error`` is set, ``page_size`` is the page it was
     # cut to, ``watermark`` is the newest ``projected_at`` of the state table

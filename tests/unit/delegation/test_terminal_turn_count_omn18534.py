@@ -82,7 +82,9 @@ def db(request: pytest.FixtureRequest, tmp_path: Path) -> Any:
 
 
 def _single_turn_skill_terminal() -> dict[str, Any]:
-    payload = _skill_terminal([_attempt(backend_id="local", host="h201", passed=True)])
+    payload = _skill_terminal(
+        [_attempt(backend_id="local", host="host-a", passed=True)]
+    )
     payload["attempts_count"] = 1
     return payload
 
@@ -99,13 +101,13 @@ def _escalated_skill_terminal() -> dict[str, Any]:
         [
             _attempt(
                 backend_id="local-a",
-                host="h201",
+                host="host-a",
                 passed=False,
                 failure_class="quality_gate",
             ),
             _attempt(
                 backend_id="local-a",
-                host="h201",
+                host="host-a",
                 passed=False,
                 failure_class="quality_gate",
             ),

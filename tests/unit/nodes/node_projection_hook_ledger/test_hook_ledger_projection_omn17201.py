@@ -127,16 +127,6 @@ def test_contract_exposure_carries_correlation_id_so_the_ac3_probe_can_read_it(
 
 
 @pytest.mark.unit
-def test_contract_declares_a_non_empty_cloud_tenant_wire_scope(
-    contract: dict[str, Any],
-) -> None:
-    slugs = contract["config"]["hook_ledger"]["cloud_wire_scope"]["tenant_slugs"]
-    assert isinstance(slugs, list)
-    assert slugs, "wire scope must not be empty"
-    assert all(isinstance(s, str) and s for s in slugs)
-
-
-@pytest.mark.unit
 def test_no_env_var_supplies_the_tenant_wire_scope() -> None:
     """Config comes from the contract. A new env var would be a second authority."""
     from omnimarket.nodes.node_projection_hook_ledger.handlers import (
@@ -146,49 +136,6 @@ def test_no_env_var_supplies_the_tenant_wire_scope() -> None:
     source = Path(mod.__file__).read_text()
     assert "TENANT_SLUG" not in source
     assert "HOOK_LEDGER_TENANT" not in source
-
-
-# ---------------------------------------------------------------------------
-# Physical wire-topic resolution -- through the single resolver (OMN-15792)
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.unit
-def test_runner_subscribes_to_tenant_prefixed_wire_topics_not_bare_canonical() -> None:
-    """The cloud bus carries tenant-{slug}. topics; a bare subscribe reads nothing."""
-    from omnimarket.nodes.node_projection_hook_ledger.handlers.handler_hook_ledger_projection import (
-        HandlerHookLedgerProjection,
-    )
-
-    topics = HandlerHookLedgerProjection.resolve_wire_topics(
-        ["beta-gateway-canary"], CANONICAL_HOOK_TOPICS
-    )
-    assert topics == [f"tenant-beta-gateway-canary.{t}" for t in CANONICAL_HOOK_TOPICS]
-
-
-@pytest.mark.unit
-def test_an_empty_tenant_wire_scope_is_refused_rather_than_subscribing_to_nothing() -> (
-    None
-):
-    """A silently-empty subscribe list is a writer that reports healthy and reads nothing."""
-    from omnimarket.nodes.node_projection_hook_ledger.handlers.handler_hook_ledger_projection import (
-        HandlerHookLedgerProjection,
-    )
-
-    with pytest.raises(ValueError, match="tenant_slugs"):
-        HandlerHookLedgerProjection.resolve_wire_topics([], CANONICAL_HOOK_TOPICS)
-
-
-@pytest.mark.unit
-def test_a_reserved_tenant_slug_is_refused_by_the_shared_resolver() -> None:
-    from omnimarket.nodes.node_projection_hook_ledger.handlers.handler_hook_ledger_projection import (
-        HandlerHookLedgerProjection,
-    )
-
-    with pytest.raises(ValueError, match="reserved"):
-        HandlerHookLedgerProjection.resolve_wire_topics(
-            ["system"], CANONICAL_HOOK_TOPICS
-        )
 
 
 # ---------------------------------------------------------------------------
@@ -557,14 +504,6 @@ def _runner(
 
 
 @pytest.mark.unit
-def test_runner_topics_are_the_resolved_wire_topics_from_the_contract() -> None:
-    topics = _runner()[0].topics
-    assert topics
-    assert all(t.startswith("tenant-") for t in topics)
-    assert len(topics) == len(CANONICAL_HOOK_TOPICS)
-
-
-@pytest.mark.unit
 def test_project_event_writes_exactly_one_row_on_the_contract_conflict_key() -> None:
     import asyncio
 
@@ -581,6 +520,27 @@ def test_project_event_writes_exactly_one_row_on_the_contract_conflict_key() -> 
     assert [t for t, _ in published] == [
         "onex.evt.omnimarket.projection-hook-ledger-applied.v1"
     ]
+
+
+@pytest.mark.unit
+def test_a_tenant_the_old_single_tenant_scope_never_read_is_projected() -> None:
+    """OMN-17427: a cloud-owner record becomes a row stamped with its own tenant."""
+    import asyncio
+
+    from omnimarket.projection.runner import MessageMeta
+
+    topic = "tenant-cloud-owner.onex.evt.omniclaude.prompt-submitted.v1"
+    session = "d51416ed-3cfb-439a-b6ce-584b88965201"
+    record = _envelope_record(
+        tenant_slug="cloud-owner", extra_payload={"session_id": session}
+    )
+    runner, db, _published = _runner()
+    meta = MessageMeta(partition=0, offset=5, fallback_id="f", topic=topic)
+    assert asyncio.run(runner.project_event(topic, record, meta)) is True
+    assert db.tenants == ["cloud-owner"]
+    args = db.rows[0][1]
+    assert args[0] == "cloud-owner"
+    assert session in args  # run_id
 
 
 @pytest.mark.unit

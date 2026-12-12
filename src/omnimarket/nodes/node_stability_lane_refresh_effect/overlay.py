@@ -10,12 +10,23 @@ the refresh. Container names are not an overlay value: the lane's compose projec
 
 from __future__ import annotations
 
+import os
 import re
 from collections.abc import Mapping
+from typing import TYPE_CHECKING
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from omnimarket.handlers.node_overlay_reader import load_structured_overlay
+from omnimarket.handlers.node_overlay_reader import (
+    _document_from_store,
+    load_structured_overlay,
+)
+from omnimarket.handlers.overlay_store.declared_source import (
+    resolve_declared_overlay_store,
+)
+
+if TYPE_CHECKING:
+    from omnibase_spi.protocols.storage import ProtocolOverlayStore
 
 NODE_NAME = "node_stability_lane_refresh_effect"
 _ENV_NAME = re.compile(r"^[A-Z][A-Z0-9_]*$")
@@ -117,8 +128,35 @@ class ModelStabilityHostOverlay(BaseModel):
         return f"http://{self.probe_host}:{self.health_port}/health"
 
 
-def load_overlay(environ: Mapping[str, str] | None = None) -> ModelStabilityHostOverlay:
-    return load_structured_overlay(NODE_NAME, ModelStabilityHostOverlay, environ)
+def load_overlay(
+    environ: Mapping[str, str] | None = None,
+    *,
+    store: ProtocolOverlayStore | None = None,
+) -> ModelStabilityHostOverlay:
+    """The host overlay file, with the store's ``serve.bus_lane`` laid over it (OMN-27327).
+
+    The store holds one setting, not the document: a store with no record, or no ``bus_lane`` in it, leaves the file's
+    value. A store that does not answer refuses; it never reads as absent.
+    """
+    host = load_structured_overlay(NODE_NAME, ModelStabilityHostOverlay, environ)
+    if store is None:
+        return host
+    document = _document_from_store(store, NODE_NAME)
+    serve = document.get("serve") if isinstance(document, dict) else None
+    bus_lane = serve.get("bus_lane") if isinstance(serve, dict) else None
+    if not isinstance(bus_lane, str) or not bus_lane or host.serve is None:
+        return host
+    return host.model_copy(
+        update={"serve": host.serve.model_copy(update={"bus_lane": bus_lane})}
+    )
+
+
+def load_declared_overlay(
+    environ: Mapping[str, str] | None = None,
+) -> ModelStabilityHostOverlay:
+    """The overlay as the process's declared settings store holds it over the file."""
+    env = os.environ if environ is None else environ
+    return load_overlay(env, store=resolve_declared_overlay_store(env))
 
 
 __all__ = [
@@ -126,5 +164,6 @@ __all__ = [
     "ModelStabilityDiskFloor",
     "ModelStabilityHostOverlay",
     "ModelStabilityServeOverlay",
+    "load_declared_overlay",
     "load_overlay",
 ]

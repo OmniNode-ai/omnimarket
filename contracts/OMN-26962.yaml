@@ -1,0 +1,101 @@
+schema_version: 1.0.0
+ticket_id: OMN-26962
+title: The lab fill runs as a Temporal workflow on the lab Temporal server
+summary: 'node_lab_fill_temporal_effect: a Temporal workflow whose plan and launch steps are activities (the lab-fill tick in plan mode, then the tick entry), a schedule that declares an execution timeout, activities that declare schedule-to-start and start-to-close timeouts, and a lab-fill queue the lab Temporal worker serves. This change delivers AC1 only.'
+is_seam_ticket: false
+context:
+  ac_binding_provenance:
+    dod-omn26962-ac2-ac3-accepted-20261205t2200z:
+    - label: AC2
+      criterion_hash: 321c33445063a0766f9fd2f1c9d94c7020f662c3b02ba60dc266111e580242bd
+      proposed_by: lane=q-gp26962-1215c
+      accepted_by: lane=orchestrator-31d9-swarm
+      accepted_at: '2026-12-05T22:05:00Z'
+    - label: AC3
+      criterion_hash: f6941717781b98903e39abe934579ff5dc54b87ef4bd44417c27a9c1ab81b550
+      proposed_by: lane=q-gp26962-1215c
+      accepted_by: lane=orchestrator-31d9-swarm
+      accepted_at: '2026-12-05T22:05:00Z'
+interface_change: false
+interfaces_touched: []
+requirements:
+- id: req-omn26962-lab-fill-workflow
+  statement: The lab fill runs as a scheduled Temporal workflow with declared timeouts.
+  acceptance:
+  - id: AC1
+    statement: 'AC1: a Temporal workflow runs node_lab_fill_orchestrator''s plan and launch steps as activities on a schedule, with execution and schedule-to-start timeouts declared -- falsifier: a pytest case on the Temporal time-skipping test server that runs one scheduled fill and asserts the plan and launch activities ran and the run ended inside its timeout'
+  - id: AC2
+    statement: "AC2: the workflow and its schedule are registered by the lab Temporal worker on h051 and one scheduled run completes there -- falsifier: the worker's poller list read on h051 names the lab fill queue, and the run's history read shows it completed"
+  - id: AC3
+    statement: "AC3: the lab-fill-tick-systemd unit is retired only after AC2 holds, and omnimarket#6291 is closed or rebased so it no longer deletes the fill -- falsifier: systemctl list-timers on the lab host shows no lab-fill tick and the Temporal schedule shows its next run"
+evidence_requirements:
+- kind: tests
+  description: The lab fill workflow tests pass at the pushed head.
+  command: uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect -q --no-cov -m unit -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+- id: dod-omn26962-ac1-workflow-on-time-skipping-server
+  description: 'AC1: one fill runs the plan activity then the launch activity on the time-skipping server, ends inside its execution timeout, a failed plan does not launch, an unpolled queue ends at schedule-to-start, and the schedule carries an execution timeout shorter than its interval.'
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect -q --no-cov -m unit -p no:randomly
+    cwd: .
+- id: dod-omn26962-integration-proof
+  description: the lab fill workflow and tick plan-mode tests run on a lab host at the pushed head through the lab work runner; hosted CI cannot reach the lab, so only the local Done gate runs this unbound check
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-omn26962 --kind test -- uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect tests/nodes/node_lab_fill_effect/test_runtime_lab_fill_tick.py -q --no-cov -m unit
+- id: dod-omn26962-step-env-and-queue
+  description: 'The worker unit declares the lab fill queue and the schedule''s plan carries the lab-fill tick environment to both step processes (the worker unit leaves OMNIBASE_PATH unset): a time-skipping case runs both steps with the plan''s step environment, and the supervisor test names the onex-fill-tick queue.'
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect tests/nodes/node_temporal_health_alarm_effect/test_temporal_worker_supervisor.py -q --no-cov -m unit -p no:randomly
+    cwd: .
+- id: dod-omn26962-contract-handler-has-handle
+  description: 'The node contract names a handler class with the canonical handle(request) -> result the runtime dogfood audit invokes (Tests Split 1/20 failed on LabFillWorkflow having no handle): the handler runs the plan step, then the launch step with the plan answer on stdin.'
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_handler_lab_fill_run.py tests/test_market_node_runtime_dogfood.py::test_market_node_runtime_dogfood_inventory_classifies_all_entry_points -q --no-cov -p no:randomly
+    cwd: .
+- id: dod-omn26962-ac2-ac3-accepted-20261205t2200z
+  description: 'AC2 and AC3 accepted bindings. The live ticket gained AC2 (registration and one scheduled run on h051) and AC3 (retire lab-fill-tick-systemd, omnimarket#6291 closed or rebased) after the contract was written; each now has a record under context.ac_binding_provenance pinned to its criterion hash. This hosted test proves the pins match the contract''s criteria and that the lab fill queue the node schedules on is a queue the h051 worker unit declares, and it fails where the node is absent; the h051 poller read, the run history and the list-timers read are live reads still to be made after this change merges, so this change delivers AC1 only.'
+  source: manual
+  binds_ac:
+  - AC2
+  - AC3
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/ci/test_omn26962_ac_bindings.py -q --no-cov
+    cwd: .
+- id: dod-omn26962-step-overlay-roots-retry
+  description: 'The recorded failures of the first scheduled runs on h051 (40 runs refused on work-source:integration-ledger FileNotFoundError, 5 on a stale pool snapshot) are held as tests: the scheduled plan carries the overlay roots of the lab-fill tick unit to both step processes and is refused at build time without them, and the retry wait outlasts a missed snapshot pass and fits the schedule''s execution timeout. This is a fix for AC1''s scheduled run; AC2 and AC3 stay unproven until the h051 reads.'
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_lab_fill_step_environment_and_retry.py -q --no-cov -p no:randomly
+    cwd: .
+- id: dod-omn26962-absent-source-skips-by-name
+  description: 'The plan step that finds a declared work source absent on the host (the integration ledger lives on the Mac, so on h051 the tick exits 69 with MISSING integration-ledger age=absent) ends as a named skip: the run completes, names the source, runs no retry and no launch; a stale input still fails the attempt. Two time-skipping cases hold it.'
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_lab_fill_workflow_time_skipping.py -q --no-cov -p no:randomly -k "absent or stale"
+    cwd: .

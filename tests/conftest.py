@@ -7,11 +7,12 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import functools
 import hashlib
 import os
 import sys
 import time
-from collections.abc import AsyncGenerator, Callable, Generator
+from collections.abc import AsyncGenerator, Callable, Generator, Mapping
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote_plus
@@ -471,6 +472,44 @@ def _scrub_inherited_git_env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("GIT_EDITOR", "true")
 
 
+# OMN-26911: prefixes under which a host binds its own deployment (overlay paths,
+# workspace roots, routing pins). Unit tests run against the committed contracts.
+_AMBIENT_BINDING_PREFIXES: tuple[str, ...] = (
+    "ONEX_",
+    "OMNIBASE_",
+    "DELEGATION_",
+    "BIFROST_",
+)
+# The names under those prefixes the suite itself sets for every test (above and in
+# the fixtures that run beside ``_isolate_unit_env``), so the strip must leave them.
+_SUITE_BOUND_ENV_NAMES: frozenset[str] = frozenset(
+    {
+        "BIFROST_CONTRACT_PATH",
+        "DELEGATION_ROUTING_TIERS_PATH",
+        "ONEX_SKILL_OVERLAY_ROOTS",
+        "ONEX_STATE_DIR",
+    }
+)
+# Amended 2026-12-07 (OMN-26620): the run's own switches are not host bindings.
+# The installer workflow and the local Done gate set ONEX_E2E_REQUIRE_COMPLETE=1
+# and ONEX_TEST_ONEX_WHEEL so a skip fails the release proof; stripped, those
+# runs skipped and passed.
+_RUN_SWITCH_PREFIXES: tuple[str, ...] = ("ONEX_E2E_", "ONEX_TEST_")
+_RUN_SWITCH_NAMES: frozenset[str] = frozenset({"ONEX_COMBINED_HOOK_SOURCE"})
+
+
+def _ambient_binding_names(environ: Mapping[str, str]) -> list[str]:
+    """Names in ``environ`` a host bound that a unit test must not inherit."""
+    return [
+        name
+        for name in environ
+        if name.startswith(_AMBIENT_BINDING_PREFIXES)
+        and name not in _SUITE_BOUND_ENV_NAMES
+        and not name.startswith(_RUN_SWITCH_PREFIXES)
+        and name not in _RUN_SWITCH_NAMES
+    ]
+
+
 @pytest.fixture(autouse=True)
 def _isolate_unit_env(
     request: pytest.FixtureRequest,
@@ -535,6 +574,18 @@ def _isolate_unit_env(
     # is set (OMN-21099); a lane shell exports the host's live journal, which
     # the resident drainer publishes, so a test falls back to ONEX_STATE_DIR.
     monkeypatch.delenv("ONEX_HOOK_EMIT_JOURNAL_DIR", raising=False)
+
+    # OMN-26911: a lab host's shell binds DELEGATION_ROUTING_OVERLAY_PATH and
+    # ONEX_WORKSPACE_CONFIG_ROOT at its own deployment; an enumeration of those
+    # names goes stale at the next binding, so strip the whole prefix families.
+    for name in _ambient_binding_names(os.environ):
+        monkeypatch.delenv(name, raising=False)
+    # Both directories exist (handlers launch children with ``cwd=Path.home()``) and sit
+    # beside ``tmp_path``, so a test that lists its own directory finds only its own files.
+    env_root = tmp_path.parent / f"{tmp_path.name}_env"
+    for variable, directory in (("HOME", "home"), ("OMNI_HOME", "registry_root")):
+        (env_root / directory).mkdir(parents=True, exist_ok=True)
+        monkeypatch.setenv(variable, str(env_root / directory))
 
 
 @pytest.fixture(autouse=True)
@@ -792,16 +843,19 @@ async def postgres_fixture(
         pytest.skip("postgres_fixture requires @pytest.mark.integration")
     if not _POSTGRES_PASSWORD:
         pytest.skip("POSTGRES_PASSWORD not set — skipping integration postgres fixture")
+    # Amended 2026-12-07 (OMN-26620, CodeQL py/uninitialized-local-variable on
+    # #7450): the connection is used only on the branch where it was made.
     try:
         conn: asyncpg.Connection = await asyncpg.connect(_integration_dsn())
     except (TimeoutError, OSError) as exc:
         pytest.skip(
             f"no reachable Postgres at {_POSTGRES_HOST}:{_POSTGRES_PORT}: {exc}"
         )
-    try:
-        yield conn
-    finally:
-        await conn.close()
+    else:
+        try:
+            yield conn
+        finally:
+            await conn.close()
 
 
 @pytest.fixture
@@ -1188,6 +1242,50 @@ def _session_local_deployment_identity(
 
 
 # =============================================================================
+# No dashboard in the developer's real home (OMN-26620)
+# =============================================================================
+# A test whose stand-in stops holding would otherwise start a real dashboard
+# server over the real store, or write its record and log under ~/.onex.
+_REAL_ONEX_HOME = Path.home() / ".onex"
+
+
+@pytest.fixture(autouse=True)
+def _no_dashboard_in_the_real_home(
+    monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    """Fail a start or a record against the real home; keep its log elsewhere."""
+    from omnimarket.nodes.node_local_dashboard_serve_effect.handlers import (
+        handler_local_dashboard_serve as serving,
+    )
+    from omnimarket.nodes.node_onex_setup_effect.handlers import (
+        handler_setup_dashboard as lifecycle,
+    )
+
+    def guarded(name: str) -> None:
+        real = getattr(lifecycle.HandlerSetupDashboard, name)
+
+        def check(self: Any, *args: Any) -> Any:
+            if self._home == _REAL_ONEX_HOME:
+                raise AssertionError(f"a test reached dashboard {name} in ~/.onex")
+            return real(self, *args)
+
+        monkeypatch.setattr(lifecycle.HandlerSetupDashboard, name, check)
+
+    for name in ("start", "stop", "record_foreground"):
+        guarded(name)
+    log_home = serving._log_home
+    monkeypatch.setattr(
+        serving,
+        "_log_home",
+        lambda onex_home: (
+            tmp_path_factory.getbasetemp() / "dashboard-log-home"
+            if log_home(onex_home) == _REAL_ONEX_HOME
+            else log_home(onex_home)
+        ),
+    )
+
+
+# =============================================================================
 # Local secret store isolation (OMN-18695)
 # =============================================================================
 # A provider ``secret_ref`` now resolves from this machine's own SQLite store
@@ -1254,19 +1352,58 @@ def code_budget_overlay_root(tmp_path_factory: pytest.TempPathFactory) -> Path:
     return root
 
 
+class _RootsBackedStore:
+    """A settings store whose records are the overlay documents of the roots the test environment names (OMN-27465).
+
+    The customer-path readers open no overlay root; a test that brings its own overlay file therefore reaches them as the
+    store's record of it, which is what a deployment's loaded store holds.
+    """
+
+    async def write_version(self, record: Any) -> bool:
+        raise AssertionError("a reader never writes the store")
+
+    async def read_current(self, overlay_id: str) -> dict[str, Any] | None:
+        import yaml
+
+        for root in os.environ.get("ONEX_SKILL_OVERLAY_ROOTS", "").split(os.pathsep):
+            path = Path(root) / overlay_id / "overlay.yaml" if root else None
+            if path is not None and path.is_file():
+                return {
+                    "overlay_id": overlay_id,
+                    "document": yaml.safe_load(path.read_text(encoding="utf-8")),
+                }
+        return None
+
+
+@pytest.fixture(autouse=True)
+def _customer_path_store_from_test_roots(monkeypatch: pytest.MonkeyPatch) -> None:
+    """OMN-27465: a customer-path read in a process that declares no store gets the roots-backed store.
+
+    A test that declares its own store kind keeps the real declared source.
+    """
+    from omnimarket.handlers.overlay_store import declared_source
+    from omnimarket.handlers.overlay_store.store_wiring import KIND_INPUT
+
+    real = declared_source.resolve_declared_overlay_store
+
+    @functools.wraps(real)
+    def _resolve(environ: Any, **kwargs: Any) -> Any:
+        if str(environ.get(KIND_INPUT, "")).strip():
+            return real(environ, **kwargs)
+        # Only the customer-path read (no bootstrap overlay) is given the store; the file readers keep their roots.
+        return _RootsBackedStore() if kwargs.get("bootstrap_overlay") is False else None
+
+    monkeypatch.setattr(declared_source, "resolve_declared_overlay_store", _resolve)
+
+
 @pytest.fixture(autouse=True)
 def _code_budget_overlay_in_roots(
     monkeypatch: pytest.MonkeyPatch, code_budget_overlay_root: Path
 ) -> None:
     # OMN-23826: load_delegation_routing_overlay reads the delegation_routing document under these roots before the
     # DELEGATION_ROUTING_OVERLAY_PATH pin, so a host whose roots hold the house document would route every test through
-    # it; the ambient roots that hold one are left out. A test that wants one names its own root.
-    ambient = [
-        root
-        for root in os.environ.get("ONEX_SKILL_OVERLAY_ROOTS", "").split(os.pathsep)
-        if root and not (Path(root) / "delegation_routing" / "overlay.yaml").is_file()
-    ]
-    roots = [str(code_budget_overlay_root), *ambient]
+    # it; no ambient root is kept (a bootstrap root names the host store). A test that wants one names its own root.
+    roots = [str(code_budget_overlay_root)]
     monkeypatch.setenv("ONEX_SKILL_OVERLAY_ROOTS", os.pathsep.join(roots))
 
 

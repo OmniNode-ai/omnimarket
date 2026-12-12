@@ -25,12 +25,16 @@ on:
     paths:
       - packages/omninode-onex/**
       - src/omnimarket/nodes/node_onex_installer_render_compute/**
+      - src/omnimarket/nodes/node_onex_update_effect/**
       - tests/ci/test_omninode_onex_install_sh_omn25070.py
       - .github/workflows/onex-installer.yml
   workflow_dispatch:
 
 permissions:
   contents: read
+
+env:
+  UV_VERSION: "0.8.3"
 
 jobs:
   linux-x86_64:
@@ -44,6 +48,7 @@ jobs:
       - name: Install uv and Python
         uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78  # v7
         with:
+          version: ${{ env.UV_VERSION }}
           python-version: '3.12'
           enable-cache: false
       - name: Build the omninode-onex and omnimarket wheels
@@ -70,6 +75,7 @@ jobs:
       - name: Install uv and Python
         uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78  # v7
         with:
+          version: ${{ env.UV_VERSION }}
           python-version: '3.12'
           enable-cache: false
       - name: Build the omninode-onex and omnimarket wheels
@@ -96,6 +102,7 @@ jobs:
       - name: Install uv and Python
         uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78  # v7
         with:
+          version: ${{ env.UV_VERSION }}
           python-version: '3.12'
           enable-cache: false
       - name: Build the omninode-onex and omnimarket wheels
@@ -122,6 +129,7 @@ jobs:
       - name: Install uv and Python
         uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78  # v7
         with:
+          version: ${{ env.UV_VERSION }}
           python-version: '3.12'
           enable-cache: false
       - name: The rendered installer refuses an Intel Mac

@@ -13,7 +13,14 @@ from collections.abc import Mapping
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from omnimarket.handlers.node_overlay_reader import load_structured_overlay
+from omnimarket.handlers.node_overlay_reader import (
+    DECLARED_STORE,
+    OverlayStoreChoice,
+    load_structured_overlay,
+)
+from omnimarket.handlers.overlay_store.declared_source import (
+    resolve_declared_overlay_store,
+)
 from omnimarket.models.model_delegation_events_defect_scan import ModelDefectScanOverlay
 from omnimarket.nodes.node_delegation_completion_rate_effect.overlay import (
     ModelDelegationEventsSource,
@@ -22,6 +29,17 @@ from omnimarket.nodes.node_reading_writer_effect.overlay import ModelLedgerAppen
 
 NODE_NAME = "node_delegation_events_defect_scan_effect"
 COMPUTE_NODE_NAME = "node_delegation_events_defect_scan_compute"
+
+
+class ModelDefectEventsSource(ModelDelegationEventsSource):
+    """The completion-rate source plus ``ssh_host``: the dev lane host the settings store declares (OMN-27072).
+
+    A scheduled unit carries only the variables set where it was installed, so the host named by ``ssh_host_env`` read unset
+    on the unit. ``ssh_host`` rides in the overlay document the settings store holds; ``ssh_host_env`` stays the bootstrap
+    route for a host with no store.
+    """
+
+    ssh_host: str | None = Field(default=None, min_length=1)
 
 
 class ModelDefectScanPublish(BaseModel):
@@ -33,7 +51,7 @@ class ModelDefectScanPublish(BaseModel):
 class ModelDefectScanEffectOverlay(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    events_source: ModelDelegationEventsSource
+    events_source: ModelDefectEventsSource
     ledger_append: ModelLedgerAppendRoute
     publish: ModelDefectScanPublish
 
@@ -48,8 +66,19 @@ class ModelDefectScanEffectOverlay(BaseModel):
 
 def load_overlay(
     environ: Mapping[str, str] | None = None,
+    *,
+    store: OverlayStoreChoice = DECLARED_STORE,
 ) -> ModelDefectScanEffectOverlay:
-    return load_structured_overlay(NODE_NAME, ModelDefectScanEffectOverlay, environ)
+    return load_structured_overlay(
+        NODE_NAME, ModelDefectScanEffectOverlay, environ, store=store
+    )
+
+
+def load_declared_overlay(
+    environ: Mapping[str, str],
+) -> ModelDefectScanEffectOverlay:
+    """The overlay as the process's declared settings store holds it, else the file."""
+    return load_overlay(environ, store=resolve_declared_overlay_store(environ))
 
 
 def load_scan_overlay(
@@ -62,8 +91,10 @@ def load_scan_overlay(
 __all__ = [
     "COMPUTE_NODE_NAME",
     "NODE_NAME",
+    "ModelDefectEventsSource",
     "ModelDefectScanEffectOverlay",
     "ModelDefectScanPublish",
+    "load_declared_overlay",
     "load_overlay",
     "load_scan_overlay",
 ]

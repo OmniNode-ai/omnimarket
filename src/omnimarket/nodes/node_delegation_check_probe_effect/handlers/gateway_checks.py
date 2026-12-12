@@ -16,6 +16,7 @@ variants, which the node's contract lists as checks for the next milestone.
 
 from __future__ import annotations
 
+import json
 import re
 import time
 import uuid
@@ -24,16 +25,21 @@ from typing import Any, Final, cast, get_args
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from omnimarket.nodes.node_delegation_check_probe_effect.handlers.adapter_gateway import (
+    is_status_path,
+)
 from omnimarket.nodes.node_delegation_check_probe_effect.handlers.grade_delegation_checks import (
     grade_no_model_named,
     grade_own_key_provider,
     grade_serving_tier,
 )
 from omnimarket.nodes.node_delegation_check_probe_effect.models.model_delegation_check_probe import (
+    GRADED_ANSWER_CHARS,
     CheckId,
     ModelCheckClause,
     ModelCheckPrecondition,
     ModelDelegationCheckReading,
+    ModelGradedRun,
 )
 from omnimarket.nodes.node_delegation_check_probe_effect.models.model_gateway_check import (
     ModelCheckRoute,
@@ -118,6 +124,10 @@ class GatewayUnreachableError(RuntimeError):
     """A request got no HTTP answer: the gateway or the lab did not answer, so nothing is proven or refuted."""
 
 
+class GatewayStatusTimeoutError(GatewayUnreachableError):
+    """The workflow status poll timed out: its own not-measured reason, apart from any other unanswered request."""
+
+
 def resolve_check_route(check_id: CheckId, gateway_url: str) -> ModelCheckRoute:
     """Where the check is graded: the settings store's gateway address, this node as the runner and the omnimarket board."""
     return ModelCheckRoute(
@@ -193,6 +203,10 @@ def _task_payload(check_id: str, task_type: str, source: str) -> dict[str, Any]:
     }
 
 
+#: The most of a refused submit's body a clause carries.
+SUBMIT_BODY_CHARS = 300
+
+
 class _Session:
     """One check's requests, all through the one gateway client; an unanswered request ends the check as not measured."""
 
@@ -210,6 +224,7 @@ class _Session:
         self.chain_tier = chain_tier
         self.own_key_provider = own_key_provider
         self.payloads: list[Mapping[str, Any]] = []
+        self.served_by: str | None = None
         self.client = client
         self.settings = settings
         self.check_id = check_id
@@ -217,6 +232,7 @@ class _Session:
         self._monotonic = monotonic
         self._new_uuid = new_uuid
         self.preconditions: list[ModelCheckPrecondition] = []
+        self.graded_runs: list[ModelGradedRun] = []
 
     def call(
         self,
@@ -228,6 +244,14 @@ class _Session:
     ) -> ModelGatewayObservation:
         observed = self.client.call(method, path, auth=auth, body=body)
         if observed.status is None:
+            if (
+                method == "GET"
+                and is_status_path(path)
+                and observed.error == "TimeoutError"
+            ):
+                raise GatewayStatusTimeoutError(
+                    f"{method} {path} timed out: the workflow status poll got no answer in its cap"
+                )
             raise GatewayUnreachableError(
                 f"{method} {path} got no answer: {observed.error or 'no error named'}"
             )
@@ -287,7 +311,7 @@ class _Session:
     ) -> tuple[str | None, Mapping[str, Any] | None, Mapping[str, Any] | None, str]:
         """Submit, wait and read the receipt: (workflow id, terminal status body, receipt, what the submit answered)."""
         observed, workflow_id = self.submit(task_type, source)
-        answered = f"submit answered {observed.status}"
+        answered = _answered(observed)
         if workflow_id is None:
             return None, None, None, answered
         status = self.wait(workflow_id)
@@ -296,7 +320,41 @@ class _Session:
             if status is not None and status.get("status") in TERMINAL
             else None
         )
+        self.graded_runs.append(_graded_run(workflow_id, status, receipt))
         return workflow_id, status, receipt, answered
+
+
+def _graded_run(
+    workflow_id: str,
+    status: Mapping[str, Any] | None,
+    receipt: Mapping[str, Any] | None,
+) -> ModelGradedRun:
+    """What one graded run showed, kept in the check's artifact so its grade can be reproduced (OMN-27343)."""
+    answer = receipt.get("result_content") if receipt else None
+    tokens = receipt.get("terminal_total_tokens") if receipt else None
+    return ModelGradedRun(
+        workflow_id=workflow_id,
+        status=_text(status.get("status")) if status else None,
+        model=_text(receipt.get("terminal_model_used")) if receipt else None,
+        total_tokens=tokens if isinstance(tokens, int) else None,
+        answer=answer[:GRADED_ANSWER_CHARS] if isinstance(answer, str) else None,
+        failure_code=_text(status.get("terminal_failure_code")) if status else None,
+        failure_reason=_text(status.get("terminal_failure_reason")) if status else None,
+    )
+
+
+#: The /health body keys a gateway may name its build by, first present wins.
+BUILD_KEYS: Final = ("build_sha", "git_sha", "commit_sha", "commit", "sha")
+
+
+def _build_of(body: Any) -> str | None:
+    """The build identity a /health body names, or None when it names none."""
+    if not isinstance(body, dict):
+        return None
+    for key in BUILD_KEYS:
+        if (value := _text(body.get(key))) is not None:
+            return value
+    return None
 
 
 def _healthy(
@@ -340,6 +398,11 @@ def _chain_clauses(
     as PRECONDITION-ABSENT before it reaches this module.
     """
     clauses = [grade_no_model_named(s.payloads)]
+    if receipt:
+        provider = _text(receipt.get("provider"))
+        model = _text(receipt.get("terminal_model_used"))
+        if provider:
+            s.served_by = f"{provider}:{model}" if model else provider
     if s.chain_tier is not None:
         clauses.append(
             grade_serving_tier(
@@ -347,6 +410,19 @@ def _chain_clauses(
             )
         )
     return tuple(clauses)
+
+
+def _answered(observed: ModelGatewayObservation) -> str:
+    """What the submit answered; a non-2xx answer also names its body and Retry-After, so a refusal is readable in the clause."""
+    text = f"submit answered {observed.status}"
+    if observed.status is not None and not 200 <= observed.status < 300:
+        if observed.body is not None:
+            text += (
+                f"; body {json.dumps(observed.body, default=str)[:SUBMIT_BODY_CHARS]}"
+            )
+        if observed.retry_after:
+            text += f"; Retry-After {observed.retry_after}"
+    return text
 
 
 def _completed(
@@ -572,7 +648,8 @@ def _dying_clauses(s: _Session, *, prefix: str) -> tuple[ModelCheckClause, ...]:
             _clause(
                 prefix,
                 False,
-                f"the run reads {state!r}, not failed: a dead run is indistinguishable from one still running",
+                f"the run reads {state!r} and never reached a terminal state within the run budget: "
+                "a dead run reads failed, never published",
             ),
         )
     typed = receipt is not None
@@ -621,6 +698,32 @@ def _c28(s: _Session) -> tuple[ModelCheckClause, ...]:
     )
 
 
+def _providers_called(receipt: Mapping[str, Any] | None) -> set[str]:
+    """Every provider the receipt names: the one that answered and each entry of its attempt list."""
+    if receipt is None:
+        return set()
+    named = {v for v in (_text(receipt.get("provider")),) if v}
+    attempts = receipt.get("attempts")
+    if isinstance(attempts, list):
+        for entry in attempts:
+            value = _text(entry.get("provider")) if isinstance(entry, Mapping) else None
+            if value:
+                named.add(value)
+    return named
+
+
+def _only_chosen_provider_clause(receipt: Mapping[str, Any] | None) -> ModelCheckClause:
+    """A customer's own-key session talks only to the provider the customer chose (OMN-26043)."""
+    called = _providers_called(receipt)
+    return _clause(
+        "only_chosen_provider_called",
+        receipt is not None and len(called) == 1,
+        f"the receipt names one provider, {sorted(called)[0]}, across its route and attempts"
+        if receipt is not None and len(called) == 1
+        else f"the receipt names {sorted(called) or 'no provider'}: exactly one provider may have been called",
+    )
+
+
 def _c29(s: _Session) -> tuple[ModelCheckClause, ...]:
     workflow_id, status, receipt, answered = _healthy(s)
     houses = _house_refs(receipt)
@@ -628,6 +731,7 @@ def _c29(s: _Session) -> tuple[ModelCheckClause, ...]:
     return (
         _completed("completed_under_tenant_key", status, answered, workflow_id),
         _identity_clause("receipt_names_provider_and_model", receipt),
+        _only_chosen_provider_clause(receipt),
         # Own key: the run is not routed through the chain; only the tenant's chosen provider may answer it.
         grade_no_model_named(s.payloads),
         *(
@@ -748,19 +852,35 @@ assert set(_GRADERS) == set(GATEWAY_CHECKS)
 assert set(get_args(CheckId)) >= set(GATEWAY_CHECKS) | set(CUSTOMER_LOCAL_CHECKS)
 
 
+#: The one status a runtime answers while it is still starting; any other answer is the runtime's own reading and is graded.
+STARTING_STATUS: Final = 503
+
+
+def _is_ready(client: ProtocolGatewayClient, builds: list[str] | None = None) -> bool:
+    observed = client.call("GET", "/health", auth="none")
+    if builds is not None and (build := _build_of(observed.body)) is not None:
+        builds.append(build)
+    return observed.status is not None and observed.status != STARTING_STATUS
+
+
 def _settled(
     client: ProtocolGatewayClient,
     settings: GatewayRunSettings,
     sleep: Callable[[float], None],
     monotonic: Callable[[], float],
+    builds: list[str] | None = None,
 ) -> bool:
-    """Wait up to ``settle_s`` for GET /health to answer; True when it did, so the check is graded rather than read unmeasured."""
+    """Wait up to ``settle_s`` for GET /health to answer other than 503 or nothing; True when it did, so the check is graded.
+
+    A runtime still starting answers 503, which is an answer but not readiness (a scheduled run that began minutes after a
+    recreate read C11's positive control against one). Any other answer, a 401 included, is the runtime's own reading and the check grades it.
+    """
     deadline = monotonic() + settings.settle_s
     while monotonic() < deadline:
-        if client.call("GET", "/health", auth="none").status is not None:
+        if _is_ready(client, builds):
             return True
         sleep(settings.settle_poll_s)
-    return client.call("GET", "/health", auth="none").status is not None
+    return _is_ready(client, builds)
 
 
 def run_gateway_check(
@@ -776,6 +896,17 @@ def run_gateway_check(
 ) -> ModelDelegationCheckReading:
     """Grade one check, or the gateway leg of a customer-local check, by requests to ``client`` alone."""
     head = {"endpoint": client.gateway_url, "tenant_slug": client.tenant_slug}
+    # A run that starts during a recreate waits (bounded) for the runtime to be ready before it grades anything; a runtime
+    # still not ready after the window is a typed not-measured reading, never a pass and never a clause read against a
+    # starting runtime.
+    builds: list[str] = []
+    if not _settled(client, settings, sleep, monotonic, builds):
+        return ModelDelegationCheckReading(
+            **head,
+            build_sha=builds[-1] if builds else None,
+            not_measured=f"the gateway was not ready: /health did not leave 503 or silence within {settings.settle_s:g} s",
+            not_measured_cause="gateway",
+        )
     waited = False
     while True:
         session = _Session(
@@ -796,11 +927,18 @@ def run_gateway_check(
                 return ModelDelegationCheckReading(
                     **head,
                     not_measured=f"the gateway did not answer: {exc}",
-                    not_measured_cause="gateway",
+                    not_measured_cause="gateway-status-timeout"
+                    if isinstance(exc, GatewayStatusTimeoutError)
+                    else "gateway",
                 )
             waited = True
     return ModelDelegationCheckReading(
-        **head, clauses=clauses, preconditions=tuple(session.preconditions)
+        **head,
+        clauses=clauses,
+        preconditions=tuple(session.preconditions),
+        served_by=session.served_by,
+        build_sha=builds[-1] if builds else None,
+        graded_runs=tuple(session.graded_runs),
     )
 
 
@@ -811,6 +949,7 @@ __all__ = [
     "GATEWAY_CHECKS",
     "GATEWAY_ONLY_CHECKS",
     "GatewayRunSettings",
+    "GatewayStatusTimeoutError",
     "GatewayUnreachableError",
     "resolve_check_route",
     "run_gateway_check",

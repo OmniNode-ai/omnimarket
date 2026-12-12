@@ -1,0 +1,60 @@
+schema_version: 1.0.0
+ticket_id: OMN-27098
+title: "The goal-scope loader returns every declared ticket root on every read, never a stale subset"
+summary: "The goal's ticket rule is read from the roots the host declares only; a stale copy under a root the resolver adds ahead of them is refused with one line naming it."
+delivers: [AC2, AC4]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn27098-declared-roots-only
+    statement: The goal's ticket rule is read from the declared overlay roots and a stale copy listed before them is refused by name.
+    acceptance:
+      - id: AC2
+        statement: "AC2: a stale overlay copy listed before the declared root is refused with one line naming it, and the declared roots are returned -- falsifier: uv run pytest tests -q -k goal_scope_stale_root_first fails at the merge base and passes on the change"
+  - id: req-omn27098-snapshot-read-to-the-end
+    statement: A settings-store snapshot read that sets an idle stop listens until its replay ends, bounded by a maximum window.
+    acceptance:
+      - id: AC4
+        statement: "AC4: a settings-store snapshot read that sets an idle stop listens until its replay ends and is bounded by a maximum window, so a slow link reads the newest revision -- falsifier: uv run pytest tests/unit/handlers/overlay_store/test_snapshot_reads_to_the_end_omn27098.py -q --no-cov -n 0 fails at the merge base and passes on the change"
+evidence_requirements:
+  - kind: tests
+    description: The stale-root-first tests pass at the pushed head.
+    command: uv run pytest tests/unit/nodes/node_goal_scope_admission/test_goal_scope_stale_root_first.py -q --no-cov -n 0
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn27098-stale-root-first-refused-by-name
+    description: "AC2: a stale copy under the canonical overlay-store clone is refused with one line naming it and the 178 declared roots are returned through the tick read and load_goal_ticket_rule, ten reads each."
+    source: manual
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/unit/nodes/node_goal_scope_admission/test_goal_scope_stale_root_first.py -q --no-cov -n 0 -k goal_scope_stale_root_first
+        cwd: .
+  - id: dod-omn27098-floor-read-declared-roots
+    description: "The factory floor tick's read of the ticket rule refuses a stale root-ahead copy by name and returns the 178 declared roots on ten reads."
+    source: manual
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/unit/nodes/node_goal_scope_admission/test_goal_scope_stale_root_first.py -q --no-cov -n 0 -k floor_read
+        cwd: .
+  - id: dod-omn27098-snapshot-read-to-the-end
+    description: "AC4: a slow replay is read to its end under an idle stop, the maximum window still ends a replay that never ends, and a reader that sets no idle stop listens one window as before."
+    source: manual
+    binds_ac: [AC4]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/unit/handlers/overlay_store/test_snapshot_reads_to_the_end_omn27098.py -q --no-cov -n 0
+        cwd: .
+  - id: dod-omn27098-integration-proof
+    description: On a lab host, at the pushed sha, the stale-root-first tests pass outside the lane's own tree.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27098 --kind test -- uv run --frozen pytest tests/unit/nodes/node_goal_scope_admission/test_goal_scope_stale_root_first.py -q --no-cov -n 0 -p no:randomly
+        cwd: .

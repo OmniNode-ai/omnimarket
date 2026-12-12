@@ -4,7 +4,8 @@
 
 A setting is one value of a document, named by a path: its keys from the document's root, joined by ``/``. A list
 whose items are all mappings with a distinct string ``name`` is addressed by that name, ``hosts/[name=h1]/cap``, so
-a host the repository adds ahead of it moves nothing; any other list is addressed by position, ``roots/[0]``. A key
+a host the repository adds ahead of it moves nothing; a list of backends is addressed the same way by its ``backend_id``,
+``backends/[backend_id=gpu-a]/endpoint_url``; any other list is addressed by position, ``roots/[0]``. A key
 is escaped (``~`` as ``~0``, ``/`` as ``~1``, a leading ``[`` as ``~2``), so a path always splits on ``/``.
 
 A record names the paths an operator set through the store (``operator_paths``). A refresh takes the repository's
@@ -23,7 +24,7 @@ from typing import Final
 
 from pydantic import JsonValue
 
-_NAME_PREFIX: Final = "[name="
+_NAME_FIELDS: Final = ("name", "backend_id")
 
 
 class SettingPathError(ValueError):
@@ -54,13 +55,16 @@ def _unescape_key(segment: str) -> str:
     return text.replace("~1", "/").replace("~0", "~")
 
 
-def named_item(name: str) -> str:
-    return f"{_NAME_PREFIX}{escape_key(name)}]"
+def named_item(name: str, field: str = "name") -> str:
+    return f"[{field}={escape_key(name)}]"
 
 
-def _name_of(segment: str) -> str | None:
-    if segment.startswith(_NAME_PREFIX) and segment.endswith("]"):
-        return _unescape_key(segment[len(_NAME_PREFIX) : -1])
+def _name_of(segment: str) -> tuple[str, str] | None:
+    """The identifying field and the name a list segment addresses, or None for a positional segment."""
+    for field in _NAME_FIELDS:
+        prefix = f"[{field}="
+        if segment.startswith(prefix) and segment.endswith("]"):
+            return field, _unescape_key(segment[len(prefix) : -1])
     return None
 
 
@@ -71,10 +75,11 @@ def _index_of(segment: str) -> int | None:
 
 def _find(items: Sequence[JsonValue], segment: str) -> int | None:
     """The position of the item a list segment names, or None when the list holds none."""
-    name = _name_of(segment)
-    if name is not None:
+    named = _name_of(segment)
+    if named is not None:
+        field, name = named
         for position, item in enumerate(items):
-            if isinstance(item, dict) and item.get("name") == name:
+            if isinstance(item, dict) and item.get(field) == name:
                 return position
         return None
     index = _index_of(segment)
@@ -124,10 +129,10 @@ def set_at(document: dict[str, JsonValue], path: str, value: JsonValue) -> None:
         elif isinstance(node, list):
             position = _find(node, segment)
             if position is None:
-                name = _name_of(segment)
-                if name is None:
+                named = _name_of(segment)
+                if named is None:
                     raise SettingPathError(f"{path}: the list has no item {segment}")
-                node.append({"name": name})
+                node.append({named[0]: named[1]})
                 position = len(node) - 1
             if last:
                 node[position] = value
@@ -155,6 +160,28 @@ class Refresh:
     drift: tuple[Drift, ...]
 
 
+def _names_removed_item(document: Mapping[str, JsonValue], path: str) -> bool:
+    """True when ``path`` goes through a named list item that ``document`` no longer holds (OMN-27078).
+
+    Such a path has nothing to keep a value on: ``set_at`` would create the item from its name and the one setting,
+    a partial row that the overlay's model refuses (a name and one setting, none of the required fields).
+    """
+    node: JsonValue | _Missing = dict(document)
+    for segment in parse_path(path):
+        if isinstance(node, dict):
+            node = node.get(_unescape_key(segment), MISSING)
+        elif isinstance(node, list):
+            position = _find(node, segment)
+            if position is None:
+                return _name_of(segment) is not None
+            node = node[position]
+        else:
+            return False
+        if isinstance(node, _Missing):
+            return False
+    return False
+
+
 def refresh_document(
     repository: Mapping[str, JsonValue],
     live: Mapping[str, JsonValue],
@@ -162,15 +189,17 @@ def refresh_document(
 ) -> Refresh:
     """The repository's document with each operator-set live value put back, and the differences found.
 
-    An operator path the live document holds no value at is dropped (nothing to keep). A path the repository no
-    longer holds keeps its live value until an operator clears it, and is reported as drift with no repository digest.
+    An operator path the live document holds no value at is dropped (nothing to keep). A path that goes through a
+    named list item the repository no longer holds (a list row it removed) is dropped too: the item is gone, and the
+    live value is not put back as a row of its own. Any other path the repository no longer holds keeps its live value
+    until an operator clears it, and is reported as drift with no repository digest.
     """
     merged: dict[str, JsonValue] = copy.deepcopy(dict(repository))
     kept: list[str] = []
     drift: list[Drift] = []
     for path in sorted(set(operator_paths)):
         held = get_at(dict(live), path)
-        if isinstance(held, _Missing):
+        if isinstance(held, _Missing) or _names_removed_item(repository, path):
             continue
         wanted = get_at(dict(repository), path)
         set_at(merged, path, copy.deepcopy(held))

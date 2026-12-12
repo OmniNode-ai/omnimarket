@@ -49,6 +49,7 @@ INFRA_CORE_PINS: tuple[tuple[str, str], ...] = (
     ("d86ef8c30", "0.47.62"),
     ("b6f277475", "0.47.75"),
     ("e1c7b1f07", "0.47.76"),
+    ("f7938542d", "0.47.91"),
 )
 
 _SPEC = re.compile(r"^\s*omnibase[-_]core\s*(?P<op>==|>=)\s*(?P<version>\d+(?:\.\d+)*)")

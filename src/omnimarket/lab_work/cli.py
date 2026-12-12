@@ -8,12 +8,11 @@ capacity, and place and send one unit over the bus (OMN-20105).
     onex lab-work run --repo OmniNode-ai/omnimarket --sha <pushed sha> \
         --lane <lane> --kafka-bootstrap <broker> -- uv run pytest tests/unit -q
 
-``serve`` exits 71 when its worker holds one unit past two of its limits. ``run``
-exits with the command's own exit code when it ran, 75 when every
-advertising pool host is over the bar (or lacks a needed tool), 69 when no pool
-host advertised at all, and 70 when the unit was refused or could not be run. It never runs the command on
-the calling host unless that host is a serving pool member placed like any
-other.
+``serve`` exits 71 when its worker holds one unit past two of its limits. ``run`` exits
+with the command's own exit code when it ran, 75 when every advertising pool host is over
+the bar (or lacks a needed tool), 69 when no pool host advertised at all, and 70 when the
+unit was refused or could not be run. It never runs the command on the calling host
+unless that host is a serving pool member placed like any other.
 """
 
 from __future__ import annotations
@@ -82,9 +81,7 @@ _bus_options = [
         show_default=True,
     ),
     click.option("--bus-lane", envvar="ONEX_LAB_WORK_BUS_LANE", help="The bus lane."),
-    click.option(
-        "--kafka-bootstrap", default=None, help="The broker, stated directly."
-    ),
+    click.option("--kafka-bootstrap", default=None, help="The broker, named directly."),
 ]
 
 
@@ -174,13 +171,11 @@ def serve_command(
     logging.basicConfig(
         level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s"
     )
-    from omnimarket.nodes.node_lab_work_unit_effect.protocols import (
-        LocalShellLabWorkExecutor,
-    )
+    from omnimarket.nodes.node_lab_work_unit_effect import protocols
 
     work = HandlerLabWorkUnitEffect(
         host_name,
-        LocalShellLabWorkExecutor(work_root),
+        protocols.LocalShellLabWorkExecutor(work_root),
         allowed_owners=frozenset(allowed_owners),
         allowed_executables=frozenset(allowed_executables),
     )
@@ -204,6 +199,7 @@ def serve_command(
                 max_units=max_units,
                 rank_penalty=rank_penalty,
                 max_command_age_seconds=max_command_age,
+                lane_reader=protocols.load_lane_reader().read,
             )
             await host.start()
             try:
@@ -286,6 +282,7 @@ def hosts_command(
 @click.option(
     "--host", "only_host", default=None, help="Only this pool host (bar still applies)."
 )
+@click.option("--read-only", is_flag=True, help="The unit writes nothing on the host.")
 @click.option("--max-load-per-core", type=float, default=DEFAULT_MAX_LOAD_PER_CORE)
 @click.option("--min-free-gb", type=float, default=4.0)
 @click.option(
@@ -305,6 +302,7 @@ def run_command(
     timeout_seconds: int,
     need_tools: tuple[str, ...],
     only_host: str | None,
+    read_only: bool,
     max_load_per_core: float,
     min_free_gb: float,
     window: float,
@@ -335,6 +333,7 @@ def run_command(
                     min_free_bytes=int(min_free_gb * 1024**3),
                     need_tools=need_tools,
                     only_host=only_host,
+                    read_only=read_only,
                     repo=repo,
                     kind=kind,
                 )

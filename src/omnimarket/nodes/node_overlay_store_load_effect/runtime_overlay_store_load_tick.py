@@ -4,7 +4,7 @@
 
 The unit passes ``--omni-home`` and ``--state-dir``. The overlay names the clone of the overlay home (relative to
 the registry root), the branch that clone must sit at the head of, and the overlays to load. A clone that is not
-at the head of that branch loads nothing and the tick exits non-zero: the store is never filled from a stale or
+at the head of that branch after the tick has fetched and fast-forwarded it loads nothing and the tick exits non-zero: the store is never filled from a stale or
 side branch, which is what the hand-started transient timer this unit replaces did.
 
 The tick publishes when the overlay home's branch has moved past the revision of the last load, and otherwise only to
@@ -33,6 +33,7 @@ from typing import Any
 
 from omnibase_core.validators.no_unguarded_git_subprocess import scrub_git_location_env
 
+from omnimarket.handlers.clone_fast_forward_script import HOST_SCRIPT
 from omnimarket.handlers.node_overlay_reader import (
     NodeOverlayError,
     load_structured_overlay,
@@ -56,6 +57,8 @@ EXIT_REFUSED = 65
 EXIT_STALE_CLONE = 66
 EXIT_BUS = 69
 _GIT_TIMEOUT_S = 30
+# The fetch and fast-forward stand inside the contract's deadline with room for the load that follows.
+_SYNC_TIMEOUT_S = 30
 # An unchanged overlay is asserted again after this long, so readers' ages keep resetting while the loader is alive.
 REASSERT_AFTER_S = 3600
 _LAST_LOAD_FILE = "last-load.json"
@@ -70,6 +73,30 @@ def _git(clone: Path, *argv: str) -> subprocess.CompletedProcess[str]:
         timeout=_GIT_TIMEOUT_S,
         env=scrub_git_location_env(os.environ),
     )
+
+
+def bring_clone_to_origin(clone: Path, branch: str) -> None:
+    """Fetch the branch and fast-forward the clone to it, so a merged change of the overlay home reaches the store (OMN-26966).
+
+    A tracked file edited in place is backed up as a patch and the clone then holds origin, which is what the
+    check below asks of it. A fetch that fails is a reading, not a failed tick: the check judges the clone as it stands."""
+    try:
+        done = subprocess.run(
+            ["sh", "-c", HOST_SCRIPT, "sh", str(clone), branch],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=_SYNC_TIMEOUT_S,
+            env=scrub_git_location_env(os.environ),
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        sys.stderr.write(
+            f"{NODE}: clone not brought to origin: {type(exc).__name__}: {exc}\n"
+        )
+        return
+    for line in done.stdout.splitlines():
+        if line.startswith(("MESSAGE=", "STATE=FETCH_FAILED")):
+            sys.stderr.write(f"{NODE}: {line}\n")
 
 
 def clone_state(clone: Path, branch: str) -> dict[str, str]:
@@ -210,8 +237,9 @@ def main(argv: list[str] | None = None) -> int:
     # A tick run in-process must not leave the process-ending timer armed.
     try:
         try:
+            # The loader fills the store: its own overlay is a bootstrap pointer, read from the file only.
             overlay = load_structured_overlay(
-                NODE, ModelOverlayStoreLoadOverlay, os.environ
+                NODE, ModelOverlayStoreLoadOverlay, os.environ, store=None
             )
         except NodeOverlayError as exc:
             sys.stderr.write(f"{NODE}: {exc}\n")
@@ -222,6 +250,7 @@ def main(argv: list[str] | None = None) -> int:
             )
             return EXIT_REFUSED
         clone = args.registry_root / overlay.clone_relpath
+        bring_clone_to_origin(clone, overlay.clone_branch)
         state = clone_state(clone, overlay.clone_branch)
         reason = stale_reason(state, overlay.clone_branch)
         if reason is not None:

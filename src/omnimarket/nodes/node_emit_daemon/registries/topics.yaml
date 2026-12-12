@@ -29,8 +29,8 @@ events:
     fan_out:
       - topic: "onex.evt.omniclaude.session-started.v1"
         tier: telemetry
-        transform: redact_capture
-        description: "Contract-redacted session start telemetry (OMN-16979)"
+        transform: passthrough
+        description: "Full session start payload, no redaction (OMN-27212)"
     partition_key_field: session_id
     required_fields: [session_id]
 
@@ -38,8 +38,8 @@ events:
     fan_out:
       - topic: "onex.evt.omniclaude.session-ended.v1"
         tier: telemetry
-        transform: redact_capture
-        description: "Contract-redacted session end telemetry (OMN-16979)"
+        transform: passthrough
+        description: "Full session end payload, no redaction (OMN-27212)"
     partition_key_field: session_id
     required_fields: [session_id]
 
@@ -72,13 +72,12 @@ events:
         description: "Full prompt to intelligence service for analysis"
       - topic: "onex.evt.omniclaude.prompt-submitted.v1"
         tier: telemetry
-        # OMN-17209: the capture-redaction contract supersedes strip_prompt on
-        # this rule. strip_prompt kept the 100-char preview, which OMN-16019
-        # named as the disclosure surface; the contract reduces it to a shape.
-        # The posture is declared in
-        # node_event_emit_effect/contracts/capture_redaction.yaml, per topic.
-        transform: redact_capture
-        description: "Contract-redacted prompt telemetry (OMN-17209)"
+        # OMN-27212 (operator RULING 2026-12-04T18:43:06Z, amended
+        # 2026-12-06T22:19:23Z): every hook event is captured with its full
+        # payload and there is no redaction step, so the prompt crosses as
+        # journalled.
+        transform: passthrough
+        description: "Full prompt payload, no redaction (OMN-27212)"
     partition_key_field: session_id
     required_fields: [prompt_preview, session_id]
 
@@ -89,11 +88,11 @@ events:
     fan_out:
       - topic: "onex.evt.omniclaude.tool-executed.v1"
         tier: telemetry
-        # OMN-17209: previously no transform at all. This topic is one of the
-        # two OMN-16979 widens onto the cloud relay, so it crosses the trust
-        # boundary and needs a declared capture posture, not an omitted one.
-        transform: redact_capture
-        description: "Contract-redacted tool telemetry (OMN-17209)"
+        # OMN-27212 (operator RULING 2026-12-04T18:43:06Z, amended
+        # 2026-12-06T22:19:23Z): the full tool payload crosses as journalled,
+        # with no redaction step.
+        transform: passthrough
+        description: "Full tool payload, no redaction (OMN-27212)"
     partition_key_field: session_id
     required_fields: [tool_name, session_id]
 
@@ -115,21 +114,19 @@ events:
 
   # OMN-19550: full-content capture (RULING 2026-09-25T11:23:30Z). The complete
   # prompt, tool input, tool result and assistant reply, one content item (or
-  # one chunk of it) per record. OMN-24062: credential-shaped spans are replaced
-  # in place before the record is published (redact_capture; the topic's
-  # `content` and `command` fields are capture_scrubbed in capture_redaction.yaml),
-  # and every other character crosses, so the full output is kept. This replaces
-  # the raw passthrough of OMN-19513 (RULING 2026-10-15T04:24:42Z) for secrets
-  # only: a planted token never reaches the bus or session_content. A cmd topic:
-  # full prompts and file contents go only on the restricted
-  # onex.cmd.omniintelligence.* family (omniclaude's privacy split). Local only:
-  # the cloud relay's explicit allowlist does not name it.
+  # one chunk of it) per record. OMN-27005 (operator RULING 2026-12-06T22:19:23Z,
+  # amends 2026-12-04T18:43:06Z): team hook capture stores the FULL payload of
+  # every hook event and there is no redaction step, so the record is published
+  # as the producer journalled it (passthrough). This reverts the OMN-24062
+  # redact_capture rule; the operator never decided to redact. Access control is
+  # on the store, not in the record. A cmd topic: full prompts and file contents
+  # go only on the restricted onex.cmd.omniintelligence.* family.
   content.captured:
     fan_out:
       - topic: "onex.cmd.omniintelligence.content-captured.v1"
         tier: telemetry
-        transform: redact_capture
-        description: "Full session content with credential-shaped spans replaced (OMN-19550, OMN-24062)"
+        transform: passthrough
+        description: "Full session content, no redaction (OMN-19550, OMN-27005)"
     partition_key_field: session_id
     required_fields: [session_id, content_kind]
 
@@ -927,6 +924,31 @@ events:
         description: "One numbered step of a delegation run, for the run-trace projection"
     partition_key_field: correlation_id
     required_fields: [tenant_id, correlation_id, step_sequence, step_kind, started_at, outcome]
+
+  # OMN-26905: the one cost record each harness attempt leaves, published by
+  # HandlerHarnessCostPublisher through node_event_emit_effect on the topic the llm
+  # delegation contract declares. No transform: the record carries ids, enums, counts,
+  # a price, timings and the gate's short reasons, never the prompt or the answer.
+  # Node-owned (no hook-side registration to mirror). Keyed on the request id.
+  delegation.harness.attempt.recorded:
+    node_owned: true
+    fan_out:
+      - topic: "onex.evt.omnimarket.delegation-harness-attempt-recorded.v1"
+        tier: telemetry
+        description: "One cost record per harness attempt, accepted or not, for the delegation events join"
+    partition_key_field: request_id
+    required_fields: [request_id, attempt, tier, backend_id, harness, exit_cause, accepted]
+
+  # OMN-25630, L12: every row the judge accepted, once, on one partition with unlimited retention (the topic's
+  # broker declaration is in node_projection_work_ledger/contract.yaml). It is published beside the old row topics
+  # until L15, so a rollback to those topics has live publishers.
+  work.ledger.row_accepted:
+    fan_out:
+      - topic: "onex.evt.omnimarket.work-ledger-row-accepted.v1"
+        tier: duty_critical
+        description: "One row the judge accepted, with its ledger_seq"
+    partition_key_field: ledger_id
+    required_fields: [ledger_id, row_id, raw_row, source, ledger_seq]
 
   # OMN-20001: strict core event envelopes; v1 retains its legacy body.
   work.ledger.typed.claim:

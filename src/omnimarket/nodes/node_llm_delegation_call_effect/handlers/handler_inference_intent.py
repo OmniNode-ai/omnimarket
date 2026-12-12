@@ -76,7 +76,11 @@ from omnimarket.inference.provider_response_error import (
     IN_BODY_ERROR_MESSAGE_PREFIX,
     describe_provider_refusal,
     failure_class_for_status,
+    mark_do_not_retry,
     provider_error_from_body,
+    provider_said_do_not_retry,
+    scrub_secrets,
+    secrets_from_headers,
 )
 from omnimarket.inference.secret_store_resolver import (
     SecretResolutionError,
@@ -620,7 +624,9 @@ def _merge_provider_request_options(
     return {**payload, **provider_request_options}
 
 
-def _provider_http_error_message(exc: httpx.HTTPStatusError) -> str:
+def _provider_http_error_message(
+    exc: httpx.HTTPStatusError, secrets: tuple[str, ...] = ()
+) -> str:
     """Return a bounded provider error message with body context.
 
     Runtime logs previously collapsed provider 4xx responses to the generic
@@ -630,7 +636,8 @@ def _provider_http_error_message(exc: httpx.HTTPStatusError) -> str:
     bounded anyway so the published failure stays small.
     """
     response = exc.response
-    body = response.text.strip()
+    # OMN-26620 Amendment 23, item 10: no key, whatever shape, leaves in the text.
+    body = scrub_secrets(response.text, secrets).strip()
     if len(body) > _MAX_PROVIDER_ERROR_BODY_CHARS:
         body = body[:_MAX_PROVIDER_ERROR_BODY_CHARS] + "...[truncated]"
     if not body:
@@ -688,6 +695,11 @@ def _re_aim_intent(
     if discovery.outcome == "billing":
         raise ProviderRefusalError(
             EnumDelegationFailureClass.PROVIDER_BILLING, reason or "provider_billing"
+        )
+    if discovery.outcome == "refused":
+        raise ProviderRefusalError(
+            EnumDelegationFailureClass.PROVIDER_ACCOUNT_REFUSED,
+            reason or "provider_account_refused",
         )
     if discovery.outcome == "rejected":
         # Worded so the orchestrator's text classifier reads an auth failure.
@@ -749,8 +761,8 @@ def _ceiling_seconds_for(intent: ModelInferenceIntent) -> float:
     """
     task_type = getattr(intent, "task_type", None)
     if task_type is None:
-        return require_call_ceiling_s()
-    return require_call_budget_s(task_type)
+        return require_call_ceiling_s(files=False)
+    return require_call_budget_s(task_type, files=False)
 
 
 def _inference_timeout_error(
@@ -1087,7 +1099,15 @@ class HandlerInferenceIntent:
         # echoed ``model`` is not evidence (SGLang echoes whatever was requested).
         # ``None`` is "no evidence either way" (most cloud backends expose no
         # ``/v1/models`` at this origin) and leaves behaviour unchanged.
-        served_ids = transport.get_served_model_ids(base_url, extra_headers=headers)
+        # OMN-26620 Amendment 23, item 17 (AC129, fixer f7): the same guard
+        # ``HandlerLlmDelegationCall._served_ids_for_call`` has. ``/v1/models`` at
+        # ``scheme://host`` is a guess from the host alone, so a call that carries
+        # a key is not probed: its key never goes to a URL the provider's docs did
+        # not name, and ``None`` ("no evidence") never refuses the call. A keyless
+        # local server is checked as before.
+        served_ids: frozenset[str] | None = None
+        if not secrets_from_headers(headers):
+            served_ids = transport.get_served_model_ids(base_url, extra_headers=headers)
         if served_ids is not None and intent.model not in served_ids:
             served_ids = (
                 transport.get_served_model_ids(
@@ -1201,25 +1221,41 @@ class HandlerInferenceIntent:
         try:
             response.raise_for_status()
         except httpx.HTTPStatusError as exc:
+            sent_keys = secrets_from_headers(headers)
             refusal = failure_class_for_status(
                 exc.response.status_code, exc.response.text
             )
+            # OMN-26620 Amendment 23, item 5: ``x-should-retry: false``
+            # (Anthropic, Reflection) rides in the text the bus carries.
+            keep = (
+                mark_do_not_retry
+                if provider_said_do_not_retry(exc.response.headers)
+                else str
+            )
             if refusal is EnumDelegationFailureClass.RATE_LIMITED:
-                raise ProviderThrottledError(_provider_http_error_message(exc)) from exc
+                raise ProviderThrottledError(
+                    keep(_provider_http_error_message(exc, sent_keys))
+                ) from exc
             if refusal in (
                 EnumDelegationFailureClass.PROVIDER_BILLING,
+                EnumDelegationFailureClass.PROVIDER_ACCOUNT_REFUSED,
                 EnumDelegationFailureClass.PROVIDER_MODEL_NOT_FOUND,
             ):
                 raise ProviderRefusalError(
                     refusal,
-                    describe_provider_refusal(
-                        refusal,
-                        status_code=exc.response.status_code,
-                        provider_text=exc.response.text,
-                        model_id=intent.model,
+                    keep(
+                        describe_provider_refusal(
+                            refusal,
+                            status_code=exc.response.status_code,
+                            provider_text=exc.response.text,
+                            model_id=intent.model,
+                            secrets=sent_keys,
+                        )
                     ),
                 ) from exc
-            raise RuntimeError(_provider_http_error_message(exc)) from exc
+            raise RuntimeError(
+                keep(_provider_http_error_message(exc, sent_keys))
+            ) from exc
         data: dict[str, Any] = response.json()
 
         # OMN-13408: parse the provider's served ``usage`` block FIRST, before any

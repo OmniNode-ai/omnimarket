@@ -17,7 +17,8 @@ OMN-20840 (2026-10-09, 10 merges an hour with 182 open and every problem a NOTE)
 a repository with zero merges past `park_max_hours` is MISSING with the manual-unblock fix; a lab
 host with no recent reading is UNKNOWN, never a quiet NOTE; a runner receipt that ended without
 running (no-host, host-limited, a guard limit, failed) is MISSING until a later receipt of its
-brief runs; and an open count rising across the last three tick runs is MISSING.
+brief, ticket or lane lineage shows that it ran (OMN-22408). An open count rising across
+the last three tick runs is MISSING.
 
 OMN-20864 (operator ruling 2026-10-10T04:08:23Z): idle lab capacity is never left idle while PRs are
 open. Given `pr_land` facts, a free-slot FIX also names the pr-land lanes to dispatch through the
@@ -55,7 +56,8 @@ OMN-21396: ledger experiment STATUS rows yield per-engine attempts, successes an
 OMN-24478: the standing-rulings register the caller read through node_ruling_register_effect judges each row
 TRUE, FALSE or UNREAD; each FALSE or UNREAD row is a MISSING `ruling-not-running:<row>` line, a register that
 could not be read is one MISSING `ruling-not-running:register` line naming why, and no register at all leaves
-the check out of `checked`.
+the check out of `checked`. OMN-24556: read events the register's journal did not take
+(`ruling_register_sink_errors`) are one UNKNOWN `ruling-register-journal` line beside those findings.
 """
 
 from __future__ import annotations
@@ -148,7 +150,20 @@ NEVER_RAN = (
     "guard-runtime-max",
     "failed",
 )
-RAN = ("running", "done")
+# These receipt statuses show that the lane started. Execution and landing
+# failures can supersede an earlier lost dispatch.
+RAN = (
+    "running",
+    "done",
+    "blocked",
+    "cloud-no-pr",
+    "handed-off",
+    "partial",
+    "lane-error",
+    "lane-timeout",
+    "landing-failed",
+    "no-result",
+)
 DISPATCH_FIX = (
     "the lane never ran: report it as {status}, never as running; re-dispatch its brief ({brief}) through "
     "the remote-lane runner once a lab-headroom line shows a free slot, or tell the operator it is waiting; "
@@ -1304,7 +1319,7 @@ def check_dispatches(
         rep.miss(
             f"dispatch:{lane}",
             f"dispatched {receipt.started_at}, ended {receipt.status} ({_receipt_reason(receipt)}); "
-            f"receipt {receipt.path or receipt.run_id or '?'}; no later receipt of its brief, ticket or lane lineage is running or done",
+            f"receipt {receipt.path or receipt.run_id or '?'}; no later receipt of its brief, ticket or lane lineage shows that it ran",
             DISPATCH_FIX.format(
                 status=receipt.status, brief=receipt.brief or "unrecorded"
             ),
@@ -1941,6 +1956,19 @@ class HandlerThroughputTickDecision:
                 f"{LOOP_PREFIX}:register",
                 f"the standing-rulings register could not be read: {reason}",
                 "supply the node_ruling_register_compute overlay on this host's overlay roots",
+            )
+        if request.ruling_register_sink_errors:
+            # OMN-24556: the register's read events the journal refused are UNKNOWN beside
+            # the register's own findings, not a silent drop; `checked` keeps the one
+            # `ruling-register` entry the check above already put there.
+            errors = request.ruling_register_sink_errors
+            taken = "; ".join(" ".join(error.split()) for error in errors[:3])[:200]
+            rep.unk(
+                "ruling-register-journal",
+                "the register's journal did not take "
+                f"{len(errors)} read event(s): {taken}",
+                "make the journal path the effect route's journal_env names "
+                "writable on the tick host",
             )
         return ModelThroughputTickResult(
             lines=rep.lines,
