@@ -32,6 +32,7 @@ from tests.test_omn19513_claude_hook_events_projection import (
     _deliver,
     _InMemoryHookTables,
     _scenario_events,
+    _writer,
 )
 
 pytestmark = pytest.mark.unit
@@ -51,8 +52,8 @@ class _CountingTables(_InMemoryHookTables):
 
 
 def _batching_writer(tables: _CountingTables) -> ClaudeHookEventsProjectionWriter:
-    writer = ClaudeHookEventsProjectionWriter(batch_window_seconds=0.5)
-    writer._db = tables  # type: ignore[assignment]
+    writer = _writer(tables)
+    writer._batch_window_seconds = 0.5
     return writer
 
 
@@ -98,8 +99,8 @@ def test_a_batch_writes_the_rows_the_one_at_a_time_path_writes() -> None:
     _deliver_together(_batching_writer(batched), events)
 
     serial = _InMemoryHookTables()
-    writer = ClaudeHookEventsProjectionWriter(batch_window_seconds=0.0)
-    writer._db = serial  # type: ignore[assignment]
+    writer = _writer(serial)
+    writer._batch_window_seconds = 0.0
     for event in events:
         _deliver(writer, copy.deepcopy(event))
 
