@@ -1,0 +1,56 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# ONEX Node Contract - Overlay Root Read Ratchet Compute (OMN-27463)
+# Direct invocation only: no event bus or terminal event.
+name: "node_overlay_root_read_ratchet_compute"
+lifecycle: experimental
+node_type: "COMPUTE_GENERIC"
+runtime_profiles: []
+contract_version:
+  major: 1
+  minor: 0
+  patch: 0
+node_version: "1.0.0"
+description: >-
+  Refuse a change that adds a source file reading an overlay root or its resolver, with a committed
+  baseline of the files that still do that may only shrink. The pre-commit hook and the required lint
+  job run the command.
+input_model:
+  name: "ModelOverlayRootReadRatchetRequest"
+  module: "omnimarket.nodes.node_overlay_root_read_ratchet_compute.models.model_overlay_root_read_ratchet"
+  description: "The reader paths now, the committed baseline and the merge base's baseline."
+output_model:
+  name: "ModelOverlayRootReadRatchetVerdict"
+  module: "omnimarket.nodes.node_overlay_root_read_ratchet_compute.models.model_overlay_root_read_ratchet"
+  description: "ok, and the added, stale and grown paths."
+handler:
+  module: "omnimarket.nodes.node_overlay_root_read_ratchet_compute.handlers.handler_overlay_root_read_ratchet"
+  class: "HandlerOverlayRootReadRatchet"
+  input_model: "omnimarket.nodes.node_overlay_root_read_ratchet_compute.models.model_overlay_root_read_ratchet.ModelOverlayRootReadRatchetRequest"
+  output_model: "omnimarket.nodes.node_overlay_root_read_ratchet_compute.models.model_overlay_root_read_ratchet.ModelOverlayRootReadRatchetVerdict"
+dependency_ownership:
+  reader_paths: "Owned by the command entry point, which scans src/ and reads the baseline files."
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+runtime_dispatch:
+  external_trigger: "The command python -m omnimarket.nodes.node_overlay_root_read_ratchet_compute check --root . --baseline BASELINE, or direct invocation of the handler."
+  on_demand:
+    command: uv run python -m omnimarket.nodes.node_overlay_root_read_ratchet_compute check --root . --baseline .onex_ratchets/overlay_root_read_baseline.txt
+    owner: OmniNode Platform Team
+descriptor:
+  node_archetype: compute
+  purity: pure
+  runtime_profiles: []
+  idempotent: true
+  timeout_ms: 5000
+replay:
+  requires_validator_version: true
+  timestamp_authority: ingest_sequence
+  deterministic: true
+metadata:
+  transport_type: local
+  description: "Overlay Root Read Ratchet Compute — one pure decision over reader paths."
+  author: "OmniNode Team"
+  created: "2026-12-12"
+  tags: ['compute', 'ratchet']

@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""Overlay root read ratchet (OMN-27463): no new source file reads an overlay root or its resolver.
+"""The ratchet's one command (OMN-27463): no new source file reads an overlay root or its resolver.
 
 Public nodes read settings through the injected settings store, with defaults in their own contracts. The files that
 still resolve an overlay root are listed in a committed baseline that only shrinks: a file that reads a root and is not
@@ -14,59 +14,19 @@ reading. The names are spelled in pieces so this module never matches its own sc
 from __future__ import annotations
 
 import argparse
-import re
 import sys
 from pathlib import Path
 
-from omnimarket.models.model_overlay_root_read_ratchet import (
+from omnimarket.nodes.node_overlay_root_read_ratchet_compute.adapters.readers import (
+    find_overlay_root_readers,
+    read_baseline,
+)
+from omnimarket.nodes.node_overlay_root_read_ratchet_compute.handlers.handler_overlay_root_read_ratchet import (
+    HandlerOverlayRootReadRatchet,
+)
+from omnimarket.nodes.node_overlay_root_read_ratchet_compute.models.model_overlay_root_read_ratchet import (
     ModelOverlayRootReadRatchetRequest,
-    ModelOverlayRootReadRatchetVerdict,
 )
-
-_NAMES = (
-    "OVERLA" + "YS_CLONE",
-    "ONEX_SKILL_OVERLAY" + "_ROOTS",
-    "overlay" + "_roots",
-    "node_overlay" + "_reader",
-    "node_overlay_resolved" + "_roots",
-    "overlay" + "_keys",
-)
-_READS_A_ROOT = re.compile("|".join(_NAMES))
-_SCAN_DIR = "src"
-
-
-def find_overlay_root_readers(root: Path) -> tuple[str, ...]:
-    """Sorted repo-relative paths of the python files under ``src/`` that name an overlay root or its resolver."""
-    found: list[str] = []
-    for path in sorted((root / _SCAN_DIR).rglob("*.py")):
-        if _READS_A_ROOT.search(path.read_text(encoding="utf-8", errors="replace")):
-            found.append(path.relative_to(root).as_posix())
-    return tuple(found)
-
-
-class HandlerOverlayRootReadRatchet:
-    """Judge the readers of an overlay root against the shrink-only baseline."""
-
-    def handle(
-        self, request: ModelOverlayRootReadRatchetRequest
-    ) -> ModelOverlayRootReadRatchetVerdict:
-        readers = set(request.readers)
-        baseline = set(request.baseline)
-        added = tuple(sorted(readers - baseline))
-        stale = tuple(sorted(baseline - readers))
-        grown = (
-            tuple(sorted(baseline - set(request.base_baseline)))
-            if request.base_baseline is not None
-            else ()
-        )
-        return ModelOverlayRootReadRatchetVerdict(
-            ok=not (added or stale or grown), added=added, stale=stale, grown=grown
-        )
-
-
-def _read_baseline(path: Path) -> tuple[str, ...]:
-    lines = (line.strip() for line in path.read_text(encoding="utf-8").splitlines())
-    return tuple(line for line in lines if line and not line.startswith("#"))
 
 
 def _say(text: str) -> None:
@@ -88,9 +48,9 @@ def main(argv: list[str] | None = None) -> int:
     verdict = HandlerOverlayRootReadRatchet().handle(
         ModelOverlayRootReadRatchetRequest(
             readers=readers,
-            baseline=_read_baseline(args.baseline),
+            baseline=read_baseline(args.baseline),
             base_baseline=(
-                _read_baseline(args.base_baseline) if args.base_baseline else None
+                read_baseline(args.base_baseline) if args.base_baseline else None
             ),
         )
     )
@@ -110,7 +70,3 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     _say(f"overlay-root-read-ratchet: {len(readers)} reader(s), 0 added, 0 stale")
     return 0
-
-
-if __name__ == "__main__":
-    sys.exit(main())

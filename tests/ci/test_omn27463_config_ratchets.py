@@ -14,13 +14,17 @@ from typing import Any
 import pytest
 import yaml
 
-from omnimarket.handlers.handler_overlay_root_read_ratchet import (
-    HandlerOverlayRootReadRatchet,
+from omnimarket.nodes.node_overlay_root_read_ratchet_compute.adapters.readers import (
     find_overlay_root_readers,
-    main,
 )
-from omnimarket.models.model_overlay_root_read_ratchet import (
+from omnimarket.nodes.node_overlay_root_read_ratchet_compute.handlers.handler_overlay_root_read_ratchet import (
+    HandlerOverlayRootReadRatchet,
+)
+from omnimarket.nodes.node_overlay_root_read_ratchet_compute.models.model_overlay_root_read_ratchet import (
     ModelOverlayRootReadRatchetRequest,
+)
+from omnimarket.nodes.node_overlay_root_read_ratchet_compute.runtime_overlay_root_read_ratchet import (
+    main,
 )
 from scripts.ci.ci_summary_gate import STRICT_GATE_JOBS
 
@@ -30,7 +34,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 OVERLAY_JOB_ID = "overlay-root-read-ratchet"
 OVERLAY_JOB_NAME = "Overlay Root Read Ratchet (OMN-27463)"
 OVERLAY_HOOK_ID = "overlay-root-read-ratchet"
-OVERLAY_MODULE = "omnimarket.handlers.handler_overlay_root_read_ratchet"
+OVERLAY_MODULE = "omnimarket.nodes.node_overlay_root_read_ratchet_compute"
 OVERLAY_BASELINE = ".onex_ratchets/overlay_root_read_baseline.txt"
 # The reader names are spelled in pieces so this file's own text never matches the scan it tests.
 READER_NAME = "overlay" + "_roots"

@@ -878,7 +878,7 @@ repos:
       - id: overlay-root-read-ratchet
         name: No new source file reads an overlay root (OMN-27463)
         language: system
-        entry: env -u PYTHONPATH uv run --frozen python -m omnimarket.handlers.handler_overlay_root_read_ratchet check --root . --baseline .onex_ratchets/overlay_root_read_baseline.txt
+        entry: env -u PYTHONPATH uv run --frozen python -m omnimarket.nodes.node_overlay_root_read_ratchet_compute check --root . --baseline .onex_ratchets/overlay_root_read_baseline.txt
         files: ^(src/.*\.py|\.onex_ratchets/overlay_root_read_baseline\.txt)$
         pass_filenames: false
         stages: [pre-commit]
