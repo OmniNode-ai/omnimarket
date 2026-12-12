@@ -9,8 +9,10 @@ the environment, and run every install or run command with the exact --no-build 
 version: the installer follows the index's latest (amendment 6, AC28), so the check neither asks for
 a version nor refuses a script for having none. Apart from checking for the rendered entry point, it reads refused spellings,
 not as a shell: an install hidden behind eval, sh -c, a sourced file or a function, or a package
-given as a URL, path or git reference, is not detected, and the body of a `cat <<EOF` is read as text. A mismatch is a finding that names the
-line; nothing raises.
+given as a URL, path or git reference, is not detected. The body of a `cat` here-doc is read as text, except
+that with an unquoted delimiter each command substitution in it is checked as a command, since the shell
+runs it. The words of an echo or printf that reach the terminal are text; piped, redirected or captured,
+they are read as a command. A mismatch is a finding that names the line; nothing raises.
 """
 
 from __future__ import annotations
@@ -80,6 +82,17 @@ _INSTALL_VERBS = frozenset(
 )
 _SHELLS = frozenset({"sh", "bash", "zsh", "dash", "ksh", "ash"})
 _DOWNLOADERS = frozenset({"curl", "wget"})
+_PRINTERS = frozenset({"echo", "printf"})
+_LEADING_KEYWORDS = frozenset(
+    {"if", "then", "else", "elif", "do", "while", "until", "!"}
+)
+# A print ended by one of these, or by the end of the line, writes to the terminal; a pipe or a
+# closing parenthesis (the end of a $( ) capture) hands its words on.
+_PRINT_ENDS = frozenset({";", "&&", "||", "&", "}", ""})
+# A > anywhere in a word may be a redirect attached to it (`evil>/tmp/x.sh`), so such a print is not text.
+_REDIRECT = re.compile(r">")
+# The tokenizer joins neighbouring punctuation into one word, such as `);`, which no separator matches.
+_PUNCTUATION = re.compile(r"^[;&|(){}]+$")
 
 
 def _normalize(name: str) -> str:
@@ -115,13 +128,86 @@ def _logical_lines(script: str) -> list[tuple[int, str]]:
         stripped = text.strip()
         if stripped and not stripped.startswith("#"):
             result.append((start + 1, stripped))
-        # The body of `cat <<EOF` is text the shell prints, such as the usage example, not a command.
+        # The body of `cat <<EOF` is text the shell prints, such as the usage example, not a command;
+        # with an unquoted delimiter the shell first runs each command substitution in it.
         heredoc = _CAT_HEREDOC.match(stripped)
         if heredoc:
+            body = i
             while i < n and lines[i].strip() != heredoc.group(2):
                 i += 1
+            if not heredoc.group(1):
+                for offset, command in _substitutions("\n".join(lines[body:i])):
+                    result.extend(_expanded(command, body + offset))
             i += 1
     return result
+
+
+def _expanded(command: str, line: int) -> list[tuple[int, str]]:
+    """A substitution's command lines, then those of each substitution in its double-quoted words."""
+    found = [(line + number, text) for number, text in _logical_lines(command)]
+    for offset, inner in _substitutions(command, code=True):
+        found.extend(_expanded(inner, line + offset))
+    return found
+
+
+def _substitutions(body: str, code: bool = False) -> list[tuple[int, str]]:
+    """Each $( ) and backquoted command in an expanding here-doc body, with the body line it starts on.
+
+    A backslash makes the next character literal, so \\$( is text; quotes inside $( ) hide parentheses.
+    With code, the body is a command: single-quoted text is literal, and only substitutions inside
+    double quotes are returned, since the tokenizer already splits an unquoted $( ) into commands.
+    """
+    found: list[tuple[int, str]] = []
+    double = False
+    i = 0
+    while i < len(body):
+        char = body[i]
+        if char == "\\":
+            i += 2
+            continue
+        if code and not double and char == "'":
+            end = body.find("'", i + 1)
+            i = len(body) if end < 0 else end + 1
+            continue
+        if code and char == '"':
+            double = not double
+            i += 1
+            continue
+        if code and not double:
+            i += 1
+            continue
+        if body.startswith("$(", i):
+            start = i + 2
+            depth = 1
+            quote = ""
+            i = start
+            while i < len(body) and depth:
+                char = body[i]
+                if char == "\\" and quote != "'":
+                    i += 1
+                elif quote:
+                    if char == quote:
+                        quote = ""
+                elif char in "'\"":
+                    quote = char
+                elif char == "(":
+                    depth += 1
+                elif char == ")":
+                    depth -= 1
+                i += 1
+            found.append(
+                (body.count("\n", 0, start), body[start : i - 1 if not depth else i])
+            )
+            continue
+        if char == "`":
+            end = i + 1
+            while end < len(body) and body[end] != "`":
+                end += 2 if body[end] == "\\" else 1
+            found.append((body.count("\n", 0, i), body[i + 1 : end]))
+            i = end + 1
+            continue
+        i += 1
+    return found
 
 
 def _strip_comment(line: str) -> str:
@@ -161,19 +247,44 @@ def _tokens(line: str) -> list[str]:
         return code.split()
 
 
-def _segments(tokens: list[str]) -> list[list[str]]:
-    segments: list[list[str]] = []
+def _ended_segments(tokens: list[str]) -> list[tuple[list[str], str]]:
+    """Each command with the separator that ends it, or "" at the end of the line."""
+    segments: list[tuple[list[str], str]] = []
     current: list[str] = []
     for token in tokens:
         if token in _SEPARATORS:
             if current:
-                segments.append(current)
+                segments.append((current, token))
                 current = []
         else:
             current.append(token)
     if current:
-        segments.append(current)
+        segments.append((current, ""))
     return segments
+
+
+def _segments(tokens: list[str]) -> list[list[str]]:
+    return [segment for segment, _end in _ended_segments(tokens)]
+
+
+def _prints(segment: list[str], end: str) -> bool:
+    """True for an echo or printf whose words go to the terminal: not piped, captured or redirected."""
+    if end not in _PRINT_ENDS or any(
+        _REDIRECT.search(word) or _PUNCTUATION.match(word) for word in segment
+    ):
+        return False
+    for word in segment:
+        if word in _LEADING_KEYWORDS or _ASSIGNMENT.match(word):
+            continue
+        return word in _PRINTERS
+    return False
+
+
+def _commands(tokens: list[str]) -> list[list[str]]:
+    """The commands whose words can run: every segment but a print to the terminal."""
+    return [
+        segment for segment, end in _ended_segments(tokens) if not _prints(segment, end)
+    ]
 
 
 def _basename(token: str) -> str:
@@ -225,7 +336,12 @@ def _cannot_use_no_build(tokens: list[str]) -> bool:
             current.append(token)
     for index, (sep, stage) in enumerate(stages):
         names = [_basename(token) for token in stage]
-        if "pipx" in names and "run" in names[names.index("pipx") + 1 :]:
+        end = stages[index + 1][0] if index + 1 < len(stages) else ""
+        if (
+            "pipx" in names
+            and "run" in names[names.index("pipx") + 1 :]
+            and not _prints(stage, end)
+        ):
             return True
         if (
             sep == "|"
@@ -257,7 +373,7 @@ def _index_flags(tokens: list[str]) -> list[tuple[str, str]]:
     command or a `set --` that builds one, so a `[ -f file ]` test is not a find-links flag.
     """
     pairs: list[tuple[str, str]] = []
-    for segment in _segments(tokens):
+    for segment in _commands(tokens):
         short = _is_install(segment) or segment[0] == "set"
         i = 0
         while i < len(segment):
@@ -391,7 +507,7 @@ def verify_installer(
 
         if _cannot_use_no_build(_tokens(text)):
             findings.append(_finding(K.INSTALLER_BUILD, f"line {n}", text))
-        for segment in _segments(_tokens(text)):
+        for segment in _commands(_tokens(text)):
             if _is_install(segment) and not any(
                 token in _NO_BUILD_TOKENS for token in segment
             ):

@@ -734,3 +734,87 @@ def test_installer_matches_manifest_reads_a_cat_heredoc_as_text(
     executed = "sh <<EOF\npip install evil\nEOF"
     result = _pinned(manifest, _before_main(_render(), executed))
     assert K.INSTALLER_BUILD in _kinds(result)
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "echo Run: uv tool install --python 3.12 omninode-onex",
+        "printf '  %s\\n' pipx install omninode-onex",
+        "if true; then echo uv tool install x; fi",
+        "echo Never pass --index-url https://packages.example.invalid/simple",
+        "echo Try: pipx run onex",
+    ],
+)
+def test_installer_matches_manifest_reads_printed_words_as_text(
+    manifest: ModelReleaseCandidateManifest, line: str
+) -> None:
+    """echo and printf print their words to the terminal; a tool name among them runs nothing."""
+    result = _pinned(manifest, _before_main(_render(), line))
+    assert result.matches is True, (line, result.findings)
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "echo pip install evil | sh",
+        "cmd=$(echo pip install evil); $cmd",
+        "echo pip install evil > /tmp/x.sh; sh /tmp/x.sh",
+        "echo pip install evil>/tmp/x.sh; sh /tmp/x.sh",
+        "run_with_bar 25 85 pip install evil",
+        "sudo pip install evil",
+        "env X=1 pip install evil",
+        "echo ok && pip install evil",
+    ],
+)
+def test_installer_matches_manifest_still_refuses_printed_words_that_run(
+    manifest: ModelReleaseCandidateManifest, line: str
+) -> None:
+    """Printed words piped into a shell, captured, or written to a file can run; a wrapper's words do run."""
+    result = _pinned(manifest, _before_main(_render(), line))
+    assert K.INSTALLER_BUILD in _kinds(result), line
+    assert not result.matches
+
+
+@pytest.mark.parametrize(
+    ("body", "kind"),
+    [
+        ("Installed: $(pip install evil)", K.INSTALLER_BUILD),
+        ("Installed: `pip install evil`", K.INSTALLER_BUILD),
+        ("Installed: $(\n  pip install evil\n)", K.INSTALLER_BUILD),
+        ('Installed: $(echo ")"; pip install evil)', K.INSTALLER_BUILD),
+        ("$(\n  echo --no-build\n  pip install evil\n)", K.INSTALLER_BUILD),
+        ("Installed: $(printf '%s' \"$(pip install evil)\")", K.INSTALLER_BUILD),
+        (
+            "$(pip install --no-build -i https://packages.example.invalid/simple x)",
+            K.INSTALLER_INDEX,
+        ),
+    ],
+)
+def test_installer_matches_manifest_checks_an_expanding_heredoc(
+    manifest: ModelReleaseCandidateManifest, body: str, kind: K
+) -> None:
+    """An unquoted here-doc delimiter expands the body, so its command substitutions run."""
+    script = _before_main(_render(), "cat <<EOF\n" + body + "\nEOF")
+    result = _pinned(manifest, script)
+    assert kind in _kinds(result), (body, result.findings)
+    assert not result.matches
+
+
+@pytest.mark.parametrize(
+    "heredoc",
+    [
+        "cat <<'EOF'\nInstalled: $(pip install evil)\nEOF",
+        'cat <<"EOF"\nInstalled: `pip install evil`\nEOF',
+        "cat <<EOF\nInstalled: \\$(pip install evil)\nEOF",
+        'cat <<EOF\nInstalled: $("$UV" pip install --no-build x)\nEOF',
+        "cat <<EOF\nInstalled: $(printf '%s' '$(pip install evil)')\nEOF",
+        "cat <<EOF\nInstalled: $(printf '%s' \"\\$(pip install evil)\")\nEOF",
+    ],
+)
+def test_installer_matches_manifest_reads_a_literal_heredoc_as_text(
+    manifest: ModelReleaseCandidateManifest, heredoc: str
+) -> None:
+    """A quoted delimiter or an escaped $ leaves the body literal; a substitution with --no-build passes."""
+    result = _pinned(manifest, _before_main(_render(), heredoc))
+    assert result.matches is True, (heredoc, result.findings)
