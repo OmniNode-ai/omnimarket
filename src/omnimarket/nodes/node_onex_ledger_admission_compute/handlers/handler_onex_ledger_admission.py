@@ -154,6 +154,38 @@ def terminal_refusals(argv: list[str], append_rows_text: str | None) -> list[str
     return found
 
 
+UTC_STAMP_RE = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z")
+DUE_FIX = (
+    "FIX: give a self-addressed promise MSG due=<UTC stamp, YYYY-MM-DDTHH:MM:SSZ>."
+)
+
+
+def _first(cells: dict[str, tuple[str, ...]], key: str) -> str:
+    words = " ".join(cells.get(key, ())).split()
+    return words[0] if words else ""
+
+
+def promise_due_refusals(argv: list[str], append_rows_text: str | None) -> list[str]:
+    """Why a self-addressed MSG's due= is not a UTC stamp; other rows are not read (OMN-27483)."""
+    found: list[str] = []
+    for row in relay_argv_rows(argv, append_rows_text):
+        if row.row_type != "MSG" or "due" not in row.cells:
+            continue
+
+        target = _first(row.cells, "to")
+        if not target or target not in (
+            _first(row.cells, "from"),
+            _first(row.cells, "lane"),
+        ):
+            continue
+        for due in row.cells["due"]:
+            if not UTC_STAMP_RE.fullmatch(due.strip()):
+                found.append(
+                    f"promise MSG to={target} has due={due.strip()!r}, not a UTC stamp"
+                )
+    return found
+
+
 def _no_project_message(request: ModelOnexLedgerAdmissionRequest) -> str:
     override_display = request.override_resolved if request.path_override else "<unset>"
     if request.default_resolved is None:
@@ -219,6 +251,16 @@ class HandlerOnexLedgerAdmission:
                 stdout_lines=[
                     *(f"REFUSED {EXIT_REFUSED} {why}" for why in relay_refusals),
                     self._relay_rule.fix,
+                ],
+            )
+        due_refusals = promise_due_refusals(request.argv, request.append_rows_text)
+        if due_refusals:
+            return ModelOnexLedgerAdmissionResult(
+                action="refuse",
+                exit_code=EXIT_REFUSED,
+                stdout_lines=[
+                    *(f"REFUSED {EXIT_REFUSED} due: {why}" for why in due_refusals),
+                    DUE_FIX,
                 ],
             )
         refusals = terminal_refusals(request.argv, request.append_rows_text)

@@ -288,6 +288,8 @@ class ModelWorkLedgerInboxEntry(BaseModel):
 
     row: ModelWorkLedgerRowRecord
     needs_action: bool
+    promise: Literal["overdue", "pending", "conditional"] | None = None
+    due: str | None = None
 
 
 class ModelWorkLedgerInbox(BaseModel):

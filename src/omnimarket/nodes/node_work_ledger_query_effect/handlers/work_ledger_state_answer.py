@@ -218,6 +218,10 @@ def stale_hold_row(
     )
 
 
+def _promise_tag(mark: str | None) -> str:
+    return f"{mark.upper()} " if mark else ""
+
+
 def inbox_answer(
     every: Sequence[replay.LedgerRow],
     lanes: Sequence[str],
@@ -227,7 +231,8 @@ def inbox_answer(
     """The ``inbox`` sections and lines of parsed rows; stale holds are counted out, not hidden."""
     rows = [r for r in every if not stale_hold_row(r, now, stale_after)]
     by_id = {r.record.row_id: r for r in rows}
-    boxes = tuple(replay.inbox(rows, lane) for lane in lanes)
+    stamp = now.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    boxes = tuple(replay.inbox(rows, lane, stamp) for lane in lanes)
     lines: list[str] = []
     for box in boxes:
         stale_count = len(replay.inbox(every, box.lane).entries) - len(box.entries)
@@ -240,9 +245,11 @@ def inbox_answer(
             f"(HOLD:{holds} ask:{len(action) - holds}), "
             f"{len(opened) - len(action)} FYI, newest={newest}"
         )
+        marks = {e.row.row_id: e.promise for e in box.entries if e.promise}
         lines += [
             f"  {r.row_type} id={r.token('id')} "
             f"from={r.token('from') or r.token('lane')} db:{r.record.row_id}: "
+            f"{_promise_tag(marks.get(r.record.row_id))}"
             f"{_free_text(r)[:_FREE_TEXT_WIDTH]}"
             for r in action
         ]

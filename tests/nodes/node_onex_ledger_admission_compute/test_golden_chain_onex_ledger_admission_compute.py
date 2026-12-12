@@ -320,3 +320,25 @@ async def test_error_chain_over_the_bus_fails_without_a_result(tmp_path: Path) -
     )
     assert await refused.run_async() is EnumWorkflowResult.FAILED
     assert refused.handler_result is None
+
+
+def _msg(cells: str) -> str:
+    return f"2026-12-12T10:00:00Z | MSG | id=p1 | {cells} | a promise to myself"
+
+
+def test_a_self_addressed_msg_with_a_utc_due_runs() -> None:
+    row = _msg("from=lane-a | to=lane-a | due=2026-12-13T12:00:00Z")
+    assert decide(argv=["--append", row]).action == "run"
+
+
+@pytest.mark.parametrize("due", ["tomorrow", "2026-12-13", "2026-12-13T12:00:00+02:00"])
+def test_a_self_addressed_msg_with_a_non_utc_due_is_refused(due: str) -> None:
+    row = _msg(f"from=lane-a | to=lane-a | due={due}")
+    result = decide(argv=["--append", row])
+    assert (result.action, result.exit_code) == ("refuse", 65)
+    assert "due=" in result.stdout_lines[0]
+
+
+def test_a_msg_to_another_lane_keeps_its_due_unchecked() -> None:
+    row = _msg("from=lane-a | to=lane-b | due=tomorrow")
+    assert decide(argv=["--append", row]).action == "run"

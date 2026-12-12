@@ -365,8 +365,35 @@ def holds_in_force(
     return shown, counts
 
 
-def inbox(rows: Sequence[LedgerRow], lane: str) -> ModelWorkLedgerInbox:
-    """The ``inbox`` verb for one lane: MSG with no ACK, HOLD with no RELEASE."""
+_UTC_STAMP_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
+
+
+def _promise(
+    row: LedgerRow, lane: str, now: str | None
+) -> tuple[str | None, str | None]:
+    """A self-addressed MSG's promise mark and due stamp: overdue, pending or conditional."""
+    if row.row_type != "MSG" or lane not in (row.token("to") or "").split(","):
+        return None, None
+    if (row.token("from") or row.token("lane")) != lane:
+        return None, None
+    due = row.token("due")
+    if due and _UTC_STAMP_RE.match(due):
+        if now is not None and due <= now:
+            return "overdue", due
+        return "pending", due
+    if row.token("after") or row.token("until"):
+        return "conditional", None
+    return None, None
+
+
+def inbox(
+    rows: Sequence[LedgerRow], lane: str, now: str | None = None
+) -> ModelWorkLedgerInbox:
+    """The ``inbox`` verb for one lane: MSG with no ACK, HOLD with no RELEASE.
+
+    A self-addressed MSG with ``due=`` is marked overdue or pending against ``now`` (a UTC
+    stamp), one with ``after=`` or ``until=`` conditional; overdue entries lead.
+    """
     acked = {row.token("re") for row in rows if row.row_type == "ACK"}
     released = {row.token("re") for row in rows if row.row_type == "RELEASE"}
     entries = []
@@ -378,12 +405,16 @@ def inbox(rows: Sequence[LedgerRow], lane: str) -> ModelWorkLedgerInbox:
             continue
         if row.token("id") in (acked if row.row_type == "MSG" else released):
             continue
+        mark, due = _promise(row, lane, now)
         entries.append(
             ModelWorkLedgerInboxEntry(
                 row=row.record,
                 needs_action=row.row_type == "HOLD" or lane in addressed,
+                promise=mark,
+                due=due,
             )
         )
+    entries.sort(key=lambda e: e.promise != "overdue")
     return ModelWorkLedgerInbox(lane=lane, entries=tuple(entries))
 
 
