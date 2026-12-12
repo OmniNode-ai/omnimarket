@@ -15,6 +15,9 @@ from typing import Any
 
 import yaml
 
+from omnimarket.handlers.savings_priced_models_fill import (
+    refresh_shared_priced_models,
+)
 from omnimarket.models.model_metering_summary_refresh_requested import (
     EnumMeteringRefreshReason,
     ModelMeteringSummaryRefreshRequested,
@@ -286,6 +289,14 @@ class MeteringSummaryProjectionWriter(BaseProjectionRunner):
                 **_coalesce_cells(stats),
             }
         try:
+            # OMN-26444: the shared savings view prices runs from this table, so
+            # it is refilled from the manifest before any run is read. The table
+            # is not a db_io declaration of this contract: the topology grants
+            # are derived from the contract set omnibase_infra pins, so a new
+            # declaration here fails auto-wiring until that pin carries it. The
+            # fill runs on the writer's own adapter, the same tenant_projection_writer
+            # principal migration 102 grants on the table.
+            await refresh_shared_priced_models(self.db_for("metering_summary"))
             result = await refresh_incrementally(
                 decision.request,
                 reads_for=self._reads_for,
@@ -311,6 +322,21 @@ class MeteringSummaryProjectionWriter(BaseProjectionRunner):
     async def _project(
         self, request: ModelMeteringSummaryFoldRequest
     ) -> dict[str, Any]:
+        # OMN-26444 ruling (a): a fold that carries runs refills the shared
+        # priced models before folding them. A fold with no run reads none, so
+        # it sends no tenantless statement to the store. A failed fill is
+        # logged and the fold stores the same rows it would have stored.
+        if request.records:
+            try:
+                await refresh_shared_priced_models(self.db_for("metering_summary"))
+            except Exception:
+                logger.error(
+                    "fold %s/%s: refresh_shared_priced_models failed; "
+                    "fold proceeds without the fill",
+                    request.tenant_id,
+                    request.baseline_model,
+                    exc_info=True,
+                )
         result = await self._blocking(
             HandlerProjectionMeteringSummary().handle, request
         )
