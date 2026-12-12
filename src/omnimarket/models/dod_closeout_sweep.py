@@ -422,6 +422,8 @@ class ModelDodCloseoutDecisionRequest(BaseModel):
     criteria_amendment: str = ""
     run_key: str = ""
     text_sha: str = ""
+    # decide_ticket (OMN-20521): the signature of the refusal already commented on the ticket.
+    prior_signature: str = ""
     description: str | None = None
     verified_head: str = ""
     # select_candidates (chunk_size is shared with plan_scope)
@@ -442,6 +444,9 @@ class ModelDodCloseoutDecisionRequest(BaseModel):
     # nothing is returned to record.
     scope_examined: dict[str, dict[str, JsonValue]] | None = None
     scope_now: str | None = None
+    # scope_bundle (OMN-20521): the refusals the previous run reached, {id, signature} each,
+    # recorded in the memory against the state they were made at so an unchanged one is skipped.
+    scope_refusals: list[dict[str, JsonValue]] | None = None
     # pr_rows (scope_overlay is shared with scope_bundle): the tickets to report on, the squash
     # merge subjects read from each overlay repository's default branch (a repository the caller
     # could not read is absent, never empty), and the PR watcher's state (absent when it could
@@ -541,6 +546,7 @@ class ModelDodCloseoutDecisionRequest(BaseModel):
                 "scope_overlay",
                 "scope_examined",
                 "scope_now",
+                "scope_refusals",
             ),
             EnumCloseoutDecisionKind.DECIDE_TICKET: (
                 "dod_verify_receipt",
@@ -548,6 +554,7 @@ class ModelDodCloseoutDecisionRequest(BaseModel):
                 "criteria_amendment",
                 "run_key",
                 "text_sha",
+                "prior_signature",
                 "description",
                 "verified_head",
                 "verify_detail",
@@ -672,6 +679,7 @@ class ModelDodCloseoutDecisionResult(BaseModel):
     needs_amendment: bool | None = None
     signature: str | None = None
     comment_text: str | None = None
+    comment_due: bool | None = None
     ticked_description: str | None = None
     box_ticks: list[ModelBoxTick] | None = None
     tick_comment: str | None = None
@@ -680,6 +688,7 @@ class ModelDodCloseoutDecisionResult(BaseModel):
     zero_flip_alert: ModelDodCloseoutZeroFlipAlert | None = None
     zero_flip_reading: ModelDodCloseoutZeroFlipReading | None = None
     zero_flip_streak: int | None = None
+    read_failure: bool | None = None
     top_deferral_reason: str | None = None
     health: EnumCloserHealth | None = None
     ground_state_row: str | None = None

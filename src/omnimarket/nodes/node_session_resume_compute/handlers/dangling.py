@@ -2,14 +2,16 @@
 # SPDX-License-Identifier: MIT
 """Every CLAIM row no later row closes (session-resume step 2), and whose each one is.
 
-Read-only. Files read, in this order (the order sets which row is "later"):
-``<dirname of the ledger>/archive/ROLLING_WORK_LEDGER_*.md`` sorted by name, then the ledger.
+Read-only. The rows come from the rows loader over the bus, in append order (the order sets which row
+is "later"); no ledger file is opened.
 
 A CLAIM is closed when a later row names it: a TERMINAL (or a legacy type mapped to it) whose
 ``closes-CLAIM=`` names it; a TERMINAL naming no claim whose ``claim-lane=`` (else ``lane=``) is the
 claim's lane; a CLAIM whose ``supersedes-claim=`` names it; a RELEASE whose ``re=`` names it.
 
-A reference names a claim, strongest first: an LCT1 claim token (bound by its row digest), a claim
+A reference names a claim, strongest first: a row identity ``RID1/<KIND>/<stamp>/<lane>`` (needs no
+file and no line, so it binds a row read from the bus), an LCT1 claim token (bound by its row digest;
+an old form), a claim
 id ``<stamp>-<lane>``, ``lane=<lane>[,<stamp>]``, a live-ledger line pointer bound only to a related
 claim, or a bare stamp bound by tier (``claim-lane=``, ``lane=``, a ``-r`` relaunch lane, a shared
 ticket); a tier that matches two claims binds none and is reported AMBIGUOUS.
@@ -26,11 +28,8 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
-from pathlib import Path
 
-from omnimarket.handlers.adapter_local_session_files import LocalSessionFiles
 from omnimarket.models.session_scope import ModelSessionScope
-from omnimarket.protocols.protocol_session_files import ProtocolSessionFiles
 
 from ..models.model_session_resume import ModelDanglingClaim, Owner
 from .ledger_grammar import (
@@ -42,14 +41,19 @@ from .ledger_grammar import (
     parse_row,
 )
 
-ARCHIVE_GLOB = "ROLLING_WORK_LEDGER_*.md"
+#: The old closing forms (an LCT1 token, a ledger line pointer) stay readable for a closing row stamped
+#: before this instant; the writer mints ``RID1`` only. A later closing row naming an old form binds
+#: nothing and is noted LEGACY-TOKEN-EXPIRED.
+LEGACY_TOKEN_SUNSET = "2026-12-25T00:00:00Z"
+RID_RE = re.compile(rf"RID1/([A-Z][A-Z-]*)/({STAMP})/([A-Za-z0-9][A-Za-z0-9._:-]*)")
 STAMP_RE = re.compile(rf"^{STAMP}$")
 STAMP_SEARCH = re.compile(STAMP)
 TOKEN_RE = re.compile(r"LCT1-(\d+)-(\d+)-([0-9a-f]{12})-\S+")
 FULL_TOKEN_RE = re.compile(r"^LCT1-\d+-(\d+)-([0-9a-f]{12})-\S+$")
 CLAIM_ID_RE = re.compile(rf"^({STAMP})-([A-Za-z0-9][A-Za-z0-9._:-]*)$")
 LANE_REF_RE = re.compile(r"^\s*lane=([^\s|;,()]+)")
-LINE_PTR_RE = re.compile(r"(?:ROLLING_WORK_LEDGER\.md|ledger):(\d+)$")
+# A line pointer names a file position; bus rows carry none, so a pointer is recognised and binds nothing.
+LINE_PTR_RE = re.compile(r"(?:[A-Za-z_]+\.md|ledger):(\d+)$")
 OMN_RE = re.compile(r"OMN-\d+")
 
 
@@ -65,6 +69,11 @@ class Rec:
     lane: str = ""
     tickets: set[str] = field(default_factory=set)
 
+    @property
+    def identity(self) -> str:
+        """The row identity that survives without the file: kind, stamp and lane, never a line."""
+        return row_identity(self.rtype, self.row.stamp, self.lane)
+
     def __post_init__(self) -> None:
         self.lane = self.row.token("lane") or ""
         self.tickets = set(
@@ -72,6 +81,10 @@ class Rec:
                 " ".join(self.row.value(k) or "" for k in ("ticket", "tickets"))
             )
         )
+
+
+def row_identity(kind: str, stamp: str, lane: str) -> str:
+    return f"RID1/{kind}/{stamp}/{lane}"
 
 
 def split_parts(value: str | None) -> list[str]:
@@ -89,7 +102,9 @@ class Resolver:
         self.by_lane: dict[str, list[Rec]] = {}
         self.by_line: dict[int, Rec] = {}
         self.by_digest: dict[str, list[Rec]] = {}
+        self.by_identity: dict[str, list[Rec]] = {}
         for c in claims:
+            self.by_identity.setdefault(c.identity, []).append(c)
             self.by_stamp.setdefault(c.row.stamp, []).append(c)
             if c.lane:
                 self.by_lane.setdefault(c.lane, []).append(c)
@@ -137,7 +152,8 @@ class Resolver:
 
     def names_any(self, value: str) -> bool:
         return bool(
-            TOKEN_RE.search(value)
+            RID_RE.search(value)
+            or TOKEN_RE.search(value)
             or LANE_REF_RE.match(value)
             or STAMP_SEARCH.search(value)
             or any(LINE_PTR_RE.search(p) for p in split_parts(value))
@@ -146,7 +162,26 @@ class Resolver:
     def resolve(self, value: str, closer: Rec) -> list[Rec]:
         bound: list[Rec] = []
         rest = value
-        tokens = list(TOKEN_RE.finditer(value))
+        for ident in RID_RE.finditer(value):
+            bound.extend(
+                c
+                for c in self.by_identity.get(ident.group(0), [])
+                if c.seq < closer.seq
+            )
+        if bound:
+            return bound
+        rest = RID_RE.sub(" ", rest)
+        if closer.row.stamp >= LEGACY_TOKEN_SUNSET and (
+            TOKEN_RE.search(rest)
+            or any(LINE_PTR_RE.search(p) for p in split_parts(rest))
+        ):
+            self.notes.append(
+                f"LEGACY-TOKEN-EXPIRED at {closer.source}: an LCT1 token or a ledger line pointer "
+                f"in a row stamped {closer.row.stamp} binds nothing after {LEGACY_TOKEN_SUNSET}; "
+                "name the CLAIM by RID1/CLAIM/<stamp>/<lane>"
+            )
+            return bound
+        tokens = list(TOKEN_RE.finditer(rest))
         if tokens:
             for t in tokens:
                 hits = [
@@ -160,7 +195,7 @@ class Resolver:
                         "with a lane= field in the files read has its digest"
                     )
                 bound.extend(pick)
-            rest = TOKEN_RE.sub(" ", value)
+            rest = TOKEN_RE.sub(" ", rest)
         lane_ref = LANE_REF_RE.match(rest)
         if lane_ref:
             lane = lane_ref.group(1)
@@ -196,7 +231,7 @@ class Resolver:
 class Ledger:
     """The parsed rows of the archive rolls and the live ledger, in append order."""
 
-    files: list[Path]
+    files: list[str]
     recs: list[Rec]
     skipped: int
 
@@ -205,41 +240,32 @@ class Ledger:
         return [r for r in self.recs if r.rtype == "CLAIM" and r.lane]
 
 
-def read_ledger(ledger: Path, *, fs: ProtocolSessionFiles | None = None) -> Ledger:
-    files: list[tuple[Path, bool]] = []
-    archive = ledger.parent / "archive"
-    if archive.is_dir():
-        files.extend((p, False) for p in sorted(archive.glob(ARCHIVE_GLOB)))
-    files.append((ledger, True))
+def ledger_from_rows(lines: Iterable[str]) -> Ledger:
+    """The parsed rows of a window the rows loader answered over the bus, in append order.
+
+    The bus rows carry no file position, so no row is a live line and a ``ledger:<n>`` line pointer
+    binds to nothing; every other reference form (stamp, id, token) resolves as before.
+    """
     recs: list[Rec] = []
     skipped = 0
-    seq = 0
-    for path, live in files:
-        handle = (
-            (fs or LocalSessionFiles())
-            .read_text(path, encoding="utf-8", errors="replace")
-            .splitlines(keepends=True)
-        )
-        for lineno, line in enumerate(handle, 1):
-            row = parse_row(line)
-            if row is None:
-                if opens_a_row(line):
-                    skipped += 1
-                continue
-            seq += 1
-            label = "live" if live else f"archive/{path.name}"
-            recs.append(
-                Rec(
-                    row=row,
-                    seq=seq,
-                    source=f"{label}:{lineno}",
-                    lineno=lineno,
-                    live=live,
-                    rtype=LEGACY_TYPE_MAP.get(row.row_type, row.row_type),
-                    raw=line.rstrip("\n"),
-                )
+    for number, line in enumerate(lines, 1):
+        row = parse_row(line)
+        if row is None:
+            if opens_a_row(line):
+                skipped += 1
+            continue
+        recs.append(
+            Rec(
+                row=row,
+                seq=len(recs) + 1,
+                source=f"bus:{number}",
+                lineno=number,
+                live=False,
+                rtype=LEGACY_TYPE_MAP.get(row.row_type, row.row_type),
+                raw=line.rstrip("\n"),
             )
-    return Ledger([p for p, _ in files], recs, skipped)
+        )
+    return Ledger(["bus"], recs, skipped)
 
 
 def closed_claims(ledger: Ledger, resolver: Resolver) -> set[int]:

@@ -11,6 +11,11 @@ trusted; ``refuse`` raises. No usable snapshot reads as unreadable, with its rea
 A host that knows where overlays main stands (``source_head``) does not take "fresh" for an answer while its snapshot's
 source is behind it: the refresh asks the store to read through to the record of that revision, and a reading taken
 while the snapshot is still behind says which revision it holds and which main has reached (OMN-26432).
+
+An overlay whose policy names a ring host is lab-wide: the ring host takes a new version at once, and every other host
+keeps the version it holds until the ring receipt source says the new digest passed a placement probe and a lab-run on
+the ring host (OMN-27316). A receipt source that is absent or cannot be read holds the snapshot, so a bad table stops at
+the ring host instead of reaching every host. A host with no snapshot at all has nothing to hold and takes the version.
 """
 
 from __future__ import annotations
@@ -54,6 +59,12 @@ class OverlayStaleError(NodeOverlayError):
     """The overlay's policy refuses a read past its bound."""
 
 
+class ProtocolOverlayRingReceipts(Protocol):
+    """Whether a digest of a lab-wide overlay passed on its ring host."""
+
+    async def passed(self, overlay_id: str, digest: str) -> bool: ...
+
+
 class ProtocolOverlayReporter(Protocol):
     """Where a reading goes. A reporter that fails never fails the read."""
 
@@ -77,6 +88,7 @@ class HandlerOverlayStoreRead:
         policies: Mapping[str, ModelOverlayReadPolicy],
         clock: Callable[[], datetime] = _utc_now,
         source_head: Callable[[], str | None] | None = None,
+        ring_receipts: ProtocolOverlayRingReceipts | None = None,
     ) -> None:
         require_no_cut_over_overlay(policies)
         self._store = store
@@ -86,6 +98,7 @@ class HandlerOverlayStoreRead:
         self._policies = policies
         self._clock = clock
         self._source_head = source_head
+        self._ring_receipts = ring_receipts
 
     async def handle(self, overlay_id: str) -> ModelOverlayStoreReading:
         """One refresh of one overlay: the store's version into the snapshot, or why it stayed."""
@@ -138,6 +151,9 @@ class HandlerOverlayStoreRead:
                 if self._snapshot_is_newer(overlay_id, loaded):
                     # A window that is still catching up delivers old versions first; they never replace a newer snapshot.
                     return self.read(overlay_id)
+                held = await self._ring_hold(overlay_id, loaded)
+                if held is not None:
+                    return self.read(overlay_id).model_copy(update={"detail": held})
                 stamp = self._snapshot.write(loaded, written_at=now)
                 return self._reading(
                     overlay_id, stamp, EnumOverlayReadSource.STORE, None, now=now
@@ -149,6 +165,29 @@ class HandlerOverlayStoreRead:
         ) as exc:  # any backend failure is one fact: the store did not answer
             store_error = f"{type(exc).__name__}: {exc}"
         return self.read(overlay_id, store_error=store_error)
+
+    async def _ring_hold(
+        self, overlay_id: str, loaded: ModelOverlayStoreRecord
+    ) -> str | None:
+        """Why this host keeps its snapshot of a lab-wide overlay instead of ``loaded``; ``None`` takes it."""
+        ring = self._policy(overlay_id).ring_host
+        if ring is None or ring == self._host:
+            return None
+        try:
+            held = self._snapshot.read_stamp(overlay_id).digest
+        except OverlaySnapshotError:
+            return None
+        if held == loaded.digest:
+            return None
+        waiting = f"snapshot held at {held[:12]}: {loaded.digest[:12]} waits for a passing ring receipt from {ring}"
+        if self._ring_receipts is None:
+            return f"{waiting}; this host has no ring receipt source"
+        try:
+            if await self._ring_receipts.passed(overlay_id, loaded.digest):
+                return None
+        except Exception as exc:  # a receipt that cannot be read is no receipt: hold the last good version
+            return f"{waiting}; the ring receipt source did not answer: {type(exc).__name__}: {exc}"
+        return waiting
 
     def _snapshot_is_newer(
         self, overlay_id: str, loaded: ModelOverlayStoreRecord
@@ -312,5 +351,6 @@ __all__ = [
     "OverlayAbsentError",
     "OverlayStaleError",
     "ProtocolOverlayReporter",
+    "ProtocolOverlayRingReceipts",
     "compare_documents",
 ]

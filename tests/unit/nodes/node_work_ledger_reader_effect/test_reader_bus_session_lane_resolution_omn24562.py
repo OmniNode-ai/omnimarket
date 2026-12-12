@@ -56,6 +56,10 @@ def test_a_mounted_config_root_named_by_the_route_resolves_the_lane_with_env_ide
     monkeypatch.delenv("ONEX_WORKSPACE_CONFIG_ROOT", raising=False)
     monkeypatch.setenv("OMNI_HOME", str(tmp_path / "empty"))
     monkeypatch.setenv("HOME", str(tmp_path / "nohome"))
+    # The lane's identity fallback reads the process environment itself (omnibase_infra
+    # lane_event_bus_config), so the container's identity is set there as well.
+    monkeypatch.setenv("KAFKA_SASL_USERNAME", "reader")
+    monkeypatch.setenv("KAFKA_SASL_PASSWORD", SECRET)
     env = {
         "OMNI_HOME": str(tmp_path / "empty"),
         "KAFKA_SASL_USERNAME": "reader",
@@ -74,6 +78,10 @@ def test_the_variable_is_put_back_once_the_lane_is_resolved(
 
     monkeypatch.delenv("ONEX_WORKSPACE_CONFIG_ROOT", raising=False)
     monkeypatch.setenv("OMNI_HOME", str(tmp_path / "empty"))
+    # The lane's identity fallback reads the process environment itself (omnibase_infra
+    # lane_event_bus_config), so the container's identity is set there as well.
+    monkeypatch.setenv("KAFKA_SASL_USERNAME", "reader")
+    monkeypatch.setenv("KAFKA_SASL_PASSWORD", SECRET)
     env = {
         "OMNI_HOME": str(tmp_path / "empty"),
         "KAFKA_SASL_USERNAME": "reader",

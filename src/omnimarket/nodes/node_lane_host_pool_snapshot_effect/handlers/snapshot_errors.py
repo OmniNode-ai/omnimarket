@@ -13,6 +13,10 @@ class PoolSnapshotSourceError(RuntimeError):
     """A declared source could not be read; the tick ends in the typed failed event."""
 
 
+class PoolSnapshotReadTimedOutError(PoolSnapshotSourceError):
+    """The open-claims read timed out (one TimeoutExpired): the pass may keep the last good open claims instead of ending failed."""
+
+
 class PoolSnapshotStaleError(PoolSnapshotSourceError, LaneHostPoolUnreadableError):
     """The snapshot record is missing, unreadable, or older than the freshness bound; the lane start ends it pool-unreadable.
 
@@ -35,4 +39,8 @@ class PoolSnapshotStaleError(PoolSnapshotSourceError, LaneHostPoolUnreadableErro
         self.absent = absent
 
 
-__all__: list[str] = ["PoolSnapshotSourceError", "PoolSnapshotStaleError"]
+__all__: list[str] = [
+    "PoolSnapshotReadTimedOutError",
+    "PoolSnapshotSourceError",
+    "PoolSnapshotStaleError",
+]
