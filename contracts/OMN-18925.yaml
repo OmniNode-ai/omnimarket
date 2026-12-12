@@ -132,3 +132,11 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/nodes/node_provider_rung_canary_effect/test_handler_provider_rung_canary.py tests/nodes/node_delegation_routing_reducer/test_omn18427_unroutable_refusal_names_the_contract.py tests/nodes/node_delegation_routing_reducer/test_openrouter_routing.py -q --no-cov -n 0 -p no:randomly"
         cwd: "${OMNI_HOME}/omnimarket"
+  - id: "dod-omn18925-probe-single-flight"
+    description: "50 queued probe-provenance (synthetic) requests for one check start one run through HandlerDelegateSkill; the check runs again only after the contract-declared minimum interval and never while an organic request is in flight; organic requests are never gated."
+    source: "manual"
+    execution_scope: local_done_gate
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/delegation/test_probe_single_flight_omn18925.py -q --no-cov -n 0 -p no:randomly"
+        cwd: "${OMNI_HOME}/omnimarket"
