@@ -139,3 +139,12 @@ dod_evidence:
         check_value: >-
           uv run --frozen pytest tests/unit/cli/test_omn26566_tenant_key_secret_environment.py -q --no-cov -n 0 -p no:cacheprovider
         cwd: .
+  - id: dod-omn26566-env-store-callers-fetch-secrets
+    description: "AC2, boot step: the stability runtime exhausted its boots on StoreWiringRefusedError (the kind store_valkey needs ONEX_SETTINGS_STORE_PASSWORD and no fetcher was given) from the gateway command door mount, once the runtime declared the settings store (omnibase_infra#6666). Every caller that builds the store from the process's bootstrap inputs now passes the environment fetcher, environ_secrets. The tests fail at origin/dev with that refusal and pass with the change."
+    source: manual
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: >-
+          uv run --frozen pytest tests/settings_store/test_env_bootstrap_callers_fetch_secrets_omn26566.py -q --no-cov -n 0 -p no:cacheprovider
+        cwd: .
