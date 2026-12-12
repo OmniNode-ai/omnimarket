@@ -220,7 +220,7 @@ class HandlerHookEmitDrain:
                 attempts={k: v for k, v in attempts.items() if k in live}
             ),
         )
-        self._journal.write_status(
+        self._journal.record_status(
             {
                 "published": dict(published),
                 "queued": dict(queued),

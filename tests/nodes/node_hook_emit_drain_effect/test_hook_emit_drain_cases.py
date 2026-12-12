@@ -93,7 +93,7 @@ class _Journal:
         self.quarantined[event_id] = reason
         self.ack(event_id)
 
-    def write_status(self, facts: Mapping[str, object]) -> None:
+    def record_status(self, facts: Mapping[str, object]) -> None:
         self.status = dict(facts)
 
 
