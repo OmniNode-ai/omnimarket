@@ -1426,3 +1426,329 @@ def test_installer_ctrl_c_changes_nothing(tmp_path: Path) -> None:
     assert ended - pressed < 10, (ended - pressed, screen)
     assert not (machine.bin / "onex").exists()
     assert not (machine.home / ".zshrc").exists()
+
+
+# ---------------------------------------------------------------------------
+# OMN-25070 AC4, amendment 6: the curl installer on a real machine
+# (-k curl_installer_same_release).
+#
+# The installer names no onex version: it installs the latest one on the package
+# index, and fetches uv from releases.astral.sh. This section serves the rendered
+# script, a local package index whose latest omninode-onex is the candidate wheel,
+# and the pinned uv archive from a loopback stand-in for our domain, then pipes
+# the script from curl into bash in an empty HOME with no uv on PATH.
+# ---------------------------------------------------------------------------
+
+_CURL_LAUNCHERS = {"onex"}
+_CURL_TOOLS = (
+    "bash", "curl", "tar", "mktemp", "awk", "sed", "grep", "uname", "basename",
+    "cat", "cp", "mv", "mkdir", "rm", "chmod", "dirname", "env", "gzip",
+    "sha256sum", "shasum", "perl", "ldd", "sysctl", "ln", "ls", "head", "tr",
+    "readlink", "id", "cut", "tail", "date", "sleep", "sort", "wc", "tty",
+    "stty", "tput", "kill", "ps", "find", "xargs", "touch", "printf", "sh",
+)  # fmt: skip
+_CURL_PROXY_KEYS = (
+    "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy",
+    "no_proxy", "SSL_CERT_FILE", "SSL_CERT_DIR",
+)  # fmt: skip
+
+
+def _curl_config() -> dict[str, Any]:
+    config: dict[str, Any] = json.loads(_A6_REQUEST_FILE.read_text(encoding="utf-8"))
+    return config
+
+
+def _curl_target() -> str:
+    """The uv release target of this host; an unsupported host skips, or fails
+    when the whole journey is required (ONEX_E2E_REQUIRE_COMPLETE=1)."""
+    system, machine = os.uname().sysname, os.uname().machine
+    if system == "Linux" and machine == "x86_64":
+        return "x86_64-unknown-linux-gnu"
+    if system == "Linux" and machine in {"aarch64", "arm64"}:
+        return "aarch64-unknown-linux-gnu"
+    if system == "Darwin" and machine == "arm64":
+        return "aarch64-apple-darwin"
+    message = f"the curl installer journey does not run on {system} {machine}"
+    if os.environ.get("ONEX_E2E_REQUIRE_COMPLETE") == "1":
+        pytest.fail(message)
+    pytest.skip(message)
+
+
+def _curl_uv_archive(target: str, cache: Path) -> Path:
+    """The pinned uv archive, from the mirror the installer itself names."""
+    supplied = os.environ.get("ONEX_TEST_UV_TARBALL_DIR")
+    if supplied:
+        path = Path(supplied) / f"uv-{target}.tar.gz"
+        assert path.is_file(), f"missing uv archive: {path}"
+        return path
+    config = _curl_config()
+    base = config["uv_download_base_url"]
+    assert urlsplit(base).hostname == "releases.astral.sh", base
+    response = httpx.get(
+        f"{base}/{config['uv_version']}/uv-{target}.tar.gz",
+        follow_redirects=True,
+        timeout=120,
+    )
+    response.raise_for_status()
+    cache.mkdir(parents=True, exist_ok=True)
+    path = cache / f"uv-{target}.tar.gz"
+    path.write_bytes(response.content)
+    return path
+
+
+def _curl_wheel(tmp_path: Path) -> tuple[Path, Path, str]:
+    """The candidate wheel, a directory holding it and its version; the journey
+    needs ONEX_TEST_ONEX_WHEEL, so a missing one skips, or fails when required."""
+    supplied = os.environ.get("ONEX_TEST_ONEX_WHEEL")
+    if supplied is None:
+        message = "the curl installer journey needs ONEX_TEST_ONEX_WHEEL"
+        if os.environ.get("ONEX_E2E_REQUIRE_COMPLETE") == "1":
+            pytest.fail(message)
+        pytest.skip(message)
+    wheel = Path(supplied)
+    assert wheel.is_file(), wheel
+    links = tmp_path / "links"
+    links.mkdir()
+    shutil.copy2(wheel, links / wheel.name)
+    return wheel, links, wheel.name.split("-")[1]
+
+
+def _curl_git_stub(directory: Path, log: Path) -> None:
+    stub = directory / "git"
+    stub.write_text(f'#!/bin/sh\necho "git $*" >> "{log}"\nexit 97\n')
+    stub.chmod(0o755)
+
+
+class _CurlSite:
+    """The loopback stand-in for our domain: the script, the package index, uv."""
+
+    def __init__(
+        self,
+        tmp_path: Path,
+        archive: Path,
+        target: str,
+        *,
+        latest: str,
+        uname_stub: str | None = None,
+    ) -> None:
+        self.home = tmp_path / "home"
+        self.home.mkdir()
+        site = tmp_path / "site"
+        uv_dir = site / "uv" / _curl_config()["uv_version"]
+        index = site / "index" / "omninode-onex"
+        for directory in (uv_dir, index):
+            directory.mkdir(parents=True)
+        script = HandlerOnexInstallerRender().handle(_a6_request()).script
+        (site / "install.sh").write_text(script, encoding="utf-8")
+        (index / "json").write_text(json.dumps({"info": {"version": latest}}))
+        shutil.copy2(archive, uv_dir / f"uv-{target}.tar.gz")
+        stubs = tmp_path / "stubs"
+        stubs.mkdir()
+        self.git_log = tmp_path / "git-called.log"
+        _curl_git_stub(stubs, self.git_log)
+        tools = tmp_path / "tools"
+        tools.mkdir()
+        for name in _CURL_TOOLS:
+            found = shutil.which(name)
+            if found is not None and not (name == "uname" and uname_stub):
+                (tools / name).symlink_to(found)
+        if uname_stub is not None:
+            (tools / "uname").write_text(f"#!/bin/sh\n{uname_stub}\n")
+            (tools / "uname").chmod(0o755)
+        handler = type("_Handler", (_CurlHandler,), {"root": site})
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.base = f"http://127.0.0.1:{self.server.server_address[1]}"
+        scratch = tmp_path / "tmp"
+        scratch.mkdir()
+        self.env: dict[str, str] = {
+            "HOME": str(self.home),
+            "PATH": f"{stubs}:{tools}",
+            "LANG": "C.UTF-8",
+            "ONEX_INSTALL_UV_BASE_URL": f"{self.base}/uv",
+            "ONEX_INSTALL_INDEX_URL": f"{self.base}/index",
+            "TMPDIR": str(scratch),
+        }
+        for key in _CURL_PROXY_KEYS:
+            if key in os.environ:
+                self.env[key] = os.environ[key]
+        if any(k in self.env for k in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy")):
+            for key in ("NO_PROXY", "no_proxy"):
+                known = self.env.get(key, "")
+                self.env[key] = f"{known},127.0.0.1" if known else "127.0.0.1"
+
+    def run(self, timeout: int = 900) -> subprocess.CompletedProcess[str]:
+        """The install line: the script fetched by curl and piped into bash."""
+        return subprocess.run(
+            ["/bin/bash", "-c", f"curl -fsSL {self.base}/install.sh | bash"],
+            env=self.env,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=timeout,
+        )
+
+    def stop(self) -> None:
+        self.server.shutdown()
+        self.server.server_close()
+
+
+class _CurlHandler(BaseHTTPRequestHandler):
+    """Serves the files under ``root`` and nothing else."""
+
+    root: Path
+
+    def do_GET(self) -> None:
+        path = self.root / self.path.split("?", 1)[0].lstrip("/")
+        if not path.is_file():
+            self.send_error(404)
+            return
+        body = path.read_bytes()
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, format: str, *args: Any) -> None:
+        """No per-request log lines."""
+
+
+@pytest.mark.release_proof
+def test_curl_installer_same_release(tmp_path: Path) -> None:
+    """AC4 (amendment 6): the candidate's script, fetched over HTTP from a local
+    stand-in for our domain and piped from curl into bash in an empty HOME with no
+    uv on PATH and a git stub, installs the pinned uv from the mirror after its
+    sha256 matches, follows the package index's latest version (the candidate,
+    which the script never names), runs the install with --no-build, never calls
+    git and leaves exactly onex in uv's bin directory. The candidate wheel comes
+    through find-links and every other distribution from PyPI."""
+    _, links, version = _curl_wheel(tmp_path)
+    target = _curl_target()
+    archive = _curl_uv_archive(target, tmp_path / "cache")
+    config = _curl_config()
+    assert (
+        hashlib.sha256(archive.read_bytes()).hexdigest() == config["uv_sha256"][target]
+    )
+    assert "version" not in config, "the installer manifest must name no version"
+    site = _CurlSite(tmp_path, archive, target, latest=version)
+    site.env["ONEX_INSTALL_FIND_LINKS"] = str(links)
+    try:
+        result = site.run()
+    finally:
+        site.stop()
+    assert result.returncode == 0, f"stdout={result.stdout!r} stderr={result.stderr!r}"
+    assert not site.git_log.exists(), site.git_log.read_text()
+    assert [p for p in tmp_path.rglob(".git") if p.is_dir()] == []
+    assert (
+        f"omninode-onex=={version}" in (site.home / ".onex" / "install.log").read_text()
+    )
+    private = site.home / ".local" / "share" / "omninode" / "uv" / "uv"
+    assert private.is_file()
+    uv_reported = subprocess.run(
+        [str(private), "--version"], capture_output=True, text=True, check=False
+    ).stdout
+    assert config["uv_version"] in uv_reported
+    bin_dir = site.home / ".local" / "bin"
+    assert {p.name for p in bin_dir.iterdir()} == _CURL_LAUNCHERS
+    onex = subprocess.run(
+        [str(bin_dir / "onex"), "--version"],
+        env=site.env,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=120,
+    )
+    assert onex.returncode == 0, onex.stderr
+    assert version in onex.stdout + onex.stderr
+
+
+@pytest.mark.release_proof
+def test_curl_installer_same_release_refuses_a_changed_uv(tmp_path: Path) -> None:
+    """A uv archive whose sha256 differs from the pinned one is refused before
+    anything is installed."""
+    target = _curl_target()
+    archive = _curl_uv_archive(target, tmp_path / "cache")
+    assert (
+        hashlib.sha256(archive.read_bytes()).hexdigest()
+        == _curl_config()["uv_sha256"][target]
+    ), "the unmodified archive must match its pin, or this control proves nothing"
+    changed = tmp_path / f"changed-uv-{target}.tar.gz"
+    changed.write_bytes(archive.read_bytes() + b"0")
+    site = _CurlSite(tmp_path, changed, target, latest="9.9.2")
+    try:
+        result = site.run(timeout=300)
+    finally:
+        site.stop()
+    assert result.returncode != 0
+    assert "does not match its published sha256" in result.stderr
+    assert not (site.home / ".local" / "share" / "omninode" / "uv" / "uv").exists()
+    assert not (site.home / ".local" / "bin" / "onex").exists()
+    assert not site.git_log.exists()
+
+
+@pytest.mark.release_proof
+def test_curl_installer_same_release_leaves_a_foreign_onex_alone(
+    tmp_path: Path,
+) -> None:
+    """A foreign onex already in uv's bin directory (for example from pipx) makes
+    the installer exit non-zero before installing, naming the file and the fix,
+    and the file is left as it was; the plain uv install line fails on the same
+    file, which shows the refusal is the installer's care and not a fixture."""
+    _, links, version = _curl_wheel(tmp_path)
+    target = _curl_target()
+    archive = _curl_uv_archive(target, tmp_path / "cache")
+    site = _CurlSite(tmp_path, archive, target, latest=version)
+    site.env["ONEX_INSTALL_FIND_LINKS"] = str(links)
+    foreign = site.home / ".local" / "bin" / "onex"
+    foreign.parent.mkdir(parents=True)
+    foreign.write_text(
+        "#!/bin/sh\n# installed by pipx for another package\necho foreign\n"
+    )
+    foreign.chmod(0o700)
+    before = foreign.read_bytes()
+    try:
+        result = site.run()
+    finally:
+        site.stop()
+    assert result.returncode != 0
+    assert str(foreign) in result.stderr
+    assert "pipx uninstall" in result.stderr
+    assert foreign.read_bytes() == before
+    private = site.home / ".local" / "share" / "omninode" / "uv" / "uv"
+    assert private.is_file()
+    line = subprocess.run(
+        [
+            str(private), "tool", "install", "--python", "3.12", "--no-build",
+            f"omninode-onex=={version}", "--find-links", str(links),
+        ],
+        env=site.env,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=900,
+    )  # fmt: skip
+    assert line.returncode != 0
+    assert "Executable already exists: onex" in line.stderr, line.stderr[-2000:]
+    assert foreign.read_bytes() == before
+    assert not site.git_log.exists()
+
+
+@pytest.mark.release_proof
+def test_curl_installer_same_release_refuses_windows_naming_wsl(
+    tmp_path: Path,
+) -> None:
+    """Any other system is refused as not supported yet, naming WSL, before a
+    download."""
+    target = _curl_target()
+    archive = _curl_uv_archive(target, tmp_path / "cache")
+    uname = 'case "$1" in -m) echo x86_64 ;; *) echo MINGW64_NT-10.0-22631 ;; esac'
+    site = _CurlSite(tmp_path, archive, target, latest="9.9.2", uname_stub=uname)
+    try:
+        result = site.run(timeout=120)
+    finally:
+        site.stop()
+    assert result.returncode != 0
+    assert "WSL" in result.stderr
+    assert "not supported yet" in result.stderr
+    assert not (site.home / ".local" / "share" / "omninode" / "uv").exists()
+    assert not site.git_log.exists()
