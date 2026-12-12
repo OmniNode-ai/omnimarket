@@ -121,3 +121,25 @@ async def test_claude_tier_first_record_holds_the_tier_row() -> None:
     ((_, raw),) = bus.on(result.loaded_topic)
     document = json.loads(raw)["document"]
     assert document == {"schema_version": 1, "tiers": {"harness-claude-sonnet": row}}
+
+
+PARITY_LOGIN = {
+    "host": "db.example.test",
+    "database": "projection_db",
+    "db_user": "parity_reader",
+    "password_ref": "PARITY_READER_PASSWORD_REF",
+}
+
+
+async def test_parity_receipt_login_first_record_is_the_whole_document() -> None:
+    """OMN-21947: the parity writer's login record is settable, so the store need not hold it before the first set."""
+    handler, bus, _ = build(live={})
+    result = await handler.handle(
+        req("node_work_ledger_parity_receipt_dsn", "login", PARITY_LOGIN)
+    )
+    assert result.previous_present is False
+    ((_, raw),) = bus.on(result.loaded_topic)
+    record = json.loads(raw)
+    assert record["document"] == PARITY_LOGIN
+    assert record["loaded_by"] == ACTOR
+    assert sorted(record["operator_paths"]) == sorted(PARITY_LOGIN)
