@@ -289,3 +289,53 @@ def test_golden_chain_deploy_rule_leaves_the_declared_topics_alone() -> None:
     assert bus["publish_topics"] == ["onex.evt.omnimarket.dev-deploy-read.v1"]
     reading = read()
     assert reading.read_at.isoformat().startswith("2026-11-08T12:00:00")
+
+
+# --- probe while a deploy job is in flight --------------------------------------------------------------------
+
+
+def _probe_read(*, deploy: dict[str, Any], probed_at: str = "2026-11-08T06:00:00Z"):
+    return resolve_handler()().handle(
+        request(
+            merges=[merge(SHA_A, "2026-11-08T08:00:00Z")],
+            receipts=[],
+            probes=[
+                probe(expected=RUNNING, observed=RUNNING, ok=False, probed_at=probed_at)
+            ],
+            lineage=[lineage_fact(SHA_A, RUNNING)],
+            deploy_source=deploy,
+        )
+    )
+
+
+def test_probe_not_ok_with_a_job_in_flight_reads_deploy_settling_never_not_working() -> (
+    None
+):
+    live = source(
+        in_flight_job_id=JOB_LIVE,
+        in_flight_started_at="2026-11-08T05:59:00Z",
+        commands_ahead=1,
+    )
+    reading = _probe_read(deploy=live)
+    assert reading.verdict is V.UNKNOWN
+    assert f"deploy-settling:probe-1:job-{JOB_LIVE}" in reading.reasons
+    assert not any(r.startswith("probe-failed") for r in reading.reasons)
+
+
+def test_probe_falsifier_the_same_probe_with_no_job_in_flight_reads_not_working() -> (
+    None
+):
+    reading = _probe_read(deploy=source())
+    assert reading.verdict is V.NOT_WORKING
+    assert "probe-failed:probe-1" in reading.reasons
+
+
+def test_probe_not_ok_before_the_job_started_stays_a_failure() -> None:
+    later = source(
+        in_flight_job_id=JOB_LIVE,
+        in_flight_started_at="2026-11-08T06:30:00Z",
+        commands_ahead=1,
+    )
+    reading = _probe_read(deploy=later)
+    assert reading.verdict is V.NOT_WORKING
+    assert "probe-failed:probe-1" in reading.reasons

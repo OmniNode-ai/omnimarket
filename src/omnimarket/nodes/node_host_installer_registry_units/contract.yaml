@@ -341,13 +341,25 @@ units:
       - ONEX_SKILL_OVERLAY_ROOTS
       - ONEX_HOOK_CLOUD_FORWARD_SPOOL_DIR
     environment_refuse_worktree_paths: [ONEX_SKILL_OVERLAY_ROOTS]
-    environment_file: .omnibase/.env
+    # OMN-27051 (operator rulings 2026-12-08T13:10:12Z and 13:15:15Z): the broker login is no longer loaded from the host env
+    # file by an EnvironmentFile line. The unit starts through the host store reader, which signs in with the host's bootstrap
+    # identity file, reads the two login names from these store keys under the host prefix and hands them to the program;
+    # the program starts only when both answer. The hook_cloud_forward setting source_sasl_username_env /
+    # source_sasl_password_env names these two variables.
+    store_environment:
+      reader: "{registry_root}/omnibase_infra/src/omnibase_infra/nodes/node_setup_local_provision_effect/runtime_host_store_env.py"
+      interpreter: /usr/bin/python3
+      identity_file: .omnibase/.env
+      folder: /shared/env
+      timeout_s: 10
+      names:
+        HOOK_CLOUD_FORWARD_BROKER_USERNAME: "{host_prefix}_HOOK_CLOUD_FORWARD_BROKER_USERNAME"
+        HOOK_CLOUD_FORWARD_BROKER_PASSWORD: "{host_prefix}_HOOK_CLOUD_FORWARD_BROKER_PASSWORD"
     environment:
       ONEX_SKILL_OVERLAY_ROOTS: "{overlays_root}"
       OMNIBASE_PATH: "{registry_root}"
       ONEX_WORKSPACE_CONFIG_ROOT: "{workspace_config_root}"
-      # The machine identity file spells ONEX_STATE_DIR with an unexpanded variable and, as an environment file, wins over
-      # this block, so the spool is named by its own variable, which that file does not set.
+      # The spool is named by its own variable, so no host file spells it.
       ONEX_HOOK_CLOUD_FORWARD_SPOOL_DIR: "{registry_root}/.onex_state/hook_cloud_forward"
     evidence_file: .local/state/omni/hook-cloud-forward/last-run.json
     state_directory: .onex_state/hook-cloud-forward
@@ -1080,7 +1092,7 @@ units:
   # /onex:delegate from it, finds the receipt, reads the run back from the served dashboard and publishes the run on the node's
   # result topic, where the launch reading (M1) reads C30. The profile and the history size are the node's overlay, found
   # under ONEX_SKILL_OVERLAY_ROOTS; this unit holds none of them. The subscription token the probe
-  # checks for by presence is read from the unit's environment file, placed on the host by its operator and never by this contract.
+  # checks for by presence is read from the settings store at start (store_environment below), placed there by its operator and never by this contract.
   c30-claude-code-plugin-probe:
     platform: systemd
     kind: registry_module_tick
@@ -1104,7 +1116,19 @@ units:
     project_path_override:
       request_field: project_path
       requires: clean git checkout that carries entry_file
-    environment_file: .config/onex/c30-claude-code-plugin-probe.env
+    # OMN-27057 (operator rulings 2026-12-08T13:10:12Z and 13:15:15Z): the subscription token and the host's ledger name are no
+    # longer loaded from the host env file by an EnvironmentFile line. The unit starts through the host store reader, which
+    # signs in with the host's bootstrap identity file, reads each name from its store key under the host prefix (the request's
+    # host_name, upper-cased) and hands it to the program; the program starts only when every name answers.
+    store_environment:
+      reader: "{registry_root}/omnibase_infra/src/omnibase_infra/nodes/node_setup_local_provision_effect/runtime_host_store_env.py"
+      interpreter: /usr/bin/python3
+      identity_file: .omnibase/.env
+      folder: /shared/env
+      timeout_s: 10
+      names:
+        CLAUDE_CODE_OAUTH_TOKEN: "{host_prefix}_C30_PROBE_CLAUDE_CODE_OAUTH_TOKEN"
+        ONEX_LEDGER_HOST_NAME: "{host_prefix}_C30_PROBE_ONEX_LEDGER_HOST_NAME"
     environment_path_overrides:
       - ONEX_SKILL_OVERLAY_ROOTS
     # OMN-23323: an overlay root is never a worktree; the installer refuses one, in a default or an override.

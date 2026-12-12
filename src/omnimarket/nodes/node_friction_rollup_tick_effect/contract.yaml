@@ -58,6 +58,10 @@ outputs:
 terminal_event: onex.evt.omnimarket.friction-rollup-tick-completed.v1
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.friction-rollup-tick-requested.v1
+  # Nothing on the bus produces the command topic. The tick runs every 7200 s from this host timer unit, which runs the
+  # node's runtime_friction_rollup_tick module (the unit is declared in the host installer contract).
+  host_unit:
+    unit: friction-rollup
 event_bus:
   subscribe_topics:
     - onex.cmd.omnimarket.friction-rollup-tick-requested.v1

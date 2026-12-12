@@ -177,6 +177,15 @@ settable_settings:
     document_model: "omnimarket.nodes.node_branch_deploy_command_effect.overlay:ModelBranchDeployCommandOverlay"
     first_document: {}
     whole_document: true
+  # OMN-27327: the bus lane of the stability refresh serve tick. The overlay reader lays the store's serve.bus_lane over the
+  # file's serve block on every start, so a value set here is the next run's lane with no file edit. The store holds this key
+  # alone; the host's other facts stay in the overlay file. The row holds no secret: the lane's credentials are the host's.
+  - overlay_id: node_stability_lane_refresh_effect
+    loader_asserted: false
+    key: serve.bus_lane
+    path: serve/bus_lane
+    document_model: "omnimarket.models.overlay_documents.model_stability_lane_refresh_overlay:ModelStabilityLaneRefreshSettingsOverlay"
+    first_document: {schema_version: 1, serve: {}}
   # OMN-26484: the age past which a held dev deploy command raises its alarm. The dev roll window gate reads its policy from this
   # overlay on every tick, so a value set here moves the alarm on the next tick; an unset value (null) switches the alarm off.
   - overlay_id: node_dev_roll_window_gate_effect
@@ -503,7 +512,6 @@ config:
   group_prefix: node_overlay_setting_set_effect.live
   # The store's reply to a write is waited for this long; with none, the same write id is published again (the store applies it once).
   reply_timeout_s: 30
-  reply_group_prefix: node_overlay_setting_set_effect.reply
   # A write built on a revision another set had replaced is built again on what the store then holds, up to this many attempts.
   max_attempts: 5
 snapshot_read:

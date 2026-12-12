@@ -18,7 +18,9 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 from omnimarket.handlers.node_overlay_reader import (
+    DECLARED_STORE,
     NodeOverlayNotFoundError,
+    OverlayStoreChoice,
     load_structured_overlay,
 )
 from omnimarket.handlers.routing.measured_correct_ceiling import CODE_BUDGET_OVERLAY_ID
@@ -34,7 +36,11 @@ from omnimarket.nodes.node_delegation_code_budget_compute.handlers.handler_deleg
 
 
 def read_sampling_settings(
-    task_class: str, environ: Mapping[str, str] | None = None
+    task_class: str,
+    environ: Mapping[str, str] | None = None,
+    *,
+    store: OverlayStoreChoice = DECLARED_STORE,
+    files: bool = True,
 ) -> ModelClassSampling | None:
     """The overlay's sampling settings for ``task_class``, or ``None`` when it names none.
 
@@ -46,7 +52,11 @@ def read_sampling_settings(
     """
     try:
         overlay = load_structured_overlay(
-            CODE_BUDGET_OVERLAY_ID, ModelCodeBudgetOverlay, environ
+            CODE_BUDGET_OVERLAY_ID,
+            ModelCodeBudgetOverlay,
+            environ,
+            store=store,
+            files=files,
         )
     except NodeOverlayNotFoundError:
         return None

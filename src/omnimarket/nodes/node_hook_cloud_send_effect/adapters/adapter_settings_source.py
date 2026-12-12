@@ -122,8 +122,9 @@ def live_store_document(
     )
 
     contract = _contract()
+    # The loader's overlay is the bootstrap pointer to the store's bus: read from the file only.
     overlay = load_structured_overlay(
-        LOADER_NODE, ModelOverlayStoreLoadOverlay, os.environ
+        LOADER_NODE, ModelOverlayStoreLoadOverlay, os.environ, store=None
     )
 
     def open_bus() -> Any:

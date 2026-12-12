@@ -132,8 +132,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--kafka-bootstrap", default=None)
     args = parser.parse_args(argv)
     try:
+        # The loader fills the store: its own overlay is a bootstrap pointer, read from the file only.
         overlay = load_structured_overlay(
-            NODE, ModelOverlayStoreLoadOverlay, os.environ
+            NODE, ModelOverlayStoreLoadOverlay, os.environ, store=None
         )
         batch = asyncio.run(_run(overlay, args.clone, args.id, args.kafka_bootstrap))
     except (NodeOverlayError, ValueError) as exc:
