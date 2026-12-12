@@ -27,8 +27,10 @@ from typing import Protocol
 import yaml
 
 from omnimarket.handlers.node_overlay_reader import (
+    DECLARED_STORE,
     NodeOverlayError,
     NodeOverlayNotFoundError,
+    OverlayStoreChoice,
     load_structured_overlay,
 )
 from omnimarket.models.delegation.model_grounding_budget_by_task_class import (
@@ -88,7 +90,12 @@ def load_grounding_budget_by_task_class() -> ModelGroundingBudgetByTaskClass:
 
 
 def measured_correct_ceiling(
-    backend_ref: str, task_type: str, environ: Mapping[str, str] | None = None
+    backend_ref: str,
+    task_type: str,
+    environ: Mapping[str, str] | None = None,
+    *,
+    store: OverlayStoreChoice = DECLARED_STORE,
+    files: bool = True,
 ) -> int | None:
     """The overlay's input ceiling for a backend and class, or ``None`` when it names none.
 
@@ -103,7 +110,11 @@ def measured_correct_ceiling(
         return None
     try:
         overlay = load_structured_overlay(
-            CODE_BUDGET_OVERLAY_ID, ModelCodeBudgetOverlay, environ
+            CODE_BUDGET_OVERLAY_ID,
+            ModelCodeBudgetOverlay,
+            environ,
+            store=store,
+            files=files,
         )
     except NodeOverlayNotFoundError:
         return None
@@ -121,7 +132,11 @@ def measured_correct_ceiling(
 
 
 def local_input_window(
-    backend_id: str, environ: Mapping[str, str] | None = None
+    backend_id: str,
+    environ: Mapping[str, str] | None = None,
+    *,
+    store: OverlayStoreChoice = DECLARED_STORE,
+    files: bool = True,
 ) -> int:
     """The largest local input the overlay declares for ``backend_id`` in any class.
 
@@ -134,7 +149,11 @@ def local_input_window(
     """
     try:
         overlay = load_structured_overlay(
-            CODE_BUDGET_OVERLAY_ID, ModelCodeBudgetOverlay, environ
+            CODE_BUDGET_OVERLAY_ID,
+            ModelCodeBudgetOverlay,
+            environ,
+            store=store,
+            files=files,
         )
     except NodeOverlayNotFoundError:
         raise CodeBudgetOverlayAbsentError(
@@ -150,7 +169,12 @@ def local_input_window(
 
 
 def required_input_ceiling(
-    backend_id: str, task_type: str, environ: Mapping[str, str] | None = None
+    backend_id: str,
+    task_type: str,
+    environ: Mapping[str, str] | None = None,
+    *,
+    store: OverlayStoreChoice = DECLARED_STORE,
+    files: bool = True,
 ) -> int | None:
     """The overlay's input ceiling for a class of a backend the overlay names, which must be declared.
 
@@ -163,13 +187,19 @@ def required_input_ceiling(
     """
     try:
         overlay = load_structured_overlay(
-            CODE_BUDGET_OVERLAY_ID, ModelCodeBudgetOverlay, environ
+            CODE_BUDGET_OVERLAY_ID,
+            ModelCodeBudgetOverlay,
+            environ,
+            store=store,
+            files=files,
         )
     except NodeOverlayNotFoundError:
         return None
     if backend_id not in overlay.input_ceilings:
         return None
-    ceiling = measured_correct_ceiling(backend_id, task_type, environ)
+    ceiling = measured_correct_ceiling(
+        backend_id, task_type, environ, store=store, files=files
+    )
     if ceiling is None:
         raise InputLimitNotDeclaredError(
             f"{input_ceiling_overlay_key(backend_id, task_type)}: the local input "
@@ -197,11 +227,11 @@ def grounded_input_budget(
     ceiling for the class, required when the overlay names the backend.
     """
     if backend is not None and backend.max_grounded_input_tokens is None:
-        required = required_input_ceiling(backend_id, task_type)
+        required = required_input_ceiling(backend_id, task_type, files=False)
         if required is not None:
             return required
     declared = load_grounding_budget_by_task_class().budget_for(backend_id, task_type)
-    ceiling = measured_correct_ceiling(backend_id, task_type)
+    ceiling = measured_correct_ceiling(backend_id, task_type, files=False)
     if ceiling is None:
         return declared
     return ceiling if declared is None else min(declared, ceiling)
@@ -216,7 +246,7 @@ def exceeds_measured_correct_ceiling(
     """
     if backend_ref is None:
         return False
-    ceiling = measured_correct_ceiling(backend_ref, task_type)
+    ceiling = measured_correct_ceiling(backend_ref, task_type, files=False)
     return ceiling is not None and input_tokens > ceiling
 
 
@@ -240,7 +270,7 @@ def refuse_above_measured_correct_ceiling(
     input_tokens = measure_grounding_input_tokens(request_text)
     if not exceeds_measured_correct_ceiling(backend_ref, task_class, input_tokens):
         return result
-    ceiling = measured_correct_ceiling(backend_ref or "", task_class)
+    ceiling = measured_correct_ceiling(backend_ref or "", task_class, files=False)
     key = input_ceiling_overlay_key(backend_ref or "", task_class)
     criteria = verdict.failed_criteria + verdict.undetermined_criteria
     return result.model_copy(

@@ -163,7 +163,9 @@ def parse_delegation_config_yaml(yaml_text: str) -> ModelDelegationConfig:
                 )
 
                 try:
-                    max_context_tokens = local_input_window(model_data["backend_id"])
+                    max_context_tokens = local_input_window(
+                        model_data["backend_id"], files=False
+                    )
                 except CodeBudgetOverlayAbsentError:
                     # An install no overlay root names declares no local window,
                     # so the packaged local rung is not offered (a customer's own
