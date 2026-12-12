@@ -13,6 +13,9 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from pathlib import Path
 
+from omnimarket.models.secret_store.model_secret_resolution_error import (
+    SecretResolutionError,
+)
 from omnimarket.nodes.node_friction_rollup_tick_effect.protocols.protocol_ledger_appender import (
     ProtocolLedgerAppender,
     SubprocessLedgerAppender,
@@ -27,6 +30,10 @@ from omnimarket.nodes.node_work_ledger_parity_receipt_effect.models.model_parity
     ModelParityReceiptRequest,
     ModelParityReceiptResult,
     ModelParityReceiptSettings,
+)
+from omnimarket.nodes.node_work_ledger_parity_receipt_effect.protocols.protocol_dsn_source import (
+    ProtocolDsnSource,
+    StoreDsnSource,
 )
 from omnimarket.nodes.node_work_ledger_parity_receipt_effect.protocols.protocol_parity_check import (
     ProtocolParityCheck,
@@ -76,7 +83,11 @@ class HandlerParityReceipt:
         runner: ProtocolParityCheck | None = None,
         appender: ProtocolLedgerAppender | None = None,
         settings: ModelParityReceiptSettings | None = None,
+        dsn_source: ProtocolDsnSource | None = None,
     ) -> None:
+        self._dsn_source: ProtocolDsnSource = (
+            dsn_source if dsn_source is not None else StoreDsnSource()
+        )
         self._settings = (
             settings if settings is not None else load_settings(DEFAULT_OVERLAY)
         )
@@ -124,8 +135,6 @@ class HandlerParityReceipt:
             name
             for name, value in (
                 ("parity_python", request.parity_python),
-                ("dsn_overlay_path", request.dsn_overlay_path),
-                ("dsn_env_file", request.dsn_env_file),
                 ("pg_port", request.pg_port),
             )
             if not value
@@ -136,13 +145,12 @@ class HandlerParityReceipt:
             )
         try:
             dsn = build_dsn(
-                Path(request.dsn_overlay_path).read_text(encoding="utf-8"),
-                Path(request.dsn_env_file).read_text(encoding="utf-8"),
-                request.host_environment,
+                self._dsn_source.document(settings),
+                self._dsn_source.fetch_secret,
                 int(request.pg_port),
                 settings,
             )
-        except (OSError, KeyError, ValueError) as exc:
+        except (OSError, KeyError, ValueError, SecretResolutionError) as exc:
             return _result(
                 "FAILED", day, owed,
                 error=f"cannot build the projection DSN: {type(exc).__name__}: {exc}",
