@@ -7,8 +7,8 @@ summary: >-
   The cloud dev database update failed on migration 0010 of node_projection_delegation because the four dashboard read
   views already existed in an older column shape. A lexical predecessor, 0009b, drops them while 0010 is not recorded
   as applied. A second predecessor, 0000z of node_projection_delegation_inference_response, keeps 0001 from re-adding
-  its singleton check over a table already re-keyed per tenant. The ticket's own criteria concern the projection writers' database binding and are not proved here; the
-  criterion below is this change's own.
+  its singleton check over a table already re-keyed per tenant. The ticket's own AC1 and AC2 concern the projection writers' database binding and are not proved here, so this
+  change delivers neither; AC3 below is this change's own and restates no part of AC1 or AC2.
 delivers: ["AC3"]
 is_seam_ticket: false
 interface_change: false
@@ -29,7 +29,8 @@ dod_evidence:
   - id: "dod-omn27064-views-apply-over-older-shape"
     description: >-
       On a scratch Postgres, 0010 applies over the four views in an older shape, 0009b leaves the views alone when 0010
-      is recorded as applied, and a dependent view is refused and never cascaded.
+      is recorded as applied, and a dependent view is refused and never cascaded, and a role that cannot read the
+      ledger schema leaves the views alone.
     source: "manual"
     binds_ac: ["AC3"]
     execution_scope: "hosted_and_local"
