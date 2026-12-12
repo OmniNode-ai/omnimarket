@@ -40,6 +40,14 @@ inside quotes is never parsed as shell.
 RULING 2026-10-10T17:54:29Z also sends fetching to background lanes. In an operator-facing
 main session, curl, wget, git fetch/pull/clone and the WebFetch/WebSearch tools are refused.
 Local reads and a fully detached fetch remain available.
+
+Heavy work (OMN-20893, 2026-12-03 ~14:10Z: inline python heredocs that scanned every session
+transcript and a recursive grep over the projects folder ran under the default timeout and the
+operator had to interrupt): an operator-facing main-session call is also refused for an inline
+interpreter program (``python3 - <<``, ``python3 -c`` over 200 characters, ``node -e``), a
+recursive scan of the home or session-transcript folder (``du`` without ``-d0``, ``find`` without
+``-maxdepth``, ``grep -r`` or ``rg``), and a glob over ``*.jsonl`` transcripts. Each refusal names the
+background Workflow. Single-file reads, ``gh`` and short scripts run by path stay admitted.
 """
 
 from __future__ import annotations
@@ -68,6 +76,7 @@ DETACHED_FORM = "nohup <command> > <file> 2>&1 &"
 SHAPE_GUARD = "operator_access_mode_foreground_bash_shape"
 WAIT_GUARD = "operator_access_mode_foreground_wait"
 FETCH_GUARD = "operator_access_mode_foreground_fetch"
+HEAVY_GUARD = "operator_access_mode_foreground_heavy"
 FETCH_TOOLS = frozenset({"WebFetch", "WebSearch"})
 FETCH_REASON = (
     "BLOCKED (foreground fetch): fetching belongs to a background lane or Workflow;"
@@ -434,6 +443,156 @@ def _fetch_stage(stage: str) -> bool:
     return i < len(rest) and rest[i] in {"fetch", "pull", "clone"}
 
 
+HEAVY_HEAD = "BLOCKED (foreground heavy work, OMN-20893): "
+HEAVY_TAIL = (
+    " Hold no inline program or transcript scan in the main session: launch a background Workflow"
+    " that runs it and reports back, or run a script by path; keep the foreground free for the"
+    " operator."
+)
+INLINE_PROGRAM_CHARS = 200
+PRINT_TOOLS = frozenset({"echo", "printf"})  # print the words, never run them
+_INTERPRETER = re.compile(r"^(python[0-9.]*|pypy[0-9.]*)$")
+_NODE = re.compile(r"^(node|nodejs|bun|deno)$")
+_HOME_ROOT = re.compile(
+    r"^(~|\$HOME|\$\{HOME\}|/|/home|/Users|/home/[^/]+|/Users/[^/]+)/*$"
+)
+_PROJECTS = re.compile(
+    r"^(?:(?:~|\$HOME|\$\{HOME\}|/home/[^/]+|/Users/[^/]+)/\.claude/*$|(?:.*/)?\.claude/projects(?:/.*)?$)"
+)
+_NAME_FLAGS = frozenset(
+    {
+        "-name",
+        "-iname",
+        "-path",
+        "-ipath",
+        "-regex",
+        "--include",
+        "--exclude",
+        "-g",
+        "--glob",
+    }
+)
+_GLOB_CHARS = "*?["
+
+
+def _scan_root(path: str) -> bool:
+    """The home folder, a folder above it, or the session-transcript (projects) folder."""
+    if path.endswith("/*") and len(path) > 2:
+        path = path[
+            :-2
+        ]  # a folder glob such as ``dir/*`` scans everything under the folder
+    return bool(_HOME_ROOT.match(path) or _PROJECTS.match(path))
+
+
+def _operands(rest: list[str]) -> list[str]:
+    return [t for t in rest if t != "--" and not t.startswith("-")]
+
+
+def _heredoc(tokens: list[str]) -> bool:
+    return any(t.startswith("<<") and not t.startswith("<<<") for t in tokens)
+
+
+def _interpreter_stage(tokens: list[str]) -> str:
+    """The name of the inline program this command runs, or empty."""
+    if not tokens:
+        return ""
+    name = tokens[0].rsplit("/", 1)[-1]
+    rest = tokens[1:]
+    if name == "uv" and "run" in rest:
+        wrapped = list(rest[rest.index("run") + 1 :])
+        while wrapped and wrapped[0].startswith("-"):
+            wrapped = wrapped[1:]
+        return _interpreter_stage(wrapped)
+    if _NODE.match(name):
+        if any(t in {"-e", "--eval", "-p", "--print"} for t in rest):
+            return f"{name} -e"
+        return ""
+    if not _INTERPRETER.match(name):
+        return ""
+    if _heredoc(rest) or "-" in rest:
+        return f"{name} - <<"
+    for i, token in enumerate(rest):
+        if token == "--":
+            break
+        if re.fullmatch(r"-[A-Za-z]*c", token) and i + 1 < len(rest):
+            if len(rest[i + 1]) > INLINE_PROGRAM_CHARS:
+                return f"{name} -c over {INLINE_PROGRAM_CHARS} chars"
+            break
+    return ""
+
+
+def _recursive_scan(name: str, rest: list[str]) -> str:
+    options = _options(rest)
+    operands = _operands(rest)
+    if name == "du":
+        shallow = any(
+            o in {"-d0", "--max-depth=0"}
+            or (o in {"-d", "--max-depth"} and operands[:1] == ["0"])
+            for o in options
+        )
+        if not shallow and any(_scan_root(t) for t in operands):
+            return "du over the home or transcript folder without -d0"
+    if name == "find":
+        roots: list[str] = []
+        for token in rest:
+            if token.startswith("-") or token in {"!", "(", ")"}:
+                break
+            roots.append(token)
+        if not any(t in {"-maxdepth", "-mindepth"} for t in rest) and any(
+            _scan_root(t) for t in roots
+        ):
+            return "find over the home or transcript folder without -maxdepth"
+    if name in {"grep", "egrep", "fgrep"}:
+        recursive = any(
+            o in {"--recursive", "--dereference-recursive"}
+            or re.fullmatch(r"-[A-Za-z]*[rR][A-Za-z]*", o) is not None
+            for o in options
+        )
+        if recursive and any(_scan_root(t) for t in operands):
+            return "recursive grep over the home or transcript folder"
+    if name == "rg" and any(_scan_root(t) for t in operands):
+        return "rg over the home or transcript folder"
+    return ""
+
+
+def _transcript_glob(tokens: list[str]) -> bool:
+    for i, token in enumerate(tokens):
+        if not token.endswith(".jsonl") or not any(c in token for c in _GLOB_CHARS):
+            continue
+        if i > 0 and tokens[i - 1] in _NAME_FLAGS:
+            continue
+        if i > 0 and tokens[i - 1].startswith(("--include", "--glob")):
+            continue
+        return True
+    return False
+
+
+def heavy_problems(command: str) -> list[str]:
+    """Inline programs, recursive scans of the home or transcript folder, transcript globs."""
+    problems: list[str] = []
+    for stage in scan(command).segments:
+        tokens = _tokens(stage)
+        heredoc = _heredoc(tokens)
+        while tokens and (
+            re.match(r"^[A-Za-z_][A-Za-z_0-9]*=", tokens[0])
+            or tokens[0] in PREFIX_WORDS
+        ):
+            tokens = tokens[1:]
+        if tokens:
+            name = tokens[0].rsplit("/", 1)[-1]
+            found = [] if name in PRINT_TOOLS else [_interpreter_stage(tokens)]
+            if name not in PRINT_TOOLS:
+                found.append(_recursive_scan(name, tokens[1:]))
+                if _transcript_glob(tokens[1:]):
+                    found.append("a glob over *.jsonl session transcripts")
+            for problem in found:
+                if problem and problem not in problems:
+                    problems.append(problem)
+        if heredoc:
+            break  # what follows is the heredoc body, not shell
+    return problems
+
+
 class HandlerForegroundBashGuard:
     """Refuse a main-session Bash call that can prompt, chain or wait."""
 
@@ -466,5 +625,12 @@ class HandlerForegroundBashGuard:
                     WAIT_HEAD + "; ".join(waits) + "." + WAIT_TAIL,
                     WAIT_GUARD,
                     "foreground-wait",
+                )
+            heavy = heavy_problems(request.command)
+            if heavy:
+                return ModelHookVerdict.refuse(
+                    HEAVY_HEAD + "; ".join(heavy) + "." + HEAVY_TAIL,
+                    HEAVY_GUARD,
+                    "foreground-heavy",
                 )
         return ModelHookVerdict.allow()

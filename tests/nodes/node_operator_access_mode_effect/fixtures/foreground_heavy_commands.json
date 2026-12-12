@@ -1,0 +1,38 @@
+{
+  "_comment": "OMN-20893. Commands of the 2026-12-03 ~14:10Z orchestrator main-session incident (reconstructed from the operator brief: inline python heredocs scanning every session transcript, a recursive grep over the projects folder, default timeout), plus the forms that must keep passing.",
+  "refused": [
+    {"id": "python-heredoc-scan", "command": "python3 - <<'PY'\nimport glob, json\nfor p in glob.glob('~/.claude/projects/*/*.jsonl'):\n    for line in open(p):\n        json.loads(line)\nPY"},
+    {"id": "python-heredoc-bare", "command": "python3 <<'PY'\nprint(1)\nPY"},
+    {"id": "python-c-long", "command": "python3 -c \"import glob,json\nfor p in glob.glob('~/.claude/projects/x/y.jsonl'):\n    for line in open(p):\n        d = json.loads(line)\n        if 'tool_use' in line:\n            print(p, len(line), d.get('type'), d.get('timestamp'), d.get('sessionId'))\n\""},
+    {"id": "uv-run-python-heredoc", "command": "uv run python - <<'PY'\nprint(1)\nPY"},
+    {"id": "node-e", "command": "node -e \"console.log(1)\""},
+    {"id": "grep-recursive-projects", "command": "grep -rn session_id ~/.claude/projects"},
+    {"id": "grep-recursive-home", "command": "grep -r token $HOME"},
+    {"id": "grep-capital-r-projects", "command": "grep -R foo ~/.claude/projects/-data-omninode"},
+    {"id": "rg-home", "command": "rg tool_use ~"},
+    {"id": "rg-projects", "command": "rg tool_use ~/.claude/projects"},
+    {"id": "du-home", "command": "du -sh ~/*"},
+    {"id": "du-home-root", "command": "du -h /home"},
+    {"id": "du-projects", "command": "du -h ~/.claude/projects"},
+    {"id": "find-home", "command": "find ~ -name '*.log'"},
+    {"id": "find-projects", "command": "find ~/.claude/projects -type f"},
+    {"id": "glob-jsonl", "command": "wc -l ~/.claude/projects/-data-omninode/*.jsonl"},
+    {"id": "glob-jsonl-cat", "command": "cat ~/.claude/projects/*/*.jsonl"}
+  ],
+  "admitted": [
+    {"id": "single-file-read", "command": "cat ~/.claude/projects/-data-omninode/0123.jsonl"},
+    {"id": "single-file-wc", "command": "wc -l notes.txt"},
+    {"id": "gh-pr-list", "command": "gh pr list --repo OmniNode-ai/omnimarket"},
+    {"id": "short-script-by-path", "command": "python3 scripts/check_one.py --ticket OMN-20893"},
+    {"id": "python-c-short", "command": "python3 -c \"print(1)\""},
+    {"id": "du-summary-home", "command": "du -d0 -h ~"},
+    {"id": "du-repo-dir", "command": "du -sh src/omnimarket"},
+    {"id": "find-maxdepth-home", "command": "find ~ -maxdepth 1 -name '*.md'"},
+    {"id": "find-in-repo", "command": "find src -name '*.py'"},
+    {"id": "grep-one-file", "command": "grep -n tool_use ~/.claude/projects/-data-omninode/0123.jsonl"},
+    {"id": "grep-recursive-repo", "command": "grep -rn OMN-20893 src tests"},
+    {"id": "rg-repo", "command": "rg OMN-20893 src"},
+    {"id": "echo-text-about-node", "command": "echo node -e is refused"},
+    {"id": "git-log", "command": "git -C ~/repo log --oneline -5"}
+  ]
+}
