@@ -27,6 +27,7 @@ on:
       - src/omnimarket/nodes/node_onex_installer_render_compute/**
       - src/omnimarket/nodes/node_onex_update_effect/**
       - tests/ci/test_omninode_onex_install_sh_omn25070.py
+      - tests/e2e/test_setup_packaged_journey.py
       - .github/workflows/onex-installer.yml
   workflow_dispatch:
 
@@ -56,6 +57,15 @@ jobs:
         run: |
           uv build --wheel --out-dir "$RUNNER_TEMP/onex-wheel" packages/omninode-onex
           uv build --wheel --out-dir "$RUNNER_TEMP/onex-wheel" .
+      - name: The curl installer installs the same release the manifest pins (OMN-25070 AC4)
+        shell: bash
+        run: |
+          wheel="$(ls "$RUNNER_TEMP"/onex-wheel/omninode_onex-*.whl)"
+          market="$(ls "$RUNNER_TEMP"/onex-wheel/omnimarket-*.whl)"
+          PYTHONPATH="$PWD" ONEX_TEST_ONEX_WHEEL="$wheel" ONEX_E2E_REQUIRE_COMPLETE=1 \
+            uvx --python 3.12 --find-links "$RUNNER_TEMP/onex-wheel" --with "$market" --with pytest \
+            pytest -o addopts="" --noconftest -p no:cacheprovider -q -rs \
+            tests/e2e/test_setup_packaged_journey.py -k "curl_installer_same_release"
       - name: Run the installer tests
         shell: bash
         run: |
@@ -83,6 +93,15 @@ jobs:
         run: |
           uv build --wheel --out-dir "$RUNNER_TEMP/onex-wheel" packages/omninode-onex
           uv build --wheel --out-dir "$RUNNER_TEMP/onex-wheel" .
+      - name: The curl installer installs the same release the manifest pins (OMN-25070 AC4)
+        shell: bash
+        run: |
+          wheel="$(ls "$RUNNER_TEMP"/onex-wheel/omninode_onex-*.whl)"
+          market="$(ls "$RUNNER_TEMP"/onex-wheel/omnimarket-*.whl)"
+          PYTHONPATH="$PWD" ONEX_TEST_ONEX_WHEEL="$wheel" ONEX_E2E_REQUIRE_COMPLETE=1 \
+            uvx --python 3.12 --find-links "$RUNNER_TEMP/onex-wheel" --with "$market" --with pytest \
+            pytest -o addopts="" --noconftest -p no:cacheprovider -q -rs \
+            tests/e2e/test_setup_packaged_journey.py -k "curl_installer_same_release"
       - name: Run the installer tests
         shell: bash
         run: |
@@ -110,6 +129,15 @@ jobs:
         run: |
           uv build --wheel --out-dir "$RUNNER_TEMP/onex-wheel" packages/omninode-onex
           uv build --wheel --out-dir "$RUNNER_TEMP/onex-wheel" .
+      - name: The curl installer installs the same release the manifest pins (OMN-25070 AC4)
+        shell: bash
+        run: |
+          wheel="$(ls "$RUNNER_TEMP"/onex-wheel/omninode_onex-*.whl)"
+          market="$(ls "$RUNNER_TEMP"/onex-wheel/omnimarket-*.whl)"
+          PYTHONPATH="$PWD" ONEX_TEST_ONEX_WHEEL="$wheel" ONEX_E2E_REQUIRE_COMPLETE=1 \
+            uvx --python 3.12 --find-links "$RUNNER_TEMP/onex-wheel" --with "$market" --with pytest \
+            pytest -o addopts="" --noconftest -p no:cacheprovider -q -rs \
+            tests/e2e/test_setup_packaged_journey.py -k "curl_installer_same_release"
       - name: Run the installer tests
         shell: bash
         run: |

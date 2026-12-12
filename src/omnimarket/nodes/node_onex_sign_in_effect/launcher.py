@@ -105,10 +105,13 @@ def _runs_signed_out(args: Sequence[str], group: click.Group) -> bool:
 def _gate_applies() -> bool:
     """Whether the contract requires a cloud sign-in for local commands; unreadable means yes."""
     from omnimarket.nodes.node_onex_sign_in_effect.handlers.sign_in_settings import (
+        account_optional_for_local_use,
         read_sign_in_settings,
     )
 
     try:
+        if account_optional_for_local_use():
+            return False
         return read_sign_in_settings().require_cloud_sign_in_for_local_commands
     except Exception:  # fail closed: a contract that cannot be read keeps the gate on
         return True
