@@ -41,6 +41,7 @@ def read_only_cwd(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[P
 
 def _overlay(**over: object) -> ModelDeliveryOverlay:
     raw = yaml.safe_load((_NODE / "overlay.example.yaml").read_text(encoding="utf-8"))
+    raw["ledger"] = {**raw["ledger"], "dedupe_reader": ""}
     raw.update(over)
     return ModelDeliveryOverlay.model_validate(raw)
 
