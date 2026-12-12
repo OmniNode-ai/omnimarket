@@ -102,6 +102,35 @@ def test_the_identity_is_put_back_once_the_lane_is_resolved(
     assert os.environ["KAFKA_SASL_PASSWORD"] == "prior-value"
 
 
+def test_the_pinned_infra_sees_the_mapping_identity_in_the_process_environment_during_the_build(
+    config_root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import os
+
+    from omnibase_infra.handlers import lane_kafka_event_bus_config as infra_config
+
+    monkeypatch.delenv("ONEX_WORKSPACE_CONFIG_ROOT", raising=False)
+    monkeypatch.delenv("KAFKA_SASL_USERNAME", raising=False)
+    monkeypatch.delenv("KAFKA_SASL_PASSWORD", raising=False)
+    monkeypatch.setenv("OMNI_HOME", str(tmp_path / "empty"))
+    seen: dict[str, str | None] = {}
+    real = infra_config.lane_event_bus_config
+
+    def spy(selection: object, transport: object) -> object:
+        seen["username"] = os.environ.get("KAFKA_SASL_USERNAME")
+        seen["password"] = os.environ.get("KAFKA_SASL_PASSWORD")
+        return real(selection, transport)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(infra_config, "lane_event_bus_config", spy)
+    env = {
+        "OMNI_HOME": str(tmp_path / "empty"),
+        "KAFKA_SASL_USERNAME": "reader",
+        "KAFKA_SASL_PASSWORD": SECRET,
+    }
+    resolve_bus_session_config(_route(config_root), env)
+    assert seen == {"username": "reader", "password": SECRET}
+
+
 def test_control_no_declared_root_and_none_in_the_environment_refuses_naming_the_declaration(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
