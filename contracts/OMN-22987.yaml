@@ -2,6 +2,7 @@ schema_version: 1.0.0
 ticket_id: OMN-22987
 title: The friction rollup unit and its timer move into the omnimarket friction rollup node with parity on a recorded day
 summary: node_friction_rollup_compute gains a recorded-day parity test against the old unit's rollup with a planted-divergence control, and the unit's timer becomes node_friction_rollup_tick_effect, which runs the compute node with the node's own class rules and writes the same reports and STATUS row.
+delivers: [AC1, AC3]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
