@@ -146,6 +146,10 @@ def _run(
 
     monkeypatch.setattr(cli_delegation, "_switch", save_guard)
     monkeypatch.setattr(cli_delegation, "delegation_switch_enabled", lambda: guard)
+    # The restore path compares the saved switch, which `_switch` stands in for.
+    monkeypatch.setattr(
+        cli_delegation, "saved_delegation_switch_enabled", lambda: guard
+    )
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     (tmp_path / "home").mkdir(exist_ok=True)
     work = tmp_path / "a work folder"
