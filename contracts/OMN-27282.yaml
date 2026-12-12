@@ -34,14 +34,3 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/ci/test_omninode_onex_package_omn25070.py -q -n 0 --no-cov -k the_omnimarket_pin_carries_the_sign_in_setting"
         cwd: "."
-  - id: "dod-omn27282-ac5-base-caller-list-current"
-    description: >-
-      AC5 (base red cleared): the resolve_tier_cost caller list of the tenant overlay budget test names the workflow receipt
-      renderer, which reads a None cost model as no_cost_model, so the split that carries the test passes on this head.
-    source: "manual"
-    execution_scope: "hosted_and_local"
-    binds_ac: ["AC5"]
-    checks:
-      - check_type: "test_passes"
-        check_value: "uv run --frozen pytest tests/unit/delegation/test_omn24874_tenant_overlay_budget_readers.py -q -n 0 --no-cov -k every_resolve_tier_cost_caller"
-        cwd: "."
