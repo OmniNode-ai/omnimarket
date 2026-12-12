@@ -450,6 +450,22 @@ settable_settings:
     key: hosts.{name}.cap
     path: hosts/[name={name}]/cap
     document_model: "omnimarket.models.overlay_keys.model_overlay_documents:ModelLabHostsOverlay"
+  # OMN-23331: the dev lane host the delegation events defect scan reads delegation_events from. A scheduled unit carries only the
+  # variables set where it was installed, so the host rides in the overlay document the store holds. The store record already holds
+  # the other keys of the document; this key alone is set, and an empty value is refused by the overlay model. A name, no secret.
+  # The scan's whole overlay document, set once when the store holds no record of it (the overlay file only bootstraps); ``events_source.ssh_host`` below then moves the host alone.
+  - overlay_id: node_delegation_events_defect_scan_effect
+    loader_asserted: false
+    key: scan
+    path: scan
+    document_model: "omnimarket.nodes.node_delegation_events_defect_scan_effect.overlay:ModelDefectScanEffectOverlay"
+    first_document: {}
+    whole_document: true
+  - overlay_id: node_delegation_events_defect_scan_effect
+    loader_asserted: false
+    key: events_source.ssh_host
+    path: events_source/ssh_host
+    document_model: "omnimarket.nodes.node_delegation_events_defect_scan_effect.overlay:ModelDefectScanEffectOverlay"
   # OMN-21344: the code budget overlay (per-class call budgets, sizing rules, local input ceilings). The packaged routing ladder takes each
   # local rung's input window from its ``input_ceilings`` and the delegation request path reads it from the store only, so a store with no
   # record of this overlay drops every local rung (tier ``local`` empty) and a placed backend naming ``local-coder`` is refused (OMN-19215).
