@@ -287,7 +287,13 @@ def _assert_refusal_names_what_the_customer_needs(
     assert refusal.backend_ref == backend_ref
     assert refusal.remediation
     assert refusal.remediation in refusal.message
-    assert credential_ref in refusal.message
+    if reason is EnumLocalCredentialRefusalReason.CREDENTIAL_REJECTED:
+        # OMN-18925: the rejected-key line crosses the receipt sanitizer, which
+        # withholds a message naming the reference; the typed field carries it.
+        assert credential_ref not in refusal.message
+        assert "key_rejected" in refusal.message
+    else:
+        assert credential_ref in refusal.message
     assert refusal.retryable is False
     return refusal
 
