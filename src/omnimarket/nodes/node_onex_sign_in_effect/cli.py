@@ -180,8 +180,15 @@ def sign_in_required() -> bool:
 
     The beta and 0.0.2 onward use that screen. Older stable installs keep their
     existing startup behavior. A version that cannot be read asks for a sign-in:
-    the rule fails closed (OMN-25070 amendment 8).
+    the rule fails closed (OMN-25070 amendment 8). The settings-store flag
+    ``account_optional_for_local_use`` (OMN-27470) turns the gate off: local use needs no account.
     """
+    from omnimarket.nodes.node_onex_sign_in_effect.handlers.sign_in_settings import (
+        account_optional_for_local_use,
+    )
+
+    if account_optional_for_local_use():
+        return False
     try:
         version = Version(metadata.version(_ONEX_PACKAGE))
     except (metadata.PackageNotFoundError, InvalidVersion):
