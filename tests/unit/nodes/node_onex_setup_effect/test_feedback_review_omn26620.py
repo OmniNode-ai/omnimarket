@@ -15,6 +15,7 @@ from typing import cast
 
 import pytest
 from rich.text import Text
+from textual.notifications import Notification
 from textual.pilot import Pilot
 from textual.widgets import Static
 from textual.widgets._toast import Toast
@@ -94,6 +95,16 @@ async def test_the_dashboard_key_says_how_it_went(
         assert the_app._driver is not None
         monkeypatch.setattr(the_app._driver, "write", written.append)
         the_app.clear_notifications()
+        # Textual times a toast from when it is raised, not drawn, so a runner
+        # starved past its lifetime never draws it: keep each toast as it is put up
+        raised: list[str] = []
+        put_up = the_app.put_up_toast
+
+        def _keep(note: Notification) -> None:
+            raised.append(f"{note.title} {note.message}")
+            put_up(note)
+
+        monkeypatch.setattr(the_app, "put_up_toast", _keep)
 
         await pilot.press("s")
         the_app.app_focus = False  # the user looks elsewhere while it runs
@@ -119,6 +130,7 @@ async def test_the_dashboard_key_says_how_it_went(
                 break
             await pilot.pause(0.1)
             said = _toasts(the_app).strip()
+        said = said or " ".join(raised).strip()
 
         assert ("✓" in said) is not fail, said
         assert said, "no toast"
