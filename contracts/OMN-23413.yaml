@@ -745,3 +745,22 @@ dod_evidence:
     check_value: uv run pytest src/omnimarket/nodes/node_hook_delegate_effect/tests/test_prompt_routing_rows_ac53.py
       src/omnimarket/nodes/node_hook_delegate_effect/tests/test_routing_log.py -q --no-cov -n 0 -p no:randomly
     cwd: .
+- id: dod-omn23413-hook-migration-rollback
+  description: A working customer prompt hook retires the earlier registration. A failed
+    recheck preserves user settings and reports incomplete rollback. Failed migration
+    restores the saved switch even under a shell override. These isolated cases require
+    the packaged customer assets and the Claude CLI for local plugin management.
+  source: manual
+  execution_scope: hosted_and_local
+  binds_ac:
+  - AC6
+  checks:
+  - check_type: test_passes
+    check_value: >-
+      env ONEX_E2E_REQUIRE_COMPLETE=1 uv run pytest
+      tests/e2e/test_setup_claude_hook_component.py::test_delegation_on_retires_the_earlier_setup_only_for_a_working_onex_hook
+      tests/e2e/test_setup_claude_hook_component.py::test_delegation_on_keeps_the_earlier_setup_when_the_onex_plugin_fails_its_recheck
+      tests/e2e/test_setup_claude_hook_component.py::test_failed_migration_restores_saved_switch_under_shell_override
+      tests/e2e/test_setup_claude_hook_component.py::test_a_rollback_that_cannot_reinstall_the_earlier_plugin_restores_the_rest
+      -q --no-cov -n 0 -p no:randomly
+    cwd: .
