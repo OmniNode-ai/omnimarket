@@ -13,7 +13,6 @@ BEGIN;
 
 DO $omn27064_drop_stale_views$
 DECLARE
-    v_view TEXT;
     v_dependents TEXT;
 BEGIN
     -- to_regclass() raises (it does not return NULL) for a schema the role cannot use, so the schema privilege is
@@ -39,32 +38,69 @@ BEGIN
         RETURN;
     END IF;
 
-    FOREACH v_view IN ARRAY ARRAY[
-        'projection_delegation_summary',
-        'projection_delegation_model_routing',
-        'projection_delegation_quality_gate',
-        'projection_delegation_token_usage'
-    ]
-    LOOP
-        IF to_regclass('public.' || v_view) IS NULL THEN
-            CONTINUE;
-        END IF;
-
+    IF to_regclass('public.projection_delegation_summary') IS NOT NULL THEN
         SELECT string_agg(DISTINCT dependent.oid::regclass::text, ', ')
           INTO v_dependents
           FROM pg_catalog.pg_depend dep
           JOIN pg_catalog.pg_rewrite rewrite ON rewrite.oid = dep.objid
           JOIN pg_catalog.pg_class dependent ON dependent.oid = rewrite.ev_class
-         WHERE dep.refobjid = to_regclass('public.' || v_view)
+         WHERE dep.refobjid = to_regclass('public.projection_delegation_summary')
            AND dep.classid = 'pg_catalog.pg_rewrite'::regclass
            AND dependent.oid <> dep.refobjid;
         IF v_dependents IS NOT NULL THEN
-            RAISE EXCEPTION 'OMN-27064: % has dependent relations (%); drop or rebuild them first, this migration never uses CASCADE',
-                v_view, v_dependents;
+            RAISE EXCEPTION 'OMN-27064: projection_delegation_summary has dependent relations (%); drop or rebuild them first, this migration never uses CASCADE',
+                v_dependents;
         END IF;
+        DROP VIEW public.projection_delegation_summary;
+    END IF;
 
-        EXECUTE format('DROP VIEW public.%I', v_view);
-    END LOOP;
+    IF to_regclass('public.projection_delegation_model_routing') IS NOT NULL THEN
+        SELECT string_agg(DISTINCT dependent.oid::regclass::text, ', ')
+          INTO v_dependents
+          FROM pg_catalog.pg_depend dep
+          JOIN pg_catalog.pg_rewrite rewrite ON rewrite.oid = dep.objid
+          JOIN pg_catalog.pg_class dependent ON dependent.oid = rewrite.ev_class
+         WHERE dep.refobjid = to_regclass('public.projection_delegation_model_routing')
+           AND dep.classid = 'pg_catalog.pg_rewrite'::regclass
+           AND dependent.oid <> dep.refobjid;
+        IF v_dependents IS NOT NULL THEN
+            RAISE EXCEPTION 'OMN-27064: projection_delegation_model_routing has dependent relations (%); drop or rebuild them first, this migration never uses CASCADE',
+                v_dependents;
+        END IF;
+        DROP VIEW public.projection_delegation_model_routing;
+    END IF;
+
+    IF to_regclass('public.projection_delegation_quality_gate') IS NOT NULL THEN
+        SELECT string_agg(DISTINCT dependent.oid::regclass::text, ', ')
+          INTO v_dependents
+          FROM pg_catalog.pg_depend dep
+          JOIN pg_catalog.pg_rewrite rewrite ON rewrite.oid = dep.objid
+          JOIN pg_catalog.pg_class dependent ON dependent.oid = rewrite.ev_class
+         WHERE dep.refobjid = to_regclass('public.projection_delegation_quality_gate')
+           AND dep.classid = 'pg_catalog.pg_rewrite'::regclass
+           AND dependent.oid <> dep.refobjid;
+        IF v_dependents IS NOT NULL THEN
+            RAISE EXCEPTION 'OMN-27064: projection_delegation_quality_gate has dependent relations (%); drop or rebuild them first, this migration never uses CASCADE',
+                v_dependents;
+        END IF;
+        DROP VIEW public.projection_delegation_quality_gate;
+    END IF;
+
+    IF to_regclass('public.projection_delegation_token_usage') IS NOT NULL THEN
+        SELECT string_agg(DISTINCT dependent.oid::regclass::text, ', ')
+          INTO v_dependents
+          FROM pg_catalog.pg_depend dep
+          JOIN pg_catalog.pg_rewrite rewrite ON rewrite.oid = dep.objid
+          JOIN pg_catalog.pg_class dependent ON dependent.oid = rewrite.ev_class
+         WHERE dep.refobjid = to_regclass('public.projection_delegation_token_usage')
+           AND dep.classid = 'pg_catalog.pg_rewrite'::regclass
+           AND dependent.oid <> dep.refobjid;
+        IF v_dependents IS NOT NULL THEN
+            RAISE EXCEPTION 'OMN-27064: projection_delegation_token_usage has dependent relations (%); drop or rebuild them first, this migration never uses CASCADE',
+                v_dependents;
+        END IF;
+        DROP VIEW public.projection_delegation_token_usage;
+    END IF;
 END
 $omn27064_drop_stale_views$;
 

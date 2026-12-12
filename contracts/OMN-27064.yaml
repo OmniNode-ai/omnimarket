@@ -38,6 +38,17 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/nodes/test_delegation_dashboard_views_stale_shape_omn27064.py tests/nodes/test_inference_response_rekeyed_replay_omn27064.py -q --no-cov"
         cwd: "."
+  - id: "dod-omn27064-static-relation-targets"
+    description: >-
+      Both predecessor migrations name every relation they alter or drop as a literal, and the inference-response table
+      carries an ownership declaration, so the application SQL gate in omnibase_infra can prove their targets.
+    source: "manual"
+    binds_ac: ["AC3"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/test_delegation_dashboard_views_stale_shape_omn27064.py tests/nodes/test_inference_response_rekeyed_replay_omn27064.py tests/test_omn27064_predecessor_static_targets.py -q --no-cov"
+        cwd: "."
   - id: "dod-omn27064-integration-proof"
     description: >-
       On a lab host, at the pushed sha, the stale-shape migration tests run on a scratch Postgres (hosted CI holds no lab

@@ -15,12 +15,10 @@ BEGIN;
 
 DO $omn27064_inference_response_rekeyed$
 DECLARE
-    v_table CONSTANT TEXT := 'public.projection_delegation_inference_response_text';
-    v_check CONSTANT TEXT := 'projection_delegation_inference_response_te_singleton_key_check';
     v_holds_data BOOLEAN;
 BEGIN
     IF to_regclass('platform_catalog.schema_migrations') IS NULL
-       OR to_regclass(v_table) IS NULL THEN
+       OR to_regclass('public.projection_delegation_inference_response_text') IS NULL THEN
         RAISE NOTICE 'OMN-27064: no migration ledger or no table; nothing to do';
         RETURN;
     END IF;
@@ -36,7 +34,7 @@ BEGIN
 
     IF NOT EXISTS (
         SELECT 1 FROM pg_catalog.pg_attribute
-        WHERE attrelid = v_table::regclass AND attname = 'tenant_id' AND NOT attisdropped
+        WHERE attrelid = 'public.projection_delegation_inference_response_text'::regclass AND attname = 'tenant_id' AND NOT attisdropped
     ) THEN
         RAISE NOTICE 'OMN-27064: table is not re-keyed per tenant; 0001 applies as written';
         RETURN;
@@ -48,7 +46,7 @@ BEGIN
           AND (provisioned OR recent_responses <> '[]'::jsonb OR latest_generated_text <> '')
     ) INTO v_holds_data;
     IF v_holds_data THEN
-        RAISE EXCEPTION 'OMN-27064: the row keyed omninode in % holds data; replaying 0001 and 0002 would collide with it. This needs a data ruling and the migration refuses to guess.', v_table;
+        RAISE EXCEPTION 'OMN-27064: the row keyed omninode in % holds data; replaying 0001 and 0002 would collide with it. This needs a data ruling and the migration refuses to guess.', 'public.projection_delegation_inference_response_text';
     END IF;
 
     DELETE FROM public.projection_delegation_inference_response_text
@@ -56,9 +54,12 @@ BEGIN
 
     IF NOT EXISTS (
         SELECT 1 FROM pg_catalog.pg_constraint
-        WHERE conrelid = v_table::regclass AND conname = v_check
+        WHERE conrelid = 'public.projection_delegation_inference_response_text'::regclass
+          AND conname = 'projection_delegation_inference_response_te_singleton_key_check'
     ) THEN
-        EXECUTE format('ALTER TABLE %s ADD CONSTRAINT %I CHECK (singleton_key IS NOT NULL)', v_table, v_check);
+        ALTER TABLE public.projection_delegation_inference_response_text
+            ADD CONSTRAINT projection_delegation_inference_response_te_singleton_key_check
+            CHECK (singleton_key IS NOT NULL);
     END IF;
 END
 $omn27064_inference_response_rekeyed$;
