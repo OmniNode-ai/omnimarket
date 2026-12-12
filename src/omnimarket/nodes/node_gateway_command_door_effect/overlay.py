@@ -76,11 +76,33 @@ class ModelCommandDoorOverlay(BaseModel):
         return self
 
 
+def closed_overlay() -> ModelCommandDoorOverlay:
+    """The door's declared default: no tenant and no key, so it refuses every token (queue bounds from the contract).
+
+    Built without validation on purpose: a stored document must carry a key and a tenant, the closed default carries none.
+    """
+    claims = ModelClaimsOverlay.model_construct(
+        verifier="lab-jwks",
+        issuer="closed",
+        audience="gateway-attach",
+        algorithms=("ES256",),
+        jwks_keys=(),
+        max_lifetime_seconds=900,
+    )
+    return ModelCommandDoorOverlay.model_construct(
+        claims=claims,
+        tenants=(),
+        limits=ModelCommandLimits.model_validate(contract_limits()),
+    )
+
+
 def load_overlay(
     environ: Mapping[str, str] | None = None,
     *,
     explicit: object | None = None,
     store: ProtocolOverlayStore | None = None,
+    default: ModelCommandDoorOverlay | None = None,
+    files: bool = True,
 ) -> ModelCommandDoorOverlay:
     env = os.environ if environ is None else environ
     if store is None and env.get(KIND_INPUT, "").strip():
@@ -92,6 +114,8 @@ def load_overlay(
         explicit=explicit,
         file_env=OVERLAY_FILE_ENV,
         store=store,
+        default=default,
+        files=files,
     )
 
 
@@ -100,6 +124,7 @@ __all__ = [
     "OVERLAY_FILE_ENV",
     "ModelCommandDoorOverlay",
     "ModelCommandLimits",
+    "closed_overlay",
     "contract_limits",
     "load_overlay",
 ]

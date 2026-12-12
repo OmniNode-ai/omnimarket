@@ -64,3 +64,11 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/nodes/node_gateway_command_door_effect/test_ci_gates_hold.py -q --no-cov"
         cwd: "."
+  - id: "dod-omn27128-closed-default-no-overlay-file"
+    description: "The door's mount factory loads its overlay with an explicit closed default (no tenant, no key), so it needs no overlay file and refuses every token until the settings store holds the document."
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_gateway_command_door_effect/test_settings_contract_defaults.py tests/unit/nodes/node_overlay_main_load_check_effect/test_http_mount_overlay_check.py -q --no-cov"
+        cwd: "."

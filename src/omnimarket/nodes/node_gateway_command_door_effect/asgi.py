@@ -37,6 +37,7 @@ from omnimarket.nodes.node_gateway_command_door_effect.models.model_command_door
 )
 from omnimarket.nodes.node_gateway_command_door_effect.overlay import (
     ModelCommandDoorOverlay,
+    closed_overlay,
     load_overlay,
 )
 from omnimarket.nodes.node_gateway_command_door_effect.store import CommandStore
@@ -224,7 +225,7 @@ def create_app(
 ) -> CommandDoorApp | UnconfiguredApp:
     """The factory the contract's `http_mount` names; with no arguments everything comes from the overlay."""
     try:
-        loaded = overlay or load_overlay(environ)
+        loaded = overlay or load_overlay(environ, default=closed_overlay(), files=False)
     except NodeOverlayNotFoundError:
         return UnconfiguredApp()
     prefix, ceiling = mount_ceiling()
