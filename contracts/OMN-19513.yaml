@@ -279,7 +279,6 @@ dod_evidence:
     checks:
       - check_type: "command"
         check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-19513-batch --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/test_omn19513_claude_hook_events_real_postgres.py -m integration -k 'batches_read_back or twice_in_one_batch' -q --no-cov"
-    binds_ac: []
   - id: "dod-omn19513-ac14-hosted-real-postgres"
     description: "AC14: run the batch writer's real-Postgres tests on the hosted runner's Postgres; the test file is absent at the merge base, so the control fails there."
     source: "manual"

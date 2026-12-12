@@ -71,6 +71,8 @@ class _ProjectionDatabase:
         pass
 
     async def execute(self, query: str, *params: Any) -> list[dict[str, Any]]:
+        if query == writer_module._INSERT_EVENTS_BATCH:
+            return self._insert_batch(query, params[0])
         if query != writer_module._INSERT_EVENT:
             return []
         sql = query.replace("omninode_internal.", "")
@@ -86,6 +88,34 @@ class _ProjectionDatabase:
             for value in params
         )
         return [dict(row) for row in self.connection.execute(sql, bound)]
+
+    def _insert_batch(self, query: str, document: str) -> list[dict[str, Any]]:
+        """Run the batch statement's own conflict clause once per document row."""
+        tail = query[query.index("ON CONFLICT") :]
+        tail = tail.replace("(xmax = 0)", "1")
+        columns = writer_module._EVENT_COLUMNS
+        sql = (
+            "INSERT INTO claude_hook_events AS existing ("
+            + ", ".join(columns)
+            + ", ingested_at) VALUES ("
+            + ", ".join("?" for _ in columns)
+            + ", CURRENT_TIMESTAMP) "
+            + tail
+        )
+        returned: list[dict[str, Any]] = []
+        for row in json.loads(document):
+            bound = tuple(
+                json.dumps(row[name])
+                if isinstance(row[name], list | dict)
+                else str(row[name])
+                if row[name] is not None
+                else None
+                for name in columns
+            )
+            returned.extend(
+                dict(found) for found in self.connection.execute(sql, bound)
+            )
+        return returned
 
 
 class _Cursor:
