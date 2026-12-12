@@ -170,6 +170,16 @@ settable_settings:
     document_model: "omnimarket.nodes.node_work_ledger_reader_effect.models:ModelReaderOverlay"
     first_document: {}
     whole_document: true
+  # OMN-21947: the work-ledger parity receipt writer's database login (host, database, db_user and the secret store reference of
+  # the password). The record holds the reference only, never the password. The writer's required keys have no default, so the value
+  # is the whole document, and the first set creates the record.
+  - overlay_id: node_work_ledger_parity_receipt_dsn
+    loader_asserted: false
+    key: login
+    path: login
+    document_model: "omnimarket.nodes.node_work_ledger_parity_receipt_effect.models.model_parity_receipt:ModelParityReceiptDsnDocument"
+    first_document: {}
+    whole_document: true
   - overlay_id: node_branch_deploy_command_effect
     loader_asserted: false
     key: deploy_command
