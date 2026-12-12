@@ -670,7 +670,9 @@ def _resolved_on_path(path: str, names: set[str], cwd: Path) -> set[str]:
         done = _run(
             ["/bin/sh", "-c", 'command -v "$1"', "sh", name], {"PATH": path}, cwd
         )
-        if done.returncode == 0 and done.stdout.strip():
+        # `command -v` also answers for shell builtins and keywords, whatever PATH is;
+        # only a path counts as resolved through PATH.
+        if done.returncode == 0 and done.stdout.strip().startswith("/"):
             resolved.add(name)
     return resolved
 

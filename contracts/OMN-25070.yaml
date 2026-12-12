@@ -474,12 +474,18 @@ dod_evidence:
       overlay test that names every admitted template. At the merge base the overlay has six templates, not eight,
       so the check fails there. The installs themselves (AC1 no_git_install, AC2 customer_launchers_only, AC3
       one_package_uv_and_pipx) need the candidate wheel in ONEX_TEST_ONEX_WHEEL and skip without it; they run in the
-      onex installer workflow on each launch platform and on Linux x86_64 for AC3, cited in the pull request.
+      onex installer workflow on each launch platform, AC3 included, cited in the pull request. The second check runs
+      the AC3 judge tests, which need no wheel; an unmanifested OmniNode distribution or entry point fails the judge,
+      and the pipx pin is the recorded version. Those tests are new on this branch, so the selection picks none at the
+      merge base and the check fails there.
     source: manual
     binds_ac: [AC3]
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest -q --no-cov tests/nodes/node_release_candidate_verify_effect/test_golden_chain_release_candidate_verify.py -k admitted_launcher_templates
+        cwd: ${OMNI_HOME}/omnimarket
+      - check_type: test_passes
+        check_value: uv run --frozen pytest -q --no-cov tests/e2e/test_setup_packaged_journey.py -k "test_ac3_"
         cwd: ${OMNI_HOME}/omnimarket
   - id: dod-omn25070-a8-sign-in-every-command
     description: Amendment 8 (2026-12-08), every onex command needs a sign-in. The check runs the launcher tests
