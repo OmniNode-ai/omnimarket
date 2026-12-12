@@ -1,0 +1,39 @@
+schema_version: 1.0.0
+ticket_id: OMN-27484
+title: "A session recovery orchestrator node renders one bounded block of in-force holds, rulings, asks, promises and unruled captures with a reviewed trailer"
+summary: "node_session_recovery_orchestrator: contract fields window, budget_tokens, deadline_ms and priority, a pure renderer handler, the mandatory and discretionary budget contract, the reviewed trailer, and the ledger index rollup mode of the 2026-12-12 operator addition."
+delivers: [AC1]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn27484-recovery-block
+    statement: The recovery block holds every in-force item of the window by stamp, none of the closed ones, holds mandatory stamps under the budget and ends with the reviewed trailer.
+    acceptance:
+      - id: AC1
+        statement: "AC1: on a fixture ledger the block contains every in-force HOLD, RULING, OPERATOR-CONSENT, open question, overdue pending and conditional promise and unruled capture of the window by stamp and none of the closed, released, expired or superseded; over budget the discretionary kinds are cut to counts and every mandatory stamp stays; the trailer passes the operator-ruling --reviewed validator unchanged -- falsifier: uv run pytest tests/nodes/node_session_recovery_orchestrator -q"
+evidence_requirements:
+  - kind: tests
+    description: The recovery orchestrator tests pass at the pushed head.
+    command: uv run --frozen pytest tests/nodes/node_session_recovery_orchestrator -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn27484-recovery-block-tests
+    description: 'On a fixture ledger the block holds the in-force HOLD, RULING, CONSENT, open question, overdue, pending and conditional promise and unruled captures by stamp, and none of the released, expired, superseded, answered or kept ones; at a 400-token budget the claims are cut to a counted line and every mandatory stamp stays; 2000 mandatory captures stay under the hard limit with the drops counted by kind; the trailer range is accepted for captured ids and refused for an unknown or reversed one; index mode gives one entry per row and at most 60 rollup lines with one lookup command.'
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_session_recovery_orchestrator -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn27484-integration-proof
+    description: On a lab host, at the pushed sha, the recovery orchestrator tests pass outside the lane's own tree. It binds no acceptance criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27484 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_session_recovery_orchestrator -q --no-cov -n 0 -p no:randomly
+        cwd: .

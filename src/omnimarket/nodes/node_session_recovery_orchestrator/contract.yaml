@@ -1,0 +1,83 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# ONEX Node Contract - Session Recovery Orchestrator (OMN-27484, plan task RC.6, mechanism OMN-27478)
+#
+# One recovery request in (the ledger text, the queued outbox rows, the captured operator prompts, the live
+# lanes), one bounded block out. The block lists every in-force HOLD, RULING, OPERATOR-CONSENT, open question
+# to the operator, overdue, pending or conditional promise and unruled capture of the window by stamp, and none
+# of the closed, released, expired or superseded. It ends with the compaction trailer that
+# `operator-ruling --reviewed` validates. The synchronous phase writes no ledger row.
+#
+# The second operator addition (RULING 2026-12-12T16:58:31Z): mode `index` renders one compact entry per ledger
+# row and a rollup of about 60 lines with one lookup command.
+name: "node_session_recovery_orchestrator"
+lifecycle: experimental
+node_type: "orchestrator"
+runtime_profiles: []
+contract_version:
+  major: 1
+  minor: 0
+  patch: 0
+node_version: "1.0.0"
+description: >
+  Renders the session recovery block: in-force holds, rulings, consents, open questions, promises and
+  unruled operator captures, bounded by a soft budget on the discretionary kinds, a render ceiling that
+  degrades mandatory items and a hard limit that drops the oldest and counts every drop by kind. Pure:
+  the caller reads the ledger, the outbox, the captures and lane liveness.
+input_model: "omnimarket.nodes.node_session_recovery_orchestrator.models.model_session_recovery.ModelSessionRecoveryRequest"
+output_model: "omnimarket.nodes.node_session_recovery_orchestrator.models.model_session_recovery.ModelSessionRecoveryResult"
+handler:
+  module: "omnimarket.nodes.node_session_recovery_orchestrator.handlers.handler_session_recovery"
+  class: "HandlerSessionRecovery"
+  input_model: "omnimarket.nodes.node_session_recovery_orchestrator.models.model_session_recovery.ModelSessionRecoveryRequest"
+  output_model: "omnimarket.nodes.node_session_recovery_orchestrator.models.model_session_recovery.ModelSessionRecoveryResult"
+handler_routing:
+  routing_strategy: "operation_match"
+  default_handler: "omnimarket.nodes.node_session_recovery_orchestrator.handlers.handler_session_recovery:HandlerSessionRecovery"
+  handlers:
+    - operation: "session_recovery_requested"
+      handler:
+        name: "HandlerSessionRecovery"
+        module: "omnimarket.nodes.node_session_recovery_orchestrator.handlers.handler_session_recovery"
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+runtime_dispatch:
+  external_trigger: "Direct Python invocation of the handler. No topic is declared, so no broker permission row is owed; the SessionStart route of plan task RC.8 declares the command and reply topics when it wires this node to the hook adapter."
+# Limits the renderer is held to (tokens are ceil(characters / 4)). The request may lower them.
+recovery:
+  window:
+    from: session_claim
+    floor_hours: 12
+  budget_tokens: 6000 # soft: binds only the discretionary kinds
+  render_ceiling_tokens: 12000 # past it, mandatory items degrade to stamp and first 80 characters
+  hard_limit_tokens: 20000 # past it, the oldest mandatory items are dropped and counted by kind
+  deadline_ms: 8000
+  priority:
+    - hold
+    - ruling
+    - consent
+    - open_question
+    - overdue_promise
+    - unruled_capture
+    - open_claim
+    - dead_lane
+  quote:
+    full_chars: 1000
+    edge_chars: 500
+    chat_edge_chars: 160
+  index:
+    rollup_max_lines: 60
+    lookup_command: "onex ledger-query --stamp <stamp>"
+descriptor:
+  node_archetype: orchestrator
+  purity: pure
+  idempotent: true
+  timeout_ms: 8000
+  runtime_profiles: []
+metadata:
+  ticket: OMN-27484
+  origin_tickets:
+    - OMN-27478
+    - OMN-21090
+  transport_type: local
