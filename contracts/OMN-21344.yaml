@@ -3,7 +3,7 @@ schema_version: "1.0.0"
 ticket_id: "OMN-21344"
 title: "The delegation time limit is set per work class in the contract overlay instead of a fixed 240 seconds"
 summary: "Every task class's execution ceiling was validated against a fixed 240 s cap in code, so neither the contract nor a site could give a large delegation more time. The task-class contract's execution_budgets entry is now the base, and a site overlay at <root>/delegation_budgets/overlay.yaml under ONEX_SKILL_OVERLAY_ROOTS can override any field of a class's entry. The merged entry is validated as a whole, with a 900 s bound. An overlay that is unreadable, malformed, or names a class with no contract budget is refused. The runtime port's wait and the handler's own bound treat their contract values as floors and rise with the largest declared class, so a raised class is not cut off at 300 s. The terminal accepted a budget_source key consumer-first. Now that omniclaude's pin carries that consumer, the terminal declares budget_source and the delegate-skill handler stamps it on every terminal it builds, naming the contract entry or overlay file the run's budget came from. omnibase_infra copies it into receipt.json (OMN-21604)."
-delivers: ["AC3"]
+delivers: ["AC1"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
