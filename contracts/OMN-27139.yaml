@@ -29,6 +29,14 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_github_repo_gateway_effect/test_job_log_run_id_404.py tests/nodes/node_github_repo_gateway_effect/test_job_log_fill_on_miss.py -q --no-cov -n 0 -p no:randomly
         cwd: .
+  - id: dod-omn27139-run-id-step-tail
+    description: 'A job-log read for a run id whose run has exactly one failed job reads that job instead of refusing, and a named step with tail_bytes and no offset returns the last tail_bytes of the step (a 1 MB step followed by a service dump returns the step last 4096 bytes); a run id with two failed jobs still lists them. The tests fail at the merge base and pass with the change.'
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_github_repo_gateway_effect/test_job_log_step_tail.py tests/nodes/node_github_repo_gateway_effect/test_job_log_run_id_404.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
   - id: dod-omn27139-integration-proof
     description: On a lab host, at the pushed sha, the run-id 404 tests pass outside the lane's own tree. It binds no acceptance criterion.
     source: manual

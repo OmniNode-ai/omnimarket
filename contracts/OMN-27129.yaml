@@ -1,0 +1,51 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-27129"
+title: "The runtime poller hands a delegation step to the delegation handler, never a direct model call"
+summary: >-
+  The runtime poller of node_gateway_command_door_effect sends each admitted delegation step to the
+  delegation handler (the path onex delegate uses) and calls no model client directly.
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+delivers:
+  - "AC1"
+requirements:
+  - id: "req-omn27129-delegation-step"
+    statement: >-
+      A delegation step the runtime poller receives is sent to the delegation handler and no model client is
+      called directly.
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: a delegation step the runtime poller receives is sent to the delegation handler and no model client is called directly -- falsifier: uv run pytest tests/nodes/node_gateway_command_door_effect/test_delegation_step.py -q fails at the merge base"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn27129-delegation-step-tests"
+    description: "AC1: the delegation step goes to the delegation handler and no model client is called directly."
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_gateway_command_door_effect/test_delegation_step.py -q --no-cov"
+        cwd: "."
+  - id: "dod-omn27129-integration-proof-lab"
+    description: "The lab end to end reading (a delegation step answered through the delegation handler by the lab Qwen) is on the PR's Lab line; verified by the local Done gate."
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "curl -s \"${LAB_QWEN_BASE_URL}/models\" | grep -q Qwen4-35B-A3B"
+        cwd: "."
+  - id: dod-omn27129-reaccept-ac1
+    description: "AC1: re-accepted against the live criterion; the check is the one of dod-omn27129-delegation-step-tests"
+    source: manual
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_gateway_command_door_effect/test_delegation_step.py -q --no-cov"
+        cwd: "."
+    binds_ac: ["AC1"]

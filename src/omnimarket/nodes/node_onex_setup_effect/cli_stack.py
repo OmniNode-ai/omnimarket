@@ -77,6 +77,10 @@ _PORT_TAKEN = re.compile(r"port is already allocated|address already in use", re
 _PORT_NUMBER = re.compile(
     r"(?:\d{1,3}(?:\.\d{1,3}){3}|\[?::\]?|localhost)?:(\d{2,5})\b"
 )
+_CREDENTIAL_HELPER = re.compile(
+    r"error getting credentials|docker-credential-[\w.-]+[^\n]*executable file not found",
+    re.I,
+)
 _CAUSES = (
     (re.compile(r"no space left on device", re.I), "docker_cause_disk"),
     (re.compile(r"toomanyrequests|pull rate limit", re.I), "docker_cause_limit"),
@@ -98,7 +102,7 @@ _CAUSES = (
 )
 
 
-def start_cause(log: str) -> str | None:
+def start_cause(log: str, *, page: bool = True) -> str | None:
     """Why a start failed, as one plain onex sentence with its fix, when docker
     said a cause onex knows; None otherwise. Docker's own text is never kept."""
     for line in log.splitlines():
@@ -110,6 +114,8 @@ def start_cause(log: str) -> str | None:
                     tui_design().words["docker_cause_port"].format(port=port.group(1))
                 )
             return tui_design().words["docker_cause_port_any"]
+    if _CREDENTIAL_HELPER.search(log):
+        return _words("docker_cause_helper" if page else "stack_cause_helper")
     for pattern, key in _CAUSES:
         if pattern.search(log):
             return tui_design().words[key]
@@ -334,10 +340,18 @@ def _log(what: str, detail: str) -> None:
 class StackError(Exception):
     """Why a stack command cannot go on, as one plain sentence, and docker's text."""
 
-    def __init__(self, note: str, detail: str = "", problem: str | None = None) -> None:
+    def __init__(
+        self,
+        note: str,
+        detail: str = "",
+        problem: str | None = None,
+        *,
+        page_note: str | None = None,
+    ) -> None:
         super().__init__(note)
         self.note = note
         self.detail = detail
+        self.page_note = page_note
         # permission or unavailable: the /docker page says its own words.
         self.problem = problem
 
@@ -400,13 +414,17 @@ def ensure_docker(
         raise StackError(_words("stack_docker_off"), said, problem="unavailable")
     if not docker_can_quit():
         raise StackError(_words("stack_docker_start_linux"), said)
+    deadline = _now() + DOCKER_WAIT_S
+    launcher = "start_desktop" if _desktop_cli() else "open_desktop"
+    code, err, out = _engine(launcher, timeout=_left(deadline))
+    if code:
+        raise StackError(
+            _words("stack_docker_launch_failed"),
+            "\n".join(part for part in (said, err, out) if part),
+            page_note=_words("docker_launch_failed"),
+        )
     if progress is not None:
         progress(_words("stack_docker_starting"))
-    deadline = _now() + DOCKER_WAIT_S
-    if _desktop_cli():
-        _, err, _ = _engine("start_desktop", timeout=_left(deadline))
-    else:
-        _, err, _ = _engine("open_desktop", timeout=_left(deadline))
     while True:
         state, said = _engine_answer(timeout=_left(deadline))
         if state is None:
@@ -462,7 +480,7 @@ def _ready(
             False,
             problem.note,
             problem=problem.problem,
-            cause=None if problem.problem else problem.note,
+            cause=None if problem.problem else (problem.page_note or problem.note),
         )
         return False
     return True
@@ -480,14 +498,14 @@ def start_command(json_output: bool) -> None:
     output = "\n".join(part for part in (out, err) if part)
     if code:
         _log("start", output)
-        cause = start_cause(output)
+        note = start_cause(output, page=False) or _words("stack_start_failed")
         _finish(
             json_output,
             False,
-            cause or _words("stack_start_failed"),
+            note,
             output,
             problem=engine_problem(code, err),
-            cause=cause,
+            cause=start_cause(output) if json_output else None,
         )
         return
     _finish(json_output, True, tui_design().docker.started, output)

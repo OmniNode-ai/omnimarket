@@ -11,6 +11,7 @@ never drawn from a short read.
 from __future__ import annotations
 
 import math
+import re
 import shlex
 import time
 from collections.abc import Callable, Mapping
@@ -32,8 +33,50 @@ from omnimarket.nodes.node_work_ledger_reader_effect.protocols import (
 SOURCE_DISPLAY = "ledger-bus-read"
 
 
+_READ_COMMAND_EXIT = re.compile(r"^read-command-exit-(\d+)$")
+_OVER_BOUND = re.compile(r"against the bound of|over[ -]the[ -]bound", re.I)
+_WOULD_BE = re.compile(r"answer would be (\d+) bytes against the bound of (\d+) bytes")
+_SUGGESTED_LIMIT = re.compile(r"\blimit=(\d+)")
+
+
 class LedgerUnreadError(RuntimeError):
-    """The window could not be read to its last page; the message names what is missing."""
+    """The window could not be read to its last page; the message names what is missing.
+
+    ``read_command_exit`` is the exit code of a read command that died (``read-command-exit-<n>``), so a caller can tell that
+    typed failure from a refusal; the tick reports it once and does not ask again.
+    """
+
+    def __init__(self, message: str, *, read_command_exit: int | None = None) -> None:
+        super().__init__(message)
+        self.read_command_exit = read_command_exit
+
+
+def _is_over_bound(error: str) -> bool:
+    return _OVER_BOUND.search(error) is not None
+
+
+def smaller_page_size(error: str, current: int) -> int | None:
+    """The page size to ask again after the read node refused a page for its answer bound.
+
+    The bound is the node's own, read from its refusal: the size it suggests (``limit=<n>``) or the share of the page that fits
+    (bound over the answer's bytes, with a tenth to spare). Whatever it says, the next page is smaller than the refused one, and
+    ``None`` means one row is already over the bound.
+    """
+    if current <= 1:
+        return None
+    candidates = [current // 2]
+    would = _WOULD_BE.search(error)
+    if would is not None and int(would.group(1)) > 0:
+        candidates.append(
+            int(current * int(would.group(2)) / int(would.group(1)) * 0.9)
+        )
+    suggested = _SUGGESTED_LIMIT.search(error)
+    if suggested is not None:
+        candidates.append(int(suggested.group(1)))
+    # Prefer the node's own figures; the halving only stands when it names none.
+    figures = candidates[1:]
+    chosen = min(figures) if figures else candidates[0]
+    return max(1, min(chosen, current - 1))
 
 
 def read_command(
@@ -100,7 +143,10 @@ def _read_pages(
     )
     collected: list[str] = []
     cursor: str | None = None
-    for page in range(1, settings.ledger_max_pages + 1):
+    page_size = settings.ledger_page_size
+    page = 0
+    while page < settings.ledger_max_pages:
+        page += 1
         left = settings.ledger_time_budget_seconds - (monotonic() - started)
         if left <= 0:
             raise LedgerUnreadError(
@@ -116,13 +162,26 @@ def _read_pages(
                 until=until,
                 kinds=read.kinds,
                 term=read.term,
-                page_size=settings.ledger_page_size,
+                page_size=page_size,
                 cursor=cursor,
             )
         )
+        if answer.error and _is_over_bound(answer.error):
+            # The node refused this page for its answer bound: ask the same cursor again, smaller. A refused page is not
+            # an answer, so it does not count against ledger_max_pages.
+            smaller = smaller_page_size(answer.error, page_size)
+            if smaller is None:
+                raise LedgerUnreadError(
+                    f"the ledger {label} is unread: page {page} is over the answer bound at page size 1 ({answer.error})"
+                )
+            page_size = smaller
+            page -= 1
+            continue
         if answer.error:
+            exited = _READ_COMMAND_EXIT.match(answer.error)
             raise LedgerUnreadError(
-                f"the ledger {label} is unread: page {page} did not answer ({answer.error})"
+                f"the ledger {label} is unread: page {page} did not answer ({answer.error})",
+                read_command_exit=int(exited.group(1)) if exited else None,
             )
         collected.extend(answer.lines)
         cursor = answer.next_cursor

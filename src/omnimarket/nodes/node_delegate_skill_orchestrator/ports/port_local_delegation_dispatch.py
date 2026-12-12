@@ -1571,7 +1571,7 @@ def _resolve_class_sampling_call_values(
     """
     if not task_type:
         return max_tokens, temperature
-    sampling = read_sampling_settings(task_type)
+    sampling = read_sampling_settings(task_type, files=False)
     if sampling is None:
         return max_tokens, temperature
     return (
@@ -5429,7 +5429,9 @@ class LocalDelegationDispatchPort:
         #    OMN-26640: a backend the code budget overlay names in ``output_budgets`` is sent the
         #    window less the request's measured input less the declared margin instead (resolved
         #    below, once the outbound messages exist); the fixed local-member tables do not apply.
-        output_budget_named = read_output_budget_setting(backend.backend_id) is not None
+        output_budget_named = (
+            read_output_budget_setting(backend.backend_id, files=False) is not None
+        )
         effective_max_tokens = (
             backend.max_tokens
             if output_budget_named
@@ -5644,7 +5646,9 @@ class LocalDelegationDispatchPort:
         # ``/no_think`` switch off, so the messages are measured after they are applied.
         # OMN-24061: the overlay's sampling values for this task class go over the
         # profile's request options; a class the overlay does not name changes nothing.
-        class_sampling = read_sampling_settings(task_type) if task_type else None
+        class_sampling = (
+            read_sampling_settings(task_type, files=False) if task_type else None
+        )
         if class_sampling is not None:
             provider_request_options, outbound_prompt = _apply_class_sampling(
                 provider_request_options, outbound_prompt, class_sampling
@@ -5657,6 +5661,7 @@ class LocalDelegationDispatchPort:
                 messages=_chat_messages(outbound_system_prompt, outbound_prompt),
                 requested=max_tokens,
                 meter=self._input_token_meter,
+                files=False,
             )
             if output_budget_named
             else None

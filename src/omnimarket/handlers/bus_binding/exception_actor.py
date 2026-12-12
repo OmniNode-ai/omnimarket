@@ -119,8 +119,9 @@ def _route_no_identity(
 def _resolve_binding(row: Mapping[str, object], ports: ActorPorts) -> tuple[bool, str]:
     """(resolved, how or what was tried) for a degraded or outage case."""
     if _NO_IDENTITY in str(row.get("evidence", "")):
-        # A machine with no identity cannot recover by waiting: one read, no backoff.
-        if not ports.durable_healthy():
+        # A machine with no identity cannot recover by waiting: the read and one immediate retry (an identity
+        # may have been provisioned since the row was written), no backoff.
+        if not ports.durable_healthy() and not ports.durable_healthy():
             return False, (
                 "retried the durable health read; it still fails for want of a lane identity, "
                 "which retry cannot issue"

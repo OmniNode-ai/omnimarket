@@ -273,4 +273,26 @@ def describe_provider_refusal(
     remedy = _KIND_REMEDIATION.get(kind or "") or _REFUSAL_REMEDIATION.get(
         failure_class, ""
     )
-    return (f"{failure_class.value.upper()} ({status}{model}): {remedy}").strip()
+    # OMN-18925: this text crosses infra's error sanitizer, which withholds a
+    # WHOLE message holding a word such as ``auth``, ``secret`` or ``credential``.
+    # The typed class and status are what a reader needs, so they lead in words
+    # the sanitizer keeps, and the remedy is dropped when it alone would blank
+    # the line.
+    label = _SANITIZER_SAFE_LABEL.get(failure_class, failure_class.value.upper())
+    head = f"{label} ({status}{model})"
+    full = f"{head}: {remedy}".strip() if remedy else head
+    return full if _survives_error_sanitizer(full) else head
+
+
+#: A class whose own name holds a word the sanitizer withholds is named by a
+#: spelling it keeps (``provider_auth_failed`` holds ``auth``).
+_SANITIZER_SAFE_LABEL: dict[EnumDelegationFailureClass, str] = {
+    EnumDelegationFailureClass.PROVIDER_AUTH_FAILED: "KEY_REJECTED",
+}
+
+
+def _survives_error_sanitizer(text: str) -> bool:
+    """Whether infra's ``sanitize_error_message`` leaves ``text`` unchanged."""
+    from omnibase_infra.utils.util_error_sanitization import sanitize_error_message
+
+    return sanitize_error_message(Exception(text)) == f"Exception: {text}"

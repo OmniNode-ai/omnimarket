@@ -489,3 +489,115 @@ async def test_f6_each_docker_key_runs_the_compose_arguments_of_its_cli_command(
         await until(pilot, lambda: bool(_verbs(docker, name)), seconds=6.0)
         await settle(pilot, 12)
     assert _verbs(docker, name) == from_cli
+
+
+@pytest.mark.parametrize("desktop_cli", [True, False])
+def test_ac175_failed_macos_launcher_never_polls(
+    docker: FakeDocker,
+    monkeypatch: pytest.MonkeyPatch,
+    desktop_cli: bool,
+    tmp_path: Path,
+) -> None:
+    monkeypatch.setattr(cli_stack.sys, "platform", "darwin")
+    clock = {"t": 0.0}
+    monkeypatch.setattr(cli_stack, "_now", lambda: clock["t"])
+    monkeypatch.setattr(
+        cli_stack, "_sleep", lambda s: clock.__setitem__("t", clock["t"] + s)
+    )
+
+    def run(cmd: list[str], **_: Any) -> tuple[int, str, str]:
+        docker.calls.append(cmd)
+        if cmd[:2] == ["docker", "info"]:
+            return 1, DOCKER_OFF, ""
+        if cmd[:3] == ["docker", "desktop", "--help"]:
+            return (0, "", "") if desktop_cli else (1, "unknown command", "")
+        return 1, "", "launcher detail for log only"
+
+    monkeypatch.setattr(docker_engine, "_run", run)
+    result = _invoke(["start"])
+    assert result.exit_code == 1
+    launch = ["docker", "desktop", "start"] if desktop_cli else ["open", "-a", "Docker"]
+    assert launch in docker.calls
+    assert clock["t"] == 0.0
+    assert sum(cmd[:2] == ["docker", "info"] for cmd in docker.calls) == 1
+    assert "OrbStack" in result.output
+    assert "Colima" in result.output
+    assert "onex stack start" in result.output
+    assert "launcher detail" not in result.output
+    log = (tmp_path / ".onex" / "logs" / "stack.log").read_text()
+    assert "launcher detail" in log
+    assert "Cannot connect to the Docker daemon" in log
+    assert "press s" in _json(["start", "--json"])["cause"].lower()
+
+
+def test_ac176_recovery_advice_does_not_assume_docker_desktop() -> None:
+    design = Path(cli_stack.__file__).with_name("tui_design.yaml").read_text()
+    assert "Open Docker Desktop" not in design
+
+
+def test_ac177_missing_helper_keeps_docker_output_out_of_the_message(
+    docker: FakeDocker, engine_up: None, tmp_path: Path
+) -> None:
+    raw = (
+        'error getting credentials - err: exec: "docker-credential-osxkeychain": '
+        "executable file not found in $PATH"
+    )
+    docker.answers[" up"] = (1, raw, "")
+    result = _invoke(["start"])
+    assert result.exit_code == 1
+    assert "sign-in helper" in result.output
+    assert "PATH" in result.output
+    assert "docker-credential" not in result.output
+    assert raw in (tmp_path / ".onex" / "logs" / "stack.log").read_text()
+    report = _json(["start", "--json"])
+    assert "press s" in report["cause"].lower()
+    assert "onex stack start" in report["note"]
+    assert "press s" not in report["note"].lower()
+    assert cli_stack.start_cause("error getting status") is None
+
+
+@pytest.mark.parametrize("reason", ["stack_docker_timeout", "stack_no_compose"])
+async def test_ac178_start_reason_supersedes_only_the_failed_status_read(
+    reason: str,
+) -> None:
+    note = WORDS[reason]
+    backend = ExitsBackend(
+        {
+            ("stack", "status"): (
+                0,
+                json.dumps({"stack": [], "problem": "unreadable"}),
+            ),
+            ("stack", "start"): (1, _report(note, cause=note)),
+        },
+        by_command=replies(),
+    )
+    made = app(backend)
+    async with made.run_test(size=(140, 40)) as pilot:
+        await _open(pilot)
+        assert "Couldn't read the stack" in _stack_panel(made)
+        await pilot.press("s")
+        await settle(pilot, 16)
+        panel = _stack_panel(made)
+        assert panel.count(_flat(note)) == 1, panel
+        assert "Couldn't read the stack" not in panel
+        await pilot.press("r")
+        await settle(pilot, 12)
+        refreshed = _stack_panel(made)
+        assert refreshed.count(_flat(note)) == 1, refreshed
+        assert "Couldn't read the stack" not in refreshed
+        # The first Escape dismisses a visible error toast before leaving the tab.
+        await pilot.press("escape")
+        await settle(pilot)
+        if "Self-hosted stack" in panels(made):
+            await pilot.press("escape")
+            await settle(pilot)
+        assert "Self-hosted stack" not in panels(made)
+        await command(pilot, "docker")
+        assert await until(pilot, lambda: "Self-hosted stack" in panels(made))
+        reopened = _stack_panel(made)
+        assert reopened.count(_flat(note)) == 1, reopened
+        assert "Couldn't read the stack" not in reopened
+        backend.exits[("stack", "start")] = (0, json.dumps({"ok": True}))
+        await pilot.press("s")
+        await settle(pilot, 16)
+        assert "Couldn't read the stack" in _stack_panel(made)

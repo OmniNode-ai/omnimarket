@@ -31,6 +31,8 @@ def _pair(status: int = 200) -> dict[str, Any]:
         "status": MASK,
         "cost_usd": 0.01,
         "saved_usd": 0.42,
+        "tokens": 0,
+        "savings_method": MASK,
         "occurred_at": MASK,
     }
     return {
@@ -50,7 +52,14 @@ def _pair(status: int = 200) -> dict[str, Any]:
             **{
                 f"/response/body/runs/{i}/{k}": "private_text"
                 for i in (0, 1)
-                for k in ("run_id", "task_type", "model", "status", "occurred_at")
+                for k in (
+                    "run_id",
+                    "task_type",
+                    "model",
+                    "status",
+                    "savings_method",
+                    "occurred_at",
+                )
             },
             "/response/body/generated_at": "private_text",
             "/response/body/data_state": "private_text",

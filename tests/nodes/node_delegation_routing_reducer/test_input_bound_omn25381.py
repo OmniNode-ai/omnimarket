@@ -195,16 +195,14 @@ def test_prompt_required_calls_without_it_fail() -> None:
     untyped_routing: Any = routing
     untyped_bound_members: Any = input_bound_members
     with pytest.raises(TypeError, match="prompt"):
-        untyped_routing.first_eligible_tier("summarization")
+        untyped_routing.first_eligible_tier("document")
     with pytest.raises(TypeError, match="prompt"):
-        untyped_routing.next_eligible_tier(
-            "local", frozenset(), task_type="summarization"
-        )
+        untyped_routing.next_eligible_tier("local", frozenset(), task_type="document")
     with pytest.raises(TypeError, match="prompt"):
-        untyped_routing.backend_id_for_tier("local", "summarization")
+        untyped_routing.backend_id_for_tier("local", "document")
     with pytest.raises(TypeError, match="prompt"):
         untyped_routing.sibling_backend_available_in_tier(
-            *("local", "summarization", frozenset())
+            *("local", "document", frozenset())
         )
     with pytest.raises(TypeError, match="prompt"):
         untyped_bound_members(*("local", [_Member("local-coder")]))
@@ -262,10 +260,10 @@ def test_prompt_required_second_pass_after_the_roi_suppression_passes_it() -> No
     ]
     assert len(calls) == 1
     assert len(calls[0].args) >= 5 or any(k.arg == "prompt" for k in calls[0].keywords)
-    small = routing.first_eligible_tier("summarization", prompt="summarise this")
+    small = routing.first_eligible_tier("document", prompt="summarise this")
     assert small == "local"
     over = routing.first_eligible_tier(
-        "summarization", prompt=hex_words(HEX_WORDS_OVER_RUNG)
+        "document", prompt=hex_words(HEX_WORDS_OVER_RUNG)
     )
     assert over != "local"
 
@@ -285,7 +283,7 @@ def test_prompt_required_the_production_dispatch_path_carries_the_prompt() -> No
     asyncio.run(
         object.__new__(_Capture).dispatch(
             prompt=text,
-            task_type="summarization",
+            task_type="document",
             correlation_id=uuid4(),
             max_tokens=None,
             source_file_path=None,
@@ -344,11 +342,11 @@ def test_placement_spread_never_substitutes_the_peer_above_its_bound(
     text = hex_words(words)
     assert PEER_BOUND < input_token_upper_bound(text) <= RUNG
     with_spread_peer(monkeypatch, tmp_path)
-    members, _ = local_choices("summarization", text)
+    members, _ = local_choices("document", text)
     assert PEER["backend_id"] not in members
     assert members == {LOCAL_HEAVY}
     # Control: a prompt inside the peer's bound still reaches it.
-    control, _ = local_choices("summarization", hex_words(1000))
+    control, _ = local_choices("document", hex_words(1000))
     assert PEER["backend_id"] in control
 
 

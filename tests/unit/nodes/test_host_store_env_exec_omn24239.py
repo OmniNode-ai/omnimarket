@@ -2,6 +2,8 @@
 # SPDX-License-Identifier: MIT
 """The delegation-check-probe unit starts its program through the host store reader (OMN-27054, umbrella OMN-24239).
 
+The c30 probe unit cases (OMN-27057) follow the delegation-check-probe cases below.
+
 Operator rulings 2026-12-08T13:10:12Z and 13:15:15Z: every host env file moves into the settings store. The reader
 (omnibase_infra#6592, ``runtime_host_store_env.py``) signs in with the host's bootstrap identity, reads each named store
 key and starts the program only when every name answers. These tests render the tracked unit, run its ExecStart words
@@ -11,9 +13,11 @@ with a stand-in for the reader that keeps its command contract, and assert names
 from __future__ import annotations
 
 import json
+import os
 import shlex
 import stat
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -179,3 +183,169 @@ def test_nothing_starts_when_one_name_is_unanswered(tmp_path: Path) -> None:
     assert code != 0
     assert started == "not-started"
     assert "HOST_STORE_ENV_FAILED" in stderr
+
+
+# --- c30-claude-code-plugin-probe (OMN-27057) ---
+
+C30_UNIT = "c30-claude-code-plugin-probe"
+C30_LABEL = "onex-c30-claude-code-plugin-probe"
+C30_ENTRY = "src/omnimarket/nodes/node_c30_claude_code_plugin_probe_effect/runtime_c30_probe_tick.py"
+C30_OVERRIDES = {"ONEX_SKILL_OVERLAY_ROOTS": "/tmp/unit-roots"}
+C30_NAMES = ("CLAUDE_CODE_OAUTH_TOKEN", "ONEX_LEDGER_HOST_NAME")
+
+# A reader that keeps the real one's contract: it answers each NAME=KEY from the keys the test hands it, exits 1 naming the
+# names (never a value) when one is unanswered, and otherwise runs the command after "--" with the names set.
+C30_FAKE_READER = """\
+import os, subprocess, sys
+args = sys.argv[3:]
+command = args[args.index("--") + 1:]
+asked = [a for a in args[: args.index("--")] if "=" in a and not a.startswith("-")]
+answered = set(filter(None, os.environ.get("FAKE_STORE_KEYS", "").split(",")))
+missing = [a.split("=")[0] for a in asked if a.split("=")[1] not in answered]
+if missing:
+    sys.stderr.write("unanswered: " + ",".join(missing) + "\\n")
+    sys.exit(1)
+env = dict(os.environ)
+for a in asked:
+    env[a.split("=")[0]] = "set"
+sys.exit(subprocess.run(command, env=env).returncode)
+"""
+
+
+def _c30_checkout(tmp_path: Path) -> tuple[Path, str]:
+    from tests.nodes.node_host_installer_registry_units import (
+        test_delegation_check_probe_bus_env as probe,
+    )
+
+    return probe._checkout(tmp_path, C30_ENTRY)
+
+
+def _c30_install(tmp_path: Path, **extra: str) -> tuple[str, str, str]:
+    path, revision = _c30_checkout(tmp_path)
+    result = HandlerRegistryUnits(base.Recorder()).handle(
+        base.request(
+            tmp_path,
+            unit=C30_UNIT,
+            mode="install",
+            project_path=str(path),
+            expected_revision=revision,
+            path_overrides=C30_OVERRIDES,
+            workspace_config_root=str(tmp_path / "config-root"),
+            marketplace_root=str(tmp_path / "market"),
+            **extra,
+        )
+    )
+    service = tmp_path / "home/.config/systemd/user" / f"{C30_LABEL}.service"
+    text = service.read_text(encoding="utf-8") if service.exists() else ""
+    return result.status, result.stderr, text
+
+
+def _c30_exec_words(service: str) -> list[str]:
+    line = next(x for x in service.splitlines() if x.startswith("ExecStart="))
+    return shlex.split(line.removeprefix("ExecStart="))
+
+
+def test_the_unit_declares_store_keys_and_no_environment_file() -> None:
+    unit = load_units()[C30_UNIT]
+    assert "environment_file" not in unit
+    store = unit["store_environment"]
+    assert store["folder"] == "/shared/env"
+    assert sorted(store["names"]) == sorted(C30_NAMES)
+    assert all(key.startswith("{host_prefix}_") for key in store["names"].values())
+
+
+def test_the_rendered_service_starts_through_the_reader_with_no_env_file(
+    tmp_path: Path,
+) -> None:
+    status, error, service = _c30_install(tmp_path, host_name="testhost")
+    assert status == "success", error
+    assert "EnvironmentFile" not in service
+    words = _c30_exec_words(service)
+    assert words[0] == "/usr/bin/python3"
+    assert words[1].endswith("/runtime_host_store_env.py")
+    separator = words.index("--")
+    asked = {w.split("=")[0]: w.split("=")[1] for w in words[:separator] if "=" in w}
+    assert sorted(asked) == sorted(C30_NAMES)
+    assert all(key.startswith("TESTHOST_") for key in asked.values())
+    assert words[separator + 1].endswith("/uv")
+
+
+def test_an_install_naming_no_host_is_refused_before_a_unit_is_written(
+    tmp_path: Path,
+) -> None:
+    status, error, service = _c30_install(tmp_path)
+    assert status != "success"
+    assert "host_name" in error
+    assert service == ""
+
+
+def test_an_environment_file_line_added_to_the_unit_is_refused(tmp_path: Path) -> None:
+    unit = load_units()[C30_UNIT] | {"environment_file": ".config/onex/c30.env"}
+    handler = HandlerRegistryUnits(base.Recorder(), units={C30_UNIT: unit})
+    path, revision = _c30_checkout(tmp_path)
+    with pytest.raises(ValueError, match="environment_file"):
+        handler.render_systemd(
+            base.request(
+                tmp_path,
+                unit=C30_UNIT,
+                host_name="testhost",
+                project_path=str(path),
+                expected_revision=revision,
+                path_overrides=C30_OVERRIDES,
+                marketplace_root=str(tmp_path / "market"),
+                workspace_config_root=str(tmp_path / "config-root"),
+            ),
+            unit,
+            path,
+            "/usr/bin/uv",
+            base.LINUX_PYTHON,
+        )
+
+
+@pytest.mark.parametrize(
+    ("answered", "starts"),
+    [
+        (
+            [
+                "TESTHOST_C30_PROBE_CLAUDE_CODE_OAUTH_TOKEN",
+                "TESTHOST_C30_PROBE_ONEX_LEDGER_HOST_NAME",
+            ],
+            True,
+        ),
+        (["TESTHOST_C30_PROBE_CLAUDE_CODE_OAUTH_TOKEN"], False),
+        ([], False),
+    ],
+)
+def test_the_program_starts_only_when_every_name_is_answered(
+    tmp_path: Path, answered: list[str], starts: bool
+) -> None:
+    status, error, service = _c30_install(tmp_path, host_name="testhost")
+    assert status == "success", error
+    words = _c30_exec_words(service)
+    reader = Path(words[1])
+    reader.parent.mkdir(parents=True, exist_ok=True)
+    reader.write_text(C30_FAKE_READER, encoding="utf-8")
+    reader.chmod(reader.stat().st_mode | stat.S_IXUSR)
+    marker = tmp_path / "program-ran"
+    separator = words.index("--")
+    command = [
+        sys.executable,
+        str(reader),
+        *words[2:separator],
+        "--",
+        sys.executable,
+        "-c",
+        "import os,sys;open(sys.argv[1],'w').write(str(sorted(k for k in ('CLAUDE_CODE_OAUTH_TOKEN',) if k in os.environ)))",
+        str(marker),
+    ]
+    done = subprocess.run(
+        command,
+        env={**os.environ, "FAKE_STORE_KEYS": ",".join(answered)},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert marker.exists() is starts
+    assert (done.returncode == 0) is starts
+    if starts:
+        assert "CLAUDE_CODE_OAUTH_TOKEN" in marker.read_text(encoding="utf-8")
