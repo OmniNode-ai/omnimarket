@@ -90,6 +90,11 @@ event_bus:
     - onex.cmd.omnimarket.work-ledger-point-query-requested.v1
   publish_topics: [onex.evt.omnimarket.work-ledger-query-completed.v1]
   dlq_topics: [onex.dlq.omnimarket.work-ledger-query-malformed.v1]
+# The point-query topic is produced by callers the graph cannot see (OMN-26609): the push guard's
+# pr-duplicate-guard-claims reader and the ledger read verbs, which publish a point query directly.
+externally_produced_topics:
+  - topic: onex.cmd.omnimarket.work-ledger-point-query-requested.v1
+    producer: "the pr-duplicate-guard-claims reader and the onex-ledger read verbs, which publish point queries directly -- not a node contract"
 work_ledger_query:
   ledger_source:
     relation: omninode_internal.work_ledger_rows
