@@ -350,7 +350,11 @@ def step_second(value: str) -> datetime:
 
 
 class JobLogWindow:
-    """Keep ``[start, start + length)`` of the log, or of one step's region."""
+    """Keep ``[start, start + length)`` of the log, or of one step's region.
+
+    With ``tail`` the window keeps the last ``length`` bytes of the region instead:
+    ``start`` is set when the stream ends, to where those bytes begin.
+    """
 
     def __init__(
         self,
@@ -358,12 +362,14 @@ class JobLogWindow:
         start: int,
         length: int,
         step_bounds: tuple[datetime, datetime] | None = None,
+        tail: bool = False,
     ) -> None:
         if start < 0 or length < 1:
             raise ValueError("a window needs start >= 0 and length >= 1")
         self.start = start
         self.length = length
         self._bounds = step_bounds
+        self._tail = tail
         self._kept = bytearray()
         self._pos = 0
         self._partial = bytearray()
@@ -380,6 +386,10 @@ class JobLogWindow:
 
     def _keep(self, at: int, data: bytes) -> None:
         assert self.region_start is not None
+        if self._tail:
+            self._kept.extend(data)
+            del self._kept[: -self.length]
+            return
         low = self.region_start + self.start
         high = low + self.length
         begin, end = max(at, low), min(at + len(data), high)
@@ -428,6 +438,13 @@ class JobLogWindow:
         if self._closed:
             return
         self._closed = True
+        try:
+            self._close(complete=complete)
+        finally:
+            if self._tail:
+                self.start = max(self.region_bytes - self.length, 0)
+
+    def _close(self, *, complete: bool) -> None:
         if self._bounds is not None and self.region_end is None and self._partial:
             if complete:
                 self._line(self._partial_at, bytes(self._partial))
