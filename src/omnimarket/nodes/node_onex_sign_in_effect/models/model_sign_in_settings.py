@@ -19,4 +19,5 @@ class ModelSignInSettings(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     require_cloud_sign_in_for_local_commands: bool
+    account_optional_for_local_use: bool
     cloud_delegate_api_key_env_var: str = Field(min_length=1)
