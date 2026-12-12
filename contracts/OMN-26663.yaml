@@ -70,7 +70,7 @@ dod_evidence:
   execution_scope: local_done_gate
   checks:
   - check_type: command
-    check_value: uv run --frozen pytest tests/test_omn26663_lab_alerts_projection.py tests/test_golden_chain_node_projection_lab_alerts.py tests/test_lab_alerts_projection_real_postgres.py -q --no-cov -n 0 -p no:randomly
+    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26663 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/test_omn26663_lab_alerts_projection.py tests/test_golden_chain_node_projection_lab_alerts.py tests/test_lab_alerts_projection_real_postgres.py -q --no-cov -n 0 -p no:randomly
     cwd: .
 - id: dod-omn26663-live-topic-count
   description: The live projection topic map holds 90 topics and names onex.snapshot.projection.lab.alerts.v1; the count test expects 90 at this head.
