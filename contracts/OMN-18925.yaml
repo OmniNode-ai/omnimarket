@@ -3,7 +3,7 @@ schema_version: "1.0.0"
 ticket_id: "OMN-18925"
 title: "A delegation whose provider returns nothing is an unscored typed failure"
 summary: "Hand-authored OCC companion for OmniNode-ai/omnimarket#3444."
-delivers: ["AC1", "AC2", "AC3", "AC4"]
+delivers: ["AC1", "AC2", "AC3"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -29,13 +29,6 @@ requirements:
       - id: "AC3"
         statement: |-
           AC3: a scenario bus request that gets no terminal and raises a bare timeout reports that it timed out and after how many seconds, in both the R8 tenant read and the R9 corpus request -- falsifier: uv run pytest tests/nodes/node_delegation_scenario_r8_effect/test_bus_request_empty_exception_reason.py -q -p no:randomly --no-cov fails at the merge base
-  - id: "req-typed-provider-failure-named"
-    statement: |-
-      A provider failure reaches the receipt naming its typed class without the secret, and no overlay makes the GLM Coding Plan a delegation rung.
-    acceptance:
-      - id: "AC4"
-        statement: |-
-          AC4: a fake provider answering 401 yields an error_message that survives the infra error sanitizer, names the key_rejected class and HTTP 401 and holds no key text, and an overlay binding the Coding Plan endpoint onto cloud-glm leaves it parked -- falsifier: uv run --frozen pytest tests/unit/delegation/test_omn18925_typed_provider_failure_and_parked_glm.py -q --no-cov -n 0 -p no:randomly fails at the merge base
 evidence_requirements:
   - kind: "tests"
     description: "The blank-provider-output regression file passes at the PR head."
@@ -129,10 +122,13 @@ dod_evidence:
         check_value: "uv run --frozen pytest tests/unit/nodes/node_onex_setup_effect/test_fast_keys.py -q --no-cov -n 0 -p no:randomly"
         cwd: "${OMNI_HOME}/omnimarket"
   - id: "dod-omn18925-typed-provider-failure-and-parked-glm"
-    description: "A fake provider answering 401 yields a receipt line that survives infra's error sanitizer, names the key_rejected class and HTTP 401, carries no key text and resolves the auth_failed terminal cause; every typed provider refusal survives the same sanitizer with its class named; and a routing overlay that binds the GLM Coding Plan endpoint onto cloud-glm or cloud-glm-5-3 leaves both backends parked."
+    description: "A fake provider answering 401 yields a receipt line that survives infra's error sanitizer, names the key_rejected class and HTTP 401, carries no key text and resolves the auth_failed terminal cause; every typed provider refusal survives the same sanitizer with its class named; and a routing overlay that binds the GLM Coding Plan endpoint onto cloud-glm or cloud-glm-5-3 leaves both backends parked; the rejected-key receipt ends as a non-success terminal with a not-applicable content verdict and no quality score."
     source: "manual"
-    binds_ac: ["AC4"]
+    binds_ac: ["AC1"]
     checks:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/unit/delegation/test_omn18925_typed_provider_failure_and_parked_glm.py -q --no-cov -n 0 -p no:randomly"
+        cwd: "${OMNI_HOME}/omnimarket"
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_provider_rung_canary_effect/test_handler_provider_rung_canary.py tests/nodes/node_delegation_routing_reducer/test_omn18427_unroutable_refusal_names_the_contract.py tests/nodes/node_delegation_routing_reducer/test_openrouter_routing.py -q --no-cov -n 0 -p no:randomly"
         cwd: "${OMNI_HOME}/omnimarket"

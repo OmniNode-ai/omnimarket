@@ -48,6 +48,10 @@ from omnimarket.models.delegation.wire.model_delegate_skill_response import (
 from omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_llm_delegation_call import (
     HandlerLlmDelegationCall,
 )
+from tests.unit.delegation.test_operational_outcome_content_verdict_omn18925 import (
+    _assert_no_response_shape,
+    _inference_failure_terminal,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -144,6 +148,26 @@ def test_a_rejected_key_resolves_the_auth_terminal_cause(
     cause = resolve_terminal_failure_cause([], error_message=result.error_message)
     assert cause is not None
     assert cause.value == "auth_failed"
+
+
+def test_a_rejected_key_ends_as_an_unscored_non_success_terminal(
+    provider_401: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """AC-1 shape for a typed failure: the provider answered nothing usable.
+
+    The receipt line the handler really produced for a 401 is driven through the
+    orchestrator to its terminal: a non-success operational outcome, a
+    not-applicable content verdict and no quality score key at all.
+    """
+    monkeypatch.setenv(KEY_ENV, PLANTED_KEY)
+    result = HandlerLlmDelegationCall().handle(_request(provider_401))
+
+    terminal = _inference_failure_terminal(result.error_message)
+
+    _assert_no_response_shape(terminal, terminal.operational_outcome)
+    assert terminal.operational_outcome is not None
+    assert terminal.operational_outcome.value != "completed"
+    assert terminal.content == ""
 
 
 @pytest.mark.parametrize(

@@ -57,7 +57,7 @@ _BIFROST_WITH_GLM = textwrap.dedent("""\
         capabilities: []
       - backend_id: cloud-glm
         provider: glm
-        endpoint_url: "https://api.z.ai/api/coding/paas/v4/chat/completions"
+        endpoint_url: "https://glm-gateway.example.test/v4/chat/completions"
         model_name: "glm-5.2"
         secret_ref: llm.glm.api_key
         api_key_env: LLM_GLM_API_KEY
@@ -373,7 +373,7 @@ class TestBifrostBackendRefApiKeyEnv:
         assert ref is not None
         assert ref.api_key_ref == "llm.glm.api_key"
         assert (
-            ref.endpoint_url == "https://api.z.ai/api/coding/paas/v4/chat/completions"
+            ref.endpoint_url == "https://glm-gateway.example.test/v4/chat/completions"
         )
         assert ref.model_name == "glm-5.2"
 
@@ -484,7 +484,7 @@ class TestGlmDeltaRouting:
             )
             assert (
                 decision.endpoint_url
-                == "https://api.z.ai/api/coding/paas/v4/chat/completions"
+                == "https://glm-gateway.example.test/v4/chat/completions"
             )
             assert decision.api_key_ref == "llm.glm.api_key"
             assert decision.tier_name == "cheap_cloud"
