@@ -5,9 +5,9 @@
 The script must be the one the manifest pins by sha256, assign the manifest's customer package
 exactly once, call the rendered installer's main function and its uv install, name no package index
 other than PyPI and no find-links source but a plain shell variable, change no build setting through
-the environment, and run every install or run command with the exact --no-build flag. It names no
-version: the installer follows the index's latest (amendment 6, AC28), so the check neither asks for
-a version nor refuses a script for having none. Apart from checking for the rendered entry point, it reads refused spellings,
+the environment, and run every install or run command with the exact --no-build flag. The default
+follows the index's latest (amendment 6, AC28). An explicit release pin must match the customer
+wheel. The user can still select a version at runtime. The verifier reads refused spellings,
 not as a shell: an install hidden behind eval, sh -c, a sourced file or a function, or a package
 given as a URL, path or git reference, is not detected. The body of a `cat` here-doc is read as text, except
 that with an unquoted delimiter each command substitution in it is checked as a command, since the shell
@@ -292,19 +292,19 @@ def _basename(token: str) -> str:
     return stripped.rsplit("/", 1)[-1]
 
 
-def _package_assignments(segment: list[str]) -> list[str]:
+def _assignments(segment: list[str], variable: str) -> list[str]:
     """Read every declaration argument, but stop at an ordinary command name."""
-    packages: list[str] = []
+    values: list[str] = []
     declaration = False
     for word in segment:
         if word in _ASSIGNMENT_PREFIX:
             declaration = True
         elif match := _ASSIGNMENT.match(word):
-            if match.group(1) == "ONEX_PACKAGE":
-                packages.append(match.group(2))
+            if match.group(1) == variable:
+                values.append(match.group(2))
         elif not declaration:
             break
-    return packages
+    return values
 
 
 def _is_install(segment: list[str]) -> bool:
@@ -353,17 +353,69 @@ def _cannot_use_no_build(tokens: list[str]) -> bool:
     return False
 
 
+def _option_value(value: str) -> bool:
+    return bool(value) and not value.startswith("-")
+
+
+def _install_options_only(arguments: list[str]) -> bool:
+    """Leave exactly one positional slot for the package appended by the renderer."""
+    switches = _NO_BUILD_TOKENS | {"--no-progress", "--verbose", "--no-build-isolation"}
+    options = _INDEX_FLAGS | {"--python", "--with", "--no-build-package", "-i", "-f"}
+    remaining = iter(arguments)
+    for token in remaining:
+        if token in switches:
+            continue
+        if token[:2] in _SHORT_INDEX_FLAGS and len(token) > 2:
+            continue
+        flag, attached, value = token.partition("=")
+        if flag not in options:
+            return False
+        if not _option_value(value if attached else next(remaining, "")):
+            return False
+    return True
+
+
 def _has_installer_command(lines: list[tuple[int, str]]) -> bool:
-    """Require the renderer's entry point, install arguments, and uv invocation."""
+    """Follow the renderer's positional arguments from tool install to uv."""
     if not lines or _tokens(lines[-1][1]) != ["main", "$@"]:
         return False
-    commands = [command for _, text in lines for command in _segments(_tokens(text))]
-    return any(
-        command[:4] == ["set", "--", "tool", "install"] for command in commands
-    ) and any(
-        command[:2] == ["if", "!"] and command[-2:] == ["$UV", "$@"]
-        for command in commands
-    )
+    building = False
+    has_package = False
+    for _, text in lines:
+        for command in _segments(_tokens(text)):
+            if command[:4] == ["set", "--", "tool", "install"]:
+                if not _install_options_only(command[4:]):
+                    return False
+                building = True
+                has_package = False
+            elif building and command[:2] == ["set", "--"]:
+                # Before the package the renderer can append local wheels and
+                # extra requirements. Neither option supplies the tool itself.
+                if (
+                    not has_package
+                    and len(command) == 5
+                    and command[2] == "$@"
+                    and command[3] in {"--find-links", "--with"}
+                    and _option_value(command[4])
+                ):
+                    continue
+                # shlex removes quotes, so a single-quoted literal would also
+                # appear to expand the package and preserve the previous args.
+                if has_package or not re.fullmatch(
+                    r'set\s+--\s+"\$@"\s+"\$ONEX_PACKAGE==\$ONEX_VERSION"', text
+                ):
+                    return False
+                has_package = True
+            elif building and command[0] == "shift":
+                return False
+            elif building and command[:3] == ["if", "!", "run_with_bar"]:
+                return has_package and bool(
+                    re.fullmatch(
+                        r'if\s+!\s+run_with_bar\s+\d+\s+\d+\s+"\$UV"\s+"\$@"\s*;\s*then',
+                        text,
+                    )
+                )
+    return False
 
 
 def _index_flags(tokens: list[str]) -> list[tuple[str, str]]:
@@ -440,9 +492,11 @@ def verify_installer(
             )
         )
     packages: list[str] = []
+    versions: list[str] = []
     for _n, text in lines:
         for segment in _segments(_tokens(text)):
-            packages.extend(_package_assignments(segment))
+            packages.extend(_assignments(segment, "ONEX_PACKAGE"))
+            versions.extend(_assignments(segment, "ONEX_VERSION"))
 
     if len(packages) != 1 or (
         packages and _normalize(packages[0]) != _normalize(installer.package)
@@ -455,10 +509,15 @@ def verify_installer(
             )
         )
 
-    if not any(
-        _normalize(dist.name) == _normalize(installer.package)
-        for dist in manifest.distributions
-    ):
+    expected_version = next(
+        (
+            dist.version
+            for dist in manifest.distributions
+            if _normalize(dist.name) == _normalize(installer.package)
+        ),
+        None,
+    )
+    if expected_version is None:
         findings.append(
             _finding(
                 K.INSTALLER_PACKAGE,
@@ -466,6 +525,17 @@ def verify_installer(
                 "the manifest pins an installer package it does not list",
             )
         )
+    else:
+        for version in versions:
+            # Empty follows the index. Runtime assignments read the index or --version.
+            if version and not version.startswith("$") and version != expected_version:
+                findings.append(
+                    _finding(
+                        K.DISTRIBUTION_VERSION,
+                        "ONEX_VERSION",
+                        f"{version}, manifest {expected_version}",
+                    )
+                )
 
     for n, text in lines:
         for flag, value in _index_flags(_tokens(text)):

@@ -139,16 +139,28 @@ def test_installer_matches_manifest_refuses_a_changed_script(
     assert result.reading == "refused"
 
 
-def test_installer_matches_manifest_asks_for_no_version(
+def test_installer_matches_manifest_refuses_a_different_default_version(
     manifest: ModelReleaseCandidateManifest,
 ) -> None:
-    """Amendment 6 (AC28): the installer follows the index's latest, so a script
-    that names a version, whichever one, is not refused for it."""
-    script: str = _render(version="0.0.1.post1")
-    assert 'ONEX_VERSION="0.0.1.post1"' in script
-    result: ModelReleaseCandidateVerifyResult = _verify(
-        _with_customer(manifest, script), script
-    )
+    script = _render(version="0.0.1.post1")
+    result = _pinned(manifest, script)
+    assert not result.matches
+    assert result.installer_matches_manifest is False
+    assert _kinds(result) == {K.DISTRIBUTION_VERSION}
+    assert "0.0.1.post1" in result.findings[0].detail
+    assert CANDIDATE in result.findings[0].detail
+
+
+@pytest.mark.parametrize("version", [None, CANDIDATE])
+def test_installer_matches_manifest_allows_latest_or_the_exact_wheel(
+    manifest: ModelReleaseCandidateManifest, version: str | None
+) -> None:
+    """Both defaults still allow the user's two --version forms at runtime."""
+    script = _render(version=version)
+    assert f'ONEX_VERSION="{version or ""}"' in script
+    assert 'ONEX_VERSION="$2"' in script
+    assert 'ONEX_VERSION="${1#*=}"' in script
+    result = _pinned(manifest, script)
     assert result.matches is True
     assert result.findings == ()
 
@@ -281,6 +293,96 @@ def _pinned(
     manifest: ModelReleaseCandidateManifest, script: str
 ) -> ModelReleaseCandidateVerifyResult:
     return _verify(_with_customer(manifest, script), script)
+
+
+INSTALL_OPERAND = 'set -- "$@" "$ONEX_PACKAGE==$ONEX_VERSION"'
+
+
+@pytest.mark.parametrize(
+    "suffix",
+    [" another-package --with", " another-package", " --with", " --python"],
+)
+def test_installer_matches_manifest_refuses_an_invalid_initial_argument_list(
+    manifest: ModelReleaseCandidateManifest, suffix: str
+) -> None:
+    script = _replace(_render(), INSTALL_LINE, INSTALL_LINE + suffix)
+    assert K.INSTALLER_COMMAND in _kinds(_pinned(manifest, script))
+
+
+@pytest.mark.parametrize(
+    "option",
+    [
+        "--with",
+        "--find-links",
+        '--with ""',
+        "--with --with",
+        '--with "$requirement" another-package',
+        '--find-links "$ONEX_INSTALL_FIND_LINKS" another-package',
+    ],
+)
+def test_installer_matches_manifest_requires_one_value_per_appended_option(
+    manifest: ModelReleaseCandidateManifest, option: str
+) -> None:
+    """A dangling option consumes the customer package as its own value."""
+    inserted = f'set -- "$@" {option}\n    {INSTALL_OPERAND}'
+    script = _replace(_render(), INSTALL_OPERAND, inserted)
+    assert K.INSTALLER_COMMAND in _kinds(_pinned(manifest, script))
+
+
+@pytest.mark.parametrize(
+    "replacement",
+    [
+        pytest.param("", id="omitted"),
+        pytest.param('set -- "$@" "another-package==$ONEX_VERSION"', id="unrelated"),
+        pytest.param(
+            'set -- "$@" --with "$ONEX_PACKAGE==$ONEX_VERSION"', id="option-value"
+        ),
+        pytest.param("""set -- "$@" '$ONEX_PACKAGE==$ONEX_VERSION'""", id="literal"),
+        pytest.param('set -- "$ONEX_PACKAGE==$ONEX_VERSION"', id="drops-install-args"),
+        pytest.param("echo " + INSTALL_OPERAND, id="printed-only"),
+        pytest.param(
+            INSTALL_OPERAND + "\n    set -- tool install --no-build another-package",
+            id="replaced-before-uv",
+        ),
+    ],
+)
+def test_installer_matches_manifest_requires_the_package_operand(
+    manifest: ModelReleaseCandidateManifest, replacement: str
+) -> None:
+    """The checksum covers the edited script, including its broken install arguments."""
+    script = _replace(_render(), INSTALL_OPERAND, replacement)
+    result = _pinned(manifest, script)
+    assert not result.matches
+    assert result.installer_matches_manifest is False
+    assert _kinds(result) == {K.INSTALLER_COMMAND}
+
+
+def test_installer_matches_manifest_requires_the_operand_before_uv(
+    manifest: ModelReleaseCandidateManifest,
+) -> None:
+    script = _before_main(_replace(_render(), INSTALL_OPERAND, ""), INSTALL_OPERAND)
+    assert _kinds(_pinned(manifest, script)) == {K.INSTALLER_COMMAND}
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        'echo "$UV" "$@"',
+        """run_with_bar 25 85 "$UV" '$@'""",
+    ],
+)
+def test_installer_matches_manifest_requires_uv_to_receive_the_arguments(
+    manifest: ModelReleaseCandidateManifest, command: str
+) -> None:
+    script = _replace(_render(), 'run_with_bar 25 85 "$UV" "$@"', command)
+    assert _kinds(_pinned(manifest, script)) == {K.INSTALLER_COMMAND}
+
+
+def test_installer_matches_manifest_allows_a_continued_package_operand(
+    manifest: ModelReleaseCandidateManifest,
+) -> None:
+    continued = 'set -- "$@" \\\n        "$ONEX_PACKAGE==$ONEX_VERSION"'
+    assert _pinned(manifest, _replace(_render(), INSTALL_OPERAND, continued)).matches
 
 
 @pytest.mark.parametrize("truncated", ["header", "no-invocation", "no-entry-point"])
