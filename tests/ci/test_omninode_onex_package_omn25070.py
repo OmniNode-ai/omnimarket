@@ -122,10 +122,13 @@ def test_every_dependency_is_pinned_exactly() -> None:
     # omninode-memory releases on PyPI, and the 0.0.4 version.
     # Amended 2026-12-10 (OMN-25070, onex 0.0.5): omnibase-infra 0.38.99, the
     # latest on PyPI, and the 0.0.5 version.
-    assert "omnibase-infra==0.38.99" in dependencies
+    # Amended 2026-12-12 (OMN-27064, onex 0.0.6): omnibase-infra 0.38.102, the
+    # first release that vendors the delegation 0009b and inference-response
+    # 0000z migrations, and the 0.0.6 version.
+    assert "omnibase-infra==0.38.102" in dependencies
     assert "omnibase-spi==0.23.16" in dependencies
     assert "omninode-memory==0.18.19" in dependencies
-    assert _project()["version"] == "0.0.5"
+    assert _project()["version"] == "0.0.6"
     requirements = [Requirement(str(item)) for item in dependencies]
     assert {r.name for r in requirements} == PINNED_DISTRIBUTIONS
     for requirement in requirements:
