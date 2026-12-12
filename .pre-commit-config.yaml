@@ -831,6 +831,19 @@ repos:
         pass_filenames: false
         stages: [manual]
 
+      # OMN-27465 provisioning ratchet: a change contract that declares `provisioning:`
+      # store keys is refused when the read command on the target answers NOT_FOUND
+      # (or anything but FOUND). Manual stage: it reads the target host's store, so it
+      # runs where that store is reachable, never in the commit loop. Contracts with no
+      # `provisioning:` cell pass without a read. The refusal controls run in CI with
+      # the tests/handlers shard.
+      - id: provisioning-ratchet
+        name: Declared store keys are provisioned on the target (OMN-27465)
+        language: system
+        entry: uv run python -m omnimarket.handlers.provisioning_probe
+        files: ^contracts/OMN-\d+\.yaml$
+        stages: [manual]
+
       # OMN-19833: the runtime counts a projection write only under `rows_upserted`
       # and reads any other key as zero rows, so a writer reporting `rows_written`
       # wrote its rows and drove projection_apply_divergence DEGRADED. A pure fold
