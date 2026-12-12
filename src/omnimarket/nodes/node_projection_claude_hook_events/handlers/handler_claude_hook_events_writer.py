@@ -26,11 +26,21 @@ Idempotency, by construction rather than by assumption:
 from __future__ import annotations
 
 import json
+import threading
+import time
+from concurrent.futures import Future
+from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 import yaml
+from pydantic import ValidationError
 
+from omnimarket.enums.enum_projection_noop_reason import (
+    NOOP_REASON_KEY,
+    EnumProjectionNoopReason,
+)
 from omnimarket.handlers.writer_pool_host import (
     WriterPoolHost,
     build_pool_adapter,
@@ -160,6 +170,159 @@ _REPAIR_CHILD_EVENTS = f"""
 """
 
 
+# --- The batch path (OMN-19513) -------------------------------------------
+#
+# The runtime hands the writer one message per call and runs several calls at
+# once. The writer coalesces the calls in flight into one batch (see
+# ``_BatchWindow``), and a batch is written by three statements, however many
+# events it holds, each taking ONE jsonb document: the table's own row type
+# types every column, so the statements carry no per-column cast list and the
+# document is the only parameter.
+_EVENT_COLUMNS = (
+    "event_id", "session_id", "agent_id", "is_subagent", "agent_type",
+    "parent_tool_use_id", "parent_agent_id", "workflow_run_id", "spawn_depth",
+    "hook_event_name", "tool_use_id", "tool_name", "prompt_id", "turn_id",
+    "correlation_id", "causation_id", "emitted_at", "payload",
+    "content_ref_ids", "source_topic", "goal_id", "parent_goal_id", "lane",
+    "model", "host", "exit_code", "guard", "refusal_reason", "input_tokens",
+    "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens",
+    "assistant_message_count", "producer_seq", "actor",
+)  # fmt: skip
+
+_SELECT_PARENT_CALLS_BATCH = f"""
+    SELECT DISTINCT ON (e.session_id, e.tool_use_id)
+           e.session_id, e.tool_use_id, e.agent_id
+    FROM {TABLE_EVENTS} e
+    JOIN unnest($1::text[], $2::text[]) AS wanted(session_id, tool_use_id)
+      ON e.session_id = wanted.session_id
+     AND e.tool_use_id = wanted.tool_use_id
+    WHERE e.hook_event_name = 'PreToolUse'
+"""
+
+_INSERT_EVENTS_BATCH = f"""
+    INSERT INTO {TABLE_EVENTS} AS existing ({", ".join(_EVENT_COLUMNS)}, ingested_at)
+    SELECT {", ".join(f"r.{name}" for name in _EVENT_COLUMNS)}, NOW()
+    FROM jsonb_populate_recordset(NULL::{TABLE_EVENTS}, $1::jsonb) AS r
+    ON CONFLICT (event_id) DO UPDATE SET
+        producer_seq = COALESCE(existing.producer_seq, EXCLUDED.producer_seq),
+        actor = COALESCE(existing.actor, EXCLUDED.actor)
+    WHERE (existing.producer_seq IS NULL AND EXCLUDED.producer_seq IS NOT NULL)
+       OR (existing.actor IS NULL AND EXCLUDED.actor IS NOT NULL)
+    RETURNING event_id, projection_cursor, ingested_at,
+              (xmax = 0) AS event_inserted
+"""
+
+# The same merge as ``_UPSERT_SPAN``, once per distinct (session, agent) of the
+# batch. The batch's contributions to one span are merged in Python first
+# (``_merge_spans``), because ON CONFLICT cannot touch one row twice.
+_UPSERT_SPANS_BATCH = f"""
+    INSERT INTO {TABLE_SPANS} AS s (
+        session_id, agent_id, agent_type, parent_tool_use_id, parent_agent_id,
+        parent_resolution, workflow_run_id, spawn_depth, started_at, stopped_at,
+        model, description, workflow_phase,
+        tool_call_count, first_seen_at, updated_at
+    )
+    SELECT
+        r.session_id, r.agent_id, r.agent_type, r.parent_tool_use_id,
+        r.parent_agent_id, r.parent_resolution, r.workflow_run_id,
+        r.spawn_depth, r.started_at, r.stopped_at,
+        r.model, r.description, r.workflow_phase,
+        (
+            SELECT count(*)::integer FROM {TABLE_EVENTS} e
+            WHERE e.session_id = r.session_id
+              AND e.agent_id = r.agent_id
+              AND e.hook_event_name IN ('PostToolUse', 'PostToolUseFailure')
+        ),
+        NOW(), NOW()
+    FROM jsonb_populate_recordset(NULL::{TABLE_SPANS}, $1::jsonb) AS r
+    ON CONFLICT (session_id, agent_id) DO UPDATE SET
+        agent_type = COALESCE(s.agent_type, EXCLUDED.agent_type),
+        model = COALESCE(s.model, EXCLUDED.model),
+        description = COALESCE(s.description, EXCLUDED.description),
+        workflow_phase = COALESCE(s.workflow_phase, EXCLUDED.workflow_phase),
+        parent_tool_use_id = COALESCE(s.parent_tool_use_id, EXCLUDED.parent_tool_use_id),
+        workflow_run_id = COALESCE(s.workflow_run_id, EXCLUDED.workflow_run_id),
+        spawn_depth = COALESCE(s.spawn_depth, EXCLUDED.spawn_depth),
+        parent_agent_id = CASE
+            WHEN s.parent_resolution = 'unknown'
+                 AND EXCLUDED.parent_resolution <> 'unknown'
+            THEN EXCLUDED.parent_agent_id
+            ELSE s.parent_agent_id
+        END,
+        parent_resolution = CASE
+            WHEN s.parent_resolution = 'unknown'
+                 AND EXCLUDED.parent_resolution <> 'unknown'
+            THEN EXCLUDED.parent_resolution
+            ELSE s.parent_resolution
+        END,
+        started_at = LEAST(s.started_at, EXCLUDED.started_at),
+        stopped_at = GREATEST(s.stopped_at, EXCLUDED.stopped_at),
+        tool_call_count = EXCLUDED.tool_call_count,
+        updated_at = NOW()
+    RETURNING session_id, agent_id, parent_resolution, tool_call_count,
+              projection_cursor
+"""
+
+#: Most messages one batch holds. The runtime bounds the messages in flight
+#: (the contract's ``consume_concurrency``); this bounds one flush.
+MAX_BATCH = 64
+
+#: How long the first message of a batch waits for others to join it. A flush
+#: costs a few milliseconds, so this is the whole latency the batch adds.
+DEFAULT_BATCH_WINDOW_SECONDS = 0.02
+
+
+def _event_document(row: ModelClaudeHookEventRow) -> dict[str, Any]:
+    document = row.model_dump(mode="json")
+    return {name: document[name] for name in _EVENT_COLUMNS}
+
+
+def _span_document(span: ModelClaudeAgentSpanUpdate) -> dict[str, Any]:
+    document = span.model_dump(mode="json")
+    document["started_at"] = document.pop("seen_at")
+    return document
+
+
+def _merge_spans(first: dict[str, Any], later: dict[str, Any]) -> dict[str, Any]:
+    """Fold two contributions to one span exactly as ``_UPSERT_SPAN`` would in turn."""
+    merged = dict(first)
+    for key in (
+        "agent_type",
+        "model",
+        "description",
+        "workflow_phase",
+        "parent_tool_use_id",
+        "workflow_run_id",
+        "spawn_depth",
+    ):
+        if merged[key] is None:
+            merged[key] = later[key]
+    if (
+        merged["parent_resolution"] == "unknown"
+        and later["parent_resolution"] != "unknown"
+    ):
+        merged["parent_agent_id"] = later["parent_agent_id"]
+        merged["parent_resolution"] = later["parent_resolution"]
+
+    def _at(value: str) -> datetime:
+        return datetime.fromisoformat(value)
+
+    if _at(later["started_at"]) < _at(merged["started_at"]):
+        merged["started_at"] = later["started_at"]
+    stops = [v for v in (merged["stopped_at"], later["stopped_at"]) if v is not None]
+    merged["stopped_at"] = max(stops, key=_at) if stops else None
+    return merged
+
+
+@dataclass
+class _Pending:
+    """One message waiting for the batch it will be written in."""
+
+    topic: str
+    data: dict[str, Any]
+    outcome: Future[dict[str, Any]] = field(default_factory=Future)
+
+
 def _event_params(row: ModelClaudeHookEventRow) -> tuple[Any, ...]:
     return (
         row.event_id,
@@ -246,8 +409,13 @@ class ClaudeHookEventsProjectionWriter(BaseProjectionRunner):
         self,
         contract_path: Path | None = None,
         pool_settings: ModelWriterPoolSettings | None = None,
+        batch_window_seconds: float = DEFAULT_BATCH_WINDOW_SECONDS,
     ) -> None:
         super().__init__()
+        self._batch_window_seconds = batch_window_seconds
+        self._batch_lock = threading.Lock()
+        self._waiting: list[_Pending] = []
+        self._flushing = False
         _path = contract_path or Path(__file__).parent.parent / "contract.yaml"
         with open(_path) as handle:
             self._contract: dict[str, Any] = yaml.safe_load(handle)
@@ -289,18 +457,86 @@ class ClaudeHookEventsProjectionWriter(BaseProjectionRunner):
         so, rather than acknowledging a write that did not happen.
 
         The contract declares ``consume_concurrency``, so the runtime may run
-        several messages at once, each on its own worker thread. A pool belongs
-        to the loop that opened it, so the pool host runs every message on its
-        one loop, each holding one connection for its statements. On the dev
-        lane on 2026-10-22, messages that shared an adapter but opened loops of
-        their own closed each other's pool (``call connect() first``,
-        ``pool is closed``; OMN-19513), and opening a pool per message instead
-        cost a connect each (OMN-23257).
+        several messages at once, each on its own worker thread. The first
+        message to arrive writes every message then in flight as one batch
+        (OMN-19513: one parent lookup, one event insert and one span upsert for
+        the lot, where each message used to cost its own), on the pool host's
+        one loop and one connection; the others wait for their own outcome. A
+        pool belongs to the loop that opened it, which is why every statement
+        runs there: on the dev lane on 2026-10-22, messages that shared an
+        adapter but opened loops of their own closed each other's pool
+        (``call connect() first``, ``pool is closed``; OMN-19513), and opening
+        a pool per message instead cost a connect each (OMN-23257).
         """
         topics = self.subscribe_topics
         topic = request.topic_or(topics[0] if topics else "")
-        payload = request.payload
-        return self._pool_host.run(lambda db: self._project(db, topic, payload))
+        pending = _Pending(topic=topic, data=request.payload)
+        with self._batch_lock:
+            self._waiting.append(pending)
+            leads = not self._flushing
+            self._flushing = True
+        if leads:
+            self._flush_until_empty()
+        return pending.outcome.result()
+
+    def _flush_until_empty(self) -> None:
+        """The first message in becomes the leader: it writes everyone's batch.
+
+        The leader holds the one connection while it writes; the other
+        messages in flight only wait on their own outcome, so a batch costs one
+        connection however many messages it holds.
+        """
+        try:
+            while True:
+                deadline = time.monotonic() + self._batch_window_seconds
+                while time.monotonic() < deadline:
+                    with self._batch_lock:
+                        if len(self._waiting) >= MAX_BATCH:
+                            break
+                    time.sleep(0.002)
+                with self._batch_lock:
+                    batch = self._waiting[:MAX_BATCH]
+                    del self._waiting[:MAX_BATCH]
+                    if not batch:
+                        self._flushing = False
+                        return
+                self._flush(batch)
+        except BaseException as exc:
+            with self._batch_lock:
+                stranded, self._waiting = self._waiting, []
+                self._flushing = False
+            for pending in stranded:
+                if not pending.outcome.done():
+                    pending.outcome.set_exception(exc)
+            raise
+
+    def _flush(self, batch: list[_Pending]) -> None:
+        # A malformed event raises ValidationError, before any write. The
+        # runtime classifies that as POISON and routes the raw message to the
+        # contract's DLQ; it is never logged and dropped. It fails alone: the
+        # events beside it in the batch are written.
+        valid: list[tuple[_Pending, ModelClaudeHookEventWire]] = []
+        for pending in batch:
+            try:
+                valid.append(
+                    (pending, ModelClaudeHookEventWire.model_validate(pending.data))
+                )
+            except ValidationError as exc:
+                pending.outcome.set_exception(exc)
+        if not valid:
+            return
+        try:
+            results = self._pool_host.run(
+                lambda db: self._project_batch(
+                    db, [(p.topic, event) for p, event in valid]
+                )
+            )
+        except BaseException as exc:
+            for pending, _ in valid:
+                pending.outcome.set_exception(exc)
+            return
+        for (pending, _), result in zip(valid, results, strict=True):
+            pending.outcome.set_result(result)
 
     async def project_event(
         self, topic: str, data: dict[str, Any], meta: MessageMeta
@@ -372,6 +608,160 @@ class ClaudeHookEventsProjectionWriter(BaseProjectionRunner):
             ),
             "repaired_child_spans": repaired_spans,
         }
+
+    async def _project_batch(
+        self,
+        db: Any,
+        items: list[tuple[str, ModelClaudeHookEventWire]],
+    ) -> list[dict[str, Any]]:
+        """Write the events of one batch with one lookup, one insert and one span upsert.
+
+        The rows are the ones the one-message path writes. A child whose parent
+        is in the same batch is not found by the lookup (it is not written yet)
+        and is repaired by the parent's own ``resolves_children`` after the
+        inserts, as when the two arrive in either order across batches.
+        """
+        wanted = sorted(
+            {
+                (event.lineage.session_id, event.lineage.parent_tool_use_id)
+                for _, event in items
+                if event.lineage.parent_tool_use_id is not None
+            }
+        )
+        agent_of_call: dict[tuple[str, str], str | None] = {}
+        if wanted:
+            found = await db.execute(
+                _SELECT_PARENT_CALLS_BATCH,
+                [session for session, _ in wanted],
+                [call for _, call in wanted],
+            )
+            agent_of_call = {
+                (row["session_id"], row["tool_use_id"]): row["agent_id"]
+                for row in found
+            }
+
+        derived = []
+        for topic, event in items:
+            parent_tool_use_id = event.lineage.parent_tool_use_id
+            known: tuple[ModelKnownParentToolCall, ...] = ()
+            if (
+                parent_tool_use_id is not None
+                and (event.lineage.session_id, parent_tool_use_id) in agent_of_call
+            ):
+                known = (
+                    ModelKnownParentToolCall(
+                        session_id=event.lineage.session_id,
+                        tool_use_id=parent_tool_use_id,
+                        agent_id=agent_of_call[
+                            (event.lineage.session_id, parent_tool_use_id)
+                        ],
+                    ),
+                )
+            derived.append(
+                self._derive.handle(
+                    ModelClaudeHookProjectionRequest(
+                        event=event,
+                        known_parent_calls=known,
+                        source_topic=topic or None,
+                    )
+                )
+            )
+
+        # One row per event_id: ON CONFLICT cannot touch a row twice. A copy
+        # that carries the producer sequence (or the actor) wins over one that
+        # lacks it.
+        documents: dict[str, dict[str, Any]] = {}
+        for result in derived:
+            document = _event_document(result.event_row)
+            held = documents.get(document["event_id"])
+            if held is None or (
+                (held["producer_seq"] is None and document["producer_seq"] is not None)
+                or (held["actor"] is None and document["actor"] is not None)
+            ):
+                documents[document["event_id"]] = document
+        inserted = await db.execute(
+            _INSERT_EVENTS_BATCH, json.dumps(list(documents.values()))
+        )
+        landed = {
+            str(row["event_id"]): bool(row.get("event_inserted", True))
+            for row in inserted
+        }
+
+        spans: dict[tuple[str, str], dict[str, Any]] = {}
+        for result in derived:
+            if result.span_update is None:
+                continue
+            document = _span_document(result.span_update)
+            key = (document["session_id"], document["agent_id"])
+            spans[key] = (
+                _merge_spans(spans[key], document) if key in spans else document
+            )
+        span_rows: dict[tuple[str, str], dict[str, Any]] = {}
+        if spans:
+            returned = await db.execute(
+                _UPSERT_SPANS_BATCH, json.dumps(list(spans.values()))
+            )
+            span_rows = {
+                (row["session_id"], row["agent_id"]): dict(row) for row in returned
+            }
+
+        repairs: dict[tuple[str, str], tuple[Any, ...]] = {}
+        for result in derived:
+            if result.resolves_children is not None:
+                params = _repair_params(result.resolves_children)
+                repairs[(params[0], params[1])] = params
+        repaired: dict[tuple[str, str], int] = {}
+        repaired_rows: dict[tuple[str, str], int] = {}
+        for key, params in repairs.items():
+            repaired_spans = await db.execute(_REPAIR_CHILD_SPANS, *params)
+            repaired_events = await db.execute(_REPAIR_CHILD_EVENTS, *params[:3])
+            repaired[key] = len(repaired_spans)
+            repaired_rows[key] = len(repaired_spans) + len(repaired_events)
+
+        outcomes: list[dict[str, Any]] = []
+        written: set[str] = set()
+        repair_owned: set[tuple[str, str]] = set()
+        for result in derived:
+            row = result.event_row
+            event_id = str(row.event_id)
+            first_copy = event_id not in written
+            written.add(event_id)
+            event_rows = 1 if first_copy and event_id in landed else 0
+            rows_upserted = event_rows
+            span_row: dict[str, Any] | None = None
+            if result.span_update is not None:
+                span_row = span_rows.get(
+                    (result.span_update.session_id, result.span_update.agent_id)
+                )
+                rows_upserted += 1 if span_row is not None else 0
+            repaired_count = 0
+            if result.resolves_children is not None:
+                params = _repair_params(result.resolves_children)
+                repair_key = (params[0], params[1])
+                if repair_key not in repair_owned:
+                    repair_owned.add(repair_key)
+                    repaired_count = repaired[repair_key]
+                    rows_upserted += repaired_rows[repair_key]
+            outcome: dict[str, Any] = {
+                "rows_upserted": rows_upserted,
+                "event_inserted": bool(first_copy and landed.get(event_id, False)),
+                "event_id": event_id,
+                "session_id": row.session_id,
+                "agent_id": row.agent_id,
+                "hook_event_name": row.hook_event_name.value,
+                "parent_resolution": (
+                    span_row["parent_resolution"] if span_row is not None else None
+                ),
+                "repaired_child_spans": repaired_count,
+            }
+            if rows_upserted == 0:
+                # A redelivery of an event whose row is already stored, with
+                # nothing of its own to add: the writer read the table and found
+                # nothing owed, which is the designed outcome of a rebalance
+                # replaying the log. It is not a lost write.
+                outcome[NOOP_REASON_KEY] = EnumProjectionNoopReason.SKIPPED.value
+            outcomes.append(outcome)
+        return outcomes
 
 
 __all__ = ["ClaudeHookEventsProjectionWriter"]
