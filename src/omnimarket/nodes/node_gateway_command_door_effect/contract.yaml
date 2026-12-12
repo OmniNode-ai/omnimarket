@@ -1,0 +1,87 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+#
+# ONEX Node Contract
+# Node: NodeGatewayCommandDoorEffect
+#
+# The cloud-to-runtime data path of the gateway. A user's runtime connects OUT over HTTPS and long-polls
+# GET commands/pull for the commands addressed to its own runtime id under its own tenant; it opens no inbound port.
+# The cloud side addresses a runtime with POST commands/send, the runtime answers with POST commands/result and the
+# sender reads it with GET commands/result. The tenant is bound from the verified token alone.
+name: "node_gateway_command_door_effect"
+contract_name: "node_gateway_command_door_effect"
+node_name: "node_gateway_command_door_effect"
+node_type: "EFFECT_GENERIC"
+runtime_profiles:
+  - effects
+contract_version:
+  major: 1
+  minor: 0
+  patch: 0
+node_version: "0.1.0"
+lifecycle: experimental
+descriptor:
+  node_archetype: effect
+  purity: effectful
+  runtime_profiles:
+    - effects
+  idempotent: false
+description: >
+  Serves /v1/gateway/commands/{pull,send,result} on the runtime's HTTP port. Verifies the bearer token against the
+  overlay's JWKS (audience exactly gateway-attach), binds the tenant from the verified claim, and keeps commands per
+  (tenant, runtime). A pull returns 200 with one command, 204 when the wait lapses with none; one command is in flight
+  per runtime and is redelivered when its lease lapses without a result. A send naming another tenant is refused 403.
+input_model:
+  name: "ModelSendRequest"
+  module: "omnimarket.nodes.node_gateway_command_door_effect.models.model_command_door"
+  description: "One addressed command: the target runtime id, the kind and the payload."
+event_bus:
+  version:
+    major: 1
+    minor: 0
+    patch: 0
+  subscribe_topics: []
+  publish_topics: []
+externally_produced_topics: []
+runtime_dispatch:
+  callers:
+    - path: pyproject.toml
+handler:
+  name: HandlerGatewayCommandDoor
+  module: omnimarket.nodes.node_gateway_command_door_effect.handlers.handler_gateway_command_door
+http_mount:
+  factory: "omnimarket.nodes.node_gateway_command_door_effect.asgi:create_app"
+  path_prefix: "/v1/gateway/commands"
+  max_body_bytes: 1048576
+# Settings (RULING 2026-12-11T22:33:08Z): the queue bounds are this node's own defaults; the token verifier and the tenant
+# registry are read through the injected settings store and have no default. No overlay file is required.
+overlay:
+  node: node_gateway_command_door_effect
+  defaults:
+    limits:
+      max_body_bytes: 262144
+      max_wait_s: 25
+      lease_s: 60
+      result_ttl_s: 600
+      max_pending_per_runtime: 64
+      max_stored_commands: 4096
+      allowed_kinds: [delegation-request]
+  store_refs: [claims, tenants]
+dependencies: []
+capabilities:
+  - name: "gateway_command_door_long_poll"
+    description: "Serve the runtime's outbound long-poll for commands addressed to it."
+  - name: "gateway_command_door_delegation_step"
+    description: "The runtime poller hands a pulled delegation step to the runtime's own delegation call (HandlerDelegateSkill), refuses a model outside the user's own model list with MODEL_NOT_IN_USER_LIST, and posts the answer with a receipt naming the model."
+  - name: "gateway_command_door_tenant_scope"
+    description: "Bind the tenant from the verified claim; a runtime receives only its own tenant's commands for its own runtime id."
+metadata:
+  description: "HTTPS long-poll command door of the gateway."
+  author: "OmniNode Team"
+  license: "MIT"
+  created: "2026-12-08"
+  ticket: "OMN-15739"
+  tags:
+    - "effect"
+    - "gateway"
+    - "http"
