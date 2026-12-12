@@ -11,6 +11,11 @@ requirements:
     acceptance:
       - id: AC3
         statement: 'AC3: a planted installer in an unlisted directory is found by the scan, and a wildcard unit-directory token is read as a pattern rather than an install path -- falsifier: `uv run pytest tests/nodes/node_automation_liveness_overlay_check_compute -q`'
+  - id: req-omn20804-store-entries
+    statement: The declared liveness entries the settings store holds count toward the overlay completeness check, and the setting that writes them is declared.
+    acceptance:
+      - id: AC1
+        statement: 'AC1: every unit, cron file and template in the sources of 4.11 has an overlay entry -- falsifier: `uv run pytest tests -q -k automation_liveness_overlay_complete`'
 evidence_requirements:
   - kind: tests
     description: The installer-scan reading rules for this repository's copy of the compute node.
@@ -51,3 +56,21 @@ dod_evidence:
         cwd: "."
     binds_ac:
       - AC3
+  - id: dod-omn20804-store-entries-satisfy-the-check
+    description: "The completeness check reads the declared entries the settings store holds beside the overlay file's, so four planted units declared only in a store record pass with no overlay file edit, fail without the store, and a store entry with a broken deadline fails (RULING 2026-12-10T12:18:31Z: the overlay file only bootstraps). The tests fail at the merge base with an ImportError of OVERLAY_ID."
+    source: manual
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_automation_liveness_overlay_check_effect/test_overlay_check_store_entries_omn20804.py -q --no-cov
+        cwd: "."
+    binds_ac:
+      - AC1
+  - id: dod-omn20804-processes-is-a-settable-setting
+    description: "Key processes of overlay automation_liveness is a declared setting of node_overlay_setting_set_effect: four entries are set in an empty store and read back through the overlay model, and an entry with a broken deadline writes nothing."
+    source: manual
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_overlay_setting_set/test_setting_set_automation_liveness_processes_omn20804.py -q --no-cov
+        cwd: "."
+    binds_ac:
+      - AC1
