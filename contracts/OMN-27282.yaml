@@ -26,7 +26,7 @@ dod_evidence:
   - id: "dod-omn27282-ac5-pin-carries-sign-in-setting"
     description: >-
       AC5 (the pin step): the test reads the omnimarket pin of packages/omninode-onex/pyproject.toml and the sign-in setting in the
-      node contract, and fails while the pinned release predates the commit that added the setting.
+      node contract, and fails while the pinned release predates 0.4.348, the first release carrying the setting.
     source: "manual"
     execution_scope: "hosted_and_local"
     binds_ac: ["AC5"]
