@@ -48,6 +48,7 @@ from typing import Any
 
 import click
 import pytest
+import yaml
 from click.testing import CliRunner
 from omnibase_core.enums.enum_core_error_code import EnumCoreErrorCode
 from omnibase_core.errors.model_onex_error import ModelOnexError
@@ -105,6 +106,23 @@ class HandOver:
 
     def __call__(self, args: list[str]) -> None:
         self.calls.append(list(args))
+
+
+@pytest.fixture(autouse=True)
+def _setting_on(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """These cases are the gate itself: turn the contract setting on (OMN-27282; default off)."""
+    contract = REPO / "src/omnimarket/nodes/node_onex_sign_in_effect/contract.yaml"
+    document = yaml.safe_load(contract.read_text(encoding="utf-8"))
+    document["config"]["sign_in"]["require_cloud_sign_in_for_local_commands"] = True
+    path = tmp_path / "contract_setting_on.yaml"
+    path.write_text(yaml.safe_dump(document), encoding="utf-8")
+    monkeypatch.setattr(
+        importlib.import_module(
+            "omnimarket.nodes.node_onex_sign_in_effect.handlers.sign_in_settings"
+        ),
+        "CONTRACT_PATH",
+        path,
+    )
 
 
 @pytest.fixture
@@ -221,9 +239,21 @@ def test_ac36_a_new_command_nobody_listed_is_refused(
 
 
 def test_ac36_a_signed_out_delegate_stops_in_a_real_process(tmp_path: Path) -> None:
-    """The customer launcher as a process, in an empty HOME: nothing else runs."""
+    """The customer launcher as a process, in an empty HOME: nothing else runs.
+
+    The contract setting is on for this case, as in every case of this file.
+    """
+    setting = importlib.import_module(
+        "omnimarket.nodes.node_onex_sign_in_effect.handlers.sign_in_settings"
+    ).CONTRACT_PATH
+    program = (
+        "import sys, pathlib;"
+        "import omnimarket.nodes.node_onex_sign_in_effect.handlers.sign_in_settings as s;"
+        f"s.CONTRACT_PATH = pathlib.Path({str(setting)!r});"
+        f"import {LAUNCHER} as m; m.main(['delegate', 'task'])"
+    )
     result = subprocess.run(
-        [sys.executable, "-m", LAUNCHER, "delegate", "task"],
+        [sys.executable, "-c", program],
         capture_output=True,
         text=True,
         timeout=120,

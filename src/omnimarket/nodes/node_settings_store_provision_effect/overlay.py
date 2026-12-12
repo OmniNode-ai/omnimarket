@@ -112,9 +112,9 @@ def render_intake(overlay: ModelSettingsStoreProvisionOverlay) -> str:
 def load_overlay(
     environ: Mapping[str, str] | None = None,
 ) -> ModelSettingsStoreProvisionOverlay:
-    """The overlay document, validated."""
+    """The overlay document, validated, from the file only: it holds the store's own address (a bootstrap pointer)."""
     return load_structured_overlay(
-        NODE_NAME, ModelSettingsStoreProvisionOverlay, environ
+        NODE_NAME, ModelSettingsStoreProvisionOverlay, environ, store=None
     )
 
 

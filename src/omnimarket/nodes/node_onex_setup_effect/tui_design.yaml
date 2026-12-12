@@ -534,7 +534,7 @@ docker:
   stopped: "The stack is stopped."
   failed: |-
     The stack did not start.
-    Open Docker Desktop.
+    Start Docker.
     Press s to retry.
 
 # /config, /model and /delegation are three tabs of one place: Tab and
@@ -696,22 +696,24 @@ words:
     Needs Docker running.
   # AC78
   docker_problem: "✗ {reason}"
-  docker_unavailable: "Docker isn't running. Open Docker Desktop, or get it at docker.com, then press s."
+  docker_unavailable: "Docker isn't running. Start Docker, or get it at docker.com, then press s."
   docker_permission: |-
     Docker refused access.
     Ask for access to Docker.
     Press s to retry.
   docker_impaired: "✗ Not working: service not ready"
   docker_starting: "○ Starting"
-  docker_unreadable: "Couldn't read the stack. Open Docker Desktop, then press s to retry."
-  docker_stop_failed: "The stack did not stop. Open Docker Desktop, then press s to retry."
+  docker_unreadable: "Couldn't read the stack. Start Docker, then press s to retry."
+  docker_stop_failed: "The stack did not stop. Start Docker, then press s to retry."
   # Amendment 24 (AC159-AC164): the onex stack commands and the /docker keys.
   stack_docker_missing: "Docker isn't installed. Get it at https://www.docker.com/get-started, then try again."
   stack_docker_permission: "Docker refused access. Ask for access to Docker, then try again."
   stack_docker_off: "Docker isn't running. Start Docker, then try again."
   stack_docker_start_linux: "Docker isn't running. Start it with sudo systemctl start docker, then try again."
   stack_docker_starting: "Starting Docker. This can take a minute."
-  stack_docker_timeout: "Docker did not start within 2 minutes. Open Docker Desktop, then try again."
+  stack_docker_launch_failed: "Docker isn't responding, so start Docker Desktop, OrbStack or Colima and run onex stack start."
+  docker_launch_failed: "Docker isn't responding, so start Docker Desktop, OrbStack or Colima and press s."
+  stack_docker_timeout: "Docker did not start within 2 minutes. Start Docker, then try again."
   stack_no_compose: "Docker Compose is missing. Install it from https://docs.docker.com/compose/install/, then try again."
   stack_start_failed: "The stack did not start. Try again."
   stack_restart_failed: "The stack did not restart. Try again."
@@ -735,7 +737,7 @@ words:
   stack_docker_quit_done: "Docker is quitting."
   button_quit_docker: "Also quit Docker"
   docker_quit_note: "Also quit Docker stops every other container on this computer too."
-  docker_restart_failed: "The stack did not restart. Open Docker Desktop, then press ctrl+r to retry."
+  docker_restart_failed: "The stack did not restart. Start Docker, then press ctrl+r to retry."
   docker_reset_failed: "The stack's data was not removed. Press delete to retry."
   docker_logs_title: "Service logs"
   docker_logs_failed: "Couldn't read this log. Docker may not be running."
@@ -772,6 +774,8 @@ words:
   # Why a start failed, said by onex with its fix; docker's own text is never shown (f35).
   docker_cause_port: "Port {port} is already in use. Stop the program using it, then start again."
   docker_cause_port_any: "A port the stack needs is already in use. Stop the program using it, then start again."
+  docker_cause_helper: "Docker needs its sign-in helper to download images, so add your Docker app's command-line tools to PATH and press s."
+  stack_cause_helper: "Docker needs its sign-in helper to download images, so add your Docker app's command-line tools to PATH and run onex stack start."
   docker_cause_disk: "Your disk is full. Free some space, then start again."
   docker_cause_network: "Docker could not download the stack. Check your internet connection, then start again."
   docker_cause_limit: "Docker Hub is limiting downloads. Wait a few minutes, then start again."

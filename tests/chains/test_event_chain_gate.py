@@ -116,7 +116,7 @@ _SRC_ROOT = Path(__file__).resolve().parents[2] / "src" / "omnimarket" / "nodes"
 # whole `ModelBifrostDelegationConfig` schema validation (missing `tier`),
 # taking every task type down with it. Keeping this id in sync with the local
 # tier's real first pick is therefore load-bearing, not cosmetic.
-_LOCAL_TIER_BACKEND_ID = "local-heavy-reasoning"
+_LOCAL_TIER_BACKEND_ID = "local-coder"
 
 # The discard port. Syntactically a COMPLETE chat-completions URL (a bare base is
 # rejected, OMN-12815) and deliberately unreachable: the node under gate is a

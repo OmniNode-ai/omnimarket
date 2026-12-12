@@ -338,6 +338,16 @@ class ModelGithubGatewayRequest(BaseModel):
             and self.step is None
         ):
             raise ValueError("length_bytes needs offset_bytes or step.")
+        if (
+            self.length_bytes is not None
+            and self.step is not None
+            and self.offset_bytes is None
+            and "tail_bytes" in self.model_fields_set
+        ):
+            raise ValueError(
+                "a step read takes tail_bytes (its last bytes) or length_bytes "
+                "(its first bytes), not both."
+            )
         return self
 
 

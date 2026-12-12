@@ -13,7 +13,9 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 from omnimarket.handlers.node_overlay_reader import (
+    DECLARED_STORE,
     NodeOverlayNotFoundError,
+    OverlayStoreChoice,
     load_structured_overlay,
 )
 from omnimarket.models.model_delegation_step_order_overlay import (
@@ -24,6 +26,9 @@ from omnimarket.models.model_delegation_step_order_overlay import (
 
 def load_delegation_step_order_overlay(
     environ: Mapping[str, str] | None = None,
+    *,
+    store: OverlayStoreChoice = DECLARED_STORE,
+    files: bool = True,
 ) -> ModelDelegationStepOrderOverlay | None:
     """The delegation step order overlay, or ``None`` when no overlay is configured.
 
@@ -34,7 +39,11 @@ def load_delegation_step_order_overlay(
     """
     try:
         return load_structured_overlay(
-            DELEGATION_STEP_ORDER_OVERLAY_ID, ModelDelegationStepOrderOverlay, environ
+            DELEGATION_STEP_ORDER_OVERLAY_ID,
+            ModelDelegationStepOrderOverlay,
+            environ,
+            store=store,
+            files=files,
         )
     except NodeOverlayNotFoundError:
         return None

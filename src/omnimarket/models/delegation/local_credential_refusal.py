@@ -122,6 +122,13 @@ class ModelLocalCredentialRefusal(BaseModel):
     correlation_id: str = Field(
         description="Correlation id of the refused delegation, for the receipt."
     )
+    http_status: int | None = Field(
+        default=None,
+        description=(
+            "The HTTP status the provider answered a rejected credential with "
+            "(OMN-18925); ``None`` for an absent credential, which made no call."
+        ),
+    )
     detail: str = Field(
         default="",
         description=(
@@ -168,21 +175,32 @@ class ModelLocalCredentialRefusal(BaseModel):
         customer to check a provider that was never contacted.
         """
         said_by = _DETAIL_SOURCE_BY_REASON[self.reason]
-        # Amended 2026-12-06 (OMN-26620 Amendment 23, provider-text ruling): the
-        # provider's own sentence goes to the debug log only; the customer sees
-        # onex's plain line. The secret resolver is onex's own, so its words stay.
-        if (
-            self.detail
-            and self.reason is EnumLocalCredentialRefusalReason.CREDENTIAL_REJECTED
-        ):
-            logging.getLogger(__name__).debug(
-                "provider credential refusal text (%s): %s",
-                self.backend_ref,
-                self.detail,
+        if self.reason is EnumLocalCredentialRefusalReason.CREDENTIAL_REJECTED:
+            # OMN-18925: the receipt's text crosses infra's error sanitizer, which
+            # withholds a WHOLE message holding words such as ``credential``,
+            # ``auth`` or ``api_key``. The rejected-key line therefore names the
+            # typed class (``key_rejected``) and the HTTP status in words the
+            # sanitizer keeps, and leaves the reference name to the typed
+            # ``credential_ref`` field. The status also lets the terminal cause
+            # resolve to the auth class instead of ``provider_error``.
+            if self.detail:
+                logging.getLogger(__name__).debug(
+                    "provider credential refusal text (%s): %s",
+                    self.backend_ref,
+                    self.detail,
+                )
+            status = (
+                f"HTTP {self.http_status}"
+                if self.http_status is not None
+                else "no HTTP status"
             )
-            detail = ""
-        else:
-            detail = f" {said_by}: {self.detail}" if self.detail else ""
+            return (
+                f"Delegation refused: key_rejected ({status}) on backend "
+                f"{self.backend_ref!r} (model {self.model_id!r}). {self.remediation}"
+            )
+        # The secret resolver is onex's own, so its words stay (the provider's
+        # sentence for a rejection is logged at debug above and never shown).
+        detail = f" {said_by}: {self.detail}" if self.detail else ""
         return (
             f"Delegation refused: {self.reason.value} for {self.named_credential} "
             f"on backend {self.backend_ref!r} (model {self.model_id!r}). "

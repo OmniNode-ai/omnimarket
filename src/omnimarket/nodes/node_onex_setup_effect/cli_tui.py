@@ -239,6 +239,7 @@ from omnimarket.nodes.node_onex_setup_effect.doctor_page import (
 )
 from omnimarket.nodes.node_onex_setup_effect.handlers.handler_onex_command import (
     HandlerOnexCommand,
+    stop_and_reap_running,
     stop_running,
 )
 from omnimarket.nodes.node_onex_setup_effect.metering_page import (
@@ -2596,6 +2597,25 @@ class KeyScreen(ModalScreen[str | None]):
         self._testing: str | None = None
         #: Enter came before the check ended: save when it passes.
         self._save_when_passed = False
+        #: A Save that passed while a window over this one was open.
+        self._passed_under: str | None = None
+
+    @property
+    def _busy(self) -> bool:
+        """A Save waiting on its check is this window's job: Ctrl+C asks before
+        it is cut (AC39). A check nobody asked to save is not."""
+        return self._save_when_passed
+
+    def on_screen_resume(self) -> None:
+        kept, self._passed_under = self._passed_under, None
+        if kept is not None and kept == self._passed:
+            self.dismiss(kept)
+
+    def forget_save(self) -> None:
+        """Stop it and quit: a Save still checked, or passed under the
+        question, is not kept (AC39)."""
+        self._save_when_passed = False
+        self._passed_under = None
 
     def compose(self) -> ComposeResult:
         hosted = _hosted(self._provider)
@@ -2721,7 +2741,10 @@ class KeyScreen(ModalScreen[str | None]):
         self._passed = value if ok else None
         if ok and self._save_when_passed:
             self._save_when_passed = False  # one close, however many checks end
-            self.dismiss(value)
+            if self.app.screen is self:
+                self.dismiss(value)
+            else:  # closing now would close the window over this one
+                self._passed_under = value
             return
         self._save_when_passed = False
         if ok:
@@ -7404,7 +7427,12 @@ class QuitWhileBusyScreen(ModalScreen[bool]):
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         event.stop()
-        self.dismiss(event.button.id == "quit-yes")
+        quit_now = event.button.id == "quit-yes"
+        if quit_now:  # before the close: the app ends only after it
+            for screen in self.app.screen_stack:
+                if isinstance(screen, KeyScreen):
+                    screen.forget_save()
+        self.dismiss(quit_now)
 
 
 class DockerLogScreen(ModalScreen[None]):
@@ -7613,6 +7641,15 @@ class DockerScreen(_TabbedScreen[None]):
         """The last start is not said twice: when the start's outcome already
         says its one line (a failed start's cause), the last start folds."""
         with contextlib.suppress(NoMatches):
+            # A specific start failure is more useful than a failed status read.
+            # Refresh and re-entry clear the note but retain the Last start panel.
+            app = cast(OnexTui, self.app)
+            reason = app.docker_start_reason
+            self.query_one("#xstate", Static).display = not (
+                app.docker_problem
+                and reason
+                and (self._noted == reason or reason in self._last_shown)
+            )
             self.query_one("#docker-last", Static).display = not (
                 self._noted and self._last_shown == (self._noted,)
             )
@@ -10654,6 +10691,7 @@ class OnexTui(ToastApp):
         self.docker_log = ""
         #: The last start in onex's own words, shown when docker's say nothing plain.
         self.docker_note = ""
+        self.docker_start_reason = ""
         self.docker_problem: str | None = None
         self.docker_since: datetime | None = None
         self._stack_last: tuple[tuple[str, str], ...] | None = None
@@ -10746,6 +10784,15 @@ class OnexTui(ToastApp):
             )
         if self._check_updates:
             self.run_worker(self._daily_update_check(), group="update-check")
+
+    async def on_unmount(self) -> None:
+        """A quit, even during start-up, ends the start-up reads and every onex
+        run still in flight, and waits (bounded) until each is reaped, so none
+        outlives the app (OMN-26620 AC39). The runs are waited for, not the
+        tasks: a gather ends at its first cancelled read, before the others."""
+        await stop_and_reap_running(
+            read for read in (self._warming, self._dashboard_warm) if read is not None
+        )
 
     async def _daily_update_check(self) -> None:
         """At most once a day, in the background: name a newer onex in one line.
@@ -13136,12 +13183,15 @@ class OnexTui(ToastApp):
         # The cause in onex's words, never docker's (f35, item 1; AC164), with
         # this page's own key, as before amendment 24.
         note = words.started
+        self.docker_start_reason = ""
         if code:
             cause, problem = report.get("cause"), report.get("problem")
             if isinstance(cause, str) and cause:
                 note = cause
+                self.docker_start_reason = note
             elif problem in ("permission", "unavailable"):
                 note = _say(f"docker_{problem}")
+                self.docker_start_reason = note
             else:
                 note = words.failed
         output = report.get("log")

@@ -112,6 +112,11 @@ from omnimarket.nodes.node_pr_landing_decision_compute.lab_line_gate import (
     EnumLabLineVerdict,
     read_lab_line_gate,
 )
+from omnimarket.nodes.node_pr_landing_decision_compute.merged_tree_gate import (
+    SKIP_FOR_MERGED_TREE,
+    EnumMergedTreeVerdict,
+    read_merged_tree_gate,
+)
 from omnimarket.nodes.node_pr_landing_decision_compute.models.enum_landing import (
     BLOCKED_OUTCOMES,
     CAUSE_EXCLUDED_SUSPENSIONS,
@@ -1769,6 +1774,16 @@ def _dispatch_proof(t: _Tick, p: ModelLandingPrFacts) -> None:
         t.put_record(p.pr, proof_heads=(*rec.proof_heads, p.head_sha))
 
 
+def _dispatch_merged_tree(t: _Tick, p: ModelLandingPrFacts, base_head: str) -> None:
+    """Dispatch one merged-tree worker per head and base head (OMN-21877); the key rides the proof heads."""
+    rec = t.record_of(p.pr)
+    key = f"merged-tree:{p.head_sha}:{base_head}"
+    if key in rec.proof_heads:
+        return
+    if _try_dispatch(t, p.pr, EnumLandingBriefClass.MERGED_TREE, p.head_sha, ()):
+        t.put_record(p.pr, proof_heads=(*rec.proof_heads, key))
+
+
 def _merge(t: _Tick, p: ModelLandingPrFacts) -> None:
     """Merge pinned to the head; a runtime PR lands only holding the token (R6).
 
@@ -1801,6 +1816,19 @@ def _merge(t: _Tick, p: ModelLandingPrFacts) -> None:
         and downstream.verdict is not EnumDownstreamGateVerdict.PASS
     ):
         t.skips[p.pr] = SKIP_FOR_DOWNSTREAM[downstream.verdict]
+        return
+    merged_tree = read_merged_tree_gate(p, t.facts.policy)
+    if (
+        merged_tree is not None
+        and merged_tree.verdict is not EnumMergedTreeVerdict.PASS
+    ):
+        t.skips[p.pr] = SKIP_FOR_MERGED_TREE[merged_tree.verdict]
+        if (
+            merged_tree.verdict
+            in (EnumMergedTreeVerdict.NEEDS_CHECK, EnumMergedTreeVerdict.SUPERSEDED)
+            and p.merged_tree is not None
+        ):
+            _dispatch_merged_tree(t, p, p.merged_tree.base_head)
         return
     undeclared = _liveness_undeclared(p)
     if undeclared:

@@ -19,8 +19,9 @@ import socket
 import sys
 from collections.abc import Mapping
 from concurrent.futures import ThreadPoolExecutor
+from enum import Enum
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final, Literal
 
 import yaml
 from pydantic import BaseModel, ValidationError
@@ -49,6 +50,18 @@ class NodeOverlayError(ValueError):
 
 class NodeOverlayNotFoundError(NodeOverlayError):
     """No overlay source was selected; a caller may discover another source."""
+
+
+class _DeclaredStore(Enum):
+    """The default ``store`` of :func:`load_structured_overlay`: the settings store the process declares."""
+
+    DECLARED = "declared"
+
+
+DECLARED_STORE: Final = _DeclaredStore.DECLARED
+"""Read the settings store the process's bootstrap declares, else the files (OMN-27410)."""
+
+type OverlayStoreChoice = ProtocolOverlayStore | Literal[_DeclaredStore.DECLARED] | None
 
 
 def resolved_overlay_roots(
@@ -201,6 +214,35 @@ def _read_store_record(
         return pool.submit(asyncio.run, coroutine).result()
 
 
+def _declared_store(
+    overlay_id: str, environ: Mapping[str, str], *, files: bool = True
+) -> ProtocolOverlayStore | None:
+    """The settings store the process's bootstrap declares, or ``None`` when it declares none (bootstrap mode).
+
+    A declared source that cannot be built refuses, naming the overlay and the exception type: a process that declares a
+    store never reads its settings from a file because the store could not be reached. An ``OSError`` (overlay roots that
+    cannot be searched, a declared bootstrap file that cannot be read) is raised as it is, the same fact a file read raises.
+    """
+    # Imported here: the declared source reads the store provision node's overlay through this module.
+    from omnimarket.handlers.overlay_store.declared_source import (
+        resolve_declared_overlay_store,
+    )
+
+    try:
+        if files:
+            return resolve_declared_overlay_store(environ)
+        return resolve_declared_overlay_store(environ, bootstrap_overlay=False)
+    except OSError:
+        raise
+    except (
+        Exception
+    ) as exc:  # any wiring failure is one fact: the declared store did not answer
+        raise NodeOverlayError(
+            f"{overlay_id}: the declared settings store did not answer; it could not be built "
+            f"({type(exc).__name__})"
+        ) from None
+
+
 def _document_from_store(store: ProtocolOverlayStore, overlay_id: str) -> object | None:
     """The injected store's document for ``overlay_id``, or ``None`` when the store holds no record of it.
 
@@ -233,17 +275,28 @@ def load_structured_overlay[ModelT: BaseModel](
     explicit: object | None = None,
     file_env: str | None = None,
     missing_message: str | None = None,
-    store: ProtocolOverlayStore | None = None,
+    store: OverlayStoreChoice = DECLARED_STORE,
     declared_only: bool = False,
+    files: bool = True,
+    default: ModelT | None = None,
 ) -> ModelT:
-    """Validate an explicit document, the injected store's document, a pinned file, or the first overlay, in order.
+    """Validate an explicit document, the settings store's document, a pinned file, or the first overlay, in order.
 
-    ``store`` is the injected settings store (OMN-24052). When given, it is read after an explicit document and
-    before any file: a store that holds the overlay wins, a store that holds no record of it leaves the files as
-    the bootstrap fallback, and a store that does not answer refuses without trying a file.
+    ``store`` is the settings store read after an explicit document and before any file. By default it is the store
+    the process's bootstrap declares (OMN-27410; ``ONEX_SETTINGS_STORE_KIND`` and its inputs, else the bootstrap file
+    the store provision node's overlay names), so every caller reads a setting from the store first. A store that holds
+    the overlay wins; a store that holds no record of it, or a process that declares no store, leaves the files as the
+    bootstrap fallback; a declared store that does not answer, or cannot be built, refuses without trying a file. An
+    injected store (OMN-24052) is read the same way. ``store=None`` reads the files only: it is for the bootstrap
+    readers that hold the store's own address and the loader, reader and setter that fill and mirror it.
 
     ``declared_only`` reads the file only from a root ``ONEX_SKILL_OVERLAY_ROOTS`` declares and refuses, by name, a copy under
     a root the resolver adds (OMN-27098).
+
+    ``files=False`` is the customer-path read (OMN-27465): the store is the only source after an explicit document, and
+    no overlay file, overlay root or overlay clone is opened. A store that holds no record of the overlay, or a
+    process that declares no store, yields ``default`` (the caller's own contract default) when one is given, else
+    raises :class:`NodeOverlayNotFoundError`. A store that does not answer still refuses.
 
     ``file_env`` names an environment variable containing a YAML file path. An
     unset or blank variable defers to ``<root>/<overlay_id>/overlay.yaml`` under
@@ -257,17 +310,27 @@ def load_structured_overlay[ModelT: BaseModel](
     Errors name the source, exception type and invalid fields, never document
     values or exception messages, which may contain private deployment facts.
     """
+    env = os.environ if environ is None else environ
+    if explicit is None and store is DECLARED_STORE:
+        store = _declared_store(overlay_id, env, files=files)
     if explicit is not None:
         raw = explicit
         source = f"explicit overlay {overlay_id}"
     elif (
         store is not None
+        and store is not DECLARED_STORE
         and (stored := _document_from_store(store, overlay_id)) is not None
     ):
         raw = stored
         source = f"settings store overlay {overlay_id}"
+    elif not files:
+        if default is not None:
+            return default
+        raise NodeOverlayNotFoundError(
+            missing_message
+            or f"{overlay_id}: the settings store holds no record of it and the node has no contract default"
+        )
     else:
-        env = os.environ if environ is None else environ
         pinned = env.get(file_env, "").strip() if file_env else ""
         path = (
             Path(pinned)
