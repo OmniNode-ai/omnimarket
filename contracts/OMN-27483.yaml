@@ -1,0 +1,39 @@
+schema_version: 1.0.0
+ticket_id: OMN-27483
+title: "The ledger inbox read returns promises with a due time and an overdue mark, and an ACK closes them"
+summary: "The work-ledger inbox verb marks a self-addressed MSG with due= as overdue or pending, lists after=/until= MSG rows as conditional with their text, sorts overdue first and omits ACKed ones; the ledger admission accepts a due= cell on a self-addressed MSG."
+delivers: [AC1]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn27483-inbox-promise
+    statement: The inbox verb returns each self-addressed promise MSG with its overdue, pending or conditional state, overdue first, and drops an ACKed one.
+    acceptance:
+      - id: AC1
+        statement: "AC1: a fixture ledger with one self-addressed MSG due in the past, one due in the future, one conditional and one ACKed returns the first as overdue, the second as pending, the third as conditional with its text, and omits the fourth -- falsifier: uv run pytest -k \"inbox_overdue_promise or inbox_future_and_conditional_promise or inbox_acked_promise_closed\""
+evidence_requirements:
+  - kind: tests
+    description: The inbox promise tests pass at the pushed head.
+    command: uv run --frozen pytest tests/test_work_ledger_inbox_promise.py -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn27483-inbox-promise
+    description: 'A fixture ledger of four self-addressed MSG rows (due past, due future, after= conditional, ACKed) read through the inbox verb returns overdue first, then pending, then conditional with its text, and omits the ACKed row; a due= cell on a self-addressed MSG passes the ledger admission.'
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/test_work_ledger_inbox_promise.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn27483-integration-proof
+    description: On a lab host, at the pushed sha, the inbox promise tests pass outside the lane's own tree. It binds no acceptance criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27483 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/test_work_ledger_inbox_promise.py -q --no-cov -n 0 -p no:randomly
+        cwd: .

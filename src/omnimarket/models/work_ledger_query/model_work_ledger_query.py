@@ -288,6 +288,9 @@ class ModelWorkLedgerInboxEntry(BaseModel):
 
     row: ModelWorkLedgerRowRecord
     needs_action: bool
+    # A self-addressed promise MSG: overdue (due= past), pending (due= ahead) or conditional
+    # (after=/until=); None for every other entry (OMN-27483).
+    promise: Literal["overdue", "pending", "conditional"] | None = None
 
 
 class ModelWorkLedgerInbox(BaseModel):

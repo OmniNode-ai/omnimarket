@@ -19,6 +19,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable, Sequence
 from datetime import UTC, datetime
+from typing import Literal
 
 from omnimarket.handlers.work_ledger_text import ledger_order_key
 from omnimarket.models.work_ledger_query import (
@@ -365,8 +366,36 @@ def holds_in_force(
     return shown, counts
 
 
-def inbox(rows: Sequence[LedgerRow], lane: str) -> ModelWorkLedgerInbox:
-    """The ``inbox`` verb for one lane: MSG with no ACK, HOLD with no RELEASE."""
+def _promise_state(
+    row: LedgerRow, lane: str, now: datetime | None
+) -> Literal["overdue", "pending", "conditional"] | None:
+    """A self-addressed MSG's promise state: due= by the clock, after=/until= conditional."""
+    if row.row_type != "MSG" or now is None:
+        return None
+    if row.token("from") != lane or (row.token("to") or "").split(",") != [lane]:
+        return None
+    due = row.token("due")
+    if due:
+        try:
+            return "overdue" if _moment(due) <= now else "pending"
+        except ValueError:
+            return None
+    if row.token("after") or row.token("until"):
+        return "conditional"
+    return None
+
+
+_PROMISE_ORDER = {"overdue": 0, "pending": 1, "conditional": 2}
+
+
+def inbox(
+    rows: Sequence[LedgerRow], lane: str, now: datetime | None = None
+) -> ModelWorkLedgerInbox:
+    """The ``inbox`` verb for one lane: MSG with no ACK, HOLD with no RELEASE.
+
+    With ``now``, a self-addressed MSG carrying ``due=``/``after=``/``until=`` is marked as a
+    promise and promises sort overdue first; other entries keep ledger order after them.
+    """
     acked = {row.token("re") for row in rows if row.row_type == "ACK"}
     released = {row.token("re") for row in rows if row.row_type == "RELEASE"}
     entries = []
@@ -382,8 +411,10 @@ def inbox(rows: Sequence[LedgerRow], lane: str) -> ModelWorkLedgerInbox:
             ModelWorkLedgerInboxEntry(
                 row=row.record,
                 needs_action=row.row_type == "HOLD" or lane in addressed,
+                promise=_promise_state(row, lane, now),
             )
         )
+    entries.sort(key=lambda e: _PROMISE_ORDER.get(e.promise or "", 3))
     return ModelWorkLedgerInbox(lane=lane, entries=tuple(entries))
 
 

@@ -227,7 +227,7 @@ def inbox_answer(
     """The ``inbox`` sections and lines of parsed rows; stale holds are counted out, not hidden."""
     rows = [r for r in every if not stale_hold_row(r, now, stale_after)]
     by_id = {r.record.row_id: r for r in rows}
-    boxes = tuple(replay.inbox(rows, lane) for lane in lanes)
+    boxes = tuple(replay.inbox(rows, lane, now) for lane in lanes)
     lines: list[str] = []
     for box in boxes:
         stale_count = len(replay.inbox(every, box.lane).entries) - len(box.entries)
@@ -240,10 +240,12 @@ def inbox_answer(
             f"(HOLD:{holds} ask:{len(action) - holds}), "
             f"{len(opened) - len(action)} FYI, newest={newest}"
         )
+        promises = {e.row.row_id: e.promise for e in box.entries if e.promise}
         lines += [
             f"  {r.row_type} id={r.token('id')} "
             f"from={r.token('from') or r.token('lane')} db:{r.record.row_id}: "
-            f"{_free_text(r)[:_FREE_TEXT_WIDTH]}"
+            + (f"[{promises[r.record.row_id]}] " if r.record.row_id in promises else "")
+            + _free_text(r)[:_FREE_TEXT_WIDTH]
             for r in action
         ]
         if stale_count:
