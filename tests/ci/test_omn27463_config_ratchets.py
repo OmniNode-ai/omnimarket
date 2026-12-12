@@ -20,6 +20,8 @@ from omnimarket.models.model_overlay_root_read_ratchet import (
 from omnimarket.nodes.node_overlay_root_read_ratchet_effect.handlers.handler_overlay_root_read_ratchet import (
     HandlerOverlayRootReadRatchet,
     find_overlay_root_readers,
+)
+from omnimarket.nodes.node_overlay_root_read_ratchet_effect.runtime_overlay_root_read_ratchet import (
     main,
 )
 from scripts.ci.ci_summary_gate import STRICT_GATE_JOBS
@@ -30,7 +32,8 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 OVERLAY_JOB_ID = "overlay-root-read-ratchet"
 OVERLAY_JOB_NAME = "Overlay Root Read Ratchet (OMN-27463)"
 OVERLAY_HOOK_ID = "overlay-root-read-ratchet"
-OVERLAY_MODULE = "omnimarket.nodes.node_overlay_root_read_ratchet_effect.handlers.handler_overlay_root_read_ratchet"
+OVERLAY_HANDLER_MODULE = "omnimarket.nodes.node_overlay_root_read_ratchet_effect.handlers.handler_overlay_root_read_ratchet"
+OVERLAY_MODULE = "omnimarket.nodes.node_overlay_root_read_ratchet_effect.runtime_overlay_root_read_ratchet"
 OVERLAY_BASELINE = ".onex_ratchets/overlay_root_read_baseline.txt"
 # The reader names are spelled in pieces so this file's own text never matches the scan it tests.
 READER_NAME = "overlay" + "_roots"
@@ -211,7 +214,7 @@ def test_overlay_root_ratchet_wired_handler_is_bound_by_a_node_contract() -> Non
     node = "node_overlay_root_read_ratchet_effect"
     node_dir = REPO_ROOT / "src" / "omnimarket" / "nodes" / node
     contract = yaml.safe_load((node_dir / "contract.yaml").read_text(encoding="utf-8"))
-    assert contract["handler"]["module"] == OVERLAY_MODULE
+    assert contract["handler"]["module"] == OVERLAY_HANDLER_MODULE
     assert contract["handler"]["class"] == "HandlerOverlayRootReadRatchet"
     assert (node_dir / "metadata.yaml").is_file()
     assert not (

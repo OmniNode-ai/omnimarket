@@ -10,7 +10,7 @@
 #
 #   handle(ModelOverlayRootReadRatchetRequest) -> ModelOverlayRootReadRatchetVerdict
 #
-# The judgement is pure; the effect reads the source tree and the baseline files. The pre-commit hook and the CI job call the handler's module entry point.
+# The judgement is pure; the effect reads the source tree and the baseline files. The pre-commit hook and the CI job call the node runtime's module entry point.
 name: "node_overlay_root_read_ratchet_effect"
 contract_name: "node_overlay_root_read_ratchet_effect"
 node_name: "node_overlay_root_read_ratchet_effect"
@@ -70,6 +70,8 @@ descriptor:
   purity: impure
   idempotent: true
   timeout_ms: 1000
+  runtime_profiles:
+    - effects
 replay:
   deterministic: true
 metadata:
