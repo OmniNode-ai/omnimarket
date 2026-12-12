@@ -150,3 +150,12 @@ dod_evidence:
       - check_type: test_passes
         check_value: env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/nodes/node_work_ledger_parity_receipt_effect -q --no-cov
         cwd: .
+  - id: dod-omn21947-parity-login-settable
+    description: The settings store's declared setting-set command accepts the parity receipt writer's login record (node_work_ledger_parity_receipt_dsn, key login, the whole document of host, database, db_user and the password's secret reference), so the record the writer reads can be created through the declared command with no overlay file. The first set creates the record, holds the reference only, and carries the setter's name. The case was written first and failed with the key undeclared.
+    source: manual
+    binds_ac:
+      - AC5
+    checks:
+      - check_type: test_passes
+        check_value: env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/unit/nodes/node_overlay_setting_set/test_setting_set_first_record.py -q --no-cov -k parity_receipt
+        cwd: .
