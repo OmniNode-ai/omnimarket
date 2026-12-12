@@ -109,6 +109,11 @@ work_ledger_query:
   # A rows read that read more rows than this logs its request shape once (query, since, full,
   # limit, lane), so the caller that sends it can be named.
   rows_shape_log_over_rows: 100000
+  # A rows read that needs the whole window (a page_size or full read, or a reader with no newest-rows
+  # read) first asks the store for the count of rows it would read, stopped one past this number. A
+  # count over it is refused with a typed rows_over_bound answer, never read and parsed (OMN-27462):
+  # three days held 456 thousand to 804 thousand rows and each such read held the runtime's loop.
+  rows_read_bound: 50000
   # A rows query that carries page_size reads its window from the store once and holds it (OMN-24031):
   # the cursor of each page names the window's until, so the next page is cut from the held copy
   # instead of re-reading the window (measured on the dev bus: 108,757 rows over 7 days, about 109
