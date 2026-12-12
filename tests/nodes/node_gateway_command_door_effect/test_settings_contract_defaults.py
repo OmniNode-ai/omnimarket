@@ -9,9 +9,11 @@ through the injected settings store. ``limits`` is the contract default; ``claim
 from __future__ import annotations
 
 from pathlib import Path
+from typing import cast
 
 import pytest
 import yaml
+from omnibase_spi.protocols.storage import ProtocolOverlayStore
 
 from omnimarket.handlers.node_overlay_reader import NodeOverlayError
 from omnimarket.nodes.node_gateway_command_door_effect.overlay import load_overlay
@@ -36,6 +38,10 @@ class _Store:
         return {"overlay_id": overlay_id, "document": self._document}
 
 
+def _store(document: dict[str, object] | None) -> ProtocolOverlayStore:
+    return cast(ProtocolOverlayStore, _Store(document))
+
+
 def _store_document() -> dict[str, object]:
     return {"claims": EXAMPLE["claims"], "tenants": EXAMPLE["tenants"]}
 
@@ -48,7 +54,7 @@ def test_the_node_requires_no_overlay_file() -> None:
 
 
 def test_limits_default_to_the_contract_and_the_store_supplies_the_rest() -> None:
-    overlay = load_overlay({}, store=_Store(_store_document()))  # type: ignore[arg-type]
+    overlay = load_overlay({}, store=_store(_store_document()))
     assert overlay.limits.model_dump(mode="json") == {
         **EXAMPLE["limits"],
         "allowed_kinds": list(EXAMPLE["limits"]["allowed_kinds"]),
@@ -58,11 +64,11 @@ def test_limits_default_to_the_contract_and_the_store_supplies_the_rest() -> Non
 
 def test_a_stored_limit_overrides_one_default_and_keeps_the_others() -> None:
     document = {**_store_document(), "limits": {"max_wait_s": 5}}
-    overlay = load_overlay({}, store=_Store(document))  # type: ignore[arg-type]
+    overlay = load_overlay({}, store=_store(document))
     assert overlay.limits.max_wait_s == 5
     assert overlay.limits.lease_s == EXAMPLE["limits"]["lease_s"]
 
 
 def test_a_store_with_no_claims_is_refused() -> None:
     with pytest.raises(NodeOverlayError):
-        load_overlay({}, store=_Store({"tenants": EXAMPLE["tenants"]}))  # type: ignore[arg-type]
+        load_overlay({}, store=_store({"tenants": EXAMPLE["tenants"]}))
