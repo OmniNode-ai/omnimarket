@@ -225,7 +225,7 @@ async def test_docker_missing_says_so(
         body = " ".join(
             text_in(made, panels(made)["Self-hosted stack"]).replace("│", "").split()
         )
-        assert "Open Docker Desktop, or get it at docker.com, then press s." in body
+        assert "Start Docker, or get it at docker.com, then press s." in body
         assert reason not in screen_text(made)
         await pilot.press("s")
         await until(
@@ -384,7 +384,7 @@ async def test_failed_start_keeps_retry_instructions_whole(failed_start, size):
         await command(pilot, "docker")
         await pilot.press("s")
         await settle(pilot)
-        assert any("Open Docker Desktop" in line for line in screen_lines(made))
+        assert any("Start Docker" in line for line in screen_lines(made))
         _assert_message_fits(made, "#xnote")
 
 

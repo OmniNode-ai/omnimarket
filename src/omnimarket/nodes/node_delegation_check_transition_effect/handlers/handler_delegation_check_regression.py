@@ -17,6 +17,7 @@ a replay or a restarted node raises nothing twice.
 
 from __future__ import annotations
 
+import logging
 from datetime import datetime, timedelta
 from pathlib import Path
 from uuid import NAMESPACE_URL, uuid5
@@ -59,6 +60,17 @@ from omnimarket.nodes.node_delegation_check_transition_effect.protocols import (
     ProtocolRegressionPublisher,
     ProtocolSeenStore,
 )
+from omnimarket.nodes.node_reading_writer_effect.adapters.ledger_adapters import (
+    LedgerRouteError,
+)
+
+_LOG = logging.getLogger(__name__)
+
+#: One refusal of a missing ledger route is recorded per this long; the ticks between it stay silent (OMN-26963).
+ROUTE_REFUSAL_INTERVAL = timedelta(hours=1)
+
+#: When each distinct refusal was last recorded, by its message.
+REFUSED_AT: dict[str, datetime] = {}
 
 CONTRACT = Path(__file__).resolve().parents[1] / "contract.yaml"
 
@@ -437,19 +449,32 @@ class HandlerDelegationCheckRegression:
             raise NodeOverlayError(
                 "the overlay names no registry_root, so the scan has nowhere to read the clones, the ledger and the state"
             )
-        with open_ports(
-            settings,
-            now=request.now,
-            registry_root=settings.registry_root,
-            bus="kafka",
-            replay=False,
-        ) as ports:
-            return RegressionScan(
-                settings=settings,
-                runs=ports.runs,
-                changes=ports.changes,
-                claims=ports.claims,
-                seen=ports.seen,
-                publisher=ports.publisher,
-                topics=self._topics,
-            ).handle(request)
+        try:
+            with open_ports(
+                settings,
+                now=request.now,
+                registry_root=settings.registry_root,
+                bus="kafka",
+                replay=False,
+            ) as ports:
+                return RegressionScan(
+                    settings=settings,
+                    runs=ports.runs,
+                    changes=ports.changes,
+                    claims=ports.claims,
+                    seen=ports.seen,
+                    publisher=ports.publisher,
+                    topics=self._topics,
+                ).handle(request)
+        except LedgerRouteError as exc:
+            self._refuse_once_per_hour(str(exc), request.now)
+            return ModelRegressionScanResult(now=request.now)
+
+    @staticmethod
+    def _refuse_once_per_hour(reason: str, now: datetime) -> None:
+        """A tick with no ledger route is refused, not raised: it records one line an hour and the scan waits for a route."""
+        last = REFUSED_AT.get(reason)
+        if last is not None and now - last < ROUTE_REFUSAL_INTERVAL:
+            return
+        REFUSED_AT[reason] = now
+        _LOG.warning("delegation check scan refused, no ledger route: %s", reason)

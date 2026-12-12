@@ -9,17 +9,17 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from pydantic import ValidationError
 
-from omnimarket.nodes.node_hook_install_emission_compute.handlers import (
-    HandlerHookInstallEmission,
-)
-from omnimarket.nodes.node_hook_install_emission_compute.models import (
+from omnimarket.models.hook_install_emission import (
     ModelHookInstallDeclared,
     ModelHookInstallEmissionRequest,
     ModelHookInstallObservedEvent,
     ModelHookInstallRequiredKind,
 )
-from omnimarket.nodes.node_hook_install_emission_compute.models.model_hook_install_emission import (
+from omnimarket.models.hook_install_emission.model_hook_install_emission import (
     Actor,
+)
+from omnimarket.nodes.node_hook_install_emission_compute.handlers import (
+    HandlerHookInstallEmission,
 )
 
 T0 = datetime(2026, 11, 24, 17, 0, tzinfo=UTC)

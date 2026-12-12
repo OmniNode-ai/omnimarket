@@ -19,11 +19,13 @@ parity_timeout_seconds: 900
 state_subdir: ".onex_state"
 # Beside the ledger: the archive rolls the parity check also reads.
 archive_subdir: archive
-# Keys read from the delegation_health overlay (host variable name, database, user) and from the lab env file (password).
-overlay_host_key: ssh_host_env
-overlay_database_key: database
-overlay_user_key: db_user
-env_password_key: POSTGRES_PASSWORD
+# The database login is read from the settings store, never a file: the overlay id of its record and the four keys of
+# its document (host, database, user and the reference the password is fetched by at run time).
+dsn_overlay_id: node_work_ledger_parity_receipt_dsn
+dsn_host_key: host
+dsn_database_key: database
+dsn_user_key: db_user
+dsn_password_ref_key: password_ref
 # The command that appends one row: it runs `<command> <ledger> --append <row>`.
 appender_command: [onex-ledger]
 appender_timeout_seconds: 120

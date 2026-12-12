@@ -72,3 +72,11 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/unit/routing/test_short_summarization_fast_rung_omn21344.py tests/unit/delegation/test_concurrent_requests_complete_omn21344.py -q -n 0 --no-cov"
         cwd: "${OMNI_HOME}/omnimarket"
+  - id: "dod-omn21344-code-budget-settable-in-store"
+    description: "The code budget overlay's whole document is a declared setting of node_overlay_setting_set_effect. The delegation request path reads each local rung's input window from the settings store only, so a store with no record of that overlay left tier local with no rungs and refused a placed backend naming local-coder (OMN-19215 class), which is what ended the dev summarization request after short summarization moved to local-coder. A set of a valid document is accepted and reads back through ModelCodeBudgetOverlay; a document without input_ceilings and a sibling key that is not declared write nothing. At the merge base the first test fails with SettingNotDeclaredError."
+    source: "manual"
+    binds_ac: ["AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_overlay_setting_set/test_setting_set_code_budget.py -q -n 0 --no-cov"
+        cwd: "${OMNI_HOME}/omnimarket"

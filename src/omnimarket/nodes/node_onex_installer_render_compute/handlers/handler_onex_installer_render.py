@@ -425,22 +425,26 @@ restart_dashboard() {
     DASHBOARD_WARNING="$(printf '%s\n' "$output" | tail -n 1)"
 }
 
-# Refuse when any other launcher of the same name is on PATH: it would shadow,
-# or be shadowed by, the one installed here.
+# Refuse a launcher this installer did not install only when it comes before
+# uv's bin directory on PATH, where it would hide the one installed here. One
+# after it cannot shadow the install, so it is left alone.
 check_path_conflicts() {
-    local name path
-    for name in $ONEX_LAUNCHERS; do
-        while IFS= read -r path; do
-            [ -n "$path" ] || continue
-            if [ "$path" -ef "$BIN_DIR/$name" ]; then
-                continue
+    local remaining="${PATH:-}:" directory name path
+    while [ -n "$remaining" ]; do
+        directory="${remaining%%:*}"
+        remaining="${remaining#*:}"
+        directory="${directory:-.}"
+        if [ "$directory" = "$BIN_DIR" ] || [ "$directory" -ef "$BIN_DIR" ]; then
+            return 0
+        fi
+        for name in $ONEX_LAUNCHERS; do
+            path="$directory/$name"
+            if [ -f "$path" ] && [ -x "$path" ] && ! [ "$path" -ef "$BIN_DIR/$name" ]; then
+                fail "$path is another '$name' before $BIN_DIR on your PATH, so it would hide the one installed here." \
+                    "Remove it with the tool that installed it, or take its folder off your PATH" \
+                    "(or put $BIN_DIR first), then run this installer again. Nothing was changed."
             fi
-            fail "$path is another '$name' on your PATH that this installer did not install." \
-                "Remove it with the tool that installed it, or take its folder off your PATH," \
-                "then run this installer again. Nothing was changed."
-        done <<EOF
-$(type -aP "$name" 2>/dev/null || true)
-EOF
+        done
     done
 }
 
