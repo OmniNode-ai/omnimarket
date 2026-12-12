@@ -108,6 +108,15 @@ tiers:
           - validator_generation
           # OMN-16442: restored — see the block comment above.
           - test
+          # OMN-21344: the summarization family is short prose with a short answer.
+          # It was served on local-heavy-reasoning only, so default routing sent a
+          # one-sentence summary to the reasoning rung (289 s wall, 236.7 s of
+          # model time) while local-coder answered the same task in 43 s. The
+          # classes moved here from local-heavy-reasoning below (the registry
+          # check refuses two same-id entries declaring one class); a local-coder
+          # miss retries on its same-model sibling like every other class here.
+          - summarization
+          - tail_summary
         # OMN-13599: AI-PC local-coder is the preferred local code backend when
         # its Tailscale hostname overlay is present. OMN-23631: the packaged
         # fast-path threshold is gone; the overlay's per-class ceiling is the one input limit.
@@ -191,12 +200,10 @@ tiers:
           # (`document` and `documentation` are DISTINCT classes with distinct
           # contracts) rather than a tier accident.
           - documentation
-          - summarization
           # OMN-17427: lane brief drafting, the same prose profile as `document`.
           - brief_drafting
           # OMN-17427: context-pack model roles share summarization's local Qwen rung.
           - extraction_proposer
-          - tail_summary
           - context_selection
           - context_compaction
     eval_before_accept: true

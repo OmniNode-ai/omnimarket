@@ -1,0 +1,13 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+#
+# OMN-21344 fixture: a host's delegation routing overlay that binds the local
+# tier's two rungs and nothing else. Addresses are documentation-range
+# placeholders.
+backends:
+  - backend_id: local-coder
+    endpoint_url: "http://198.51.100.10:8000/v1/chat/completions"
+    model_name: "fixture-rung-model"
+  - backend_id: local-heavy-reasoning
+    endpoint_url: "http://198.51.100.10:8000/v1/chat/completions"
+    model_name: "fixture-rung-model"
