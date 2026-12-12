@@ -3,6 +3,7 @@ schema_version: "1.0.0"
 ticket_id: "OMN-21344"
 title: "The delegation time limit is set per work class in the contract overlay instead of a fixed 240 seconds"
 summary: "Every task class's execution ceiling was validated against a fixed 240 s cap in code, so neither the contract nor a site could give a large delegation more time. The task-class contract's execution_budgets entry is now the base, and a site overlay at <root>/delegation_budgets/overlay.yaml under ONEX_SKILL_OVERLAY_ROOTS can override any field of a class's entry. The merged entry is validated as a whole, with a 900 s bound. An overlay that is unreadable, malformed, or names a class with no contract budget is refused. The runtime port's wait and the handler's own bound treat their contract values as floors and rise with the largest declared class, so a raised class is not cut off at 300 s. The terminal accepted a budget_source key consumer-first. Now that omniclaude's pin carries that consumer, the terminal declares budget_source and the delegate-skill handler stamps it on every terminal it builds, naming the contract entry or overlay file the run's budget came from. omnibase_infra copies it into receipt.json (OMN-21604)."
+delivers: ["AC3"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -17,6 +18,13 @@ requirements:
       - id: "AC2"
         statement: |-
           AC2: a run's receipt records the limit it ran under and where it came from -- falsifier: uv run pytest asserting the receipt field names the overlay source
+  - id: "req-omn21344-fast-rung"
+    statement: |-
+      A short summarization request routes to a fast local rung, and two concurrent requests from one client complete within the class limit.
+    acceptance:
+      - id: "AC3"
+        statement: |-
+          AC3: default routing of a short summarization request selects local-coder, not local-heavy-reasoning, and two concurrent requests both complete within the class limit -- falsifier: uv run pytest tests/unit/routing/test_short_summarization_fast_rung_omn21344.py tests/unit/delegation/test_concurrent_requests_complete_omn21344.py
 evidence_requirements:
   - kind: "tests"
     description: "The handler, with an overlay that sets code_generation's ceiling to 600 s, completes a request that asks for 300 s. At the merge base the same request is refused before dispatch at the 240 s ceiling. The tests also cover the budget source, the derived port wait and handler bound, the 900 s bound, broken-overlay refusals, and the consumer-first budget_source key."
@@ -56,3 +64,11 @@ dod_evidence:
       - check_type: "command"
         check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane \"${ONEX_LAB_BUS_LANE:?set the lab bus lane}\" --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-21344 --kind test -- uv run --frozen python -B -c 'import os, pytest; os.environ.update(PYTHONDONTWRITEBYTECODE=\"1\", COMPOSE_PROJECT_NAME=\"landing-l23185-lab\"); raise SystemExit(pytest.main([\"tests/unit/delegation/test_terminal_budget_source_omn21344.py\", \"tests/unit/delegation/test_execution_budget_overlay_omn21344.py\", \"-q\", \"--no-cov\"]))'"
         cwd: "."
+  - id: "dod-omn21344-short-summarization-fast-rung"
+    description: "Default routing of a one-sentence summary, over the packaged ladder with the two local rungs bound, selects local-coder for summarization and tail_summary and keeps local-heavy-reasoning as the rung for research, reasoning and planning and as the next rung after a local-coder miss. At the merge base the routing tests fail, because summarization and tail_summary were served on local-heavy-reasoning only. The concurrency test holds two summarization requests and two code_generation requests in HandlerDelegateSkill at once with a stub provider call and asserts both complete, both are in the provider port together, and each is given its class's own execution limit; it passes at the merge base, where the lab lane showed no serial point to remove."
+    source: "manual"
+    binds_ac: ["AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/routing/test_short_summarization_fast_rung_omn21344.py tests/unit/delegation/test_concurrent_requests_complete_omn21344.py -q -n 0 --no-cov"
+        cwd: "${OMNI_HOME}/omnimarket"
