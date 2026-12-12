@@ -38,6 +38,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import NamedTuple
 from uuid import UUID
 
 from omnimarket.models.bus_binding import ModelBusBindingDecision
@@ -114,20 +115,48 @@ def queue_request(state_dir: Path, request: ModelWorkLedgerAppendRequest) -> Pat
     return target
 
 
-def pending(state_dir: Path) -> list[tuple[Path, ModelWorkLedgerAppendRequest]]:
-    """Queued requests, oldest first. An unreadable file is left out and left alone."""
+class PendingEntry(NamedTuple):
+    """One queued request as the pending listing reads it: its file, the request and when it was queued."""
+
+    path: Path
+    request: ModelWorkLedgerAppendRequest
+    queued_at: datetime
+
+    @property
+    def request_id(self) -> UUID:
+        return self.request.request_id
+
+    @property
+    def rows(self) -> str:
+        return self.request.rows
+
+
+def _queued_at(path: Path) -> datetime:
+    """The queue stamp in the file name (nanoseconds since the epoch), else the file's mtime."""
+    try:
+        return datetime.fromtimestamp(int(path.stem.split("_", 1)[0]) / 1e9, tz=UTC)
+    except (ValueError, IndexError, OverflowError, OSError):
+        return datetime.fromtimestamp(path.stat().st_mtime, tz=UTC)
+
+
+def pending(state_dir: Path) -> list[PendingEntry]:
+    """Queued requests, oldest first, each with its rows, request id and queued time.
+
+    An unreadable file is left out and left alone.
+    """
     directory = outbox_dir(state_dir)
-    found: list[tuple[Path, ModelWorkLedgerAppendRequest]] = []
+    found: list[PendingEntry] = []
     if not directory.is_dir():
         return found
     for path in sorted(directory.glob("*.json")):
         try:
             found.append(
-                (
+                PendingEntry(
                     path,
                     ModelWorkLedgerAppendRequest.model_validate_json(
                         path.read_text("utf-8")
                     ),
+                    _queued_at(path),
                 )
             )
         except (OSError, ValueError):
@@ -269,7 +298,8 @@ async def drain(state_dir: Path, send: Sender, *, limit: int = 50) -> DrainResul
             )
         replayed = duplicates = refused = 0
         stopped: str | None = None
-        for path, request in pending(state_dir)[:limit]:
+        for entry in pending(state_dir)[:limit]:
+            path, request = entry.path, entry.request
             if stored_refusal(state_dir, request) is not None:
                 # WARNING, not INFO: the append CLI that runs the replay configures no logging (only the serve
                 # command does), so Python's last-resort handler shows WARNING and above and an INFO reuse

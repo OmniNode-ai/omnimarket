@@ -43,6 +43,8 @@ from omnimarket.work_ledger_bus.cli import work_ledger_group
 
 pytestmark = pytest.mark.unit
 
+ROW = "2026-10-01T12:00:00Z | STATUS | lane=request-lane | req=00000000-0000-0000-0000-000000000001 | exact rows\n"
+
 
 @pytest.fixture(autouse=True)
 def writer_identity(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -59,7 +61,7 @@ def writer_identity(monkeypatch: pytest.MonkeyPatch) -> None:
         ("error", 75, 70),
         ("error", 124, 70),
         ("error", 1, 70),
-        ("pending", 0, 75),
+        ("pending", 0, 0),
         ("bus_unavailable", 0, 69),
     ],
 )
@@ -73,7 +75,7 @@ def test_append_exit_codes_and_one_json_line(
     opened_args: list[dict[str, object]] = []
     requests: list[ModelWorkLedgerAppendRequest] = []
     request_id = uuid4()
-    rows = f"2026-10-01T12:00:00Z | STATUS | req={request_id} | exact\ncontinuation\n"
+    rows = f"2026-10-01T12:00:00Z | STATUS | lane=request-lane | req={request_id} | exact\ncontinuation\n"
     stopped: list[bool] = []
 
     @contextlib.asynccontextmanager
@@ -156,10 +158,11 @@ def test_append_exit_codes_and_one_json_line(
     assert len(result.stdout.splitlines()) == 1
     assert result.stderr == ""
     payload = json.loads(result.stdout)
-    assert payload["status"] == status
+    assert payload["status"] == ("queued" if status == "pending" else status)
     assert payload["request_id"] == str(request_id)
     if status == "pending":
-        assert payload == {"status": "pending", "request_id": str(request_id)}
+        # OMN-27479: a consumer timeout queues the valid row in the outbox and exits 0.
+        assert payload["status"] == "queued"
     else:
         assert payload["exit_code"] == command_code
         assert payload["ledger_lines"] == [12]
@@ -174,7 +177,7 @@ def test_append_reads_rows_file_and_defaults_to_60_seconds(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     rows_file = tmp_path / "rows.txt"
-    rows_file.write_text("exact rows\n")
+    rows_file.write_text(ROW)
     requests: list[ModelWorkLedgerAppendRequest] = []
     timeouts: list[float] = []
 
@@ -224,8 +227,8 @@ def test_append_reads_rows_file_and_defaults_to_60_seconds(
             str(rows_file),
         ],
     )
-    assert result.exit_code == 75
-    assert requests[0].rows == "exact rows\n"
+    assert result.exit_code == 0
+    assert requests[0].rows == ROW
     assert timeouts == [60.0]
 
 
@@ -570,7 +573,8 @@ def test_append_retry_of_a_pending_row_keeps_its_first_request_id(
 ) -> None:
     """OMN-20275: exit 75 leaves the row unanswered; the retry mints a new id and stamp, the serve sees the first."""
     sent: list[ModelWorkLedgerAppendRequest] = []
-    answers = iter(["pending", "accepted", "accepted"])
+    # The first timeout queues the row (OMN-27479); the retry replays it, sends the retry, then a later row.
+    answers = iter(["pending", "accepted", "duplicate", "accepted"])
 
     @contextlib.asynccontextmanager
     async def open_bus(**_: object) -> AsyncIterator[ProtocolLabRunBus]:
@@ -629,7 +633,7 @@ def test_append_retry_of_a_pending_row_keeps_its_first_request_id(
 
     first_code, first = invoke("2026-10-01T12:00:00Z")
     retry_code, retry = invoke("2026-10-01T12:01:40Z")
-    assert (first_code, retry_code) == (75, 0)
+    assert (first_code, retry_code) == (0, 0)
     assert retry["request_id"] == first["request_id"] == str(sent[0].request_id)
     assert sent[1].request_id == sent[0].request_id
     assert sent[1].rows == sent[0].rows

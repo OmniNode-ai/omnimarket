@@ -30,13 +30,21 @@ from omnimarket.delegated_test_loop.lane_bus import (
     open_lab_run_bus,
 )
 from omnimarket.events import topics
+from omnimarket.handlers import ledger_row_grammar as grammar
 from omnimarket.handlers.bus_binding import outbox
 from omnimarket.handlers.bus_binding.guard_ports import local_guard_ports
+from omnimarket.handlers.bus_binding.outbox import request_id_of
 from omnimarket.handlers.bus_binding.select import (
     default_state_dir,
     open_bound_bus,
     positional_opener,
     replay_outbox,
+)
+from omnimarket.handlers.relay_admission import (
+    CoreRelayAdmission,
+    load_relay_requires_rule,
+    relay_admission_refusals,
+    relay_rows,
 )
 from omnimarket.handlers.work_ledger_consume.consume_watch import (
     ConsumeWatch,
@@ -237,6 +245,23 @@ def serve_command(
         sys.exit(69)
 
 
+def queue_refusal(rows: str) -> str | None:
+    """Why ``rows`` must not be queued after a consumer timeout, or None when the host would take them.
+
+    OMN-27479: a queued request is promised to the writer with exit 0, so a row the host would refuse is
+    never kept. Judged by the host's own sources: the ledger row grammar and the relay admission rule.
+    """
+    if not any(grammar.opens_a_row(line) for line in rows.splitlines()):
+        return "no ledger row"
+    reason = grammar.refusal_for_payload(rows, min(grammar.GOVERNED_LEDGER_NAMES))
+    if reason:
+        return reason
+    relay = relay_admission_refusals(
+        relay_rows(rows), CoreRelayAdmission(), load_relay_requires_rule()
+    )
+    return "\n".join(relay) if relay else None
+
+
 @work_ledger_group.command("append")
 @_with_bus_options
 @click.option("--lane", required=True, help="Requesting lane (attribution).")
@@ -339,12 +364,37 @@ def append_command(
                     state_dir, request, caller.append, timeout_s
                 )
             except TimeoutError:
+                # OMN-27479: the binding reads healthy and the consumer did not answer. A row the host
+                # would take is kept in the outbox under its request id and the writer is told queued
+                # (exit 0); a row it would refuse is never kept.
+                refusal = queue_refusal(request.rows)
+                if refusal is not None:
+                    click.echo(
+                        json.dumps(
+                            {
+                                "status": "refused",
+                                "request_id": str(request.request_id),
+                                "message": refusal,
+                            },
+                            sort_keys=True,
+                        )
+                    )
+                    return 65
+                queued = outbox.queue_request(state_dir, request)
                 click.echo(
                     json.dumps(
-                        {"status": "pending", "request_id": str(request.request_id)}
+                        {
+                            "status": "queued",
+                            "request_id": str(request_id_of(queued)),
+                            "exit_code": 0,
+                            "binding": bound.decision.binding.value,
+                            "outbox": queued.name,
+                            "message": "consumer did not answer; queued for replay under this request id",
+                        },
+                        sort_keys=True,
                     )
                 )
-                return 75
+                return 0
             finally:
                 await caller.stop()
         click.echo(receipt.model_dump_json())

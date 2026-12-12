@@ -174,8 +174,8 @@ def test_spool_unreachable_exits_zero_with_status_spooled(
     assert receipt["status"] == "spooled"
     assert receipt["request_id"] == str(request_id)
     spooled = outbox.pending(tmp_path / "state")
-    assert [r.request_id for _, r in spooled] == [request_id]
-    assert spooled[0][1].rows == ROW
+    assert [e.request_id for e in spooled] == [request_id]
+    assert spooled[0].rows == ROW
 
 
 def test_spool_unreachable_twice_keeps_one_request(
@@ -327,9 +327,7 @@ async def test_spool_durability_request_is_removed_only_on_a_receipt(
     for sender in (no_answer, serve_failed):
         result = await outbox.drain(tmp_path, sender)
         assert result.replayed == 0
-        assert [r.request_id for _, r in outbox.pending(tmp_path)] == [
-            request.request_id
-        ]
+        assert [e.request_id for e in outbox.pending(tmp_path)] == [request.request_id]
 
     host = _LedgerHost()
     done = await outbox.drain(tmp_path, host.append)
