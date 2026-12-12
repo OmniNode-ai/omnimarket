@@ -75,12 +75,16 @@ async def _chip_after_a_while(the_app: OnexTui, pilot: Pilot[int]) -> list[str]:
     return [sup.text_in(the_app, chip) for chip in the_app.screen.query("#job-chip")]
 
 
+@pytest.mark.parametrize("lifetime", [None, 0.4])
 @pytest.mark.parametrize("fail", [False, True])
 async def test_the_dashboard_key_says_how_it_went(
-    fail: bool, monkeypatch: pytest.MonkeyPatch
+    fail: bool, lifetime: float | None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(cli_tui, "_notify_after_seconds", lambda: 0.0)
     the_app = sup.app(_Dashboard(fail=fail, delay=0.6))
+    if lifetime is not None:
+        # a starved runner reads the screen after the success toast has gone
+        monkeypatch.setitem(the_app._toasts._seconds, "success", lifetime)
     async with the_app.run_test(size=(120, 34), notifications=True) as pilot:
         await sup.start(pilot)
         await sup.command(pilot, "dashboard")
@@ -95,13 +99,25 @@ async def test_the_dashboard_key_says_how_it_went(
         # wait for the terminal notification, however loaded the runner is (a
         # fixed pause read the screen before a starved timer had written it)
         deadline = asyncio.get_running_loop().time() + 15.0
+        # a success toast lives 3 s and a starved runner can read the screen
+        # after it has gone, so keep what the screen showed while waiting
+        said = ""
         while f"]777;notify;onex;{word}: Dashboard start" not in "".join(written):
+            said = _toasts(the_app).strip() or said
             if asyncio.get_running_loop().time() >= deadline:
                 break
             await pilot.pause(0.1)
+        said = _toasts(the_app).strip() or said
         await sup.settle(pilot, 20)
+        said = _toasts(the_app).strip() or said
+        # the toast is a separate timer from the terminal notification: wait for
+        # it too, so a starved runner does not read the screen before it is up
+        while not said:
+            if asyncio.get_running_loop().time() >= deadline:
+                break
+            await pilot.pause(0.1)
+            said = _toasts(the_app).strip()
 
-        said = _toasts(the_app)
         assert ("✓" in said) is not fail, said
         assert said, "no toast"
         out = "".join(written)

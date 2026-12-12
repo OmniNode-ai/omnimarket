@@ -151,9 +151,6 @@ scripts/ci/decide_release_cut.py
 scripts/ci/detect_test_paths.py
 scripts/ci/emit_coverage_shard_metadata.py
 scripts/ci/governance_readiness.py
-scripts/ci/install_canary/__init__.py
-scripts/ci/install_canary/run_install_canary.py
-scripts/ci/install_canary/stub_openai_server.py
 scripts/ci/merge_queue_enqueue.py
 scripts/ci/merge_test_durations.py
 scripts/ci/occ_receipt_runner.py

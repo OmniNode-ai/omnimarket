@@ -2,6 +2,7 @@ schema_version: 1.0.0
 ticket_id: OMN-23655
 title: Dev deploy reading follows what the deploy agent reports
 summary: The piece 11 dev deploy reading waited for a per-merge CI receipt that its verify job abandons after about 27 minutes when the deploy queue is backed up, so a queued merge never got a receipt and read NOT WORKING. The reading now has a second source rule, chosen by an overlay value, that reads what the deploy agent itself reports (its health, its queue and the running runtime's build record). A merge counts as deployed when the running build contains it and the agent's newest finished job succeeded; a merge the agent has not reached reads UNKNOWN with its queue position; a failed roll reads NOT WORKING with the job id. The reading writer's piece 11 source gains an overlay-declared unknown rule so an UNKNOWN row reads UNKNOWN.
+delivers: ["AC2"]
 is_seam_ticket: true
 interface_change: false
 interfaces_touched: []
@@ -78,6 +79,15 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_dev_deploy_reading_compute/test_deploy_agent_source.py -k "deployed or queued or failed" -q --no-cov -p no:randomly
+    cwd: .
+- id: dod-omn23655-probe-settling
+  description: Runs the probe-while-rolling tests - a not-ok probe with a deploy job in flight reads UNKNOWN deploy-settling naming the job and never NOT_WORKING, and the same probe with no job in flight reads NOT_WORKING probe-failed.
+  source: manual
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_dev_deploy_reading_compute/test_deploy_agent_source.py -k probe -q --no-cov -p no:randomly
     cwd: .
 - id: dod-omn23655-integration-proof-lab
   description: 'Integrated: on a lab host the reader prints one reading for a named dev merge read from the dev lane deploy agent and the running runtime build record, under the deployed overlay. Hosted CI cannot reach the lab runtime, so only the local Done gate runs this unbound item (no binds_ac: a bound item of that scope cannot be controlled by the hosted must-fail check).'

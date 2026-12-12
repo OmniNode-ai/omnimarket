@@ -1,0 +1,96 @@
+Error: Invariant NotRolledBackAtQuota is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ hostTok = 0
+/\ tok = 0
+/\ lock = "none"
+/\ writers = {"B"}
+/\ rec = "idle"
+/\ wdUsed = FALSE
+/\ myTok = (p1 :> 0 @@ p2 :> 0 @@ rb :> 0)
+/\ pc = (p1 :> "idle" @@ p2 :> "idle" @@ rb :> "idle")
+/\ serving = "B"
+/\ recTok = 0
+/\ count = 2
+
+State 2: <Acquire(rb) line 62, col 3 to line 66, col 72 of module LabStablePromote>
+/\ hostTok = 0
+/\ tok = 1
+/\ lock = rb
+/\ writers = {"B"}
+/\ rec = "idle"
+/\ wdUsed = FALSE
+/\ myTok = (p1 :> 0 @@ p2 :> 0 @@ rb :> 1)
+/\ pc = (p1 :> "idle" @@ p2 :> "idle" @@ rb :> "locked")
+/\ serving = "B"
+/\ recTok = 0
+/\ count = 2
+
+State 3: <Start(rb) line 69, col 3 to line 71, col 90 of module LabStablePromote>
+/\ hostTok = 0
+/\ tok = 1
+/\ lock = rb
+/\ writers = {"B"}
+/\ rec = "idle"
+/\ wdUsed = FALSE
+/\ myTok = (p1 :> 0 @@ p2 :> 0 @@ rb :> 1)
+/\ pc = (p1 :> "idle" @@ p2 :> "idle" @@ rb :> "started")
+/\ serving = "B"
+/\ recTok = 0
+/\ count = 2
+
+State 4: <WriteRecord(rb) line 74, col 3 to line 78, col 68 of module LabStablePromote>
+/\ hostTok = 1
+/\ tok = 1
+/\ lock = rb
+/\ writers = {"B"}
+/\ rec = "rolling"
+/\ wdUsed = FALSE
+/\ myTok = (p1 :> 0 @@ p2 :> 0 @@ rb :> 1)
+/\ pc = (p1 :> "idle" @@ p2 :> "idle" @@ rb :> "wrote")
+/\ serving = "B"
+/\ recTok = 1
+/\ count = 2
+
+State 5: <Quiet(rb) line 81, col 3 to line 85, col 72 of module LabStablePromote>
+/\ hostTok = 1
+/\ tok = 1
+/\ lock = rb
+/\ writers = {}
+/\ rec = "rolling"
+/\ wdUsed = FALSE
+/\ myTok = (p1 :> 0 @@ p2 :> 0 @@ rb :> 1)
+/\ pc = (p1 :> "idle" @@ p2 :> "idle" @@ rb :> "quiet")
+/\ serving = "B"
+/\ recTok = 1
+/\ count = 2
+
+State 6: <Enable(rb) line 88, col 3 to line 93, col 63 of module LabStablePromote>
+/\ hostTok = 1
+/\ tok = 1
+/\ lock = rb
+/\ writers = {"A"}
+/\ rec = "rolling"
+/\ wdUsed = FALSE
+/\ myTok = (p1 :> 0 @@ p2 :> 0 @@ rb :> 1)
+/\ pc = (p1 :> "idle" @@ p2 :> "idle" @@ rb :> "on")
+/\ serving = "A"
+/\ recTok = 1
+/\ count = 2
+
+State 7: <Commit(rb) line 96, col 3 to line 101, col 63 of module LabStablePromote>
+/\ hostTok = 1
+/\ tok = 1
+/\ lock = "none"
+/\ writers = {"A"}
+/\ rec = "idle"
+/\ wdUsed = FALSE
+/\ myTok = (p1 :> 0 @@ p2 :> 0 @@ rb :> 1)
+/\ pc = (p1 :> "idle" @@ p2 :> "idle" @@ rb :> "done")
+/\ serving = "A"
+/\ recTok = 1
+/\ count = 2
+
+57 states generated, 29 distinct states found, 0 states left on queue.
+The depth of the complete state graph search is 8.
+exit=12

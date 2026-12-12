@@ -7,7 +7,7 @@ summary: >-
   The delegation-check-probe unit rendered by node_host_installer_registry_units declares store_environment (the five
   INFISICAL_* login names as store keys under the host prefix) in place of an EnvironmentFile line, and starts its
   program through the host store reader.
-delivers: ["AC2"]
+delivers: ["AC1", "AC2"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -16,6 +16,8 @@ requirements:
     statement: >-
       The delegation-check-probe unit names its settings as store keys and carries no EnvironmentFile line.
     acceptance:
+      - id: "AC1"
+        statement: "AC1: a failing-first test shows the unit starts its program through the host store reader with no EnvironmentFile and starts nothing when a name is unanswered -- falsifier: uv run --frozen pytest tests/unit/nodes/test_host_store_env_exec_omn24239.py -q --no-cov"
       - id: "AC2"
         statement: "AC2: the tracked unit or compose definition for this reader names its settings as store keys and no env file -- falsifier: uv run --frozen pytest on the reader's own unit test fails when an EnvironmentFile line is added"
 evidence_requirements: []
@@ -24,6 +26,17 @@ emergency_bypass:
   justification: ""
   follow_up_ticket_id: ""
 dod_evidence:
+  - id: "dod-omn27054-exec-through-store-reader"
+    description: >-
+      The rendered delegation-check-probe ExecStart runs the program through the host store reader with no EnvironmentFile
+      line; with every name answered the program starts with the five login names set, and with one name unanswered
+      nothing starts and the reader exits non-zero (names only, no value).
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/nodes/test_host_store_env_exec_omn24239.py -q --no-cov"
+        cwd: "."
   - id: "dod-omn27054-probe-unit-store-keys-no-env-file"
     description: >-
       The delegation-check-probe unit declares store_environment and no environment_file, renders ExecStart through the

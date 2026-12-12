@@ -105,7 +105,9 @@ def _patch_main(
     host: ModelStabilityHostOverlay | None = None,
 ) -> None:
     """Point the main's collaborators at the fakes, so a test needs no broker, overlay file or host."""
-    monkeypatch.setattr(serve, "load_overlay", lambda: host or _serve_overlay())
+    monkeypatch.setattr(
+        serve, "load_declared_overlay", lambda: host or _serve_overlay()
+    )
     monkeypatch.setattr(serve, "build_handler", lambda: rig.handler)
     monkeypatch.setattr(serve, "BusRequestReader", lambda _serve: reader)
     monkeypatch.setattr(serve, "BusEventPublisher", lambda _serve: publisher)
@@ -247,7 +249,7 @@ def test_an_overlay_that_cannot_be_read_exits_three_overlay_refused(
     def _refused() -> None:
         raise NodeOverlayError("the overlay file is not configured")
 
-    monkeypatch.setattr(serve, "load_overlay", _refused)
+    monkeypatch.setattr(serve, "load_declared_overlay", _refused)
     assert serve.main([]) == 3
     assert json.loads(capsys.readouterr().out)["status"] == "overlay_refused"
 
@@ -270,7 +272,7 @@ def test_probe_exits_zero_and_builds_no_reader(
             "the probe loads no overlay and builds no handler, reader or publisher"
         )
 
-    monkeypatch.setattr(serve, "load_overlay", _refused)
+    monkeypatch.setattr(serve, "load_declared_overlay", _refused)
     monkeypatch.setattr(serve, "build_handler", _refused)
     monkeypatch.setattr(serve, "BusRequestReader", _refused)
     monkeypatch.setattr(serve, "BusEventPublisher", _refused)

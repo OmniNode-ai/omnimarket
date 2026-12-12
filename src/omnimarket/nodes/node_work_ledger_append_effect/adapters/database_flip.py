@@ -334,6 +334,19 @@ class PostgresLedgerStore:
         )
         return int(records[0]["head"])
 
+    def committed_head(self) -> int:
+        return self.head()
+
+    def row_id_at(self, seq: int) -> str | None:
+        records = _run(
+            self._fetch(
+                f"SELECT row_id FROM {self._rows} WHERE ledger_id = $1 AND ledger_seq = $2",
+                self._ledger_id,
+                seq,
+            )
+        )
+        return str(records[0]["row_id"]) if records else None
+
     def missing_row_ids(self, row_ids: list[str]) -> list[str]:
         if not row_ids:
             return []
