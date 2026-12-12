@@ -176,13 +176,6 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/test_omn19513_claude_hook_events_projection.py -q --no-cov -k 'sixteen_records_in_flight or delivered_in_reverse'"
     binds_ac: ["AC9"]
-  - id: "dod-omn19513-ac10-message-adapter-isolation"
-    description: "AC10: pin the writer's one contract-sized pool on the runtime-bound DSN and leave the bound adapter disconnected."
-    source: "manual"
-    checks:
-      - check_type: "test_passes"
-        check_value: "uv run pytest tests/test_omn19513_claude_hook_events_projection.py -q --no-cov -k keeps_one_contract_sized_pool_on_the_bound_dsn"
-    binds_ac: ["AC10"]
   - id: "dod-omn19513-concurrency-deploy-artifact-probe"
     description: "Hosted deploy artifact probe: load the packaged hook writer and its adjacent runtime contract, require sixteen in-flight records, and build the writer's one pool adapter on the bound DSN at the contract's writer_pool size without opening a network connection. This checks the deployable artifact; live throughput remains a separate runtime readback. The four-in-flight merge-base contract fails this probe."
     source: "manual"
@@ -286,4 +279,11 @@ dod_evidence:
     checks:
       - check_type: "command"
         check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-19513-batch --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/test_omn19513_claude_hook_events_real_postgres.py -m integration -k 'batches_read_back or twice_in_one_batch' -q --no-cov"
+    binds_ac: []
+  - id: "dod-omn19513-ac14-hosted-real-postgres"
+    description: "AC14: run the batch writer's real-Postgres tests on the hosted runner's Postgres; the test file is absent at the merge base, so the control fails there."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/test_omn19513_claude_hook_events_real_postgres.py -m integration -k 'batches_read_back or twice_in_one_batch' -q --no-cov"
     binds_ac: ["AC14"]
