@@ -71,6 +71,9 @@ from omnimarket.nodes.node_release_candidate_verify_effect.models.model_release_
 from omnimarket.nodes.node_release_candidate_verify_effect.models.model_release_candidate_overlay import (
     ModelReleaseCandidateOverlay,
 )
+from omnimarket.nodes.node_release_candidate_verify_effect.models.model_release_candidate_verify_result import (
+    ModelReleaseCandidateFinding,
+)
 from tests.onex_cli import ONEX_ARGV
 
 pytestmark = pytest.mark.e2e
@@ -764,6 +767,34 @@ def _ac1_source_only_release(links: Path, name: str, sentinel: Path) -> None:
         archive.add(source, arcname=source.name)
 
 
+def _files_differing_from_wheel(prefix: Path, wheel: Path) -> list[str]:
+    """Files of `wheel` that are missing or differ in the environment at `prefix`.
+
+    The version in a dist-info cannot tell the candidate from a release of the
+    same version on PyPI; the bytes can.
+    """
+    site = next(prefix.glob("lib/python*/site-packages"))
+    with zipfile.ZipFile(wheel) as archive:
+        record = next(n for n in archive.namelist() if n.endswith(".dist-info/RECORD"))
+        rows = list(csv.reader(io.StringIO(archive.read(record).decode())))
+    differing = []
+    for path, digest, _ in rows:
+        if not digest or path.split("/")[0].endswith(".dist-info"):
+            continue
+        installed = site / path
+        actual = (
+            "sha256="
+            + base64.urlsafe_b64encode(hashlib.sha256(installed.read_bytes()).digest())
+            .rstrip(b"=")
+            .decode()
+            if installed.is_file()
+            else None
+        )
+        if actual != digest:
+            differing.append(path)
+    return differing
+
+
 @pytest.mark.release_proof
 def test_no_git_install(tmp_path: Path) -> None:
     """AC1: the guide's line, as printed, installs only published wheels.
@@ -831,7 +862,17 @@ def test_no_git_install(tmp_path: Path) -> None:
         )
         return done, home
 
-    guide, home = run_line(_AC1_GUIDE_LINE, "guide")
+    candidate_version = wheel.name.split("-")[1]
+    # The guide's line names omninode-onex@latest, and uv's "latest" is the
+    # newest release on PyPI or in --find-links alike, so a PyPI release newer
+    # than the candidate would be installed in its place. The tested line pins
+    # the candidate's version instead, and the files are compared with the
+    # candidate wheel below.
+    assert _AC1_GUIDE_LINE.endswith("omninode-onex@latest"), _AC1_GUIDE_LINE
+    tested_line = _AC1_GUIDE_LINE.replace(
+        "omninode-onex@latest", f"omninode-onex=={candidate_version}"
+    )
+    guide, home = run_line(tested_line, "guide")
     assert not git_calls.exists(), git_calls.read_text()
     assert not built.exists(), "the guide's line built a source distribution"
     repositories = [p for p in home.rglob(".git") if p.is_dir()]
@@ -842,9 +883,11 @@ def test_no_git_install(tmp_path: Path) -> None:
         assert _AC1_SOURCE_ONLY in guide.stderr, guide.stderr
         pytest.fail(f"the guide's line installed no onex: {guide.stderr[-2000:]}")
     tools = home / ".local" / "share" / "uv" / "tools" / "omninode-onex"
-    candidate_version = wheel.name.split("-")[1]
     assert list(tools.rglob(f"omninode_onex-{candidate_version}.dist-info")), (
         f"the guide's line did not install the candidate {candidate_version}"
+    )
+    assert _files_differing_from_wheel(tools, wheel) == [], (
+        "the guide's line installed files that are not the candidate's"
     )
     installed = sorted(p.name for p in tools.rglob(f"{_AC1_SOURCE_ONLY}-*.dist-info"))
     assert installed, f"{_AC1_SOURCE_ONLY} is not in the closure; pick another"
@@ -858,8 +901,8 @@ def test_no_git_install(tmp_path: Path) -> None:
     assert ran.returncode == 0, ran.stderr
     assert ran.stdout.startswith("onex version "), ran.stdout
 
-    control_line = _AC1_GUIDE_LINE.replace(" --no-build", "")
-    assert control_line != _AC1_GUIDE_LINE
+    control_line = tested_line.replace(" --no-build", "")
+    assert control_line != tested_line
     control, _ = run_line(control_line, "control")
     assert built.exists(), (
         f"the control never reached {_AC1_SOURCE_ONLY} 99.0.0's build backend: "
@@ -1021,6 +1064,31 @@ def _ac3_python(prefix: Path) -> str:
 _KNOWN_CROSS_PACKAGE_CLASHES = frozenset({"onex.nodes:node_baseline_capture"})
 
 
+def _ac3_entry_problems(findings: list[ModelReleaseCandidateFinding]) -> list[str]:
+    """The installed-content findings AC3 counts, as sentences.
+
+    AC3 checks files, versions, the launcher and its single owner. The one
+    cross-package clash named in _KNOWN_CROSS_PACKAGE_CLASHES is left to the
+    M13 candidate check's uniqueness rule (its redirect, and its "declared again
+    by" extra); every other finding, an extra entry point of any group included,
+    fails AC3.
+    """
+    return [
+        f"{f.kind}: {f.subject} {f.detail}"
+        for f in findings
+        if not (
+            f.subject in _KNOWN_CROSS_PACKAGE_CLASHES
+            and (
+                f.kind == EnumReleaseCandidateFinding.ENTRY_POINT_REDIRECTED
+                or (
+                    f.kind == EnumReleaseCandidateFinding.ENTRY_POINT_EXTRA
+                    and f.detail.startswith("declared again by ")
+                )
+            )
+        )
+    ]
+
+
 def _ac3_judge(
     prefix: Path,
     launcher: Path,
@@ -1051,19 +1119,7 @@ def _ac3_judge(
             yaml.safe_load(_AC3_OVERLAY.read_text())
         )
         findings, _, _ = verify_installed(manifest, overlay, str(prefix), str(launcher))
-        # AC3 checks files, versions, the launcher and its single owner (above).
-        # Only an extra entry point, a name another installed distribution also
-        # declares, is left to the M13 candidate check's uniqueness rule; a
-        # missing or redirected entry point still fails AC3.
-        problems.extend(
-            f"{f.kind}: {f.subject} {f.detail}"
-            for f in findings
-            if f.kind != EnumReleaseCandidateFinding.ENTRY_POINT_EXTRA
-            and not (
-                f.kind == EnumReleaseCandidateFinding.ENTRY_POINT_REDIRECTED
-                and f.subject in _KNOWN_CROSS_PACKAGE_CLASHES
-            )
-        )
+        problems.extend(_ac3_entry_problems(findings))
     published = {d.name: d for d in manifest.distributions}
     pins = {
         re.split(r"[=<>!~ ;\[]", r, maxsplit=1)[0].lower().replace("_", "-"): r
@@ -1096,10 +1152,105 @@ def _ac3_judge(
     return problems
 
 
+# The pipx the overlay's pipx-pip and pipx-uv launcher templates were recorded from.
+_AC3_PIPX_VERSION = "1.18.19"
+
 _AC3_OVERLAY = (
     Path(__file__).resolve().parents[2]
     / "src/omnimarket/nodes/node_release_candidate_verify_effect/overlay.default.yaml"
 )
+
+
+def test_files_differing_from_wheel_sees_a_same_version_substitute(
+    tmp_path: Path,
+) -> None:
+    """A same-version release with other bytes is told from the candidate wheel.
+
+    Failure mode: an install of PyPI's release of the candidate's version
+    passes because only the version string is compared.
+    """
+    record_row = lambda name, data: (  # noqa: E731
+        f"{name},sha256="
+        + base64.urlsafe_b64encode(hashlib.sha256(data).digest()).rstrip(b"=").decode()
+        + f",{len(data)}"
+    )
+    wheel = tmp_path / "demo-1.0-py3-none-any.whl"
+    with zipfile.ZipFile(wheel, "w") as archive:
+        archive.writestr("demo/__init__.py", "VALUE = 1\n")
+        archive.writestr(
+            "demo-1.0.dist-info/RECORD",
+            record_row("demo/__init__.py", b"VALUE = 1\n")
+            + "\ndemo-1.0.dist-info/RECORD,,\n",
+        )
+    site = tmp_path / "prefix" / "lib" / "python3.12" / "site-packages" / "demo"
+    site.mkdir(parents=True)
+    prefix = tmp_path / "prefix"
+    assert _files_differing_from_wheel(prefix, wheel) == ["demo/__init__.py"]
+    (site / "__init__.py").write_text("VALUE = 2\n")
+    assert _files_differing_from_wheel(prefix, wheel) == ["demo/__init__.py"]
+    (site / "__init__.py").write_text("VALUE = 1\n")
+    assert _files_differing_from_wheel(prefix, wheel) == []
+
+
+def test_ac3_pipx_pin_is_the_recorded_version() -> None:
+    """The pipx the test runs is the one the overlay's pipx templates came from.
+
+    Failure mode: the overlay is re-recorded from another pipx, or the test's
+    pin is bumped alone, and the launcher check compares text written by a
+    different pipx than the one that installed.
+    """
+    overlay = yaml.safe_load(_AC3_OVERLAY.read_text())
+    recorded = {
+        t["installer_version"]
+        for t in overlay["launcher_templates"]
+        if t["installer"] == "pipx"
+    }
+    assert recorded == {_AC3_PIPX_VERSION}, recorded
+
+
+def _ac3_finding(
+    kind: EnumReleaseCandidateFinding, subject: str, detail: str
+) -> ModelReleaseCandidateFinding:
+    return ModelReleaseCandidateFinding(kind=kind, subject=subject, detail=detail)
+
+
+def test_ac3_judge_counts_an_unmanifested_entry_point() -> None:
+    """The AC3 judge counts an extra entry point that is not the named clash.
+
+    Failure modes: the judge drops every ENTRY_POINT_EXTRA (an install that
+    adds an onex.cli or onex.nodes entry the manifest lacks passes); or it
+    stops excusing the named cross-package clash (AC3 fails on the known
+    omnibase-infra and omnimarket node_baseline_capture pair). Both forms of
+    EXTRA the verifier writes are fed in.
+    """
+    extra = EnumReleaseCandidateFinding.ENTRY_POINT_EXTRA
+    clash = _ac3_finding(
+        extra, "onex.nodes:node_baseline_capture", "declared again by omnibase-infra"
+    )
+    redirect = _ac3_finding(
+        EnumReleaseCandidateFinding.ENTRY_POINT_REDIRECTED,
+        "onex.nodes:node_baseline_capture",
+        "x:y declared by omnibase-infra, manifest a:b",
+    )
+    assert _ac3_entry_problems([clash, redirect]) == []
+    for unmanifested in (
+        _ac3_finding(extra, "onex.cli:rogue", "pkg.cli:main declared by omninode-onex"),
+        _ac3_finding(
+            extra, "onex.nodes:node_rogue", "pkg.node:run declared by omnimarket"
+        ),
+        _ac3_finding(
+            extra, "onex.nodes:node_rogue", "declared again by omnibase-infra"
+        ),
+        _ac3_finding(
+            extra, "onex.cli:node_baseline_capture", "declared again by other"
+        ),
+    ):
+        assert _ac3_entry_problems([clash, redirect, unmanifested]) != [], unmanifested
+    for other in (
+        EnumReleaseCandidateFinding.ENTRY_POINT_MISSING,
+        EnumReleaseCandidateFinding.ENTRY_POINT_REDIRECTED,
+    ):
+        assert _ac3_entry_problems([_ac3_finding(other, "onex.cli:onex", "")]) != []
 
 
 @pytest.mark.release_proof
@@ -1225,6 +1376,7 @@ def test_one_package_uv_and_pipx(tmp_path: Path) -> None:
     assert not built.exists(), "the uv line built a source distribution"
     prefix = home / ".local" / "share" / "uv" / "tools" / customer
     assert _ac3_judge(prefix, bin_dir / "onex", manifest, customer) == []
+    assert _files_differing_from_wheel(prefix, wheel) == []
     ran = _run(
         [str(bin_dir / "onex"), "--version"],
         {"HOME": str(home), "PATH": "/usr/bin:/bin", "LANG": "en_US.UTF-8"},
@@ -1238,7 +1390,19 @@ def test_one_package_uv_and_pipx(tmp_path: Path) -> None:
     # pipx-uv one, so each launcher template is checked.
     # pipx refuses to save its metadata in a directory another account can
     # change, so it runs with the usual single-user umask whatever the host's is.
-    pipx = ["/bin/sh", "-c", 'umask 022; exec "$0" "$@"', uv, "tool", "run", "pipx"]
+    # pipx is the version the overlay's pipx launcher templates were recorded
+    # from (_AC3_PIPX_VERSION), not whichever release uv finds first.
+    pipx = [
+        "/bin/sh",
+        "-c",
+        'umask 022; exec "$0" "$@"',
+        uv,
+        "tool",
+        "run",
+        "--from",
+        f"pipx=={_AC3_PIPX_VERSION}",
+        "pipx",
+    ]
     for backend in ("pip", "uv"):
         pipx_env, pipx_home = home_env(f"pipx-{backend}", PIPX_DEFAULT_BACKEND=backend)
         pipx_env.update(
@@ -1271,6 +1435,7 @@ def test_one_package_uv_and_pipx(tmp_path: Path) -> None:
         assert _ac3_judge(venv, pipx_home / "bin" / "onex", manifest, customer) == [], (
             backend
         )
+        assert _files_differing_from_wheel(venv, wheel) == [], backend
 
     # Control: pipx through its uv backend without --python 3.12 fails.
     ctl_env, ctl_home = home_env("pipx-no-python", PIPX_DEFAULT_BACKEND="uv")
