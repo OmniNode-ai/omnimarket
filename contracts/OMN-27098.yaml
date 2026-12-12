@@ -1,18 +1,26 @@
 schema_version: 1.0.0
 ticket_id: OMN-27098
 title: "The goal-scope loader returns every declared ticket root on every read, never a stale subset"
-summary: "The goal's ticket rule is read from the roots the host declares only; a stale copy under a root the resolver adds ahead of them is refused with one line naming it."
-delivers: [AC2]
+summary: "The goal's ticket rule is read from the roots the host declares only; a stale copy under a root the resolver adds ahead of them is refused with one line naming it. The settings-store snapshot reader can wait for a replay to become idle within a configured bound."
+delivers: [AC1, AC2]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
 requirements:
+  - id: req-omn27098-bounded-snapshot-replay
+    statement: The goal-rule settings reader reaches the current roots when a replay outlasts its first window.
+    acceptance:
+      - id: AC1
+        statement: "AC1: ten consecutive reads through the throughput tick's loader and through the landing controller's loader each return all 178 declared roots -- falsifier: a read script run ten times through each loader prints a root count below 178 on any read"
   - id: req-omn27098-declared-roots-only
     statement: The goal's ticket rule is read from the declared overlay roots and a stale copy listed before them is refused by name.
     acceptance:
       - id: AC2
         statement: "AC2: a stale overlay copy listed before the declared root is refused with one line naming it, and the declared roots are returned -- falsifier: uv run pytest tests -q -k goal_scope_stale_root_first fails at the merge base and passes on the change"
 evidence_requirements:
+  - kind: tests
+    description: The goal-rule loader reads a bounded replay and both loaders return the full declared fixture ten times.
+    command: uv run pytest tests/unit/handlers/overlay_store/test_snapshot_reads_to_the_end_omn27098.py -q --no-cov -n 0 -p no:randomly
   - kind: tests
     description: The stale-root-first tests pass at the pushed head.
     command: uv run pytest tests/unit/nodes/node_goal_scope_admission/test_goal_scope_stale_root_first.py -q --no-cov -n 0
@@ -44,4 +52,16 @@ dod_evidence:
     checks:
       - check_type: command
         check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27098 --kind test -- uv run --frozen pytest tests/unit/nodes/node_goal_scope_admission/test_goal_scope_stale_root_first.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn27098-bounded-replay-reads-all-roots
+    description: "AC1: both loaders return all 178 declared fixture roots ten times, including when the settings replay first delivers the stale 99-root rule."
+    source: manual
+    binds_ac: [AC1]
+    ac_bindings:
+      - label: AC1
+        criterion_hash: 3726f8772ced6877f2faa6816ffed6a60356549c4f0c7b51e35f43497e21073c
+        proposed_by: "lane=q-redomnima7651-1324c"
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/unit/handlers/overlay_store/test_snapshot_reads_to_the_end_omn27098.py -q --no-cov -n 0 -p no:randomly -k goal_scope_loaders_return_all_178_roots_on_ten_reads
         cwd: .
