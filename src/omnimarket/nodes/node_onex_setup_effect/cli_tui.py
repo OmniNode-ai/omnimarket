@@ -239,6 +239,7 @@ from omnimarket.nodes.node_onex_setup_effect.doctor_page import (
 )
 from omnimarket.nodes.node_onex_setup_effect.handlers.handler_onex_command import (
     HandlerOnexCommand,
+    stop_and_reap_running,
     stop_running,
 )
 from omnimarket.nodes.node_onex_setup_effect.metering_page import (
@@ -10756,6 +10757,15 @@ class OnexTui(ToastApp):
             )
         if self._check_updates:
             self.run_worker(self._daily_update_check(), group="update-check")
+
+    async def on_unmount(self) -> None:
+        """A quit, even during start-up, ends the start-up reads and every onex
+        run still in flight, and waits (bounded) until each is reaped, so none
+        outlives the app (OMN-26620 AC39). The runs are waited for, not the
+        tasks: a gather ends at its first cancelled read, before the others."""
+        await stop_and_reap_running(
+            read for read in (self._warming, self._dashboard_warm) if read is not None
+        )
 
     async def _daily_update_check(self) -> None:
         """At most once a day, in the background: name a newer onex in one line.
