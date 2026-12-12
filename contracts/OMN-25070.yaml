@@ -467,6 +467,20 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest -q --no-cov tests/ci/test_omn25070_contract_matches_ticket_criteria.py
         cwd: ${OMNI_HOME}/omnimarket
+  - id: dod-omn25070-install-line-proofs
+    description: The release-candidate overlay carries the pipx launcher templates (AC3, one package installed by uv
+      and by pipx). A pipx 1.18.19 install writes a launcher with a -E flag on its shebang, and without the two
+      pipx-pip and pipx-uv templates the installed-content verifier reads that launcher as foreign. The check runs the
+      overlay test that names every admitted template. At the merge base the overlay has six templates, not eight,
+      so the check fails there. The installs themselves (AC1 no_git_install, AC2 customer_launchers_only, AC3
+      one_package_uv_and_pipx) need the candidate wheel in ONEX_TEST_ONEX_WHEEL and skip without it; they run in the
+      onex installer workflow on each launch platform and on Linux x86_64 for AC3, cited in the pull request.
+    source: manual
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest -q --no-cov tests/nodes/node_release_candidate_verify_effect/test_golden_chain_release_candidate_verify.py -k admitted_launcher_templates
+        cwd: ${OMNI_HOME}/omnimarket
   - id: dod-omn25070-a8-sign-in-every-command
     description: Amendment 8 (2026-12-08), every onex command needs a sign-in. The check runs the launcher tests
       (AC36 to AC40, and the real-process case that stops a signed-out onex delegate, the behaviour AC41 shows with
