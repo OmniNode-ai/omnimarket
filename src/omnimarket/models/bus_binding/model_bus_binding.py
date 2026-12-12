@@ -92,9 +92,12 @@ class ModelBusBindingSettlementPolicy(BaseModel):
     ``alarm_scope`` ``episode``: a degraded command emits one row per outage episode, and no other while that
     episode is open, whoever closed the row. ``settle_on_healthy_read``: the classes whose open rows the
     exception actor settles on a healthy durable command with an empty outbox (OMN-21959).
+    ``provisioning_command``: what a machine with no lane identity runs; the binding reports that loss once per
+    machine as a failing health item naming it, and writes no exception row (OMN-27122).
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     alarm_scope: str = Field(pattern="^(episode|command)$")
     settle_on_healthy_read: tuple[str, ...] = ()
+    provisioning_command: str = ""

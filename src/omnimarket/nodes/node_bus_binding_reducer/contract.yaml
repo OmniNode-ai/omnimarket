@@ -72,6 +72,9 @@ exception_settlement:
   alarm_scope: episode
   settle_on_healthy_read:
     - bus-binding-degraded
+  # OMN-27122: a machine that holds no identity for its lane is one failing health item, once per machine, naming this
+  # command (the host installer's dev host unit); it is never one exception row per call.
+  provisioning_command: onex-host-install-units dev-host-config --install
 
 # OMN-21959: a ledger guard's refusal of a replayed append is settled in code by the replay that finds it
 # when its cause is gone; only a case the guard actor cannot settle reaches the exception queue. The actor's
