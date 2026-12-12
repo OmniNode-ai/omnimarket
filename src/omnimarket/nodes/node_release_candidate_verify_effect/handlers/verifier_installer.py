@@ -35,7 +35,7 @@ from omnimarket.nodes.node_release_candidate_verify_effect.models.model_release_
 # never a literal; the served installer is compared against it, never fetched.
 _PYPI_BASE = service_endpoint_url("pypi.base_url").rstrip("/")
 PYPI_INDEXES = frozenset({f"{_PYPI_BASE}/simple", f"{_PYPI_BASE}/simple/"})
-_ASSIGNMENT = re.compile(r"^(ONEX_PACKAGE)\+?=(.*)$", re.DOTALL)
+_ASSIGNMENT = re.compile(r"^([A-Za-z_]\w*)\+?=(.*)$", re.DOTALL)
 _CAT_HEREDOC = re.compile(r"""^cat\s+<<-?\s*(['"]?)(\w+)\1\s*$""")
 _ASSIGNMENT_PREFIX = frozenset({"export", "readonly", "local", "declare", "typeset"})
 _INDEX_FLAGS = frozenset(
@@ -64,8 +64,7 @@ _VARIABLE_VALUE = re.compile(r"^\$\{?[A-Za-z_]\w*\}?$")
 _NO_BUILD_TOKENS = frozenset({"--no-build", "--only-binary=:all:"})
 _SEPARATORS = frozenset({";", "&&", "||", "|", "&", "(", ")", "{", "}"})
 _INSTALL_TOOL = re.compile(r"pip[0-9.]*|pipx|tool|uv|uvx|\$\{?uv\}?", re.IGNORECASE)
-# Words that make pip, pipx, tool or uv fetch or build a package. Options between the tool and the
-# verb (-q, --python 3.12) are skipped, so only the first few words are read.
+# Options and their values can put the verb anywhere after the tool in the same command.
 _INSTALL_VERBS = frozenset(
     {
         "install",
@@ -182,17 +181,32 @@ def _basename(token: str) -> str:
     return stripped.rsplit("/", 1)[-1]
 
 
+def _package_assignments(segment: list[str]) -> list[str]:
+    """Read every declaration argument, but stop at an ordinary command name."""
+    packages: list[str] = []
+    declaration = False
+    for word in segment:
+        if word in _ASSIGNMENT_PREFIX:
+            declaration = True
+        elif match := _ASSIGNMENT.match(word):
+            if match.group(1) == "ONEX_PACKAGE":
+                packages.append(match.group(2))
+        elif not declaration:
+            break
+    return packages
+
+
 def _is_install(segment: list[str]) -> bool:
     """True when the command fetches or builds a package: a whole-word tool, any options, then an install-like verb."""
-    for i, token in enumerate(segment):
+    seen_tool = False
+    for token in segment:
+        if seen_tool and token in _INSTALL_VERBS:
+            return True
         name = _basename(token)
-        if _INSTALL_TOOL.fullmatch(name) is None:
-            continue
         if name == "uvx":
             return True
-        words = [w for w in segment[i + 1 :] if not w.startswith("-")][:3]
-        if any(word in _INSTALL_VERBS for word in words):
-            return True
+        if _INSTALL_TOOL.fullmatch(name):
+            seen_tool = True
     return False
 
 
@@ -312,12 +326,7 @@ def verify_installer(
     packages: list[str] = []
     for _n, text in lines:
         for segment in _segments(_tokens(text)):
-            words = list(segment)
-            while words and (words[0] in _ASSIGNMENT_PREFIX or words[0][:1] == "-"):
-                words.pop(0)
-            match = _ASSIGNMENT.match(words[0]) if words else None
-            if match:
-                packages.append(match.group(2))
+            packages.extend(_package_assignments(segment))
 
     if len(packages) != 1 or (
         packages and _normalize(packages[0]) != _normalize(installer.package)

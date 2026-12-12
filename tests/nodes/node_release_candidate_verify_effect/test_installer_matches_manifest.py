@@ -461,6 +461,9 @@ def test_installer_matches_manifest_refuses_a_command_substitution_as_find_links
     [
         ('ONEX_PACKAGE="omninode-onex"', K.INSTALLER_PACKAGE),
         ("ONEX_PACKAGE+=9", K.INSTALLER_PACKAGE),
+        ("export CHANNEL=stable ONEX_PACKAGE=other", K.INSTALLER_PACKAGE),
+        ("declare -r CHANNEL ONEX_PACKAGE+=suffix", K.INSTALLER_PACKAGE),
+        ("CHANNEL=stable ONEX_PACKAGE=other", K.INSTALLER_PACKAGE),
     ],
 )
 def test_installer_matches_manifest_refuses_a_repeated_assignment(
@@ -623,6 +626,7 @@ def test_installer_matches_manifest_refuses_a_package_that_is_not_the_bare_name(
         "pip -q install evil",
         "pip --disable-pip-version-check install evil",
         "pip --quiet --quiet install evil",
+        "pip --timeout 15 --retries 2 --cache-dir .cache install example",
         '"$UV" pip --quiet install evil',
         '"$UV" tool --quiet install evil',
         "pipx --quiet install evil",
@@ -683,6 +687,7 @@ def test_installer_matches_manifest_does_not_read_a_lookalike_as_an_install(
     [
         '"$UV" pip --quiet install --no-build x',
         "pip -q install --only-binary=:all: x",
+        "pip --timeout 15 --retries 2 --cache-dir .cache install --only-binary=:all: example",
     ],
 )
 def test_installer_matches_manifest_allows_an_install_with_options_and_no_build(
@@ -690,6 +695,25 @@ def test_installer_matches_manifest_allows_an_install_with_options_and_no_build(
 ) -> None:
     result = _pinned(manifest, _before_main(_render(), line))
     assert result.matches is True, (line, result.findings)
+
+
+def test_installer_matches_manifest_counts_all_declaration_arguments(
+    manifest: ModelReleaseCandidateManifest,
+) -> None:
+    script = _replace(
+        _render(),
+        'ONEX_PACKAGE="omninode-onex"',
+        "export CHANNEL=stable ONEX_PACKAGE=omninode-onex",
+    )
+    assert _pinned(manifest, script).matches
+    duplicate = _replace(
+        script,
+        "export CHANNEL=stable ONEX_PACKAGE=omninode-onex",
+        "export ONEX_PACKAGE=omninode-onex ONEX_PACKAGE=other",
+    )
+    assert _kinds(_pinned(manifest, duplicate)) == {K.INSTALLER_PACKAGE}
+    printed = _before_main(_render(), "printf '%s' ONEX_PACKAGE=other")
+    assert _pinned(manifest, printed).matches
 
 
 def test_the_rendered_installer_has_no_findings(
