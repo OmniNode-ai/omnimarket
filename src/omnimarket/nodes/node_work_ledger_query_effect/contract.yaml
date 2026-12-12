@@ -84,6 +84,11 @@ handler_routing:
         name: HandlerWorkLedgerQueryExpiry
         module: omnimarket.nodes.node_work_ledger_query_effect.handlers.handler_work_ledger_query_expiry
 terminal_event: onex.evt.omnimarket.work-ledger-query-completed.v1
+# The point-query lane (OMN-26609) has no contract producer: its callers are the ledger read clients
+# (the push guard's duplicate-guard read and the ledger read command), which publish the request directly.
+externally_produced_topics:
+  - topic: onex.cmd.omnimarket.work-ledger-point-query-requested.v1
+    producer: "the work-ledger read clients (the push guard's duplicate-guard read and the ledger read command), which publish the point-kind request directly -- not a node contract"
 event_bus:
   subscribe_topics:
     - onex.cmd.omnimarket.work-ledger-query-requested.v1

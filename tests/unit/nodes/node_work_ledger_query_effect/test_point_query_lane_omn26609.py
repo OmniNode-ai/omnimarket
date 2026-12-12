@@ -16,11 +16,15 @@ import time
 from datetime import timedelta
 from pathlib import Path
 from queue import Queue
+from typing import NamedTuple
 
 import pytest
 import yaml
 
-from omnimarket.models.work_ledger_query import EnumWorkLedgerQueryKind
+from omnimarket.models.work_ledger_query import (
+    EnumWorkLedgerQueryKind,
+    ModelWorkLedgerQueryRequest,
+)
 from omnimarket.nodes.node_work_ledger_query_effect.handlers.handler_work_ledger_query import (
     HandlerWorkLedgerQuery,
 )
@@ -75,8 +79,13 @@ def test_the_contract_subscribes_and_routes_both_lanes() -> None:
     assert {lanes.point_topic, lanes.window_topic} <= routed
 
 
+class _Job(NamedTuple):
+    req: ModelWorkLedgerQueryRequest
+    sent: float
+
+
 def _serve(
-    inbox: Queue[tuple[object, float]],
+    inbox: Queue[_Job | None],
     done: dict[int, float],
     handler: HandlerWorkLedgerQuery,
 ) -> None:
@@ -86,16 +95,16 @@ def _serve(
         if item is None:
             return
         req, sent = item
-        if req.query is EnumWorkLedgerQueryKind.ROWS:  # type: ignore[attr-defined]
+        if req.query is EnumWorkLedgerQueryKind.ROWS:
             time.sleep(WINDOW_READ_S)  # a window read of thousands of rows
         else:
-            handler.handle(req)  # type: ignore[arg-type]
+            handler.handle(req)
         done[id(req)] = time.monotonic() - sent
 
 
 def _run(*, split: bool) -> float:
     lanes = load_query_lanes(CONTRACT)
-    topic_queues: dict[str, Queue[tuple[object, float]]] = {}
+    topic_queues: dict[str, Queue[_Job | None]] = {}
     done: dict[int, float] = {}
     threads = []
     handler = node(FakeStateReader((claim_entity(), hold_entity())))
@@ -106,17 +115,17 @@ def _run(*, split: bool) -> float:
         t.start()
         threads.append(t)
 
-    def publish(kind: EnumWorkLedgerQueryKind):  # type: ignore[no-untyped-def]
+    def publish(kind: EnumWorkLedgerQueryKind) -> ModelWorkLedgerQueryRequest:
         req = request(kind)
         topic = command_topic_for(kind, lanes) if split else lanes.window_topic
-        topic_queues[topic].put((req, time.monotonic()))
+        topic_queues[topic].put(_Job(req, time.monotonic()))
         return req
 
     for _ in range(5):
         publish(EnumWorkLedgerQueryKind.ROWS)
     holds = publish(EnumWorkLedgerQueryKind.HOLDS)
     for q in topic_queues.values():
-        q.put(None)  # type: ignore[arg-type]
+        q.put(None)
     for t in threads:
         t.join()
     return done[id(holds)]
