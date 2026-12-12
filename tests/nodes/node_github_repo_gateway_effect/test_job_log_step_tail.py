@@ -154,7 +154,9 @@ def test_step_with_tail_bytes_and_offset_keeps_the_offset_window() -> None:
 
 def test_a_step_shorter_than_tail_bytes_returns_the_whole_step() -> None:
     class Short(_LogTransport):
-        def send_bytes_window_sync(self, request, *, window):  # type: ignore[no-untyped-def]
+        def send_bytes_window_sync(
+            self, request: ModelGithubHttpRequest, *, window: JobLogWindow
+        ) -> ModelGithubBytesResponse:
             window.feed(_line("00:00", "Set up job") + _line("05:00", "only line"))
             window.close(complete=True)
             return ModelGithubBytesResponse(
