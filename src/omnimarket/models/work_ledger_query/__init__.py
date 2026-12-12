@@ -36,6 +36,7 @@ from omnimarket.models.work_ledger_query.model_work_ledger_query import (
 from omnimarket.models.work_ledger_query.model_work_ledger_refusal import (
     ModelWorkLedgerFullReadRefusal,
     ModelWorkLedgerRefusal,
+    ModelWorkLedgerRowBoundRefusal,
     ModelWorkLedgerStateRefusal,
 )
 from omnimarket.models.work_ledger_query.model_work_ledger_state import (
@@ -74,6 +75,7 @@ __all__ = [
     "ModelWorkLedgerQueryRequest",
     "ModelWorkLedgerQueryResult",
     "ModelWorkLedgerRefusal",
+    "ModelWorkLedgerRowBoundRefusal",
     "ModelWorkLedgerRowRecord",
     "ModelWorkLedgerStateCursor",
     "ModelWorkLedgerStateEntity",
