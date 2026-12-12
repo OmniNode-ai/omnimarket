@@ -151,3 +151,11 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run pytest tests/unit/nodes/node_c16_check_trigger_effect/test_c16_topic_has_declared_consumer.py -q --no-cov -p no:cacheprovider
         cwd: .
+  - id: dod-omn26963-stability-tick-no-route
+    description: "A runtime tick of the delegation check regression scan with no ledger route set raises nothing and records one refusal line an hour; a tick whose settings carry a route reads the ledger. Binds no criterion (it stops the stability runtime log flood that hid the C16 canary evidence). The no-route case fails at the merge base, where the tick raises LedgerRouteError on every tick."
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/unit/test_regression_missing_ledger_route.py -q --no-cov -p no:randomly
+        cwd: .
