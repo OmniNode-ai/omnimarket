@@ -11,6 +11,9 @@ runtime_profiles: [main]
 runtime_lanes: [compose-dev, onex-lab, onex-lab-k3s]
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.work-ledger-query-requested.v1
+  # The point-query lane (OMN-26609): holds, open-claims, inbox and open-rulings are served from
+  # their own topic, so a point query is never queued behind a window read on command_topic.
+  point_command_topic: onex.cmd.omnimarket.work-ledger-point-query-requested.v1
   terminal_events:
     success: onex.evt.omnimarket.work-ledger-query-completed.v1
 input_model: omnimarket.models.work_ledger_query.model_work_ledger_query.ModelWorkLedgerQueryRequest
@@ -72,9 +75,19 @@ handler_routing:
       handler:
         name: HandlerWorkLedgerQueryExpiry
         module: omnimarket.nodes.node_work_ledger_query_effect.handlers.handler_work_ledger_query_expiry
+    - operation: work_ledger_point_query_requested
+      topic: onex.cmd.omnimarket.work-ledger-point-query-requested.v1
+      message_category: command
+      event_model: omnimarket.models.work_ledger_query.model_work_ledger_query.ModelWorkLedgerQueryRequest
+      handler_module: omnimarket.nodes.node_work_ledger_query_effect.handlers.handler_work_ledger_query_expiry
+      handler:
+        name: HandlerWorkLedgerQueryExpiry
+        module: omnimarket.nodes.node_work_ledger_query_effect.handlers.handler_work_ledger_query_expiry
 terminal_event: onex.evt.omnimarket.work-ledger-query-completed.v1
 event_bus:
-  subscribe_topics: [onex.cmd.omnimarket.work-ledger-query-requested.v1]
+  subscribe_topics:
+    - onex.cmd.omnimarket.work-ledger-query-requested.v1
+    - onex.cmd.omnimarket.work-ledger-point-query-requested.v1
   publish_topics: [onex.evt.omnimarket.work-ledger-query-completed.v1]
   dlq_topics: [onex.dlq.omnimarket.work-ledger-query-malformed.v1]
 work_ledger_query:
@@ -142,6 +155,19 @@ work_ledger_query:
   # duplicate guard's LEDGER_READ_TIMEOUT_S, 600 s).
   request_expiry:
     default_max_age_seconds: 600
+  # Two lanes, one handler (OMN-26609): a point query read one keyset page of the state table in
+  # milliseconds, yet waited behind window reads of up to 20000 rows on the one topic (16 to 120 s
+  # for the push guard's holds read at 10 to 35 window reads a minute). A caller sends a query of
+  # a point kind to point_command_topic and every other kind to command_topic; the old topic still
+  # answers point kinds, so a caller that has not moved is answered as before.
+  query_lanes:
+    point_kinds: [holds, open-claims, inbox, open-rulings]
+  # The node's health item (OMN-26609): a lane whose consumer holds no partition assignment is
+  # detached, and a lane whose group lag or oldest pending request is over these bounds is
+  # backlogged; either reads degraded, never healthy.
+  health:
+    max_lag: 50
+    max_pending_age_seconds: 30
   # Every answer travels as one record on the completed topic. The producer
   # refuses a record over its max_request_size (1,048,588 on the dev bus), and
   # an unbounded newest-per-lane answer measured 73 MB there (OMN-22478). An
@@ -176,6 +202,8 @@ golden_path:
   - "Replay the rows with the markdown read rules"
   - "Return the typed answer on terminal_event"
 dod_evidence:
+  - test: tests/unit/nodes/node_work_ledger_query_effect/test_point_query_lane_omn26609.py::test_a_holds_query_behind_five_window_reads_is_answered_within_its_bound
+    description: "A holds query sent behind five queued window reads is answered within its bound because point queries have their own lane"
   - test: tests/unit/nodes/node_work_ledger_query_effect/test_request_expiry_omn26433.py::test_a_stale_request_gets_no_answer_and_a_live_request_does
     description: "A request older than its caller's bound gets no answer on the bus; a live request does"
   - test: tests/test_work_ledger_history_query.py::test_history_returns_both_rolls_in_canonical_order_with_authoritative_time
@@ -217,3 +245,10 @@ dod_evidence:
 metadata:
   transport_type: kafka
   related_tickets: [OMN-18645, OMN-20738, OMN-19513, OMN-21948, OMN-23541, OMN-23694, OMN-24031, OMN-26433, OMN-26609]
+# The broker grants the point-query lane needs (OMN-24005 coverage gate, OMN-26609): the runtime login
+# reads the topic it consumes. A caller's login is declared where that login is declared.
+broker_acl_grants:
+- principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+  grants:
+  - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.work-ledger-point-query-requested.v1, operation: READ}
+  - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.work-ledger-point-query-requested.v1, operation: DESCRIBE}
