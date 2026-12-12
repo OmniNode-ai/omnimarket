@@ -1,18 +1,17 @@
 schema_version: 1.0.0
 ticket_id: OMN-26658
+delivers: [AC4]
 title: A pure judge reads the hook-event projection and says which declared Claude Code and Codex installs emit session start, tool use and stop
-summary: node_hook_install_emission_compute judges, without I/O, whether each declared install put its three event kinds on the bus under its own host, and names an install that emitted nothing and an emitter no install explains. It is the readback judge for the ticket's emission criteria; the Codex-side hooks and the alert are not in this change.
+summary: The emission judge and install-silence effect distinguish Claude Code and Codex per host. The hook-event projection retains the wire actor for the effect's reader, and a replay can fill a missing actor without replacing an existing actor or sequence. Fleet inventory, Codex hook installation and OTel verification remain outside this change.
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
 requirements:
-- id: req-omn26658-install-emission-judge
-  statement: The emission judge is a node with a contract, typed models, a golden chain test and an error chain test; an install is emitting, partial or silent from the events read back, an event counts only for an install of its own tool and host, and an emitter no install explains is named.
+- id: req-omn26658-live-criteria
+  statement: Every Claude Code and Codex install on our machines emits its hook events, and a silent install raises an alert; this change delivers the AC4 alert path only, so the criteria it does not deliver are not listed here.
   acceptance:
-  - id: DoD1
-    statement: 'DoD1: the node golden and error chain tests pass -- falsifier: uv run --frozen pytest tests/nodes/node_hook_install_emission_compute -q --no-cov'
-  - id: DoD2
-    statement: 'DoD2: a Codex install with no event is silent while a Claude install on the same host is emitting, and a Claude event never satisfies a Codex install, shown by the error chain tests -- falsifier: uv run --frozen pytest tests/nodes/node_hook_install_emission_compute -q --no-cov -k "headless_codex or actor_must_match"'
+  - id: AC4
+    statement: 'AC4: an install that ran a session and emitted nothing for 30 minutes raises one alert naming the machine and the tool -- falsifier: a drill with emission off raises none'
 evidence_requirements:
 - kind: tests
   description: The install emission node tests pass
@@ -40,6 +39,15 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_hook_install_emission_compute -q --no-cov -k "headless_codex or actor_must_match"
     cwd: .
+- id: dod-omn26658-silent-install-alert
+  description: Runs the alert tests, where an install that ran a session and emitted nothing for 30 minutes raises one alert naming host and tool, and an emitting install raises none.
+  source: manual
+  binds_ac:
+  - DoD3
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_hook_install_emission_compute/test_alert_hook_install_silent.py -q --no-cov
+    cwd: .
 - id: dod-omn26658-integration-proof
   description: Run this pull request's own check on a lab host at the pushed head. Hosted CI cannot reach the lab, so only the local Done gate runs this unbound check.
   source: manual
@@ -47,4 +55,107 @@ dod_evidence:
   checks:
   - check_type: command
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26658 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_hook_install_emission_compute -q --no-cov
+    cwd: .
+- id: dod-omn26658-silence-reader-tests
+  description: Runs the install-silence reader tests over a fake projection and a fake ledger, including the refusal of projection rows that carry no actor.
+  source: manual
+  binds_ac:
+  - DoD3
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_hook_install_silence_alert_effect -q --no-cov
+    cwd: .
+- id: dod-omn26658-projection-actor-roundtrip
+  description: Exercises the runtime writer INSERT and conflict expressions through SQLite with PostgreSQL syntax adapted, then reads through the install-alert reader; includes a known-bad payload-actor read. Real PostgreSQL migration verification is separate.
+  source: manual
+  binds_ac:
+  - DoD4
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_hook_install_silence_alert_effect/test_projection_actor_roundtrip.py -q --no-cov
+    cwd: .
+- id: dod-omn26658-silent-install-alert-ac4
+  description: Runs the alert tests for AC4, where an install that ran a session and emitted nothing for 30 minutes raises one alert naming host and tool, and an emitting install raises none; also the reader tests over a fake projection and ledger.
+  source: manual
+  binds_ac:
+  - AC4
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_hook_install_emission_compute/test_alert_hook_install_silent.py tests/nodes/node_hook_install_silence_alert_effect -q --no-cov
+    cwd: .
+  supersedes_ac_binding:
+    - item: "dod-omn26658-node-tests"
+      label: "DoD1"
+      reason_kind: no_longer_applicable
+      reason: "The live ticket OMN-26658 carries AC1 to AC5 only, so DoD1 is no longer on it; dod-omn26658-node-tests still runs its own checks. The silent-install alert is now bound to AC4 by dod-omn26658-silent-install-alert-ac4."
+      retired_by: "q-auto6880-0526n"
+      retired_at: "2026-12-04T06:10:00Z"
+    - item: "dod-omn26658-silent-and-actor"
+      label: "DoD2"
+      reason_kind: no_longer_applicable
+      reason: "The live ticket OMN-26658 carries AC1 to AC5 only, so DoD2 is no longer on it; dod-omn26658-silent-and-actor still runs its own checks. The silent-install alert is now bound to AC4 by dod-omn26658-silent-install-alert-ac4."
+      retired_by: "q-auto6880-0526n"
+      retired_at: "2026-12-04T06:10:00Z"
+    - item: "dod-omn26658-silent-install-alert"
+      label: "DoD3"
+      reason_kind: no_longer_applicable
+      reason: "The live ticket OMN-26658 carries AC1 to AC5 only, so DoD3 is no longer on it; dod-omn26658-silent-install-alert still runs its own checks. The silent-install alert is now bound to AC4 by dod-omn26658-silent-install-alert-ac4."
+      retired_by: "q-auto6880-0526n"
+      retired_at: "2026-12-04T06:10:00Z"
+    - item: "dod-omn26658-silence-reader-tests"
+      label: "DoD3"
+      reason_kind: no_longer_applicable
+      reason: "The live ticket OMN-26658 carries AC1 to AC5 only, so DoD3 is no longer on it; dod-omn26658-silence-reader-tests still runs its own checks. The silent-install alert is now bound to AC4 by dod-omn26658-silent-install-alert-ac4."
+      retired_by: "q-auto6880-0526n"
+      retired_at: "2026-12-04T06:10:00Z"
+    - item: "dod-omn26658-projection-actor-roundtrip"
+      label: "DoD4"
+      reason_kind: no_longer_applicable
+      reason: "The live ticket OMN-26658 carries AC1 to AC5 only, so DoD4 is no longer on it; dod-omn26658-projection-actor-roundtrip still runs its own checks. The silent-install alert is now bound to AC4 by dod-omn26658-silent-install-alert-ac4."
+      retired_by: "q-auto6880-0526n"
+      retired_at: "2026-12-04T06:10:00Z"
+- id: dod-omn26658-contract-shape-gates
+  description: Runs the contract shape gates the alert effect node failed in CI - handler_routing is declared for a heartbeat subscriber, and no node imports another node's models (the hook install and ledger row models are shared).
+  source: manual
+  binds_ac:
+  - AC4
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_hook_install_silence_alert_effect/test_contract_shape.py tests/validation/test_canary_score_reducer_handler_routing.py tests/test_no_cross_node_reach_in.py tests/unit/scripts/test_application_relation_inventory.py -q --no-cov
+    cwd: .
+- id: dod-omn26658-result-topic-sink
+  description: Runs the contract test that the install silence alert node names its result topic as an explicit sink, and the state coverage gate over the changed nodes.
+  source: manual
+  binds_ac:
+  - AC4
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_hook_install_silence_alert_effect/test_golden_chain_hook_install_silence_alert.py -k explicit_sink -q --no-cov
+    cwd: .
+- id: dod-omn26658-settings-from-store
+  description: Runs the tests that the install silence alert reads its settings through the settings store, starts from its contract defaults on an empty store, takes a stored value over a default, ships no settings file, and has every setting declared settable.
+  source: manual
+  binds_ac:
+  - AC4
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_hook_install_silence_alert_effect/test_settings_from_store.py -q --no-cov
+    cwd: .
+- id: dod-omn26658-infra-pin-carries-actor-migration
+  description: Runs the pin tests, where the omnibase-infra dev tag in pyproject.toml and uv.lock is the one that vendors this change's claude_hook_events migration 0009_add_actor.sql, and the core tag it locks is unchanged.
+  source: manual
+  binds_ac:
+  - AC4
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/ci/test_sibling_core_pin_pair_omn17427.py tests/ci/test_infra_pin_aa87c2dd6abe_work_contracts_omn23865.py -q --no-cov
+    cwd: .
+- id: dod-omn26658-merged-with-dev-head
+  description: Runs the tests at the head that merges the dev branch into this change, where the install silence alert and emission judge tests, the queue selector test taken from dev and the infra pin tests all pass together.
+  source: manual
+  binds_ac:
+  - AC4
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_hook_install_emission_compute tests/nodes/node_hook_install_silence_alert_effect tests/ci/test_queue_run_once_omn19998.py tests/ci/test_sibling_core_pin_pair_omn17427.py tests/ci/test_infra_pin_aa87c2dd6abe_work_contracts_omn23865.py tests/nodes/test_work_contract_pins_current.py -q --no-cov
     cwd: .

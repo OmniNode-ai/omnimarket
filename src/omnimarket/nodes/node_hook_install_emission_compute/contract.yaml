@@ -23,8 +23,8 @@ handler_routing:
     handler:
       name: HandlerHookInstallEmission
       module: omnimarket.nodes.node_hook_install_emission_compute.handlers.handler_hook_install_emission
-    input_model: omnimarket.nodes.node_hook_install_emission_compute.models.model_hook_install_emission.ModelHookInstallEmissionRequest
-    output_model: omnimarket.nodes.node_hook_install_emission_compute.models.model_hook_install_emission.ModelHookInstallEmissionResult
+    input_model: omnimarket.models.hook_install_emission.model_hook_install_emission.ModelHookInstallEmissionRequest
+    output_model: omnimarket.models.hook_install_emission.model_hook_install_emission.ModelHookInstallEmissionResult
 descriptor:
   node_archetype: compute
   purity: pure
