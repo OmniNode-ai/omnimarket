@@ -11,6 +11,7 @@ Exemplar followed: test_node_overlay_reader_callers_store_default.py (the fake s
 
 from __future__ import annotations
 
+import inspect
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -175,7 +176,7 @@ def test_customer_path_declared_source_opens_no_overlay_root(
 
     monkeypatch.setattr(declared_source, "find_node_overlay", _refuse)
     # The suite's fixture wraps the resolver; the real one is what this test runs.
-    resolve = declared_source.resolve_declared_overlay_store.__wrapped__  # type: ignore[attr-defined]
+    resolve = inspect.unwrap(declared_source.resolve_declared_overlay_store)
     assert resolve({"HOME": str(tmp_path)}, bootstrap_overlay=False) is None
     with pytest.raises(AssertionError, match="searched an overlay root"):
         resolve({"HOME": str(tmp_path)})

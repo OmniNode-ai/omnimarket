@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import functools
 import hashlib
 import os
 import sys
@@ -1385,13 +1386,13 @@ def _customer_path_store_from_test_roots(monkeypatch: pytest.MonkeyPatch) -> Non
 
     real = declared_source.resolve_declared_overlay_store
 
+    @functools.wraps(real)
     def _resolve(environ: Any, **kwargs: Any) -> Any:
         if str(environ.get(KIND_INPUT, "")).strip():
             return real(environ, **kwargs)
         # Only the customer-path read (no bootstrap overlay) is given the store; the file readers keep their roots.
         return _RootsBackedStore() if kwargs.get("bootstrap_overlay") is False else None
 
-    _resolve.__wrapped__ = real  # type: ignore[attr-defined]
     monkeypatch.setattr(declared_source, "resolve_declared_overlay_store", _resolve)
 
 
