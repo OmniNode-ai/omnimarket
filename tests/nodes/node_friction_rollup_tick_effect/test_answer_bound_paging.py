@@ -20,6 +20,9 @@ from omnimarket.nodes.node_friction_rollup_tick_effect.handlers.friction_rollup_
 from omnimarket.nodes.node_friction_rollup_tick_effect.handlers.handler_friction_rollup_tick import (
     DEFAULT_OVERLAY,
 )
+from omnimarket.nodes.node_friction_rollup_tick_effect.models.model_friction_rollup_tick import (
+    ModelFrictionRollupTickSettings,
+)
 
 NOW = datetime(2026, 9, 26, 12, tzinfo=UTC)
 ROW_BYTES = 8000
@@ -59,7 +62,7 @@ class BoundedRead:
         )
 
 
-def _settings(**changes: object):  # type: ignore[no-untyped-def]
+def _settings(**changes: object) -> ModelFrictionRollupTickSettings:
     return load_settings(DEFAULT_OVERLAY).model_copy(
         update={
             "ledger_reads": load_settings(DEFAULT_OVERLAY).ledger_reads[:1],
