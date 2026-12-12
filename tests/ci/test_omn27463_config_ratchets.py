@@ -35,6 +35,7 @@ OVERLAY_HOOK_ID = "overlay-root-read-ratchet"
 OVERLAY_HANDLER_MODULE = "omnimarket.nodes.node_overlay_root_read_ratchet_effect.handlers.handler_overlay_root_read_ratchet"
 OVERLAY_MODULE = "omnimarket.nodes.node_overlay_root_read_ratchet_effect.runtime_overlay_root_read_ratchet"
 OVERLAY_BASELINE = ".onex_ratchets/overlay_root_read_baseline.txt"
+OVERLAY_COMPLETED = "onex.evt.omnimarket.overlay-root-read-ratchet-completed.v1"
 # The reader names are spelled in pieces so this file's own text never matches the scan it tests.
 READER_NAME = "overlay" + "_roots"
 
@@ -222,3 +223,21 @@ def test_overlay_root_ratchet_wired_handler_is_bound_by_a_node_contract() -> Non
     ).exists()
     entry = f'{node} = "omnimarket.nodes.{node}"'
     assert entry in (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
+
+
+def test_overlay_root_ratchet_wired_contract_is_an_effects_runtime_node() -> None:
+    """An effect that consumes a command declares the effects runtime profile and completes on its terminal event."""
+    node_dir = (
+        REPO_ROOT
+        / "src"
+        / "omnimarket"
+        / "nodes"
+        / "node_overlay_root_read_ratchet_effect"
+    )
+    contract = yaml.safe_load((node_dir / "contract.yaml").read_text(encoding="utf-8"))
+    assert "effects" in contract["descriptor"]["runtime_profiles"]
+    assert contract["terminal_event"] == OVERLAY_COMPLETED
+    assert (
+        contract["runtime_dispatch"]["terminal_events"]["success"] == OVERLAY_COMPLETED
+    )
+    assert contract["event_bus"]["publish_topics"] == [OVERLAY_COMPLETED]
