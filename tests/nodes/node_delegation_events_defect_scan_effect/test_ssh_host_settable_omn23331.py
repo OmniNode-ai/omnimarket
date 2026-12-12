@@ -39,7 +39,12 @@ def _rows() -> list[dict[str, Any]]:
 
 
 def test_settable_settings_declares_defect_scan_events_source_ssh_host() -> None:
-    (row,) = _rows()
+    whole, row = _rows()
+    # The store holds no record of the scan's overlay until the whole document is set once (the overlay has required keys).
+    assert whole["key"] == "scan"
+    assert whole["whole_document"] is True
+    assert whole["first_document"] == {}
+    assert whole["document_model"] == row["document_model"]
     assert row["key"] == "events_source.ssh_host"
     assert row["path"] == "events_source/ssh_host"
     assert row["loader_asserted"] is False
