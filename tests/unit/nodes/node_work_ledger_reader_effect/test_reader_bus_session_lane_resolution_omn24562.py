@@ -90,3 +90,21 @@ def test_control_no_declared_root_and_none_in_the_environment_refuses_naming_the
     monkeypatch.setenv("OMNI_HOME", str(tmp_path / "empty"))
     with pytest.raises(Exception, match="lane declaration"):
         resolve_bus_session_config(_route(None), {"OMNI_HOME": str(tmp_path / "empty")})
+
+
+def test_the_identity_handed_in_is_not_left_in_the_process_environment(
+    config_root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import os
+
+    monkeypatch.delenv("ONEX_WORKSPACE_CONFIG_ROOT", raising=False)
+    monkeypatch.delenv("KAFKA_SASL_USERNAME", raising=False)
+    monkeypatch.delenv("KAFKA_SASL_PASSWORD", raising=False)
+    env = {
+        "OMNI_HOME": str(tmp_path / "empty"),
+        "KAFKA_SASL_USERNAME": "reader",
+        "KAFKA_SASL_PASSWORD": SECRET,
+    }
+    resolve_bus_session_config(_route(config_root), env)
+    assert "KAFKA_SASL_USERNAME" not in os.environ
+    assert "KAFKA_SASL_PASSWORD" not in os.environ
