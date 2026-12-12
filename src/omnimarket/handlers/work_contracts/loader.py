@@ -1,6 +1,7 @@
 """Filesystem binding: validate every pin before making a contract runnable."""
 
 import re
+import sys
 from hashlib import sha256
 from pathlib import Path
 
@@ -11,6 +12,7 @@ from omnimarket.nodes.node_model_work_contract_compute.models.model_work_contrac
     ModelWorkContract,
 )
 
+_LOCK_PIN = re.compile(r"(path: uv\.lock\n\s+sha256: )[0-9a-f]{64}")
 _LOCK_REVISION = re.compile(r"^revision = \d+$", re.MULTILINE)
 _LOCK_SELF_VERSION = re.compile(
     r'(\[\[package\]\]\nname = "omnimarket"\nversion = )"[^"\n]*"'
@@ -70,3 +72,27 @@ def load_corpus(
     if len(ids) != len(set(ids)):
         raise ValueError("duplicate contract_id")
     return contracts
+
+
+def repin_lock_entries(root: Path) -> list[Path]:
+    """Rewrite every `path: uv.lock` sha256 in the corpus to the lock's digest.
+
+    Returns the contract files that changed. Run after any uv.lock change:
+    `uv run python -m omnimarket.handlers.work_contracts.loader`.
+    """
+    digest = pin_digest(root / "uv.lock")
+    changed: list[Path] = []
+    for path in sorted(
+        (root / "src/omnimarket/configs/work_contracts/contracts").glob("*.yaml")
+    ):
+        text = path.read_text()
+        new = _LOCK_PIN.sub(lambda m: m.group(1) + digest, text)
+        if new != text:
+            path.write_text(new)
+            changed.append(path)
+    return changed
+
+
+if __name__ == "__main__":
+    for changed_path in repin_lock_entries(Path.cwd()):
+        sys.stdout.write(f"{changed_path}\n")

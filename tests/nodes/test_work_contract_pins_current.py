@@ -89,3 +89,31 @@ def test_non_lock_pins_stay_raw_sha256(tmp_path: Path) -> None:
     f = tmp_path / "other.txt"
     f.write_text('revision = 3\n[[package]]\nname = "omnimarket"\nversion = "1"\n')
     assert pin_digest(f) == hashlib.sha256(f.read_bytes()).hexdigest()
+
+
+def test_repin_rewrites_every_lock_pin(tmp_path: Path) -> None:
+    """After a lock change, one repin makes every contract pin match again."""
+    from omnimarket.handlers.work_contracts.loader import repin_lock_entries
+
+    contracts = tmp_path / "src/omnimarket/configs/work_contracts/contracts"
+    contracts.mkdir(parents=True)
+    (tmp_path / "uv.lock").write_text(
+        (ROOT / "uv.lock")
+        .read_text()
+        .replace(
+            'name = "pytest"\nversion = ', 'name = "pytest"\nversion = "0.0.1" #', 1
+        )
+    )
+    stale = "0" * 64
+    for name in ("a.yaml", "b.yaml"):
+        (contracts / name).write_text(
+            f"environment:\n  path: uv.lock\n  sha256: {stale}\nother:\n  path: x.py\n  sha256: {stale}\n"
+        )
+    changed = repin_lock_entries(tmp_path)
+    assert [p.name for p in changed] == ["a.yaml", "b.yaml"]
+    digest = pin_digest(tmp_path / "uv.lock")
+    for name in ("a.yaml", "b.yaml"):
+        text = (contracts / name).read_text()
+        assert f"path: uv.lock\n  sha256: {digest}\n" in text
+        assert f"path: x.py\n  sha256: {stale}" in text
+    assert repin_lock_entries(tmp_path) == []
