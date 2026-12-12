@@ -1,0 +1,41 @@
+schema_version: 1.0.0
+ticket_id: OMN-27472
+title: "The host's system prompt stays out of the request to the lab model, so a delegated answer about itself never names Claude Code"
+summary: "The two rule texts the hook sends to the lab model as its system prompt no longer name the host assistant; a stub lab model that echoes any identity line is given the request and its answer holds none. It proves AC2 and AC3, not AC1."
+delivers: [AC2, AC3]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn27472-no-host-identity
+    statement: The request a delegated prompt or subagent task sends to the lab model carries the user's task and the declared rules and no host identity text.
+    acceptance:
+      - id: AC2
+        statement: "AC2: the request sent to the lab model carries the user's prompt, the bounded history and the declared task contract, and none of the host's system prompt text -- falsifier: uv run pytest capturing the request to a stub model, with a planted host identity line as a positive control that must be found when the planted line is let through"
+      - id: AC3
+        statement: "AC3: asked \"who are you\" or \"tell me your name\", the lab model's answer does not name Claude Code or Claude -- falsifier: uv run pytest over a stub model that echoes any identity line it receives, asserting the delegated answer holds no Claude Code identity line"
+evidence_requirements:
+  - kind: tests
+    description: The host-identity request tests pass at the pushed head.
+    command: uv run --frozen pytest src/omnimarket/nodes/node_hook_delegate_effect/tests/test_host_identity_omn27472.py -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn27472-no-host-identity
+    description: 'A stub lab model records the request body the hook gives onex delegate for a prompt and for a subagent task and echoes any line naming the host. At the merge base the system text holds "Claude Code" and the stub answer names it; with the change neither does, and a planted host identity line is still found by the same stub (positive control).'
+    source: manual
+    binds_ac: [AC2, AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest src/omnimarket/nodes/node_hook_delegate_effect/tests/test_host_identity_omn27472.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn27472-integration-proof
+    description: On a lab host, at the pushed sha, the host-identity request tests pass outside the lane's own tree. It binds no acceptance criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27472 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest src/omnimarket/nodes/node_hook_delegate_effect/tests/test_host_identity_omn27472.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
