@@ -41,6 +41,7 @@ from pathlib import Path
 
 import pytest
 import yaml
+from omnibase_core.validators.no_unguarded_git_subprocess import scrub_git_location_env
 from packaging.requirements import Requirement
 from packaging.version import Version
 
@@ -472,3 +473,58 @@ def test_the_omnimarket_pin_carries_the_onex_005_code() -> None:
     assert len(spec) == 1, spec
     assert spec[0].operator == "==", spec
     assert Version(spec[0].version) >= ONEX_005_CODE_RELEASE, spec[0].version
+
+
+# Amended 2026-12-12 (OMN-27282, onex 0.0.5): the sign-in setting that lets local
+# commands run with no person session lives in the sign-in node contract. A customer
+# install pinned to an omnimarket release that predates the commit adding it still
+# refuses every command until a person signs in. The test reads the setting from the
+# contract, finds the commit that first added it and the first release tag carrying
+# that commit, and holds the pin to that release.
+SIGN_IN_CONTRACT = (
+    REPO_ROOT
+    / "src"
+    / "omnimarket"
+    / "nodes"
+    / "node_onex_sign_in_effect"
+    / "contract.yaml"
+)
+
+
+def _git(*args: str) -> str:
+    return subprocess.run(
+        ["git", *args],
+        cwd=REPO_ROOT,
+        check=True,
+        capture_output=True,
+        text=True,
+        env=scrub_git_location_env(os.environ),
+    ).stdout
+
+
+@pytest.mark.unit
+def test_the_omnimarket_pin_carries_the_sign_in_setting() -> None:
+    contract = yaml.safe_load(SIGN_IN_CONTRACT.read_text(encoding="utf-8"))
+    sign_in = contract["config"]["sign_in"]
+    setting = next(key for key in sign_in if key.startswith("require_cloud_sign_in"))
+    added_in = _git(
+        "log", "--reverse", f"-S{setting}", "--format=%H", "--", str(SIGN_IN_CONTRACT)
+    ).split()
+    assert added_in, f"no commit in this clone's history adds {setting}"
+    releases = []
+    for tag in _git("tag", "--contains", added_in[0], "--list", "v*").split():
+        try:
+            releases.append(Version(tag.removeprefix("v")))
+        except ValueError:
+            continue
+    assert releases, f"no release tag contains the commit that adds {setting}"
+    first_release = min(releases)
+
+    pins = {Requirement(r).name: Requirement(r) for r in _project()["dependencies"]}
+    spec = list(pins["omnimarket"].specifier)
+    assert len(spec) == 1, spec
+    assert spec[0].operator == "==", spec
+    assert Version(spec[0].version) >= first_release, (
+        f"omnimarket=={spec[0].version} predates {setting}, first released in "
+        f"{first_release}"
+    )
