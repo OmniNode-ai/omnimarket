@@ -2,6 +2,7 @@ schema_version: 1.0.0
 ticket_id: OMN-24939
 title: 'alarm routing: page only what needs a person, digest the rest, drop the noise'
 summary: Every lab alarm source carries one declared severity in node_lab_alarm's contract; the delivery of the node's conditions goes through a severity router that wraps the existing delivery's episode and ledger rules, holds DIGEST sources for one daily digest message, never posts DROP sources and lists FIX-CAUSE sources in one STATUS row.
+delivers: [AC7]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -21,6 +22,11 @@ requirements:
     statement: 'AC5: FIX-CAUSE sources stay routed as PAGE and are listed in one STATUS row -- falsifier: uv run pytest tests/ -q -k "alarm_fix_cause" exits non-zero on the parent of the fix commit'
   - id: AC6
     statement: 'AC6: a draft pull request carries a Lab: line with the lab run of the tests above and is not handed off -- falsifier: onex scm pr-view OmniNode-ai/omnimarket#<n> shows a body with no Lab: line'
+- id: req-omn24939-state-path
+  statement: A relative state path in the alarm delivery and delegation check handlers resolves under the declared state root.
+  acceptance:
+  - id: AC7
+    statement: 'AC7: a relative .onex_state path in the alarm delivery overlay and the delegation check handlers is written under the state root, never the working directory -- falsifier: uv run pytest tests/test_omn24939_state_path_helper_ratchet.py exits non-zero on a node source that builds such a Path without the helper'
 evidence_requirements:
 - kind: tests
   description: The severity routing tests.
@@ -108,4 +114,13 @@ dod_evidence:
   checks:
   - check_type: command
     check_value: sh -c 'onex scm pr-view OmniNode-ai/omnimarket#7492 | grep -q "Lab:"'
+    cwd: .
+- id: dod-omn24939-state-path-under-state-root
+  description: The alarm delivery and the delegation check transition handlers resolve a relative .onex_state path under the declared state root, so a runtime whose working directory is read-only does not fail with PermissionError, and the ratchet refuses a node source that builds such a Path without the helper.
+  source: manual
+  binds_ac:
+  - AC7
+  checks:
+  - check_type: test_passes
+    check_value: env -u PYTHONPATH uv run --frozen pytest tests/nodes/node_lab_alarm_deliver_effect/test_state_path_under_state_root.py tests/nodes/node_delegation_check_transition_effect/test_state_under_state_root.py tests/test_omn24939_state_path_helper_ratchet.py -q --no-cov -n 0 -p no:randomly
     cwd: .
