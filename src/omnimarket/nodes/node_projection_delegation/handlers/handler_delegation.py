@@ -1486,7 +1486,7 @@ class DelegationProjectionRunner(CoalescingProjectionBase):
             for c in columns
             if c not in conflict_keys and c not in insert_only_columns
         ]
-        set_pairs = [f"{c} = EXCLUDED.{c}" for c in update_cols]
+        set_pairs = self._upsert_set_pairs(table, update_cols)
         # OMN-18140: the expression is RE-EVALUATED on the UPDATE arm, not
         # copied from EXCLUDED. `EXCLUDED.writer_identity` would carry the
         # proposed row's value, which is the same expression evaluated in the

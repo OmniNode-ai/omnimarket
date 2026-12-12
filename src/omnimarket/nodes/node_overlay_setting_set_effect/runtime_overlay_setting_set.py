@@ -6,11 +6,9 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import inspect
 import json
 import os
 import sys
-import uuid
 from collections.abc import AsyncIterator, Callable
 from contextlib import AsyncExitStack, asynccontextmanager
 from importlib import resources
@@ -110,28 +108,24 @@ class _WriteBus:
         stack: AsyncExitStack,
         replies: _Replies,
         reply_topic: str,
-        reply_group_prefix: str,
     ) -> None:
         self._open_bus = open_bus
         self._stack = stack
         self._replies = replies
         self._reply_topic = reply_topic
-        self._reply_group_prefix = reply_group_prefix
         self._bus: Any = None
 
     async def _open(self) -> Any:
         bus = await self._stack.enter_async_context(self._open_bus())
-        # A broker replays from the earliest retained offset, so a reply sent before the group is assigned is read.
-        extra = (
-            {"auto_offset_reset": "earliest"}
-            if "auto_offset_reset" in inspect.signature(bus.subscribe).parameters
-            else {}
-        )
-        stop = await bus.subscribe(
-            self._reply_topic,
-            on_message=self._replies.on_message,
-            group_id=f"{self._reply_group_prefix}.{uuid.uuid4().hex}",
-            **extra,
+        # No consumer group (OMN-27461, the pattern of OMN-21818): the reply is read from the log end, and the
+        # listener is up before the first publish, so nothing is left on the broker by a set. One group per set
+        # left thousands of Empty groups on the dev broker.
+        if not hasattr(bus, "subscribe_ungrouped"):
+            raise TypeError(
+                f"{type(bus).__name__} has no subscribe_ungrouped: the reply is read with no consumer group"
+            )
+        stop = await bus.subscribe_ungrouped(
+            self._reply_topic, self._replies.on_message
         )
         self._stack.push_async_callback(stop)
         return bus
@@ -180,7 +174,6 @@ async def _run(
                 stack,
                 replies,
                 contract["reply_read"]["topic"],
-                config["reply_group_prefix"],
             ),
             replies=replies,
             settings=load_settable_settings(contract),
