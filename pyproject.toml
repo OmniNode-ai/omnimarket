@@ -1547,6 +1547,7 @@ node_session_phase_orchestrator = "omnimarket.nodes.node_session_phase_orchestra
 node_session_phase_reducer = "omnimarket.nodes.node_session_phase_reducer"
 node_session_post_mortem = "omnimarket.nodes.node_session_post_mortem"
 node_session_resume_compute = "omnimarket.nodes.node_session_resume_compute"
+node_session_round_effect = "omnimarket.nodes.node_session_round_effect"
 node_session_stall_alarm_compute = "omnimarket.nodes.node_session_stall_alarm_compute"
 node_session_stall_alarm_effect = "omnimarket.nodes.node_session_stall_alarm_effect"
 node_settings_store_acl_apply_effect = "omnimarket.nodes.node_settings_store_acl_apply_effect"
