@@ -22,7 +22,7 @@ dependencies = [
     "omnibase-core==0.47.91",
     "omnibase-infra==0.38.99",
     "omnibase-spi==0.23.16",
-    "omnimarket==0.4.345",
+    "omnimarket==0.4.348",
     "omninode-memory==0.18.19",
     # The Claude Code plugin and hook files `onex delegation on` installs.
     "omninode-claude==0.28.1",
