@@ -86,3 +86,14 @@ def test_the_pins_ride_with_the_c16_trigger_node_they_ship_beside() -> None:
         / "contract.yaml"
     )
     assert node.is_file()
+
+
+def test_every_test_passes_item_runs_on_the_hosted_gate() -> None:
+    """The hosted dod-verify gate runs hosted items only.
+
+    A test_passes item scoped local_done_gate verifies 0 of 1 checks there
+    (NO_CHECKS_VERIFIED) and turns the required check red.
+    """
+    for item in _contract()["dod_evidence"]:
+        if any(c.get("check_type") == "test_passes" for c in item["checks"]):
+            assert item.get("execution_scope") != "local_done_gate", item["id"]

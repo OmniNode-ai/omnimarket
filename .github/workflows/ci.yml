@@ -2809,7 +2809,7 @@ jobs:
           else
             echo "no base revision on this event; checking the tree against the baseline only"
           fi
-          uv run python -m omnimarket.handlers.handler_overlay_root_read_ratchet "${args[@]}"
+          uv run python -m omnimarket.nodes.node_overlay_root_read_ratchet_effect.handlers.handler_overlay_root_read_ratchet "${args[@]}"
 
   # OMN-26770: release-identity compares versions on release refs and release PRs.
   # A branch and a feature PR can change packaged source at the published version.

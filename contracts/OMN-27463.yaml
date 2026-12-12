@@ -45,3 +45,14 @@ dod_evidence:
       - check_type: "command"
         check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-27463 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/ci/test_omn27463_config_ratchets.py -q --no-cov"
         cwd: "."
+  - id: "dod-omn27463-handler-bound-by-node-contract"
+    description: >-
+      The ratchet's handler lives in node_overlay_root_read_ratchet_effect, whose contract binds it and which is
+      registered as an onex.nodes entry point, so the canonical file shape and unimported handler checks accept it.
+    source: "manual"
+    execution_scope: "hosted_and_local"
+    binds_ac: ["AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/ci/test_omn27463_config_ratchets.py -q --no-cov -k overlay_root_ratchet_wired_handler_is_bound_by_a_node_contract"
+        cwd: "."

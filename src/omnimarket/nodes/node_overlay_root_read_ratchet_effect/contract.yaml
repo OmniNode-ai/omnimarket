@@ -1,0 +1,95 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+#
+# ONEX Node Contract
+# Node: NodeOverlayRootReadRatchetEffect
+#
+# The overlay root read ratchet (OMN-27463, RULING 2026-12-11T22:33:08Z): public nodes read settings through the
+# injected settings store, with defaults in their own contracts. This pure compute takes the source files that read an
+# overlay root, the committed shrink-only baseline and optionally the merge base's baseline:
+#
+#   handle(ModelOverlayRootReadRatchetRequest) -> ModelOverlayRootReadRatchetVerdict
+#
+# The judgement is pure; the effect reads the source tree and the baseline files. The pre-commit hook and the CI job call the handler's module entry point.
+name: "node_overlay_root_read_ratchet_effect"
+contract_name: "node_overlay_root_read_ratchet_effect"
+node_name: "node_overlay_root_read_ratchet_effect"
+lifecycle: experimental
+node_type: "EFFECT_GENERIC"
+contract_version:
+  major: 0
+  minor: 1
+  patch: 0
+node_version:
+  major: 0
+  minor: 1
+  patch: 0
+description: >
+  Pure ratchet over the source files that read an overlay root. A reader not in the baseline is a finding and the
+  verdict is not ok; a baseline path that no longer reads a root is a finding and not ok; when the merge base's
+  baseline is given, a baseline path the merge base did not carry is a finding and not ok (a baseline only shrinks).
+input_model:
+  name: "ModelOverlayRootReadRatchetRequest"
+  module: "omnimarket.models.model_overlay_root_read_ratchet"
+  description: "The readers now, the baseline, and optionally the merge base's baseline."
+output_model:
+  name: "ModelOverlayRootReadRatchetVerdict"
+  module: "omnimarket.models.model_overlay_root_read_ratchet"
+  description: "Added, stale and grown paths, and whether the ratchet holds."
+handler:
+  module: "omnimarket.nodes.node_overlay_root_read_ratchet_effect.handlers.handler_overlay_root_read_ratchet"
+  class: "HandlerOverlayRootReadRatchet"
+  input_model: "omnimarket.models.model_overlay_root_read_ratchet.ModelOverlayRootReadRatchetRequest"
+handler_routing:
+  routing_strategy: "operation_match"
+  default_handler: "omnimarket.nodes.node_overlay_root_read_ratchet_effect.handlers.handler_overlay_root_read_ratchet:HandlerOverlayRootReadRatchet"
+  handlers:
+    - operation: "judge_overlay_root_read_ratchet"
+      handler:
+        name: "HandlerOverlayRootReadRatchet"
+        module: "omnimarket.nodes.node_overlay_root_read_ratchet_effect.handlers.handler_overlay_root_read_ratchet"
+terminal_event: "onex.evt.omnimarket.overlay-root-read-ratchet-completed.v1"
+runtime_dispatch:
+  command_topic: "onex.cmd.omnimarket.overlay-root-read-ratchet-requested.v1"
+  terminal_events:
+    success: "onex.evt.omnimarket.overlay-root-read-ratchet-completed.v1"
+    failure: "onex.evt.omnimarket.overlay-root-read-ratchet-failed.v1"
+event_bus:
+  version:
+    major: 1
+    minor: 0
+    patch: 0
+  subscribe_topics:
+    - "onex.cmd.omnimarket.overlay-root-read-ratchet-requested.v1"
+  publish_topics:
+    - "onex.evt.omnimarket.overlay-root-read-ratchet-completed.v1"
+runtime_profiles:
+  - main
+descriptor:
+  node_archetype: effect
+  purity: impure
+  idempotent: true
+  timeout_ms: 1000
+replay:
+  deterministic: true
+metadata:
+  description: "Pure ratchet over the source files that read an overlay root."
+  author: "OmniNode Team"
+  license: "MIT"
+  created: "2026-12-12"
+  ticket: "OMN-27463"
+  tags:
+    - effect
+    - ratchet
+    - overlay-root-read
+
+
+broker_acl_grants:
+  - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.overlay-root-read-ratchet-requested.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.overlay-root-read-ratchet-requested.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.overlay-root-read-ratchet-completed.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.overlay-root-read-ratchet-completed.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.overlay-root-read-ratchet-failed.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.overlay-root-read-ratchet-failed.v1, operation: DESCRIBE}

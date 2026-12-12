@@ -7,7 +7,7 @@ still resolve an overlay root are listed in a committed baseline that only shrin
 in the baseline is refused, a baseline path that no longer reads a root is refused until it is removed, and a baseline
 that carries a path the merge base's baseline did not is refused.
 
-``HandlerOverlayRootReadRatchet.handle(request) -> verdict`` is pure; ``find_overlay_root_readers`` and ``main`` do the
+``HandlerOverlayRootReadRatchet.handle(request) -> verdict`` is a pure judgement; ``find_overlay_root_readers`` and ``main`` do the
 reading. The names are spelled in pieces so this module never matches its own scan.
 """
 

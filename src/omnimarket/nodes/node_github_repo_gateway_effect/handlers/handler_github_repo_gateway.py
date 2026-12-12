@@ -19,7 +19,7 @@ import tempfile
 import time
 from collections.abc import Callable
 from pathlib import Path
-from typing import IO, BinaryIO, Literal, cast
+from typing import IO, Any, BinaryIO, Literal, cast
 from uuid import uuid4
 
 from omnibase_core.models.dispatch.model_handler_output import ModelHandlerOutput
@@ -452,10 +452,13 @@ class JobLogCacheTransport:
         )
 
 
-def _refuse_run_id(
+_FAILED_CONCLUSIONS = frozenset({"failure", "timed_out"})
+
+
+def _run_jobs(
     transport: GitHubReadTransportProtocol, request: ModelGithubGatewayRequest
-) -> None:
-    """Name the jobs when a 404 job id is really a workflow run id of this repo."""
+) -> list[dict[str, Any]]:
+    """The jobs of the workflow run a 404 job id names, empty when it is no run of this repo."""
     listing = transport.send_sync(
         ModelGithubHttpRequest(
             method="GET",
@@ -466,8 +469,21 @@ def _refuse_run_id(
         )
     )
     jobs = (listing.body or {}).get("jobs") if listing.status == 200 else None
-    if isinstance(jobs, list) and jobs:
-        ids = ", ".join(str(job["id"]) for job in jobs if "id" in job)
+    if not isinstance(jobs, list):
+        return []
+    return [job for job in jobs if isinstance(job, dict) and "id" in job]
+
+
+def _sole_failed_job_id(jobs: list[dict[str, Any]]) -> int | None:
+    """The id of the run's one failed job, None when none or several failed (OMN-27139)."""
+    failed = [job for job in jobs if job.get("conclusion") in _FAILED_CONCLUSIONS]
+    return int(failed[0]["id"]) if len(failed) == 1 else None
+
+
+def _refuse_run_id(jobs: list[dict[str, Any]]) -> None:
+    """Name the jobs when a 404 job id is really a workflow run id of this repo."""
+    if jobs:
+        ids = ", ".join(str(job["id"]) for job in jobs)
         raise GitHubTransportError(f"this is a run id; its jobs are: {ids}")
 
 
@@ -519,23 +535,29 @@ class HandlerGithubRepoGatewayEffect:
                 if request.fill_on_miss and policy.lane_miss_fill_max > 0
                 else None
             )
-            result = await asyncio.to_thread(
-                JobLogCacheTransport(
-                    policy.root,
-                    transport,
-                    ttl_seconds=policy.ttl_seconds,
-                    miss_budget=miss_budget,
-                    lock_wait_seconds=policy.lock_wait_seconds,
-                    download_deadline_seconds=policy.download_deadline_seconds,
-                ).handle,
-                request,
-            )
+            cached_read = JobLogCacheTransport(
+                policy.root,
+                transport,
+                ttl_seconds=policy.ttl_seconds,
+                miss_budget=miss_budget,
+                lock_wait_seconds=policy.lock_wait_seconds,
+                download_deadline_seconds=policy.download_deadline_seconds,
+            ).handle
+            result = await asyncio.to_thread(cached_read, request)
             if (
                 isinstance(result, ModelNotFoundResult)
                 and result.http_status == 404
                 and transport is not None
             ):
-                await asyncio.to_thread(_refuse_run_id, transport, request)
+                jobs = await asyncio.to_thread(_run_jobs, transport, request)
+                failed_id = _sole_failed_job_id(jobs)
+                if failed_id is None:
+                    _refuse_run_id(jobs)
+                else:
+                    # A run id whose run has exactly one failed job reads that job.
+                    result = await asyncio.to_thread(
+                        cached_read, request.model_copy(update={"job_id": failed_id})
+                    )
         else:
             assert transport is not None
             result = await asyncio.to_thread(dispatch_typed, request, transport)

@@ -285,6 +285,8 @@ src/omnimarket/nodes/node_gate_store_effect/overlay_join_j6.py
 src/omnimarket/nodes/node_gate_store_effect/runtime_join_j6.py
 src/omnimarket/nodes/node_gateway_batch_ingest_effect/asgi.py
 src/omnimarket/nodes/node_gateway_batch_ingest_effect/overlay.py
+src/omnimarket/nodes/node_gateway_command_door_effect/asgi.py
+src/omnimarket/nodes/node_gateway_command_door_effect/overlay.py
 src/omnimarket/nodes/node_gateway_workflow_terminal_effect/handlers/wiring_overlay.py
 src/omnimarket/nodes/node_github_git_credential_effect/handlers/handler_github_git_credential.py
 src/omnimarket/nodes/node_github_job_log_probe_effect/handlers/handler_job_log_probe.py
@@ -299,6 +301,7 @@ src/omnimarket/nodes/node_gpu_power_caps_effect/models/model_gpu_power_caps_over
 src/omnimarket/nodes/node_gpu_power_caps_effect/runtime_gpu_power_caps.py
 src/omnimarket/nodes/node_hook_cloud_send_effect/adapters/adapter_settings_source.py
 src/omnimarket/nodes/node_hook_events_by_correlation_read_effect/handlers/http_dependencies.py
+src/omnimarket/nodes/node_hook_install_silence_alert_effect/overlay.py
 src/omnimarket/nodes/node_hook_lane_trace_compute/runtime_hook_lane_trace.py
 src/omnimarket/nodes/node_hook_spool_reconcile_effect/overlay.py
 src/omnimarket/nodes/node_hook_spool_reconcile_effect/runtime_hook_spool_reconcile.py
@@ -541,7 +544,6 @@ src/omnimarket/nodes/node_overlay_drift_effect/runtime_overlay_drift.py
 src/omnimarket/nodes/node_overlay_drift_scheduled_effect/handlers/handler_overlay_drift_scheduled.py
 src/omnimarket/nodes/node_overlay_main_load_check_effect/handlers/handler_overlay_main_load_check.py
 src/omnimarket/nodes/node_overlay_main_load_check_effect/handlers/handler_overlay_required_check.py
-src/omnimarket/nodes/node_overlay_main_load_check_effect/runtime_overlay_required_check.py
 src/omnimarket/nodes/node_overlay_merge_order_compute/overlay.py
 src/omnimarket/nodes/node_overlay_merge_order_compute/runtime_overlay_merge_order.py
 src/omnimarket/nodes/node_overlay_merge_order_compute/runtime_overlay_merge_order_check.py
@@ -765,6 +767,7 @@ src/omnimarket/nodes/node_work_ledger_file_census_effect/overlay.py
 src/omnimarket/nodes/node_work_ledger_file_mode_replay_effect/__main__.py
 src/omnimarket/nodes/node_work_ledger_file_mode_replay_effect/handlers/replay_queue.py
 src/omnimarket/nodes/node_work_ledger_no_file_readings_effect/overlay.py
+src/omnimarket/nodes/node_work_ledger_parity_receipt_effect/protocols/protocol_dsn_source.py
 src/omnimarket/nodes/node_work_ledger_query_effect/handlers/work_ledger_rows_bound.py
 src/omnimarket/nodes/node_work_ledger_query_effect/handlers/work_ledger_rows_window_cache.py
 src/omnimarket/nodes/node_work_ledger_reader_effect/adapters/rows_read.py
