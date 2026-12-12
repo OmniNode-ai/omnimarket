@@ -75,7 +75,9 @@ async def _chip_after_a_while(the_app: OnexTui, pilot: Pilot[int]) -> list[str]:
     return [sup.text_in(the_app, chip) for chip in the_app.screen.query("#job-chip")]
 
 
-@pytest.mark.parametrize("lifetime", [None, 0.4])
+# 1e-6: the success toast has expired before Textual mounts it, as on a runner
+# starved for longer than its lifetime (Tests split 17, omnimarket#7705)
+@pytest.mark.parametrize("lifetime", [None, 0.4, 1e-6])
 @pytest.mark.parametrize("fail", [False, True])
 async def test_the_dashboard_key_says_how_it_went(
     fail: bool, lifetime: float | None, monkeypatch: pytest.MonkeyPatch
