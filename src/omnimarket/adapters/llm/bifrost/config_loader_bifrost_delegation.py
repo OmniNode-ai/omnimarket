@@ -36,7 +36,7 @@ from urllib.parse import urlparse
 import yaml
 from pydantic import ValidationError
 
-from omnimarket.handlers.routing.eval_arm_backends import with_eval_arm_backends
+from omnimarket.handlers.routing.coding_plan_parking import with_overlay_backends
 from omnimarket.inference.provider_surfaces import load_provider_surfaces
 from omnimarket.models.delegation.model_bifrost_overlay_provenance import (
     AUTHORITATIVE_BACKEND_FIELDS,
@@ -620,7 +620,7 @@ def _load_merged_bifrost_data(
         data = deep_merge_bifrost_delegation_config(data, overlay_data)
 
     # OMN-23751: the routing overlay's pinned-only eval arms, appended last.
-    return with_eval_arm_backends(data), str(resolved)
+    return with_overlay_backends(data, source=str(overlay or resolved)), str(resolved)
 
 
 def reject_backends_off_a_declared_provider_surface(
