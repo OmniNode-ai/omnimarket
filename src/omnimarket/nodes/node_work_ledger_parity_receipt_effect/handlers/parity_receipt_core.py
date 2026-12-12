@@ -10,7 +10,7 @@ receipt shows both at 0 is skipped. Newest is the latest timestamp cell, and the
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, time, timedelta
 from typing import Literal
@@ -88,50 +88,36 @@ def receipt_day(now: datetime, settings: ModelParityReceiptSettings) -> str | No
     return (now.date() - timedelta(days=1)).isoformat()
 
 
-def key_values(text: str) -> dict[str, str]:
-    """KEY=VALUE lines of an env file, read as text and never sourced."""
-    values: dict[str, str] = {}
-    for raw in text.splitlines():
-        line = raw.strip()
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        key, value = line.removeprefix("export ").split("=", 1)
-        values[key.strip()] = value.strip().strip("'\"")
-    return values
+class ParitySettingAbsentError(KeyError):
+    """A setting the projection login needs is absent from the settings store; the message names its store key."""
+
+    def __str__(self) -> str:
+        return str(self.args[0])
 
 
-def overlay_values(text: str, settings: ModelParityReceiptSettings) -> dict[str, str]:
-    keys = (
-        settings.overlay_host_key,
-        settings.overlay_database_key,
-        settings.overlay_user_key,
-    )
-    pattern = re.compile(
-        r"^(" + "|".join(re.escape(k) for k in keys) + r'):\s*"?([^"#]*?)"?\s*$'
-    )
-    found: dict[str, str] = {}
-    for line in text.splitlines():
-        match = pattern.match(line.strip())
-        if match is not None:
-            found[match.group(1)] = match.group(2).strip()
-    return found
+def _required(
+    document: Mapping[str, str], key: str, settings: ModelParityReceiptSettings
+) -> str:
+    value = document.get(key, "").strip()
+    if not value:
+        raise ParitySettingAbsentError(
+            f"settings store key {settings.dsn_overlay_id}/{key} is absent"
+        )
+    return value
 
 
 def build_dsn(
-    overlay_text: str,
-    env_file_text: str,
-    host_environment: Mapping[str, str],
+    document: Mapping[str, str],
+    fetch_secret: Callable[[str], str],
     port: int,
     settings: ModelParityReceiptSettings,
 ) -> str:
-    """The projection DSN; raises KeyError when a value the overlay or the env file must hold is absent."""
-    overlay = overlay_values(overlay_text, settings)
-    lab = key_values(env_file_text)
-    host_variable = overlay[settings.overlay_host_key]
-    host = (host_environment.get(host_variable) or lab[host_variable]).rsplit("@", 1)[
-        -1
-    ]
-    user = overlay[settings.overlay_user_key]
-    password = lab[settings.env_password_key]
-    database = overlay[settings.overlay_database_key]
+    """The projection DSN from the settings store's document; the password is fetched by its reference only here.
+
+    Raises ParitySettingAbsentError naming the store key when a setting is absent; the secret is not fetched then."""
+    host = _required(document, settings.dsn_host_key, settings).rsplit("@", 1)[-1]
+    user = _required(document, settings.dsn_user_key, settings)
+    database = _required(document, settings.dsn_database_key, settings)
+    reference = _required(document, settings.dsn_password_ref_key, settings)
+    password = fetch_secret(reference)
     return f"postgresql://{user}:{password}@{host}:{port}/{database}"
