@@ -26,13 +26,18 @@ from omnimarket.nodes.node_work_ledger_parity_receipt_effect.handlers.handler_pa
     load_settings,
 )
 from omnimarket.nodes.node_work_ledger_parity_receipt_effect.handlers.parity_receipt_core import (
+    ParitySettingAbsentError,
     build_dsn,
     receipt_owed,
     receipt_rows,
 )
 from omnimarket.nodes.node_work_ledger_parity_receipt_effect.models.model_parity_receipt import (
+    ModelParityReceiptRequest,
     ModelParityReceiptResult,
     ModelParityReceiptSettings,
+)
+from omnimarket.nodes.node_work_ledger_parity_receipt_effect.protocols.protocol_dsn_source import (
+    InMemoryDsnSource,
 )
 from omnimarket.nodes.node_work_ledger_parity_receipt_effect.protocols.protocol_parity_check import (
     InMemoryParityCheck,
@@ -45,9 +50,12 @@ from tests.nodes.node_work_ledger_parity_receipt_effect.support import (
     CLEAN,
     DAY,
     FRESH,
+    LOGIN,
     NOW,
+    SECRETS,
     UNEXPLAINED,
     UNHEALTHY,
+    dsn_source,
     request_for,
     write_world,
 )
@@ -224,10 +232,7 @@ async def test_error_chain_unconfigured_host_is_exit_1_not_configured_over_the_b
     result = runtime.handler_result
     assert isinstance(result, ModelParityReceiptResult)
     assert (result.exit_code, result.state) == (1, "NOT-CONFIGURED")
-    assert (
-        "parity_python, dsn_overlay_path, dsn_env_file, pg_port unset"
-        in result.error_message
-    )
+    assert "parity_python, pg_port unset" in result.error_message
     assert _terminal_status(tmp_path) == "failure"
 
 
@@ -407,24 +412,69 @@ def test_a_parity_check_that_cannot_run_is_a_failure_naming_it(tmp_path: Path) -
     assert appender.rows == []
 
 
-def test_the_dsn_is_built_from_the_overlay_the_env_file_and_the_port() -> None:
+def test_the_dsn_is_built_from_the_store_login_and_the_secret_fetched_by_reference(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)  # no overlay or env file exists anywhere in reach
+    source = dsn_source()
     settings = load_settings(DEFAULT_OVERLAY)
-    dsn = build_dsn(
-        'ssh_host_env: LAB_HOST\ndatabase: "analytics"\ndb_user: postgres\n',
-        "export LAB_HOST=someone@db.lab.example\nPOSTGRES_PASSWORD='s3cret'\n",
-        {},
-        5436,
-        settings,
-    )
+    dsn = build_dsn(source.document(settings), source.fetch_secret, 5436, settings)
     assert dsn == "postgresql://postgres:s3cret@db.lab.example:5436/analytics"
-    from_environment = build_dsn(
-        'ssh_host_env: LAB_HOST\ndatabase: "analytics"\ndb_user: postgres\n',
-        "LAB_HOST=a@other.lab.example\nPOSTGRES_PASSWORD=p\n",
-        {"LAB_HOST": "me@alt.lab.example"},
-        5436,
-        settings,
+    assert source.fetched == ["ref/parity-db-password"]
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize("key", ["host", "database", "db_user", "password_ref"])
+def test_an_absent_store_key_is_refused_by_name_before_the_secret_is_fetched(
+    key: str,
+) -> None:
+    settings = load_settings(DEFAULT_OVERLAY)
+    source = InMemoryDsnSource({k: v for k, v in LOGIN.items() if k != key}, SECRETS)
+    with pytest.raises(ParitySettingAbsentError) as refused:
+        build_dsn(source.document(settings), source.fetch_secret, 5436, settings)
+    assert f"{settings.dsn_overlay_id}/{key}" in str(refused.value)
+    assert source.fetched == []
+
+
+def test_the_handler_refuses_an_absent_store_key_naming_it_and_runs_no_check(
+    tmp_path: Path,
+) -> None:
+    ledger, fields = write_world(tmp_path, [UNHEALTHY])
+    runner = InMemoryParityCheck()
+    handler = HandlerParityReceipt(
+        runner=runner,
+        appender=InMemoryLedgerAppender(),
+        dsn_source=InMemoryDsnSource({**LOGIN, "db_user": ""}, SECRETS),
     )
-    assert "@alt.lab.example:5436/" in from_environment
+    result = handler.handle(request_for(tmp_path, ledger, fields))
+    assert (result.state, result.exit_code) == ("FAILED", 1)
+    assert (
+        "node_work_ledger_parity_receipt_dsn/db_user is absent" in result.error_message
+    )
+    assert runner.calls == []
+    assert "s3cret" not in result.log_line + result.error_message
+
+
+def test_the_secret_rides_only_in_the_parity_childs_environment(
+    tmp_path: Path,
+) -> None:
+    ledger, fields = write_world(tmp_path, [UNHEALTHY])
+    runner = InMemoryParityCheck(ModelRunOutcome(returncode=0, stdout=f"{FRESH}\n"))
+    handler = HandlerParityReceipt(
+        runner=runner, appender=InMemoryLedgerAppender(), dsn_source=dsn_source()
+    )
+    result = handler.handle(request_for(tmp_path, ledger, fields))
+    command, environment = runner.calls[0]
+    assert environment == {
+        "WL_DSN": "postgresql://postgres:s3cret@db.lab.example:5436/analytics"
+    }
+    assert not any("s3cret" in part for part in command)
+    assert "s3cret" not in result.log_line + result.receipt_row + result.error_message
+
+
+def test_the_request_has_no_overlay_or_env_file_field() -> None:
+    names = set(ModelParityReceiptRequest.model_fields)
+    assert not names & {"dsn_overlay_path", "dsn_env_file", "host_environment"}
 
 
 # --- the unit's entry ------------------------------------------------------------------------------------------
@@ -442,8 +492,6 @@ def test_main_appends_through_the_ledger_command_and_exits_0(
     )
     monkeypatch.setenv("ONEX_LEDGER_COMMAND", f"{sys.executable} {stub}")
     monkeypatch.setenv("ONEX_LEDGER_PARITY_PYTHON", fields["parity_python"])
-    monkeypatch.setenv("ONEX_LEDGER_PARITY_OVERLAY", fields["dsn_overlay_path"])
-    monkeypatch.setenv("ONEX_LEDGER_PARITY_ENV_FILE", fields["dsn_env_file"])
     monkeypatch.setenv("ONEX_LEDGER_PARITY_PG_PORT", fields["pg_port"])
     assert (
         main(
@@ -467,8 +515,7 @@ def test_main_exits_1_when_the_host_is_not_configured(
 ) -> None:
     ledger, _ = write_world(tmp_path, [UNHEALTHY])
     for name in (
-        "ONEX_LEDGER_PARITY_PYTHON", "ONEX_LEDGER_PARITY_OVERLAY",
-        "ONEX_LEDGER_PARITY_ENV_FILE", "ONEX_LEDGER_PARITY_PG_PORT",
+        "ONEX_LEDGER_PARITY_PYTHON", "ONEX_LEDGER_PARITY_PG_PORT",
     ):  # fmt: skip
         monkeypatch.delenv(name, raising=False)
     assert (
@@ -502,8 +549,6 @@ def test_main_reads_the_ledger_from_the_environment_and_writes_its_evidence_in_t
     monkeypatch.setenv("ONEX_LEDGER_PARITY_FILE", str(ledger))
     monkeypatch.setenv("ONEX_LEDGER_COMMAND", f"{sys.executable} {stub}")
     monkeypatch.setenv("ONEX_LEDGER_PARITY_PYTHON", fields["parity_python"])
-    monkeypatch.setenv("ONEX_LEDGER_PARITY_OVERLAY", fields["dsn_overlay_path"])
-    monkeypatch.setenv("ONEX_LEDGER_PARITY_ENV_FILE", fields["dsn_env_file"])
     monkeypatch.setenv("ONEX_LEDGER_PARITY_PG_PORT", fields["pg_port"])
     state_dir = tmp_path / "evidence"
     assert (
@@ -532,8 +577,7 @@ def test_main_writes_no_evidence_when_the_host_is_not_configured(
     ledger, _ = write_world(tmp_path, [UNHEALTHY])
     monkeypatch.setenv("ONEX_LEDGER_PARITY_FILE", str(ledger))
     for name in (
-        "ONEX_LEDGER_PARITY_PYTHON", "ONEX_LEDGER_PARITY_OVERLAY",
-        "ONEX_LEDGER_PARITY_ENV_FILE", "ONEX_LEDGER_PARITY_PG_PORT",
+        "ONEX_LEDGER_PARITY_PYTHON", "ONEX_LEDGER_PARITY_PG_PORT",
     ):  # fmt: skip
         monkeypatch.delenv(name, raising=False)
     state_dir = tmp_path / "evidence"

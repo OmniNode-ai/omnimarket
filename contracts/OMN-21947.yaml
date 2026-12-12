@@ -2,7 +2,7 @@ schema_version: 1.0.0
 ticket_id: OMN-21947
 title: Adjudicate the work ledger verb disagreement between file and database and import the history with legacy_ordinal and the line-citation table
 summary: Each hold and claim the file and the database answer differently falls in one class (file-window truncation, database fold difference, before the database's first row), with the settled stale-hold rule applied first. The database replay now folds scoped releases and reads in the ordering contract (rows without a sequence by legacy_ordinal, then by ledger_seq). A tested, idempotent command (parity backfill) imports the archive splits and the live file once as source=archive-import with a legacy_ordinal, never touching an assigned ledger_seq, and fills ledger_line_citation with generation-aware keys.
-delivers: [AC3]
+delivers: [AC3, AC5]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -27,6 +27,11 @@ requirements:
     acceptance:
       - id: AC4
         statement: 'AC4: ledger_line_citation is built with generation-aware keys and every ledger:line citation in ACK and amends cells of the last 14 days resolves to the row_id the file guard resolves -- falsifier: uv run pytest tests -k citation_resolution -q over a recorded 14 days'
+  - id: req-omn21947-parity-dsn
+    statement: The parity receipt writer reads its database login from the settings store, so the daily L1 receipt is writable on any host.
+    acceptance:
+      - id: AC5
+        statement: 'AC5: build_dsn reads host, database, user and the password reference from the settings store and fetches the password by that reference at run time, with no overlay or env file; an absent key is refused naming its store key -- falsifier: uv run pytest tests/nodes/node_work_ledger_parity_receipt_effect -q'
 evidence_requirements:
   - kind: tests
     description: The focused suites run on a lab host at the pushed head, and the Postgres proof runs against a loopback database.
@@ -135,4 +140,13 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/unit/nodes/node_projection_work_ledger/test_work_ledger_history_slice_parity.py tests/unit/nodes/node_projection_work_ledger/test_work_ledger_history_import_plan.py -q --no-cov --tb=line
+        cwd: .
+  - id: dod-omn21947-parity-dsn-from-store
+    description: The daily parity receipt writer builds the projection DSN from the settings store (host, database, user and the password's reference, the password fetched by that reference at run time and passed only in the parity child's WL_DSN) with no overlay file and no env file. The tests fake the store reader and the secret store with no file present, and a missing key is refused naming its store key.
+    source: manual
+    binds_ac:
+      - AC5
+    checks:
+      - check_type: test_passes
+        check_value: env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/nodes/node_work_ledger_parity_receipt_effect -q --no-cov
         cwd: .

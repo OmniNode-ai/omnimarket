@@ -29,7 +29,7 @@ def test_work_contract_environment_pins_match_uv_lock() -> None:
 
     lock = tomllib.loads((ROOT / "uv.lock").read_text())
     version = next(p["version"] for p in lock["package"] if p["name"] == "omnimarket")
-    assert tuple(int(x) for x in version.split(".")) >= (0, 4, 348), (
+    assert tuple(int(x) for x in version.split(".")) >= (0, 4, 349), (
         f"uv.lock predates the post-release re-lock: omnimarket {version}"
     )
     lock_digest = pin_digest(ROOT / "uv.lock")
