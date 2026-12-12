@@ -9,7 +9,7 @@ the environment, and run every install or run command with the exact --no-build 
 version: the installer follows the index's latest (amendment 6, AC28), so the check neither asks for
 a version nor refuses a script for having none. Apart from checking for the rendered entry point, it reads refused spellings,
 not as a shell: an install hidden behind eval, sh -c, a sourced file or a function, or a package
-given as a URL, path or git reference, is not detected. A mismatch is a finding that names the
+given as a URL, path or git reference, is not detected, and the body of a `cat <<EOF` is read as text. A mismatch is a finding that names the
 line; nothing raises.
 """
 
@@ -35,10 +35,9 @@ from omnimarket.nodes.node_release_candidate_verify_effect.models.model_release_
 # never a literal; the served installer is compared against it, never fetched.
 _PYPI_BASE = service_endpoint_url("pypi.base_url").rstrip("/")
 PYPI_INDEXES = frozenset({f"{_PYPI_BASE}/simple", f"{_PYPI_BASE}/simple/"})
-_ASSIGNMENT = re.compile(
-    r"^(?:(?:export|readonly|declare(?:\s+-[a-zA-Z]+)*|local)\s+)?"
-    r"(ONEX_PACKAGE)\+?=(\S*)"
-)
+_ASSIGNMENT = re.compile(r"^(ONEX_PACKAGE)\+?=(.*)$", re.DOTALL)
+_CAT_HEREDOC = re.compile(r"""^cat\s+<<-?\s*(['"]?)(\w+)\1\s*$""")
+_ASSIGNMENT_PREFIX = frozenset({"export", "readonly", "local", "declare", "typeset"})
 _INDEX_FLAGS = frozenset(
     {
         "--index-url",
@@ -64,8 +63,24 @@ _WORD_START = frozenset(";&|()")
 _VARIABLE_VALUE = re.compile(r"^\$\{?[A-Za-z_]\w*\}?$")
 _NO_BUILD_TOKENS = frozenset({"--no-build", "--only-binary=:all:"})
 _SEPARATORS = frozenset({";", "&&", "||", "|", "&", "(", ")", "{", "}"})
-_INSTALL_TOOL = re.compile(r"pip[0-9.]*|pipx|tool|uv")
-_UV_SUBCOMMANDS = frozenset({"add", "sync", "run"})
+_INSTALL_TOOL = re.compile(r"pip[0-9.]*|pipx|tool|uv|uvx|\$\{?uv\}?", re.IGNORECASE)
+# Words that make pip, pipx, tool or uv fetch or build a package. Options between the tool and the
+# verb (-q, --python 3.12) are skipped, so only the first few words are read.
+_INSTALL_VERBS = frozenset(
+    {
+        "install",
+        "upgrade",
+        "sync",
+        "add",
+        "run",
+        "download",
+        "wheel",
+        "reinstall",
+        "inject",
+    }
+)
+_SHELLS = frozenset({"sh", "bash", "zsh", "dash", "ksh", "ash"})
+_DOWNLOADERS = frozenset({"curl", "wget"})
 
 
 def _normalize(name: str) -> str:
@@ -101,6 +116,12 @@ def _logical_lines(script: str) -> list[tuple[int, str]]:
         stripped = text.strip()
         if stripped and not stripped.startswith("#"):
             result.append((start + 1, stripped))
+        # The body of `cat <<EOF` is text the shell prints, such as the usage example, not a command.
+        heredoc = _CAT_HEREDOC.match(stripped)
+        if heredoc:
+            while i < n and lines[i].strip() != heredoc.group(2):
+                i += 1
+            i += 1
     return result
 
 
@@ -162,23 +183,42 @@ def _basename(token: str) -> str:
 
 
 def _is_install(segment: list[str]) -> bool:
+    """True when the command fetches or builds a package: a whole-word tool, any options, then an install-like verb."""
     for i, token in enumerate(segment):
+        name = _basename(token)
+        if _INSTALL_TOOL.fullmatch(name) is None:
+            continue
+        if name == "uvx":
+            return True
+        words = [w for w in segment[i + 1 :] if not w.startswith("-")][:3]
+        if any(word in _INSTALL_VERBS for word in words):
+            return True
+    return False
+
+
+def _cannot_use_no_build(tokens: list[str]) -> bool:
+    """True for pipx run, and for a downloaded script piped into a shell: no --no-build flag covers them."""
+    stages: list[tuple[str, list[str]]] = []
+    current: list[str] = []
+    separator = ""
+    for token in [*tokens, ";"]:
+        if token in _SEPARATORS:
+            if current:
+                stages.append((separator, current))
+            current = []
+            separator = token
+        else:
+            current.append(token)
+    for index, (sep, stage) in enumerate(stages):
+        names = [_basename(token) for token in stage]
+        if "pipx" in names and "run" in names[names.index("pipx") + 1 :]:
+            return True
         if (
-            token == "install"
-            and i > 0
-            and _INSTALL_TOOL.match(_basename(segment[i - 1]))
+            sep == "|"
+            and index > 0
+            and names[0] in _SHELLS
+            and _basename(stages[index - 1][1][0]) in _DOWNLOADERS
         ):
-            return True
-        if _basename(token) == "uvx":
-            return True
-        if (
-            (token == "uv" or token.endswith("/uv") or token in ("$uv", "$UV"))
-            and i + 1 < len(segment)
-            and segment[i + 1] in _UV_SUBCOMMANDS
-        ):
-            return True
-    for i in range(len(segment) - 1):
-        if segment[i] == "tool" and segment[i + 1] == "run":
             return True
     return False
 
@@ -272,7 +312,10 @@ def verify_installer(
     packages: list[str] = []
     for _n, text in lines:
         for segment in _segments(_tokens(text)):
-            match = _ASSIGNMENT.match(" ".join(segment))
+            words = list(segment)
+            while words and (words[0] in _ASSIGNMENT_PREFIX or words[0][:1] == "-"):
+                words.pop(0)
+            match = _ASSIGNMENT.match(words[0]) if words else None
             if match:
                 packages.append(match.group(2))
 
@@ -337,6 +380,8 @@ def verify_installer(
                 )
             )
 
+        if _cannot_use_no_build(_tokens(text)):
+            findings.append(_finding(K.INSTALLER_BUILD, f"line {n}", text))
         for segment in _segments(_tokens(text)):
             if _is_install(segment) and not any(
                 token in _NO_BUILD_TOKENS for token in segment
