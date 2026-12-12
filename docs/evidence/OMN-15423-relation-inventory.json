@@ -10058,7 +10058,8 @@
     },
     {
       "accessor_nodes": [
-        "node_projection_delegation_inference_response"
+        "node_projection_delegation_inference_response",
+        "service:omnimarket_projection_migration_runner"
       ],
       "authoritative_sources": [
         "src/omnimarket/nodes/node_projection_delegation_inference_response/migrations/0001_create_projection_delegation_inference_response_text.sql"
@@ -10068,6 +10069,7 @@
       "classification_status": "classified",
       "constraints": [],
       "contract_sources": [
+        "scripts/application-relation-ownership.yaml",
         "src/omnimarket/nodes/node_projection_delegation_inference_response/contract.yaml"
       ],
       "current_schema": [
@@ -10097,10 +10099,13 @@
       "owner_declaration": "node_projection_delegation_inference_response",
       "partitioning": [],
       "producer": "node_projection_delegation_inference_response",
-      "readers": [],
+      "readers": [
+        "service:omnimarket_projection_migration_runner"
+      ],
       "target_schema": "public",
       "writers": [
-        "node_projection_delegation_inference_response"
+        "node_projection_delegation_inference_response",
+        "service:omnimarket_projection_migration_runner"
       ]
     },
     {
