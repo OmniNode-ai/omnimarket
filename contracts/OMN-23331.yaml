@@ -48,3 +48,12 @@ dod_evidence:
   - check_type: command
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-23331 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_delegation_events_defect_scan_compute tests/nodes/node_delegation_events_defect_scan_effect -q --no-cov
     cwd: .
+- id: dod-omn23331-ssh-host-settable-in-store
+  description: The defect scan effect node's events_source.ssh_host is a declared setting of node_overlay_setting_set_effect. Before the declaration a set was refused with SettingNotDeclaredError (keys declared for this overlay are []), so the scan read UNKNOWN ssh-host-unset on the lab. A set of a name reads back in the stored document with its sibling keys kept, an empty value and a sibling key write nothing.
+  source: manual
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/unit/nodes/node_overlay_setting_set/test_setting_set_defect_scan_ssh_host.py -q -n 0 --no-cov
+    cwd: .
