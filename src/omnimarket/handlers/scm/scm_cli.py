@@ -106,6 +106,7 @@ from omnimarket.handlers.scm.scm_rerun_request import rerun_request_command
 from omnimarket.lab_work.cli import _with_bus_options
 from omnimarket.models.model_gateway_node_skew import plain_sentence, refused_fields
 from omnimarket.models.model_github_gateway_io import (
+    MAX_LOG_TAIL_BYTES,
     EnumGithubGatewayOperation,
     ModelGithubGatewayRequest,
 )
@@ -587,6 +588,18 @@ def _recorded_job_log(
     return cast("dict[str, JsonValue] | None", answer)
 
 
+def _clamp_log_sizes(given: dict[str, object]) -> None:
+    """Hold a job-log read's byte sizes to the gateway's cap instead of refusing the read.
+
+    A caller that stores the whole log (the lane budget wrapper asks for 1 MiB) names a size above
+    ``MAX_LOG_TAIL_BYTES``; the gateway returns the most it serves, so the request carries the cap.
+    """
+    for name in ("tail_bytes", "length_bytes"):
+        value = given.get(name)
+        if isinstance(value, int) and value > MAX_LOG_TAIL_BYTES:
+            given[name] = MAX_LOG_TAIL_BYTES
+
+
 def _job_log_not_cached(
     spec: ModelScmVerb,
     repo: str,
@@ -745,6 +758,8 @@ def _read_command(spec: ModelScmVerb) -> click.Command:
             if flag is not None:
                 # OMN-23378: the declared policy sets a lane's job-log read's flag.
                 given[flag] = True
+        if spec.verb == "job-log":
+            _clamp_log_sizes(given)
         correlation_id = uuid.uuid4()
         try:
             request = ModelGithubGatewayRequest(
