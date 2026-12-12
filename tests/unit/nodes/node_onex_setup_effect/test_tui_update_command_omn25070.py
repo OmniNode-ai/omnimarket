@@ -170,7 +170,9 @@ async def test_tui_update_command_restart_now_exits_to_reopen(
         await pilot.click("#update-yes")
         await _settle(pilot, lambda: isinstance(app.screen, cli_tui.RestartScreen))
         await pilot.click("#restart-now")
-        await pilot.pause()
+        # The update worker resumes after the dismissal and only then exits; one
+        # pause is not enough on a loaded runner, so wait for the exit itself.
+        await _settle(pilot, lambda: app.return_value is not None)
     assert app.return_value == cli_tui.RESTART
 
 
