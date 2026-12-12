@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
+from omnimarket.config.state_root import resolve_state_path_under
 from omnimarket.nodes.node_delegation_check_transition_effect.adapters.bus_publisher import (
     BusRegressionPublisher,
 )
@@ -68,22 +69,32 @@ class RegressionPorts:
     publisher: ProtocolRegressionPublisher
 
 
+def _state_file(relpath: str, registry_root: Path, state_root: Path | None) -> Path:
+    """A state file: under the declared state root when the runtime gives one, else under the registry root."""
+    if state_root is None:
+        return registry_root / relpath
+    return resolve_state_path_under(state_root, relpath)
+
+
 @contextmanager
 def open_ports(
     settings: ModelRegressionSettings,
     *,
     now: datetime,
     registry_root: Path,
+    state_root: Path | None = None,
     bus: str,
     replay: bool,
 ) -> Iterator[RegressionPorts]:
-    """The ports of one scan; the bus opened for it is closed after it. A replay reads runs only up to ``now`` and keeps no seen record."""
+    """The ports of one scan; the bus opened for it is closed after it. ``state_root`` (the runtime's declared writable state root) holds the build history and the seen record; None keeps them under ``registry_root`` for a command-line run. A replay reads runs only up to ``now`` and keeps no seen record."""
     rows = resolve_row_source(settings.ledger_read)
     changes = CompositeChangeSource(
         [
             LedgerMarkerChangeSource(rows, settings.change_markers),
             GitMergeChangeSource(registry_root, settings.merge_sources),
-            FileDevBuildStore(registry_root / settings.dev_builds_relpath),
+            FileDevBuildStore(
+                _state_file(settings.dev_builds_relpath, registry_root, state_root)
+            ),
         ]
     )
     source: ProtocolProbeRunSource = GatewayProbeRunSource(
@@ -94,7 +105,9 @@ def open_ports(
     seen: ProtocolSeenStore = (
         InMemorySeenStore()
         if replay
-        else FileSeenStore(registry_root / settings.seen_relpath)
+        else FileSeenStore(
+            _state_file(settings.seen_relpath, registry_root, state_root)
+        )
     )
     with BusRegressionPublisher(
         "kafka" if bus == "kafka" else "inmemory", settings.bus_lane, registry_root

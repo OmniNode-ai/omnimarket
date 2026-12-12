@@ -98,12 +98,14 @@ def test_the_dev_build_handler_keeps_a_build_in_the_file_the_overlay_names(
     overlay = tmp_path / "overlay.yaml"
     overlay.write_text(yaml.safe_dump(document), encoding="utf-8")
     monkeypatch.setenv(OVERLAY_FILE_ENV, str(overlay))
+    monkeypatch.setenv("ONEX_STATE_ROOT", str(tmp_path / "state"))
+    monkeypatch.delenv("ONEX_STATE_DIR", raising=False)
     request = ModelRebuildCompletedObserved(
         git_sha="a" * 40, completed_at=NOW, runtime_lane="dev"
     )
     recorded = HandlerDevBuildRecord().handle(request)
     assert recorded.recorded is True
-    kept = tmp_path / ".onex_state/delegation-check-regression/dev-builds.jsonl"
+    kept = tmp_path / "state/delegation-check-regression/dev-builds.jsonl"
     assert kept.is_file()
     assert "a" * 40 in kept.read_text("utf-8")
 

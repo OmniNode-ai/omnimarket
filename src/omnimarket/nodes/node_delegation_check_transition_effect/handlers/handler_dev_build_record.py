@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+from omnimarket.config.state_root import resolve_state_path
 from omnimarket.handlers.node_overlay_reader import NodeOverlayError
 from omnimarket.nodes.node_delegation_check_transition_effect.adapters.state_files import (
     FileDevBuildStore,
@@ -45,8 +46,12 @@ class HandlerDevBuildRecord:
                 raise NodeOverlayError(
                     "the overlay names no registry_root, so the build has nowhere to be kept"
                 )
+            # The registry root is a read-only mount in the runtime; the history belongs under the declared state root.
             store = FileDevBuildStore(
-                settings.registry_root / settings.dev_builds_relpath
+                resolve_state_path(
+                    settings.dev_builds_relpath,
+                    purpose="node_delegation_check_transition_effect dev build history",
+                )
             )
             lane = settings.dev_runtime_lane
         recorded = request.runtime_lane == lane
