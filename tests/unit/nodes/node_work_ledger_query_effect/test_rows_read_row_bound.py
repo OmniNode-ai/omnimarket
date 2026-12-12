@@ -175,7 +175,7 @@ def test_ledger_lane_read_narrowed_by_default_limit() -> None:
 def test_ledger_read_over_bound_refused() -> None:
     ledger = _HugeLedger()
     started = time.monotonic()
-    result = _ask(ledger, full=True)
+    result = _ask(ledger, full=True, since=NOW - timedelta(days=3))
     elapsed = time.monotonic() - started
     assert result.status == "refused"
     assert result.refusal is not None
