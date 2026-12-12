@@ -8,7 +8,10 @@ command refuses with one sentence and a non-zero exit, except the commands a per
 needs to get signed in, get out, or fix their install; those are matched by their full
 command path, so allowing ``plugins uninstall`` does not allow the rest of ``plugins``.
 
-The check fails closed: it does not look at the package version, and a stored sign-in
+The check applies only while the node contract's cloud sign-in setting
+(``config.sign_in``) is true (default false, OMN-27282); with it false every command is handed over and a command
+that needs a cloud credential asks for its own. With it true, ``cloud delegate`` also runs
+when a machine credential or an API key is present. The check fails closed: it does not look at the package version, and a stored sign-in
 that cannot be read or renewed refuses with the same sentence, never a traceback.
 ``python -m omnibase_core.cli.cli_commands`` does not pass through here and stays as it was.
 """
@@ -24,6 +27,9 @@ import click
 __all__ = ["ALLOWED_SIGNED_OUT", "SIGN_IN_FIRST", "hand_over", "main", "resolve"]
 
 SIGN_IN_FIRST: Final = "Sign in first: run onex login."
+
+#: The one command that needs no person when a machine credential or API key is present.
+CLOUD_DELEGATE: Final[tuple[str, ...]] = ("cloud", "delegate")
 
 #: Full command paths that run with nobody signed in. The empty path is bare ``onex``,
 #: which opens the TUI and its own sign-in screen; ``tui`` is the same entry.
@@ -96,6 +102,40 @@ def _runs_signed_out(args: Sequence[str], group: click.Group) -> bool:
     return asks_for_help or path in ALLOWED_SIGNED_OUT
 
 
+def _gate_applies() -> bool:
+    """Whether the contract requires a cloud sign-in for local commands; unreadable means yes."""
+    from omnimarket.nodes.node_onex_sign_in_effect.handlers.sign_in_settings import (
+        read_sign_in_settings,
+    )
+
+    try:
+        return read_sign_in_settings().require_cloud_sign_in_for_local_commands
+    except Exception:  # fail closed: a contract that cannot be read keeps the gate on
+        return True
+
+
+def _cloud_delegate_credential_present() -> bool:
+    """Whether a machine credential or the contract's API key variable is set."""
+    import os
+    from pathlib import Path
+
+    from omnibase_infra.gateway.client.store_gateway_credential import (
+        StoreGatewayCredential,
+    )
+
+    from omnimarket.nodes.node_onex_sign_in_effect.handlers.sign_in_settings import (
+        read_sign_in_settings,
+    )
+
+    try:
+        if os.environ.get(read_sign_in_settings().cloud_delegate_api_key_env_var):
+            return True
+        StoreGatewayCredential(onex_home=Path.home() / ".onex").load_read_credential()
+    except Exception:
+        return False
+    return True
+
+
 def _signed_in() -> bool:
     """Whether a usable sign-in is stored; any trouble reading or renewing it is no."""
     from omnimarket.nodes.node_onex_sign_in_effect.cli import signed_in_session
@@ -115,7 +155,12 @@ def hand_over(args: list[str]) -> None:
 def main(argv: Sequence[str] | None = None) -> None:
     """The ``onex`` command: refuse unless signed in or on the allow list."""
     args = list(sys.argv[1:] if argv is None else argv)
-    if not _runs_signed_out(args, _core_cli()) and not _signed_in():
+    group = _core_cli()
+    if _gate_applies() and not _runs_signed_out(args, group) and not _signed_in():
+        path, _ = resolve(args, group)
+        if path == CLOUD_DELEGATE and _cloud_delegate_credential_present():
+            hand_over(args)
+            return
         click.echo(SIGN_IN_FIRST, err=True)
         sys.exit(1)
     hand_over(args)
