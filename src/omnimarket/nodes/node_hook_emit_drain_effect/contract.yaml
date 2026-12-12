@@ -1,0 +1,87 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_hook_emit_drain_effect
+contract_name: node_hook_emit_drain_effect
+node_name: node_hook_emit_drain_effect
+contract_version: {major: 1, minor: 0, patch: 0}
+node_version: {major: 1, minor: 0, patch: 0}
+node_type: effect
+lifecycle: experimental
+runtime_profiles: [effects]
+
+description: >
+  Drains the hook-emit journal by priority class, one record at a time. Operator prompts go first and are appended to the
+  work ledger as numbered parts (or kept in the append outbox when the append cannot be delivered); every other event
+  publishes through node_event_emit_effect's handler. A record that fails gets a not-before time and the cycle moves on,
+  so a record that cannot publish never holds the records behind it. A record is quarantined only after
+  quarantine_after_failures failures and only when a record of another event type published in the same cycle.
+
+handler:
+  module: omnimarket.nodes.node_hook_emit_drain_effect.handlers.handler_hook_emit_drain
+  class: HandlerHookEmitDrain
+  input_model: omnimarket.nodes.node_hook_emit_drain_effect.models.model_hook_drain_request.ModelHookDrainRequest
+
+# HandlerHookEmitDrain takes the journal (omnibase_spi ProtocolHookJournal), the publisher, the ledger append and the
+# outbox queue as constructor parameters; the cycle's cadence is the cycle section below.
+
+descriptor:
+  node_archetype: effect
+  runtime_profiles: [effects]
+  purity: impure
+  idempotent: true
+  host_local: true
+  side_effects: [hook-journal-ack, hook-journal-quarantine, ledger-append, event-publish]
+  timeout_ms: 120000
+
+input_model:
+  name: ModelHookDrainRequest
+  module: omnimarket.nodes.node_hook_emit_drain_effect.models.model_hook_drain_request
+  description: One drain cycle - the policy, the previous attempt state and the instant it runs at.
+output_model:
+  name: ModelHookDrainResult
+  module: omnimarket.nodes.node_hook_emit_drain_effect.models.model_hook_drain_result
+  description: Published, queued, failed, quarantined and pending counts by class, and the next attempt state.
+
+terminal_event: onex.evt.omnimarket.hook-emit-drained.v1
+
+runtime_dispatch:
+  external_trigger: true
+
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+
+# Every operational value lives here or in the overlay; none is in the handler. The defaults for backoff_seconds,
+# quarantine_after_failures and the cycle are the values the retired drainer held as constants.
+config:
+  hook_emit_drain:
+    record_classes:
+      - {name: operator_prompt, event_types: [prompt.submitted], priority: 0, sink: ledger_append}
+      - {name: telemetry, event_types: ["*"], priority: 100, sink: event_emit}
+    isolation:
+      mode: per_record
+      backoff_seconds: 30
+      quarantine_after_failures: 5
+      quarantine_requires_peer_publish: true
+    cycle: {batch_limit: 200, poll_seconds: 2.0, idle_poll_seconds: 10.0}
+    transport: redpanda
+    journal_dir: "${ONEX_STATE_DIR}/hook_emit_journal"
+    preserve_backlog: false
+    ledger_append:
+      command_topic: onex.cmd.omnimarket.work-ledger-append-requested.v1
+      lane: operator-capture
+      kind: raw
+      row_template: "STATUS lane={lane} kind={kind} session={session_id} said={said_at} prompt_id={prompt_id} part={n}/{m} {text}"
+      # The ledger's admission contract declares no per-row cap; the append request bounds the whole rows field at 65536.
+      row_cap_chars: 8000
+      requested_by_lane: hook-emit-drain
+      requesting_host: host-local
+    pending_read: {deadline_seconds: 60}
+
+overlay:
+  node: node_hook_emit_drain_effect
+  roots_env: ONEX_SKILL_OVERLAY_ROOTS
+
+metadata:
+  ticket: OMN-27480
+  transport_type: kafka

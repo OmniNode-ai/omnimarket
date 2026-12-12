@@ -1,0 +1,32 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_hook_emit_drain_effect
+version: 1.0.0
+description: Drains the hook-emit journal by priority class, one record at a time with per-record isolation, publishing through node_event_emit_effect's handler.
+pack: operator_tooling
+node_role: effect
+display_name: Hook Emit Drain Effect
+omnibase_core_compat: '>=0.39.0,<1.0.0'
+entry_points:
+  onex.nodes:
+    node_hook_emit_drain_effect: omnimarket.nodes.node_hook_emit_drain_effect
+capabilities:
+  standalone: true
+  full_runtime: false
+  requires_network: false
+  requires_repo: false
+  requires_secrets: false
+  requires_docker: false
+  side_effect_class: write
+dependencies:
+- pydantic>=2.0
+- pyyaml>=6.0
+- omnibase-spi
+authors:
+- OmniNode Platform Team
+license: MIT
+tags:
+- effect
+- hook
+- journal
+- drain
