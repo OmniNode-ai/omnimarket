@@ -1080,7 +1080,7 @@ units:
   # /onex:delegate from it, finds the receipt, reads the run back from the served dashboard and publishes the run on the node's
   # result topic, where the launch reading (M1) reads C30. The profile and the history size are the node's overlay, found
   # under ONEX_SKILL_OVERLAY_ROOTS; this unit holds none of them. The subscription token the probe
-  # checks for by presence is read from the unit's environment file, placed on the host by its operator and never by this contract.
+  # checks for by presence is read from the settings store at start (store_environment below), placed there by its operator and never by this contract.
   c30-claude-code-plugin-probe:
     platform: systemd
     kind: registry_module_tick
@@ -1104,7 +1104,19 @@ units:
     project_path_override:
       request_field: project_path
       requires: clean git checkout that carries entry_file
-    environment_file: .config/onex/c30-claude-code-plugin-probe.env
+    # OMN-27057 (operator rulings 2026-12-08T13:10:12Z and 13:15:15Z): the subscription token and the host's ledger name are no
+    # longer loaded from the host env file by an EnvironmentFile line. The unit starts through the host store reader, which
+    # signs in with the host's bootstrap identity file, reads each name from its store key under the host prefix (the request's
+    # host_name, upper-cased) and hands it to the program; the program starts only when every name answers.
+    store_environment:
+      reader: "{registry_root}/omnibase_infra/src/omnibase_infra/nodes/node_setup_local_provision_effect/runtime_host_store_env.py"
+      interpreter: /usr/bin/python3
+      identity_file: .omnibase/.env
+      folder: /shared/env
+      timeout_s: 10
+      names:
+        CLAUDE_CODE_OAUTH_TOKEN: "{host_prefix}_C30_PROBE_CLAUDE_CODE_OAUTH_TOKEN"
+        ONEX_LEDGER_HOST_NAME: "{host_prefix}_C30_PROBE_ONEX_LEDGER_HOST_NAME"
     environment_path_overrides:
       - ONEX_SKILL_OVERLAY_ROOTS
     # OMN-23323: an overlay root is never a worktree; the installer refuses one, in a default or an override.

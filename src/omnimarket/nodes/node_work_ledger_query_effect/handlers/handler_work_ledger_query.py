@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import contextlib
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import NamedTuple
@@ -22,6 +22,7 @@ from omnimarket.models.work_ledger_query import (
     EnumWorkLedgerParityStatus,
     EnumWorkLedgerQueryKind,
     ModelWorkLedgerFreshness,
+    ModelWorkLedgerFullReadRefusal,
     ModelWorkLedgerParity,
     ModelWorkLedgerQueryRequest,
     ModelWorkLedgerQueryResult,
@@ -64,8 +65,11 @@ from omnimarket.nodes.node_work_ledger_query_effect.handlers.work_ledger_read_ca
 from omnimarket.nodes.node_work_ledger_query_effect.handlers.work_ledger_rows_bound import (
     bounded_since,
     count_bounded,
+    full_read_of_table,
+    load_full_read_allowed,
     load_rows_limit,
     load_rows_window,
+    load_shape_log_over_rows,
 )
 from omnimarket.nodes.node_work_ledger_query_effect.handlers.work_ledger_rows_page import (
     RowsCursor,
@@ -105,7 +109,7 @@ _CONTRACT_PATH = Path(__file__).parent.parent / "contract.yaml"
 class _WindowRead(NamedTuple):
     """One read of a window from the store, before any page is cut from it."""
 
-    parsed: list[replay.LedgerRow]
+    parsed: Sequence[replay.LedgerRow]
     rows_read: int
     newest_row_ts: datetime | None
     newest_projected_at: datetime | None
@@ -136,6 +140,8 @@ class HandlerWorkLedgerQuery:
         self._hold_stale_after = load_hold_stale_after(self._contract_path)
         self._rows_window = load_rows_window(self._contract_path)
         self._rows_limit = load_rows_limit(self._contract_path)
+        self._full_read_allowed = load_full_read_allowed(self._contract_path)
+        self._shape_log_over_rows = load_shape_log_over_rows(self._contract_path)
         self._latest_page_size = load_latest_default_page_size(self._contract_path)
         cache_settings = load_rows_window_cache_settings(self._contract_path)
         self._held_windows = (
@@ -221,6 +227,8 @@ class HandlerWorkLedgerQuery:
                 self._rows_window.days if bounded_start is not None else None
             ),
         )
+        if full_read_of_table(request) and not self._full_read_allowed:
+            return self._refuse_full_read(base)
         if request.history is not None:
             try:
                 assert request.history is not None
@@ -342,6 +350,27 @@ class HandlerWorkLedgerQuery:
             }
         )
 
+    def _refuse_full_read(
+        self, base: ModelWorkLedgerQueryResult
+    ) -> ModelWorkLedgerQueryResult:
+        """The typed refusal of a whole-table ``full`` read, naming the bound a bounded read takes."""
+        days = self._rows_window.days
+        return base.model_copy(
+            update={
+                "status": "refused",
+                "refusal": ModelWorkLedgerFullReadRefusal(
+                    window_days=days,
+                    rows_limit=self._rows_limit,
+                    suggestion=(
+                        "a full rows read of the whole table is not allowed by the node's contract "
+                        f"(work_ledger_query.rows_full_read_allowed); ask without full to read the last "
+                        f"{days} days capped to the newest {self._rows_limit} rows, or name since and "
+                        "page_size to read a range a page at a time"
+                    ),
+                ),
+            }
+        )
+
     def _held_key(
         self,
         request: ModelWorkLedgerQueryRequest,
@@ -434,6 +463,19 @@ class HandlerWorkLedgerQuery:
             rows_read,
             request.query.value,
         )
+        if rows_read > self._shape_log_over_rows:
+            _LOG.warning(
+                "work ledger window read request shape rows=%d query=%s since=%s full=%s limit=%s "
+                "lane=%s lanes=%s page_size=%s",
+                rows_read,
+                request.query.value,
+                request.since,
+                request.full,
+                request.limit,
+                request.lane,
+                request.lanes,
+                request.page_size,
+            )
         return self._with_parity(
             request,
             until,
@@ -505,7 +547,7 @@ class HandlerWorkLedgerQuery:
         until: datetime,
         effective_since: datetime | None,
         oldest_held: datetime | None,
-        parsed: list[replay.LedgerRow],
+        parsed: Sequence[replay.LedgerRow],
         rows_read: int,
         newest_ts: datetime | None,
         newest_projected: datetime | None,
@@ -826,7 +868,7 @@ class HandlerWorkLedgerQuery:
     @staticmethod
     def _answer(
         request: ModelWorkLedgerQueryRequest,
-        rows: list[replay.LedgerRow],
+        rows: Sequence[replay.LedgerRow],
         now: datetime,
         stale_after: timedelta,
     ) -> dict[str, object]:
