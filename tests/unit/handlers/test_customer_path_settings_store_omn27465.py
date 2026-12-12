@@ -28,6 +28,9 @@ from omnimarket.handlers.delegation_sampling_reader import read_sampling_setting
 from omnimarket.handlers.delegation_step_order_overlay import (
     load_delegation_step_order_overlay,
 )
+from omnimarket.handlers.overlay_store.declared_source import (
+    resolve_declared_overlay_store as _real_resolve,
+)
 from omnimarket.handlers.routing.measured_correct_ceiling import (
     CODE_BUDGET_OVERLAY_ID,
     measured_correct_ceiling,
@@ -174,8 +177,8 @@ def test_customer_path_declared_source_opens_no_overlay_root(
         raise AssertionError("the declared source searched an overlay root")
 
     monkeypatch.setattr(declared_source, "find_node_overlay", _refuse)
-    # The suite's fixture wraps the resolver; the real one is what this test runs.
-    resolve = declared_source.resolve_declared_overlay_store.__wrapped__  # type: ignore[attr-defined]
+    # The suite's fixture replaces the module attribute; the real one, bound at import, is what this test runs.
+    resolve = _real_resolve
     assert resolve({"HOME": str(tmp_path)}, bootstrap_overlay=False) is None
     with pytest.raises(AssertionError, match="searched an overlay root"):
         resolve({"HOME": str(tmp_path)})
