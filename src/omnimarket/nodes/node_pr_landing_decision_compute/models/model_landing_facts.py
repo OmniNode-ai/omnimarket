@@ -63,6 +63,9 @@ from omnimarket.nodes.node_pr_landing_decision_compute.models.model_landing_lab_
 from omnimarket.nodes.node_pr_landing_decision_compute.models.model_landing_liveness import (
     ModelLandingLivenessFacts,
 )
+from omnimarket.nodes.node_pr_landing_decision_compute.models.model_landing_merged_tree import (
+    ModelLandingMergedTreeFact,
+)
 from omnimarket.nodes.node_pr_landing_decision_compute.models.model_landing_state import (
     CAUSE_KEY_PATTERN,
     KEY_PATTERN,
@@ -308,6 +311,15 @@ class ModelLandingPrFacts(BaseModel):
             "Only a run on this exact head carrying the current attempt's identity "
             "counts; a pass lets the head merge, a failing, running, missing or "
             "superseded one holds it with its own reason. Absent: decided as before."
+        ),
+    )
+    merged_tree: ModelLandingMergedTreeFact | None = Field(
+        default=None,
+        description=(
+            "What the PR changes against what merged into its base since its merge-base (OMN-21877). A shared "
+            "affected area holds the head until a passing merged-tree check names this head and the current base "
+            "head. Absent: decided as before, unless policy.merged_tree_read_expected, which holds it as "
+            "merged_tree_unread."
         ),
     )
     lab_line: ModelLandingLabLineFact | None = Field(
@@ -632,6 +644,19 @@ class ModelLandingPolicy(BaseModel):
             "review_status_unread: it is never merged unread. True by default, so a tick whose facts source "
             "does not read the fable-review-gate statuses holds every new-work head instead of merging it; set "
             "False only for a facts source that is known to read none."
+        ),
+    )
+    whole_repo_invariant_tests: tuple[str, ...] = Field(
+        default=("tests/test_handler_routing_boot_resolvable.py",),
+        description=(
+            "OMN-21877: whole-repo invariant tests the merged-tree check always runs, whatever either side selects."
+        ),
+    )
+    merged_tree_read_expected: bool = Field(
+        default=False,
+        description=(
+            "OMN-21877: the snapshot step reads the merged-tree fact of every PR, so a PR with none is held as "
+            "merged_tree_unread. False until the snapshot reads the fact."
         ),
     )
     downstream_gate_repos: tuple[str, ...] = Field(
