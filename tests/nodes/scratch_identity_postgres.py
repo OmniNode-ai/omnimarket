@@ -213,6 +213,22 @@ async def scratch_identity_database(
         await admin.close()
 
 
+@asynccontextmanager
+async def scratch_empty_database() -> AsyncIterator[str]:
+    """A fresh database with no tables; yields its DSN, drops it on exit."""
+    admin_dsn = await _admin_dsn()
+    database = f"scratch_{uuid4().hex}"
+    admin = await asyncpg.connect(admin_dsn)
+    try:
+        await admin.execute(f'CREATE DATABASE "{database}"')
+        try:
+            yield _with_database(admin_dsn, database)
+        finally:
+            await admin.execute(f'DROP DATABASE "{database}" WITH (FORCE)')
+    finally:
+        await admin.close()
+
+
 async def add_tenant(
     dsn: str, *, state: str = "active", slug: str | None = None
 ) -> UUID:

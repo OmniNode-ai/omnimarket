@@ -78,6 +78,15 @@ db_io:
       migration: src/omnimarket/nodes/node_projection_delegation/migrations/0044_restore_delegation_shadow_comparisons.sql
       access: read_write
       role: shadow_comparisons_projection_table
+    # OMN-27064: the tenant-keyed inference-response projection table. Its
+    # predecessor migration 0000z alters it by literal name, so the OMN-15361
+    # application SQL gate needs exactly one ownership declaration for it.
+    - name: projection_delegation_inference_response_text
+      database_ref: application
+      schema: public
+      migration: src/omnimarket/nodes/node_projection_delegation_inference_response/migrations/0001_create_projection_delegation_inference_response_text.sql
+      access: read_write
+      role: projection_delegation_inference_response_text_projection_table
     - name: savings_estimates
       database_ref: application
       schema: public
@@ -1893,6 +1902,29 @@ relation_evidence:
       defines correlation_id as the unique idempotency key, and grants the
       physical relation to tenant_projection_writer. That database grant role
       is an access principal, not this relation's ownership declaration.
+  - name: projection_delegation_inference_response_text
+    kind: table
+    database_ref: application
+    schema: public
+    domain: TENANT
+    owner_declaration: service:omnimarket_projection_migration_runner
+    producer: src/omnimarket/nodes/node_projection_delegation_inference_response/handlers/handler_projection_delegation_inference_response.py
+    readers:
+      - src/omnimarket/nodes/node_projection_delegation_inference_response/handlers/handler_projection_delegation_inference_response.py
+    writers:
+      - src/omnimarket/nodes/node_projection_delegation_inference_response/handlers/handler_projection_delegation_inference_response.py
+    authoritative_sources:
+      - src/omnimarket/nodes/node_projection_delegation_inference_response/migrations/0001_create_projection_delegation_inference_response_text.sql
+      - src/omnimarket/nodes/node_projection_delegation_inference_response/migrations/0002_inference_response_text_tenant_rekey.sql
+    tenant_identity_column: tenant_id
+    canonical_policy_name: tenant_isolation
+    deduplication_key_columns: [singleton_key]
+    authorization_dependency_columns: [tenant_id]
+    write_eligibility_dependency_columns: [tenant_id]
+    classification_evidence: >-
+      node_projection_delegation_inference_response tenant projection table:
+      one latest-inference-response row per tenant, keyed by singleton_key =
+      tenant_id since migration 0002 (OMN-14894).
   - name: savings_estimates
     kind: table
     database_ref: application
