@@ -159,3 +159,12 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_hook_install_emission_compute tests/nodes/node_hook_install_silence_alert_effect tests/ci/test_queue_run_once_omn19998.py tests/ci/test_sibling_core_pin_pair_omn17427.py tests/ci/test_infra_pin_aa87c2dd6abe_work_contracts_omn23865.py tests/nodes/test_work_contract_pins_current.py -q --no-cov
     cwd: .
+- id: dod-omn26658-reader-identity-under-pinned-infra
+  description: Runs the bus-session reader lane resolution tests under the pinned omnibase_infra, where the lane identity is read from the process environment; the reader names the mapping's identity there for the call and puts each name back after.
+  source: manual
+  binds_ac:
+  - AC4
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/unit/nodes/node_work_ledger_reader_effect/test_reader_bus_session_lane_resolution_omn24562.py -q --no-cov
+    cwd: .
