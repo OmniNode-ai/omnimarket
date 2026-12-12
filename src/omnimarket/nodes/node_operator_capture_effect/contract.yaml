@@ -62,6 +62,14 @@ runtime_dispatch:
     - path: src/omnimarket/work_ledger_bus/cli.py
   terminal_events:
     success: "onex.evt.omnimarket.operator-capture-recorded.v1"
+# OMN-27481 (RC.3): every prompt gets raw ledger rows (kind=raw, part=n/m over the row cap);
+# captures.jsonl is derived from ledger rows and is never a source; a prompt that cannot
+# append is dead-lettered after this many tries with a FRICTION row.
+captures_projection:
+  mode: derived
+  source: ledger_rows
+quote_cap: row_limit
+dead_letter_after_attempts: 3
 consumed_events:
   - event_type: ModelOperatorPromptRecord
     topic: onex.cmd.omniintelligence.content-captured.v1

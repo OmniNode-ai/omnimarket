@@ -124,8 +124,9 @@ def test_a_decision_and_an_ask_become_two_rows_with_words_session_and_drift(
     assert _ingest(root) is not None
     append = FakeLedger()
     result = _process(root, ledger, _delegate(), append)
-    assert (result.processed, result.rows_appended, result.pending) == (1, 2, 0)
-    decision, ask = append.rows
+    assert (result.processed, result.rows_appended, result.pending) == (1, 3, 0)
+    raw, decision, ask = append.rows
+    assert "kind=raw" in raw
     assert "kind=decision" in decision
     assert '"There should be no cloud work in M4."' in decision
     assert (
@@ -166,8 +167,10 @@ def test_a_model_outage_still_records_through_the_fallback(
     _ingest(root)
     append = FakeLedger()
     result = _process(root, ledger, _delegate(None), append)
-    assert result.rows_appended == 2
-    assert all("classifier=heuristic" in row for row in append.rows)
+    assert result.rows_appended == 3
+    assert all(
+        "classifier=heuristic" in row for row in append.rows if "kind=raw" not in row
+    )
 
 
 def test_a_failed_append_keeps_the_prompt_and_the_retry_writes_no_row_twice(
@@ -183,9 +186,10 @@ def test_a_failed_append_keeps_the_prompt_and_the_retry_writes_no_row_twice(
     append.fail_after = None
     delegate = _delegate()
     second = _process(root, ledger, delegate, append)
-    assert (second.rows_appended, second.pending, second.processed) == (2, 0, 1)
+    assert (second.rows_appended, second.pending, second.processed) == (3, 0, 1)
     assert delegate.calls == []
     assert [("kind=decision" in r, "kind=ask" in r) for r in append.rows] == [
+        (False, False),
         (True, False),
         (False, True),
     ]
@@ -287,11 +291,12 @@ def test_a_crash_before_the_append_resumes_from_the_plan_without_reclassifying(
     resumed = FakeLedger()
     delegate = _delegate()
     result = _process(root, ledger, delegate, resumed)
-    assert (result.processed, result.rows_appended, result.pending) == (1, 2, 0)
+    assert (result.processed, result.rows_appended, result.pending) == (1, 3, 0)
     assert delegate.calls == []
     assert resumed.calls == 1
-    assert "kind=decision" in resumed.rows[0]
-    assert "kind=ask" in resumed.rows[1]
+    assert "kind=raw" in resumed.rows[0]
+    assert "kind=decision" in resumed.rows[1]
+    assert "kind=ask" in resumed.rows[2]
 
 
 @pytest.mark.parametrize(("exit_code", "landed"), [(0, True), (78, True), (65, False)])

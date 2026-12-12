@@ -1,0 +1,39 @@
+schema_version: 1.0.0
+ticket_id: OMN-27481
+title: "Operator capture is lossless, every prompt gets a raw ledger row, and captures.jsonl becomes a projection of ledger rows"
+summary: "node_operator_capture_compute builds raw multipart rows and reads captures since a time; node_operator_capture_effect writes a raw row per prompt (chat included), derives captures.jsonl from ledger rows and dead-letters a prompt after dead_letter_after_attempts failed appends."
+delivers: [AC1]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn27481-lossless-capture
+    statement: Every operator prompt is written whole as raw ledger rows, the reader verb joins them verbatim, captures.jsonl is derived from ledger rows, and a prompt that cannot append is dead-lettered after the configured tries.
+    acceptance:
+      - id: AC1
+        statement: "AC1: every prompt id in captures.jsonl has exactly one head row and each continuation part once; a 9,000 character prompt with a rule in its last sentence round-trips verbatim through the reader verb; a chat prompt has a raw row; deleting captures.jsonl and re-deriving it yields identical lines -- falsifier: uv run pytest -k \"captures_are_a_projection or long_prompt_round_trips_verbatim or chat_prompt_has_a_raw_row or dead_letter_after_configured_attempts\""
+evidence_requirements:
+  - kind: tests
+    description: The lossless capture tests pass at the pushed head.
+    command: uv run --frozen pytest tests/unit/nodes/node_operator_capture_effect/test_operator_capture_lossless_omn27481.py -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn27481-lossless-capture
+    description: 'A 9,000 character prompt whose last sentence is a rule, with a pipe, quotes and a line break in it, becomes raw rows of at most 2,000 characters with one head row, round-trips verbatim through the capture reader, a chat prompt has a raw row, captures.jsonl re-derived from ledger rows is identical, and a prompt is dead-lettered after 3 failed appends (and after 1 when configured).'
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_operator_capture_effect/test_operator_capture_lossless_omn27481.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn27481-integration-proof
+    description: On a lab host, at the pushed sha, the lossless capture tests pass outside the lane's own tree. It binds no acceptance criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27481 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_operator_capture_effect/test_operator_capture_lossless_omn27481.py -q --no-cov -n 0 -p no:randomly
+        cwd: .

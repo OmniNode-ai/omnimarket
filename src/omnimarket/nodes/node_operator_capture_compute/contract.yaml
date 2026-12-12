@@ -13,6 +13,8 @@
 #                        model's answer when it is valid whole, else the
 #                        deterministic fallback; machine injections -> none
 #   build_capture_rows   items -> one ledger STATUS row each, verbatim words
+#   build_raw_rows       one prompt -> raw ledger rows, part=n/m over the row cap (OMN-27481)
+#   read_captures_since  ledger rows + a time -> every operator capture since, verbatim
 #   detect_ruling_drift  a decision -> the earlier rulings it re-rules
 #   fold_open_asks       ledger rows -> open asks and the digest
 #   promote_operator_words  items + the reply they answered -> one RULING,
@@ -55,6 +57,14 @@ handler_routing:
       handler:
         name: "HandlerCaptureRows"
         module: "omnimarket.nodes.node_operator_capture_compute.handlers.handler_capture_rows"
+    - operation: "build_raw_rows"
+      handler:
+        name: "HandlerRawRows"
+        module: "omnimarket.nodes.node_operator_capture_compute.handlers.handler_raw_rows"
+    - operation: "read_captures_since"
+      handler:
+        name: "HandlerCapturesRead"
+        module: "omnimarket.nodes.node_operator_capture_compute.handlers.handler_captures_read"
     - operation: "detect_ruling_drift"
       handler:
         name: "HandlerRulingDrift"

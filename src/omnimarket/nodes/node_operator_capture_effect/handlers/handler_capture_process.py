@@ -15,7 +15,10 @@ first, for each prompt in the inbox:
    inbox MSG (node_operator_capture_compute's promote_operator_words, joined to the session's
    assistant reply before the prompt), planned and appended with the capture rows (OMN-19513);
 6. only when every row is appended is the prompt removed from the inbox and its record written
-   to ``captures.jsonl``. A failed append leaves the prompt in the inbox for the next run, which
+   to ``captures.jsonl``, a projection derived from the ledger rows. Every prompt, chat
+   included, first gets raw rows (``kind=raw``, ``part=n/m`` over the row cap). A failed append
+   is counted; after ``dead_letter_after_attempts`` the record moves to ``dead-letter/`` with a
+   FRICTION row. A failed append leaves the prompt in the inbox for the next run, which
    is the session-start digest's pending count until it clears.
 """
 
@@ -23,6 +26,7 @@ from __future__ import annotations
 
 import hashlib
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 from omnimarket.models.operator_capture import (
@@ -30,6 +34,7 @@ from omnimarket.models.operator_capture import (
     ModelCaptureProcessRequest,
     ModelCaptureProcessResult,
     ModelCaptureRowsRequest,
+    ModelRawRowsRequest,
     ModelRulingDrift,
     ModelRulingDriftRequest,
     ModelUtterance,
@@ -40,6 +45,9 @@ from omnimarket.models.operator_capture import (
 from omnimarket.nodes.node_operator_capture_compute.handlers.handler_capture_rows import (
     STAMP_FORMAT,
     HandlerCaptureRows,
+)
+from omnimarket.nodes.node_operator_capture_compute.handlers.handler_raw_rows import (
+    HandlerRawRows,
 )
 from omnimarket.nodes.node_operator_capture_compute.handlers.handler_ruling_drift import (
     HandlerRulingDrift,
@@ -126,7 +134,7 @@ class HandlerCaptureProcess:
                 rows = tuple(_restamp(str(r), stamp) for r in planned)
                 classification = None
             elif is_machine_injection(text):
-                capture_store.record_capture(
+                capture_store.record_machine(
                     root,
                     {**record, "capture_id": utterance.capture_id, "status": "machine"},
                 )
@@ -135,7 +143,9 @@ class HandlerCaptureProcess:
                 processed += 1
                 continue
             else:
-                classification, rows = self._classify(request, utterance, prior_cache)
+                classification, rows = self._classify(
+                    request, utterance, prior_cache, str(record.get("prompt_id") or "")
+                )
             remaining = list(rows)
             failed = False
             if not isinstance(planned, list):
@@ -159,20 +169,14 @@ class HandlerCaptureProcess:
                     capture_store.rewrite_pending(path, record)
             if failed:
                 record["rows_planned"] = remaining
+                record["attempts"] = int(record.get("attempts", 0)) + 1
                 record.setdefault("classification", _summary(classification))
-                capture_store.rewrite_pending(path, record)
+                if record["attempts"] >= request.dead_letter_after_attempts:
+                    errors.append(self._dead_letter(request, path, record, utterance))
+                else:
+                    capture_store.rewrite_pending(path, record)
                 continue
-            summary = _summary(classification) or record.get("classification") or {}
-            capture_store.record_capture(
-                root,
-                {
-                    **{k: v for k, v in record.items() if k != "rows_planned"},
-                    "capture_id": utterance.capture_id,
-                    "status": "recorded",
-                    "classification": summary,
-                    "rows": list(rows),
-                },
-            )
+            capture_store.record_capture(root, rows)
             path.unlink(missing_ok=True)
             processed += 1
         return ModelCaptureProcessResult(
@@ -183,11 +187,34 @@ class HandlerCaptureProcess:
             errors=tuple(errors),
         )
 
+    def _dead_letter(
+        self,
+        request: ModelCaptureProcessRequest,
+        path: Path,
+        record: dict[str, Any],
+        utterance: ModelUtterance,
+    ) -> str:
+        """Move a prompt that failed its last allowed append out of the inbox, with a FRICTION row."""
+        stamp = (self._now or datetime.now(UTC)).strftime(STAMP_FORMAT)
+        friction = (
+            f"{stamp} | FRICTION | lane=operator-capture | existing={request.friction_existing} "
+            f"| class=capture-dead-letter | cost=~0.1 lane-hours per stuck prompt | "
+            f"capture {utterance.capture_id} moved to dead-letter after "
+            f"{record['attempts']} failed appends"
+        )
+        ok, detail = self._append(friction)
+        record["friction_row"] = None if ok else friction
+        capture_store.dead_letter(request.store_dir, path, record)
+        return f"{path.name}: dead-lettered after {record['attempts']} attempts" + (
+            "" if ok else f" (FRICTION row not appended: {detail})"
+        )
+
     def _classify(
         self,
         request: ModelCaptureProcessRequest,
         utterance: ModelUtterance,
         prior_cache: list[tuple[str, ...]],
+        prompt_id: str,
     ) -> tuple[ModelUtteranceClassification, tuple[str, ...]]:
         answer = (
             self._delegate(build_classify_prompt(utterance.text), RESPONSE_CONTRACT)
@@ -215,7 +242,19 @@ class HandlerCaptureProcess:
                         )
                     )
         stamp = self._now or datetime.now(UTC)
-        rows = (
+        raw = (
+            HandlerRawRows()
+            .handle(
+                ModelRawRowsRequest(
+                    utterance=utterance,
+                    prompt_id=prompt_id or utterance.capture_id,
+                    stamp=stamp,
+                    row_cap_chars=request.row_cap_chars,
+                )
+            )
+            .rows
+        )
+        classified = (
             HandlerCaptureRows()
             .handle(
                 ModelCaptureRowsRequest(
@@ -227,7 +266,8 @@ class HandlerCaptureProcess:
             )
             .rows
         )
-        if request.promotion_lane and rows:
+        rows = raw + classified
+        if request.promotion_lane and classified:
             # The operator's words also become a RULING, an OPERATOR-CONSENT or an inbox MSG
             # to the orchestrator, planned with the capture rows so a crash writes none twice.
             promotion = HandlerWordsPromotion().handle(

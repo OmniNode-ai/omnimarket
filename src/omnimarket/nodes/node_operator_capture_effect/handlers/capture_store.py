@@ -15,7 +15,9 @@ Layout under the store directory (``ONEX_OPERATOR_CAPTURE_DIR``, else
   so a redelivered record is taken in once;
 * ``replies/<session>.json``: the session's last few assistant replies with the time each was
   taken in, so a prompt is joined to the reply it answered (OMN-19513);
-* ``captures.jsonl``: one record per processed prompt (text, classification, rows written);
+* ``captures.jsonl``: a projection derived from ledger rows (raw and classified), never a source;
+* ``dead-letter/``: inbox records whose append failed ``dead_letter_after_attempts`` times;
+* ``machine.jsonl``: machine injections taken out of the inbox;
 * ``pushed.json``: which overdue asks were pushed on which day;
 * ``lock``: the fcntl lock one worker holds while it processes the inbox.
 """
@@ -34,6 +36,11 @@ from collections.abc import Iterator, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+
+from omnimarket.models.operator_capture import ModelCapturesReadRequest
+from omnimarket.nodes.node_operator_capture_compute.handlers.handler_captures_read import (
+    HandlerCapturesRead,
+)
 
 STORE_ENV = "ONEX_OPERATOR_CAPTURE_DIR"
 _SAFE = re.compile(r"[^A-Za-z0-9_.-]")
@@ -123,8 +130,13 @@ def ingest(
         "origin_event": origin_event,
         "transcript_path": transcript_path,
         "digest": digest,
+        "prompt_id": prompt_id,
     }
-    path = root / "inbox" / f"{stamp}-{os.getpid()}-{secrets.token_hex(3)}.json"
+    # Same-second prompts sort by prompt id, the order the projection derived from ledger rows uses.
+    tiebreak = _SAFE.sub("_", prompt_id or digest)
+    path = (
+        root / "inbox" / f"{stamp}-{tiebreak}-{os.getpid()}-{secrets.token_hex(3)}.json"
+    )
     _atomic_write(path, json.dumps(record, ensure_ascii=False))
     _append_line(root / "sessions" / f"{_SAFE.sub('_', session_id)}.digests", digest)
     return path
@@ -187,10 +199,98 @@ def rewrite_pending(path: Path, record: Mapping[str, Any]) -> None:
     _atomic_write(path, json.dumps(dict(record), ensure_ascii=False, default=str))
 
 
-def record_capture(root: Path, record: Mapping[str, Any]) -> None:
+def record_machine(root: Path, record: Mapping[str, Any]) -> None:
+    """A machine injection, kept apart: ``captures.jsonl`` holds only what ledger rows hold."""
     _append_line(
-        root / "captures.jsonl", json.dumps(record, ensure_ascii=False, default=str)
+        root / "machine.jsonl", json.dumps(record, ensure_ascii=False, default=str)
     )
+
+
+def _classification_from_rows(rows: list[dict[str, str]]) -> dict[str, Any]:
+    items: list[dict[str, Any]] = []
+    classifier = "heuristic"
+    for cells in rows:
+        classifier = cells.get("classifier", classifier).split(":")[0]
+        if "item" not in cells or "kind" not in cells:
+            continue
+        items.append(
+            {
+                "item_id": cells["item"],
+                "kind": cells["kind"],
+                "quote": cells["words"],
+                "subject": cells.get("subject", ""),
+                "confidence": float(cells.get("confidence", "0") or 0),
+            }
+        )
+    return {"origin": "human", "classifier": classifier, "items": items}
+
+
+def derive_captures(rows: tuple[str, ...]) -> list[str]:
+    """The ``captures.jsonl`` lines, a function of ledger rows alone (OMN-27481, RC.3)."""
+    captures = (
+        HandlerCapturesRead()
+        .handle(
+            ModelCapturesReadRequest(rows=rows, since=datetime.min.replace(tzinfo=UTC))
+        )
+        .captures
+    )
+    classified: dict[str, list[dict[str, str]]] = {}
+    for row in rows:
+        cells = row.split(" | ")
+        if len(cells) < 4 or cells[1] != "STATUS" or "kind=raw" in cells:
+            continue
+        parsed: dict[str, str] = {}
+        for cell in cells[2:-1]:
+            key, _, value = cell.partition("=")
+            parsed[key] = value
+        last = cells[-1]
+        if (
+            parsed.get("lane") == "operator-capture"
+            and "capture" in parsed
+            and last.startswith('"')
+        ):
+            parsed["words"] = last.strip('"')
+            classified.setdefault(parsed["capture"], []).append(parsed)
+    return [
+        json.dumps(
+            {
+                "capture_id": c.capture_id,
+                "prompt_id": c.prompt_id,
+                "session_id": c.session_id,
+                "source": c.source,
+                "received_at": c.said.isoformat(),
+                "text": c.text,
+                "status": "recorded",
+                "complete": c.complete,
+                "classification": _classification_from_rows(
+                    classified.get(c.capture_id, [])
+                ),
+            },
+            ensure_ascii=False,
+            sort_keys=True,
+        )
+        for c in captures
+    ]
+
+
+def rebuild_captures(root: Path, rows: tuple[str, ...]) -> None:
+    """Write ``captures.jsonl`` again from ledger rows; deleting the file loses nothing."""
+    lines = derive_captures(rows)
+    _atomic_write(root / "captures.jsonl", "".join(f"{line}\n" for line in lines))
+
+
+def record_capture(root: Path, rows: tuple[str, ...]) -> None:
+    """Add the lines the ``rows`` of one just-appended prompt derive to ``captures.jsonl``."""
+    for line in derive_captures(rows):
+        _append_line(root / "captures.jsonl", line)
+
+
+def dead_letter(root: Path, path: Path, record: Mapping[str, Any]) -> Path:
+    """Move an inbox record that cannot append to ``dead-letter/``, out of the retry loop."""
+    target = root / "dead-letter" / path.name
+    _atomic_write(target, json.dumps(dict(record), ensure_ascii=False, default=str))
+    path.unlink(missing_ok=True)
+    return target
 
 
 def read_pushed(root: Path) -> dict[str, str]:
@@ -228,11 +328,15 @@ def worker_lock(root: Path) -> Iterator[bool]:
 
 __all__ = [
     "STORE_ENV",
+    "dead_letter",
+    "derive_captures",
     "ingest",
     "pending",
     "read_pending",
     "read_pushed",
+    "rebuild_captures",
     "record_capture",
+    "record_machine",
     "remember_reply",
     "reply_before",
     "rewrite_pending",
