@@ -2,6 +2,8 @@ schema_version: 1.0.0
 ticket_id: OMN-26609
 title: dev work-ledger answerer times out at about 121 s, so the pr-create duplicate guard reads unchecked and every lane's PR create is refused
 summary: The work-ledger query request carries its caller's deadline and the answerer drops a request whose deadline has passed without touching the store; the claims reader stamps the deadline it will wait to; the lab alarm's broker lag condition alarms on a watched group's lag above a declared ceiling, with the bound and the owner as overlay data.
+delivers:
+- AC5
 is_seam_ticket: false
 interface_change: true
 interfaces_touched:
