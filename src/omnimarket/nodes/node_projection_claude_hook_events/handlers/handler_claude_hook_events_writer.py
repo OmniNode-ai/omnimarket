@@ -77,16 +77,18 @@ _INSERT_EVENT = f"""
         source_topic, goal_id, parent_goal_id, lane, model, host, exit_code,
         guard, refusal_reason, input_tokens, output_tokens,
         cache_creation_input_tokens, cache_read_input_tokens,
-        assistant_message_count, producer_seq, ingested_at
+        assistant_message_count, producer_seq, actor, ingested_at
     )
     VALUES (
         $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14,
         $15, $16, $17, $18::jsonb, $19, $20, $21, $22, $23, $24, $25, $26,
-        $27, $28, $29, $30, $31, $32, $33, $34, NOW()
+        $27, $28, $29, $30, $31, $32, $33, $34, $35, NOW()
     )
     ON CONFLICT (event_id) DO UPDATE SET
-        producer_seq = EXCLUDED.producer_seq
-    WHERE existing.producer_seq IS NULL AND EXCLUDED.producer_seq IS NOT NULL
+        producer_seq = COALESCE(existing.producer_seq, EXCLUDED.producer_seq),
+        actor = COALESCE(existing.actor, EXCLUDED.actor)
+    WHERE (existing.producer_seq IS NULL AND EXCLUDED.producer_seq IS NOT NULL)
+       OR (existing.actor IS NULL AND EXCLUDED.actor IS NOT NULL)
     RETURNING event_id, projection_cursor, ingested_at,
               (xmax = 0) AS event_inserted
 """
@@ -194,6 +196,7 @@ def _event_params(row: ModelClaudeHookEventRow) -> tuple[Any, ...]:
         row.cache_read_input_tokens,
         row.assistant_message_count,
         row.producer_seq,
+        row.actor,
     )
 
 
