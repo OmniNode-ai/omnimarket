@@ -749,11 +749,11 @@ dod_evidence:
   description: A working customer prompt hook retires the earlier registration. A failed
     recheck preserves user settings and reports incomplete rollback. Failed migration
     restores the saved switch even under a shell override. These isolated cases require
-    the packaged customer assets and the Claude CLI for local plugin management.
+    the packaged customer assets and the Claude CLI for local plugin management, which
+    the hosted verifier does not install. Its scope is the local Done gate, so hosted
+    verification skips it, and AC6 is bound by dod-omn23413-ac6-plugins-hooks above.
   source: manual
-  execution_scope: hosted_and_local
-  binds_ac:
-  - AC6
+  execution_scope: local_done_gate
   checks:
   - check_type: test_passes
     check_value: >-
