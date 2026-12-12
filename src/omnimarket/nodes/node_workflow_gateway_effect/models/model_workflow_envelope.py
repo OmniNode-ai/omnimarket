@@ -174,6 +174,8 @@ class ModelWorkflowReceipt(BaseModel):
     route: str | None = None
     provider: str | None = None
     credential_source: Literal["customer_key", "house", "none"] | None = None
+    cost_usd: float | None = None
+    cost_measurement_source: str = "no_cost_model"
     result_content: str | None
     terminal_failure_class: str | None
     terminal_failure_code: str | None
