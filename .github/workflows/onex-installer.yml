@@ -78,6 +78,8 @@ jobs:
             -p no:cacheprovider -q -rs tests/ci/test_omninode_onex_install_sh_omn25070.py
       - name: The guide's install line builds nothing and never calls git (OMN-25070 AC1, AC2)
         shell: bash
+        env:
+          ONEX_TEST_GUIDE_URL: https://dev.omninode.ai/docs/install
         run: |
           wheel="$(ls "$RUNNER_TEMP"/onex-wheel/omninode_onex-*.whl)"
           market="$(ls "$RUNNER_TEMP"/onex-wheel/omnimarket-*.whl)"
@@ -132,6 +134,8 @@ jobs:
             -p no:cacheprovider -q -rs tests/ci/test_omninode_onex_install_sh_omn25070.py
       - name: The guide's install line builds nothing and never calls git (OMN-25070 AC1, AC2)
         shell: bash
+        env:
+          ONEX_TEST_GUIDE_URL: https://dev.omninode.ai/docs/install
         run: |
           wheel="$(ls "$RUNNER_TEMP"/onex-wheel/omninode_onex-*.whl)"
           market="$(ls "$RUNNER_TEMP"/onex-wheel/omnimarket-*.whl)"
@@ -186,6 +190,8 @@ jobs:
             -p no:cacheprovider -q -rs tests/ci/test_omninode_onex_install_sh_omn25070.py
       - name: The guide's install line builds nothing and never calls git (OMN-25070 AC1, AC2)
         shell: bash
+        env:
+          ONEX_TEST_GUIDE_URL: https://dev.omninode.ai/docs/install
         run: |
           wheel="$(ls "$RUNNER_TEMP"/onex-wheel/omninode_onex-*.whl)"
           market="$(ls "$RUNNER_TEMP"/onex-wheel/omnimarket-*.whl)"

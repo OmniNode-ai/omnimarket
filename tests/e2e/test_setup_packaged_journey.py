@@ -33,6 +33,7 @@ import sys
 import tarfile
 import threading
 import time
+import urllib.request
 import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -651,6 +652,29 @@ def test_dashboard_observation_rejects_changed_current_tenant(
         worker.join(timeout=5)
 
 
+def _console_scripts(prefix: Path) -> set[str]:
+    """Every console script a distribution installed at `prefix` declares."""
+    site = next(prefix.glob("lib/python*/site-packages"))
+    return {
+        entry.name
+        for dist in importlib_metadata.distributions(path=[str(site)])
+        for entry in dist.entry_points
+        if entry.group == "console_scripts"
+    }
+
+
+def _resolved_on_path(path: str, names: set[str], cwd: Path) -> set[str]:
+    """The names a shell with PATH=`path` resolves to a command."""
+    resolved = set()
+    for name in sorted(names):
+        done = _run(
+            ["/bin/sh", "-c", 'command -v "$1"', "sh", name], {"PATH": path}, cwd
+        )
+        if done.returncode == 0 and done.stdout.strip():
+            resolved.add(name)
+    return resolved
+
+
 @pytest.mark.release_proof
 def test_customer_launchers_only(tmp_path: Path) -> None:
     """AC2: `uv tool install omninode-onex` puts exactly onex on PATH.
@@ -703,6 +727,11 @@ def test_customer_launchers_only(tmp_path: Path) -> None:
     version = wheel.name.split("-")[1]
     launchers, bin_dir = install(f"omninode-onex=={version}", "customer")
     assert launchers == {"onex"}, launchers
+    # Through PATH, as a customer's shell finds commands: of every console script
+    # the installed distributions declare, the install's PATH entry resolves onex only.
+    declared = _console_scripts(bin_dir.parent / "tools" / "omninode-onex")
+    assert declared - {"onex"}, "no other console script to keep off PATH"
+    assert _resolved_on_path(str(bin_dir), declared, tmp_path) == {"onex"}
     ran = _run(
         [str(bin_dir / "onex"), "--version"],
         {
@@ -726,9 +755,11 @@ def test_customer_launchers_only(tmp_path: Path) -> None:
     )
     assert listed.returncode == 0, listed.stdout + listed.stderr
 
-    control, _ = install("omnibase-core", "control")
+    control, control_bin = install("omnibase-core", "control")
     assert control, control
     assert "onex" not in control, control
+    # The PATH read sees launchers when there are some.
+    assert _resolved_on_path(str(control_bin), control, tmp_path) == control
 
 
 # --------------------------------------------------------------------------
@@ -736,10 +767,54 @@ def test_customer_launchers_only(tmp_path: Path) -> None:
 #
 # The line exactly as the install guide prints it on its /docs/install page.
 _AC1_GUIDE_LINE = "uv tool install --python 3.12 --no-build omninode-onex@latest"
+# The published page the line is read from on the launch platforms; without it
+# the test falls back to _AC1_GUIDE_LINE, which a complete run refuses.
+_AC1_GUIDE_URL_ENV = "ONEX_TEST_GUIDE_URL"
+_AC1_GUIDE_PATTERN = re.compile(
+    r"uv tool install [^<>\"'\n\\]*--no-build[^<>\"'\n\\]*omninode-onex@latest"
+)
 # A transitive dependency that nothing in the closure caps or pins (read on
 # omninode-onex 0.0.4: python-dateutil needs six, unbounded). If a release ever
 # caps it, the control below stops reaching the stub and fails saying so.
 _AC1_SOURCE_ONLY = "six"
+
+
+def _ac1_guide_line_in(page: str) -> str:
+    """The one --no-build install line the guide page shows; any other count fails."""
+    found = sorted(set(_AC1_GUIDE_PATTERN.findall(page)))
+    if len(found) != 1:
+        raise AssertionError(
+            f"the guide page shows {len(found)} --no-build install lines: {found}"
+        )
+    return found[0]
+
+
+def _ac1_guide_line() -> str:
+    """The guide's install line as the published page prints it."""
+    url = os.environ.get(_AC1_GUIDE_URL_ENV)
+    if not url:
+        if os.environ.get("ONEX_E2E_REQUIRE_COMPLETE") == "1":
+            pytest.fail(
+                f"AC1 runs the line the guide page prints; set {_AC1_GUIDE_URL_ENV}"
+            )
+        return _AC1_GUIDE_LINE
+    with urllib.request.urlopen(url, timeout=30) as response:
+        page = response.read().decode("utf-8", "replace")
+    return _ac1_guide_line_in(page)
+
+
+def test_ac1_guide_line_is_read_from_the_page() -> None:
+    """The extraction finds the one --no-build line and refuses none or two."""
+    page = (
+        "<pre>uv tool install omninode-onex@latest</pre>"
+        f"<pre>{_AC1_GUIDE_LINE}</pre>"
+        f'<script>self.push("{_AC1_GUIDE_LINE}\\n")</script>'
+    )
+    assert _ac1_guide_line_in(page) == _AC1_GUIDE_LINE
+    with pytest.raises(AssertionError):
+        _ac1_guide_line_in("<pre>uv tool install omninode-onex@latest</pre>")
+    with pytest.raises(AssertionError):
+        _ac1_guide_line_in(page.replace("--python 3.12", "--python 3.13", 1))
 
 
 def _ac1_source_only_release(links: Path, name: str, sentinel: Path) -> None:
@@ -823,8 +898,11 @@ def test_no_git_install(tmp_path: Path) -> None:
     links.mkdir()
     # The candidate and the wheels built beside it, which it may pin before
     # they are on PyPI; every other distribution comes from PyPI.
+    clean_links = tmp_path / "clean-links"
+    clean_links.mkdir()
     for built_wheel in wheel.parent.glob("*.whl"):
         shutil.copy2(built_wheel, links / built_wheel.name)
+        shutil.copy2(built_wheel, clean_links / built_wheel.name)
     built = tmp_path / "BUILD_BACKEND_CALLED"
     _ac1_source_only_release(links, _AC1_SOURCE_ONLY, built)
     stubs = tmp_path / "stubs"
@@ -843,7 +921,9 @@ def test_no_git_install(tmp_path: Path) -> None:
     assert git_calls.read_text().strip() == "--version", "the git stub is not on PATH"
     git_calls.unlink()
 
-    def run_line(line: str, name: str) -> tuple[subprocess.CompletedProcess[str], Path]:
+    def run_line(
+        line: str, name: str, index: Path = links
+    ) -> tuple[subprocess.CompletedProcess[str], Path]:
         home = tmp_path / name
         home.mkdir()
         argv = shlex.split(line)
@@ -855,7 +935,7 @@ def test_no_git_install(tmp_path: Path) -> None:
             "LANG": "C.UTF-8",
         }
         done = _run(
-            [uv, *argv[1:], "--find-links", str(links)],
+            [uv, *argv[1:], "--find-links", str(index)],
             environment,
             home,
             timeout=900,
@@ -868,8 +948,9 @@ def test_no_git_install(tmp_path: Path) -> None:
     # than the candidate would be installed in its place. The tested line pins
     # the candidate's version instead, and the files are compared with the
     # candidate wheel below.
-    assert _AC1_GUIDE_LINE.endswith("omninode-onex@latest"), _AC1_GUIDE_LINE
-    tested_line = _AC1_GUIDE_LINE.replace(
+    guide_line = _ac1_guide_line()
+    assert guide_line.endswith("omninode-onex@latest"), guide_line
+    tested_line = guide_line.replace(
         "omninode-onex@latest", f"omninode-onex=={candidate_version}"
     )
     guide, home = run_line(tested_line, "guide")
@@ -878,10 +959,14 @@ def test_no_git_install(tmp_path: Path) -> None:
     repositories = [p for p in home.rglob(".git") if p.is_dir()]
     assert not repositories, repositories
     if guide.returncode != 0:
-        # The criterion also allows stopping with the dependency named, but the
-        # line must give an onex that runs, so that outcome still fails here.
-        assert _AC1_SOURCE_ONLY in guide.stderr, guide.stderr
-        pytest.fail(f"the guide's line installed no onex: {guide.stderr[-2000:]}")
+        # AC1 allows stopping with the source-only dependency named. The line
+        # must still give an onex that runs, which a run from the same index
+        # without the source-only release shows.
+        assert _AC1_SOURCE_ONLY in guide.stdout + guide.stderr, guide.stderr[-2000:]
+        guide, home = run_line(tested_line, "guide-clean", clean_links)
+        assert guide.returncode == 0, guide.stderr[-2000:]
+        assert not git_calls.exists(), git_calls.read_text()
+        assert not [p for p in home.rglob(".git") if p.is_dir()]
     tools = home / ".local" / "share" / "uv" / "tools" / "omninode-onex"
     assert list(tools.rglob(f"omninode_onex-{candidate_version}.dist-info")), (
         f"the guide's line did not install the candidate {candidate_version}"
@@ -1089,6 +1174,46 @@ def _ac3_entry_problems(findings: list[ModelReleaseCandidateFinding]) -> list[st
     ]
 
 
+_AC3_OURS = re.compile(
+    r"^(omnibase|omnimarket|omninode|omniclaude|omnimemory|onex)", re.I
+)
+
+
+def _ac3_unmanifested(prefix: Path, named: set[str]) -> list[str]:
+    """OmniNode distributions installed at `prefix` that the manifest does not name.
+
+    Third-party dependencies are expected and never named; only our own
+    distributions must all be in the candidate manifest.
+    """
+    site = next(prefix.glob("lib/python*/site-packages"))
+    wanted = {n.lower().replace("_", "-") for n in named}
+    return sorted(
+        dist.metadata["Name"]
+        for dist in importlib_metadata.distributions(path=[str(site)])
+        if _AC3_OURS.match(dist.metadata["Name"])
+        and dist.metadata["Name"].lower().replace("_", "-") not in wanted
+    )
+
+
+def test_ac3_unmanifested_names_only_our_own_extra_distributions(
+    tmp_path: Path,
+) -> None:
+    """An OmniNode distribution outside the manifest is named; third-party ones are not."""
+    site = tmp_path / "lib" / "python3.12" / "site-packages"
+    for name, version in (
+        ("omnimarket", "1.0"),
+        ("omniclaude", "2.0"),
+        ("pydantic", "2.0"),
+    ):
+        info = site / f"{name}-{version}.dist-info"
+        info.mkdir(parents=True)
+        (info / "METADATA").write_text(
+            f"Metadata-Version: 2.1\nName: {name}\nVersion: {version}\n"
+        )
+    assert _ac3_unmanifested(tmp_path, {"omnimarket"}) == ["omniclaude"]
+    assert _ac3_unmanifested(tmp_path, {"omnimarket", "omniclaude"}) == []
+
+
 def _ac3_judge(
     prefix: Path,
     launcher: Path,
@@ -1121,6 +1246,8 @@ def _ac3_judge(
         findings, _, _ = verify_installed(manifest, overlay, str(prefix), str(launcher))
         problems.extend(_ac3_entry_problems(findings))
     published = {d.name: d for d in manifest.distributions}
+    for extra in _ac3_unmanifested(prefix, set(published)):
+        problems.append(f"{extra} is installed but not named in the candidate manifest")
     pins = {
         re.split(r"[=<>!~ ;\[]", r, maxsplit=1)[0].lower().replace("_", "-"): r
         for r in next(
@@ -1385,6 +1512,13 @@ def test_one_package_uv_and_pipx(tmp_path: Path) -> None:
     assert ran.returncode == 0, ran.stdout + ran.stderr
     assert ran.stdout.startswith("onex version "), ran.stdout
 
+    # Both tools take Python 3.11 as their default here.
+    default_env, default_home = home_env("defaults")
+    uv_default = _run([uv, "python", "find"], default_env, default_home)
+    assert Path(uv_default.stdout.strip()).resolve() == Path(python311).resolve(), (
+        uv_default.stdout + uv_default.stderr
+    )
+
     # pipx, the line as written with the candidate's links added to its pip
     # arguments, once through each backend: pip writes the pip launcher, uv the
     # pipx-uv one, so each launcher template is checked.
@@ -1403,6 +1537,17 @@ def test_one_package_uv_and_pipx(tmp_path: Path) -> None:
         f"pipx=={_AC3_PIPX_VERSION}",
         "pipx",
     ]
+    pipx_default = _run(
+        [*pipx, "environment", "--value", "PIPX_DEFAULT_PYTHON"],
+        default_env,
+        default_home,
+        timeout=300,
+    )
+    # pipx prints the versioned install path, uv the minor-version link to it.
+    assert (
+        Path(pipx_default.stdout.strip().splitlines()[0]).resolve()
+        == Path(python311).resolve()
+    ), pipx_default.stdout + pipx_default.stderr
     for backend in ("pip", "uv"):
         pipx_env, pipx_home = home_env(f"pipx-{backend}", PIPX_DEFAULT_BACKEND=backend)
         pipx_env.update(
@@ -1459,6 +1604,13 @@ def test_one_package_uv_and_pipx(tmp_path: Path) -> None:
         "pipx without --python 3.12 installed under the 3.11 default"
     )
     assert ">=3.12" in done.stdout + done.stderr, done.stdout + done.stderr
+    # pipx records the interpreter it chose; the refusal came from the 3.11 default.
+    pipx_log = "\n".join(
+        log.read_text()
+        for log in sorted((ctl_home / "pipx" / "logs").glob("cmd_*.log"))
+        if not log.name.endswith("_errors.log")
+    )
+    assert re.search(r"uv venv --python \S*python3\.11\b", pipx_log), pipx_log[-2000:]
 
     # Controls on the launcher owner, with repacked wheels of the same versions.
     core = next(p for p in candidate if p.name.startswith("omnibase_core-"))
