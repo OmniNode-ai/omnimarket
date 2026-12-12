@@ -37,6 +37,7 @@ NODE_DIR = Path(node_package.__file__).parent
 
 LOOPBACK = "postgresql://u:p@localhost:5432/x"
 SHARED = "postgresql://u:p@db.example.invalid:5432/x"
+TERMINAL_TOPIC = "onex.evt.omnimarket.work-ledger-history-import-completed.v1"
 
 
 @pytest.fixture
@@ -68,6 +69,14 @@ def test_plan_only_touches_no_database(ledger: Path) -> None:
         _expected(ledger),
     )
     assert importer.calls == []
+    assert (
+        result.log_line == f"history import: PLANNED planned_rows={_expected(ledger)}"
+    )
+
+
+def test_the_contract_names_the_completed_topic() -> None:
+    contract = (NODE_DIR / "contract.yaml").read_text()
+    assert f"terminal_event: {TERMINAL_TOPIC}" in contract
 
 
 def test_apply_refuses_without_dsn_env(ledger: Path) -> None:
