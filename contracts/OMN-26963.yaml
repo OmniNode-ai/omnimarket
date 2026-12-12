@@ -26,6 +26,10 @@ context:
       - label: AC1
         criterion_hash: "168072c1bf1870e4eab80016bf299e8a8b579606ffbecd017fbd649f85e9bccb"
         proposed_by: lane=q-gp26963trig-0545cx
+    dod-omn26963-stability-tick-no-route:
+      - label: AC1
+        criterion_hash: "168072c1bf1870e4eab80016bf299e8a8b579606ffbecd017fbd649f85e9bccb"
+        proposed_by: lane=q-redomnima7682-1105c
     dod-omn26963-ac2-ac3-pinned:
       - label: AC2
         criterion_hash: "9d627582ff2894adbbf577039b7fffb219a551aeedbe17ff591684c769cbf192"
@@ -152,9 +156,9 @@ dod_evidence:
         check_value: uv run pytest tests/unit/nodes/node_c16_check_trigger_effect/test_c16_topic_has_declared_consumer.py -q --no-cov -p no:cacheprovider
         cwd: .
   - id: dod-omn26963-stability-tick-no-route
-    description: "A runtime tick of the delegation check regression scan with no ledger route set raises nothing and records one refusal line an hour; a tick whose settings carry a route reads the ledger. Binds no criterion (it stops the stability runtime log flood that hid the C16 canary evidence). The no-route case fails at the merge base, where the tick raises LedgerRouteError on every tick."
+    description: "A runtime tick of the delegation check regression scan with no ledger route set raises nothing and records one refusal line an hour; a tick whose settings carry a route reads the ledger. Supports AC1: it stops the stability runtime log flood that hid the C16 canary evidence, so the scheduled C16 check can leave its reading. The no-route case fails at the merge base, where the tick raises LedgerRouteError on every tick."
     source: manual
-    execution_scope: local_done_gate
+    binds_ac: [AC1]
     checks:
       - check_type: test_passes
         check_value: uv run pytest tests/unit/test_regression_missing_ledger_route.py -q --no-cov -p no:randomly
