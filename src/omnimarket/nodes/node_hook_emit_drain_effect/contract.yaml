@@ -81,6 +81,7 @@ config:
 overlay:
   node: node_hook_emit_drain_effect
   roots_env: ONEX_SKILL_OVERLAY_ROOTS
+  required: false
 
 metadata:
   ticket: OMN-27480
