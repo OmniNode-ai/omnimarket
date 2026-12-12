@@ -215,7 +215,7 @@ def _read_store_record(
 
 
 def _declared_store(
-    overlay_id: str, environ: Mapping[str, str]
+    overlay_id: str, environ: Mapping[str, str], *, files: bool = True
 ) -> ProtocolOverlayStore | None:
     """The settings store the process's bootstrap declares, or ``None`` when it declares none (bootstrap mode).
 
@@ -229,7 +229,9 @@ def _declared_store(
     )
 
     try:
-        return resolve_declared_overlay_store(environ)
+        if files:
+            return resolve_declared_overlay_store(environ)
+        return resolve_declared_overlay_store(environ, bootstrap_overlay=False)
     except OSError:
         raise
     except (
@@ -275,6 +277,8 @@ def load_structured_overlay[ModelT: BaseModel](
     missing_message: str | None = None,
     store: OverlayStoreChoice = DECLARED_STORE,
     declared_only: bool = False,
+    files: bool = True,
+    default: ModelT | None = None,
 ) -> ModelT:
     """Validate an explicit document, the settings store's document, a pinned file, or the first overlay, in order.
 
@@ -288,6 +292,11 @@ def load_structured_overlay[ModelT: BaseModel](
 
     ``declared_only`` reads the file only from a root ``ONEX_SKILL_OVERLAY_ROOTS`` declares and refuses, by name, a copy under
     a root the resolver adds (OMN-27098).
+
+    ``files=False`` is the customer-path read (OMN-27465): the store is the only source after an explicit document, and
+    no overlay file, overlay root or overlay clone is opened. A store that holds no record of the overlay, or a
+    process that declares no store, yields ``default`` (the caller's own contract default) when one is given, else
+    raises :class:`NodeOverlayNotFoundError`. A store that does not answer still refuses.
 
     ``file_env`` names an environment variable containing a YAML file path. An
     unset or blank variable defers to ``<root>/<overlay_id>/overlay.yaml`` under
@@ -303,7 +312,7 @@ def load_structured_overlay[ModelT: BaseModel](
     """
     env = os.environ if environ is None else environ
     if explicit is None and store is DECLARED_STORE:
-        store = _declared_store(overlay_id, env)
+        store = _declared_store(overlay_id, env, files=files)
     if explicit is not None:
         raw = explicit
         source = f"explicit overlay {overlay_id}"
@@ -314,6 +323,13 @@ def load_structured_overlay[ModelT: BaseModel](
     ):
         raw = stored
         source = f"settings store overlay {overlay_id}"
+    elif not files:
+        if default is not None:
+            return default
+        raise NodeOverlayNotFoundError(
+            missing_message
+            or f"{overlay_id}: the settings store holds no record of it and the node has no contract default"
+        )
     else:
         pinned = env.get(file_env, "").strip() if file_env else ""
         path = (
