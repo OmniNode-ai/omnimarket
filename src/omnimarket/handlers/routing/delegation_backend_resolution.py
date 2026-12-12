@@ -46,6 +46,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from omnimarket.adapters.llm.bifrost.config_loader_bifrost_delegation import (
     build_overlay_field_provenance,
+    park_coding_plan_backends,
     reject_backends_off_a_declared_provider_surface,
     validate_overlay_added_backends,
     warn_overlay_shadowed_authoritative_fields,
@@ -392,7 +393,8 @@ def _merge_overlay(
     reject_backends_off_a_declared_provider_surface(
         merged, provider_rules, source=overlay_source
     )
-    return merged
+    # OMN-18925: GLM's Coding Plan is reachable only through Claude Code.
+    return park_coding_plan_backends(merged, source=overlay_source)
 
 
 def load_bifrost_backends_with_provenance(
