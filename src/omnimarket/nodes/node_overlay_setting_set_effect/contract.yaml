@@ -418,6 +418,21 @@ settable_settings:
     key: hosts.{name}.cap
     path: hosts/[name={name}]/cap
     document_model: "omnimarket.models.overlay_keys.model_overlay_documents:ModelLabHostsOverlay"
+  # OMN-23331: the delegation events defect scan's own overlay. The scan reads delegation_events over ssh and takes the host from
+  # ``events_source.ssh_host``; with no host in the store every scan reads UNKNOWN (ssh-host-unset). ``scan`` writes the whole document
+  # (its first record, since no loader asserts it); ``events_source.ssh_host`` then sets the host in the store, never in an overlay file.
+  - overlay_id: node_delegation_events_defect_scan_effect
+    loader_asserted: false
+    key: scan
+    path: scan
+    document_model: "omnimarket.nodes.node_delegation_events_defect_scan_effect.overlay:ModelDefectScanEffectOverlay"
+    first_document: {}
+    whole_document: true
+  - overlay_id: node_delegation_events_defect_scan_effect
+    loader_asserted: false
+    key: events_source.ssh_host
+    path: events_source/ssh_host
+    document_model: "omnimarket.nodes.node_delegation_events_defect_scan_effect.overlay:ModelDefectScanEffectOverlay"
   # OMN-24052: the delegation routing overlay's local GPU backends. A routing change is a settings-store write on the target
   # environment, never a pull request to a public repository (operator ruling 2026-12-06T16:52:10Z). Every set is validated against
   # the whole overlay document by the model the overlay loader validates with, so a duplicate backend_id, a backend with no
