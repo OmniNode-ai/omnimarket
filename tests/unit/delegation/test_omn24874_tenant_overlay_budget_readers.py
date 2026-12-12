@@ -140,7 +140,7 @@ def test_a_budgeted_tier_still_draws_the_async_ceiling_twin() -> None:
 _SRC_ROOT = Path(__file__).resolve().parents[3] / "src" / "omnimarket"
 # Every call site of resolve_tier_cost in src: (module path under src/omnimarket, enclosing function). Each treats None as
 # "no cost model" (the measurement) or "tier not budgeted" (a ceiling reader skip); none reads a field of the result before the
-# None check. A new caller turns this red until it is read the same way and listed here.
+# None check (the receipt render passes it to compute_tier_cost_usd, which reads None as no_cost_model). A new caller turns this red until it is read the same way and listed here.
 _RESOLVE_TIER_COST_CALLERS = {
     ("pricing.py", "recompute_actual_cost_and_savings"),
     ("models/priced_spend.py", "historical_unpriced_zero"),
@@ -151,6 +151,10 @@ _RESOLVE_TIER_COST_CALLERS = {
     (
         "nodes/node_projection_delegation/handlers/handler_delegation.py",
         "_materialize_budget_state_async",
+    ),
+    (
+        "nodes/node_workflow_gateway_effect/handlers/workflow_receipt_render.py",
+        "render_workflow_receipt",
     ),
 }
 
