@@ -81,3 +81,12 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/unit/nodes/node_overlay_main_load_check_effect/test_http_mount_overlay_check.py -q --no-cov -p no:cacheprovider -n 0
     cwd: .
+- id: dod-omn26490-pre-push-unset-clone
+  description: With the clone variable unset the pre-push subcommand fetches the overlay repo default branch into a temporary shallow clone (URL from the flag, the environment or a sibling clone origin), refuses or accepts on content, and exits 3 naming the URL and git's error when the fetch fails or no URL is known.
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/unit/nodes/node_overlay_main_load_check_effect/test_overlay_pair_pre_push.py -q --no-cov -p no:cacheprovider -n 0 -k unset_clone
+    cwd: .

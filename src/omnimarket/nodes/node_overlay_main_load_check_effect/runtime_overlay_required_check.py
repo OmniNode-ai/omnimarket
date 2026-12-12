@@ -168,18 +168,68 @@ def _overlays_default_ref(clone: Path) -> str:
     return name if head.returncode == 0 and name else "origin/main"
 
 
+URL_ENV = "OVERLAYS_REPO_URL"
+OMNI_HOME_ENV = "OMNI_HOME"
+
+
+def _sibling_clone_url(repo: Path) -> str | None:
+    """The ``origin`` URL of a sibling overlay-repo clone: beside the registry root (``OMNI_HOME``) or beside this repo's own clone."""
+    roots: list[Path] = []
+    home = os.environ.get(OMNI_HOME_ENV)
+    if home:
+        roots.append(Path(home))
+    common = _git_out(repo, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    if common.returncode == 0 and common.stdout.strip():
+        roots.append(Path(common.stdout.decode().strip()).parent.parent)
+    for root in roots:
+        sibling = root / OVERLAY_REPO
+        if (sibling / ".git").exists():
+            url = _git_out(sibling, "remote", "get-url", "origin")
+            if url.returncode == 0 and url.stdout.strip():
+                return url.stdout.decode().strip()
+    return None
+
+
+def _fetch_overlays_clone(repo: Path, args: argparse.Namespace, into: Path) -> Path:
+    """Shallow-fetch the overlay repo default branch into ``into``; raises ``ValueError`` naming the URL and the error."""
+    url = args.overlays_url or os.environ.get(URL_ENV) or _sibling_clone_url(repo)
+    if not url:
+        raise ValueError(
+            f"no overlay-repo clone named and no URL to fetch one from (set {URL_ENV}, pass --overlays-url, "
+            f"or keep a sibling {OVERLAY_REPO} clone beside {OMNI_HOME_ENV})"
+        )
+    target = into / OVERLAY_REPO
+    done = _git_out(into, "clone", "--quiet", "--depth", "1", url, str(target))
+    if done.returncode != 0:
+        raise ValueError(
+            f"shallow fetch (depth 1) of {url} failed: {done.stderr.decode().strip()}"
+        )
+    return target
+
+
 def _pre_push(args: argparse.Namespace) -> int:
     repo = Path(args.repo_root)
     nodes = added_node_names(repo, args.base_ref)
     if not nodes:
         sys.stdout.write("overlay-pair-pre-push: added=0 refused=0\n")
         return 0
-    clone = Path(args.overlays_clone) if args.overlays_clone else None
-    if clone is None or not (clone / ".git").exists():
-        sys.stderr.write(
-            f"INDETERMINATE: no overlay-repo clone at {clone} (name one with --overlays-clone, or OVERLAYS_CLONE in the hook)\n"
-        )
-        return 3
+    named = Path(args.overlays_clone) if args.overlays_clone else None
+    if named is not None and (named / ".git").exists():
+        return _judge_pre_push(args, repo, nodes, named)
+    with tempfile.TemporaryDirectory() as fetched:
+        try:
+            clone = _fetch_overlays_clone(repo, args, Path(fetched))
+        except ValueError as exc:
+            sys.stderr.write(
+                f"INDETERMINATE: no overlay-repo clone at {named}; fetching one failed: {exc}\n"
+            )
+            return 3
+        return _judge_pre_push(args, repo, nodes, clone)
+
+
+def _judge_pre_push(
+    args: argparse.Namespace, repo: Path, nodes: tuple[str, ...], clone: Path
+) -> int:
     ref = args.overlays_ref or _overlays_default_ref(clone)
     archive = _git_out(clone, "archive", "--format=tar", ref, DOCUMENTS_DIR)
     if archive.returncode != 0:
@@ -250,6 +300,7 @@ def main(argv: Sequence[str]) -> int:
     parser.add_argument("--repo-root", default=".")
     parser.add_argument("--overlays-root")
     parser.add_argument("--overlays-clone")
+    parser.add_argument("--overlays-url")
     parser.add_argument("--overlays-ref")
     parser.add_argument("--overlays-checkout")
     parser.add_argument("--store-snapshot-root")
