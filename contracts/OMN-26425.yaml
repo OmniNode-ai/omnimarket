@@ -1,0 +1,42 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-26425"
+title: "The forward node sender and the cloud ingest door land green on omnimarket dev and one recorded event is forwarded from a lab host to the door with a receipt"
+summary: >-
+  The forward node sender and the ingest door are both merged on dev. This change holds the real-network leg of that path
+  in a test: one recorded event goes over a TLS socket from the forward node's core entry to the door application served by
+  uvicorn, the door's record names the id omnibase_core computes for the recorded bytes, a record altered after recording
+  reaches the door under a different id, and with the door stopped the receipt confirms nothing.
+delivers: ["AC4"]
+is_seam_ticket: true
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn26425-receipt-on-ledger"
+    statement: >-
+      The receipt of one recorded event forwarded to the door is on the rolling ledger with the installed revisions.
+    acceptance:
+      - id: "AC4"
+        statement: "AC4: the receipt, with the hosts, the installed revisions, the event id and the door's answer, is on the rolling ledger as a STATUS row carrying installed=<host>:<revision> and observed=<what ran> -- falsifier: onex_ledger.py grep of the lane rows for installed= returns no row naming both the sender and the door revisions"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn26425-ac4-receipt-on-ledger"
+    description: >-
+      AC4: the STATUS row of lane q-cdsender-1620r carries installed= for the sender and the door and an observed= cell with the
+      event id; the real-socket forward test that the lab run repeats on loopback passes with its two falsifiers (door stopped,
+      record altered). The ledger read runs only at the local Done gate, where the ledger exists.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    binds_ac: ["AC4"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_gateway_batch_ingest_effect/test_sender_to_door_real_socket.py -q --no-cov -n 0"
+        cwd: "."
+      - check_type: "command"
+        check_value: 'grep -E "lane=q-cdsender-1620r.*installed=.*installed=.*observed=" "${ONEX_LEDGER_PATH:?}"'
+        cwd: "."
