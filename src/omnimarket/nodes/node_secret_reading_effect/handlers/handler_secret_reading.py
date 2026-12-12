@@ -169,15 +169,20 @@ class HandlerSecretReading:
         """Search every surface for every resolved value and the dummy for its marker."""
         settings = self._overlay.exposure
         dummy = settings.planted_dummy
-        patterns = (*settings.surfaces, dummy.surface)
+        optional = frozenset(settings.optional_surfaces)
+        patterns = (*settings.surfaces, *settings.optional_surfaces, dummy.surface)
         unreadable: list[str] = []
+        unmatched_optional: list[str] = []
         exposures: list[str] = []
         dummy_found = False
         seen: set[str] = set()
         for pattern in patterns:
             paths = self._surfaces.paths(pattern)
             if not paths:
-                unreadable.append(pattern)
+                if pattern in optional and pattern not in settings.surfaces:
+                    unmatched_optional.append(pattern)
+                else:
+                    unreadable.append(pattern)
             for path in paths:
                 if path in seen:
                     continue
@@ -197,6 +202,7 @@ class HandlerSecretReading:
         return ModelExposureScan(
             surfaces=len(seen),
             unreadable=tuple(unreadable),
+            unmatched_optional=tuple(unmatched_optional),
             exposures=tuple(sorted(exposures)),
             dummy_found=dummy_found,
         )
