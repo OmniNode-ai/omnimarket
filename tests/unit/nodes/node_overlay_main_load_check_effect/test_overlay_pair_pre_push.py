@@ -190,14 +190,24 @@ def test_unset_clone_fetches_a_reachable_repo_and_accepts_on_content(
     assert code == 0, capsys.readouterr().out
 
 
-def test_unset_clone_reads_the_url_from_the_environment(
+def test_the_module_reads_no_url_from_the_environment(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """The URL authority gate refuses a *_URL environment read in source: the hook entry passes the variable as --overlays-url."""
     _unset_env(monkeypatch)
     clone = _clone(tmp_path, on_main=True)
     monkeypatch.setenv("OVERLAYS_REPO_URL", clone.as_uri())
     code = main(_unset_args(_repo(tmp_path)))
-    assert code == 0, capsys.readouterr().out
+    assert code == 3, capsys.readouterr().out
+
+
+def test_the_hook_entry_passes_the_url_variable_as_the_flag() -> None:
+    root = Path(__file__).resolve().parents[4]
+    config = (root / ".pre-commit-config.yaml").read_text()
+    entry = next(
+        line for line in config.splitlines() if "pre-push --base-ref origin/dev" in line
+    )
+    assert '--overlays-url "${OVERLAYS_REPO_URL:-}"' in entry
 
 
 def test_unset_clone_reads_the_origin_of_a_sibling_clone(

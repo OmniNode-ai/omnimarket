@@ -192,10 +192,10 @@ def _sibling_clone_url(repo: Path) -> str | None:
 
 def _fetch_overlays_clone(repo: Path, args: argparse.Namespace, into: Path) -> Path:
     """Shallow-fetch the overlay repo default branch into ``into``; raises ``ValueError`` naming the URL and the error."""
-    url = args.overlays_url or os.environ.get(URL_ENV) or _sibling_clone_url(repo)
+    url = args.overlays_url or _sibling_clone_url(repo)
     if not url:
         raise ValueError(
-            f"no overlay-repo clone named and no URL to fetch one from (set {URL_ENV}, pass --overlays-url, "
+            f"no overlay-repo clone named and no URL to fetch one from (set {URL_ENV} for the hook, pass --overlays-url, "
             f"or keep a sibling {OVERLAY_REPO} clone beside {OMNI_HOME_ENV})"
         )
     target = into / OVERLAY_REPO
