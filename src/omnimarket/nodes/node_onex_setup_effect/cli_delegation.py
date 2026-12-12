@@ -558,11 +558,17 @@ def _change_locked(on: bool, json_output: bool, prompts: bool, replace: bool) ->
                     raise SetupStepRefusedError(plugin.fix or fix)
             elif on and plugin.status != "success":
                 raise SetupStepRefusedError(plugin.fix or fix)
-            elif on and _older_plugin(step, plugin):
+            elif (
+                on
+                and _older_plugin(step, plugin)
+                and not step.customer_version_current()
+            ):
                 # E2E-2 (2026-12-06): this onex is current and the plugin
                 # Claude Code holds is older. onex updates it; when `plugin
                 # update` keeps the old copy, it installs this onex's plugin
-                # as a fresh install does.
+                # as a fresh install does. A cache at the version this onex
+                # ships but without the hook is damaged, not older: it is
+                # refused below and no marketplace is added to the settings.
                 fix = _NOT_UPDATED_FIX
                 changed_plugin = True
                 previous_registration = step.customer_registration()

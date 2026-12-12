@@ -396,11 +396,23 @@ class HandlerSetupClaude:
 
         False when either version cannot be read: nothing is then known to differ.
         """
+        versions = self._customer_versions()
+        return versions is not None and versions[0] != versions[1]
+
+    def customer_version_current(self) -> bool:
+        """Whether the installed customer plugin is, readably, the version this
+        build ships. False when either version cannot be read."""
+        versions = self._customer_versions()
+        return versions is not None and versions[0] == versions[1]
+
+    def _customer_versions(self) -> tuple[object, object] | None:
+        """The installed and shipped customer plugin versions, or None when
+        either cannot be read."""
         try:
             rows = self._registrations().get("onex@omninode-tools", [])
             location = rows[0].get("installPath") if len(rows) == 1 else None
             if not isinstance(location, str):
-                return False
+                return None
             marketplace = self._customer_marketplace()
             listed = _json_object(marketplace / ".claude-plugin/marketplace.json")
             plugins = listed.get("plugins")
@@ -420,9 +432,9 @@ class HandlerSetupClaude:
             AttributeError,
             ImportError,
         ):
-            return False
+            return None
         versions = (installed.get("version"), shipped.get("version"))
-        return all(versions) and versions[0] != versions[1]
+        return versions if all(versions) else None
 
     def outdated_delegation(self) -> bool:
         """Delegation is on, but through an older setup that ``on`` would repair.
