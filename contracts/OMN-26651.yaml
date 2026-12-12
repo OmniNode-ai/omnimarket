@@ -1,0 +1,55 @@
+schema_version: 1.0.0
+ticket_id: OMN-26651
+title: omnimarket runs the hard-coded model guard it hosts, with a shrink-only baseline, and a test refuses any registry repository that does not run it
+summary: The model ids the guard reports in the OMN-26620 setup, CLI and routing tests are gone from those tests. Fixture ids are neutral names, and the provider-default names the tests need come from a contract overlay file. No baseline entry is added.
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+- id: req-omn26651-guard-runs-in-ci
+  statement: Every omnimarket pull request runs the guard over the whole tree against the committed baseline, inside CI Summary.
+  acceptance:
+  - id: AC1
+    statement: 'AC1: every omnimarket pull request runs the hard-coded model guard over the whole tree against config/hardcoded_model_config_baseline.yaml, inside CI Summary -- falsifier: a pull request
+      adding a model name as a routing choice in src merges green'
+- id: req-omn26651-planted-forms
+  statement: Each form of model choice found in the 27 is refused by the guard, or is not yet refused and a tripwire test names it.
+  acceptance:
+  - id: AC2
+    statement: 'AC2: planted cases for every form found in the 27 (bare model id, local-qwen alias, environment name, price key, engine label) are each refused or listed as a named allowed label --
+      falsifier: a planted model choice passes the guard'
+- id: req-omn26651-shrink-only
+  statement: The baseline only shrinks.
+  acceptance:
+  - id: AC3
+    statement: 'AC3: the baseline may only shrink, and a grown or re-frozen entry is refused -- falsifier: a pull request adding a baseline entry is green'
+- id: req-omn26651-registry-test
+  statement: A test refuses a registry repository with source that declares neither the hook nor the reusable call.
+  acceptance:
+  - id: AC4
+    statement: 'AC4: one test fails when a registry repository with source declares neither the guard hook nor the reusable call -- falsifier: removing the call from omnimarket leaves that test green'
+evidence_requirements:
+- kind: tests
+  description: The scope test, the provider-default tests and the setup TUI tests pass at the pushed head.
+  command: uv run --frozen pytest tests/unit/test_omn26651_omn26620_tests_hold_no_model_id.py -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+- id: dod-omn26651-omn26620-tests-hold-no-model-id
+  description: The 56 OMN-26620 test files the hard-coded model guard reported hold no family M finding under the guard's own scan and packaged policy; the scan control still reports a planted id. The change adds no baseline entry and bypasses no guard. The ticket's four criteria are bound as delivered by omnimarket#6781, which carries the guard wiring; this change proves none of them.
+  source: manual
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/unit/test_omn26651_omn26620_tests_hold_no_model_id.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+  delivered_by:
+  - label: AC1
+    change: OmniNode-ai/omnimarket#6781
+  - label: AC2
+    change: OmniNode-ai/omnimarket#6781
+  - label: AC3
+    change: OmniNode-ai/omnimarket#6781
+  - label: AC4
+    change: OmniNode-ai/omnimarket#6781

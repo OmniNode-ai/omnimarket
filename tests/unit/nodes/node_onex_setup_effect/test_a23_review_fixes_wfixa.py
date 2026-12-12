@@ -44,7 +44,7 @@ _ADDRESS = "http://127.0.0.1:8111"
 
 
 def _chosen() -> ModelTuiSelection:
-    return ModelTuiSelection(entries=(model_entry("qwen/qwen3.8-27b"),))
+    return ModelTuiSelection(entries=(model_entry("labs/local-8-27b"),))
 
 
 class _Says(Backend):

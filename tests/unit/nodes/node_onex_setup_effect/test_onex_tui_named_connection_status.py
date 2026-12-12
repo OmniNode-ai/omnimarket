@@ -152,7 +152,7 @@ async def test_home_skips_failed_first_and_counts_only_ready_models(
     monkeypatch: pytest.MonkeyPatch, mixed: bool
 ) -> None:
     """A one-minute-old failure is neither ready nor first, even beside a namesake."""
-    model = "Qwen3.8-27B"
+    model = "Local-8-27B"
     url = "http://192.0.2.10:8000"
     stamp = (datetime.now(UTC) - timedelta(minutes=1)).isoformat()
     proof = {

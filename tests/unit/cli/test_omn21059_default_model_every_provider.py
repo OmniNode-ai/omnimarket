@@ -65,15 +65,15 @@ def _store(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
         (
             "gemini",
             _GEMINI_KEY,
-            ["gemini-3.5-pro", "gemini-3.8-flash", "gemini-3.5-flash-lite"],
-            "gemini-3.5-flash-lite",
+            ["swift-3.5-pro", "swift-3.8-flash", "swift-3.5-flash-lite"],
+            "swift-3.5-flash-lite",
         ),
         (
             "openai",
             _OPENAI_KEY,
             # Amended 2026-12-06 (OMN-26620 Amendment 23, item 12): the cheapest
             # model OpenAI documents is gpt-6-luna; gpt-4.1-nano is shut down.
-            ["gpt-5.5", "gpt-6.1-terra", "gpt-6-luna"],
+            ["gpt-6.0-sol", "gpt-6.1-terra", "gpt-6-luna"],
             "gpt-6-luna",
         ),
     ],

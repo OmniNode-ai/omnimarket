@@ -127,13 +127,13 @@ async def test_models_show_delegation_order() -> None:
         assert numbered == [
             ("1", QWEN),
             # Amended 2026-12-06 (OMN-26620 Amendment 22, AC110): full ids, never cut.
-            ("2", "google/gemini-3-flash"),
+            ("2", "google/swift-3-flash"),
             ("3", "aion-labs/aion-3.0"),
         ], shown
         assert _LINE in shown, shown
         assert "$3.00 / $6.00" in _row(shown, "aion-3.0"), shown
         assert "Not tested" in _row(shown, "aion-3.0"), shown
-        assert "Ready" in _row(shown, "gemini-3-flash"), shown
+        assert "Ready" in _row(shown, "swift-3-flash"), shown
         assert "Models  the order tasks try" in screen_text(the_app)
         assert "Order" in panels(the_app)
 
@@ -200,9 +200,7 @@ async def test_no_pick_and_no_order_are_said_honestly() -> None:
         shown = _order_panel(the_app)
         assert "delegation's own order." not in shown, shown
         # Amended 2026-12-06 (OMN-26620 Amendment 22, AC110): full ids, never cut.
-        assert _row(shown, "gemini-3-flash").split()[1] == "google/gemini-3-flash", (
-            shown
-        )
+        assert _row(shown, "swift-3-flash").split()[1] == "google/swift-3-flash", shown
         assert "If 1 fails" not in _details(the_app)
 
 
@@ -396,7 +394,7 @@ async def test_no_models_says_where_they_come_from(size: tuple[int, int]) -> Non
 @pytest.mark.parametrize("size", [(120, 34), (80, 24)])
 async def test_models_fit_and_line_up(size: tuple[int, int]) -> None:
     """O10: nothing cut, status in one column, space inside the panel."""
-    long = "meta-llama/llama-4-maverick-17b-128e-instruct-with-a-long-tail"
+    long = "meta-other/other-4-maverick-17b-128e-instruct-with-a-long-tail"
 
     def chosen() -> ModelTuiSelection:
         return ModelTuiSelection(

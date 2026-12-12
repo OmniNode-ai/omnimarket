@@ -48,10 +48,10 @@ from tests.unit.nodes.node_onex_setup_effect.test_onex_tui import (
 SECTIONS = ("config", "model", "delegation", "dashboard", "docker", "settings")
 THEMES = ("onex-dark", "onex-light")
 SIZES = ((140, 40), (100, 30), (80, 24))
-QWEN = "Qwen3.8-27B"
+QWEN = "Local-8-27B"
 AION2 = "aion-labs/aion-2.0"
 AION3 = "aion-labs/aion-3.0"
-GEMINI = "google/gemini-3-flash"
+GEMINI = "google/swift-3-flash"
 LOCAL_URL = "http://127.0.0.1:8000"
 SAVED = ("0.38", "0.71", "0.47", "0.92", "0.27", "0.58", "0.79")
 TASKS = (4, 7, 5, 9, 3, 6, 8)

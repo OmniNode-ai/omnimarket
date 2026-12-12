@@ -64,10 +64,10 @@ def test_the_reading_catches_the_old_tint() -> None:
     """Positive control: the old fill behind a light terminal's text fails."""
     from rich.style import Style
 
-    old = Segment("Qwen3.8-27B", Style.parse("bold on #18293e"))
+    old = Segment("Local-8-27B", Style.parse("bold on #18293e"))
     fg, bg = _seen(old, "light")
     assert contrast(fg, bg) < 4.5
-    new = Segment("Qwen3.8-27B", Style.parse("bold reverse"))
+    new = Segment("Local-8-27B", Style.parse("bold reverse"))
     for terminal in TERMINALS:
         assert contrast(*_seen(new, terminal)) >= 4.5
 

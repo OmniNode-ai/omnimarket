@@ -48,9 +48,9 @@ pytestmark = pytest.mark.unit
 __all__ = ["server"]
 
 _HANDLER = "omnimarket.nodes.node_model_setup_effect.handlers.handler_model_setup"
-_A = "qwen3-coder-30b"
-_B = "llama-3.3-8b"
-_KEY_A = "openai/gpt-5-nano"
+_A = "local-coder-30b"
+_B = "other-3.3-8b"
+_KEY_A = "hosted/chat-5-nano"
 _KEY_B = "google/gemma-4-31b-it:free"
 _FIRST_KEY = "sk-or-v1-synthetic-first-omn26620"
 _SECOND_KEY = "sk-or-v1-synthetic-second-omn26620"

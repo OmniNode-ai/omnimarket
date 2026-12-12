@@ -53,7 +53,7 @@ def _discover(entries: list[dict]):
 def test_a_cheap_embedding_model_is_not_the_default() -> None:
     found = _discover(
         [
-            _entry("a/text-embedding-3-small", 20, ["embeddings"]),
+            _entry("a/embed-3-small", 20, ["embeddings"]),
             _entry("b/chat", 500, ["chat_completions"]),
         ]
     )
@@ -68,7 +68,7 @@ def test_a_list_of_only_embedding_models_names_no_listed_default() -> None:
         row = backends._read_plan_catalog(backends.CATALOG_PATH).get(
             ("hopscotch", "api")
         )
-    body = {"data": [_entry("a/text-embedding-3-small", 20, ["embeddings"])]}
+    body = {"data": [_entry("a/embed-3-small", 20, ["embeddings"])]}
     assert _listed_default(row, body, ()) is None
 
 

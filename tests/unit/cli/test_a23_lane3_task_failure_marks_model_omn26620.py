@@ -49,7 +49,7 @@ def _own_store(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     )
 
 
-FIRST, SECOND = "aion-labs/aion-3.0", "google/gemini-3-flash"
+FIRST, SECOND = "aion-labs/aion-3.0", "google/swift-3-flash"
 KEY_WORDS = "The key was refused."
 SERVER_WORDS = "onex could not connect to the server."
 
@@ -107,14 +107,14 @@ def test_a_local_server_model_is_marked_on_its_own_backend(
 ) -> None:
     entry = {
         "backend_id": "local-url-test",
-        "model_name": "qwen3-coder-30b",
+        "model_name": "local-coder-30b",
         "endpoint_url": "http://127.0.0.1:8000/v1/chat/completions",
     }
     handler = HandlerModelSetup()
     monkeypatch.setattr(handler, "_local_url_entries", lambda: [entry])
     monkeypatch.setattr(handler, "backend_for_first_local", lambda: "local-url-test")
     done = handler.record_task_failure(
-        "local", "qwen3-coder-30b", SERVER_WORDS, server_url="http://127.0.0.1:8000"
+        "local", "local-coder-30b", SERVER_WORDS, server_url="http://127.0.0.1:8000"
     )
     assert done is not None
     assert done.backend_id == "local-url-test"
@@ -122,6 +122,6 @@ def test_a_local_server_model_is_marked_on_its_own_backend(
     assert recorded["local:local-url-test"]["status"] == "failed"
     assert recorded["local"]["status"] == "failed"  # it is the first local model
     other = handler.record_task_failure(
-        "local", "qwen3-coder-30b", SERVER_WORDS, server_url="http://127.0.0.1:9999"
+        "local", "local-coder-30b", SERVER_WORDS, server_url="http://127.0.0.1:9999"
     )
     assert other is None  # a model on a different server is not this one

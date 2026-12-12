@@ -47,7 +47,7 @@ pytestmark = [pytest.mark.unit, pytest.mark.timeout(120)]
 
 _HOST = "model-server-01.lab.example.com:8112"
 _ADDRESS = f"http://{_HOST}"
-_MODEL = "Qwen3.8-27B"
+_MODEL = "Local-8-27B"
 
 
 class _SlowAdd(Backend):
@@ -98,11 +98,11 @@ async def test_a_slow_local_save_shows_one_wait_that_names_the_model() -> None:
 
 async def test_the_models_details_keep_a_local_address_on_one_line() -> None:
     """P3."""
-    local = model_entry("Qwen4-35B-A3B", provider="local", url=_ADDRESS)
+    local = model_entry("Local-4-35B-A3B", provider="local", url=_ADDRESS)
     made = app(
         Backend(),
         chosen=lambda: ModelTuiSelection(
-            entries=(local,), first=("local", "Qwen4-35B-A3B"), first_url=_ADDRESS
+            entries=(local,), first=("local", "Local-4-35B-A3B"), first_url=_ADDRESS
         ),
     )
     async with made.run_test(size=(180, 46)) as pilot:

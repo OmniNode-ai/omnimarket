@@ -55,7 +55,7 @@ pytestmark = [pytest.mark.unit, pytest.mark.timeout(120)]
 
 _SIZES = [(120, 34), (80, 24)]
 _RAW = "HTTP 502 upstream_error request_id=x1"
-_LONG = "meta-llama/llama-4-maverick-17b-128e-instruct-with-a-very-long-tail-name"
+_LONG = "meta-other/other-4-maverick-17b-128e-instruct-with-a-very-long-tail-name"
 
 
 async def _open(pilot) -> None:
@@ -135,7 +135,7 @@ async def test_a_refused_make_first_is_plain() -> None:
         await settle(pilot, 20)
         assert "the provider refused it" not in screen_text(the_app)
         assert _popups(the_app, "error") == []
-        assert "gemini-3-flash was not made 1st. Run /doctor to find why." in _note(
+        assert "swift-3-flash was not made 1st. Run /doctor to find why." in _note(
             the_app
         ), _note(the_app)
 

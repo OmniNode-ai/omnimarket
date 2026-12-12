@@ -52,7 +52,7 @@ REPORT = {
     "savings_usd": "3.00",
     "by_model": [
         {
-            "model": "Qwen3.8-27B",
+            "model": "Local-8-27B",
             "runs": 200,
             "tokens_in": 6000,
             "tokens_out": 800,

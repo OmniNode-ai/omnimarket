@@ -36,7 +36,7 @@ pytestmark = pytest.mark.unit
 
 _HANDLER = "omnimarket.nodes.node_model_setup_effect.handlers.handler_model_setup"
 _KEY = "sk-or-v1-synthetic-omn26620-key-never-printed"
-_A, _B = "google/gemini-3-flash", "aion-labs/aion-2.0"
+_A, _B = "google/swift-3-flash", "aion-labs/aion-2.0"
 
 
 def _stub(tmp_path: Path, calls: list[str], **outcomes: str) -> Any:
