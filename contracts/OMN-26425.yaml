@@ -25,18 +25,25 @@ emergency_bypass:
   justification: ""
   follow_up_ticket_id: ""
 dod_evidence:
-  - id: "dod-omn26425-ac4-receipt-on-ledger"
+  - id: "dod-omn26425-ac4-real-socket-forward"
     description: >-
-      AC4: the STATUS row of lane q-cdsender-1620r carries installed= for the sender and the door and an observed= cell with the
-      event id; the real-socket forward test that the lab run repeats on loopback passes with its two falsifiers (door stopped,
-      record altered). The ledger read runs only at the local Done gate, where the ledger exists.
+      AC4 hosted probe: the real-socket forward test passes at the head on loopback, with its two falsifiers (door stopped,
+      record altered), so the event id the door records is the one omnibase_core computes for the recorded bytes.
     source: "manual"
-    execution_scope: "local_done_gate"
+    execution_scope: "hosted_and_local"
     binds_ac: ["AC4"]
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/nodes/node_gateway_batch_ingest_effect/test_sender_to_door_real_socket.py -q --no-cov -n 0"
         cwd: "."
+  - id: "dod-omn26425-ac4-receipt-on-ledger"
+    description: >-
+      AC4: the STATUS row of lane q-cdsender-1620r carries installed= for the sender and the door and an observed= cell with the
+      event id. The ledger read runs only at the local Done gate, where the ledger exists.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    binds_ac: ["AC4"]
+    checks:
       - check_type: "command"
         check_value: 'grep -E "lane=q-cdsender-1620r.*installed=.*installed=.*observed=" "${ONEX_LEDGER_PATH:?}"'
         cwd: "."
