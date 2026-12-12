@@ -210,6 +210,13 @@ class ModelResolvedDelegationBackend(BaseModel):
         default=(),
         description="OMN-27099: ordered store key names; names only, never values.",
     )
+    credential_workspace_ids: dict[str, str] = Field(
+        default_factory=dict,
+        description=(
+            "OMN-27099: workspace id of each ordered key, keyed by the key's store "
+            "name; sent as the anthropic-workspace-id header on that slot's calls."
+        ),
+    )
     inference_protocol: Literal["openai_chat", "anthropic_messages"] = "openai_chat"
     inline_reasoning_terminator: str | None = Field(default=None, min_length=1)
     reasoning_effort: str | None = Field(
@@ -875,6 +882,13 @@ def resolve_delegation_backend(
         credential_refs=tuple(
             str(ref) for ref in (backend.get("credential_refs") or ()) if str(ref)
         ),
+        credential_workspace_ids={
+            str(ref): str(workspace)
+            for ref, workspace in (
+                backend.get("credential_workspace_ids") or {}
+            ).items()
+            if str(ref) and str(workspace)
+        },
         inference_protocol=(
             "anthropic_messages"
             if backend.get("inference_protocol") == "anthropic_messages"

@@ -180,6 +180,11 @@ class ModelLlmDelegationCallRequest(BaseModel):
     # an empty tuple keeps the single-credential path unchanged.
     credential_refs: tuple[str, ...] = ()
 
+    # OMN-27099: the workspace id of each ordered key, keyed by the key's store NAME.
+    # A slot whose name is listed sends ``anthropic-workspace-id`` on every call it
+    # makes. Workspace ids are not secrets; no key value is ever carried here.
+    credential_workspace_ids: dict[str, str] = Field(default_factory=dict)
+
     system_blocks: tuple[ModelPromptTextBlock, ...] = ()
     """Ordered system text blocks, each with an optional cache breakpoint and TTL."""
 

@@ -32,7 +32,11 @@ pytestmark = pytest.mark.unit
 
 _MODEL = "claude-fable-5-2"
 _URL = "https://api.anthropic.com/v1/messages"
-_REFS = ("ANTHROPIC_API_KEY_1", "ANTHROPIC_API_KEY_2", "ANTHROPIC_API_KEY_3")
+_REFS = (
+    "llm.anthropic.api_key_1",
+    "llm.anthropic.api_key_2",
+    "llm.anthropic.api_key_3",
+)
 _VALUES = {ref: f"synthetic-omn27099-value-{n}" for n, ref in enumerate(_REFS, 1)}
 
 _CREDIT = (
@@ -199,7 +203,9 @@ def test_claude_api_key_failover_an_absent_key_is_skipped(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     api = _install(monkeypatch, {2: [_OK]})
-    result = _call(_request(credential_refs=("ANTHROPIC_API_KEY_UNSET", *_REFS[1:])))
+    result = _call(
+        _request(credential_refs=("llm.anthropic.api_key_unset", *_REFS[1:]))
+    )
     assert result.success
     assert api.sent == [2]
     assert result.credential_slot == 1 + 1
@@ -230,28 +236,55 @@ def test_claude_api_credentials_exhausted_throttle_costs_one_retry_per_key(
     assert api.sent == [1, 1, 2, 3]
 
 
-def test_claude_api_key_failover_declared_backends_resolve_from_the_overlay() -> None:
-    """The three overlay-declared backends resolve by pin with ordered store key names."""
-    from pathlib import Path
+def test_claude_api_key_failover_declared_backends_resolve_from_the_overlay(
+    tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The three declared backends resolve by pin with ordered store key names."""
+    import yaml
 
     from omnimarket.handlers.routing.delegation_backend_resolution import (
         resolve_delegation_backend,
     )
-    from omnimarket.nodes import node_llm_delegation_call_effect as node
 
-    overlay = Path(node.__file__).parent / "claude_api_backends.overlay.yaml"
+    keys = [
+        {"key_ref": f"llm.anthropic.api_key_{n}", "workspace_id": f"wrkspc_{n}"}
+        for n in (1, 2, 3, 4)
+    ]
     models = {
         "claude-api-fable": "claude-fable-5-2",
         "claude-api-opus": "claude-opus-5-5",
         "claude-api-sonnet": "claude-sonnet-5-5",
     }
+    document = {
+        "schema_version": "delegation_routing_overlay.v1",
+        "claude_api": {
+            "backends": [
+                {
+                    "backend_id": backend_id,
+                    "model_name": model,
+                    "endpoint_url": _URL,
+                    "tier": "frontier_api",
+                    "timeout_ms": 600000,
+                    "max_tokens": 64000,
+                    "capabilities": ["reasoning"],
+                    "keys": keys,
+                }
+                for backend_id, model in models.items()
+            ]
+        },
+    }
+    path = tmp_path / "routing_overlay.yaml"
+    path.write_text(yaml.safe_dump(document), encoding="utf-8")
+    monkeypatch.setenv("DELEGATION_ROUTING_OVERLAY_PATH", str(path))
     for backend_id, model in models.items():
         resolved = resolve_delegation_backend(
-            "reasoning", backend_id=backend_id, overlay_path=overlay
+            "reasoning",
+            backend_id=backend_id,
+            overlay_path=tmp_path / "no_bifrost_overlay.yaml",
         )
         assert resolved.model_id == model
         assert resolved.inference_protocol == "anthropic_messages"
-        assert resolved.credential_refs[:2] == (_REFS[0], _REFS[1])
-        assert all(
-            ref.startswith("ANTHROPIC_API_KEY_") for ref in resolved.credential_refs
+        assert resolved.credential_refs == tuple(k["key_ref"] for k in keys)
+        assert resolved.credential_workspace_ids["llm.anthropic.api_key_2"] == (
+            "wrkspc_2"
         )
