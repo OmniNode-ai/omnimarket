@@ -1,0 +1,68 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+"""The command door keeps no overlay entry: queue bounds are contract defaults, claims and tenants come from the store.
+
+Ruling 2026-12-11T22:33:08Z: the overlay entries are frozen, so a setting is a default in the node's own contract or is read
+through the injected settings store. ``limits`` is the contract default; ``claims`` and ``tenants`` are store references.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+import yaml
+
+from omnimarket.handlers.node_overlay_reader import NodeOverlayError
+from omnimarket.nodes.node_gateway_command_door_effect.overlay import load_overlay
+from omnimarket.nodes.node_overlay_main_load_check_effect.handlers.handler_overlay_required_check import (
+    overlay_requirement,
+)
+
+NODE_DIR = (
+    Path(__file__).resolve().parents[3]
+    / "src/omnimarket/nodes/node_gateway_command_door_effect"
+)
+EXAMPLE = yaml.safe_load((NODE_DIR / "overlay.example.yaml").read_text())
+
+
+class _Store:
+    def __init__(self, document: dict[str, object] | None) -> None:
+        self._document = document
+
+    async def read_current(self, overlay_id: str) -> dict[str, object] | None:
+        if self._document is None:
+            return None
+        return {"overlay_id": overlay_id, "document": self._document}
+
+
+def _store_document() -> dict[str, object]:
+    return {"claims": EXAMPLE["claims"], "tenants": EXAMPLE["tenants"]}
+
+
+def test_the_node_requires_no_overlay_file() -> None:
+    requirement = overlay_requirement(NODE_DIR)
+    assert requirement is not None
+    assert requirement.required is False
+    assert requirement.uncovered_settings == ()
+
+
+def test_limits_default_to_the_contract_and_the_store_supplies_the_rest() -> None:
+    overlay = load_overlay({}, store=_Store(_store_document()))  # type: ignore[arg-type]
+    assert overlay.limits.model_dump(mode="json") == {
+        **EXAMPLE["limits"],
+        "allowed_kinds": list(EXAMPLE["limits"]["allowed_kinds"]),
+    }
+    assert len(overlay.tenants) == 1
+
+
+def test_a_stored_limit_overrides_one_default_and_keeps_the_others() -> None:
+    document = {**_store_document(), "limits": {"max_wait_s": 5}}
+    overlay = load_overlay({}, store=_Store(document))  # type: ignore[arg-type]
+    assert overlay.limits.max_wait_s == 5
+    assert overlay.limits.lease_s == EXAMPLE["limits"]["lease_s"]
+
+
+def test_a_store_with_no_claims_is_refused() -> None:
+    with pytest.raises(NodeOverlayError):
+        load_overlay({}, store=_Store({"tenants": EXAMPLE["tenants"]}))  # type: ignore[arg-type]
