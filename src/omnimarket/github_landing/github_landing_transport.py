@@ -29,15 +29,15 @@ from typing import IO, Literal
 from pydantic import SecretStr
 
 from omnimarket.config.service_endpoints import GITHUB_GRAPHQL_URL, GITHUB_REST_URL
-from omnimarket.github_landing.github_landing_log_window import (
-    JobLogWindow,
-    step_second,
-)
 from omnimarket.github_landing.model_github_http_exchange import (
     GITHUB_GRAPHQL_PATH,
     ModelGithubBytesResponse,
     ModelGithubHttpRequest,
     ModelGithubHttpResponse,
+)
+from omnimarket.handlers.github_landing_log_window import (
+    JobLogWindow,
+    step_second,
 )
 
 GITHUB_API_VERSION = "2026-03-10"
