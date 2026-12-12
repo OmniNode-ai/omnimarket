@@ -24,6 +24,7 @@ from uuid import NAMESPACE_URL, uuid5
 import yaml
 from pydantic import BaseModel
 
+from omnimarket.config.state_root import resolve_onex_state_root
 from omnimarket.handlers.node_overlay_reader import NodeOverlayError
 from omnimarket.models.lab_alarm_delivery import (
     EnumDeliveryCondition,
@@ -441,6 +442,9 @@ class HandlerDelegationCheckRegression:
             settings,
             now=request.now,
             registry_root=settings.registry_root,
+            state_root=resolve_onex_state_root(
+                purpose="node_delegation_check_transition_effect scan state"
+            ),
             bus="kafka",
             replay=False,
         ) as ports:

@@ -11,6 +11,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 
+from omnimarket.config.state_root import resolve_state_path
 from omnimarket.handlers.alarm_post_policy import run_ticket_command
 from omnimarket.handlers.alarm_post_policy_source import PostPolicySource
 from omnimarket.models.alarm_post_policy import ModelPostDecision
@@ -78,7 +79,12 @@ def _gated(
     return PolicyGatedChannel(
         inner=channel,
         policy=source.current,
-        state=FileDeliveryState(Path(overlay.post_policy_state_path)),
+        state=FileDeliveryState(
+            resolve_state_path(
+                overlay.post_policy_state_path,
+                purpose="node_lab_alarm_deliver_effect post policy state",
+            )
+        ),
         clock=clock,
         reading=_log_reading,
         ticket=lambda policy, decision: run_ticket_command(
@@ -111,7 +117,11 @@ def _runtime(
             overlay.ledger.timeout_seconds,
             socket.gethostname().split(".", 1)[0],
         ),
-        state=FileDeliveryState(Path(overlay.state_path)),
+        state=FileDeliveryState(
+            resolve_state_path(
+                overlay.state_path, purpose="node_lab_alarm_deliver_effect state"
+            )
+        ),
         clock=clock,
         ledger_reader=_ledger_reader(overlay),
     )

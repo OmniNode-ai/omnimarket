@@ -109,3 +109,11 @@ dod_evidence:
   - check_type: command
     check_value: sh -c 'onex scm pr-view OmniNode-ai/omnimarket#7492 | grep -q "Lab:"'
     cwd: .
+- id: dod-omn24939-state-path-under-state-root
+  description: The alarm delivery and the delegation check transition handlers resolve a relative .onex_state path under the declared state root, so a runtime whose working directory is read-only does not fail with PermissionError, and the ratchet refuses a node source that builds such a Path without the helper.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: env -u PYTHONPATH uv run --frozen pytest tests/nodes/node_lab_alarm_deliver_effect/test_state_path_under_state_root.py tests/nodes/node_delegation_check_transition_effect/test_state_under_state_root.py tests/test_omn24939_state_path_helper_ratchet.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
