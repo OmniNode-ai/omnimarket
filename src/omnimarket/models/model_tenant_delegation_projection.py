@@ -40,6 +40,9 @@ class ModelDelegationRunRow(BaseModel):
     # when the run has no savings row, never defaulted to a method.
     savings_method: str = "unrecorded"
     data_source: str = "real"
+    # How the savings figure was derived ("measured" or "estimated"); None when
+    # the savings projection holds no row for the run, never a guessed label.
+    savings_method: str | None = None
     occurred_at: datetime | None = None
 
 

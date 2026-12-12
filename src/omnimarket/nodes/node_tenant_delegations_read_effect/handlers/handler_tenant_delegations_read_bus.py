@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 """Answer a tenant delegations bus command with a completed or failed terminal event.
 
-The body is the HTTP route's body with two extra keys per run, ``total_tokens`` and ``traffic_class`` (the
+The body is the HTTP route's body with three extra keys per run, ``total_tokens``, ``savings_method`` and ``traffic_class`` (the
 delegation projection's data_source column read through TRAFFIC_CLASS_BY_DATA_SOURCE): the HTTP shape is held to the
 recorded legacy corpus (the T18b replay), so the extra figures ride on the bus terminal only. Authority over who may
 ask for a tenant is the broker access rule on the command topic, never a field of the command.
@@ -122,6 +122,7 @@ class HandlerTenantDelegationsReadBus:
         extras = [
             {
                 "total_tokens": row.tokens,
+                "savings_method": row.savings_method,
                 "traffic_class": TRAFFIC_CLASS_BY_DATA_SOURCE.get(
                     row.data_source, row.data_source
                 ),
