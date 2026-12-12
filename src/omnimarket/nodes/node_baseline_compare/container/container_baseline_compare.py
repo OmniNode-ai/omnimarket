@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 """The one place that builds this node's handlers."""
 
-from omnimarket.nodes.node_baseline_capture.handlers.handler_baseline_capture import (
+from omnimarket.nodes.node_baseline_probe_capture.handlers.handler_baseline_capture import (
     HandlerBaselineCapture,
     ProbeProtocol,
 )

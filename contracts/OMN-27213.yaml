@@ -1,0 +1,89 @@
+schema_version: 1.0.0
+ticket_id: OMN-27213
+title: A clean onex install must refuse node names that are not unique across the installed packages
+summary: A clean onex 0.0.4 install let omnimarket and omnibase_infra both register
+  node_baseline_capture, so the resolver refused the install by node name. The AC1
+  falsifier scans every registered node name across the pinned onex closure and
+  refuses a duplicate declaration naming both distributions, with control tests
+  proving the scan goes red on a real duplicate and green on unique declarations;
+  AC2 runs the same test in both repositories' CI with a control commit; AC3 passes
+  on omnimarket dev after the baseline-probe rename against the onex 0.0.5 pins.
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+- id: req-node-names-unique-ci
+  statement: A CI test at the pinned onex versions proves registered node names are
+    unique across the installed packages, and refuses a duplicate naming both
+    distributions.
+  acceptance:
+  - id: AC1
+    statement: 'AC1: cross-package node-name uniqueness falsifier passes at the pinned
+      versions -- falsifier: tests/ci/test_node_names_unique_across_packages_omn27213.py'
+  - id: AC2
+    statement: 'AC2: the falsifier runs in both omnimarket and omnibase_infra CI with
+      a control commit demonstrating it goes red on a duplicate declaration'
+  - id: AC3
+    statement: 'AC3: the falsifier passes on omnimarket dev after the rename against
+      the onex 0.0.5 pins -- falsifier: uv run pytest tests -q -k
+      node_names_unique_across_packages'
+evidence_requirements:
+- kind: tests
+  description: The cross-package uniqueness falsifier passes at the pushed head.
+  command: uv run pytest tests/ci/test_node_names_unique_across_packages_omn27213.py
+    -q -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+- id: dod-omn27213-ac1
+  description: 'AC1: the falsifier and its four control tests pass at the pinned
+    closure versions (7 passed at 1a2a29a074 on the rename branch).'
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/ci/test_node_names_unique_across_packages_omn27213.py
+      -q -p no:randomly
+    cwd: ${OMNI_HOME}/omnimarket
+- id: dod-omn27213-ac2
+  description: 'AC2: the falsifier runs in both repositories'' CI with a control
+    commit demonstrating it goes red on a duplicate declaration; the control
+    commit test_control_duplicate_node_name_declaration_is_refused_naming_both_distributions
+    is the in-repo control, and the hosted CI run of the same file is the cross-repo
+    evidence.'
+  source: manual
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/ci/test_node_names_unique_across_packages_omn27213.py
+      -q -p no:randomly
+    cwd: ${OMNI_HOME}/omnimarket
+- id: dod-omn27213-ac3
+  description: 'AC3: uv run pytest tests -q -k node_names_unique_across_packages
+    passes on omnimarket dev after the rename against the onex 0.0.5 pins.'
+  source: manual
+  binds_ac:
+  - AC3
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests -q -k node_names_unique_across_packages
+    cwd: ${OMNI_HOME}/omnimarket
+- id: dod-omn27213-integration-proof
+  description: The pushed head ran the falsifier and its controls on a lab host
+    through the lab work runner and exited 0 -- the installed-closure registration
+    is exercised on a live surface, which hosted CI cannot reach, so only the local
+    Done gate runs this unbound check.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo
+      OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)"
+      --lane dod-integration-proof-27213 --kind test -- env
+      PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/ci/test_node_names_unique_across_packages_omn27213.py
+      -q -p no:randomly --no-cov'
+    cwd: .

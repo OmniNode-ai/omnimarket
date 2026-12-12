@@ -8,7 +8,7 @@ from datetime import datetime
 
 from omnimarket.config.service_endpoints import LINEAR_GRAPHQL_URL
 from omnimarket.handlers.node_timeouts_reader import load_node_timeouts
-from omnimarket.nodes.node_baseline_capture.models.model_baseline import (
+from omnimarket.nodes.node_baseline_probe_capture.models.model_baseline import (
     ModelLinearTicketSnapshot,
     ProbeSnapshotItem,
 )
@@ -37,7 +37,7 @@ class ProbeLinearTickets:
 
     name: str = "linear_tickets"
 
-    async def collect(self, omni_home: str) -> list[ProbeSnapshotItem]:
+    async def collect(self, workspace_root: str) -> list[ProbeSnapshotItem]:
         """Collect Linear tickets using the Linear GraphQL API.
 
         Reads LINEAR_API_KEY from environment. Returns empty list on failure.
@@ -55,7 +55,7 @@ class ProbeLinearTickets:
 
         try:
             async with httpx.AsyncClient(
-                timeout=load_node_timeouts("node_baseline_capture").get(
+                timeout=load_node_timeouts("node_baseline_probe_capture").get(
                     "linear_tickets_timeout_seconds"
                 )
             ) as client:

@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""Multi-parameter integration proof for node_baseline_capture (OMN-13680, WS5 Wave 6).
+"""Multi-parameter integration proof for node_baseline_probe_capture (OMN-13680, WS5 Wave 6).
 
 Variant A — direct in-process handler call. The probe I/O boundary is satisfied
 by injected mock probes implementing ``ProbeProtocol`` (the constructor
@@ -20,12 +20,12 @@ from typing import Any
 
 import pytest
 
-from omnimarket.nodes.node_baseline_capture.handlers.handler_baseline_capture import (
+from omnimarket.nodes.node_baseline_probe_capture.handlers.handler_baseline_capture import (
     HandlerBaselineCapture,
     ModelBaselineCaptureRequest,
     ProbeProtocol,
 )
-from omnimarket.nodes.node_baseline_capture.models.model_baseline import (
+from omnimarket.nodes.node_baseline_probe_capture.models.model_baseline import (
     BaselineProbeType,
     ModelGitHubPRSnapshot,
     ModelServiceHealthSnapshot,
@@ -40,7 +40,7 @@ class _MockOkProbe:
         self.name = name
         self._items = items
 
-    async def collect(self, omni_home: str) -> list[ProbeSnapshotItem]:
+    async def collect(self, workspace_root: str) -> list[ProbeSnapshotItem]:
         return list(self._items)
 
 
@@ -50,7 +50,7 @@ class _MockFailProbe:
     def __init__(self, name: str) -> None:
         self.name = name
 
-    async def collect(self, omni_home: str) -> list[ProbeSnapshotItem]:
+    async def collect(self, workspace_root: str) -> list[ProbeSnapshotItem]:
         raise RuntimeError(f"probe {self.name} infrastructure failure")
 
 
@@ -127,7 +127,7 @@ async def test_baseline_capture_multiparam(
     request = ModelBaselineCaptureRequest(
         baseline_id="ci-multiparam",
         probes=request_probes,
-        omni_home=str(tmp_path),
+        workspace_root=str(tmp_path),
         output_path=str(output_path),
         dry_run=False,
     )
@@ -159,7 +159,7 @@ async def test_baseline_capture_dry_run_writes_no_artifact(tmp_path: Path) -> No
         ModelBaselineCaptureRequest(
             baseline_id="ci-dry",
             probes=[BaselineProbeType.GITHUB_PRS],
-            omni_home=str(tmp_path),
+            workspace_root=str(tmp_path),
             output_path=str(output_path),
             dry_run=True,
         )

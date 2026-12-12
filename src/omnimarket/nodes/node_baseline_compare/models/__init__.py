@@ -1,6 +1,6 @@
 """Models for node_baseline_compare — re-exports from shared baseline models."""
 
-from omnimarket.nodes.node_baseline_capture.models.model_baseline import (
+from omnimarket.nodes.node_baseline_probe_capture.models.model_baseline import (
     BaselineProbeType,
     ModelBaselineDelta,
     ModelBaselineSnapshot,

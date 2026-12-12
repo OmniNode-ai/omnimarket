@@ -14,12 +14,12 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from omnimarket.nodes.node_baseline_capture.models.model_baseline import (
-    ModelBaselineSnapshot,
-)
 from omnimarket.nodes.node_baseline_compare.handlers.handler_baseline_compare import (
     HandlerBaselineCompare,
     ModelBaselineCompareRequest,
+)
+from omnimarket.nodes.node_baseline_probe_capture.models.model_baseline import (
+    ModelBaselineSnapshot,
 )
 
 _NOW = datetime.now(UTC)
@@ -42,7 +42,7 @@ async def test_baseline_compare_accepts_injected_capture_handler(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Injected capture_handler is used; internal HandlerBaselineCapture not constructed."""
-    monkeypatch.setenv("OMNI_HOME", str(tmp_path / "omni_home"))
+    monkeypatch.setenv("OMNI_HOME", str(tmp_path / "workspace_root"))
 
     baseline_file = tmp_path / "test-baseline.json"
     _write_baseline(baseline_file)
@@ -76,7 +76,7 @@ async def test_baseline_compare_default_capture_handler_on_no_injection(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Without injection and with a pre-captured snapshot, handler works without calling capture."""
-    monkeypatch.setenv("OMNI_HOME", str(tmp_path / "omni_home"))
+    monkeypatch.setenv("OMNI_HOME", str(tmp_path / "workspace_root"))
 
     baseline_file = tmp_path / "test-baseline.json"
     _write_baseline(baseline_file)

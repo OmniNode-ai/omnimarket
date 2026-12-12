@@ -27,22 +27,22 @@
 known_entrypointless:
   - contract: baseline_capture
     handler: ProbeDbRowCounts
-    module: omnimarket.nodes.node_baseline_capture.handlers.probes.probe_db_row_counts
+    module: omnimarket.nodes.node_baseline_probe_capture.handlers.probes.probe_db_row_counts
   - contract: baseline_capture
     handler: ProbeGitBranches
-    module: omnimarket.nodes.node_baseline_capture.handlers.probes.probe_git_branches
+    module: omnimarket.nodes.node_baseline_probe_capture.handlers.probes.probe_git_branches
   - contract: baseline_capture
     handler: ProbeGitHubPRs
-    module: omnimarket.nodes.node_baseline_capture.handlers.probes.probe_github_prs
+    module: omnimarket.nodes.node_baseline_probe_capture.handlers.probes.probe_github_prs
   - contract: baseline_capture
     handler: ProbeKafkaTopics
-    module: omnimarket.nodes.node_baseline_capture.handlers.probes.probe_kafka_topics
+    module: omnimarket.nodes.node_baseline_probe_capture.handlers.probes.probe_kafka_topics
   - contract: baseline_capture
     handler: ProbeLinearTickets
-    module: omnimarket.nodes.node_baseline_capture.handlers.probes.probe_linear_tickets
+    module: omnimarket.nodes.node_baseline_probe_capture.handlers.probes.probe_linear_tickets
   - contract: baseline_capture
     handler: ProbeSystemHealth
-    module: omnimarket.nodes.node_baseline_capture.handlers.probes.probe_system_health
+    module: omnimarket.nodes.node_baseline_probe_capture.handlers.probes.probe_system_health
   - contract: build_dispatch_effect
     handler: DispatchHistoryStore
     module: omnimarket.nodes.node_build_dispatch_effect.handlers.dispatch_history_store

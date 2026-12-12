@@ -12,40 +12,40 @@ description: >
   to .onex_state/baselines/. Used as the "before" measurement in any workflow.
 
 handler:
-  module: omnimarket.nodes.node_baseline_capture.handlers.handler_baseline_capture
+  module: omnimarket.nodes.node_baseline_probe_capture.handlers.handler_baseline_capture
   class: HandlerBaselineCapture
-  input_model: omnimarket.nodes.node_baseline_capture.handlers.handler_baseline_capture.ModelBaselineCaptureRequest
+  input_model: omnimarket.nodes.node_baseline_probe_capture.handlers.handler_baseline_capture.ModelBaselineCaptureRequest
 
 handler_routing:
   handlers:
     - operation: baseline_capture
       handler:
         name: HandlerBaselineCapture
-        module: omnimarket.nodes.node_baseline_capture.handlers.handler_baseline_capture
+        module: omnimarket.nodes.node_baseline_probe_capture.handlers.handler_baseline_capture
     - operation: db_row_counts
       handler:
         name: ProbeDbRowCounts
-        module: omnimarket.nodes.node_baseline_capture.handlers.probes.probe_db_row_counts
+        module: omnimarket.nodes.node_baseline_probe_capture.handlers.probes.probe_db_row_counts
     - operation: git_branches
       handler:
         name: ProbeGitBranches
-        module: omnimarket.nodes.node_baseline_capture.handlers.probes.probe_git_branches
+        module: omnimarket.nodes.node_baseline_probe_capture.handlers.probes.probe_git_branches
     - operation: github_prs
       handler:
         name: ProbeGitHubPRs
-        module: omnimarket.nodes.node_baseline_capture.handlers.probes.probe_github_prs
+        module: omnimarket.nodes.node_baseline_probe_capture.handlers.probes.probe_github_prs
     - operation: kafka_topics
       handler:
         name: ProbeKafkaTopics
-        module: omnimarket.nodes.node_baseline_capture.handlers.probes.probe_kafka_topics
+        module: omnimarket.nodes.node_baseline_probe_capture.handlers.probes.probe_kafka_topics
     - operation: linear_tickets
       handler:
         name: ProbeLinearTickets
-        module: omnimarket.nodes.node_baseline_capture.handlers.probes.probe_linear_tickets
+        module: omnimarket.nodes.node_baseline_probe_capture.handlers.probes.probe_linear_tickets
     - operation: system_health
       handler:
         name: ProbeSystemHealth
-        module: omnimarket.nodes.node_baseline_capture.handlers.probes.probe_system_health
+        module: omnimarket.nodes.node_baseline_probe_capture.handlers.probes.probe_system_health
 
 metadata:
   transport_type: httpx
@@ -72,9 +72,9 @@ inputs:
     type: str
     description: "Human-readable label for this baseline"
     required: false
-  omni_home:
+  workspace_root:
     type: str
-    description: "Root path of the omni_home workspace. Defaults to required OMNI_HOME environment variable."
+    description: "Root path of the workspace. Defaults to required OMNI_HOME environment variable."
     required: false
   dry_run:
     type: bool
@@ -105,15 +105,18 @@ env_dependencies:
     description: "vLLM fast model endpoint URL (probed during system_health check)"
   LLM_EMBEDDING_URL:
     required: false
+    default: ""
     description: "Embedding model endpoint URL (probed during system_health check)"
   OMNIBASE_INFRA_DB_URL:
     required: false
     description: "Postgres DSN for the db_row_counts probe. Probe is skipped when unset."
   POSTGRES_HOST:
     required: false
+    default: ""
     description: "Postgres host for the system_health probe connectivity check."
   POSTGRES_PORT:
     required: false
+    default: ""
     description: "Postgres port for the system_health probe (typically 5436 externally)."
   VALKEY_HOST:
     required: false
@@ -123,10 +126,20 @@ env_dependencies:
     description: "Valkey port for the system_health probe."
   QDRANT_HOST:
     required: false
+    default: ""
     description: "Qdrant host for the system_health probe connectivity check."
   QDRANT_PORT:
     required: false
+    default: ""
     description: "Qdrant port for the system_health probe."
+  REDPANDA_ADMIN_HOST:
+    required: false
+    default: ""
+    description: "Redpanda admin API host for the kafka_topics and system_health probes. The probes are skipped when unset."
+  REDPANDA_ADMIN_PORT:
+    required: false
+    default: "9644"
+    description: "Redpanda admin API port for the kafka_topics and system_health probes."
 
 config:
   LLM_CODER_URL:

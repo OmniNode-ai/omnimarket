@@ -6,7 +6,7 @@ import logging
 import os
 
 from omnimarket.handlers.node_timeouts_reader import load_node_timeouts
-from omnimarket.nodes.node_baseline_capture.models.model_baseline import (
+from omnimarket.nodes.node_baseline_probe_capture.models.model_baseline import (
     ModelKafkaTopicSnapshot,
     ProbeSnapshotItem,
 )
@@ -19,7 +19,7 @@ class ProbeKafkaTopics:
 
     name: str = "kafka_topics"
 
-    async def collect(self, omni_home: str) -> list[ProbeSnapshotItem]:
+    async def collect(self, workspace_root: str) -> list[ProbeSnapshotItem]:
         """Collect topic list from the Redpanda admin API.
 
         Falls back to empty list on any failure — probe errors are non-fatal.
@@ -39,7 +39,7 @@ class ProbeKafkaTopics:
 
         try:
             async with httpx.AsyncClient(
-                timeout=load_node_timeouts("node_baseline_capture").get(
+                timeout=load_node_timeouts("node_baseline_probe_capture").get(
                     "kafka_topics_timeout_seconds"
                 )
             ) as client:

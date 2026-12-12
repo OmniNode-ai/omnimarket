@@ -18,7 +18,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from omnimarket.nodes.node_baseline_capture.handlers.probes import (
+from omnimarket.nodes.node_baseline_probe_capture.handlers.probes import (
     probe_db_row_counts,
     probe_git_branches,
     probe_github_prs,
@@ -26,7 +26,7 @@ from omnimarket.nodes.node_baseline_capture.handlers.probes import (
     probe_linear_tickets,
     probe_system_health,
 )
-from omnimarket.nodes.node_baseline_capture.models.model_baseline import (
+from omnimarket.nodes.node_baseline_probe_capture.models.model_baseline import (
     BaselineProbeType,
     ModelDbRowCountSnapshot,
     ModelKafkaTopicSnapshot,
@@ -55,7 +55,7 @@ def test_all_six_probe_modules_importable() -> None:
 @pytest.mark.unit
 def test_handler_default_registry_contains_all_six_probes() -> None:
     """The lazy-built handler registry must contain all BaselineProbeType members."""
-    from omnimarket.nodes.node_baseline_capture.handlers.handler_baseline_capture import (
+    from omnimarket.nodes.node_baseline_probe_capture.handlers.handler_baseline_capture import (
         HandlerBaselineCapture,
     )
 
@@ -91,7 +91,9 @@ class TestProbeSystemHealth:
         ):
             monkeypatch.delenv(var, raising=False)
 
-        result = await probe_system_health.ProbeSystemHealth().collect("/tmp/omni_home")
+        result = await probe_system_health.ProbeSystemHealth().collect(
+            "/tmp/workspace_root"
+        )
         assert result == []
 
     async def test_healthy_service_returns_snapshot(
@@ -126,7 +128,7 @@ class TestProbeSystemHealth:
             "httpx.AsyncClient", return_value=mock_client
         ):  # onex-allow-faked-boundary
             result = await probe_system_health.ProbeSystemHealth().collect(
-                "/tmp/omni_home"
+                "/tmp/workspace_root"
             )
 
         assert len(result) == 1
@@ -165,7 +167,7 @@ class TestProbeSystemHealth:
             "httpx.AsyncClient", return_value=mock_client
         ):  # onex-allow-faked-boundary
             result = await probe_system_health.ProbeSystemHealth().collect(
-                "/tmp/omni_home"
+                "/tmp/workspace_root"
             )
 
         assert len(result) == 1
@@ -205,7 +207,7 @@ class TestProbeSystemHealth:
             "httpx.AsyncClient", return_value=mock_client
         ):  # onex-allow-faked-boundary
             result = await probe_system_health.ProbeSystemHealth().collect(
-                "/tmp/omni_home"
+                "/tmp/workspace_root"
             )
 
         assert len(result) == 1
@@ -229,7 +231,7 @@ class TestProbeSystemHealth:
 
         with patch.dict("sys.modules", {"httpx": None}):
             result = await probe_system_health.ProbeSystemHealth().collect(
-                "/tmp/omni_home"
+                "/tmp/workspace_root"
             )
 
         assert result == []
@@ -249,7 +251,9 @@ class TestProbeKafkaTopics:
     ) -> None:
         """When REDPANDA_ADMIN_HOST is unset, probe returns [] gracefully."""
         monkeypatch.delenv("REDPANDA_ADMIN_HOST", raising=False)
-        result = await probe_kafka_topics.ProbeKafkaTopics().collect("/tmp/omni_home")
+        result = await probe_kafka_topics.ProbeKafkaTopics().collect(
+            "/tmp/workspace_root"
+        )
         assert result == []
 
     async def test_collects_topics(self, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -285,7 +289,7 @@ class TestProbeKafkaTopics:
             "httpx.AsyncClient", return_value=mock_client
         ):  # onex-allow-faked-boundary
             result = await probe_kafka_topics.ProbeKafkaTopics().collect(
-                "/tmp/omni_home"
+                "/tmp/workspace_root"
             )
 
         assert len(result) == 2
@@ -328,7 +332,7 @@ class TestProbeKafkaTopics:
             "httpx.AsyncClient", return_value=mock_client
         ):  # onex-allow-faked-boundary
             result = await probe_kafka_topics.ProbeKafkaTopics().collect(
-                "/tmp/omni_home"
+                "/tmp/workspace_root"
             )
 
         assert len(result) == 1
@@ -352,7 +356,7 @@ class TestProbeKafkaTopics:
             "httpx.AsyncClient", return_value=mock_client
         ):  # onex-allow-faked-boundary
             result = await probe_kafka_topics.ProbeKafkaTopics().collect(
-                "/tmp/omni_home"
+                "/tmp/workspace_root"
             )
 
         assert result == []
@@ -364,7 +368,7 @@ class TestProbeKafkaTopics:
         monkeypatch.setenv("REDPANDA_ADMIN_HOST", "redpanda.test.invalid")
         with patch.dict("sys.modules", {"httpx": None}):
             result = await probe_kafka_topics.ProbeKafkaTopics().collect(
-                "/tmp/omni_home"
+                "/tmp/workspace_root"
             )
         assert result == []
 
@@ -402,7 +406,9 @@ class TestProbeDbRowCounts:
     ) -> None:
         """When OMNIBASE_INFRA_DB_URL is unset, probe returns [] gracefully."""
         monkeypatch.delenv("OMNIBASE_INFRA_DB_URL", raising=False)
-        result = await probe_db_row_counts.ProbeDbRowCounts().collect("/tmp/omni_home")
+        result = await probe_db_row_counts.ProbeDbRowCounts().collect(
+            "/tmp/workspace_root"
+        )
         assert result == []
 
     async def test_returns_empty_when_asyncpg_unavailable(
@@ -412,7 +418,7 @@ class TestProbeDbRowCounts:
         monkeypatch.setenv("OMNIBASE_INFRA_DB_URL", "postgresql://localhost/test")
         with patch.dict("sys.modules", {"asyncpg": None}):
             result = await probe_db_row_counts.ProbeDbRowCounts().collect(
-                "/tmp/omni_home"
+                "/tmp/workspace_root"
             )
         assert result == []
 
@@ -441,7 +447,7 @@ class TestProbeDbRowCounts:
 
         with patch.dict("sys.modules", {"asyncpg": mock_asyncpg}):
             result = await probe_db_row_counts.ProbeDbRowCounts().collect(
-                "/tmp/omni_home"
+                "/tmp/workspace_root"
             )
 
         assert len(result) == len(probe_db_row_counts._KEY_TABLES)
@@ -471,7 +477,7 @@ class TestProbeDbRowCounts:
 
         with patch.dict("sys.modules", {"asyncpg": mock_asyncpg}):
             result = await probe_db_row_counts.ProbeDbRowCounts().collect(
-                "/tmp/omni_home"
+                "/tmp/workspace_root"
             )
 
         assert result == []
@@ -507,7 +513,7 @@ class TestProbeDbRowCounts:
 
         with patch.dict("sys.modules", {"asyncpg": mock_asyncpg}):
             result = await probe_db_row_counts.ProbeDbRowCounts().collect(
-                "/tmp/omni_home"
+                "/tmp/workspace_root"
             )
 
         # First table failed, remaining collected
@@ -532,7 +538,7 @@ class TestProbeLinearTickets:
         """When LINEAR_API_KEY is unset, probe returns [] gracefully."""
         monkeypatch.delenv("LINEAR_API_KEY", raising=False)
         result = await probe_linear_tickets.ProbeLinearTickets().collect(
-            "/tmp/omni_home"
+            "/tmp/workspace_root"
         )
         assert result == []
 
@@ -543,7 +549,7 @@ class TestProbeLinearTickets:
         monkeypatch.setenv("LINEAR_API_KEY", "lin_api_test123")
         with patch.dict("sys.modules", {"httpx": None}):
             result = await probe_linear_tickets.ProbeLinearTickets().collect(
-                "/tmp/omni_home"
+                "/tmp/workspace_root"
             )
         assert result == []
 
@@ -589,7 +595,7 @@ class TestProbeLinearTickets:
             "httpx.AsyncClient", return_value=mock_client
         ):  # onex-allow-faked-boundary
             result = await probe_linear_tickets.ProbeLinearTickets().collect(
-                "/tmp/omni_home"
+                "/tmp/workspace_root"
             )
 
         assert len(result) == 2
@@ -629,7 +635,7 @@ class TestProbeLinearTickets:
             "httpx.AsyncClient", return_value=mock_client
         ):  # onex-allow-faked-boundary
             result = await probe_linear_tickets.ProbeLinearTickets().collect(
-                "/tmp/omni_home"
+                "/tmp/workspace_root"
             )
 
         assert result == []
@@ -676,7 +682,7 @@ class TestProbeLinearTickets:
             "httpx.AsyncClient", return_value=mock_client
         ):  # onex-allow-faked-boundary
             result = await probe_linear_tickets.ProbeLinearTickets().collect(
-                "/tmp/omni_home"
+                "/tmp/workspace_root"
             )
 
         # Only the good ticket is collected; bad one is skipped
@@ -692,7 +698,7 @@ class TestProbeLinearTickets:
 @pytest.mark.unit
 def test_all_probes_satisfy_probe_protocol() -> None:
     """All 6 probe instances must satisfy the ProbeProtocol runtime check."""
-    from omnimarket.nodes.node_baseline_capture.handlers.handler_baseline_capture import (
+    from omnimarket.nodes.node_baseline_probe_capture.handlers.handler_baseline_capture import (
         ProbeProtocol,
     )
 

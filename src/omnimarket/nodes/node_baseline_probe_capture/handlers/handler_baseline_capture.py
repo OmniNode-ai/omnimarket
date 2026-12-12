@@ -16,7 +16,7 @@ from typing import Any, Protocol, runtime_checkable
 
 from pydantic import BaseModel, Field
 
-from omnimarket.nodes.node_baseline_capture.models.model_baseline import (
+from omnimarket.nodes.node_baseline_probe_capture.models.model_baseline import (
     BaselineProbeType,
     ModelBaselineSnapshot,
     ProbeSnapshotItem,
@@ -34,7 +34,7 @@ _DEFAULT_PROBES: list[str] = [
 _DEFAULT_OUTPUT_BASE = ".onex_state/baselines"
 
 
-def _default_omni_home() -> str:
+def _default_workspace_root() -> str:
     """Resolve the workspace root from the operator environment."""
     import os
 
@@ -52,7 +52,7 @@ class ProbeProtocol(Protocol):
 
     name: str
 
-    async def collect(self, omni_home: str) -> list[ProbeSnapshotItem]:
+    async def collect(self, workspace_root: str) -> list[ProbeSnapshotItem]:
         """Collect a snapshot for this probe.
 
         Must never raise — return an empty list on any infrastructure failure.
@@ -81,15 +81,15 @@ class ModelBaselineCaptureRequest(BaseModel):
     label: str | None = Field(
         default=None, description="Human-readable label for this baseline."
     )
-    omni_home: str = Field(
-        default_factory=_default_omni_home,
-        description="Root path of the omni_home workspace. Defaults to OMNI_HOME.",
+    workspace_root: str = Field(
+        default_factory=_default_workspace_root,
+        description="Root path of the workspace. Defaults to OMNI_HOME.",
     )
     output_path: str | None = Field(
         default=None,
         description=(
             "Override artifact output path. Defaults to "
-            f"{_DEFAULT_OUTPUT_BASE}/{{baseline_id}}.json relative to omni_home."
+            f"{_DEFAULT_OUTPUT_BASE}/{{baseline_id}}.json relative to workspace_root."
         ),
     )
     dry_run: bool = Field(
@@ -163,7 +163,7 @@ class HandlerBaselineCapture:
         # the handler is actually used. type: ignore comments are needed here
         # because the probe modules are implemented in a parallel PR (OMN-7954)
         # and do not yet exist in the source tree at type-check time.
-        from omnimarket.nodes.node_baseline_capture.handlers.probes import (
+        from omnimarket.nodes.node_baseline_probe_capture.handlers.probes import (
             probe_db_row_counts,
             probe_git_branches,
             probe_github_prs,
@@ -188,7 +188,7 @@ class HandlerBaselineCapture:
         if request.output_path is not None:
             return Path(request.output_path)
         return (
-            Path(request.omni_home)
+            Path(request.workspace_root)
             / _DEFAULT_OUTPUT_BASE
             / f"{request.baseline_id}.json"
         )
@@ -196,11 +196,11 @@ class HandlerBaselineCapture:
     async def _run_probe(
         self,
         probe: ProbeProtocol,
-        omni_home: str,
+        workspace_root: str,
     ) -> tuple[str, list[ProbeSnapshotItem] | Exception]:
         """Run a single probe and return (name, results_or_exception)."""
         try:
-            items = await probe.collect(omni_home)
+            items = await probe.collect(workspace_root)
             return probe.name, items
         except Exception as exc:
             logger.warning("Probe %r failed: %s", probe.name, exc)
@@ -236,7 +236,7 @@ class HandlerBaselineCapture:
 
         # Run all probes concurrently
         raw_results: list[Any] = await asyncio.gather(
-            *[self._run_probe(p, request.omni_home) for p in probes_to_run],
+            *[self._run_probe(p, request.workspace_root) for p in probes_to_run],
             return_exceptions=True,
         )
 

@@ -1,6 +1,6 @@
 """Baseline capture models — shared types for capture and compare nodes."""
 
-from omnimarket.nodes.node_baseline_capture.models.model_baseline import (
+from omnimarket.nodes.node_baseline_probe_capture.models.model_baseline import (
     BaselineProbeType,
     ModelBaselineDelta,
     ModelBaselineSnapshot,

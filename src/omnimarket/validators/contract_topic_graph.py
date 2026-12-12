@@ -209,7 +209,7 @@ class ModelContractNode(BaseModel):
     # runtime_dispatch.external_trigger annotation) -- see
     # _find_disconnected_subgraphs. Bare structural shape (subscribe_topics ==
     # () + has publish_topics) is NOT sufficient on its own: verify round 1
-    # caught it silently rescuing 2 genuinely dead nodes (node_baseline_capture,
+    # caught it silently rescuing 2 genuinely dead nodes (node_baseline_probe_capture,
     # node_pattern_lifecycle_effect) that share the shape but have no
     # invocation path at all.
     declared_ingress_root: bool = False
@@ -821,7 +821,7 @@ def _find_disconnected_subgraphs(
     ``subscribe_topics: []`` that feeds a downstream evaluator over a real,
     correctly-matched topic) but it is NOT SUFFICIENT: verify round 1 proved
     the shape alone also matches genuinely dead scaffolding with no invocation
-    path at all (``node_baseline_capture``, ``node_pattern_lifecycle_effect``
+    path at all (``node_baseline_probe_capture``, ``node_pattern_lifecycle_effect``
     -- no cron, no GHA, no CLI caller, exhaustively grepped). So this also
     requires ``declared_ingress_root`` -- a REAL, positive, external signal
     (a ``contracts/integrations/catalog.yaml`` poller entry, or an explicit
