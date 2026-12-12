@@ -197,8 +197,8 @@ class ModelLlmDelegationCallRequest(BaseModel):
     tool_choice: dict[str, Any] | None = Field(default=None)
     """Native ``tool_choice``; ``{"type": "tool", "name": ...}`` forces the schema."""
 
+    # Non-secret provider headers only (``anthropic-workspace-id``); never a credential.
     provider_headers: dict[str, str] = Field(default_factory=dict)
-    """Non-secret provider headers only (``anthropic-workspace-id``); never a credential."""
 
     @model_validator(mode="after")
     def _one_representation_per_protocol(self) -> Self:
