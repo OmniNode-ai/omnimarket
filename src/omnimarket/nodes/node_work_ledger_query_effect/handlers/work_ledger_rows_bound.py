@@ -137,6 +137,17 @@ def full_read_of_table(request: ModelWorkLedgerQueryRequest) -> bool:
     )
 
 
+def load_rows_read_bound(contract_path: Path) -> int:
+    """The contract's ``work_ledger_query.rows_read_bound``: most rows one rows read may take from the store."""
+    with contract_path.open(encoding="utf-8") as handle:
+        contract = yaml.safe_load(handle)
+    section = contract.get("work_ledger_query") or {}
+    bound = section.get("rows_read_bound")
+    if not isinstance(bound, int) or isinstance(bound, bool) or bound < 1:
+        raise ValueError("work_ledger_query.rows_read_bound must be a positive int")
+    return bound
+
+
 def count_bounded(request: ModelWorkLedgerQueryRequest) -> bool:
     """True when a rows read takes the default count cap: no limit, page, history or full flag."""
     return (

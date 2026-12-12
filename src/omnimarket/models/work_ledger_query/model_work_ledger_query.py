@@ -25,6 +25,7 @@ from omnimarket.models.work_ledger_query.model_work_ledger_latest import (
 from omnimarket.models.work_ledger_query.model_work_ledger_refusal import (
     ModelWorkLedgerFullReadRefusal,
     ModelWorkLedgerRefusal,
+    ModelWorkLedgerRowBoundRefusal,
     ModelWorkLedgerStateRefusal,
 )
 
@@ -355,7 +356,8 @@ class ModelWorkLedgerQueryResult(BaseModel):
         Annotated[
             ModelWorkLedgerRefusal
             | ModelWorkLedgerStateRefusal
-            | ModelWorkLedgerFullReadRefusal,
+            | ModelWorkLedgerFullReadRefusal
+            | ModelWorkLedgerRowBoundRefusal,
             Field(discriminator="code"),
         ]
         | None
