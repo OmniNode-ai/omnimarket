@@ -60,8 +60,26 @@ class ModelWorkLedgerFullReadRefusal(BaseModel):
     suggestion: str = Field(min_length=1)
 
 
+class ModelWorkLedgerRowBoundRefusal(BaseModel):
+    """A rows read whose store count is over the declared row bound is refused, never rebuilt (OMN-27462).
+
+    The read cost of a rows query is bounded by the rows it reads: a window that holds more than
+    ``bound_rows`` rows for the asked narrowing is not parsed whole. ``store_rows`` is the count the
+    store gave, stopped one row past the bound.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    code: Literal["rows_over_bound"] = "rows_over_bound"
+    retryable: Literal[False] = False
+    bound_rows: int = Field(gt=0)
+    store_rows: int = Field(gt=0)
+    suggestion: str = Field(min_length=1)
+
+
 __all__ = [
     "ModelWorkLedgerFullReadRefusal",
     "ModelWorkLedgerRefusal",
+    "ModelWorkLedgerRowBoundRefusal",
     "ModelWorkLedgerStateRefusal",
 ]

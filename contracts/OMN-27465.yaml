@@ -1,0 +1,53 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-27465"
+title: "Customer-path delegation readers read their settings through the injected settings store, never the overlay clone"
+summary: >-
+  First slice of the customer-path migration: the shared structured overlay loader gains a customer-path read that takes
+  the injected settings store and the caller's contract default and opens no overlay root, and the delegation budget,
+  sampling, output budget, input ceiling and step order readers, with their call sites on the delegation request path, use it.
+delivers: ["AC1", "AC2"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn27465-customer-path-store"
+    statement: >-
+      A delegation reader on the customer path resolves its setting from the injected settings store first and its
+      contract default second, and never opens an overlay root or the overlay clone.
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: every customer-path node named above resolves its settings from the injected settings store adapter first and its contract default second, and never opens the overlay clone or an overlay root -- falsifier: uv run pytest tests -q -k customer_path_reads_store_not_clone fails at the merge base and passes on the fix"
+      - id: "AC2"
+        statement: "AC2: on a machine with no overlay clone and no overlay root, the runtime boots and a delegation request is routed and answered from contract defaults and the store -- falsifier: uv run pytest tests -q -k customer_path_runs_without_overlays_clone"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn27465-customer-path-reads-store"
+    description: >-
+      The delegation budget, sampling, input ceiling and step order readers answer from the injected store with an overlay
+      file present beside it and no overlay root search, the declared source names its store from the process inputs alone
+      for the customer-path read, and a machine with no overlay clone, no root and an empty store answers from the contract
+      defaults. The tests call keyword arguments the merge base readers do not have, so they fail there.
+    source: "manual"
+    execution_scope: "hosted_and_local"
+    binds_ac: ["AC1", "AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/handlers/test_customer_path_settings_store_omn27465.py -q --no-cov"
+        cwd: "."
+  - id: "dod-omn27465-integration-proof"
+    description: >-
+      On a lab host, at the pushed sha, the customer-path reader tests and the delegation unit suites run with the readers
+      reading the store alone (hosted CI runs its own shards; only the local Done gate runs this unbound check). It binds no
+      acceptance criterion; the Lab line of the pull request carries the reading.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-27465 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/handlers/test_customer_path_settings_store_omn27465.py tests/unit/delegation -q --no-cov"
+        cwd: "."

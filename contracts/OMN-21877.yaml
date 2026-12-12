@@ -60,3 +60,14 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/unit/nodes/node_pr_landing_decision_compute/test_landing_decision_named_gates.py tests/unit/nodes/node_pr_landing_decision_compute/test_landing_merged_tree_gate.py -q --no-cov"
         cwd: "."
+  - id: "dod-omn21877-merged-tree-gate-on-dev-3f0c86c6"
+    description: >-
+      After merging dev at 3f0c86c6 into the branch, the merged-tree gate tests and the replay still pass on the merged
+      tree.
+    source: "manual"
+    execution_scope: "hosted_and_local"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/nodes/node_pr_landing_decision_compute/test_landing_merged_tree_replay.py tests/unit/nodes/node_pr_landing_decision_compute/test_landing_merged_tree_gate.py -q --no-cov"
+        cwd: "."
