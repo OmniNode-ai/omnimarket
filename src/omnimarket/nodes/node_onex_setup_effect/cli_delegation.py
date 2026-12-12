@@ -26,7 +26,10 @@ import click
 from omnibase_core.cli.cli_user_config import user_config_path
 
 from omnimarket.handlers.delegation_hook_history import move_old_prompt_history
-from omnimarket.handlers.delegation_hook_switch import delegation_switch_enabled
+from omnimarket.handlers.delegation_hook_switch import (
+    delegation_switch_enabled,
+    saved_delegation_switch_enabled,
+)
 from omnimarket.handlers.onex_launcher import onex_argv
 from omnimarket.nodes.node_hook_delegate_effect.handlers.handler_hook_delegate import (
     read_switches,
@@ -519,6 +522,7 @@ def _change_locked(on: bool, json_output: bool, prompts: bool, replace: bool) ->
         raise SystemExit(1)
     step = HandlerSetupClaude(name="claude-plugin")
     previous_mask = delegation_switch_enabled()
+    saved_before: bool | None = None
     previous_switches = read_switches()
     changed_prompts = False
     skill = before
@@ -530,6 +534,9 @@ def _change_locked(on: bool, json_output: bool, prompts: bool, replace: bool) ->
     migrated = False
     fix = "Open Claude Code and review its plugin settings, then try again."
     try:
+        # A shell override controls this session, but rollback must restore
+        # the switch that will be read after the override goes away.
+        saved_before = saved_delegation_switch_enabled()
         if on and not previous_mask and "ONEX_HOOKS_MASK" in os.environ:
             raise SetupStepRefusedError(SWITCH_OVERRIDE_FIX)
         if plan.developer and on and (skill != "enabled" or plugin.status != "success"):
@@ -660,9 +667,16 @@ def _change_locked(on: bool, json_output: bool, prompts: bool, replace: bool) ->
                     step.enable_customer_plugin()
                 else:
                     step.disable_customer_plugin()
-        with suppress(OSError, RuntimeError, ValueError, subprocess.SubprocessError):
-            if delegation_switch_enabled() != previous_mask:
-                _switch(previous_mask)
+        if saved_before is not None:
+            try:
+                if saved_delegation_switch_enabled() != saved_before:
+                    _switch(saved_before)
+                    if saved_delegation_switch_enabled() != saved_before:
+                        raise ValueError("Saved delegation switch was not restored")
+            except (OSError, RuntimeError, ValueError, subprocess.SubprocessError):
+                failure = failure.model_copy(
+                    update={"fix": LEGACY_RESTORE_INCOMPLETE_FIX}
+                )
         _report(_observe_skill(plan), failure_status, json_output, cause=failure, on=on)
         raise SystemExit(1) from None
     plugin = plugin.model_copy(

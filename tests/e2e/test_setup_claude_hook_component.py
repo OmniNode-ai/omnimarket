@@ -858,6 +858,31 @@ def test_delegation_on_keeps_the_earlier_setup_when_the_onex_plugin_fails_its_re
         assert after["enabledPlugins"].get(_LEGACY_PLUGIN) is True
 
 
+@pytest.mark.release_proof
+@pytest.mark.parametrize(
+    ("command", "mask", "saved"), [("on", "0x800", False), ("off", "0", True)]
+)
+def test_failed_migration_restores_saved_switch_under_shell_override(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    command: str,
+    mask: str,
+    saved: bool,
+) -> None:
+    _isolated(tmp_path, monkeypatch, "customer")
+    _earlier_native_plugin(tmp_path, user_tool=True)
+    _mixed_earlier_setup(tmp_path)
+    _claude_fails_uninstall_after_a_sibling_is_added(tmp_path)
+    _save_switch(tmp_path / "home", on=saved)
+    monkeypatch.setenv("ONEX_HOOKS_MASK", mask)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(cli_delegation, "_has_runnable_model", lambda: True)
+    result = CliRunner().invoke(cli_delegation.delegation_group, [command, "--json"])
+    assert result.exit_code == 1, result.output + repr(result.exception)
+    assert json.loads(result.output)["status"] != command, result.output
+    assert _saved_on(monkeypatch) is saved, "failed migration changed the saved switch"
+
+
 def _claude_drops_the_onex_hook_on_uninstall(tmp_path: Path) -> None:
     """Claude Code uninstalls the earlier plugin, and the onex plugin's cache
     loses its prompt hook meanwhile: the plugin stays on, its hook is gone."""
