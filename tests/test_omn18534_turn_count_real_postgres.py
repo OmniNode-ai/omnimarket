@@ -156,7 +156,8 @@ async def test_unreported_terminal_and_pre_migration_row_read_null() -> None:
     # that reports no count is modelled by a terminal whose payload omits the
     # key. Only that the key was reported matters here, not which count another
     # module's fixture happens to carry.
-    assert isinstance(payload.pop("attempts_count"), int)
+    reported_count = payload.pop("attempts_count")
+    assert isinstance(reported_count, int)
     async with _provisioned_runner(_base_dsn()) as (runner, admin_conn, _schema):
         assert await runner.project_event(
             runner._topic_delegation_failed,
