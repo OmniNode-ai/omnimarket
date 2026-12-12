@@ -11,6 +11,7 @@ Every test applies the node's migrations in file order, the way the runner does,
 from __future__ import annotations
 
 from pathlib import Path
+from uuid import uuid4
 
 import asyncpg
 import pytest
@@ -145,4 +146,36 @@ async def test_a_dependent_view_is_refused_and_never_cascaded() -> None:
                 conn, "projection_delegation_summary"
             )
         finally:
+            await conn.close()
+
+
+async def test_a_role_that_cannot_read_the_ledger_leaves_the_views_alone() -> None:
+    """A NOSUPERUSER role with no USAGE on platform_catalog cannot tell whether 0010 ran.
+
+    The real-Postgres fixtures apply the whole migration set under such a role, in a database where an earlier test
+    already created the ledger schema; 0009b must not raise "permission denied for schema platform_catalog" there.
+    """
+    role = f"omn27064_{uuid4().hex[:12]}"
+    async with scratch_empty_database() as dsn:
+        conn = await asyncpg.connect(dsn)
+        try:
+            await conn.execute(_LEDGER)
+            await _apply(conn, _before_0010()[:-1])
+            await conn.execute(_STALE_VIEWS)
+            await conn.execute(
+                f"CREATE ROLE {role} NOSUPERUSER NOLOGIN; "
+                f"GRANT ALL ON ALL TABLES IN SCHEMA public TO {role}; "
+                f"GRANT USAGE ON SCHEMA public TO {role}"
+            )
+            before = {v: await _view_columns(conn, v) for v in _VIEWS}
+            await conn.execute(f"SET ROLE {role}")
+            await conn.execute(
+                _sql(_MIGRATIONS / "0009b_drop_stale_delegation_dashboard_views.sql")
+            )
+            await conn.execute("RESET ROLE")
+            assert {v: await _view_columns(conn, v) for v in _VIEWS} == before
+        finally:
+            await conn.execute("RESET ROLE")
+            await conn.execute(f"DROP OWNED BY {role}")
+            await conn.execute(f"DROP ROLE {role}")
             await conn.close()

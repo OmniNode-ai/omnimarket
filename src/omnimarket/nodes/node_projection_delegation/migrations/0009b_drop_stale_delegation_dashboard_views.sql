@@ -16,8 +16,17 @@ DECLARE
     v_view TEXT;
     v_dependents TEXT;
 BEGIN
-    IF to_regclass('platform_catalog.schema_migrations') IS NULL THEN
-        RAISE NOTICE 'OMN-27064: no migration ledger; leaving the dashboard views as they are';
+    -- to_regclass() raises (it does not return NULL) for a schema the role cannot use, so the schema privilege is
+    -- read first. A role that cannot read the ledger cannot tell whether 0010 ran and leaves the views alone.
+    IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_namespace WHERE nspname = 'platform_catalog')
+       OR NOT has_schema_privilege('platform_catalog', 'USAGE') THEN
+        RAISE NOTICE 'OMN-27064: migration ledger schema absent or unreadable; leaving the dashboard views as they are';
+        RETURN;
+    END IF;
+
+    IF to_regclass('platform_catalog.schema_migrations') IS NULL
+       OR NOT has_table_privilege(to_regclass('platform_catalog.schema_migrations'), 'SELECT') THEN
+        RAISE NOTICE 'OMN-27064: no readable migration ledger; leaving the dashboard views as they are';
         RETURN;
     END IF;
 
