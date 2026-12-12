@@ -133,6 +133,7 @@ class _InMemoryHookTables:
         "cache_read_input_tokens",
         "assistant_message_count",
         "producer_seq",
+        "actor",
     )
 
     def __init__(self) -> None:

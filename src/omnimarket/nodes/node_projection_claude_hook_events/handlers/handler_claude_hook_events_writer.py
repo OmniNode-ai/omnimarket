@@ -87,16 +87,18 @@ _INSERT_EVENT = f"""
         source_topic, goal_id, parent_goal_id, lane, model, host, exit_code,
         guard, refusal_reason, input_tokens, output_tokens,
         cache_creation_input_tokens, cache_read_input_tokens,
-        assistant_message_count, producer_seq, ingested_at
+        assistant_message_count, producer_seq, actor, ingested_at
     )
     VALUES (
         $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14,
         $15, $16, $17, $18::jsonb, $19, $20, $21, $22, $23, $24, $25, $26,
-        $27, $28, $29, $30, $31, $32, $33, $34, NOW()
+        $27, $28, $29, $30, $31, $32, $33, $34, $35, NOW()
     )
     ON CONFLICT (event_id) DO UPDATE SET
-        producer_seq = EXCLUDED.producer_seq
-    WHERE existing.producer_seq IS NULL AND EXCLUDED.producer_seq IS NOT NULL
+        producer_seq = COALESCE(existing.producer_seq, EXCLUDED.producer_seq),
+        actor = COALESCE(existing.actor, EXCLUDED.actor)
+    WHERE (existing.producer_seq IS NULL AND EXCLUDED.producer_seq IS NOT NULL)
+       OR (existing.actor IS NULL AND EXCLUDED.actor IS NOT NULL)
     RETURNING event_id, projection_cursor, ingested_at,
               (xmax = 0) AS event_inserted
 """
@@ -184,7 +186,7 @@ _EVENT_COLUMNS = (
     "content_ref_ids", "source_topic", "goal_id", "parent_goal_id", "lane",
     "model", "host", "exit_code", "guard", "refusal_reason", "input_tokens",
     "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens",
-    "assistant_message_count", "producer_seq",
+    "assistant_message_count", "producer_seq", "actor",
 )  # fmt: skip
 
 _SELECT_PARENT_CALLS_BATCH = f"""
@@ -202,8 +204,10 @@ _INSERT_EVENTS_BATCH = f"""
     SELECT {", ".join(f"r.{name}" for name in _EVENT_COLUMNS)}, NOW()
     FROM jsonb_populate_recordset(NULL::{TABLE_EVENTS}, $1::jsonb) AS r
     ON CONFLICT (event_id) DO UPDATE SET
-        producer_seq = EXCLUDED.producer_seq
-    WHERE existing.producer_seq IS NULL AND EXCLUDED.producer_seq IS NOT NULL
+        producer_seq = COALESCE(existing.producer_seq, EXCLUDED.producer_seq),
+        actor = COALESCE(existing.actor, EXCLUDED.actor)
+    WHERE (existing.producer_seq IS NULL AND EXCLUDED.producer_seq IS NOT NULL)
+       OR (existing.actor IS NULL AND EXCLUDED.actor IS NOT NULL)
     RETURNING event_id, projection_cursor, ingested_at,
               (xmax = 0) AS event_inserted
 """
@@ -355,6 +359,7 @@ def _event_params(row: ModelClaudeHookEventRow) -> tuple[Any, ...]:
         row.cache_read_input_tokens,
         row.assistant_message_count,
         row.producer_seq,
+        row.actor,
     )
 
 
@@ -663,13 +668,15 @@ class ClaudeHookEventsProjectionWriter(BaseProjectionRunner):
             )
 
         # One row per event_id: ON CONFLICT cannot touch a row twice. A copy
-        # that carries the producer sequence wins over one that lacks it.
+        # that carries the producer sequence (or the actor) wins over one that
+        # lacks it.
         documents: dict[str, dict[str, Any]] = {}
         for result in derived:
             document = _event_document(result.event_row)
             held = documents.get(document["event_id"])
             if held is None or (
-                held["producer_seq"] is None and document["producer_seq"] is not None
+                (held["producer_seq"] is None and document["producer_seq"] is not None)
+                or (held["actor"] is None and document["actor"] is not None)
             ):
                 documents[document["event_id"]] = document
         inserted = await db.execute(

@@ -27,6 +27,7 @@ import os
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote_plus
+from uuid import uuid4
 
 import asyncpg
 import pytest
@@ -55,6 +56,7 @@ _MIGRATIONS = (
     _NODE_DIR / "migrations" / "0006_add_lane_model_host_exit_code.sql",
     _NODE_DIR / "migrations" / "0007_add_guard_refusal_and_token_usage.sql",
     _NODE_DIR / "migrations" / "0008_add_producer_sequence.sql",
+    _NODE_DIR / "migrations" / "0009_add_actor.sql",
 )
 _FIXTURES = Path(__file__).resolve().parent / "fixtures" / "claude_hook_capture"
 _SCHEMA = "omn19513_claude_hook_events_write_path_test"
@@ -145,6 +147,8 @@ async def _event_rows(conn: asyncpg.Connection) -> dict[str, dict[str, Any]]:
         record.pop("projection_cursor")
         producer_seq = record.pop("producer_seq")
         assert producer_seq is None
+        row_actor = record.pop("actor")
+        assert row_actor == "claude"
         # OMN-20031: no scenario event binds a goal, so both columns are NULL.
         goal_id = record.pop("goal_id")
         parent_goal_id = record.pop("parent_goal_id")
@@ -223,6 +227,43 @@ async def test_scenarios_read_back_from_real_postgres() -> None:
         await _project_all(writer)
         assert await _event_rows(conn) == expected_events
         assert await _span_rows(conn) == expected_spans
+
+        # Keep tool identity in the stored row, independently of metadata payload.
+        for actor in ("claude", "codex"):
+            event = json.loads((_FIXTURES / "events" / "SessionStart.json").read_text())
+            event.update(actor=actor, host="host-a", event_id=str(uuid4()))
+            await writer._project(writer.db, SOURCE_TOPIC, event)
+            stored = await conn.fetchrow(
+                f"SELECT actor, payload FROM {_SCHEMA}.claude_hook_events "
+                "WHERE event_id = $1::uuid",
+                event["event_id"],
+            )
+            assert stored["actor"] == actor
+            assert "actor" not in json.loads(stored["payload"])
+
+        # The original wire event repairs a legacy NULL, preserving sequence.
+        await conn.execute(
+            f"UPDATE {_SCHEMA}.claude_hook_events SET actor = NULL, producer_seq = 69 "
+            "WHERE event_id = $1::uuid",
+            event["event_id"],
+        )
+        await writer._project(writer.db, SOURCE_TOPIC, event)
+        stored = await conn.fetchrow(
+            f"SELECT actor, producer_seq FROM {_SCHEMA}.claude_hook_events "
+            "WHERE event_id = $1::uuid",
+            event["event_id"],
+        )
+        assert (stored["actor"], stored["producer_seq"]) == ("codex", 69)
+
+        actor_migration = _NODE_DIR / "migrations" / "0009_add_actor.sql"
+        for _ in range(2):
+            await conn.execute(_scoped(actor_migration.read_text()))
+        with pytest.raises(asyncpg.CheckViolationError):
+            await conn.execute(
+                f"UPDATE {_SCHEMA}.claude_hook_events SET actor = 'other-tool' "
+                "WHERE event_id = $1::uuid",
+                event["event_id"],
+            )
     finally:
         await conn.execute(f"DROP SCHEMA IF EXISTS {_SCHEMA} CASCADE")
         await conn.close()

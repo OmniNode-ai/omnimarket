@@ -880,6 +880,7 @@ node_hook_drain_probe_compute = "omnimarket.nodes.node_hook_drain_probe_compute"
 node_hook_event_capture = "omnimarket.nodes.node_hook_event_capture"
 node_hook_events_by_correlation_read_effect = "omnimarket.nodes.node_hook_events_by_correlation_read_effect"
 node_hook_install_emission_compute = "omnimarket.nodes.node_hook_install_emission_compute"
+node_hook_install_silence_alert_effect = "omnimarket.nodes.node_hook_install_silence_alert_effect"
 node_hook_lane_join_compute = "omnimarket.nodes.node_hook_lane_join_compute"
 node_hook_lane_trace_compute = "omnimarket.nodes.node_hook_lane_trace_compute"
 node_hook_parse_probe_compute = "omnimarket.nodes.node_hook_parse_probe_compute"
@@ -2030,7 +2031,8 @@ omnimarket = "omnimarket.handlers.bus_binding.node_contract_overlay_resolver:Nod
 # OMN-26781: infra moves to dev-20261130193341-306a044050b5, the first infra dev tag that carries the MCP mount and tool adapter (omnibase_infra#6323) the MCP server node loads at runtime boot; it locks the core tag below, which is unchanged.
 # OMN-26961: infra moves on to dev-20261206180148-e216c16caf18, which descends from 306a044050b5 (it keeps the MCP mount) and locks the core tag below.
 # OMN-23172: infra moves to dev-20261209124653-0f9a35bea049, the first infra dev tag that carries omnibase_infra#6610 (the gateway store compose wrapper imports runtime_host_store_env as a package member; the tag before it fails the Latest Core Smoke with ModuleNotFoundError). It locks core dev-20261208172827-e5ce777be567 (0.47.91) and omnimemory moves to dev-20261209104941-09830d9ac799, which locks the same core tag; the three tags move together.
-omnibase-infra ={ git = "https://github.com/OmniNode-ai/omnibase_infra.git", tag = "dev-20261209124653-0f9a35bea049" }
+# OMN-26658: infra moves to dev-20261210235556-080d82bc03ca, the first infra dev tag that vendors node_projection_claude_hook_events migration 0009_add_actor.sql byte-identical (omnibase_infra#6635); the Sibling Release Compatibility Gate refuses this change's copy of that migration until the pinned tag carries it. It locks the core tag below, which is unchanged.
+omnibase-infra ={ git = "https://github.com/OmniNode-ai/omnibase_infra.git", tag = "dev-20261210235556-080d82bc03ca" }
 # OMN-21478, RULINGs 2026-10-16T07:34:18Z and 2026-10-16T09:35:49Z: core, spi and
 # memory are read from their dev merge tags too, as infra is, and the
 # Internal Sibling Pins check (internal-sibling-pins.yml) refuses any other form.
