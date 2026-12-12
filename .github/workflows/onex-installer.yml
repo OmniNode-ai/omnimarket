@@ -38,7 +38,7 @@ permissions:
   contents: read
 
 env:
-  UV_VERSION: "0.8.3"
+  UV_VERSION: "0.13.9"
 
 jobs:
   linux-x86_64:
