@@ -21,6 +21,7 @@ from omnimarket.nodes.node_workflow_gateway_effect.models.model_workflow_envelop
 from omnimarket.nodes.node_workflow_gateway_effect.models.model_workflow_store import (
     ModelWorkflowRow,
 )
+from omnimarket.pricing import compute_tier_cost_usd, resolve_tier_cost
 
 _TERMINAL_STATUSES = frozenset({"completed", "failed"})
 
@@ -55,6 +56,19 @@ def render_workflow_receipt(
             )
 
     rule_evaluations = decode_rule_evaluations(row.terminal_rule_evaluations)
+    # Cost is derived at read time from the serving tier's typed cost model and
+    # the measured tokens; it is not stored and is outside both pinned hashes.
+    cost_usd: float | None = None
+    cost_source = "no_cost_model"
+    if row.terminal_route is not None:
+        priced = compute_tier_cost_usd(
+            cost=resolve_tier_cost(row.terminal_route),
+            prompt_tokens=int(row.terminal_total_tokens or 0),
+            completion_tokens=0,
+        )
+        cost_source = priced.measurement_source
+        if cost_source != "no_cost_model":
+            cost_usd = priced.cash_cost_usd
     # The two payload shapes below are byte-pinned: omnibase_infra's receipt replay
     # verifier mirrors terminal_event_payload exactly, and the projection hash keeps
     # the hosted gateway's key set so a receipt rendered here matches one rendered
@@ -107,6 +121,8 @@ def render_workflow_receipt(
         route=row.terminal_route,
         provider=row.terminal_provider,
         credential_source=row.terminal_credential_source,
+        cost_usd=cost_usd,
+        cost_measurement_source=cost_source,
         result_content=row.result_content,
         terminal_failure_class=row.terminal_failure_class,
         terminal_failure_code=row.terminal_failure_code,
