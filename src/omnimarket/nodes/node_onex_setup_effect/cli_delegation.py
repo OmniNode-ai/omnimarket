@@ -34,8 +34,10 @@ from omnimarket.nodes.node_hook_delegate_effect.handlers.handler_hook_delegate i
 )
 from omnimarket.nodes.node_onex_setup_effect.cli_state_names import INTERNAL_WORDS
 from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_claude import (
+    LEGACY_RESTORE_INCOMPLETE_FIX,
     SWITCH_OVERRIDE_FIX,
     HandlerSetupClaude,
+    LegacyRestoreIncompleteError,
 )
 from omnimarket.nodes.node_onex_setup_effect.models.model_setup_observation import (
     ModelSetupObservation,
@@ -602,7 +604,21 @@ def _change_locked(on: bool, json_output: bool, prompts: bool, replace: bool) ->
             # The old plugin goes only once the onex plugin works: a working
             # old setup is never removed for a new one that failed (OMN-26620).
             fix = "onex could not remove the old delegation setup. Open Claude Code and review its plugins, then try again."
-            migrated = step.remove_legacy_delegation()
+
+            def replacement_ready() -> None:
+                # "on" retires the old setup only while the onex plugin's hook
+                # works after the uninstall, checked inside its rollback as the
+                # claude-hooks component checks it (follow-up and CLI reviews).
+                seen = step.observe_customer_hook(plan)
+                if seen.status != "success":
+                    raise SetupStepRefusedError(
+                        seen.fix
+                        or "The onex plugin is not on in Claude Code. Open Claude Code, turn on the onex plugin, then try again."
+                    )
+
+            migrated = step.remove_legacy_delegation(
+                verify=replacement_ready if on else None
+            )
             if on:
                 # The old hook is retired, so nothing writes its folder now
                 # (AC102). Every "on" looks: an earlier "off" may have retired
@@ -613,6 +629,8 @@ def _change_locked(on: bool, json_output: bool, prompts: bool, replace: bool) ->
             fix = str(error)
         else:  # the screen says what to do; the log keeps why (W2)
             _log_cause(on, f"{type(error).__name__}: {error}")
+            if isinstance(error, LegacyRestoreIncompleteError):
+                fix = LEGACY_RESTORE_INCOMPLETE_FIX
         failure = ModelSetupObservation(
             step="delegation", status="action_required", fix=fix
         )

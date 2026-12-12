@@ -17,8 +17,10 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from click.testing import CliRunner
 
 from omnimarket.handlers.delegation_hook_switch import delegation_switch_enabled
+from omnimarket.nodes.node_onex_setup_effect import cli_delegation
 from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_claude import (
     SWITCH_OVERRIDE_FIX,
     HandlerSetupClaude,
@@ -684,11 +686,14 @@ def _earlier_native_plugin(tmp_path: Path, *, user_tool: bool = False) -> None:
         assert done.returncode == 0, done.stdout + done.stderr
 
 
-def _claude_turns_the_onex_plugin_off_on_uninstall(tmp_path: Path) -> None:
+def _claude_turns_the_onex_plugin_off_on_uninstall(
+    tmp_path: Path, *, reinstall_fails: bool = False
+) -> None:
     """Claude Code rewrites settings on uninstall; here it turns the onex
     plugin off, so the replacement fails its recheck after the cleanup. The
     person meanwhile changes an unrelated setting and switches an unrelated
-    plugin off (concurrent edits)."""
+    plugin off (concurrent edits). ``reinstall_fails``: Claude Code cannot
+    install the earlier plugin again, so the rollback is incomplete."""
     tools = tmp_path / "tools"
     real = shutil.which(
         "claude",
@@ -706,6 +711,8 @@ def _claude_turns_the_onex_plugin_off_on_uninstall(tmp_path: Path) -> None:
         "if args[:2] == ['auth','status']:\n"
         "    print(json.dumps({'loggedIn': True})); raise SystemExit(0)\n"
         f"open({str(tools / 'calls.log')!r}, 'a').write(json.dumps(args) + '\\n')\n"
+        f"if {reinstall_fails!r} and args[:2] == ['plugin','install'] and {_LEGACY_PLUGIN!r} in args:\n"
+        "    raise SystemExit(1)\n"
         f"code = subprocess.call([{real!r}, *args])\n"
         f"if code == 0 and args[:2] == ['plugin','uninstall'] and {_LEGACY_PLUGIN!r} in args:\n"
         f"    path = {str(settings)!r}\n"
@@ -782,6 +789,147 @@ def _mixed_earlier_setup(tmp_path: Path) -> dict[str, Any]:
     assert seeded["enabledPlugins"].get(_LEGACY_PLUGIN) is True
     assert seeded["enabledPlugins"].get(_PLUGIN_ID) is True
     return seeded
+
+
+# Amended 2026-12-12 (OMN-23413, follow-up review). C2: Claude Code could not
+# install the earlier plugin again, which stopped the rollback before it put
+# back the onex plugin's switch, and the refusal named only the recheck.
+@pytest.mark.release_proof
+def test_a_rollback_that_cannot_reinstall_the_earlier_plugin_restores_the_rest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    plan = _isolated(tmp_path, monkeypatch, "customer")
+    config = tmp_path / "home" / ".claude"
+    _earlier_native_plugin(tmp_path, user_tool=True)
+    seeded = _mixed_earlier_setup(tmp_path)
+    _claude_turns_the_onex_plugin_off_on_uninstall(tmp_path, reinstall_fails=True)
+    component = HandlerSetupClaude(name="claude-hooks")
+    assert component.observe(plan).evidence.get("earlier_setup") == "present"
+    refused = component.apply(plan)
+    assert refused is not None, "the rollback was incomplete and setup said ready"
+    assert refused.status != "success", refused
+    assert refused.evidence.get("restored") == "incomplete", refused
+    assert "could not put back" in (refused.fix or ""), refused
+    after = json.loads((config / "settings.json").read_text())
+    assert after["enabledPlugins"].get(_PLUGIN_ID) is True, "onex plugin left off"
+    assert after["enabledPlugins"].get(_USER_TOOL) is False
+    for key in ("model", "env", "permissions", "hooks"):
+        assert after[key] == seeded[key], key
+    assert after["theme"] == "dark", "the person's concurrent edit was overwritten"
+    registry = json.loads((config / "plugins/installed_plugins.json").read_text())
+    assert not registry["plugins"].get(_LEGACY_PLUGIN)  # Claude Code refused it
+
+
+# Amended 2026-12-12 (OMN-23413, follow-up review). C1: `onex delegation on`
+# removed the earlier plugin without rechecking the onex plugin after the
+# uninstall, and reported "on" with the onex plugin off. A rollback that cannot
+# finish says so (C2).
+@pytest.mark.release_proof
+@pytest.mark.parametrize("reinstall_fails", [False, True])
+def test_delegation_on_keeps_the_earlier_setup_when_the_onex_plugin_fails_its_recheck(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reinstall_fails: bool
+) -> None:
+    _isolated(tmp_path, monkeypatch, "customer")
+    config = tmp_path / "home" / ".claude"
+    _earlier_native_plugin(tmp_path, user_tool=True)
+    seeded = _mixed_earlier_setup(tmp_path)
+    _claude_turns_the_onex_plugin_off_on_uninstall(
+        tmp_path, reinstall_fails=reinstall_fails
+    )
+    monkeypatch.chdir(tmp_path)
+    # As tests/e2e/test_prompt_hook_lifecycle.py: no operator configuration,
+    # so the model readiness answer is fixed (AC86).
+    monkeypatch.setattr(cli_delegation, "_has_runnable_model", lambda: True)
+    result = CliRunner().invoke(cli_delegation.delegation_group, ["on", "--json"])
+    assert result.exit_code == 1, result.output + repr(result.exception)
+    report = json.loads(result.output)
+    assert report["status"] != "on", report
+    if reinstall_fails:
+        assert "could not put back" in report.get("fix", ""), report
+    after = json.loads((config / "settings.json").read_text())
+    assert after["enabledPlugins"].get(_PLUGIN_ID) is True, "onex plugin left off"
+    assert after["enabledPlugins"].get(_USER_TOOL) is False
+    for key in ("model", "env", "permissions", "hooks"):
+        assert after[key] == seeded[key], key
+    assert after["theme"] == "dark", "the person's concurrent edit was overwritten"
+    registry = json.loads((config / "plugins/installed_plugins.json").read_text())
+    if not reinstall_fails:
+        assert registry["plugins"].get(_LEGACY_PLUGIN), "the earlier plugin was lost"
+        assert after["enabledPlugins"].get(_LEGACY_PLUGIN) is True
+
+
+def _claude_drops_the_onex_hook_on_uninstall(tmp_path: Path) -> None:
+    """Claude Code uninstalls the earlier plugin, and the onex plugin's cache
+    loses its prompt hook meanwhile: the plugin stays on, its hook is gone."""
+    tools = tmp_path / "tools"
+    real = shutil.which(
+        "claude",
+        path=os.pathsep.join(
+            entry
+            for entry in os.environ["PATH"].split(os.pathsep)
+            if entry != str(tools)
+        ),
+    )
+    assert real
+    hooks = tmp_path / "plugin-cache" / "hooks" / "hooks.json"
+    (tools / "claude").write_text(
+        f"#!{sys.executable}\nimport json,subprocess,sys\n"
+        "args = sys.argv[1:]\n"
+        "if args[:2] == ['auth','status']:\n"
+        "    print(json.dumps({'loggedIn': True})); raise SystemExit(0)\n"
+        f"code = subprocess.call([{real!r}, *args])\n"
+        f"if code == 0 and args[:2] == ['plugin','uninstall'] and {_LEGACY_PLUGIN!r} in args:\n"
+        f"    path = {str(hooks)!r}\n"
+        "    data = json.load(open(path))\n"
+        "    data['hooks'].pop('UserPromptSubmit')\n"
+        "    open(path, 'w').write(json.dumps(data))\n"
+        "raise SystemExit(code)\n"
+    )
+
+
+# Amended 2026-12-12 (OMN-23413, CLI review). C3: the recheck `onex delegation
+# on` runs after the uninstall read the sign-in from recorded files, unlike the
+# check before it, so a healthy migration was refused; and it accepted an onex
+# plugin that is on but whose cached prompt hook is gone. One earlier setup,
+# two outcomes: retired when the onex plugin's hook works, kept when it does not.
+@pytest.mark.release_proof
+@pytest.mark.parametrize("fault", ["healthy", "hook_removed"])
+def test_delegation_on_retires_the_earlier_setup_only_for_a_working_onex_hook(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fault: str
+) -> None:
+    _isolated(tmp_path, monkeypatch, "customer")
+    config = tmp_path / "home" / ".claude"
+    _earlier_native_plugin(tmp_path, user_tool=True)
+    hooks_before_earlier_rows = json.loads((config / "settings.json").read_text())[
+        "hooks"
+    ]
+    seeded = _mixed_earlier_setup(tmp_path)
+    if fault == "hook_removed":
+        _claude_drops_the_onex_hook_on_uninstall(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    # As tests/e2e/test_prompt_hook_lifecycle.py: no operator configuration,
+    # so the model readiness answer is fixed (AC86).
+    monkeypatch.setattr(cli_delegation, "_has_runnable_model", lambda: True)
+    result = CliRunner().invoke(cli_delegation.delegation_group, ["on", "--json"])
+    report = json.loads(result.output)
+    after = json.loads((config / "settings.json").read_text())
+    registry = json.loads((config / "plugins/installed_plugins.json").read_text())
+    for key in ("model", "env", "permissions"):
+        assert after[key] == seeded[key], key
+    assert after["enabledPlugins"].get(_PLUGIN_ID) is True
+    assert after["enabledPlugins"].get(_USER_TOOL) is True
+    if fault == "healthy":
+        assert result.exit_code == 0, result.output + repr(result.exception)
+        assert report["status"] == "on", report
+        assert not registry["plugins"].get(_LEGACY_PLUGIN), "earlier plugin kept"
+        assert _LEGACY_PLUGIN not in after["enabledPlugins"]
+        assert after["hooks"] == hooks_before_earlier_rows, "earlier rows kept"
+    else:
+        assert result.exit_code == 1, result.output + repr(result.exception)
+        assert report["status"] != "on", report
+        assert registry["plugins"].get(_LEGACY_PLUGIN), "the earlier plugin was lost"
+        assert after["enabledPlugins"].get(_LEGACY_PLUGIN) is True
+        assert after["hooks"] == seeded["hooks"], "the earlier rows were lost"
 
 
 _SIBLING = {"type": "command", "command": "echo added-meanwhile"}

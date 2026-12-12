@@ -73,6 +73,18 @@ DELEGATION_NOT_IN_THIS_VERSION = (
 )
 
 
+#: A failed migration whose rollback could not put everything back.
+LEGACY_RESTORE_INCOMPLETE_FIX = (
+    "onex could not put back the earlier delegation setup completely. Open "
+    "Claude Code and review its plugins, then run onex delegation on again."
+)
+
+
+class LegacyRestoreIncompleteError(RuntimeError):
+    """A migration failed and its rollback could not restore every part of the
+    earlier setup; each part was still attempted (OMN-23413, follow-up review)."""
+
+
 class DelegationNotInThisVersionError(ValueError):
     """No package of this onex declares the Claude Code delegation files."""
 
@@ -495,8 +507,13 @@ class HandlerSetupClaude:
             if changed and verify is not None:
                 try:
                     verify()
-                except Exception:
-                    restore_legacy_hook_rows(self._claude, earlier)
+                except Exception as error:
+                    try:
+                        restore_legacy_hook_rows(self._claude, earlier)
+                    except Exception as problem:
+                        raise LegacyRestoreIncompleteError(
+                            f"rows: {type(problem).__name__}: {problem}"
+                        ) from error
                     raise
             return changed
         # Only the plugins a migration touches: the earlier one (below) and the
@@ -521,21 +538,40 @@ class HandlerSetupClaude:
             remove_legacy_hook_rows(self._claude)
             if verify is not None:
                 verify()
-        except Exception:
-            restore_legacy_hook_rows(self._claude, earlier)
-            if not self._registrations().get(_LEGACY_PLUGIN):
-                self._run((*command, "install", *target), network=True)
-            if self._plugin_state(_LEGACY_PLUGIN) != before:
-                verb = "enable" if before == "enabled" else "disable"
-                self._run((*command, verb, *target))
-            # The onex plugin, on before and off now, is turned on again by
-            # Claude Code; the rest of the person's settings are left as they are.
-            switches = read_claude_settings(self._claude).get("enabledPlugins")
-            now = switches if isinstance(switches, dict) else {}
-            registered = self._registrations()
-            for plugin in enabled:
-                if now.get(plugin) is not True and registered.get(plugin):
-                    self._run((*command, "enable", plugin, "--scope", "user"))
+        except Exception as error:
+            # Each part is put back on its own: one that cannot be restored
+            # never stops the others, and an incomplete rollback says so
+            # (follow-up review).
+            incomplete: list[str] = []
+
+            def restore(part: str, action: Callable[[], object]) -> None:
+                try:
+                    action()
+                except Exception as problem:
+                    incomplete.append(f"{part}: {type(problem).__name__}: {problem}")
+
+            def earlier_plugin() -> None:
+                if not self._registrations().get(_LEGACY_PLUGIN):
+                    self._run((*command, "install", *target), network=True)
+                if self._plugin_state(_LEGACY_PLUGIN) != before:
+                    verb = "enable" if before == "enabled" else "disable"
+                    self._run((*command, verb, *target))
+
+            def onex_plugin() -> None:
+                # The onex plugin, on before and off now, is turned on again by
+                # Claude Code; the person's other settings are left as they are.
+                switches = read_claude_settings(self._claude).get("enabledPlugins")
+                now = switches if isinstance(switches, dict) else {}
+                registered = self._registrations()
+                for plugin in enabled:
+                    if now.get(plugin) is not True and registered.get(plugin):
+                        self._run((*command, "enable", plugin, "--scope", "user"))
+
+            restore("rows", lambda: restore_legacy_hook_rows(self._claude, earlier))
+            restore("earlier plugin", earlier_plugin)
+            restore("onex plugin", onex_plugin)
+            if incomplete:
+                raise LegacyRestoreIncompleteError("; ".join(incomplete)) from error
             raise
         return True
 
@@ -934,6 +970,13 @@ class HandlerSetupClaude:
             )
         return wanted, Path(location), manifest
 
+    def observe_customer_hook(self, plan: ModelSetupPlan) -> ModelSetupObservation:
+        """The claude-hooks component's check of a customer's onex plugin: one
+        registration, its cached prompt hook, on in Claude Code, and no earlier
+        delegation setup beside it. It reads Claude Code's files only; signing
+        in is not its question (OMN-23413, CLI review)."""
+        return self._observe_customer_hook(plan)
+
     def _observe_customer_hook(self, plan: ModelSetupPlan) -> ModelSetupObservation:
         """The prompt hook a customer's Claude Code loads: the one in the shipped
         onex plugin's cache (OMN-26620 AC98; the customer installer registers
@@ -1186,6 +1229,15 @@ class HandlerSetupClaude:
                     )
                 except ClaudeSettingsError as error:
                     legacy = _settings_problem(self.name, error)
+                except LegacyRestoreIncompleteError:
+                    # Not the recheck's answer: part of the earlier setup is
+                    # gone, which the person has to see (follow-up review).
+                    legacy = ModelSetupObservation(
+                        step=self.name,
+                        status="action_required",
+                        evidence={"restored": "incomplete"},
+                        fix=LEGACY_RESTORE_INCOMPLETE_FIX,
+                    )
                 except (OSError, ValueError, RuntimeError, TypeError):
                     # A failed recheck reports what the replacement lacks; the
                     # earlier setup was restored before this returned.
