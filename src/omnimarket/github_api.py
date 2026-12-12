@@ -91,7 +91,9 @@ def download_release_asset(url: str, to: Path) -> None:
     Gateway failures get the attempts and delays declared in
     ``configs/release_asset_retry.v1.yaml``. The release host's edge replays a
     cold gateway failure for more than a minute, so the declared delays add up
-    to more than that window. Other failures are returned immediately.
+    to more than that window. An expired signed redirect gets one immediate
+    request at the original release URL with a fresh cache key. Other failures
+    are returned immediately.
 
     Raises:
         GitHubApiError: On a non-https URL, or any HTTP or network failure.
@@ -100,17 +102,28 @@ def download_release_asset(url: str, to: Path) -> None:
         raise GitHubApiError(f"refusing a non-https asset URL: {url}")
     to.parent.mkdir(parents=True, exist_ok=True)
     req = urllib.request.Request(url, method="GET")
-    attempts = _ASSET_RETRY_POLICY.attempts
-    for attempt in range(attempts):
+    refreshed = False
+    delays = iter(_ASSET_RETRY_POLICY.delays_seconds)
+    while True:
         try:
             with urllib.request.urlopen(req, timeout=_REQUEST_TIMEOUT) as resp:
                 to.write_bytes(resp.read())
             return
         except urllib.error.HTTPError as exc:
-            if exc.code not in _ASSET_RETRY_POLICY.statuses or attempt == attempts - 1:
+            if not refreshed and exc.code == 618 and exc.reason == "jwt:expired":
+                exc.close()
+                req = urllib.request.Request(
+                    retry_policy.with_fresh_cache_key(url), method="GET"
+                )
+                refreshed = True
+                continue
+            delay = (
+                next(delays, None) if exc.code in _ASSET_RETRY_POLICY.statuses else None
+            )
+            if delay is None:
                 raise GitHubApiError(str(exc), status_code=exc.code) from exc
             exc.close()
-            time.sleep(_ASSET_RETRY_POLICY.delays_seconds[attempt])
+            time.sleep(delay)
         except (urllib.error.URLError, OSError) as exc:
             raise GitHubApiError(str(exc)) from exc
 
@@ -230,24 +243,7 @@ def rest_no_content(
     Raises:
         GitHubApiError: On HTTP or network failures.
     """
-    data = json.dumps(body).encode("utf-8") if body is not None else None
-    headers = _base_headers(token)
-    if data is not None:
-        headers["Content-Type"] = "application/json"
-    req = urllib.request.Request(
-        f"{_GITHUB_REST}{path}",
-        data=data,
-        headers=headers,
-        method=method,
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=_REQUEST_TIMEOUT):
-            return
-    except urllib.error.HTTPError as exc:
-        detail = exc.read().decode("utf-8", errors="replace").strip()
-        raise GitHubApiError(detail or str(exc), status_code=exc.code) from exc
-    except (urllib.error.URLError, OSError) as exc:
-        raise GitHubApiError(str(exc)) from exc
+    _rest_raw(method, path, token=token, body=body)
 
 
 def graphql(

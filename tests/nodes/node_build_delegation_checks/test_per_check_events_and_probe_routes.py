@@ -176,7 +176,9 @@ def test_a_refused_per_check_publish_is_named_and_does_not_stop_the_others(
         ModelRebuildCompletedObserved(git_sha=BUILD, runtime_lane="dev")
     )
     assert len(sink.check_records) == 9
-    assert [r.reason for r in result.refused] == ["publish-failed (check): OSError"]
+    assert [r.reason for r in result.refused] == [
+        "publish-failed (check): OSError: topic not authorized"
+    ]
     assert [r.check_id for r in result.refused] == ["C13"]
 
 

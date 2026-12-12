@@ -83,6 +83,16 @@ REPLAY_ENV = "ONEX_BUILD_DELEGATION_CHECKS_REPLAY"
 OMNI_HOME_ENV = "OMNI_HOME"
 
 
+def _publish_reason(prefix: str, exc: OSError) -> str:
+    """The refusal's reason: the failure's type and its own text, which names the topic and the cause the bus gave."""
+    text = str(exc).strip()[:240]
+    return (
+        f"{prefix}: {type(exc).__name__}: {text}"
+        if text
+        else f"{prefix}: {type(exc).__name__}"
+    )
+
+
 def _suspect(candidate: ModelAttributionCandidate) -> ModelSuspectMerge:
     return ModelSuspectMerge(
         commit_sha=candidate.commit_sha,
@@ -254,7 +264,7 @@ class _BuildChecksRun:
         except OSError as exc:
             failed.append(
                 ModelRefusedAlarm(
-                    check_id="*", reason=f"publish-failed: {type(exc).__name__}"
+                    check_id="*", reason=_publish_reason("publish-failed", exc)
                 )
             )
         if failed:
@@ -272,7 +282,7 @@ class _BuildChecksRun:
         except OSError as exc:
             return ModelRefusedAlarm(
                 check_id=check_id,
-                reason=f"publish-failed ({what}): {type(exc).__name__}",
+                reason=_publish_reason(f"publish-failed ({what})", exc),
             )
         return None
 
@@ -445,7 +455,10 @@ class HandlerBuildDelegationChecks:
             recorded_results(Path(replay))
             if replay
             else CommandCheckExecutor(
-                settings.check_routes, registry_root=root, state_root=state_root
+                settings.check_routes,
+                registry_root=root,
+                state_root=state_root,
+                workspace_config_root=settings.workspace_config_root,
             )
         )
         self._run = _BuildChecksRun(
@@ -463,6 +476,7 @@ class HandlerBuildDelegationChecks:
                 bus="kafka",
                 lane=settings.bus_lane,
                 workspace=root,
+                workspace_config_root=settings.workspace_config_root,
             ),
             clock=self._clock,
         )
