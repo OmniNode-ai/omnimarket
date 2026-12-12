@@ -598,6 +598,11 @@ config:
   max_live_age_s: 7200
   # How long the command listens on the snapshot topic for the live record.
   read_window_s: 30
+  # OMN-27421: the snapshot topic holds about 13,300 records and a fresh group replays them from the earliest offset in order, so the
+  # newest record of an overlay comes last: a fixed 30 s window delivered 10,680 of them and read the host table 107,204 s old (the
+  # set refused it as stale). The read now stays open until records stop arriving for this long, bounded by the maximum.
+  read_idle_stop_s: 3
+  read_max_window_s: 180
   group_prefix: node_overlay_setting_set_effect.live
   # The store's reply to a write is waited for this long; with none, the same write id is published again (the store applies it once).
   reply_timeout_s: 30
