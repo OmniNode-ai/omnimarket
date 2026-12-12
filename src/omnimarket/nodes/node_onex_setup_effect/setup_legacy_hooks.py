@@ -119,6 +119,66 @@ def remove_legacy_hook_rows(claude_home: Path) -> bool:
     return changed
 
 
+def restore_legacy_hook_rows(claude_home: Path, earlier: dict[str, Any]) -> bool:
+    """Put back the old installer's rows ``earlier`` held and the settings now
+    lack, keeping everything else the settings hold now: a migration that failed
+    after removing them (OMN-23413). Only a row missing from every group of its
+    event and matcher goes back, at its place in the group that still holds the
+    rest of its own group, else in a group of its own; what the person added
+    meanwhile stays (fifth review)."""
+    from .setup_shell_profiles import _atomic
+
+    root = _root()
+    settings = read_claude_settings(claude_home)
+    current = hook_rows(settings)
+    changed = False
+    for event, groups in hook_rows(earlier).items():
+        now = [dict(group) for group in current.get(event, [])]
+        for group in groups:
+            hooks = group.get("hooks") or []
+            owned = [
+                hook
+                for hook in hooks
+                if hook.get("type") == "command"
+                and _legacy_command(event, hook.get("command"), root)
+            ]
+            same = [g for g in now if g.get("matcher") == group.get("matcher")]
+            missing = [
+                hook
+                for hook in owned
+                if not any(hook in (g.get("hooks") or []) for g in same)
+            ]
+            if not missing:
+                continue
+            rest = [hook for hook in hooks if hook not in owned]
+            home = next(
+                (
+                    g
+                    for g in same
+                    if rest and all(hook in (g.get("hooks") or []) for hook in rest)
+                ),
+                None,
+            )
+            if home is None:
+                now.append({**group, "hooks": missing})
+            else:
+                kept = list(home.get("hooks") or [])
+                for hook in missing:
+                    kept.insert(min(hooks.index(hook), len(kept)), hook)
+                home["hooks"] = kept
+            changed = True
+        if now != current.get(event, []):
+            if not isinstance(settings.get("hooks"), dict):
+                settings["hooks"] = {}
+            settings["hooks"][event] = now
+    if changed:
+        path = (claude_home / "settings.json").resolve()
+        content = json.dumps(settings, indent=2, ensure_ascii=False) + "\n"
+        mode = stat.S_IMODE(path.stat().st_mode) if path.exists() else 0o600
+        _atomic(path, content.encode("utf-8"), mode)
+    return changed
+
+
 # Event and script names from the classic hook manifests, including the flat install.
 _CLASSIC_SCRIPTS = {
     "UserPromptSubmit": (
@@ -359,6 +419,7 @@ def _observe_native_hooks(source: Path, claude_home: Path) -> ModelSetupObservat
             evidence["installed"] = "older"
             return result(
                 "unavailable",
+                "An older delegation bundle is installed. "
                 "Run onex delegation on to upgrade the recorded delegation bundle to native output.",
             )
         if not target.exists() and not rows:
