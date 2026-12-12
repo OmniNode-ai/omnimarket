@@ -136,3 +136,35 @@ def test_rule_evaluation_decoding() -> None:
     assert decode_rule_evaluations(None) == ()
     with pytest.raises(TypeError):
         decode_rule_evaluations('{"not": "a list"}')
+
+
+def test_receipt_names_the_answering_model_and_the_cost_of_the_tier() -> None:
+    from omnimarket.pricing import compute_tier_cost_usd, resolve_tier_cost
+
+    row = _row(
+        terminal_route="local", terminal_provider="vllm", terminal_total_tokens=12
+    )
+    receipt = render_workflow_receipt(row, "ci-run-1")
+    assert receipt.terminal_model_used == "qwen"
+    expected = compute_tier_cost_usd(
+        cost=resolve_tier_cost("local"), prompt_tokens=12, completion_tokens=0
+    )
+    assert receipt.cost_usd == expected.cash_cost_usd
+    assert receipt.cost_measurement_source == expected.measurement_source
+    assert receipt.cost_measurement_source != "no_cost_model"
+    dumped = receipt.model_dump(mode="json")
+    assert dumped["cost_usd"] == expected.cash_cost_usd
+
+
+def test_receipt_cost_is_unresolved_not_zero_when_the_route_has_no_cost_model() -> None:
+    receipt = render_workflow_receipt(_row(terminal_route=None), "ci-run-1")
+    assert receipt.cost_usd is None
+    assert receipt.cost_measurement_source == "no_cost_model"
+
+
+def test_cost_does_not_move_the_pinned_hashes() -> None:
+    with_route = render_workflow_receipt(
+        _row(terminal_route="local", terminal_provider="vllm"), "a"
+    )
+    without = render_workflow_receipt(_row(terminal_route=None), "a")
+    assert with_route.terminal_event_hash == without.terminal_event_hash
