@@ -8,21 +8,23 @@ from pydantic import BaseModel, ConfigDict
 
 
 class ModelOverlayRootReadRatchetRequest(BaseModel):
-    """The source files that read a root now, the committed baseline, and the merge base's baseline when known."""
+    """The count of source files that read a root now, the committed ceiling, and the merge base's ceiling when known."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    readers: tuple[str, ...]
-    baseline: tuple[str, ...]
-    base_baseline: tuple[str, ...] | None = None
+    count: int
+    ceiling: int
+    base_ceiling: int | None = None
 
 
 class ModelOverlayRootReadRatchetVerdict(BaseModel):
-    """``added`` readers are not in the baseline; ``stale`` baseline paths no longer read; ``grown`` are past the base."""
+    """``over``: count above the ceiling; ``slack``: count below it (lower the ceiling); ``raised``: past the base's."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     ok: bool
-    added: tuple[str, ...] = ()
-    stale: tuple[str, ...] = ()
-    grown: tuple[str, ...] = ()
+    count: int
+    ceiling: int
+    over: bool = False
+    slack: bool = False
+    raised: bool = False

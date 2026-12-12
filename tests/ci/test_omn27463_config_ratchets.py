@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 """OMN-27463: omnimarket refuses a new source file that reads an overlay root.
 
-The ratchet is a pre-commit hook and a CI job the CI Summary requires, with a committed baseline that only shrinks.
+The ratchet is a pre-commit hook and a CI job the CI Summary requires, with a committed count ceiling that only falls.
 Follows tests/ci/test_omn24432_effect_bypass_ratchet_wiring.py.
 """
 
@@ -34,7 +34,7 @@ OVERLAY_JOB_NAME = "Overlay Root Read Ratchet (OMN-27463)"
 OVERLAY_HOOK_ID = "overlay-root-read-ratchet"
 OVERLAY_HANDLER_MODULE = "omnimarket.nodes.node_overlay_root_read_ratchet_effect.handlers.handler_overlay_root_read_ratchet"
 OVERLAY_MODULE = "omnimarket.nodes.node_overlay_root_read_ratchet_effect.runtime_overlay_root_read_ratchet"
-OVERLAY_BASELINE = ".onex_ratchets/overlay_root_read_baseline.txt"
+OVERLAY_BASELINE = ".onex_ratchets/overlay_root_read_ceiling.yaml"
 OVERLAY_COMPLETED = "onex.evt.omnimarket.overlay-root-read-ratchet-completed.v1"
 # The reader names are spelled in pieces so this file's own text never matches the scan it tests.
 READER_NAME = "overlay" + "_roots"
@@ -65,6 +65,13 @@ def _hook(hook_id: str) -> dict[str, Any]:
     raise AssertionError(f"no pre-commit hook {hook_id!r}")
 
 
+def _ceiling_text(count: int) -> str:
+    return (
+        "schema_version: 1\nrepositories:\n  omnimarket:\n    counts:\n"
+        f"      overlay_root_readers: {count}\n"
+    )
+
+
 def _write(root: Path, rel: str, text: str) -> None:
     path = root / rel
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -75,69 +82,62 @@ def _write(root: Path, rel: str, text: str) -> None:
 
 
 def _request(
-    root: Path, baseline: tuple[str, ...], base: tuple[str, ...] | None = None
+    root: Path, ceiling: int, base: int | None = None
 ) -> ModelOverlayRootReadRatchetRequest:
     return ModelOverlayRootReadRatchetRequest(
-        readers=find_overlay_root_readers(root),
-        baseline=baseline,
-        base_baseline=base,
+        count=len(find_overlay_root_readers(root)),
+        ceiling=ceiling,
+        base_ceiling=base,
     )
 
 
 def test_overlay_root_read_ratchet_finds_only_source_files_that_read_a_root(
     tmp_path: Path,
 ) -> None:
-    _write(tmp_path, "src/pkg/reads.py", f"x = settings.{READER_NAME}\n")
+    _write(tmp_path, "src/pkg/reads.py", f"{READER_NAME} = ()\n")
     _write(tmp_path, "src/pkg/clean.py", "x = 1\n")
-    _write(tmp_path, "tests/test_reads.py", f"x = {READER_NAME}\n")
+    _write(tmp_path, "tests/reads_in_a_test.py", f"{READER_NAME} = ()\n")
     assert find_overlay_root_readers(tmp_path) == ("src/pkg/reads.py",)
 
 
-def test_overlay_root_read_ratchet_refuses_an_added_file(tmp_path: Path) -> None:
-    _write(tmp_path, "src/pkg/old.py", f"{READER_NAME} = ()\n")
-    _write(tmp_path, "src/pkg/new.py", f"{READER_NAME} = ()\n")
-    verdict = HandlerOverlayRootReadRatchet().handle(
-        _request(tmp_path, baseline=("src/pkg/old.py",))
-    )
-    assert not verdict.ok
-    assert verdict.added == ("src/pkg/new.py",)
-
-
-def test_overlay_root_read_ratchet_passes_at_the_baseline(tmp_path: Path) -> None:
-    _write(tmp_path, "src/pkg/old.py", f"{READER_NAME} = ()\n")
-    verdict = HandlerOverlayRootReadRatchet().handle(
-        _request(tmp_path, baseline=("src/pkg/old.py",))
-    )
-    assert verdict.ok
-    assert verdict.added == ()
-    assert verdict.stale == ()
-
-
-def test_overlay_root_read_ratchet_a_removal_must_shrink_the_baseline(
+def test_overlay_root_read_ratchet_refuses_a_count_over_the_ceiling(
     tmp_path: Path,
 ) -> None:
-    _write(tmp_path, "src/pkg/old.py", "x = 1\n")
-    verdict = HandlerOverlayRootReadRatchet().handle(
-        _request(tmp_path, baseline=("src/pkg/old.py",))
-    )
+    _write(tmp_path, "src/pkg/old.py", f"{READER_NAME} = ()\n")
+    _write(tmp_path, "src/pkg/new.py", f"{READER_NAME} = ()\n")
+    verdict = HandlerOverlayRootReadRatchet().handle(_request(tmp_path, ceiling=1))
     assert not verdict.ok
-    assert verdict.stale == ("src/pkg/old.py",)
+    assert verdict.over
 
 
-def test_overlay_root_read_ratchet_refuses_a_baseline_that_grew_past_the_base(
+def test_overlay_root_read_ratchet_passes_at_the_ceiling(tmp_path: Path) -> None:
+    _write(tmp_path, "src/pkg/old.py", f"{READER_NAME} = ()\n")
+    verdict = HandlerOverlayRootReadRatchet().handle(_request(tmp_path, ceiling=1))
+    assert verdict.ok
+    assert not verdict.over
+    assert not verdict.slack
+    assert not verdict.raised
+
+
+def test_overlay_root_read_ratchet_a_removal_must_lower_the_ceiling(
+    tmp_path: Path,
+) -> None:
+    _write(tmp_path, "src/pkg/clean.py", "x = 1\n")
+    verdict = HandlerOverlayRootReadRatchet().handle(_request(tmp_path, ceiling=1))
+    assert not verdict.ok
+    assert verdict.slack
+
+
+def test_overlay_root_read_ratchet_refuses_a_ceiling_raised_past_the_base(
     tmp_path: Path,
 ) -> None:
     _write(tmp_path, "src/pkg/a.py", f"{READER_NAME} = ()\n")
     _write(tmp_path, "src/pkg/b.py", f"{READER_NAME} = ()\n")
     verdict = HandlerOverlayRootReadRatchet().handle(
-        _request(
-            tmp_path,
-            baseline=("src/pkg/a.py", "src/pkg/b.py"),
-            base=("src/pkg/a.py",),
-        )
+        _request(tmp_path, ceiling=2, base=1)
     )
     assert not verdict.ok
-    assert verdict.grown == ("src/pkg/b.py",)
+    assert verdict.raised
 
 
 def test_overlay_root_read_ratchet_reads_the_resolver_helpers_and_env_names(
@@ -160,21 +160,49 @@ def test_overlay_root_read_ratchet_cli_refuses_an_added_file(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     _write(tmp_path, "src/pkg/new.py", f"{READER_NAME} = ()\n")
-    _write(tmp_path, "baseline.txt", "")
+    _write(tmp_path, "ceiling.yaml", _ceiling_text(0))
     code = main(
-        ["check", "--root", str(tmp_path), "--baseline", str(tmp_path / "baseline.txt")]
+        ["check", "--root", str(tmp_path), "--baseline", str(tmp_path / "ceiling.yaml")]
     )
     assert code == 1
-    assert "src/pkg/new.py" in capsys.readouterr().out
+    assert "ceiling" in capsys.readouterr().out
 
 
-def test_overlay_root_read_ratchet_real_tree_equals_its_committed_baseline(
+def test_overlay_root_read_ratchet_cli_refuses_a_raised_base_ceiling(
+    tmp_path: Path,
+) -> None:
+    _write(tmp_path, "src/pkg/a.py", f"{READER_NAME} = ()\n")
+    _write(tmp_path, "ceiling.yaml", _ceiling_text(1))
+    _write(tmp_path, "base.yaml", _ceiling_text(0))
+    code = main(
+        [
+            "check",
+            "--root",
+            str(tmp_path),
+            "--baseline",
+            str(tmp_path / "ceiling.yaml"),
+            "--base-baseline",
+            str(tmp_path / "base.yaml"),
+        ]
+    )
+    assert code == 1
+
+
+def test_overlay_root_read_ratchet_real_tree_equals_its_committed_ceiling(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     baseline = REPO_ROOT / OVERLAY_BASELINE
     assert baseline.is_file()
     code = main(["check", "--root", str(REPO_ROOT), "--baseline", str(baseline)])
     assert code == 0, capsys.readouterr().out
+
+
+def test_overlay_root_read_ratchet_is_a_count_not_a_list_of_files() -> None:
+    """The committed ratchet file is a ceiling in effect_bypass_ceiling.yaml's shape, never a list of exception files."""
+    data = yaml.safe_load((REPO_ROOT / OVERLAY_BASELINE).read_text(encoding="utf-8"))
+    count = data["repositories"]["omnimarket"]["counts"]["overlay_root_readers"]
+    assert isinstance(count, int)
+    assert not (REPO_ROOT / ".onex_ratchets/overlay_root_read_baseline.txt").exists()
 
 
 # --- wiring -----------------------------------------------------------------------------------------------

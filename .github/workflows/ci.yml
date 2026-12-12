@@ -2764,7 +2764,7 @@ jobs:
           uv run python -m omnimarket.nodes.node_effect_bypass_scan_effect check "${args[@]}"
 
   # OMN-27463: overlay root read ratchet, BLOCKING (RULING 2026-12-11T22:33:08Z). Refuses a source file under src/
-  # that reads an overlay root or its resolver and is not in .onex_ratchets/overlay_root_read_baseline.txt, a
+  # that reads an overlay root or its resolver and is beyond the count ceiling in .onex_ratchets/overlay_root_read_ceiling.yaml, a
   # baseline path that no longer reads one, and a baseline above the merge base's copy. SYNC with pre-commit hook
   # `overlay-root-read-ratchet`: same module, same baseline.
   overlay-root-read-ratchet:
@@ -2796,13 +2796,13 @@ jobs:
           PUSH_BEFORE: ${{ github.event.before }}
         run: |
           set -euo pipefail
-          args=(check --root . --baseline .onex_ratchets/overlay_root_read_baseline.txt)
+          args=(check --root . --baseline .onex_ratchets/overlay_root_read_ceiling.yaml)
           base="${PR_BASE:-${MQ_BASE:-${PUSH_BEFORE:-}}}"
           if [ -n "$base" ] && git cat-file -e "${base}^{commit}" 2>/dev/null; then
             base="$(git merge-base "$base" HEAD)"
-            if git cat-file -e "${base}:.onex_ratchets/overlay_root_read_baseline.txt" 2>/dev/null; then
-              git show "${base}:.onex_ratchets/overlay_root_read_baseline.txt" > "$RUNNER_TEMP/overlay_root_read_base.txt"
-              args+=(--base-baseline "$RUNNER_TEMP/overlay_root_read_base.txt")
+            if git cat-file -e "${base}:.onex_ratchets/overlay_root_read_ceiling.yaml" 2>/dev/null; then
+              git show "${base}:.onex_ratchets/overlay_root_read_ceiling.yaml" > "$RUNNER_TEMP/overlay_root_read_base.yaml"
+              args+=(--base-baseline "$RUNNER_TEMP/overlay_root_read_base.yaml")
             else
               echo "the merge base carries no baseline file; checking the tree against the baseline only"
             fi

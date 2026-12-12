@@ -5,12 +5,12 @@
 # Node: NodeOverlayRootReadRatchetEffect
 #
 # The overlay root read ratchet (OMN-27463, RULING 2026-12-11T22:33:08Z): public nodes read settings through the
-# injected settings store, with defaults in their own contracts. This pure compute takes the source files that read an
-# overlay root, the committed shrink-only baseline and optionally the merge base's baseline:
+# injected settings store, with defaults in their own contracts. This pure compute takes the count of source files that read an
+# overlay root, the committed count ceiling and optionally the merge base's ceiling:
 #
 #   handle(ModelOverlayRootReadRatchetRequest) -> ModelOverlayRootReadRatchetVerdict
 #
-# The judgement is pure; the effect reads the source tree and the baseline files. The pre-commit hook and the CI job call the node runtime's module entry point.
+# The judgement is pure; the effect reads the source tree and the ceiling files. The pre-commit hook and the CI job call the node runtime's module entry point.
 name: "node_overlay_root_read_ratchet_effect"
 contract_name: "node_overlay_root_read_ratchet_effect"
 node_name: "node_overlay_root_read_ratchet_effect"
@@ -25,17 +25,17 @@ node_version:
   minor: 1
   patch: 0
 description: >
-  Pure ratchet over the source files that read an overlay root. A reader not in the baseline is a finding and the
-  verdict is not ok; a baseline path that no longer reads a root is a finding and not ok; when the merge base's
-  baseline is given, a baseline path the merge base did not carry is a finding and not ok (a baseline only shrinks).
+  Pure ratchet over the count of source files that read an overlay root. A count above the committed ceiling is a
+  finding and the verdict is not ok; a count below it is a finding until the ceiling is lowered; a ceiling above the
+  merge base's is a finding and not ok (a count ceiling only falls; no list of exception files).
 input_model:
   name: "ModelOverlayRootReadRatchetRequest"
   module: "omnimarket.models.model_overlay_root_read_ratchet"
-  description: "The readers now, the baseline, and optionally the merge base's baseline."
+  description: "The count of readers now, the ceiling, and optionally the merge base's ceiling."
 output_model:
   name: "ModelOverlayRootReadRatchetVerdict"
   module: "omnimarket.models.model_overlay_root_read_ratchet"
-  description: "Added, stale and grown paths, and whether the ratchet holds."
+  description: "Whether the count is over, under or raised past the ceiling, and whether the ratchet holds."
 handler:
   module: "omnimarket.nodes.node_overlay_root_read_ratchet_effect.handlers.handler_overlay_root_read_ratchet"
   class: "HandlerOverlayRootReadRatchet"
