@@ -2,6 +2,7 @@ schema_version: 1.0.0
 ticket_id: OMN-23331
 title: A daily delegation_events defect scan with compute and effect nodes on a daily lab timer, with tests on planted defects
 summary: A pure compute node (and an effect node that reads delegation_events over ssh and appends its row) scans the last day of delegation_events for three defects over the real, non-shadow rows (a row past the terminal grace whose terminal outcome was never reduced, a row that spent tokens but records a cost of zero with no measurement source, and a row that names no caller lane) against bounds read from an overlay, and reads WORKING, NOT WORKING or UNKNOWN. The effect node carries the reading as one STATUS ledger row and installs a daily systemd user timer from its contract's schedule block. It carries its own golden and error chain tests, each with named mutations that turn it red.
+delivers: [AC1]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -47,4 +48,14 @@ dod_evidence:
   checks:
   - check_type: command
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-23331 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_delegation_events_defect_scan_compute tests/nodes/node_delegation_events_defect_scan_effect -q --no-cov
+    cwd: .
+- id: dod-omn23331-ssh-host-settable
+  description: The set contract holds one events_source.ssh_host row for node_delegation_events_defect_scan_effect whose document model accepts the host and refuses an undeclared key, so the scan's events source host is set in the settings store and never in an overlay file.
+  source: manual
+  execution_scope: hosted_and_local
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_delegation_events_defect_scan_effect/test_ssh_host_settable_omn23331.py -q --no-cov
     cwd: .

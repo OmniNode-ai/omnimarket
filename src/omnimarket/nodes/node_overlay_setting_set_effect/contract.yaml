@@ -177,6 +177,14 @@ settable_settings:
     document_model: "omnimarket.nodes.node_branch_deploy_command_effect.overlay:ModelBranchDeployCommandOverlay"
     first_document: {}
     whole_document: true
+  # OMN-23331: the dev lane host the delegation_events defect scan reads delegation_events from (events_source.ssh_host). The scan reads the
+  # store's record on every run, so a value set here is the next run's host with no overlay file edit. The record is the scan's whole
+  # overlay document, so a set refuses while the store holds none of it. The row holds no secret: it is an ssh target, never a key.
+  - overlay_id: node_delegation_events_defect_scan_effect
+    loader_asserted: false
+    key: events_source.ssh_host
+    path: events_source/ssh_host
+    document_model: "omnimarket.nodes.node_delegation_events_defect_scan_effect.overlay:ModelDefectScanEffectOverlay"
   # OMN-27327: the bus lane of the stability refresh serve tick. The overlay reader lays the store's serve.bus_lane over the
   # file's serve block on every start, so a value set here is the next run's lane with no file edit. The store holds this key
   # alone; the host's other facts stay in the overlay file. The row holds no secret: the lane's credentials are the host's.
