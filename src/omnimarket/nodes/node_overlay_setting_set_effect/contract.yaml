@@ -456,6 +456,17 @@ settable_settings:
     key: tenants
     path: tenants
     document_model: "omnimarket.nodes.node_gateway_batch_ingest_effect.overlay:ModelBatchIngestOverlay"
+  # OMN-27128: the dev command door's claims and tenant registry (node_gateway_command_door_effect), the whole document in the store in
+  # place of an overlay file (RULING 2026-12-11T22:33:08Z). The queue bounds default in the door's own contract and a stored ``limits``
+  # overrides one key at a time. The document holds the lab JWKS PUBLIC key, ids and slugs, never a private key or a token. The record
+  # does not exist yet, so the first set creates it from the whole document, validated by the door's overlay model.
+  - overlay_id: node_gateway_command_door_effect
+    loader_asserted: false
+    key: door
+    path: door
+    document_model: "omnimarket.nodes.node_gateway_command_door_effect.overlay:ModelCommandDoorOverlay"
+    first_document: {}
+    whole_document: true
   # OMN-18925: the C15 and C28 check triggers' probe values, in the store in place of the unit's environment file
   # (ONEX_C15_PROBE_URL, ONEX_C15_TENANT, ONEX_C28_COMPOSE_PROJECT, ONEX_C28_BASE_URL). None of them is a secret.
   - overlay_id: node_c15_check_trigger_effect
