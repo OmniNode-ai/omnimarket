@@ -341,13 +341,25 @@ units:
       - ONEX_SKILL_OVERLAY_ROOTS
       - ONEX_HOOK_CLOUD_FORWARD_SPOOL_DIR
     environment_refuse_worktree_paths: [ONEX_SKILL_OVERLAY_ROOTS]
-    environment_file: .omnibase/.env
+    # OMN-27051 (operator rulings 2026-12-08T13:10:12Z and 13:15:15Z): the broker login is no longer loaded from the host env
+    # file by an EnvironmentFile line. The unit starts through the host store reader, which signs in with the host's bootstrap
+    # identity file, reads the two login names from these store keys under the host prefix and hands them to the program;
+    # the program starts only when both answer. The hook_cloud_forward setting source_sasl_username_env /
+    # source_sasl_password_env names these two variables.
+    store_environment:
+      reader: "{registry_root}/omnibase_infra/src/omnibase_infra/nodes/node_setup_local_provision_effect/runtime_host_store_env.py"
+      interpreter: /usr/bin/python3
+      identity_file: .omnibase/.env
+      folder: /shared/env
+      timeout_s: 10
+      names:
+        HOOK_CLOUD_FORWARD_BROKER_USERNAME: "{host_prefix}_HOOK_CLOUD_FORWARD_BROKER_USERNAME"
+        HOOK_CLOUD_FORWARD_BROKER_PASSWORD: "{host_prefix}_HOOK_CLOUD_FORWARD_BROKER_PASSWORD"
     environment:
       ONEX_SKILL_OVERLAY_ROOTS: "{overlays_root}"
       OMNIBASE_PATH: "{registry_root}"
       ONEX_WORKSPACE_CONFIG_ROOT: "{workspace_config_root}"
-      # The machine identity file spells ONEX_STATE_DIR with an unexpanded variable and, as an environment file, wins over
-      # this block, so the spool is named by its own variable, which that file does not set.
+      # The spool is named by its own variable, so no host file spells it.
       ONEX_HOOK_CLOUD_FORWARD_SPOOL_DIR: "{registry_root}/.onex_state/hook_cloud_forward"
     evidence_file: .local/state/omni/hook-cloud-forward/last-run.json
     state_directory: .onex_state/hook-cloud-forward
@@ -2198,8 +2210,6 @@ units:
       - ONEX_LEDGER_COMMAND
       - ONEX_LEDGER_PARITY_VERB_COMMAND
       - ONEX_LEDGER_PARITY_PYTHON
-      - ONEX_LEDGER_PARITY_OVERLAY
-      - ONEX_LEDGER_PARITY_ENV_FILE
     environment:
       ONEX_LEDGER_PARITY_FILE: "{registry_root}/docs/tracking/ROLLING_WORK_LEDGER.md"
       ONEX_LEDGER_COMMAND: "{home}/.local/bin/onex-ledger"
@@ -2207,8 +2217,6 @@ units:
       # called exact for the flip. The verb reads go through the same ledger command as the append.
       ONEX_LEDGER_PARITY_VERB_COMMAND: "{home}/.local/bin/onex-ledger"
       ONEX_LEDGER_PARITY_PYTHON: "{registry_root}/.onex-dispatch-venv/bin/python"
-      ONEX_LEDGER_PARITY_OVERLAY: "{marketplace_root}/plugins/onex-overlays/overlays/delegation_health/overlay.yaml"
-      ONEX_LEDGER_PARITY_ENV_FILE: "{home}/.omnibase/.env"
       ONEX_LEDGER_PARITY_PG_PORT: "5436"
       ONEX_STATE_DIR: "{registry_root}/.onex_state"
     evidence_file: .local/state/omni/work-ledger-parity-receipt/last-run.json

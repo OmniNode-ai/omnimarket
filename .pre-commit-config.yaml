@@ -2258,7 +2258,7 @@ repos:
       - id: overlay-pair-pre-push
         name: Added nodes have their overlay or a named pair (OMN-26490)
         language: system
-        entry: bash -c 'uv run --frozen python -m omnimarket.nodes.node_overlay_main_load_check_effect pre-push --base-ref origin/dev --overlays-clone "${OVERLAYS_CLONE:-}"'
+        entry: bash -c 'uv run --frozen python -m omnimarket.nodes.node_overlay_main_load_check_effect pre-push --base-ref origin/dev --overlays-clone "${OVERLAYS_CLONE:-}" --overlays-url "${OVERLAYS_REPO_URL:-}"'
         always_run: true
         pass_filenames: false
         stages: [pre-push]

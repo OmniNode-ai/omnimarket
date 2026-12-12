@@ -612,8 +612,6 @@ def test_the_work_ledger_parity_receipt_unit_runs_its_node_module_hourly_with_th
         "ONEX_LEDGER_COMMAND",
         "ONEX_LEDGER_PARITY_VERB_COMMAND",
         "ONEX_LEDGER_PARITY_PYTHON",
-        "ONEX_LEDGER_PARITY_OVERLAY",
-        "ONEX_LEDGER_PARITY_ENV_FILE",
         "ONEX_LEDGER_PARITY_PG_PORT",
     ):
         assert environment[name], name

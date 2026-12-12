@@ -1,0 +1,27 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# Example overlay: every value is a placeholder; a deployment supplies its own. The JWKS holds public keys only.
+claims:
+  verifier: lab-jwks
+  issuer: https://keycloak.example.invalid/realms/lab
+  audience: gateway-attach
+  algorithms: [ES256]
+  max_lifetime_seconds: 900
+  jwks_keys:
+    - kid: lab-test-key
+      kty: EC
+      crv: P-256
+      x: REPLACE_WITH_PUBLIC_X
+      y: REPLACE_WITH_PUBLIC_Y
+tenants:
+  - tenant_id: 00000000-0000-0000-0000-000000000001
+    tenant_slug: example-tenant
+    status: active
+limits:
+  max_body_bytes: 262144
+  max_wait_s: 25
+  lease_s: 60
+  result_ttl_s: 600
+  max_pending_per_runtime: 64
+  max_stored_commands: 4096
+  allowed_kinds: [delegation-request]
