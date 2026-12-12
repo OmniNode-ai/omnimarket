@@ -12,6 +12,7 @@ environment's to name, never a host path in code.
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -114,12 +115,12 @@ def test_the_pinned_infra_sees_the_mapping_identity_in_the_process_environment_d
     monkeypatch.delenv("KAFKA_SASL_PASSWORD", raising=False)
     monkeypatch.setenv("OMNI_HOME", str(tmp_path / "empty"))
     seen: dict[str, str | None] = {}
-    real = infra_config.lane_event_bus_config
+    real: Any = infra_config.lane_event_bus_config
 
-    def spy(selection: object, transport: object) -> object:
+    def spy(selection: Any, transport: Any) -> object:
         seen["username"] = os.environ.get("KAFKA_SASL_USERNAME")
         seen["password"] = os.environ.get("KAFKA_SASL_PASSWORD")
-        return real(selection, transport)  # type: ignore[arg-type]
+        return real(selection, transport)
 
     monkeypatch.setattr(infra_config, "lane_event_bus_config", spy)
     env = {
