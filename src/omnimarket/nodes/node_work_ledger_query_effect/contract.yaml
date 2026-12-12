@@ -90,6 +90,9 @@ event_bus:
     - onex.cmd.omnimarket.work-ledger-point-query-requested.v1
   publish_topics: [onex.evt.omnimarket.work-ledger-query-completed.v1]
   dlq_topics: [onex.dlq.omnimarket.work-ledger-query-malformed.v1]
+externally_produced_topics:
+  - topic: onex.cmd.omnimarket.work-ledger-point-query-requested.v1
+    producer: the work-ledger readers (the ledger CLI and the push guard) that pick the point lane with command_topic_for for a holds, open-claims, inbox or open-rulings query
 work_ledger_query:
   ledger_source:
     relation: omninode_internal.work_ledger_rows
