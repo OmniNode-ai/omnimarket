@@ -1,0 +1,49 @@
+schema_version: 1.0.0
+ticket_id: OMN-26690
+title: "A delegation handed back to Claude is stored as returned_to_caller, not quality_gate_refused"
+summary: "The local delegation port declares returned_to_caller on the row it writes when no rung of the ladder passed, by the same rule as the receipt the caller reads. It proves AC1 and AC2 only; AC3 needs the weekly delegation-quality figure, which is not on dev."
+delivers: [AC1, AC2]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn26690-hand-back-stored
+    statement: The row the local port stores for a run handed back to its caller names returned_to_caller; any other refusal keeps its own cause.
+    acceptance:
+      - id: AC1
+        statement: "AC1: a run handed back to Claude is stored with terminal_failure_cause returned_to_caller -- falsifier: a pytest that runs the local port on a ladder where no rung passes and fails on dev c6fc1f00 because the stored row reads quality_gate_refused."
+      - id: AC2
+        statement: "AC2: a run the quality gate refuses for a reason other than hand-back still stores quality_gate_refused -- falsifier: the same pytest's control case."
+evidence_requirements:
+  - kind: tests
+    description: The local port stores returned_to_caller for a hand-back and quality_gate_refused for the controls.
+    command: uv run --frozen pytest tests/test_omn26690_hand_back_stored_as_returned_to_caller.py -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn26690-ac1-hand-back-stored
+    description: "A ladder where no rung passes is stored returned_to_caller; at the merge base the same row reads quality_gate_refused."
+    binds_ac: [AC1]
+    source: manual
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/test_omn26690_hand_back_stored_as_returned_to_caller.py -q --no-cov -n 0 -p no:randomly -k ac1
+        cwd: .
+  - id: dod-omn26690-ac2-control-keeps-refusal
+    description: "A ladder with a passing rung and a run with no ladder still store quality_gate_refused."
+    binds_ac: [AC2]
+    source: manual
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/test_omn26690_hand_back_stored_as_returned_to_caller.py -q --no-cov -n 0 -p no:randomly -k ac2
+        cwd: .
+  - id: dod-omn26690-integration-proof
+    description: On a lab host, at the pushed sha, the hand-back storage tests pass outside the lane's own tree. It binds no acceptance criterion.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26690 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/test_omn26690_hand_back_stored_as_returned_to_caller.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
