@@ -1,7 +1,7 @@
 schema_version: 1.0.0
 ticket_id: OMN-26938
 title: The goal scope ticket rule's read bounds, reads_per_tick and cache_seconds, are settable settings
-summary: node_overlay_setting_set_effect declares goal_scope_ticket_rule / reads_per_tick and cache_seconds as settable settings validated against the whole-document model, so the reads one landing tick may spend can be raised in the settings store with no merge. This is the first delivery of the ticket; the alarm and the branch-install criteria of the ticket are not delivered here.
+summary: node_overlay_setting_set_effect declares goal_scope_ticket_rule / reads_per_tick and cache_seconds as settable settings validated against the whole-document model, so the reads one landing tick may spend can be raised in the settings store with no merge. This is the first delivery of the ticket; the alarm and the branch-install criteria of the ticket are not delivered here. The second delivery makes the throughput tick print one MISSING line for a landing tick whose goal rule read failed (the tick-side half of AC1); the controller-side alarm and AC2 are not delivered here.
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -9,6 +9,8 @@ requirements:
 - id: req-omn26938-read-bounds-settable
   statement: reads_per_tick and cache_seconds of the goal scope ticket rule can be set through the settings store, and every other key of that overlay stays refused.
   acceptance:
+  - id: AC1
+    statement: 'AC1: a tick whose goal rule read fails raises one alarm through the controller''s alarm path and the throughput tick prints a MISSING line for it -- falsifier: uv run pytest on a tick fixture with a failing loader shows no alarm and no MISSING line'
   - id: AC3
     statement: 'AC3: contract.yaml declares overlay goal_scope_ticket_rule keys reads_per_tick and cache_seconds with the rule document model, a set of 400 is accepted and stored, a non-positive or non-integer value is refused with nothing written, and an undeclared key of the overlay is still refused -- falsifier: uv run pytest tests/unit/nodes/node_overlay_setting_set/test_setting_set_goal_scope_ticket_rule.py fails on a contract without the two rows and on a contract that declares read_timeout_seconds or max_depth'
 evidence_requirements:
@@ -31,6 +33,15 @@ dod_evidence:
     cwd: .
   - check_type: command
     check_value: 'grep -q ''key: reads_per_tick'' src/omnimarket/nodes/node_overlay_setting_set_effect/contract.yaml'
+    cwd: .
+- id: dod-omn26938-goal-rule-missing-line
+  description: A landing tick receipt that carries goal_rule_unread makes the throughput tick print one MISSING goal-rule-unread line naming the cause; a receipt without it prints none. It is the tick-side half of AC1; the controller-side alarm half is delivered by a sibling change in the controller's own repository.
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_throughput_tick_decision_compute/test_goal_rule_unread_throughput_tick_decision_compute.py -q --no-cov -n 0 -p no:randomly
     cwd: .
 - id: dod-omn26938-hosted-deploy-check
   description: 'Deploy check the hosted runner can run: the contract declares both rows. This binds no criterion.'
