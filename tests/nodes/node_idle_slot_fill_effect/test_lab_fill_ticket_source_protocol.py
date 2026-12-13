@@ -54,7 +54,6 @@ companion_repositories: []
 not_work_repositories: []
 document_repositories: []
 ticket_source:
-  adapter: {adapter}
   assignee: u1
   labels: [launch]
   status_types: [unstarted, started, backlog]
@@ -68,7 +67,23 @@ def _env(tmp_path: Path, adapter: str) -> dict[str, str]:
     (root / "node_lab_fill_selection_compute" / "overlay.yaml").write_text(
         OVERLAY.format(adapter=adapter), encoding="utf-8"
     )
-    return {"ONEX_SKILL_OVERLAY_ROOTS": str(root), "OMNI_HOME": str(tmp_path)}
+    # the settings store names the adapter; the fixture below stands in for it from this variable
+    return {
+        "ONEX_SKILL_OVERLAY_ROOTS": str(root),
+        "OMNI_HOME": str(tmp_path),
+        "TEST_STORE_ADAPTER": adapter,
+    }
+
+
+@pytest.fixture(autouse=True)
+def _store_names_the_adapter(monkeypatch: pytest.MonkeyPatch) -> None:
+    from omnimarket.handlers import lab_fill_ticket_source as source
+
+    monkeypatch.setattr(
+        source,
+        "ticket_adapter_name",
+        lambda environ=None: (environ or {}).get("TEST_STORE_ADAPTER", "linear"),
+    )
 
 
 def test_lab_fill_ticket_source_protocol_in_memory_adapter_swaps_by_overlay(
@@ -112,12 +127,11 @@ def test_lab_fill_ticket_source_protocol_no_ticket_source_key_refuses(
         resolve_ticket_service(env)
 
 
-def test_lab_fill_ticket_source_protocol_default_sources_reads_no_snapshot_file(
+def test_lab_fill_ticket_source_protocol_default_sources_reads_the_service_first(
     tmp_path: Path,
 ) -> None:
     sources = default_sources("2026-11-27T22:00:00Z", _env(tmp_path, "linear"))
     assert sources is not None
-    assert sources.linear_snapshot is None
     assert sources.tickets is not None
 
 

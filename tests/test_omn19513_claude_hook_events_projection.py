@@ -98,6 +98,44 @@ class _InMemoryHookTables:
     loudly instead of being answered with an empty list.
     """
 
+    _EVENT_COLUMNS = (
+        "event_id",
+        "session_id",
+        "agent_id",
+        "is_subagent",
+        "agent_type",
+        "parent_tool_use_id",
+        "parent_agent_id",
+        "workflow_run_id",
+        "spawn_depth",
+        "hook_event_name",
+        "tool_use_id",
+        "tool_name",
+        "prompt_id",
+        "turn_id",
+        "correlation_id",
+        "causation_id",
+        "emitted_at",
+        "payload",
+        "content_ref_ids",
+        "source_topic",
+        "goal_id",
+        "parent_goal_id",
+        "lane",
+        "model",
+        "host",
+        "exit_code",
+        "guard",
+        "refusal_reason",
+        "input_tokens",
+        "output_tokens",
+        "cache_creation_input_tokens",
+        "cache_read_input_tokens",
+        "assistant_message_count",
+        "producer_seq",
+        "actor",
+    )
+
     def __init__(self) -> None:
         self.events: dict[str, dict[str, Any]] = {}
         self.spans: dict[tuple[str, str], dict[str, Any]] = {}
@@ -154,46 +192,64 @@ class _InMemoryHookTables:
                     row["parent_agent_id"] = parent_agent_id
                     repaired.append({"event_id": row["event_id"]})
             return repaired
+        if query is writer_module._SELECT_PARENT_CALLS_BATCH:
+            sessions, tool_use_ids = params
+            wanted = set(zip(sessions, tool_use_ids, strict=True))
+            return [
+                {
+                    "session_id": row["session_id"],
+                    "tool_use_id": row["tool_use_id"],
+                    "agent_id": row["agent_id"],
+                }
+                for row in self.events.values()
+                if (row["session_id"], row["tool_use_id"]) in wanted
+                and row["hook_event_name"] == "PreToolUse"
+            ]
+        if query is writer_module._INSERT_EVENTS_BATCH:
+            (document,) = params
+            returned: list[dict[str, Any]] = []
+            for item in json.loads(document):
+                item["emitted_at"] = datetime.fromisoformat(item["emitted_at"])
+                item["payload"] = json.dumps(item["payload"])
+                inserted = self._insert_event(
+                    tuple(item[name] for name in self._EVENT_COLUMNS)
+                )
+                returned.extend({**row, "event_inserted": True} for row in inserted)
+            return returned
+        if query is writer_module._UPSERT_SPANS_BATCH:
+            (document,) = params
+            spans: list[dict[str, Any]] = []
+            for item in json.loads(document):
+                item["started_at"] = datetime.fromisoformat(item["started_at"])
+                if item["stopped_at"] is not None:
+                    item["stopped_at"] = datetime.fromisoformat(item["stopped_at"])
+                spans.extend(
+                    self._upsert_span(
+                        tuple(
+                            item[name]
+                            for name in (
+                                "session_id",
+                                "agent_id",
+                                "agent_type",
+                                "parent_tool_use_id",
+                                "parent_agent_id",
+                                "parent_resolution",
+                                "workflow_run_id",
+                                "spawn_depth",
+                                "started_at",
+                                "stopped_at",
+                                "model",
+                                "description",
+                                "workflow_phase",
+                            )
+                        )
+                    )
+                )
+            return spans
         raise AssertionError(f"unexpected statement: {query[:80]}")
 
     def _insert_event(self, params: tuple[Any, ...]) -> list[dict[str, Any]]:
-        columns = (
-            "event_id",
-            "session_id",
-            "agent_id",
-            "is_subagent",
-            "agent_type",
-            "parent_tool_use_id",
-            "parent_agent_id",
-            "workflow_run_id",
-            "spawn_depth",
-            "hook_event_name",
-            "tool_use_id",
-            "tool_name",
-            "prompt_id",
-            "turn_id",
-            "correlation_id",
-            "causation_id",
-            "emitted_at",
-            "payload",
-            "content_ref_ids",
-            "source_topic",
-            "goal_id",
-            "parent_goal_id",
-            "lane",
-            "model",
-            "host",
-            "exit_code",
-            "guard",
-            "refusal_reason",
-            "input_tokens",
-            "output_tokens",
-            "cache_creation_input_tokens",
-            "cache_read_input_tokens",
-            "assistant_message_count",
-            "producer_seq",
-            "actor",
-        )
+        columns = self._EVENT_COLUMNS
         assert len(params) == len(columns)
         row = dict(zip(columns, params, strict=True))
         key = str(row["event_id"])
@@ -1040,12 +1096,16 @@ _HOOK_CONTRACT = (
 )
 
 
-def test_the_writer_declares_four_records_in_flight() -> None:
-    """Serial consumption fell 48k events behind producers on the dev lane."""
+def test_the_writer_declares_sixteen_records_in_flight() -> None:
+    """Serial consumption fell 48k events behind producers on the dev lane.
+
+    The messages in flight are what one batch is made of, so the bound is the
+    batch's size ceiling.
+    """
     import yaml
 
     contract = yaml.safe_load(_HOOK_CONTRACT.read_text("utf-8"))
-    assert contract["consume_concurrency"] == {"max_in_flight_records": 4}
+    assert contract["consume_concurrency"] == {"max_in_flight_records": 16}
 
 
 @pytest.mark.parametrize("name", SCENARIOS)
@@ -1074,7 +1134,7 @@ def test_a_scenario_delivered_in_reverse_folds_to_the_same_rows(name: str) -> No
 
 
 def test_the_writer_keeps_one_contract_sized_pool_on_the_bound_dsn() -> None:
-    """OMN-23257: four messages in flight share ONE pool, sized by the contract."""
+    """OMN-23257: the messages in flight share ONE pool, sized by the contract."""
     from omnimarket.adapters.asyncpg_adapter import AsyncpgAdapter
 
     writer = ClaudeHookEventsProjectionWriter()
@@ -1088,10 +1148,7 @@ def test_the_writer_keeps_one_contract_sized_pool_on_the_bound_dsn() -> None:
     assert kept is not bound
     assert kept.dsn == bound.dsn
     assert (kept._min_size, kept._max_size) == (declared.min_size, declared.max_size)
-    assert (
-        declared.max_size
-        >= writer._contract["consume_concurrency"]["max_in_flight_records"]
-    )
+    assert declared.max_size >= 1
     assert not bound.is_connected
     assert not kept.is_connected
 

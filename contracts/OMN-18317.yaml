@@ -1,0 +1,38 @@
+schema_version: 1.0.0
+ticket_id: OMN-18317
+title: "The eval-results projection writer reads the house tenant as a uuid on a runtime tick"
+summary: "A runtime tick carries no tenant stamp, and the writer's house-tenant fallback for eval_item_scores was the text slug although the table's tenant_id column is UUID, so every tick raised badly formed hexadecimal UUID once the tenant projection writer was wired on the lab lane. eval_item_scores is now a UUID-converted table. It proves none of the namespace criteria of this ticket."
+delivers: [AC7]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn18317-eval-tick-tenant
+    statement: A runtime tick with no tenant stamp reaches the eval-results writer and publishes under a uuid tenant.
+    acceptance:
+      - id: AC7
+        statement: "AC7: a recorded runtime-tick payload with no tenant stamp publishes the eval-results snapshot under the house tenant uuid -- falsifier: the test raises badly formed hexadecimal UUID at the merge base"
+evidence_requirements:
+  - kind: tests
+    description: The recorded runtime-tick test passes at the pushed head.
+    command: uv run --frozen pytest tests/nodes/node_projection_eval_results/test_tick_tenant.py -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn18317-eval-tick-house-tenant-uuid
+    description: 'A recorded runtime-tick payload with no tenant stamp, delivered to the eval-results writer, publishes its snapshot under the house tenant uuid; before the change it raised badly formed hexadecimal UUID.'
+    source: manual
+    binds_ac: [AC7]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_projection_eval_results/test_tick_tenant.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn18317-integration-proof
+    description: On a lab host, at the pushed sha, the recorded-tick test runs through the lab work unit. It binds no acceptance criterion; the Lab line of the PR carries the reading of the writer log on the deployed head.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-18317 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_projection_eval_results/test_tick_tenant.py -q --no-cov -n 0 -p no:randomly
