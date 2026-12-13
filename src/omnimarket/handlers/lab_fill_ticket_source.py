@@ -37,6 +37,9 @@ from omnimarket.models.lab_fill.model_lab_fill_selection_overlay import (
 from omnimarket.models.lab_fill.model_lab_fill_ticket_source import (
     ModelLabFillTicketSource,
 )
+from omnimarket.models.overlay_documents.model_lab_fill_ticket_feed_overlay import (
+    ModelLabFillTicketFeedOverlay,
+)
 
 AdapterFactory = Callable[[ModelLabFillTicketSource], ProtocolTicketService]
 
@@ -221,17 +224,36 @@ def ticket_source(environ: Mapping[str, str] | None = None) -> ModelLabFillTicke
     return overlay.ticket_source
 
 
+FEED_OVERLAY_ID = "node_lab_fill_ticket_feed"
+DEFAULT_ADAPTER = "linear"
+
+
+def ticket_adapter_name(environ: Mapping[str, str] | None = None) -> str:
+    """The adapter the settings store names; a store with no record, or none declared, leaves ``linear``.
+
+    The store is the only source: no overlay file is opened (the customer path). A store that does not answer refuses.
+    """
+    return load_structured_overlay(
+        FEED_OVERLAY_ID,
+        ModelLabFillTicketFeedOverlay,
+        environ,
+        files=False,
+        default=ModelLabFillTicketFeedOverlay(adapter=DEFAULT_ADAPTER),
+    ).adapter
+
+
 def resolve_ticket_service(
     environ: Mapping[str, str] | None = None,
     registry: Mapping[str, AdapterFactory] | None = None,
 ) -> ProtocolTicketService:
     """The adapter the overlay names; an adapter the registry lacks refuses naming it."""
     cfg = ticket_source(environ)
+    adapter = ticket_adapter_name(environ)
     factories = DEFAULT_REGISTRY if registry is None else registry
-    factory = factories.get(cfg.adapter)
+    factory = factories.get(adapter)
     if factory is None:
         raise NodeOverlayError(
-            f"{OVERLAY_ID}.ticket_source.adapter {cfg.adapter!r} is not one of {sorted(factories)}"
+            f"{FEED_OVERLAY_ID}.adapter {adapter!r} is not one of {sorted(factories)}"
         )
     return factory(cfg)
 
@@ -278,5 +300,6 @@ __all__ = [
     "LinearTicketSource",
     "read_open_launch_issues",
     "resolve_ticket_service",
+    "ticket_adapter_name",
     "ticket_source",
 ]
