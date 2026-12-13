@@ -96,6 +96,12 @@ config:
     # stays available and is asked for only when a cloud feature (cloud keys, the hosted dashboard) is turned on.
     # The settings store's value (overlay node_onex_sign_in_effect) wins over this default.
     account_optional_for_local_use: false
+    # OMN-26044 (operator rulings 2026-12-13T19:34:05Z and 19:44:45Z): nothing in setup or sign-in may require a
+    # browser. false (the default): an OmniNode API key, piped on stdin to `onex login --api-key-stdin` or
+    # `onex cloud login`, or set in the variable below, is a complete sign-in; `onex login` never opens a browser
+    # and the sign-in gates (the launcher, the TUI, the local dashboard) are satisfied by that key. true: the
+    # person signs in through the browser (or a device code) as before and a key alone does not pass those gates.
+    require_browser_login: false
     # The one environment variable `onex cloud delegate` reads an API key from, for CI and
     # servers; the alternative is the machine credential stored by `onex auth login`.
     cloud_delegate_api_key_env_var: ONEX_API_KEY
