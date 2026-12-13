@@ -168,6 +168,7 @@ class Environment:
             classmethod(lambda _cls: root / "package"),
         )
         monkeypatch.setattr(cli, "delegation_switch_enabled", lambda: self.mask)
+        monkeypatch.setattr(cli, "saved_delegation_switch_enabled", lambda: self.mask)
         monkeypatch.setattr(cli, "_switch", lambda on: setattr(self, "mask", on))
         monkeypatch.setattr(
             cli,

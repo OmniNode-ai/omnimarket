@@ -34,6 +34,9 @@ exposure:
   surfaces:
     - /example/ledger/LEDGER.md
     - /example/logs/*.log
+  # Globs that may match nothing on a host: named in the scan, never a failure. Default none.
+  optional_surfaces:
+    - /example/runs/*/ledger/LEDGER.md
   max_bytes_per_surface: 33554432
   planted_dummy:
     surface: /example/drill/planted-dummy.txt

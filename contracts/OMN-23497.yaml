@@ -15,6 +15,8 @@ requirements:
     statement: 'AC2: only a join whose overlay declares names_failed_answers changes reading, and the overlay declares it on J5 alone -- falsifier: the control test with the flag off still reads not_run, and the overlay test fails if a second join declares it'
   - id: AC3
     statement: 'AC3: integrated: after the branch is installed on the publishing host and the overlay change is on overlays main, the served floor-simple.json cause join:J5 detail names the failure code of the ledger-side answers -- falsifier: the cause detail still reads "no cycle has run both"'
+  - id: AC4
+    statement: 'AC4: a declared-optional secret reading surface that matches no file is named in the exposure scan and does not fail the reading, while a required surface that matches nothing still fails it -- falsifier: tests/nodes/node_secret_reading_effect/test_secret_reading_optional_surface.py fails when the handler is the origin/dev one'
 evidence_requirements:
 - kind: tests
   description: The new fold tests and the J5 floor tests at the pushed head. With the handler file restored to origin/dev, six of them fail.
@@ -50,6 +52,15 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_floor_emission_compute/test_join_downstream_failed_after_success.py tests/unit/nodes/node_work_ledger_append_effect/test_join_j5.py -k 'typed_failure_after_an_upstream_success or piece_6_failure_after_a_piece_5_success' -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn23497-optional-surface-tests
+  description: A declared-optional secret reading surface that matches no file is named in the exposure scan and does not fail the reading, a required surface that matches nothing still fails it, and the setting-set command accepts the two surface lists. The two test files pass at the pushed head.
+  source: manual
+  binds_ac:
+  - AC4
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_secret_reading_effect/test_secret_reading_optional_surface.py tests/unit/nodes/node_overlay_setting_set/test_setting_set_secret_reading_surfaces.py -q --no-cov -n 0 -p no:randomly
     cwd: .
 - id: dod-omn23497-j5-floor
   description: The served floor's cause join:J5 names the failure code. Hosted CI cannot reach the floor host (the URL is in FLOOR_SIMPLE_URL), so only the local Done gate runs this unbound check.
