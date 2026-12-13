@@ -261,11 +261,10 @@ providers:
     # retry shortly", as runs 42589695452 and 42564608889 had. Waiting between
     # them spreads the three calls over about 40 s of the CLI's 240 s budget.
     retry_wait_seconds: 20
-    # Both mirror the same platform rung. They land in the overlay row's own
-    # nullable columns; the routing reducer falls back to its platform
-    # defaults (30000 / DELEGATION_MAX_TOKENS_HARD_LIMIT) when either is null.
-    timeout_ms: 300000
-    max_tokens: 65536
+    # OMN-27504: no row carries a literal `max_tokens` or `timeout_ms`. The
+    # output cap is the selected model's own documented maximum (model_catalog.yaml),
+    # and the timeout follows from the requested output (delegation_limits.v1.yaml).
+    # A row may still declare either to override that for one backend.
     limit_model:
       # OMN-20844: the customer chooses the model, and a paid model bills the
       # customer's OpenRouter credits per token, so the row is pay-as-you-go.
@@ -353,9 +352,6 @@ providers:
     # metered by quota rather than per token, so a retry has no marginal
     # cost on the registering account either.
     max_retries: 2
-    # Both mirror the platform `cloud-glm` rung (OMN-13170 / OMN-13161).
-    timeout_ms: 300000
-    max_tokens: 65536
     limit_model:
       # A prepaid flat-rate plan metered in CREDITS over a 5-hour and a weekly
       # window, pooled across models: credits = (input x in-multiplier + cached
@@ -430,8 +426,6 @@ providers:
       - "glm-4.5-flash"
       - "glm-5.3-flash"
     max_retries: 2
-    timeout_ms: 300000
-    max_tokens: 65536
     # OMN-20154: the model is free, so a call to it is booked at zero rather than
     # at a metered tier's rate. Free-tier capacity is low: sustained runs of real
     # tasks drew 159 capacity refusals (429 code 1302) in 257 attempts, so this is
@@ -521,9 +515,6 @@ providers:
       - "gemini-3.5-flash-lite"
       - "gemini-3.8-flash"
     max_retries: 2
-    timeout_ms: 60000
-    # Flash-family output cap (OMN-13161), mirrored from the platform rung.
-    max_tokens: 8192
     limit_model:
       billing: free_tier
       counter_scope: model
@@ -590,8 +581,6 @@ providers:
       - "gpt-6-luna"
       - "gpt-6.1-terra"
     max_retries: 2
-    timeout_ms: 60000
-    max_tokens: 8192
     token_limit_field: max_completion_tokens
     limit_model:
       billing: pay_as_you_go
@@ -635,7 +624,7 @@ providers:
   # 131,072 output (models.md). max_tokens is deprecated for
   # max_completion_tokens, and both count reasoning tokens; reasoning is
   # mandatory and defaults to effort max (reasoning.md). The model catalogue
-  # supplies the output budget and the timeout is the long-call one. No key
+  # supplies the output budget and the timeout follows from it. No key
   # prefix, rate limit number or per-token price is published, so none is set.
   # Not yet measured with a key: the measuring host holds none.
   - provider: reflection
@@ -652,7 +641,6 @@ providers:
     default_models:
       - "Beam-1.0-501B-A23B"
     max_retries: 2
-    timeout_ms: 300000
     token_limit_field: max_completion_tokens
     limit_model:
       billing: pay_as_you_go
@@ -696,8 +684,6 @@ providers:
     default_models:
       - "kimi-k3"
     max_retries: 2
-    timeout_ms: 300000
-    max_tokens: 8192
     limit_model:
       billing: pay_as_you_go
       counter_scope: model
@@ -727,8 +713,6 @@ providers:
     default_models:
       - "kimi-k3"
     max_retries: 2
-    timeout_ms: 300000
-    max_tokens: 8192
     limit_model:
       billing: flat_rate_quota
       counter_scope: plan
@@ -781,8 +765,6 @@ providers:
       - pattern: '[a-z0-9-]+/.+'
         tags: [developer_named]
     max_retries: 2
-    timeout_ms: 300000
-    max_tokens: 8192
     limit_model:
       billing: pay_as_you_go
       counter_scope: model
@@ -809,8 +791,6 @@ providers:
       - pattern: '.+'
         tags: [developer_named]
     max_retries: 2
-    timeout_ms: 300000
-    max_tokens: 8192
     limit_model:
       billing: pay_as_you_go
       counter_scope: model
@@ -885,8 +865,6 @@ providers:
       - "claude-haiku-5-5"
       - "claude-sonnet-5-5"
     max_retries: 2
-    timeout_ms: 120000
-    max_tokens: 8192
     limit_model:
       billing: pay_as_you_go
       counter_scope: model
@@ -945,8 +923,6 @@ providers:
       - "claude-haiku-5-5"
       - "claude-sonnet-5-5"
     max_retries: 2
-    timeout_ms: 120000
-    max_tokens: 8192
     limit_model:
       billing: pay_as_you_go
       counter_scope: model

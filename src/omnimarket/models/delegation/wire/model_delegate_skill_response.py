@@ -51,6 +51,7 @@ from omnimarket.enums.enum_delegation_end_of_ladder_reason import (
     EnumDelegationEndOfLadderReason,
 )
 from omnimarket.enums.enum_delegation_failure_class import EnumDelegationFailureClass
+from omnimarket.enums.enum_delegation_stop_reason import EnumDelegationStopReason
 from omnimarket.enums.enum_provider_finish_reason import EnumProviderFinishReason
 from omnimarket.enums.enum_secret_source import EnumSecretSource
 from omnimarket.enums.enum_usage_source import EnumUsageSource
@@ -240,6 +241,16 @@ class ModelDelegateSkillAttemptRecord(BaseModel):
             "Derived from finish_reason and refused when it disagrees."
         ),
     )
+    stop_reason: EnumDelegationStopReason | None = Field(
+        default=None,
+        description=(
+            "Why this rung's answer ended: max_tokens, timeout or end_turn "
+            "(other for a filter, tool call or unrecognised reason). Derived "
+            "from finish_reason and failure_class when the producer omitted it, "
+            "so an empty answer always says why. None only when the rung "
+            "reported neither."
+        ),
+    )
     failure_class: str | None = Field(
         default=None,
         description="Transport failure_class (e.g. 'model_unavailable') when this "
@@ -420,6 +431,30 @@ class ModelDelegateSkillAttemptRecord(BaseModel):
     def accept_forthcoming_keys(cls, data: Any) -> Any:
         """Decode an attempt from a producer one release ahead (OMN-19436)."""
         return _without_forthcoming_keys(data, _FORTHCOMING_ATTEMPT_KEYS)
+
+    @model_validator(mode="before")
+    @classmethod
+    def derive_stop_reason(cls, data: Any) -> Any:
+        """Fill ``stop_reason`` from the provider's finish reason or the failure class."""
+        if not isinstance(data, dict) or data.get("stop_reason") is not None:
+            return data
+        failure = str(data.get("failure_class") or "").lower()
+        reason = data.get("finish_reason")
+        reason_value = None if reason is None else str(getattr(reason, "value", reason))
+        derived: EnumDelegationStopReason | None
+        if "timeout" in failure or "timed_out" in failure:
+            derived = EnumDelegationStopReason.TIMEOUT
+        elif reason_value == EnumProviderFinishReason.LENGTH:
+            derived = EnumDelegationStopReason.MAX_TOKENS
+        elif reason_value == EnumProviderFinishReason.STOP:
+            derived = EnumDelegationStopReason.END_TURN
+        elif reason_value is not None and reason_value != (
+            EnumProviderFinishReason.ABSENT
+        ):
+            derived = EnumDelegationStopReason.OTHER
+        else:
+            derived = None
+        return data if derived is None else {**data, "stop_reason": derived}
 
     @model_validator(mode="before")
     @classmethod

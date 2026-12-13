@@ -1,0 +1,45 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-27504"
+title: "Delegation output budgets and timeouts for every BYOK backend come from declared settings, and the receipt records why an answer ended"
+summary: >-
+  A BYOK backend row no longer carries a literal output or timeout cap. The output budget is the selected model's own
+  documented maximum from the model catalogue, a backend row or request may ask for less, the timeout follows from the
+  requested output, and each attempt in the delegation receipt records its stop reason (max_tokens, timeout, end_turn).
+delivers: ["AC1", "AC2", "AC3", "AC5"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn27504-limits-declared"
+    statement: >-
+      Output budgets and timeouts come from declared settings, with no numeric cap in code or in the packaged backend
+      rows, and the receipt records why an answer ended.
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: a request for a 30000-token answer to a Fable backend is not capped at 8192 and the request carries 30000 -- falsifier: uv run pytest tests -q -k byok_output_budget_not_capped fails at the merge base and passes on the change"
+      - id: "AC2"
+        statement: "AC2: every BYOK backend takes its output budget and timeout from declared settings, defaulting to the provider's documented model maximum and overridable per backend and per request in the settings store, with no numeric limit in code -- falsifier: uv run pytest tests -q -k byok_limits_declared fails at the merge base and passes on the change"
+      - id: "AC3"
+        statement: "AC3: when no timeout is set the timeout scales with the requested output budget -- falsifier: uv run pytest tests -q -k byok_timeout_scales_with_output fails at the merge base and passes on the change"
+      - id: "AC5"
+        statement: "AC5: the delegation receipt records the stop reason (max_tokens, timeout or end_turn) so an empty answer always says why -- falsifier: uv run pytest tests -q -k receipt_records_stop_reason fails at the merge base and passes on the change"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn27504-byok-limits"
+    description: >-
+      The focused test file builds a Fable route from a kept 128000-token model limit and holds that a 30000-token request
+      is carried whole, that no packaged backend row carries a literal max_tokens or timeout_ms, that the timeout scales
+      with the output budget, and that an attempt records max_tokens, timeout or end_turn. It fails at the merge base,
+      where the 8192 caps, the hard-limit constant and the scaled-timeout module do not exist.
+    source: "manual"
+    binds_ac: ["AC1", "AC2", "AC3", "AC5"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/delegation/test_byok_output_limits_omn27504.py -q --no-cov -p no:randomly"
+        cwd: "."

@@ -1124,7 +1124,7 @@ def _inference_timeout_seconds(workflow: DelegationWorkflowState) -> float:
     """Return the selected backend timeout in seconds, within wire-model bounds."""
     if workflow.routing_decision is None:
         return 30.0
-    return max(1.0, min(600.0, workflow.routing_decision.timeout_ms / 1000.0))
+    return max(1.0, workflow.routing_decision.timeout_ms / 1000.0)
 
 
 def _resolve_tenant_id(workflow: DelegationWorkflowState) -> str | None:
@@ -1458,7 +1458,7 @@ def _provider_max_tokens(
     """
     if budget_lifted:
         return backend_ceiling
-    if request_max_tokens < _UNSET_REQUEST_MAX_TOKENS:
+    if request_max_tokens != _UNSET_REQUEST_MAX_TOKENS:
         return min(request_max_tokens, backend_ceiling)
     return backend_ceiling
 
@@ -1748,8 +1748,8 @@ def _evaluate_compliance(
             prompt=prompt,
             # OMN-13345: post the contract-declared per-backend output ceiling
             # resolved onto the routing decision (cloud-glm: 65536), NOT the
-            # delegation request's max_tokens — that is hard-capped at the 8192
-            # DELEGATION_MAX_TOKENS_HARD_LIMIT default and would truncate cloud
+            # delegation request's max_tokens — that is the 8192
+            # request default when unset and would truncate cloud
             # GLM (finish_reason=length), tanking the quality gate. Same defect
             # class as OMN-13342/#1282 (generation path).
             max_tokens=_provider_max_tokens(
@@ -3323,8 +3323,8 @@ class HandlerDelegationWorkflow:
                 # delegation request's max_tokens. This is the initial dispatch
                 # AND the escalation re-entry (ESCALATING -> ROUTED with a fresh
                 # decision) — the very path the live prober exercised. The
-                # request value is hard-capped at the 8192
-                # DELEGATION_MAX_TOKENS_HARD_LIMIT default and truncates cloud
+                # request value is the 8192
+                # request default when unset and truncates cloud
                 # GLM (finish_reason=length). Same defect class as
                 # OMN-13342/#1282 (generation path).
                 max_tokens=_provider_max_tokens(
