@@ -9,7 +9,7 @@ summary: >-
   is an attested no-op, a malformed event fails alone, and the batch insert writes the actor column and keeps the first
   non-null actor, as the single insert does. The criteria belong to this ticket because its parent OMN-19513 lists only the
   working-directory criteria.
-delivers: ["AC1", "AC2", "AC3"]
+delivers: ["AC1", "AC2", "AC3", "AC4"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -36,6 +36,13 @@ requirements:
     acceptance:
       - id: "AC3"
         statement: "AC3: a batch stores the actor column, keeps the first non-null actor and repairs a legacy null actor, read back from real Postgres -- falsifier: uv run pytest tests/test_omn19513_claude_hook_events_real_postgres.py -m integration -q --no-cov -k a_batch_stores_the_actor"
+  - id: "req-omn27498-member-redeploy"
+    statement: >-
+      The branch deploy carries a dev member host key to the deploy agent, so the member that holds the hook-event partition
+      is rebuilt from the deployed head and the projection ingests rows again.
+    acceptance:
+      - id: "AC4"
+        statement: "AC4: after the head of omnimarket#7693 is deployed to lab dev, the newest ingested_at in omninode_internal.claude_hook_events is later than the value read before the deploy -- falsifier: psql on omnidash_analytics, select max(ingested_at) from omninode_internal.claude_hook_events, read before and after the deploy, expecting a later value"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -97,3 +104,10 @@ dod_evidence:
       - check_type: "command"
         check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-27498 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/test_omn19513_claude_hook_events_real_postgres.py -m integration -k 'batches_read_back or twice_in_one_batch or a_batch_stores_the_actor' -q --no-cov"
         cwd: "."
+  - id: "dod-omn27498-ac4-member-redeploy-seam"
+    description: "AC4: the branch deploy carries a dev member host key to the deploy agent, so the member that holds the hook-event partition is rebuilt from the deployed head; the live readback of a later ingested_at is on the Lab line."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_branch_deploy_command_effect/test_member_redeploy_seam_omn27498.py -q --no-cov"
+    binds_ac: ["AC4"]

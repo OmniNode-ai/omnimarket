@@ -6,6 +6,7 @@
   "git_ref",
   "image_digest",
   "image_ref",
+  "member",
   "open_pr",
   "overlay_ref",
   "requested_at",
