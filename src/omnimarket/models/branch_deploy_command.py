@@ -40,7 +40,7 @@ class ModelBranchDeployCommandRequest(BaseModel):
     image_ref: str = ""
     overlay_ref: str = Field(default="", pattern=r"^([0-9a-f]{40})?$")
     # OMN-27498: a dev runtime member host key; the deploy agent redeploys that member from the dev build.
-    member: str = Field(default="", pattern=r"^([a-z0-9]+)?$")
+    member: str = Field(default="", pattern=r"^(([a-z]+:)?[a-z0-9]+)?$")
     sibling_tags: dict[str, str] = Field(default_factory=dict)
     rollback_actor: str = ""
     rollback_reason: str = ""

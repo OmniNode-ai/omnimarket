@@ -65,6 +65,14 @@ async def test_golden_member_envelope() -> None:
     )
 
 
+async def test_golden_delegation_member_key_is_carried() -> None:
+    """The agent's delegation member key, kind then host, passes through whole."""
+    envelope = await _published_envelope(
+        runtime_lane="dev", member="delegation:hosttwo"
+    )
+    assert envelope["member"] == "delegation:hosttwo"
+
+
 async def test_control_empty_member_is_absent() -> None:
     """A command without a member publishes no key, so an implementation that always emits it fails."""
     envelope = await _published_envelope()

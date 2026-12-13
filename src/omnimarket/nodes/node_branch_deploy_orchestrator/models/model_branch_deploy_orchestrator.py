@@ -60,7 +60,7 @@ class ModelBranchDeployRequest(BaseModel):
     rollback_image: str = Field(min_length=1)
     rollback_reason: str = Field(min_length=1)
     overlay_ref: str = Field(default="", pattern=r"^([0-9a-f]{40})?$")
-    member: str = Field(default="", pattern=r"^([a-z0-9]+)?$")
+    member: str = Field(default="", pattern=r"^(([a-z]+:)?[a-z0-9]+)?$")
 
 
 class ModelDeployJobCompleted(BaseModel):
