@@ -357,3 +357,30 @@ def test_a_malformed_placement_fails_the_placement_loader_naming_the_backend(
         load_bifrost_backend_placements(
             config_path=contract, overlay_path=tmp_path / "no-overlay.yaml"
         )
+
+
+def test_placed_local_peer_with_no_code_budget_overlay_names_the_key(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """OMN-27465: no overlay drops the local rungs; a placed peer then refuses naming the key."""
+    from omnimarket.handlers.routing.measured_correct_ceiling import (
+        CodeBudgetOverlayAbsentError,
+    )
+
+    monkeypatch.setenv("ONEX_SKILL_OVERLAY_ROOTS", str(tmp_path / "no_roots"))
+    monkeypatch.delenv("ONEX_SETTINGS_STORE_KIND", raising=False)
+    windowless = "".join(
+        line
+        for line in _TIERS_YAML.splitlines(keepends=True)
+        if (
+            "max_context_tokens: 65536" not in line
+            and "max_context_tokens: 8192" not in line
+            and "fast_path_threshold_tokens" not in line
+        )
+        or "cloud-x" in line
+    )
+    config = parse_delegation_config_yaml(windowless)
+    assert next(t for t in config.tiers if t.name == "local").models == ()
+    with pytest.raises(CodeBudgetOverlayAbsentError) as excinfo:
+        apply_backend_placements(config, (_placed(),))
+    assert "delegation.code_budget.input_ceilings.local-coder" in str(excinfo.value)

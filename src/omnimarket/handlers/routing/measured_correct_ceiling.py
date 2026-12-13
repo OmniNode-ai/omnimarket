@@ -157,8 +157,9 @@ def local_input_window(
         )
     except NodeOverlayNotFoundError:
         raise CodeBudgetOverlayAbsentError(
-            f"{CODE_BUDGET_OVERLAY_ID}: no overlay root names the code budget "
-            "overlay, so no local input limit is declared"
+            f"{INPUT_CEILING_OVERLAY_KEY}.{backend_id}: "
+            f"{CODE_BUDGET_OVERLAY_ID} is absent (no settings store record, no "
+            "overlay root names it), so no local input limit is declared"
         ) from None
     if backend_id not in overlay.input_ceilings:
         raise InputLimitNotDeclaredError(

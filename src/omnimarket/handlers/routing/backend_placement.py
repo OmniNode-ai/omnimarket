@@ -47,6 +47,7 @@ from omnimarket.adapters.llm.bifrost.config_loader_bifrost_delegation import (
 )
 from omnimarket.enums.enum_backend_placement_mode import EnumBackendPlacementMode
 from omnimarket.handlers.routing.endpoint_load_pick import pick_least_busy_index
+from omnimarket.handlers.routing.measured_correct_ceiling import local_input_window
 from omnimarket.inference.delegation_config_provenance import (
     resolve_bifrost_path_binding,
 )
@@ -187,6 +188,11 @@ def apply_backend_placements(
         for rung_ref in placement.fallback_for:
             rung = declared.get(rung_ref)
             if rung is None:
+                if not declared:
+                    # OMN-27465: the parser drops a windowless local rung when no
+                    # overlay names the code budget; say so, naming the key,
+                    # rather than refuse a placement against an empty tier.
+                    local_input_window(rung_ref, files=False)
                 raise _refuse(
                     backend.backend_id,
                     f"fallback rung {rung_ref!r} is not declared in tier "
