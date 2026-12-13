@@ -484,6 +484,22 @@ class ModelLandingCauseOwner(BaseModel):
         return self
 
 
+class ModelLandingBusOwner(BaseModel):
+    """A member PR of a red the bus path owns (OMN-20730, plan slice S5).
+
+    node_pr_lifecycle_orchestrator writes one durable owner claim per member PR
+    when it acts on a red class. The controller reads those claims as facts and
+    dispatches no worker for the PR or for the cause named by ``owner_key``, so
+    one owner works a red fleet-wide.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    repo: str = Field(..., pattern=REPO_PATTERN)
+    pr_number: int = Field(..., gt=0)
+    owner_key: str = Field(..., min_length=1)
+
+
 class ModelLandingCrossRepoCause(BaseModel):
     """A red check the controller has named as caused by a change in another repository.
 
@@ -834,6 +850,13 @@ class ModelLandingFacts(BaseModel):
         default=(), description="Repos under their landing floor (the floor alarm)."
     )
     cause_owners: tuple[ModelLandingCauseOwner, ...] = ()
+    bus_owners: tuple[ModelLandingBusOwner, ...] = Field(
+        default=(),
+        description=(
+            "Live owner claims of the red-CI bus path, one per member PR: no worker "
+            "is dispatched to such a PR, nor to the cause its owner key names."
+        ),
+    )
     cross_repo_causes: tuple[ModelLandingCrossRepoCause, ...] = Field(
         default=(),
         description=(
@@ -912,6 +935,7 @@ def _is_repo(value: str) -> bool:
 __all__: list[str] = [
     "FIXER_HOLD_ALL",
     "ModelLandingBlockerRef",
+    "ModelLandingBusOwner",
     "ModelLandingCauseOwner",
     "ModelLandingCauseRelease",
     "ModelLandingCompanionFacts",
