@@ -123,11 +123,12 @@ class ModelPoolSnapshotOverlay(BaseModel):
         ),
     )
     tick_budget_seconds: float = Field(
-        default=40,
+        default=42,
         gt=0,
         description=(
-            "How long a pass waits for its far reads, from its start. The unit kills a pass at its run limit and a kill writes nothing, "
-            "so this is set under that limit: a read with no answer by then is named slow, and the snapshot is written from the parts read."
+            "How long a pass waits for its far reads, counted from the process start. The unit kills a pass at its run limit (50 s) and a "
+            "kill writes nothing, so this is set under that limit with room to write and publish: a read with no answer by then is named "
+            "slow, and the snapshot is written from the parts read."
         ),
     )
     cores_per_lane: int = Field(

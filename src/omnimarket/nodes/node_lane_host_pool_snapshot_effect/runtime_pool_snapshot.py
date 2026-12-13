@@ -21,6 +21,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import subprocess
 import sys
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -68,6 +69,43 @@ OBSERVE_FLAG = "--observe"
 EVIDENCE_FILE = "last-run.json"
 
 
+def process_elapsed_seconds(pid: int | None = None) -> float:
+    """Seconds since this process started, read from ``ps`` (whole seconds); 0.0 when it cannot be read.
+
+    The unit's run limit counts from the process start, so the tick budget does too: the interpreter and the imports ate 7 to 15 s of
+    the 50 s limit on a loaded host (measured 2026-12-13) before the first read began.
+    """
+    try:
+        found = subprocess.run(
+            ["ps", "-o", "etime=", "-p", str(os.getpid() if pid is None else pid)],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return 0.0
+    return parse_etime(found.stdout) if found.returncode == 0 else 0.0
+
+
+def parse_etime(text: str) -> float:
+    """``ps`` elapsed time ``[[dd-]hh:]mm:ss`` in seconds; 0.0 for text that is not one."""
+    text = text.strip()
+    days = 0
+    if "-" in text:
+        day_part, _, text = text.partition("-")
+        if not day_part.isdigit():
+            return 0.0
+        days = int(day_part)
+    fields = text.split(":")
+    if not 2 <= len(fields) <= 3 or not all(f.isdigit() for f in fields):
+        return 0.0
+    seconds = 0
+    for field in fields:
+        seconds = seconds * 60 + int(field)
+    return float(days * 86400 + seconds)
+
+
 def run_once(
     overlay: ModelPoolSnapshotOverlay,
     *,
@@ -75,6 +113,7 @@ def run_once(
     now: Callable[[], datetime] = lambda: datetime.now(UTC),
     write: bool = True,
     publisher: ProtocolPoolSnapshotPublisher | None = None,
+    elapsed_before_seconds: float = 0.0,
 ) -> tuple[int, dict[str, object]]:
     """One pass: the exit code and the line it prints."""
     if ports is None:
@@ -102,6 +141,7 @@ def run_once(
         store=ports.store,
         publisher=ports.publisher,
         clock=now,
+        elapsed_before_seconds=elapsed_before_seconds,
     )
     result = handler.handle(request)
     # The snapshot and its record are written by now; the chain's emissions publish on the bus (the emission mirror), which can stall
@@ -199,7 +239,11 @@ def main(argv: list[str] | None = None) -> int:
         overlay = load_structured_overlay(
             OVERLAY_ID, ModelPoolSnapshotOverlay, file_env=OVERLAY_FILE_ENV
         )
-        code, line = run_once(overlay, write=not args.observe)
+        code, line = run_once(
+            overlay,
+            write=not args.observe,
+            elapsed_before_seconds=process_elapsed_seconds(),
+        )
     except (NodeOverlayError, ValueError) as exc:
         code, line = 3, {"status": "overlay_refused", "detail": str(exc)}
     sys.stdout.write(json.dumps(line, sort_keys=True) + "\n")

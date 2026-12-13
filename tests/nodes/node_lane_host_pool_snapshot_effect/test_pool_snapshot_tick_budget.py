@@ -61,6 +61,10 @@ from omnimarket.nodes.node_lane_host_pool_snapshot_effect.models.model_pool_snap
     ModelPoolSnapshotFailedEvent,
     ModelPoolSnapshotResult,
 )
+from omnimarket.nodes.node_lane_host_pool_snapshot_effect.runtime_pool_snapshot import (
+    parse_etime,
+    process_elapsed_seconds,
+)
 from tests.nodes.node_lane_host_pool_snapshot_effect.pool_inputs import (
     T0,
     accounts,
@@ -398,3 +402,50 @@ def test_failing_control_the_floor_reads_an_open_claims_unread_host_as_an_unread
 
     with pytest.raises(FloorFillUnreadableError, match="open-claims-unread"):
         SnapshotFloorPool(FromRecord(), "claude_sonnet").free_slots()  # type: ignore[arg-type]
+
+
+def test_golden_the_budget_runs_from_the_process_start_not_the_handler_start() -> None:
+    # The interpreter and the imports ate 7 to 15 s of the unit's 50 s limit before the first read began (measured 2026-12-13):
+    # a pass whose process already spent most of the budget stops waiting for the reads at once.
+    release_budget = BUDGET
+    h = HandlerPoolSnapshot(
+        overlay=overlay().model_copy(update={"tick_budget_seconds": release_budget}),
+        advertisement_source=SlowAdvertisements(
+            (advertisement("h1"),), _scaled("advertisements")
+        ),
+        host_table_source=InMemoryHostTableSource((host_row("h1", cap=5),)),
+        lanes_source=SlowLanes({"h1": 1}, 0),
+        accounts_source=SlowAccounts((accounts("h1"),), 0),
+        clock=clock(),
+        elapsed_before_seconds=release_budget - 0.05,
+    )
+    started = time.monotonic()
+    result = h.handle(pool_request())
+    assert time.monotonic() - started < _scaled("advertisements")
+    assert result.status is EnumPoolSnapshotStatus.FAILED
+    assert "slow step advertisements" in result.failure_detail
+
+
+@pytest.mark.parametrize(
+    ("text", "seconds"),
+    [
+        ("00:07", 7.0),
+        ("  01:05\n", 65.0),
+        ("02:03:04", 7384.0),
+        ("3-00:00:01", 259201.0),
+        ("", 0.0),
+        ("not a time", 0.0),
+        ("1:2:3:4", 0.0),
+    ],
+)
+def test_the_ps_elapsed_time_is_read_in_seconds_and_a_misread_is_zero(
+    text: str, seconds: float
+) -> None:
+    assert parse_etime(text) == seconds
+
+
+def test_failing_control_the_elapsed_time_of_this_process_is_readable_and_never_negative() -> (
+    None
+):
+    assert process_elapsed_seconds() >= 0.0
+    assert process_elapsed_seconds(pid=2**22 + 12345) == 0.0

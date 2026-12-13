@@ -250,6 +250,7 @@ class HandlerPoolSnapshot:
         publisher: ProtocolPoolSnapshotPublisher | None = None,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
         monotonic: Callable[[], float] = time.monotonic,
+        elapsed_before_seconds: float = 0.0,
     ) -> None:
         self._overlay = default_overlay() if overlay is None else overlay
         self._advertisement_source = (
@@ -276,10 +277,13 @@ class HandlerPoolSnapshot:
         )
         self._clock = clock
         self._monotonic = monotonic
+        # What the process spent before the handler started (the interpreter, the imports, the ports): the budget runs from the
+        # process start, because the unit's run limit does (OMN-23664, measured 7 to 15 s on a loaded host).
+        self._elapsed_before = elapsed_before_seconds
 
     def handle(self, request: ModelPoolSnapshotRequest) -> ModelPoolSnapshotResult:
         read_at = self._clock()
-        started = self._monotonic()
+        started = self._monotonic() - self._elapsed_before
         budget = self._overlay.tick_budget_seconds
         deadline = started + budget
 
