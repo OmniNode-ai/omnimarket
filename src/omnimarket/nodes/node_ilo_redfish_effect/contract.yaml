@@ -38,6 +38,9 @@ handler:
 # command, so runtime auto-wiring must not attach it.
 runtime_dispatch:
   external_trigger: the operator's lab tooling calls the node in process through its CLI
+  on_demand:
+    command: uv run python -m omnimarket.nodes.node_ilo_redfish_effect.runtime_ilo_redfish_cli --verb power-status --host <name>
+    owner: OmniNode Platform Team
 
 event_bus:
   subscribe_topics: []

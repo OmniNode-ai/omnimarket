@@ -1,0 +1,39 @@
+schema_version: 1.0.0
+ticket_id: OMN-27412
+title: 'Integration readings, dev runtime batch 1250a: nodes of seven merged omnimarket changes name the trigger that runs them'
+summary: "The plans-today node and the iLO Redfish node, touched by the census group 2 and group 3 reader moves, named no trigger in their contracts (the node trigger declaration check refused both). Each now declares an on_demand command and owner. A contract test holds the nine nodes of the seven merged changes (landing downstream check, idle slot fill and operator capture ledger readers, dev identity provision, work ledger reader, merged running count, plans today, iLO Redfish, delegation check probe) to the trigger declaration check. The dev runtime run lines are read after a branch deploy and written on the ticket; they are not in this change."
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+- id: req-omn27412-nodes-name-their-trigger
+  statement: Each node of the seven merged changes names the host unit, caller file or on-demand command that runs it, and a test runs the trigger declaration check on its contract.
+  acceptance:
+  - id: AC9
+    statement: 'AC9: every node contract of the seven merged changes passes the node trigger declaration check -- falsifier: uv run pytest tests/nodes/node_trigger_declaration_check_effect/test_integration_ledger_triggers_omn27412.py fails when a contract names no trigger'
+evidence_requirements:
+- kind: tests
+  description: 'The trigger declaration test of the nine nodes at the pushed head.'
+  command: uv run --frozen pytest tests/nodes/node_trigger_declaration_check_effect/test_integration_ledger_triggers_omn27412.py -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+- id: dod-omn27412-triggers-declared
+  description: 'tests/nodes/node_trigger_declaration_check_effect/test_integration_ledger_triggers_omn27412.py fails at origin/dev 6a96671602 (4 of 11 tests: the plans-today and iLO Redfish contracts name no trigger) and passes at the pushed head with the same test code and no skip.'
+  source: manual
+  binds_ac:
+  - AC9
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_trigger_declaration_check_effect/test_integration_ledger_triggers_omn27412.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn27412-integration-proof
+  description: 'The pushed head ran tests/nodes/node_trigger_declaration_check_effect/test_integration_ledger_triggers_omn27412.py on a lab host through the lab work runner and exited 0. It does not prove a run line on the dev runtime. Hosted CI cannot reach the lab, so only the local Done gate runs this unbound check.'
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27412 --kind test --timeout 3000 -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_trigger_declaration_check_effect/test_integration_ledger_triggers_omn27412.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
