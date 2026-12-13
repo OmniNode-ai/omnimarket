@@ -1840,35 +1840,41 @@ def read_generated(
             unread.append(f"{name} unread: {detail}")
             return default
 
+    # OMN-26762: the feed order is the ticket service, then the snapshot file; a refusal of both is a typed
+    # TICKET-FEED-UNREAD line, never an empty queue.
     snapshot: Any = {}
-    snapshot_path = sources.linear_snapshot
+    feed_refusals: list[str] = []
+    feed = "none"
     if sources.tickets is not None:
-        # OMN-26762: the ticket service the overlay names is the source; no snapshot file is read.
-        snapshot_path = None
         try:
             service_operator, service_issues = sources.tickets()
             snapshot = {"operator": service_operator, "issues": service_issues}
+            feed = "protocol"
         except (Exception, SystemExit) as exc:
-            unread.append(
-                f"ticket_source unread: {' '.join(str(exc).splitlines())[:160]}"
-            )
-            snapshot = {}
-    compact = snapshot_path.with_suffix(".txt") if snapshot_path is not None else None
-    if sources.tickets is not None:
-        pass
-    elif (
-        snapshot_path is not None
-        and compact is not None
-        and not snapshot_path.is_file()
-        and compact.is_file()
-    ):
-        unread.append(
-            f"linear_snapshot unread: only {compact.name}, the compact form with no assignee, labels or "
-            f"title, so no ticket is generated; write {snapshot_path.name} with them"
+            feed_refusals.append(f"protocol: {' '.join(str(exc).splitlines())[:160]}")
+    if feed == "none":
+        snapshot_path = sources.linear_snapshot
+        compact = (
+            snapshot_path.with_suffix(".txt") if snapshot_path is not None else None
         )
-        snapshot = {}
-    else:
-        snapshot = read("linear_snapshot", sources.linear_snapshot, default={})
+        if snapshot_path is None:
+            feed_refusals.append("snapshot: no snapshot file is declared")
+        elif compact is not None and not snapshot_path.is_file() and compact.is_file():
+            feed_refusals.append(
+                f"snapshot: only {compact.name}, the compact form with no assignee, labels or title"
+            )
+        elif not snapshot_path.is_file():
+            feed_refusals.append(f"snapshot: {snapshot_path.name} is absent")
+        else:
+            before = len(unread)
+            snapshot = read("linear_snapshot", snapshot_path, default={})
+            if len(unread) > before:
+                feed_refusals.append(f"snapshot: {unread.pop()}")
+                snapshot = {}
+            else:
+                feed = "snapshot"
+    if feed == "none" and feed_refusals:
+        unread.append(f"TICKET-FEED-UNREAD {'; '.join(feed_refusals)}")
     operator = snapshot.get("operator") if isinstance(snapshot, dict) else None
     issues = snapshot.get("issues", []) if isinstance(snapshot, dict) else snapshot
     issues = issues if isinstance(issues, list) else []
@@ -1944,6 +1950,7 @@ def read_generated(
         f"lab-fill-generator | tickets={t} readbacks={r} experiments={e} rule={TICKET_RULE} skipped: "
         f"{', '.join(f'{k}={v}' for k, v in sorted(skipped.items())) or 'none'}"
     )
+    line += f"; feed={feed}"
     return items, line + (f"; unread: {'; '.join(unread)}" if unread else "")
 
 
@@ -2150,6 +2157,11 @@ def default_sources(now: str, env: Mapping[str, str]) -> ModelBacklogSources | N
 
     return ModelBacklogSources(
         tickets=lambda: read_open_launch_issues(env),
+        linear_snapshot=registry_root
+        / ".claude_scratch/plans-today"
+        / f"linear-{now[:10]}.json"
+        if registry_root
+        else None,
         m4_carriers=Path(env.get("HOME") or Path.home())
         / ".local/state/omni/landing/m4-carriers.json",
         scope=skill_file("merge-sweep/sweep_scope.json"),
