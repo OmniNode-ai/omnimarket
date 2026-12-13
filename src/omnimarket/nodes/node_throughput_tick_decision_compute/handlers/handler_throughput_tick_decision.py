@@ -116,6 +116,9 @@ CONTROLLER_FIX = (
 CONTROLLER_STATUS_FIX = 'bash "$OMNIBASE_INTERNAL/launchd/landing-controller/install.sh" --status, then --act --g-act-dir <dir> once G-ACT verifies (/omni:landing-controller); never launch the retired Claude drain'
 CONTROLLER_REFUSAL_FIX = "env -u PYTHONPATH /opt/homebrew/bin/python3.13 ~/.omninode/landing-controller/skills/merge-drain/scripts/landing_controller.py status, then fix the refusal /omni:landing-controller names (a HASH-MISMATCH or G-ACT-MISSING is a skill PR and a re-install; QUOTA is the GitHub quota consumer); never launch the retired Claude drain"
 CONTROLLER_STALE_FIX = "launchctl kickstart -k gui/$(id -u)/ai.omninode.landing-controller, then read ~/.local/state/omni/landing/landing-controller.err.log; never launch the retired Claude drain"
+# OMN-26938: the controller records why its goal rule read failed on the tick receipt; on 2026-12-05 it read nothing for
+# two hours, held about 367 pull requests unlisted and nothing said so.
+GOAL_RULE_UNREAD_FIX = "read the controller's err log for its GOAL-RULE-UNREAD line, then restore what the cause names (an unset path, a missing or broken goal_scope_ticket_rule overlay); until then only the lists admit a pull request"
 CONTROLLER_NOT_LOADED_FIX = 'bash "$OMNIBASE_INTERNAL/launchd/landing-controller/install.sh" --act --g-act-dir <G-ACT receipts dir> (see /omni:landing-controller); never launch the retired Claude drain'
 WATCHER_FIX = (
     "launchctl kickstart -k gui/$(id -u)/ai.omninode.pr-watcher and read its err log"
@@ -389,6 +392,13 @@ def check_controller(
                     escalated.append(
                         (str(item.get("reason", "?")), str(item.get("subject", "?")))
                     )
+        goal_unread = " ".join(str(tick.get("goal_rule_unread") or "").split())[:200]
+        if goal_unread:
+            rep.miss(
+                "goal-rule-unread",
+                f"{where}: the goal rule could not be read ({goal_unread}); pull requests the rule would admit stay held",
+                GOAL_RULE_UNREAD_FIX,
+            )
     if before == len(rep.missing) + len(rep.unknown):
         if running is not None:
             rep.note(
