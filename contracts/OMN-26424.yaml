@@ -91,6 +91,15 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/test_image_manifest_packages.py -q --no-cov -n 0 -p no:randomly
     cwd: .
+- id: dod-omn26424-ac7-tree-baseline
+  description: 'AC7: the whole-tree undeclared read check refuses an undeclared read the shrink-only baseline does not list, and refuses a baseline line that is no longer undeclared.'
+  source: manual
+  binds_ac:
+  - AC7
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/test_undeclared_read_baseline.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
 - id: dod-omn26424-deploy-probe
   description: 'Deploy probe for AC7: the node contract read from GitHub at the checked-out commit names node_undeclared_read_check_compute. A head that does not carry the node there fails the probe.'
   source: manual
