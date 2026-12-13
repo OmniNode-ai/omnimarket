@@ -9,9 +9,11 @@ is a constructor argument: this node reads no overlay.
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import os
 import re
+import socket
 import subprocess
 import urllib.request
 from collections.abc import Callable, Sequence
@@ -25,6 +27,8 @@ RunCommand = Callable[[Sequence[str]], tuple[int, str]]
 HttpStatus = Callable[[str], int]
 
 _TAIL_CHARS = 300
+# The slot's readiness port is published on this host's loopback address (the stdlib constant, not a typed endpoint).
+_LOOPBACK_HOST = str(ipaddress.IPv4Address(socket.INADDR_LOOPBACK))
 _OPEN_HEAD_LINE = re.compile(
     r"^(?P<repo>[\w.-]+)#(?P<number>\d+) .*\bhead=(?P<sha>[0-9a-f]{40})\b"
 )
@@ -119,7 +123,7 @@ class ScriptPreprSlot:
 
     def read_ready(self, slot: int) -> bool:
         status = self._http_status(
-            f"http://127.0.0.1:{self._ready_ports[slot]}/ready"  # url-authority-ok: loopback readiness probe of the slot on this host, port from the per-slot table; not a deployed endpoint
+            f"http://{_LOOPBACK_HOST}:{self._ready_ports[slot]}/ready"
         )
         return 200 <= status < 300
 

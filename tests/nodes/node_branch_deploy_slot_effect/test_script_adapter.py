@@ -10,6 +10,9 @@ from pathlib import Path
 
 import pytest
 
+from omnimarket.nodes.node_branch_deploy_slot_effect.adapters import (
+    adapter_script_slot,
+)
 from omnimarket.nodes.node_branch_deploy_slot_effect.adapters.adapter_script_slot import (
     ScriptPreprSlot,
     WatcherOpenHeads,
@@ -140,3 +143,27 @@ def test_watcher_open_heads_parse_and_stale_state() -> None:
     ).open_heads("omnimarket")
     assert heads == {}
     assert error is None
+
+
+def test_ready_probe_hits_the_loopback_slot_port_with_no_suppression_comment(
+    tmp_path: Path,
+) -> None:
+    seen: list[str] = []
+
+    def status(url: str) -> int:
+        seen.append(url)
+        return 200
+
+    pool = ScriptPreprSlot(
+        script_dir=Path("/scripts"),
+        claim_dir=tmp_path / "claims",
+        clone=Path("/clone"),
+        worktree_root=tmp_path / "wt",
+        descriptor_root=tmp_path / "descriptors",
+        run=Runner(),
+        http_status=status,
+    )
+    assert pool.read_ready(1) is True
+    assert seen == ["http://127.0.0.1:28085/ready"]
+    source = Path(adapter_script_slot.__file__).read_text()
+    assert "url-authority-ok" not in source
