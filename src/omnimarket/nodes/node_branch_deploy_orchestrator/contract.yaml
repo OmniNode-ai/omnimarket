@@ -35,6 +35,15 @@ handler_routing:
       handler:
         name: HandlerBranchDeployOrchestrator
         module: omnimarket.nodes.node_branch_deploy_orchestrator.handlers.handler_branch_deploy_orchestrator
+    - topic: onex.evt.omnimarket.branch-deploy-slot-completed.v1
+      message_category: event
+      operation: branch_deploy_slot_result
+      event_model:
+        name: ModelBranchDeploySlotResult
+        module: omnimarket.models.branch_deploy_slot
+      handler:
+        name: HandlerBranchDeployOrchestrator
+        module: omnimarket.nodes.node_branch_deploy_orchestrator.handlers.handler_branch_deploy_orchestrator
     - topic: onex.evt.omnimarket.branch-deploy-command-completed.v1
       message_category: event
       operation: branch_deploy_command_result
@@ -89,7 +98,7 @@ handler:
 input_model:
   name: ModelBranchDeployRequest
   module: omnimarket.nodes.node_branch_deploy_orchestrator.models.model_branch_deploy_orchestrator
-  description: "One deploy of one open PR's head to the dev runtime."
+  description: "One deploy of one open PR's head: to the dev runtime, or for an omnimarket head to an isolated pre-PR slot."
 output_model:
   name: ModelBranchDeployCompleted
   module: omnimarket.nodes.node_branch_deploy_orchestrator.models.model_branch_deploy_orchestrator
@@ -118,6 +127,10 @@ broker_acl_grants:
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.deploy.rebuild-rejected.v1, operation: DESCRIBE}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.branch-deploy-command-completed.v1, operation: READ}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.branch-deploy-command-completed.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.branch-deploy-slot-completed.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.branch-deploy-slot-completed.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.branch-deploy-slot-requested.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.branch-deploy-slot-requested.v1, operation: DESCRIBE}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.branch-deploy-probe-completed.v1, operation: READ}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.branch-deploy-probe-completed.v1, operation: DESCRIBE}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.host-install-state-updated.v1, operation: READ}
@@ -142,12 +155,14 @@ event_bus:
     - onex.cmd.omnimarket.branch-deploy-requested.v1
     - onex.evt.omnimarket.branch-deploy-command-completed.v1
     - onex.evt.omnimarket.branch-deploy-probe-completed.v1
+    - onex.evt.omnimarket.branch-deploy-slot-completed.v1
     - onex.evt.omnimarket.host-install-state-updated.v1
     - onex.evt.deploy.rebuild-completed.v1
     - onex.evt.deploy.rebuild-rejected.v1
   publish_topics:
     - onex.cmd.omnimarket.branch-deploy-command-requested.v1
     - onex.cmd.omnimarket.branch-deploy-probe-requested.v1
+    - onex.cmd.omnimarket.branch-deploy-slot-requested.v1
     - onex.evt.omnimarket.host-install-step.v1
     - onex.evt.omnimarket.branch-deploy-completed.v1
 
@@ -158,6 +173,9 @@ published_events:
   - event_type: "BranchDeployProbeRequest"
     topic: onex.cmd.omnimarket.branch-deploy-probe-requested.v1
     description: "A probe of the runtime's health and build provenance at the expected head."
+  - event_type: "BranchDeploySlotRequest"
+    topic: onex.cmd.omnimarket.branch-deploy-slot-requested.v1
+    description: "One omnimarket pull request head to compose on an isolated pre-PR slot: acquire, compose, read /ready and the descriptor, release."
   - event_type: "HostInstallReduceCommand"
     topic: onex.evt.omnimarket.host-install-step.v1
     description: "One install step event with the prior record, folded by the install state reducer."
