@@ -1754,7 +1754,7 @@ _A6_TOOLS = (
     "bash", "curl", "tar", "mktemp", "awk", "sed", "grep", "uname", "basename",
     "cat", "cp", "mv", "mkdir", "rm", "chmod", "dirname", "env", "gzip", "tail",
     "cut", "tr", "head", "sha256sum", "shasum", "perl", "ldd", "sysctl", "date",
-    "sleep", "touch", "wc", "printf", "id", "ps", "kill",
+    "sleep", "touch", "wc", "printf", "id", "ps", "kill", "rmdir",
 )  # fmt: skip
 _A6_PACKAGES = ("omnibase-core==0.47.90", "omnimarket==0.4.340")
 
@@ -2377,6 +2377,31 @@ def test_onex_uninstall_from_the_install_line(tmp_path: Path) -> None:
     assert (machine.home / ".zshrc").read_text() == "# mine\n"
     assert (machine.home / ".onex" / "config.yaml").read_text() == "theme: dark\n"
     assert machine.installs() == []
+
+
+def test_onex_uninstall_from_the_install_line_removes_the_uv_it_added(
+    tmp_path: Path,
+) -> None:
+    """AC34: with onex broken, the install line's --uninstall also removes the uv
+    the installer added (the one its record names) and keeps the person's own uv."""
+    machine = _a6_installed_for_uninstall(tmp_path, delegation_on=False)
+    added = machine.home / ".local" / "share" / "omninode" / "uv" / "uv"
+    added.parent.mkdir(parents=True)
+    shutil.copy2(machine.stubs / "uv", added)
+    record = machine.home / ".onex" / "install-receipt.json"
+    data = json.loads(record.read_text())
+    data["uv"] = str(added)
+    record.write_text(json.dumps(data, indent=2) + "\n")
+    result = machine.run("--uninstall")
+    screen = _a6_screen(result.stdout + result.stderr)
+    assert result.returncode == 0, screen
+    assert screen[-1] == "onex is uninstalled. Your settings in ~/.onex are kept.", (
+        screen
+    )
+    assert not added.exists()
+    assert not added.parent.exists()
+    assert (machine.stubs / "uv").exists()
+    assert (machine.home / ".zshrc").read_text() == "# mine\n"
 
 
 def test_onex_uninstall_from_the_install_line_keeps_delegation_safe(

@@ -29,3 +29,14 @@ signing_key_store:
     client_id_ref: EXAMPLE_CLIENT_ID
     client_secret_ref: EXAMPLE_CLIENT_SECRET
     identity_file: .example/identity.env
+# Where a pr-form omnimarket head comes up on a pre-PR slot (OMN-26637): the host's slot script, the two clones the
+# worktrees are cut from, the directory they live in, the slots tried in order and the bring-up bound. Absent, that
+# form is refused (left commented here: the fence tests build their handler from this document).
+# prepr_slot:
+#   script: /example/omnibase_infra/scripts/runtime_build/prepr_verify_lane.sh
+#   infra_clone: /example/omnibase_infra
+#   infra_ref: origin/dev
+#   omnimarket_clone: /example/omnimarket
+#   worktree_root: /example/prepr-worktrees
+#   slots: [1, 2]
+#   timeout_seconds: 5400

@@ -1,0 +1,68 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-27475"
+title: "Claude Code sign-in through onex handles a locked keychain with a usable instruction, and the plugin list refreshes after sign-in"
+summary: >-
+  The delegation tab names the locked-keychain, sign-in-needed and signed-out states each with its own line, and re-reads Claude Code while it waits on the user.
+delivers: ["AC1", "AC2", "AC3"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn27475-sign-in-states"
+    statement: >-
+      The delegation tab tells the user the next step for each Claude Code sign-in state and refreshes after sign-in.
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: when Claude Code cannot save its login because the keychain is locked, the onex screen says in one plain sentence what the user does next and never leaves a destructive reshare as the only shown choice -- falsifier: uv run pytest pilot test with a fake sign-in runner returning keychain-locked, asserting the sentence and that no delete-saved-passwords option is the only choice"
+      - id: "AC2"
+        statement: "AC2: after Claude Code sign-in completes, the plugin list shows the available and installed plugins without leaving and re-entering the screen -- falsifier: uv run pytest pilot test that changes the fake plugin source after sign-in and asserts the list text changed with no navigation"
+      - id: "AC3"
+        statement: "AC3: the signed-out, sign-in-needed and keychain-locked states each show a distinct action-needed line, as AC6 of the parent requires for human sign-in -- falsifier: uv run pytest pilot test with three fake runner outcomes asserting three different lines"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn27475-ac1-pilot"
+    description: >-
+      The pilot test for AC1 passes with a fake runner on the delegation tab.
+    source: "manual"
+    execution_scope: "hosted_and_local"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/nodes/node_onex_setup_effect/test_claude_sign_in_states_omn27475.py -q --no-cov -k a_locked_keychain_names_the_next_step"
+        cwd: "."
+  - id: "dod-omn27475-ac2-pilot"
+    description: >-
+      The pilot test for AC2 passes with a fake runner on the delegation tab.
+    source: "manual"
+    execution_scope: "hosted_and_local"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/nodes/node_onex_setup_effect/test_claude_sign_in_states_omn27475.py -q --no-cov -k refreshes_after_sign_in"
+        cwd: "."
+  - id: "dod-omn27475-ac3-pilot"
+    description: >-
+      The pilot test for AC3 passes with a fake runner on the delegation tab.
+    source: "manual"
+    execution_scope: "hosted_and_local"
+    binds_ac: ["AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/nodes/node_onex_setup_effect/test_claude_sign_in_states_omn27475.py -q --no-cov -k three_sign_in_states"
+        cwd: "."
+  - id: "dod-omn27475-integration-proof"
+    description: >-
+      On a lab host, at the pushed sha, the delegation tab's Claude Code sign-in tests run; the pull request's Lab line
+      carries the reading. It binds no acceptance criterion.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-27475 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_onex_setup_effect/test_claude_sign_in_states_omn27475.py -q --no-cov"
+        cwd: "."

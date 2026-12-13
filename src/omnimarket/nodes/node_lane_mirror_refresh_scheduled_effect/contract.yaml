@@ -1,0 +1,106 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# ONEX Node Contract - Lab Lane Refresh Scheduled Effect (OMN-17541)
+#
+# Rides the existing runtime tick; it adds no scheduler, no CronJob and no CronCreate. When the window opens it emits
+# the lane mirror refresh command once per lane per schedule day. Whether the day's refresh already ran is read from the
+# projection route's receipts, so a run missed by an outage fires late on the first tick after the runtime returns.
+# The window and interval below are contract fields: no env var sets either.
+name: node_lane_mirror_refresh_scheduled_effect
+contract_name: node_lane_mirror_refresh_scheduled_effect
+node_name: node_lane_mirror_refresh_scheduled_effect
+contract_version: {major: 0, minor: 1, patch: 0}
+node_version: {major: 0, minor: 1, patch: 0}
+node_type: effect
+lifecycle: experimental
+runtime_profiles: [effects]
+
+description: >
+  On each runtime tick, emits the lane mirror refresh command when the contract's window has opened and the projection
+  route shows no GATED_OK or NO_MOVE receipt for the lane inside the schedule day; retries transient BLOCKED with
+  exponential backoff capped at the window; builds the per-lane ground-state line with its three alarm conditions.
+
+schedule:
+  window_local: "06:30-08:00"
+  timezone: "UTC"
+  min_interval_hours: 20
+  retry:
+    max_attempts: 5
+    base_seconds: 60
+    transient_reasons: [REGISTRY_UNREACHABLE, LEASE_HELD]
+
+handler:
+  module: omnimarket.nodes.node_lane_mirror_refresh_scheduled_effect.handlers.handler_lane_refresh_schedule
+  class: HandlerLaneRefreshTick
+  input_model: omnibase_infra.runtime.models.model_runtime_tick.ModelRuntimeTick
+
+handler_routing:
+  routing_strategy: operation_match
+  handlers:
+    - operation: lane_refresh.scheduled_tick
+      handler:
+        name: HandlerLaneRefreshTick
+        module: omnimarket.nodes.node_lane_mirror_refresh_scheduled_effect.handlers.handler_lane_refresh_schedule
+      handler_module: omnimarket.nodes.node_lane_mirror_refresh_scheduled_effect.handlers.handler_lane_refresh_schedule
+      event_model: omnibase_infra.runtime.models.model_runtime_tick.ModelRuntimeTick
+      event_type: platform.runtime-tick
+      description: >
+        Read the lane's receipts from the projection route, decide, and return the refresh command when one is due.
+    - operation: lane_refresh.ground_state_line
+      handler:
+        name: HandlerLaneGroundStateLine
+        module: omnimarket.nodes.node_lane_mirror_refresh_scheduled_effect.handlers.handler_lane_ground_state_line
+      handler_module: omnimarket.nodes.node_lane_mirror_refresh_scheduled_effect.handlers.handler_lane_ground_state_line
+      event_model: omnimarket.nodes.node_lane_mirror_refresh_scheduled_effect.models.model_lane_refresh_tick_request.ModelLaneGroundStateRequest
+      event_type: lane_refresh.ground_state_line
+      description: >
+        Build the per-lane ground-state line and its three alarm conditions from the latest receipt.
+
+input_model:
+  name: ModelRuntimeTick
+  module: omnibase_infra.runtime.models.model_runtime_tick
+  description: The runtime scheduler's tick.
+output_model:
+  name: ModelLaneRefreshCommand
+  module: omnimarket.nodes.node_lane_mirror_refresh_scheduled_effect.models.model_lane_refresh
+  description: The lane mirror refresh command, keyed (lane_id, schedule_day, trigger) with no identity_hash.
+
+descriptor:
+  node_archetype: effect
+  purity: effectful
+  idempotent: true
+  timeout_ms: 30000
+  side_effects:
+    - reads the projection route, emits one refresh command
+
+input_subscriptions:
+  - topic: "onex.intent.platform.runtime-tick.v1"
+    operation: "lane_refresh.scheduled_tick"
+
+terminal_event: onex.cmd.omnibase-infra.lane-mirror-refresh.v1
+
+event_bus:
+  subscribe_topics:
+    - "onex.intent.platform.runtime-tick.v1"
+  publish_topics:
+    - "onex.cmd.omnibase-infra.lane-mirror-refresh.v1"
+
+published_events:
+  - event_type: ModelLaneRefreshCommand
+    topic: onex.cmd.omnibase-infra.lane-mirror-refresh.v1
+    description: "One lane mirror refresh command."
+
+externally_consumed_topics:
+  - onex.cmd.omnibase-infra.lane-mirror-refresh.v1
+
+metadata:
+  ticket: OMN-17541
+  transport_type: kafka
+
+broker_acl_grants:
+  - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnibase-infra.lane-mirror-refresh.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnibase-infra.lane-mirror-refresh.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.intent.platform.runtime-tick.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.intent.platform.runtime-tick.v1, operation: DESCRIBE}
