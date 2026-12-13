@@ -114,6 +114,9 @@ def _setting_on(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     contract = REPO / "src/omnimarket/nodes/node_onex_sign_in_effect/contract.yaml"
     document = yaml.safe_load(contract.read_text(encoding="utf-8"))
     document["config"]["sign_in"]["require_cloud_sign_in_for_local_commands"] = True
+    document["config"]["sign_in"]["require_browser_login"] = (
+        True  # OMN-26044: the browser path
+    )
     path = tmp_path / "contract_setting_on.yaml"
     path.write_text(yaml.safe_dump(document), encoding="utf-8")
     monkeypatch.setattr(
