@@ -17,6 +17,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from omnimarket.models.model_goal_path_step import ModelPathStep
 from omnimarket.models.model_ruling_register import ModelRulingRegisterResult
 from omnimarket.models.model_throughput_goal_scope import ModelGoalScope
 
@@ -124,6 +125,8 @@ class ModelGoalFacts(BaseModel):
     admissions_unread: str = ""
     pr_reasons: dict[str, str] | None = None
     pr_reasons_unread: str = ""
+    path_steps: list[ModelPathStep] | None = None
+    path_steps_unread: str = ""
 
 
 class ModelThroughputTickFactsResult(BaseModel):

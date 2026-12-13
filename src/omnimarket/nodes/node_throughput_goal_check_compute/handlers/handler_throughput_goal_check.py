@@ -156,19 +156,25 @@ def path_score(steps: Collection[ModelPathStep]) -> dict[str, dict[str, Any]]:
 
 
 def _with_path(
-    result: ModelThroughputGoalCheckResult, steps: list[ModelPathStep]
+    result: ModelThroughputGoalCheckResult,
+    steps: list[ModelPathStep] | None,
+    unread: str = "",
 ) -> ModelThroughputGoalCheckResult:
     """Lead the GOAL line with the customer-path score; the merge count stays as the velocity detail after it."""
     if not steps:
+        reason = (
+            unread or "no customer-path steps were read, so no environment was scored"
+        )
         return result.model_copy(
             update={
-                "goal_line": f"GOAL path unread | no customer-path steps were read, so no environment was scored | {result.goal_line}",
+                "goal_line": f"GOAL path unread | {reason} | {result.goal_line}",
                 "findings": [
                     *result.findings,
                     ModelGoalFinding(
                         level="unknown",
                         loop="goal-path",
-                        why="no customer-path step was read for any environment",
+                        why=unread
+                        or "no customer-path step was read for any environment",
                         fix="read the beta board's probe states into the goal check's path_steps",
                     ),
                 ],
@@ -232,11 +238,9 @@ class HandlerThroughputGoalCheck:
                 goal_line="GOAL unread | no PR watcher state, so no goal condition was measured (the merges finding names the read)"
             )
         result = self._report(request, request.scope)
-        return (
-            result
-            if request.path_steps is None
-            else _with_path(result, request.path_steps)
-        )
+        if request.path_steps is None and not request.path_steps_unread:
+            return result
+        return _with_path(result, request.path_steps, request.path_steps_unread)
 
     def _report(
         self, request: ModelThroughputGoalCheckRequest, scope: ModelGoalScope

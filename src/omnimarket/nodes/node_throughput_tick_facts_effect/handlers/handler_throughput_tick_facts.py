@@ -25,6 +25,9 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+from pydantic import TypeAdapter, ValidationError
+
+from omnimarket.models.model_goal_path_step import ModelPathStep
 from omnimarket.models.model_throughput_goal_scope import ModelGoalScope
 from omnimarket.nodes.node_throughput_tick_facts_effect.handlers.tick_facts_ports import (
     HostTickFactsSource,
@@ -47,6 +50,7 @@ PID_RE = re.compile(r'"PID"\s*=\s*(\d+)\s*;')
 HISTORY_FILE = "throughput-tick.open-history.json"
 REPO_STATUS_FILE = "throughput-tick.repo-status.json"
 GOAL_STATE_FILE = "goal-check.json"
+PATH_STEPS_FILE = "path-steps.json"
 ADMISSIONS_LOG = "admissions.jsonl"
 ADMISSIONS_TAIL_BYTES = 4 * 1024 * 1024
 RECEIPT_WINDOW = 1 << 16
@@ -328,6 +332,7 @@ class HandlerThroughputTickFacts:
         scope = self._goal_scope(request)
         admissions = self._admissions(landing)
         reasons = self._pr_reasons(landing)
+        path = self._path_steps(state)
         return ModelGoalFacts(
             scope=None if isinstance(scope, str) else scope,
             scope_unread=scope if isinstance(scope, str) else "",
@@ -336,7 +341,20 @@ class HandlerThroughputTickFacts:
             admissions_unread=admissions if isinstance(admissions, str) else "",
             pr_reasons=None if isinstance(reasons, str) else reasons,
             pr_reasons_unread=reasons if isinstance(reasons, str) else "",
+            path_steps=None if isinstance(path, str) else path,
+            path_steps_unread=path if isinstance(path, str) else "",
         )
+
+    def _path_steps(self, state: Path) -> list[ModelPathStep] | str:
+        """The customer path's steps the automatic checks wrote, or the reason they cannot be read (OMN-26999)."""
+        path = state / PATH_STEPS_FILE
+        try:
+            doc = json.loads(self._source.read_text(path))
+            return TypeAdapter(list[ModelPathStep]).validate_python(doc)
+        except OSError as exc:
+            return f"{path}: {exc.strerror or exc}"
+        except (ValueError, ValidationError) as exc:
+            return f"{path}: {' '.join(str(exc).split())[:200]}"
 
     def _goal_scope(
         self, request: ModelThroughputTickFactsRequest

@@ -488,3 +488,52 @@ def test_read_register_names_the_failed_journal_write_and_still_reads_every_row(
     assert [verdict.row_id for verdict in judged.verdicts] == ["row-quiet"]
     assert judged.unread_count == 1
     assert not blocked.joinpath("journal.jsonl").exists()
+
+
+# ---- the customer-path steps the goal check scores (OMN-26999, RULING 2026-12-11T15:50:46Z) ----------------------------
+
+
+def _path_request() -> ModelThroughputTickFactsRequest:
+    return ModelThroughputTickFactsRequest(
+        now="2026-11-14T05:00:00Z",
+        landing_state_dir="/l",
+        state_dir="/s",
+        open_basis="b",
+    )
+
+
+def test_path_steps_file_in_the_state_dir_is_the_goal_facts_path_steps() -> None:
+    body = json.dumps(
+        [
+            {"environment": "dev", "step": "install", "state": "pass"},
+            {"environment": "staging", "step": "install", "state": "fail"},
+        ]
+    )
+    source = ScriptedTickFactsSource(files={"/s/path-steps.json": body})
+    goal = HandlerThroughputTickFacts(source).handle(_path_request()).goal
+    assert [(s.environment, s.step, s.state) for s in goal.path_steps or []] == [
+        ("dev", "install", "pass"),
+        ("staging", "install", "fail"),
+    ]
+    assert goal.path_steps_unread == ""
+
+
+def test_a_missing_path_steps_file_is_said_unread_never_an_empty_score() -> None:
+    goal = (
+        HandlerThroughputTickFacts(ScriptedTickFactsSource())
+        .handle(_path_request())
+        .goal
+    )
+    assert goal.path_steps is None
+    assert goal.path_steps_unread.startswith("/s/path-steps.json:")
+
+
+def test_a_malformed_path_steps_file_is_said_unread_never_a_raise() -> None:
+    source = ScriptedTickFactsSource(
+        files={
+            "/s/path-steps.json": '[{"environment": "dev", "step": "x", "state": "ok"}]'
+        }
+    )
+    goal = HandlerThroughputTickFacts(source).handle(_path_request()).goal
+    assert goal.path_steps is None
+    assert goal.path_steps_unread.startswith("/s/path-steps.json:")

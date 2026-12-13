@@ -10,10 +10,11 @@ carries the ``GOAL`` line, the findings, the record the caller keeps and the cel
 
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from omnimarket.models.model_goal_path_step import ModelPathStep
 from omnimarket.models.model_throughput_goal_scope import (
     IN_SCOPE,
     PAUSED,
@@ -33,16 +34,6 @@ class ModelGoalFinding(BaseModel):
     loop: str
     why: str
     fix: str = ""
-
-
-class ModelPathStep(BaseModel):
-    """One step of the customer path on one environment, as the automatic checks read it (OMN-26999)."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    environment: str = Field(min_length=1)
-    step: str = Field(min_length=1)
-    state: Literal["pass", "fail", "unread"]
 
 
 class ModelThroughputGoalCheckRequest(BaseModel):
@@ -79,6 +70,10 @@ class ModelThroughputGoalCheckRequest(BaseModel):
     pr_reasons: dict[str, str] | None = Field(
         default=None,
         description="The newest controller receipt's reasons (repo#n -> reason); None: unread.",
+    )
+    path_steps_unread: str = Field(
+        default="",
+        description="Why the path steps could not be read; the GOAL line says so instead of the merge-count line.",
     )
     path_steps: list[ModelPathStep] | None = Field(
         default=None,

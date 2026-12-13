@@ -85,6 +85,8 @@ inputs:
   admissions: {type: object, required: false, description: The controller's newest admission row per pull request.}
   admissions_unread: {type: str, required: false}
   pr_reasons: {type: object, required: false, description: "The newest controller receipt's repo#n -> reason; absent: unread."}
+  path_steps: {type: list, required: false, description: "The customer path's steps per environment (environment, step, state pass|fail|unread); given, the GOAL line leads with their score (RULING 2026-12-11T15:50:46Z)."}
+  path_steps_unread: {type: str, required: false, description: Why the path steps could not be read; the GOAL line says so.}
 outputs:
   goal_line: {type: str}
   findings: {type: list}

@@ -95,3 +95,11 @@ dod_evidence:
         check_value: "uv run pytest tests/nodes/node_throughput_goal_check_compute/test_goal_path_score.py -q --no-cov"
         cwd: "${OMNI_HOME}/omnimarket"
     binds_ac: ["AC8"]
+  - id: "dod-omn26999-goal-path-steps-wired"
+    description: "The tick facts read the customer path's steps from the state directory into the goal facts (a missing or malformed file is the unread reason, never an empty score), and the goal check says an unread path with its reason instead of the merge-count line."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest src/omnimarket/nodes/node_throughput_tick_facts_effect/tests/test_tick_facts_parity.py tests/nodes/node_throughput_goal_check_compute/test_goal_path_score.py -k path -q --no-cov"
+        cwd: "${OMNI_HOME}/omnimarket"
+    binds_ac: ["AC8"]

@@ -76,3 +76,18 @@ def test_an_empty_path_is_said_loudly_not_scored_as_met() -> None:
 def test_no_path_steps_keeps_the_legacy_line() -> None:
     result = HandlerThroughputGoalCheck().handle(_request(None))
     assert result.goal_line.startswith("GOAL changed=")
+
+
+def test_an_unread_path_is_said_with_its_reason_not_the_legacy_merge_line() -> None:
+    scope = ModelGoalScope(ruling="r")
+    request = ModelThroughputGoalCheckRequest(
+        now=NOW,
+        scope=scope,
+        watcher_state={"prs": {}},
+        path_steps_unread="/s/path-steps.json: No such file or directory",
+    )
+    result = HandlerThroughputGoalCheck().handle(request)
+    assert result.goal_line.startswith(
+        "GOAL path unread | /s/path-steps.json: No such file or directory |"
+    )
+    assert any(f.loop == "goal-path" and f.level == "unknown" for f in result.findings)
