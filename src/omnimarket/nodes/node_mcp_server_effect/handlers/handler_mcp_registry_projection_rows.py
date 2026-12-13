@@ -7,6 +7,8 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 from typing import Any
 
+from omnibase_core.enums.enum_mcp_tool_access_class import EnumMcpToolAccessClass
+
 from omnimarket.nodes.node_mcp_server_effect.models.model_mcp_tools_list import (
     EnumMcpRegistrationState,
     ModelMcpRegistryReadRequest,
@@ -18,6 +20,16 @@ from omnimarket.nodes.node_mcp_server_effect.models.refusal import (
     EnumMcpServerRefusal,
     McpServerRefusalError,
 )
+
+
+def _access_class(raw: Any) -> EnumMcpToolAccessClass | None:
+    """Decode leniently: a missing or unknown class is unclassed (None), never an error."""
+    if raw is None:
+        return None
+    try:
+        return EnumMcpToolAccessClass(getattr(raw, "value", raw))
+    except ValueError:
+        return None
 
 
 class HandlerMcpRegistryProjectionRows:
@@ -65,9 +77,20 @@ class HandlerMcpRegistryProjectionRows:
                 command_topic=t.command_topic,
                 completed_topic=t.completed_topic,
                 failed_topic=t.failed_topic,
+                access_class=_access_class(getattr(t, "access_class", None)),
             )
             for t in mcp.tools
         )
+        generation = getattr(proj, "generation", None)
         return ModelMcpRegistryRow(
-            node_name=node_name, state=state, expose=bool(mcp.expose), tools=tools
+            node_name=node_name,
+            state=state,
+            expose=bool(mcp.expose),
+            tools=tools,
+            withdrawn=bool(getattr(proj, "withdrawn", False)),
+            generation=int(generation) if generation else None,
+            committed_generation=int(getattr(proj, "committed_generation", 0) or 0),
+            sealed_roster=frozenset(
+                str(n) for n in getattr(proj, "sealed_roster", None) or ()
+            ),
         )

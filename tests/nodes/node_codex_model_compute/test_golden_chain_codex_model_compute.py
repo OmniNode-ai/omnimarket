@@ -175,3 +175,43 @@ def test_selected_id_must_be_declared(
 def test_an_asked_declared_id_wins_over_the_brief(selecting_overlay: None) -> None:
     result = _resolve(codex_model="gpt-6.2-sol", brief="Security scope: yes\n")
     assert result.model == "gpt-6.2-sol"
+
+
+@pytest.mark.parametrize(
+    ("facts", "expected"),
+    [
+        ({}, "gpt-6.2-sol"),
+        ({"security_scope": True}, "gpt-6.2-astra"),
+        ({"security_scope": False, "round_count": 1}, "gpt-6.2-sol"),
+        ({"round_count": 2}, "gpt-6.2-astra"),
+        ({"round_count": 3}, "gpt-6.2-astra"),
+        # a typed fact wins over the brief text, and the brief still fills an omitted one
+        ({"security_scope": False, "brief": "Security scope: yes\n"}, "gpt-6.2-sol"),
+        ({"round_count": 1, "brief": "Round: 5\n"}, "gpt-6.2-sol"),
+    ],
+)
+def test_typed_scope_and_round_choose_the_overlay_model(
+    selecting_overlay: None, facts: dict[str, object], expected: str
+) -> None:
+    result = _resolve(**facts)
+    assert (result.accepted, result.model) == (True, expected)
+
+
+def test_asked_declared_id_wins_over_typed_facts(selecting_overlay: None) -> None:
+    result = _resolve(codex_model="gpt-6.2-sol", security_scope=True, round_count=9)
+    assert result.model == "gpt-6.2-sol"
+
+
+def test_undeclared_id_is_refused_whatever_the_typed_facts(
+    selecting_overlay: None,
+) -> None:
+    result = _resolve(codex_model="gpt-9", security_scope=True)
+    assert (result.accepted, result.model) == (False, None)
+
+
+@pytest.mark.parametrize(
+    "bad", [{"round_count": 0}, {"round_count": "2"}, {"security_scope": "yes"}]
+)
+def test_typed_facts_are_strict(bad: dict[str, object]) -> None:
+    with pytest.raises(ValidationError):
+        ModelCodexModelRequest(**bad)

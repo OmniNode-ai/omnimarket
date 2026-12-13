@@ -129,6 +129,7 @@ class HandlerProjectionClaudeHookEvents:
             cache_read_input_tokens=event.cache_read_input_tokens,
             assistant_message_count=event.assistant_message_count,
             producer_seq=event.producer_seq,
+            actor=event.actor,
         )
 
         span_update: ModelClaudeAgentSpanUpdate | None = None

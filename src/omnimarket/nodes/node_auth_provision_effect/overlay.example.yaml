@@ -1,0 +1,21 @@
+# Synthetic values only. Copy to <overlay root>/node_auth_provision_effect/overlay.yaml and replace every value.
+secret_resolver_config_path: /etc/onex/secret_resolver.yaml
+identity:
+  jwks_url: https://idp.example.invalid/realms/example/protocol/openid-connect/certs
+  issuer: https://idp.example.invalid/realms/example
+  audience: onex-api
+  algorithms: [RS256]
+  tenant_id_claim: tenant_id
+  tenant_slug_claim: tenant_slug
+  principal_id_claim: principal_id
+  jwks_cache_seconds: 300
+  leeway_seconds: 30
+database:
+  dsn_secret: tenant_identity.database.dsn
+  max_pool_size: 2
+  query_timeout_seconds: 10
+keycloak:
+  admin_base_url: https://idp.example.invalid
+  realm: example
+  admin_client_id: example-admin-client
+  admin_client_secret_secret: keycloak.admin.client_secret

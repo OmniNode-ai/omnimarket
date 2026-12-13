@@ -133,7 +133,7 @@ def _plant(monkeypatch: pytest.MonkeyPatch, plant: str) -> list[subprocess.Popen
 
     class Planted(subprocess.Popen[Any]):
         def __init__(self, args: Any, *rest: Any, **options: Any) -> None:
-            if isinstance(args, Sequence) and list(args)[1:] == ["dashboard"]:
+            if isinstance(args, Sequence) and list(args)[-1:] == ["dashboard"]:
                 args = _command(plant)
                 started.append(self)
             super().__init__(args, *rest, **options)

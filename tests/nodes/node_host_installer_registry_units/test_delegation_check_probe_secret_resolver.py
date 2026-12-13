@@ -51,10 +51,11 @@ def _declared_resolver_file() -> Path:
     return REPO / template.removeprefix("{registry_root}/omnimarket/")
 
 
-def test_the_unit_declares_the_resolver_config_and_the_login_file() -> None:
+def test_the_unit_declares_the_resolver_config_and_the_store_login() -> None:
     unit = load_units()[probe.UNIT]
     assert RESOLVER_VAR in unit["environment"]
-    assert unit["environment_file"] == LOGIN_FILE
+    assert "environment_file" not in unit
+    assert unit["store_environment"]["identity_file"] == LOGIN_FILE
     assert RESOLVER_VAR in unit["environment_path_overrides"]
 
 
@@ -72,7 +73,7 @@ def test_the_declared_resolver_file_exists_and_maps_the_openrouter_reference_to_
     assert source.source_path == "/shared/env/LAB_OPENROUTER_API_KEY"
 
 
-def test_the_rendered_service_carries_the_resolver_path_and_the_login_file(
+def test_the_rendered_service_carries_the_resolver_path_and_reads_the_login_from_the_store(
     tmp_path: Path,
 ) -> None:
     path, revision = probe._checkout(tmp_path)
@@ -85,6 +86,7 @@ def test_the_rendered_service_carries_the_resolver_path_and_the_login_file(
             expected_revision=revision,
             path_overrides={},
             workspace_config_root=str(tmp_path / "config-root"),
+            host_name="h201",
             marketplace_root=str(tmp_path / "market"),
         )
     )
@@ -96,5 +98,6 @@ def test_the_rendered_service_carries_the_resolver_path_and_the_login_file(
         "{registry_root}", f"{tmp_path}/omni"
     )
     assert f'"{RESOLVER_VAR}={declared}"' in service
-    assert f"EnvironmentFile=-{tmp_path}/home/{LOGIN_FILE}" in service
-    assert "INFISICAL_CLIENT_SECRET" not in service
+    assert "EnvironmentFile" not in service
+    assert f'"{tmp_path}/home/{LOGIN_FILE}"' in service
+    assert "INFISICAL_CLIENT_SECRET=H201_" in service  # a store key name, never a value

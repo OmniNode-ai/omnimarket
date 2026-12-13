@@ -73,9 +73,12 @@ def test_the_contract_declares_the_local_endpoints_row() -> None:
         for row in contract()["settable_settings"]
         if row["overlay_id"] == OVERLAY_ID
     ]
-    assert [(row["key"], row["path"], row["document_model"]) for row in rows] == [
-        (KEY, KEY, MODEL)
-    ]
+    # OMN-24052 adds the per-backend rows beside the local_endpoints row.
+    assert (rows[0]["key"], rows[0]["path"], rows[0]["document_model"]) == (
+        KEY,
+        KEY,
+        MODEL,
+    )
     # The loader lists the overlay, so the live-record age bound applies.
     assert rows[0].get("loader_asserted", True) is True
 

@@ -22,12 +22,39 @@ from omnimarket.nodes.node_delegation_completion_rate_effect.adapters.events_sou
     Runner,
     run_process,
 )
-from omnimarket.nodes.node_delegation_completion_rate_effect.overlay import (
-    ModelDelegationEventsSource,
+from omnimarket.nodes.node_delegation_events_defect_scan_effect.overlay import (
+    NODE_NAME,
+    ModelDefectEventsSource,
 )
 from omnimarket.nodes.node_delegation_events_defect_scan_effect.protocols import (
     ModelDefectEventsRead,
 )
+
+#: ssh exits 255 when ssh itself failed before any remote command ran; its reason is only on stderr.
+_SSH_FAILURES = (
+    (("permission denied",), "rows-read-ssh-auth-denied"),
+    (
+        ("host key verification failed", "remote host identification has changed"),
+        "rows-read-ssh-host-key",
+    ),
+    (("connection refused",), "rows-read-ssh-refused"),
+    (
+        ("could not resolve hostname", "name or service not known"),
+        "rows-read-ssh-unresolvable",
+    ),
+    (("timed out", "no route to host"), "rows-read-ssh-unreachable"),
+)
+
+
+def classify_read_failure(returncode: int, stderr: bytes) -> str:
+    """The typed reason a nonzero ssh read failed: the remote command's exit, or the cause ssh printed when it never got there."""
+    if returncode != 255:
+        return f"rows-read-exit-{returncode}"
+    text = stderr.decode("utf-8", errors="replace").lower()
+    for needles, reason in _SSH_FAILURES:
+        if any(needle in text for needle in needles):
+            return reason
+    return "rows-read-ssh-failed-255"
 
 
 class InMemoryDefectEventSource:
@@ -91,7 +118,7 @@ class SshPostgresDefectEventSource:
 
     def __init__(
         self,
-        source: ModelDelegationEventsSource,
+        source: ModelDefectEventsSource,
         environ: Mapping[str, str],
         run: Runner = run_process,
     ) -> None:
@@ -132,9 +159,14 @@ class SshPostgresDefectEventSource:
         )
 
     def read(self, window_seconds: int) -> ModelDefectEventsRead:
-        host = self._environ.get(self._source.ssh_host_env, "").strip()
+        host = (self._source.ssh_host or "").strip() or self._environ.get(
+            self._source.ssh_host_env, ""
+        ).strip()
         if not host:
-            return ModelDefectEventsRead(error="ssh-host-variable-unset")
+            return ModelDefectEventsRead(
+                error=f"ssh-host-unset: {NODE_NAME} overlay setting events_source.ssh_host "
+                f"is absent from the settings store, and the variable {self._source.ssh_host_env} is unset"
+            )
         try:
             done = self._run(
                 [
@@ -157,12 +189,15 @@ class SshPostgresDefectEventSource:
                 error=f"rows-read-unstartable-{type(exc).__name__}"
             )
         if done.returncode:
-            return ModelDefectEventsRead(error=f"rows-read-exit-{done.returncode}")
+            return ModelDefectEventsRead(
+                error=classify_read_failure(done.returncode, done.stderr or b"")
+            )
         return parse_rows(done.stdout.decode("utf-8", errors="replace"))
 
 
 __all__ = [
     "InMemoryDefectEventSource",
     "SshPostgresDefectEventSource",
+    "classify_read_failure",
     "parse_rows",
 ]

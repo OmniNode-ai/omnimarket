@@ -52,11 +52,47 @@ permissions:
 
 concurrency:
   group: delegation-terminal-join
-  cancel-in-progress: false
+  cancel-in-progress: true
+
+env:
+  UV_VERSION: "0.8.3"
 
 jobs:
+  # OMN-25384: a queued job holds its concurrency group until a runner takes it.
+  # With no online arch-amd64 runner the run sat queued for 24 hours and every
+  # later night waited behind it. This first job fails the run at once when no
+  # online self-hosted runner carries the arch-amd64 label, and
+  # cancel-in-progress lets the next night replace a stale queued run.
+  runner-available:
+    name: An online arch-amd64 runner exists
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Fail when no arch-amd64 runner is online
+        env:
+          # OMN-19311: the Actions job token cannot list ORG runners (HTTP 403,
+          # run 48947703685), and RUNNER_READ_TOKEN is set at no scope. The org
+          # secret RUNNER_FLEET_STATUS_TOKEN is the token the infra runner gates
+          # read this same listing with; CROSS_REPO_PAT is their fallback.
+          GH_TOKEN: ${{ secrets.RUNNER_FLEET_STATUS_TOKEN || secrets.CROSS_REPO_PAT }}
+          RUNNER_ORG: ${{ github.repository_owner }}
+        run: |
+          set -euo pipefail
+          if [ -z "${GH_TOKEN:-}" ]; then
+            echo "::error::No token can read the org runner registry: RUNNER_FLEET_STATUS_TOKEN and CROSS_REPO_PAT are both unset for this repository. That is red, not a skip."
+            exit 1
+          fi
+          runners="$(gh api --paginate "/orgs/${RUNNER_ORG}/actions/runners?per_page=100" --jq '.runners[]' | jq -s '.')"
+          online="$(printf '%s' "${runners}" | jq '[.[] | select(.status == "online") | select(any(.labels[]; .name == "arch-amd64")) | select(any(.labels[]; .name == "omnibase-ci"))] | length')"
+          echo "online arch-amd64 omnibase-ci runners: ${online}"
+          if [ "${online}" -lt 1 ]; then
+            echo "::error::No online self-hosted runner carries omnibase-ci and arch-amd64; a job needing them would queue and hold the concurrency group."
+            exit 1
+          fi
+
   terminal-join:
     name: Delegation terminal join (read-only)
+    needs: runner-available
     runs-on: [self-hosted, omnibase-ci, arch-amd64]
     timeout-minutes: 15
     env:
@@ -76,6 +112,8 @@ jobs:
 
       - name: Install uv
         uses: astral-sh/setup-uv@94527f2e458b27549849d47d273a16bec83a01e9 # v7
+        with:
+          version: ${{ env.UV_VERSION }}
 
       # The script and ci_bus_lanes need only aiokafka, pyyaml and click, so the
       # run does not install the workspace (no sibling clones). Versions match

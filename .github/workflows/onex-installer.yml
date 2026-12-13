@@ -6,7 +6,10 @@ name: onex installer
 # from packages/omninode-onex/installer.json) for real on each launch platform:
 # a clean install with no uv on PATH (the script downloads and verifies its
 # pinned uv), a reinstall, and an upgrade, plus the platform, checksum and
-# conflict cases. The omninode-onex and omnimarket wheels are built from this
+# conflict cases, and the guide's install line (OMN-25070 AC1 and AC2: no
+# build, no git, only onex on PATH) and one package for one launcher through uv
+# and pipx (AC3, pipx pinned to the version the launcher templates were recorded
+# from). The omninode-onex and omnimarket wheels are built from this
 # commit and found through ONEX_INSTALL_FIND_LINKS, so the pinned omnimarket need
 # not be released yet; every other package comes from PyPI.
 #
@@ -27,11 +30,15 @@ on:
       - src/omnimarket/nodes/node_onex_installer_render_compute/**
       - src/omnimarket/nodes/node_onex_update_effect/**
       - tests/ci/test_omninode_onex_install_sh_omn25070.py
+      - tests/e2e/test_setup_packaged_journey.py
       - .github/workflows/onex-installer.yml
   workflow_dispatch:
 
 permissions:
   contents: read
+
+env:
+  UV_VERSION: "0.13.9"
 
 jobs:
   linux-x86_64:
@@ -45,6 +52,7 @@ jobs:
       - name: Install uv and Python
         uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78  # v7
         with:
+          version: ${{ env.UV_VERSION }}
           python-version: '3.12'
           enable-cache: false
       - name: Build the omninode-onex and omnimarket wheels
@@ -52,6 +60,15 @@ jobs:
         run: |
           uv build --wheel --out-dir "$RUNNER_TEMP/onex-wheel" packages/omninode-onex
           uv build --wheel --out-dir "$RUNNER_TEMP/onex-wheel" .
+      - name: The curl installer installs the same release the manifest pins (OMN-25070 AC4)
+        shell: bash
+        run: |
+          wheel="$(ls "$RUNNER_TEMP"/onex-wheel/omninode_onex-*.whl)"
+          market="$(ls "$RUNNER_TEMP"/onex-wheel/omnimarket-*.whl)"
+          PYTHONPATH="$PWD" ONEX_TEST_ONEX_WHEEL="$wheel" ONEX_E2E_REQUIRE_COMPLETE=1 \
+            uvx --python 3.12 --find-links "$RUNNER_TEMP/onex-wheel" --with "$market" --with pytest \
+            pytest -o addopts="" --noconftest -p no:cacheprovider -q -rs \
+            tests/e2e/test_setup_packaged_journey.py -k "curl_installer_same_release"
       - name: Run the installer tests
         shell: bash
         run: |
@@ -59,6 +76,26 @@ jobs:
           PYTHONPATH="$PWD/src" ONEX_TEST_ONEX_WHEEL="$wheel" ONEX_E2E_REQUIRE_COMPLETE=1 \
             uvx --python 3.12 --with pytest --with pydantic pytest -o addopts="" --noconftest \
             -p no:cacheprovider -q -rs tests/ci/test_omninode_onex_install_sh_omn25070.py
+      - name: The guide's install line builds nothing and never calls git (OMN-25070 AC1, AC2)
+        shell: bash
+        env:
+          ONEX_TEST_GUIDE_URL: https://dev.omninode.ai/docs/install
+        run: |
+          wheel="$(ls "$RUNNER_TEMP"/onex-wheel/omninode_onex-*.whl)"
+          market="$(ls "$RUNNER_TEMP"/onex-wheel/omnimarket-*.whl)"
+          PYTHONPATH="$PWD" ONEX_TEST_ONEX_WHEEL="$wheel" ONEX_E2E_REQUIRE_COMPLETE=1 \
+            uvx --python 3.12 --find-links "$RUNNER_TEMP/onex-wheel" --with "$market" --with pytest \
+            pytest -o addopts="" --noconftest -p no:cacheprovider -q -rs \
+            tests/e2e/test_setup_packaged_journey.py -k "no_git_install or customer_launchers_only"
+      - name: One package installs one launcher through uv and pipx 1.18.19 (OMN-25070 AC3)
+        shell: bash
+        run: |
+          wheel="$(ls "$RUNNER_TEMP"/onex-wheel/omninode_onex-*.whl)"
+          market="$(ls "$RUNNER_TEMP"/onex-wheel/omnimarket-*.whl)"
+          PYTHONPATH="$PWD" ONEX_TEST_ONEX_WHEEL="$wheel" ONEX_E2E_REQUIRE_COMPLETE=1 \
+            uvx --python 3.12 --find-links "$RUNNER_TEMP/onex-wheel" --with "$market" --with pytest \
+            pytest -o addopts="" --noconftest -p no:cacheprovider -q -rs \
+            tests/e2e/test_setup_packaged_journey.py -k "one_package_uv_and_pipx"
 
   linux-arm64:
     runs-on: ubuntu-24.04-arm
@@ -71,6 +108,7 @@ jobs:
       - name: Install uv and Python
         uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78  # v7
         with:
+          version: ${{ env.UV_VERSION }}
           python-version: '3.12'
           enable-cache: false
       - name: Build the omninode-onex and omnimarket wheels
@@ -78,6 +116,15 @@ jobs:
         run: |
           uv build --wheel --out-dir "$RUNNER_TEMP/onex-wheel" packages/omninode-onex
           uv build --wheel --out-dir "$RUNNER_TEMP/onex-wheel" .
+      - name: The curl installer installs the same release the manifest pins (OMN-25070 AC4)
+        shell: bash
+        run: |
+          wheel="$(ls "$RUNNER_TEMP"/onex-wheel/omninode_onex-*.whl)"
+          market="$(ls "$RUNNER_TEMP"/onex-wheel/omnimarket-*.whl)"
+          PYTHONPATH="$PWD" ONEX_TEST_ONEX_WHEEL="$wheel" ONEX_E2E_REQUIRE_COMPLETE=1 \
+            uvx --python 3.12 --find-links "$RUNNER_TEMP/onex-wheel" --with "$market" --with pytest \
+            pytest -o addopts="" --noconftest -p no:cacheprovider -q -rs \
+            tests/e2e/test_setup_packaged_journey.py -k "curl_installer_same_release"
       - name: Run the installer tests
         shell: bash
         run: |
@@ -85,6 +132,26 @@ jobs:
           PYTHONPATH="$PWD/src" ONEX_TEST_ONEX_WHEEL="$wheel" ONEX_E2E_REQUIRE_COMPLETE=1 \
             uvx --python 3.12 --with pytest --with pydantic pytest -o addopts="" --noconftest \
             -p no:cacheprovider -q -rs tests/ci/test_omninode_onex_install_sh_omn25070.py
+      - name: The guide's install line builds nothing and never calls git (OMN-25070 AC1, AC2)
+        shell: bash
+        env:
+          ONEX_TEST_GUIDE_URL: https://dev.omninode.ai/docs/install
+        run: |
+          wheel="$(ls "$RUNNER_TEMP"/onex-wheel/omninode_onex-*.whl)"
+          market="$(ls "$RUNNER_TEMP"/onex-wheel/omnimarket-*.whl)"
+          PYTHONPATH="$PWD" ONEX_TEST_ONEX_WHEEL="$wheel" ONEX_E2E_REQUIRE_COMPLETE=1 \
+            uvx --python 3.12 --find-links "$RUNNER_TEMP/onex-wheel" --with "$market" --with pytest \
+            pytest -o addopts="" --noconftest -p no:cacheprovider -q -rs \
+            tests/e2e/test_setup_packaged_journey.py -k "no_git_install or customer_launchers_only"
+      - name: One package installs one launcher through uv and pipx 1.18.19 (OMN-25070 AC3)
+        shell: bash
+        run: |
+          wheel="$(ls "$RUNNER_TEMP"/onex-wheel/omninode_onex-*.whl)"
+          market="$(ls "$RUNNER_TEMP"/onex-wheel/omnimarket-*.whl)"
+          PYTHONPATH="$PWD" ONEX_TEST_ONEX_WHEEL="$wheel" ONEX_E2E_REQUIRE_COMPLETE=1 \
+            uvx --python 3.12 --find-links "$RUNNER_TEMP/onex-wheel" --with "$market" --with pytest \
+            pytest -o addopts="" --noconftest -p no:cacheprovider -q -rs \
+            tests/e2e/test_setup_packaged_journey.py -k "one_package_uv_and_pipx"
 
   macos-arm64:
     runs-on: macos-latest
@@ -97,6 +164,7 @@ jobs:
       - name: Install uv and Python
         uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78  # v7
         with:
+          version: ${{ env.UV_VERSION }}
           python-version: '3.12'
           enable-cache: false
       - name: Build the omninode-onex and omnimarket wheels
@@ -104,6 +172,15 @@ jobs:
         run: |
           uv build --wheel --out-dir "$RUNNER_TEMP/onex-wheel" packages/omninode-onex
           uv build --wheel --out-dir "$RUNNER_TEMP/onex-wheel" .
+      - name: The curl installer installs the same release the manifest pins (OMN-25070 AC4)
+        shell: bash
+        run: |
+          wheel="$(ls "$RUNNER_TEMP"/onex-wheel/omninode_onex-*.whl)"
+          market="$(ls "$RUNNER_TEMP"/onex-wheel/omnimarket-*.whl)"
+          PYTHONPATH="$PWD" ONEX_TEST_ONEX_WHEEL="$wheel" ONEX_E2E_REQUIRE_COMPLETE=1 \
+            uvx --python 3.12 --find-links "$RUNNER_TEMP/onex-wheel" --with "$market" --with pytest \
+            pytest -o addopts="" --noconftest -p no:cacheprovider -q -rs \
+            tests/e2e/test_setup_packaged_journey.py -k "curl_installer_same_release"
       - name: Run the installer tests
         shell: bash
         run: |
@@ -111,6 +188,26 @@ jobs:
           PYTHONPATH="$PWD/src" ONEX_TEST_ONEX_WHEEL="$wheel" ONEX_E2E_REQUIRE_COMPLETE=1 \
             uvx --python 3.12 --with pytest --with pydantic pytest -o addopts="" --noconftest \
             -p no:cacheprovider -q -rs tests/ci/test_omninode_onex_install_sh_omn25070.py
+      - name: The guide's install line builds nothing and never calls git (OMN-25070 AC1, AC2)
+        shell: bash
+        env:
+          ONEX_TEST_GUIDE_URL: https://dev.omninode.ai/docs/install
+        run: |
+          wheel="$(ls "$RUNNER_TEMP"/onex-wheel/omninode_onex-*.whl)"
+          market="$(ls "$RUNNER_TEMP"/onex-wheel/omnimarket-*.whl)"
+          PYTHONPATH="$PWD" ONEX_TEST_ONEX_WHEEL="$wheel" ONEX_E2E_REQUIRE_COMPLETE=1 \
+            uvx --python 3.12 --find-links "$RUNNER_TEMP/onex-wheel" --with "$market" --with pytest \
+            pytest -o addopts="" --noconftest -p no:cacheprovider -q -rs \
+            tests/e2e/test_setup_packaged_journey.py -k "no_git_install or customer_launchers_only"
+      - name: One package installs one launcher through uv and pipx 1.18.19 (OMN-25070 AC3)
+        shell: bash
+        run: |
+          wheel="$(ls "$RUNNER_TEMP"/onex-wheel/omninode_onex-*.whl)"
+          market="$(ls "$RUNNER_TEMP"/onex-wheel/omnimarket-*.whl)"
+          PYTHONPATH="$PWD" ONEX_TEST_ONEX_WHEEL="$wheel" ONEX_E2E_REQUIRE_COMPLETE=1 \
+            uvx --python 3.12 --find-links "$RUNNER_TEMP/onex-wheel" --with "$market" --with pytest \
+            pytest -o addopts="" --noconftest -p no:cacheprovider -q -rs \
+            tests/e2e/test_setup_packaged_journey.py -k "one_package_uv_and_pipx"
 
   macos-intel:
     runs-on: macos-15-intel
@@ -123,6 +220,7 @@ jobs:
       - name: Install uv and Python
         uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78  # v7
         with:
+          version: ${{ env.UV_VERSION }}
           python-version: '3.12'
           enable-cache: false
       - name: The rendered installer refuses an Intel Mac

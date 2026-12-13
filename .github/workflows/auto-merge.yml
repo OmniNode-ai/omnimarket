@@ -63,6 +63,7 @@ name: Auto-Merge
 on:
   pull_request:
     types: [opened, ready_for_review]
+    branches: [dev, main]
   pull_request_review:
     types: [submitted, dismissed]
   workflow_dispatch:

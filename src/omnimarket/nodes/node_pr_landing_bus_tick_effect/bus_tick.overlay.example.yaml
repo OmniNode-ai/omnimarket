@@ -1,0 +1,30 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# The in-memory default of node_pr_landing_bus_tick_effect (OMN-19998): observe mode, one scope.
+backend: inmemory
+scope: OmniNode-ai/omnimemory
+act_enabled: false
+fair_share: true
+host_env: ONEX_HOST_NAME
+read_timeout_seconds: 20
+facts_max_age_seconds: 900
+facts_tail_records: 8
+state_tail_records: 16
+state_max_bytes: 900000
+request_max_age_seconds: 600
+request_tail_records: 32
+lease:
+  kind: landing-tick
+  caller: landing-bus-tick
+  ttl_seconds: 120
+  tail_records: 32
+  config:
+    key_pattern: "^landing-tick:[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"
+    release_rule: expiry
+    operations_enabled: [acquire, release]
+    max_ttl_seconds: 900
+    max_now_skew_seconds: 300
+    admitted_callers: [landing-bus-tick]
+    retain_receipts: false
+    max_receipts_per_subject: 1
+    outcome_ref_pattern: "^$"

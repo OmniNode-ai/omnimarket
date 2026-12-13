@@ -293,7 +293,15 @@ def test_the_hook_line_runs_the_installed_onex(tmp_path: Path) -> None:
     """E2: the switch is off, so no model is needed; the history comes back."""
     state = tmp_path / "state"
     HandlerPromptDelegate._record("session-1", _PROMPT, _ANSWER, "Qwen", "run-9")
-    folder = Path(sys.executable).parent
+    # core no longer declares the launcher (OMN-25070); an installed onex is the module the
+    # omninode-onex launcher names, run by this interpreter.
+    folder = tmp_path / "installed"
+    folder.mkdir()
+    launcher = folder / "onex"
+    launcher.write_text(
+        f'#!/bin/sh\nexec "{sys.executable}" -m omnibase_core.cli.cli_commands "$@"\n'
+    )
+    launcher.chmod(0o755)
     done = _sh(
         tmp_path,
         f"{folder}{os.pathsep}/usr/bin{os.pathsep}/bin",

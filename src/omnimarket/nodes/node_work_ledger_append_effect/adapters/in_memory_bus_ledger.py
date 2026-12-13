@@ -7,6 +7,7 @@ A durable backend binds the same port; this one holds the rows of one process, g
 
 from __future__ import annotations
 
+import hashlib
 import threading
 from uuid import UUID
 
@@ -14,9 +15,16 @@ from omnimarket.models.work_ledger_append import ModelBusAppend
 
 
 class InMemoryBusLedgerStore:
-    def __init__(self, head: int = 0) -> None:
+    def __init__(self, head: int = 0, *, head_row: str | None = None) -> None:
+        """``head_row`` is the row the table holds at a pre-seeded ``head`` (the file's last row)."""
         if head < 0:
             raise ValueError("head must not be negative")
+        self._seed_head = head
+        self._seed_row_id = (
+            None
+            if head_row is None
+            else hashlib.sha256(head_row.strip().encode("utf-8")).hexdigest()
+        )
         self._lock = threading.Lock()
         self._head = head
         self._by_request: dict[UUID, ModelBusAppend] = {}
@@ -44,6 +52,17 @@ class InMemoryBusLedgerStore:
             self._by_request[request_id] = landed
             self._ordered.append(landed)
             return landed
+
+    def committed_head(self) -> int:
+        return self.head
+
+    def row_id_at(self, seq: int) -> str | None:
+        if seq == self._seed_head:
+            return self._seed_row_id
+        for landed_seq, line in self.rows_by_seq():
+            if landed_seq == seq:
+                return hashlib.sha256(line.strip().encode("utf-8")).hexdigest()
+        return None
 
     def text(self) -> str:
         with self._lock:

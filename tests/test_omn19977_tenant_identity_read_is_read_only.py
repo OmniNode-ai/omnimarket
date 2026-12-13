@@ -193,5 +193,7 @@ def test_onex_metering_on_an_older_store_without_identity_does_not_write(
     result = CliRunner().invoke(metering_command, ["--db", str(store)])
 
     assert result.exit_code != 0
-    assert "identity_absent" in result.output
+    # Amended 2026-12-08 (OMN-26620 amendment 25, AC168): the refusal says one plain sentence,
+    # not the reason code; the reason is in the error's .refusal.
+    assert "has no tenant identity yet" in result.output
     assert _fingerprint(store) == before

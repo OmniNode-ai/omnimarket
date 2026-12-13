@@ -29,7 +29,7 @@ from omnimarket.models.model_ruling_register import (
 )
 from omnimarket.nodes.node_ruling_register_effect.models import (
     ModelRulingReadEvent,
-    ModelRulingRoute,
+    ModelRulingRouteBase,
 )
 from omnimarket.nodes.node_ruling_register_effect.models.model_ruling_register_effect import (
     TARGET_TOKEN,
@@ -78,23 +78,30 @@ class InMemoryRulingReadPort:
 
 class CommandRulingReadPort:
     """Each row's read through its route: a local host's argv directly, a remote host's
-    argv through the route's prefix with the host's target substituted."""
+    argv through the route's prefix with the host's target substituted.
+
+    A host named in the route's ``local_hosts``, or equal to ``local_host_name`` (the name
+    of the host the port runs on), is local: a host never reads itself over ssh."""
 
     def __init__(
         self,
-        route: ModelRulingRoute,
+        route: ModelRulingRouteBase,
         runner: Runner = run_argv,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+        local_host_name: str = "",
     ) -> None:
         self._route = route
         self._runner = runner
         self._clock = clock
+        self._local_host_name = local_host_name
 
     def read(
         self, row: ModelRulingRow, budget_seconds: int | None = None
     ) -> ModelRulingReading:
         host = row.read.host
-        if host in self._route.local_hosts:
+        if host in self._route.local_hosts or (
+            self._local_host_name and host == self._local_host_name
+        ):
             argv = list(row.read.argv)
         elif (target := self._route.host_targets.get(host)) is None:
             return self._unread(row, detail=f"no target for host {host}")

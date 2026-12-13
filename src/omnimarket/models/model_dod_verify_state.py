@@ -152,6 +152,12 @@ class EnumEvidenceUnverifiableCause(StrEnum):
     # this process sets inside its own ``TimeoutExpired`` handler. Remedy:
     # raise the named ceiling for the host, or make the check cheaper.
     CHECK_BUDGET_EXCEEDED = "check_budget_exceeded"
+    # OMN-25856. A phase of the local Done gate (ticket read, product-clone
+    # freshness, one item) ran past its own bound and ended the gate. The
+    # message names the phase and the elapsed seconds; items the ended gate
+    # never started carry the same cause. Set ONLY from this process's own
+    # ``GatePhaseBoundExceeded``; blocks like every member here.
+    GATE_PHASE_BOUND_EXCEEDED = "gate_phase_bound_exceeded"
     # OMN-20032 (GC.9). The check passed at the head, and the must-fail control
     # that says whether it would have failed before the change could not run:
     # the PR's diff was unreadable, the earlier commit was not in the clone, the

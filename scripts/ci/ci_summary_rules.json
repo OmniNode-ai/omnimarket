@@ -83,6 +83,12 @@
           ]
         },
         {
+          "name": "Installed Wheel Imports",
+          "note": [
+            "installed-wheel-imports (OMN-27052) — needs occ-preflight, if: always(); no skip path"
+          ]
+        },
+        {
           "name": "Customer Clean-Install Delegate Gate",
           "note": [
             "customer-clean-install (OMN-16200) — needs occ-preflight, if: always()"
@@ -259,6 +265,13 @@
           "name": "Effect Bypass Ratchet (OMN-24432)",
           "note": [
             "OMN-24432: calls that skip an effect node only fall; baseline only shrinks.",
+            "Unconditional in ci.yml, so skipped/cancelled conclusions fail closed here."
+          ]
+        },
+        {
+          "name": "Overlay Root Read Ratchet (OMN-27463)",
+          "note": [
+            "OMN-27463: no new source file reads an overlay root; baseline only shrinks.",
             "Unconditional in ci.yml, so skipped/cancelled conclusions fail closed here."
           ]
         },

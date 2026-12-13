@@ -31,7 +31,6 @@ import json
 import os
 import re
 import subprocess
-import sys
 from pathlib import Path
 from uuid import uuid4
 
@@ -44,6 +43,7 @@ from omnimarket.handlers.routing.byok_provider_backends import (
     resolve_byok_provider_backend,
     token_limit_field_for_endpoint,
 )
+from tests.onex_cli import ONEX_ARGV
 
 pytestmark = pytest.mark.unit
 
@@ -66,9 +66,8 @@ def test_reflection_is_in_the_customer_catalogue() -> None:
 
 def test_onex_models_add_accepts_reflection() -> None:
     """P1: the installed `onex`, whose provider choice is built from the catalogue."""
-    onex = Path(sys.executable).parent / "onex"
     shown = subprocess.run(
-        [str(onex), "models", "add", "--help"],
+        [*ONEX_ARGV, "models", "add", "--help"],
         # omnibase_core hides the `models` group (undecided surface) unless the operator switch is on.
         env={**os.environ, "ONEX_CLI_SHOW_ALL_COMMANDS": "1"},
         capture_output=True,

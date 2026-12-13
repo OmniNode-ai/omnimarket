@@ -151,15 +151,15 @@ relay_requires:
   validator_owner: omnibase_core
   enforcement: before calling the append runner, using the same rule as wrapper admission
 runtime_dispatch:
+  external_trigger: The ledger host runs onex work-ledger serve, which reads the writer topics and appends each command; nothing on a shared runtime starts this node.
+  on_demand:
+    command: onex work-ledger serve, which builds the append handler in process and answers each writer command on the receipt topic
+    owner: OmniNode Platform Team
   # UNATTRIBUTED legacy topic: serve answers parsed requests with a refusal.
   command_topic: "onex.cmd.omnimarket.work-ledger-append-requested.v1"
   terminal_events:
     success: "onex.evt.omnimarket.work-ledger-append-completed.v1"
     failure: "onex.evt.omnimarket.work-ledger-append-failed.v1"
-  # One process on the ledger host runs it (see the header); the bus never starts it.
-  on_demand:
-    command: onex work-ledger serve, which binds the append handler on the ledger host and answers each writer topic's commands
-    owner: OmniNode Platform Team
 published_events:
   - event_type: ModelWorkLedgerAppendReceipt
     topic: onex.evt.omnimarket.work-ledger-append-completed.v1

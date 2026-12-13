@@ -761,8 +761,8 @@ def _ceiling_seconds_for(intent: ModelInferenceIntent) -> float:
     """
     task_type = getattr(intent, "task_type", None)
     if task_type is None:
-        return require_call_ceiling_s()
-    return require_call_budget_s(task_type)
+        return require_call_ceiling_s(files=False)
+    return require_call_budget_s(task_type, files=False)
 
 
 def _inference_timeout_error(

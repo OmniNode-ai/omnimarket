@@ -57,6 +57,8 @@ runtime_dispatch:
   on_demand:
     command: onex lab-work run --help
     owner: OmniNode Platform Team
+  callers:
+    - path: src/omnimarket/lab_work/cli.py
 descriptor:
   node_archetype: compute
   purity: pure

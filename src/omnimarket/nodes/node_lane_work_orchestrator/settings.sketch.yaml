@@ -3,7 +3,7 @@
 # Settings document sketch for the lane work orchestrator's worker_start block: each key, its default
 # (as overlay.example.yaml declares it) and where the real value lives. A default that is an environment
 # reference is expanded by the start node on the pool host. The settings store row overrides any key.
-# commit_sha, start_overlay_path and ledger_path have no default: a start with one unset is refused with worker_start_unset.
+# commit_sha, start_overlay_path, ledger_path and brief_path have no default: a start with one unset is refused with worker_start_unset.
 document: lane_work_orchestrator_overlay
 block: worker_start
 keys:
@@ -20,5 +20,5 @@ keys:
     default: $OMNIBASE_PATH/.onex_state/lane-host-pool-snapshot/pool.json
     real_value: snapshot_path of the pool snapshot node's overlay, written each tick by the installed pool snapshot unit under the registry root
   - key: brief_path
-    default: $OMNIBASE_PATH/.onex_state/remote-lane-start-receipts/{workflow_id}.brief.md
-    real_value: receipt_dir of the start node's overlay, one brief file per workflow ({workflow_id} is filled at launch)
+    default: null
+    real_value: receipt_dir of the start node's overlay, the directory the brief writer writes one brief file per workflow under; the launch argv reads the file as {brief_file}

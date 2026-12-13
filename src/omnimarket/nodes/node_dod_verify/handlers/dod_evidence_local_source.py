@@ -98,6 +98,7 @@ _STATE_CACHE: dict[tuple[str, float], dict[str, Any]] = {}
 # PR the gateway cannot read costs one timeout, not one per item.
 _SCM_CACHE: dict[tuple[str, int], dict[str, Any] | None] = {}
 
+_REGISTRY_OWNER = "OmniNode-ai"
 _ORIGIN_URL_RE = re.compile(r"[:/]([\w.-]+)/([\w.-]+?)(?:\.git)?/?$")
 
 
@@ -112,6 +113,19 @@ def watcher_state_path() -> Path | None:
     return Path(registry_root) / ".claude_scratch" / "pr-watcher" / "state.json"
 
 
+def _has_git(path: Path) -> bool:
+    """Whether ``path`` holds a ``.git``; a directory the process may not enter holds none.
+
+    The registry root's parent can be ``/`` (the runtime image), whose ``/root``
+    is closed to the runtime user: ``Path.exists`` raises PermissionError there
+    where ``False`` is the answer.
+    """
+    try:
+        return (path / ".git").exists()
+    except OSError:
+        return False
+
+
 def canonical_clone(repo: str) -> Path | None:
     """The canonical clone under ``$OMNI_HOME`` for ``owner/name``, when one exists."""
     registry_root = os.environ.get("OMNI_HOME")
@@ -119,11 +133,11 @@ def canonical_clone(repo: str) -> Path | None:
         return None
     name = repo.split("/", 1)[1]
     candidate = Path(registry_root) / name
-    if (candidate / ".git").exists():
+    if _has_git(candidate):
         return candidate
     # OMN-26878: a product clone may sit beside the registry root, not under it.
     sibling = Path(registry_root).parent / name
-    if (sibling / ".git").exists():
+    if _has_git(sibling):
         return sibling
     return None
 
@@ -685,7 +699,7 @@ class DodEvidenceLocalSource:
             if sibling.name not in held and sibling != Path(registry_root)
         )
         for clone in [*children, *beside]:
-            if clone.name == _GOVERNANCE_REPO_NAME or not (clone / ".git").exists():
+            if clone.name == _GOVERNANCE_REPO_NAME or not _has_git(clone):
                 continue
             repo = self.cwd_repo(clone)
             if repo is None or canonical_clone(repo) != clone:
@@ -711,12 +725,35 @@ class DodEvidenceLocalSource:
             return None
         found: list[str] = []
         for clone in sorted(Path(registry_root).iterdir()):
-            if clone.name == _GOVERNANCE_REPO_NAME or not (clone / ".git").exists():
+            if clone.name == _GOVERNANCE_REPO_NAME or not _has_git(clone):
                 continue
             repo = self.cwd_repo(clone)
             if repo is not None and canonical_clone(repo) == clone:
                 found.append(repo)
         return found
+
+    def registry_repositories(self) -> list[str] | None:
+        """``owner/name`` of every repository in the PR watcher's registry list
+        (its ``repos`` table), sorted, whether or not this process holds a clone.
+
+        The watcher's list is the registry of product repositories the runtime
+        is told about; a clone under ``$OMNI_HOME`` is only what one image
+        happens to carry. ``None`` when the watcher state is unreadable.
+        """
+        state = self._state()
+        repos = state.get("repos") if isinstance(state, dict) else None
+        if not isinstance(repos, dict) or not repos:
+            return None
+        return sorted(
+            f"{_REGISTRY_OWNER}/{name}"
+            for name in repos
+            if isinstance(name, str) and name and name != _GOVERNANCE_REPO_NAME
+        )
+
+    def default_branch_name(self, repo: str) -> str:
+        """The default branch of ``repo`` per the watcher's registry list, else the
+        clone's ``origin/HEAD``; ``""`` when neither names one."""
+        return self._default_branch(repo)
 
     def default_branch_contract(
         self, repo: str, ticket_id: str

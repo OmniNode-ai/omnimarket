@@ -40,6 +40,10 @@ from omnimarket.models.branch_deploy_probe import (
     ModelBranchDeployProbeRequest,
     ModelBranchDeployProbeResult,
 )
+from omnimarket.models.branch_deploy_slot import (
+    ModelBranchDeploySlotRequest,
+    ModelBranchDeploySlotResult,
+)
 from omnimarket.models.host_install_state import (
     EnumHostInstallOutcome,
     EnumHostInstallState,
@@ -91,10 +95,15 @@ def _publish_topic(suffix: str) -> str:
 
 TOPIC_COMMAND_REQUESTED = _publish_topic("branch-deploy-command-requested.v1")
 TOPIC_PROBE_REQUESTED = _publish_topic("branch-deploy-probe-requested.v1")
+TOPIC_SLOT_REQUESTED = _publish_topic("branch-deploy-slot-requested.v1")
 TOPIC_STEP = _publish_topic("host-install-step.v1")
 TOPIC_COMPLETED = _publish_topic("branch-deploy-completed.v1")
 
 logger = logging.getLogger(__name__)
+
+#: The repository whose pull request heads deploy on an isolated pre-PR slot, never on the shared dev lane, whose
+#: merged-ref fence stays (OMN-26781, OMN-24027). Every other repository takes the dev lane path.
+SLOT_REPOSITORY = "omnimarket"
 
 PHASE = EnumBranchDeployPhase
 NEXT = EnumBranchDeployNext
@@ -271,6 +280,8 @@ class HandlerBranchDeployOrchestrator:
         """The isinstance routing of one payload against the leg's row."""
         if isinstance(payload, ModelBranchDeployRequest):
             return self._on_request(payload)
+        if isinstance(payload, ModelBranchDeploySlotResult):
+            return self._on_slot_result(payload)
         if isinstance(payload, ModelBranchDeployCommandResult):
             return self._on_command_result(payload)
         if isinstance(payload, ModelDeployJobCompleted):
@@ -320,10 +331,12 @@ class HandlerBranchDeployOrchestrator:
             git_ref = request.head_sha
             image_ref = ""
             overlay_ref = request.overlay_ref
+            member = request.member
         else:
             git_ref = request.rollback_head_sha
             image_ref = request.rollback_image
             overlay_ref = ""
+            member = request.member
         return ModelBranchDeployOutput(
             topic=TOPIC_COMMAND_REQUESTED,
             payload=ModelBranchDeployCommandRequest(
@@ -335,6 +348,7 @@ class HandlerBranchDeployOrchestrator:
                 git_ref=git_ref,
                 image_ref=image_ref,
                 overlay_ref=overlay_ref,
+                member=member,
                 rollback_actor=request.actor,
                 rollback_reason=request.rollback_reason,
                 requested_by=request.actor,
@@ -435,6 +449,8 @@ class HandlerBranchDeployOrchestrator:
     def _on_request(
         self, request: ModelBranchDeployRequest
     ) -> tuple[ModelBranchDeployOutput, ...]:
+        if request.repo == SLOT_REPOSITORY:
+            return self._on_slot_request(request)
         self._remember(
             request.correlation_id,
             ModelBranchDeployContext(
@@ -458,6 +474,73 @@ class HandlerBranchDeployOrchestrator:
             self._publish_step(
                 ModelBranchDeployContext(request=request, phase=PHASE.RECORDING),
                 event,
+            ),
+        )
+
+    def _on_slot_request(
+        self, request: ModelBranchDeployRequest
+    ) -> tuple[ModelBranchDeployOutput, ...]:
+        """An omnimarket head goes to the pre-PR slot path: no install record, no dev lane command."""
+        self._remember(
+            request.correlation_id,
+            ModelBranchDeployContext(
+                request=request, phase=PHASE.SLOT, next_action=NEXT.FINISH
+            ),
+        )
+        return (
+            ModelBranchDeployOutput(
+                topic=TOPIC_SLOT_REQUESTED,
+                payload=ModelBranchDeploySlotRequest(
+                    correlation_id=request.correlation_id,
+                    repo=request.repo,
+                    pr_number=request.pr_number,
+                    head_sha=request.head_sha,
+                    requested_by=request.actor,
+                    reason=self._cut(
+                        f"branch deploy of {request.repo}#{request.pr_number}@{request.head_sha}"
+                    ),
+                ),
+            ),
+        )
+
+    def _on_slot_result(
+        self, result: ModelBranchDeploySlotResult
+    ) -> tuple[ModelBranchDeployOutput, ...]:
+        """The slot's reading ends the deploy: deployed only when the slot is ready at exactly the requested head."""
+        context = self._awaiting(result.correlation_id, PHASE.SLOT)
+        if context is None:
+            return ()
+        request = context.request
+        reading = result.reading
+        observed = reading.composed_commit if reading is not None else ""
+        deployed = False
+        if result.status != "read" or reading is None:
+            detail = f"pre-PR slot {result.status}: {result.detail}"
+        elif not reading.ready:
+            detail = f"pre-PR slot {reading.slot} is not ready"
+        elif observed != request.head_sha:
+            detail = f"pre-PR slot {reading.slot} composed {observed or 'nothing'}, not the requested head"
+        else:
+            deployed = True
+            detail = f"pre-PR slot {reading.slot} is ready at the requested head"
+        self._remember(
+            result.correlation_id,
+            context.model_copy(update={"phase": PHASE.DONE, "observed_sha": observed}),
+        )
+        return (
+            ModelBranchDeployOutput(
+                topic=TOPIC_COMPLETED,
+                payload=ModelBranchDeployCompleted(
+                    correlation_id=request.correlation_id,
+                    host=request.host,
+                    unit=request.unit,
+                    final_state=STATE.RUN_OK if deployed else STATE.FAILED,
+                    outcome="deployed" if deployed else "failed",
+                    head_sha=request.head_sha,
+                    observed_sha=observed,
+                    detail=self._cut(detail),
+                    slot=result,
+                ),
             ),
         )
 

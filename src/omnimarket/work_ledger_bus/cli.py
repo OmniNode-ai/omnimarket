@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import fcntl
 import json
 import logging
 import shlex
@@ -50,7 +49,6 @@ from omnimarket.handlers.work_ledger_consume.writer_overlay_watch import (
 from omnimarket.handlers.work_ledger_consume.writer_principal_option import (
     split_writer_principals as _writer_principals,
 )
-from omnimarket.handlers.work_ledger_db_flip import ServeModeFollower
 from omnimarket.lab_work.bus import _bytes, _subscribe
 from omnimarket.lab_work.cli import _with_bus_options
 from omnimarket.models.bus_binding import EnumBusBinding
@@ -67,8 +65,15 @@ from omnimarket.nodes.node_work_ledger_append_effect import (
     EnumWorkLedgerAppendStatus,
     ModelWorkLedgerAppendRequest,
 )
+from omnimarket.nodes.node_work_ledger_append_effect.adapters.database_flip import (
+    ServeModeFollower,
+)
+from omnimarket.nodes.node_work_ledger_append_effect.adapters.ledger_export import (
+    export_command,
+)
 from omnimarket.nodes.node_work_ledger_append_effect.local_serve import (
     local_serve_handler,
+    take_serve_lock,
 )
 from omnimarket.nodes.node_work_ledger_append_effect.protocols import (
     LocalLedgerAppendCommand,
@@ -85,6 +90,9 @@ from omnimarket.work_ledger_bus.bus import (
 def work_ledger_group(ctx: click.Context) -> None:
     """Append exact lab-host rows to the ledger host over the declared bus."""
     ctx.ensure_object(dict)
+
+
+work_ledger_group.add_command(export_command)
 
 
 @work_ledger_group.command("serve")
@@ -155,20 +163,7 @@ def serve_command(
     # One serve process per ledger file: a second one (or an old one still
     # finishing after a rebalance) would let two check-then-append steps overlap
     # (model review, the ledger bus append model's REVIEW.md).
-    lock_path = ledger.with_name(ledger.name + ".work-ledger-serve.lock")
-    try:
-        lock_file = lock_path.open("a+")
-    except OSError as exc:
-        click.echo(f"serve lock {lock_path}: {exc}", err=True)
-        sys.exit(73)
-    try:
-        fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
-        click.echo(
-            f"another work-ledger serve process holds {lock_path}; refusing to start",
-            err=True,
-        )
-        sys.exit(75)
+    take_serve_lock(ledger)
     append_runner = LocalLedgerAppendCommand(argv)
     handler = local_serve_handler(
         append_runner, ledger, host_name, writer_principal, operator_principal
@@ -199,7 +194,7 @@ def serve_command(
             await host.start()
             # OMN-19609 (RULING 2026-12-05T21:56:28Z): the settings store's work_ledger_serve_mode says
             # whether accepted rows land on the file or the database alone; the serve follows it.
-            mode = ServeModeFollower(handler, ledger_name=ledger.name)
+            mode = ServeModeFollower(handler, ledger_name=ledger.name, ledger=ledger)
             mode.start()
             # OMN-20275: retake the subscriptions when the broker drops the group; degraded and alarmed.
             watch = ConsumeWatch(

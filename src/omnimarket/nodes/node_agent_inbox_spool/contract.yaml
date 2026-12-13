@@ -28,6 +28,9 @@ event_bus:
   publish_topics: []
 runtime_dispatch:
   external_trigger: Direct Python invocation with an injected bus and clock.
+  on_demand:
+    command: the host process that owns the spool builds HandlerAgentInboxSpool in process with an injected bus and clock and feeds it the accepted-row topic
+    owner: OmniNode Platform Team
 descriptor:
   node_archetype: effect
   purity: effectful

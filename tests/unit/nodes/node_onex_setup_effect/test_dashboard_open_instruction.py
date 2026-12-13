@@ -100,6 +100,7 @@ def test_the_foreground_serve_never_offers_the_bare_address_to_open(
     from click.testing import CliRunner
 
     import omnimarket.cli.cli_local as cli_local
+    from omnimarket.handlers import dashboard_overlay_read
 
     class _StubHandler:
         def __init__(
@@ -112,7 +113,9 @@ def test_the_foreground_serve_never_offers_the_bare_address_to_open(
             self.on_serving()  # now it answers
 
     monkeypatch.setattr(
-        cli_local, "resolve_dashboard_bind", lambda _overlay: ("127.0.0.1", 18080)
+        dashboard_overlay_read,
+        "resolve_dashboard_bind",
+        lambda _overlay: ("127.0.0.1", 18080),
     )
     monkeypatch.setattr(cli_local, "ensure_bundle", lambda: tmp_path)
     monkeypatch.setattr(

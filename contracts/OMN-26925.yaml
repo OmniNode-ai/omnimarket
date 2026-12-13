@@ -1,0 +1,68 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-26925"
+title: "Commit hooks on a loaded lab host run to completion instead of being killed and restarted at the 480 s budget"
+summary: >-
+  The omnimarket slice found while measuring hook capture on the lab: the lab alarm's fix-cause STATUS row carried a
+  hook capture queue count frozen in node_lab_alarm's contract, and now reads the live journal depth. The hook-preflight
+  detach itself is a change in another repository and is not delivered here.
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+evidence_requirements: []
+context:
+  ac_binding_provenance:
+    dod-omn26925-ac1-ac3-pinned:
+      - label: AC1
+        criterion_hash: f3d7777df72b0c566830b903113f100f72264fb14bf77e58fe880ed14eef5dd5
+        proposed_by: lane=q-g7431-0040c
+        accepted_by: lane=q-g7431-0040c
+        accepted_at: "2026-12-08T00:55:00Z"
+      - label: AC2
+        criterion_hash: 702664c341da52bdc5d5e2f540cf0af320360d5fe78a7dd6a33197f5f7f371b9
+        proposed_by: lane=q-g7431-0040c
+        accepted_by: lane=q-g7431-0040c
+        accepted_at: "2026-12-08T00:55:00Z"
+      - label: AC3
+        criterion_hash: 47d476c60e06bf2724b73047d0276c027b8807c8962601aa110162c5897f8b33
+        proposed_by: lane=q-g7431-0040c
+        accepted_by: lane=q-g7431-0040c
+        accepted_at: "2026-12-08T00:55:00Z"
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn26925-alarm-reads-live-capture-depth"
+    description: >-
+      The lab alarm's fix-cause STATUS row names the hook capture journal depth read now, says the depth was unread when the
+      journal cannot be listed, and the contract holds no frozen count; the test fails at the merge base, where the count is a
+      literal in the contract.
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_lab_alarm/test_alarm_hook_capture_live_depth.py -q --no-cov"
+        cwd: "."
+  - id: "dod-omn26925-ac1-ac3-pinned"
+    description: >-
+      AC1, AC2 and AC3 are the hook-preflight detach criteria, delivered by a change in another repository, whose own contract carries their proof. This alarm change delivers none of
+      them; this item pins them at the live hash so the criteria-drift check sees every live criterion bound. The hosted
+      shape test fails when a live criterion has no pin at its hash, and fails at the merge base, where the live depth reader
+      this change adds does not exist.
+    source: "manual"
+    binds_ac: [AC1, AC2, AC3]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/ci/test_omn26925_ac_bindings.py -q -n 0 --no-cov -p no:cacheprovider"
+        cwd: "."
+  - id: "dod-omn26925-integration-proof"
+    description: >-
+      The pushed head ran the lab alarm's tests on a lab host through the lab work runner and exited 0. Hosted CI cannot
+      reach the lab, so only the local Done gate runs this check.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26925 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lab_alarm -q --no-cov -m "not kafka"'
+        cwd: "."

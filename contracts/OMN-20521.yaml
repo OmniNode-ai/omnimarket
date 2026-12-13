@@ -1,0 +1,53 @@
+schema_version: 1.0.0
+ticket_id: OMN-20521
+title: dod-closeout-sweep re-runs binder, acceptor and verifier on the same rejected tickets every fire and reaches the identical rejection (4th occurrence)
+summary: node_dod_closeout_sweep_compute records each refusal the closer reaches against the ticket's description hash and contract state and skips the ticket while both read the same, comments an unchanged refusal once, and reports a run that selects nothing after a deferred backlog as a read failure.
+delivers:
+- AC1
+- AC2
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+- id: req-omn20521-skip-unchanged-refusal
+  statement: The closer skips a candidate whose refusal is unchanged since its last run, comments that refusal once with the actor line first, and reports a selected=0 run after a deferred backlog as a read failure.
+  acceptance:
+  - id: AC1
+    statement: "AC1: a ticket rejected for a reason that needs a description or criteria change is skipped by later fires until its description or criteria change -- falsifier: a contract test of the dod-closeout-sweep workflow feeding an unchanged rejected ticket twice and asserting one adjudication"
+  - id: AC2
+    statement: "AC2: the rejection posts once, naming the amendment needed -- falsifier: the same test asserting one comment"
+evidence_requirements:
+- kind: tests
+  description: The closer node's focused tests pass at the pushed head.
+  command: uv run pytest tests/nodes/node_dod_closeout_sweep_compute -q -n 0 --no-cov -p no:cacheprovider
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+- id: dod-omn20521-skip-unchanged-refusal
+  description: 'AC1: twelve candidates selected on one run are held on the next when their refusals are unchanged, and a changed description releases one; the tests fail at the merge base (scope_examined_memory takes no refusals there).'
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_dod_closeout_sweep_compute/test_omn20521_unchanged_refusal_dod_closeout_sweep_compute.py -q -n 0 --no-cov -p no:cacheprovider -k "skipped or releases or not_skipped"
+    cwd: .
+- id: dod-omn20521-comment-once
+  description: 'AC2: a refusal is commented once, actor line first, and the same signature is not commented again; the tests fail at the merge base (decide_ticket has no prior_signature there).'
+  source: manual
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_dod_closeout_sweep_compute/test_omn20521_unchanged_refusal_dod_closeout_sweep_compute.py -q -n 0 --no-cov -p no:cacheprovider -k "commented"
+    cwd: .
+- id: dod-omn20521-integration-proof
+  description: the closer node's focused tests, the read-failure tests included (366-run streak, deferred 3023, selected 0 reads as a read failure; they fail at the merge base, the result has no read_failure there), run on a lab host at the pushed head; hosted CI cannot reach the lab, so only the local Done gate runs this unbound check
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-20521 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_dod_closeout_sweep_compute/test_omn20521_unchanged_refusal_dod_closeout_sweep_compute.py tests/nodes/node_dod_closeout_sweep_compute/test_omn20521_read_failure_dod_closeout_sweep_compute.py -q --no-cov
+    cwd: .

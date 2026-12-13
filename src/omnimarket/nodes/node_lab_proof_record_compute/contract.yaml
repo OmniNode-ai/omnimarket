@@ -1,0 +1,53 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# The Lab proof of a pull request is a ticket-contract receipt, serialized by the model's own dump
+# (RULING 2026-11-29T01:46:48Z, amended 2026-11-29T01:49:30Z: serialize a contract). One writer, one parser.
+name: node_lab_proof_record_compute
+contract_version: {major: 1, minor: 0, patch: 0}
+node_type: compute
+lifecycle: experimental
+runtime_profiles: []
+node_version: {major: 1, minor: 0, patch: 0}
+description: >-
+  Write and read the Lab proof record of a pull request. The record is omnibase_core's ModelDodReceipt (ticket_id, runner, commit_sha, probe_command, probe_stdout, run_timestamp, plus host, known_good and known_bad), dumped by the model itself as YAML in a fenced lab-proof block under a Lab: head= line. The write operation refuses a record with a missing or invalid field; the check operation loads the block back with the same model and answers whether a record names the head. Run on a host with python -m omnimarket.nodes.node_lab_proof_record_compute (write, post or check).
+input_model:
+  name: ModelLabProofRequest
+  module: omnimarket.nodes.node_lab_proof_record_compute.models.model_lab_proof_request
+output_model:
+  name: ModelLabProofResult
+  module: omnimarket.nodes.node_lab_proof_record_compute.models.model_lab_proof_request
+handler:
+  module: omnimarket.nodes.node_lab_proof_record_compute.handlers.handler_lab_proof_record
+  class: HandlerLabProofRecord
+  input_model: omnimarket.nodes.node_lab_proof_record_compute.models.model_lab_proof_request.ModelLabProofRequest
+  output_model: omnimarket.nodes.node_lab_proof_record_compute.models.model_lab_proof_request.ModelLabProofResult
+handler_routing:
+  routing_strategy: operation_match
+  handlers:
+    - operation: lab_proof_record
+      handler:
+        name: HandlerLabProofRecord
+        module: omnimarket.nodes.node_lab_proof_record_compute.handlers.handler_lab_proof_record
+      input_model: omnimarket.nodes.node_lab_proof_record_compute.models.model_lab_proof_request.ModelLabProofRequest
+      output_model: omnimarket.nodes.node_lab_proof_record_compute.models.model_lab_proof_request.ModelLabProofResult
+# Run from the node's own module on a host, not by a bus command.
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+runtime_dispatch:
+  external_trigger: a lane or the landing controller runs the node module on a host to write, post or check a Lab proof record
+  on_demand:
+    command: uv run python -m omnimarket.nodes.node_lab_proof_record_compute write|post|check, run by a lane before it hands a pull request off and by the landing controller when it reads the Lab proof
+    owner: OmniNode Platform Team
+descriptor:
+  node_archetype: compute
+  runtime_profiles: []
+  purity: pure
+  idempotent: true
+  timeout_ms: 1000
+metadata:
+  transport_type: local
+  description: Lab proof record writer and parser
+  author: OmniNode Team
+  created: "2026-11-29"
+  related_tickets: [OMN-19998]

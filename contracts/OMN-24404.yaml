@@ -88,3 +88,11 @@ dod_evidence:
         check_value: >-
           uv run onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane port-internal-6803 -- uv run --frozen pytest src/omnimarket/nodes/node_host_drift_plugin_rules_effect/tests src/omnimarket/nodes/node_host_drift_plugin_revision_compute/tests src/omnimarket/nodes/node_host_drift_plugin_revision_orchestrator/tests -q
         cwd: .
+  - id: dod-omn24404-ac3-receipt-pair
+    description: The decision node fed the packaged rules effect's overlay answers update-plugin for the omni plugin fact with differing versions and install-plugin-tree for the same-version fact; this is the pair the AC3 lab receipt reads, run on lab host h051 at this pull request's head.
+    source: manual
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest -q src/omnimarket/nodes/node_host_drift_plugin_revision_compute/tests/test_golden_chain.py -k "version_bump_routes_to_update_plugin or version_bump_same_version_control_installs_tree"
+        cwd: .

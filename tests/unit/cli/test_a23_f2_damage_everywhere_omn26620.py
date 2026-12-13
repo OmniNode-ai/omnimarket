@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import os
 import subprocess
-import sys
 from pathlib import Path
 
 import pytest
@@ -27,6 +26,7 @@ from omnimarket.handlers.local_settings_file import (
     SETTINGS_UNREADABLE_START,
     LocalSettingsUnreadableError,
 )
+from omnimarket.handlers.onex_launcher import onex_argv
 from omnimarket.inference.local_byok_credential_adapter import (
     open_local_credentials,
     register_local_byok_credential,
@@ -125,14 +125,11 @@ def test_a_missing_settings_file_is_still_a_fresh_setup(home: Path) -> None:
 def test_onex_delegate_on_a_damaged_file_is_one_sentence(
     home: Path, tmp_path: Path
 ) -> None:
-    onex = Path(sys.executable).parent / "onex"
-    if not onex.exists():
-        pytest.skip("no onex console script beside this python")
     _damage(home)
     env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
     env["HOME"] = str(tmp_path)
     done = subprocess.run(
-        [str(onex), "delegate", "say hi"],
+        [*onex_argv(), "delegate", "say hi"],
         capture_output=True,
         text=True,
         env=env,

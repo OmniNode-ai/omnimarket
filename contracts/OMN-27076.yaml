@@ -1,0 +1,64 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-27076"
+title: "A lab host whose pool read is unreadable is classified by its recorded cause and recovered in code where the cause allows"
+summary: >-
+  node_host_unreadable_resolve_compute detects the recorded cause of an UNREADABLE pool read (NO-ROUTE, PROBE-UNREAD,
+  UNREAD), records a verified answering path for NO-ROUTE, retries the read for PROBE-UNREAD and UNREAD, and leaves a
+  host with no answering path queued for the operator.
+delivers: ["AC1", "AC2", "AC3"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn27076-host-unreadable-resolve"
+    statement: >-
+      The host-unreadable exception class is classified by its recorded cause and resolved in code where the cause allows.
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: a detector classifies an UNREADABLE pool read by its recorded cause (NO-ROUTE, PROBE-UNREAD, UNREAD) for h101 and h105 from the rows of 2026-11-24 under the node tests fixtures -- falsifier: uv run pytest tests -q -k host_unreadable_detector"
+      - id: "AC2"
+        statement: "AC2: an actor records a verified answering path in the host row proposal for NO-ROUTE, retries the read for PROBE-UNREAD, and never treats the host as memory pressure, with no operator ruling -- falsifier: uv run pytest tests -q -k host_unreadable_actor"
+      - id: "AC3"
+        statement: "AC3: a friction replay scenario of the recorded rows fails on main and passes after, with a control row of a truly down host that stays queued for the operator -- falsifier: uv run pytest tests -q -k host_unreadable_replay"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn27076-detector"
+    description: "The detector classifies the recorded rows of h105 and h101 by cause."
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/nodes/node_host_unreadable_resolve_compute -q --no-cov -n 0 -k host_unreadable_detector"
+        cwd: "."
+  - id: "dod-omn27076-actor"
+    description: "The actor records the answering path, retries the unread cases and queues spent ones."
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/nodes/node_host_unreadable_resolve_compute -q --no-cov -n 0 -k host_unreadable_actor"
+        cwd: "."
+  - id: "dod-omn27076-replay"
+    description: "The replay of the recorded rows resolves them in code and keeps the truly down control row queued."
+    source: "manual"
+    binds_ac: ["AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/nodes/node_host_unreadable_resolve_compute -q --no-cov -n 0 -k host_unreadable_replay"
+        cwd: "."
+  - id: "dod-omn27076-integration-proof-lab-run"
+    description: >-
+      The node's tests run on a lab host at the pushed head (hosted CI cannot reach the lab, so only the local Done gate
+      runs this unbound check). It binds no acceptance criterion; the Lab line of the pull request carries the readback.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-27076 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_host_unreadable_resolve_compute -q --no-cov -n 0"
+        cwd: "."

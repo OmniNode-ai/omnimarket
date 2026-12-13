@@ -7,16 +7,6 @@ is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
 requirements:
-  - id: "req-caller-repin-verifier-floor"
-    statement: |-
-      omnimarket's Repo Evidence Gate caller pins the omnibase_core receipt-gate reusable at omnibase_core#1932's squash commit, whose verifier install step refuses a verifier-version below the floor, and passes a verifier-version at or above that floor, with job ids and inputs otherwise unchanged.
-    acceptance:
-      - id: "AC3"
-        statement: |-
-          AC3: .github/workflows/call-repo-evidence-gate.yml pins receipt-gate.yml at 4e4f5e0404d364e296c5d37db6aa3ab9e07f8ffa (omnibase_core#1932) -- falsifier: uv run pytest tests/ci/test_repo_evidence_caller_verifier_floor_omn20032.py -q -k carries_the_verifier_floor fails at the merge base
-      - id: "AC4"
-        statement: |-
-          AC4: the caller passes verifier-version at or above VERIFIER_FLOOR 0.4.303 to the floor-enforcing reusable, the comparison refuses 0.4.280 and 0.4.302 and admits 0.4.303 and 0.4.305 -- falsifier: uv run pytest tests/ci/test_repo_evidence_caller_verifier_floor_omn20032.py -q -k "at_or_above_the_floor or floor_comparison" fails at the merge base because the old reusable does not enforce the floor
   - id: "req-wire-every-criterion-bound"
     statement: |-
       The test that proves node_dod_verify refuses a partly bound contract runs in a pre-commit hook and in the required lint job.
@@ -33,7 +23,7 @@ evidence_requirements:
     command: "uv run pytest tests/ci/test_repo_evidence_caller_verifier_floor_omn20032.py -q -k carries_the_verifier_floor"
   - kind: "tests"
     description: "The caller passes a version at or above the floor to the floor-enforcing reusable, with a refusing and an admitting comparison case."
-    command: "uv run pytest tests/ci/test_repo_evidence_caller_verifier_floor_omn20032.py -q -k \"at_or_above_the_floor or floor_comparison\""
+    command: "uv run pytest tests/ci/test_repo_evidence_caller_verifier_floor_omn20032.py -q -k verifier_tag"
   - kind: "tests"
     description: "The hook and the lint job run the guarding test, and the guarding test passes."
     command: "uv run pytest tests/ci/test_dod_verify_criterion_bound_wiring_omn20032.py tests/test_dod_verify_every_criterion_bound.py -q -p no:randomly --no-cov"
@@ -50,14 +40,6 @@ dod_evidence:
         check_value: "uv run pytest tests/ci/test_repo_evidence_caller_verifier_floor_omn20032.py -q -k carries_the_verifier_floor"
         cwd: "${OMNI_HOME}/omnimarket"
     binds_ac: ["AC3"]
-  - id: "dod-omn20032-caller-verifier-at-floor"
-    description: "The caller passes a version at or above the floor to the floor-enforcing reusable and the comparison has a refusing and an admitting case."
-    source: "manual"
-    checks:
-      - check_type: "test_passes"
-        check_value: "uv run pytest tests/ci/test_repo_evidence_caller_verifier_floor_omn20032.py -q -k \"at_or_above_the_floor or floor_comparison\""
-        cwd: "${OMNI_HOME}/omnimarket"
-    binds_ac: ["AC4"]
   - id: "dod-omn20032-wiring"
     description: "The pre-commit hook and the lint job run the guarding test, and the guarding test passes at the head."
     source: "manual"
@@ -66,3 +48,41 @@ dod_evidence:
         check_value: "uv run pytest tests/ci/test_dod_verify_criterion_bound_wiring_omn20032.py tests/test_dod_verify_every_criterion_bound.py -q -p no:randomly --no-cov"
         cwd: "${OMNI_HOME}/omnimarket"
     binds_ac: ["AC1", "AC2"]
+  - id: "dod-omn20032-authoring-binds-check"
+    description: "A new or changed dod_evidence item that binds no criterion, or a label the contract requirements do not list, is refused at authoring time by a check-only pre-commit hook and the same lint step; the check runs against the real contracts OMN-24489, OMN-25931 and OMN-22525 with a refusing and an admitting case. Partial delivery of AC1's wiring of a criterion-binding check into the hook and the lint job."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/ci/test_check_dod_evidence_binds_omn20032.py tests/ci/test_dod_evidence_binds_wiring_omn20032.py -q -n 0 -p no:randomly --no-cov"
+        cwd: "${OMNI_HOME}/omnimarket"
+    binds_ac: ["AC1"]
+    supersedes_ac_binding:
+      - item: "dod-omn20032-caller-pins-floor-reusable"
+        label: "AC3"
+        reason_kind: "no_longer_applicable"
+        reason: "The live ticket no longer lists AC3; it lists AC1 and AC2 only."
+        retired_by: "q-g7485-0830c"
+        retired_at: "2026-12-08T09:20:00Z"
+  - id: "dod-omn20032-binds-check-merge-in-progress"
+    description: "The pre-commit binds check judges a merge waiting for its commit against the merged-in side, so contracts a branch pulls in from dev are not refused as the branch's own change, and the branch's own unbound item staged with the merge is still refused (refusing and admitting case)."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/ci/test_check_dod_evidence_binds_omn20032.py -k merge_in_progress -q -n 0 -p no:randomly --no-cov"
+        cwd: "${OMNI_HOME}/omnimarket"
+    binds_ac: ["AC1"]
+  - id: "dod-omn20032-authoring-binds-integration-proof"
+    description: "On a lab host, from the pushed head, the authoring-time binds check runs against this contract and reports no new or changed item binding nothing. Hosted CI cannot reach a lab host, so this check belongs to the local Done gate."
+    source: "manual"
+    execution_scope: local_done_gate
+    checks:
+      - check_type: "command"
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-20032 --kind test -- uv run --frozen python -m omnimarket.nodes.node_dod_evidence_binds_check_compute --base-ref origin/dev contracts/OMN-20032.yaml'
+        cwd: "."
+  - id: "dod-omn20032-authoring-binds-deployed-head"
+    description: "The pushed head carries the authoring-time binds check: the node's handler file at the head defines HandlerDodEvidenceBindsCheck, read from the repository by the hosted runner. A hosted deploy probe, bound to no criterion."
+    source: "manual"
+    checks:
+      - check_type: "command"
+        check_value: "bash -c 'gh api \"repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_dod_evidence_binds_check_compute/handlers/handler_dod_evidence_binds_check.py?ref=$(git rev-parse HEAD)\" --jq \".content | gsub(\\\"\\\\n\\\";\\\"\\\") | @base64d | contains(\\\"class HandlerDodEvidenceBindsCheck\\\")\" | grep -qx true'"
+        cwd: "."

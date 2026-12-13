@@ -225,6 +225,28 @@ def _commands(runner: _Runner) -> list[tuple[str, ...]]:
     return [c for c in runner.calls if c not in _SETUP_READS]
 
 
+async def stack_cli(argv: tuple[str, ...]) -> tuple[int, str, str]:
+    """`onex stack ...` run for real, in-process (OMN-26620 amendment 24, AC161).
+
+    The /docker keys run onex stack commands, so a test that fakes compose
+    (cli_stack.run_compose, a docker on PATH) still reaches compose through
+    the command the onex CLI runs. Whether Docker answers is not these tests'
+    subject (test_stack_commands_omn26620_a24 owns it), so it answers here. A
+    thread, because the command runs its own event loop."""
+    from unittest import mock
+
+    from click.testing import CliRunner
+
+    from omnimarket.nodes.node_onex_setup_effect import cli_stack
+
+    def invoke() -> tuple[int, str, str]:
+        with mock.patch.object(cli_stack, "ensure_docker", return_value=None):
+            result = CliRunner().invoke(cli_stack.stack_group, list(argv[1:]))
+        return result.exit_code, result.stdout, ""
+
+    return await asyncio.to_thread(invoke)
+
+
 class _Runner:
     def __init__(
         self,
@@ -248,6 +270,8 @@ class _Runner:
     ) -> tuple[int, str, str]:
         self.calls.append(argv)
         self.stdins.append(stdin)
+        if argv[:2] == ("stack", "start") and argv[:2] not in self._by_command:
+            return await stack_cli(argv)
         return self._code, self._by_command.get(argv[:2], self._captured), self._errors
 
     async def stream(
@@ -1233,6 +1257,27 @@ async def test_entering_a_key_loads_the_models_without_pressing_find() -> None:
         assert seen == [("openrouter", "sk-or-final-key-value")]
         assert len(_found(app).entries) == 2
         assert "2 models found" in str(screen.query_one("#note").render())
+
+
+async def test_a_second_debounce_for_the_key_already_read_does_not_read_it_again() -> (
+    None
+):
+    """A debounce that fires late (a loaded runner) finds the list already read."""
+    list_models, seen = _hosted_listing()
+    app = OnexTui(
+        root=_root, runner=_Runner([]), load_status=_status, list_models=list_models
+    )
+    async with app.run_test(size=(120, 50)) as pilot:
+        await _open_config(pilot, app)
+        screen = app.screen
+        screen.query_one("#provider").value = "openrouter"
+        await pilot.pause()
+        screen.query_one("#key").value = "sk-or-final-key-value"
+        await pilot.pause(1.5)
+        assert seen == [("openrouter", "sk-or-final-key-value")]
+        screen._auto_find()
+        await pilot.pause(0.5)
+        assert seen == [("openrouter", "sk-or-final-key-value")]
 
 
 async def test_enter_on_a_partial_command_runs_the_highlighted_entry() -> None:

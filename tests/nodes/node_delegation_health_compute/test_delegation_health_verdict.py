@@ -39,7 +39,10 @@ Verdict = EnumDelegationHealthVerdict
 
 
 def recorded() -> dict[str, Any]:
-    return dict(json.loads(FIXTURE.read_text())["request"])
+    payload = dict(json.loads(FIXTURE.read_text())["request"])
+    # The caller names the ruled local model it read from the store; the recording's own rung is that model here.
+    payload["required_local_model"] = "Qwen3.8-27B"
+    return payload
 
 
 def run(

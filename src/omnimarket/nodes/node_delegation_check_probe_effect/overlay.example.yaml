@@ -11,6 +11,8 @@ result_topic: onex.evt.omnimarket.delegation-check-probe-completed.v1
 responder_timeout_s: 10
 # Optional: the cap of the gateway workflow submit, apart from a responder's. Absent, the submit shares responder_timeout_s.
 submit_timeout_s: 30
+# Optional: the cap of the gateway workflow status poll, apart from a responder's. Absent, the poll shares responder_timeout_s.
+# status_timeout_s: 10
 # The bus the tick delivers its run record on: the lane id only, the broker address stays in the lane declaration table.
 event_bus:
   type: kafka
@@ -25,3 +27,6 @@ fall_through:
   key_env: ONEX_CHECK_FALLTHROUGH_KEY
   # The provider model id the customer chooses for the key (required for the leg to run; absent, it reads PRECONDITION-ABSENT).
   model: <provider model id>
+# The cloud dev check target (python -m omnimarket.nodes.node_delegation_check_probe_effect.runtime_delegation_check_probe_tick ... --check-target cloud_dev)
+# reads its own two store rows and never the lab's: delegation_check_gateway_cloud_dev (same shape as the gateway row, plus the
+# tenant's chosen_provider and chosen_model; an https address may omit the port) and delegation_check_responders_cloud_dev (cloud tiers only).

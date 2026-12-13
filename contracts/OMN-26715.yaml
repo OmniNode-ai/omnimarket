@@ -136,3 +136,11 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run pytest tests/ci/test_repo_evidence_caller_workflow.py -q --no-cov -n 0 -p no:cacheprovider -k every_repo_contract_binds
         cwd: .
+  - id: dod-omn26715-branch-carries-dev-29bd502b57
+    description: "The integration branch holds origin/dev at the head the sixth merge was cut from (dev 29bd502b57 is an ancestor of the branch head); the add/add and content conflicts with dev's squashed copies of the carried changes resolve to dev's file, and the open carried changes (omnimarket#6392, #6342, #6311, #6852) stay."
+    source: manual
+    checks:
+      - check_type: command
+        check_value: >-
+          git merge-base --is-ancestor 29bd502b57 HEAD
+        cwd: .

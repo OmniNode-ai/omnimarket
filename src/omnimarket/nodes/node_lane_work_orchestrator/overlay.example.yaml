@@ -13,13 +13,14 @@ proof_commands:
   omnimarket: [uv, run, pytest, tests/unit, -m, unit, -x, -q]
   default: [uv, run, pytest, -x, -q]
 # The start_worker step: one lab work unit on the lab-run command topic runs the remote-lane start node
-# (placement, CLAIM, engine) on a pool host. The settings store row holds the host facts and the launcher
-# revision: commit_sha, start_overlay_path, ledger_path, pool_snapshot_path and brief_path (the directory the brief file is written under). They have no value
-# here, and a start with one of them unset is refused with worker_start_unset (nothing is invented).
-# max_live_workers is the lane cap.
+# (placement, CLAIM, engine) on a pool host. pool_snapshot_path below is the remote-lane launcher's layout as an environment reference the start node expands on the pool host
+# (settings.sketch.yaml names where each real value lives). start_overlay_path, ledger_path, brief_path and commit_sha have no value
+# here: the start overlay and the ledger are private-repository files whose location differs by host (the public
+# hygiene and ledger census gates refuse them by name), and the launcher revision comes from the settings store only; a start with either unset is refused with worker_start_unset (nothing is invented). max_live_workers is the lane cap.
 worker_start:
   target_host: lab-pool
   repo: OmniNode-ai/omnimarket
+  pool_snapshot_path: $OMNIBASE_PATH/.onex_state/lane-host-pool-snapshot/pool.json
   argv: [onex, run-node, node_remote_lane_start_orchestrator, --, --overlay, "{start_overlay_path}", --ledger, "{ledger_path}", --pool-snapshot, "{pool_snapshot_path}", --lane, "{lane}", --ticket, "{ticket}", --model, "{model}", --run-id, "{workflow_id}", --brief, "{brief_file}"]
   need_tools: [claude-login]
   timeout_seconds: 600

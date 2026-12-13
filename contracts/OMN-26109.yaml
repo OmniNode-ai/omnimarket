@@ -219,3 +219,31 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_host_retention_effect/test_runtime_host_retention_tick.py -q -p no:randomly --no-cov -k would_remove
     cwd: .
+- id: dod-omn26109-h101-launchd-log-root
+  description: 'the launchd retention unit declares log_directory and launchd_root under the home and passes the real registry root to the tick, so launchd on a host whose registry root links to an external volume no longer ends the job with exit 78 (EX_CONFIG) and no log; the test fails at the base (the unit declares neither) and passes at the head.'
+  source: manual
+  binds_ac:
+  - AC2
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_host_installer_registry_units/test_host_retention_uv_cache_launchd_unit.py -q -p no:randomly --no-cov -k stand_under_the_home
+    cwd: .
+- id: dod-omn26109-uv-urgent-keep-days
+  description: 'a uv cache free_disk rule that declares urgent_keep_days takes entries older than it, oldest first, when the keep_days pass leaves the disk under target_free_gib, keeps entries inside it, and a rule without it behaves as before; the test fails at the base (the field is refused) and passes at the head.'
+  source: manual
+  binds_ac:
+  - AC4
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_host_retention_effect/test_host_retention_uv_free_disk.py -q -p no:randomly --no-cov -k urgent
+    cwd: .
+- id: dod-omn26109-sweep-extra-run-roots
+  description: 'the lane closeout sweep scans extra_runs_roots beside runs_root and closes out and removes an ended lane whose run folders sit only in the extra root; the test fails at the base (the setting does not exist) and passes at the head.'
+  source: manual
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_lane_closeout_sweep_effect/test_golden_chain_lane_closeout_sweep.py -q -p no:randomly --no-cov -k extra_run_root
+    cwd: .

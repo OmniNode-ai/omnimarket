@@ -5,8 +5,8 @@
 The host installer's ``registry_module_tick`` runs
 ``python -m omnimarket.nodes.node_work_ledger_parity_receipt_effect.runtime_parity_receipt --omni-home <root> --state-dir <evidence dir>``
 hourly, the ledger path ``--ledger`` or ``ONEX_LEDGER_PARITY_FILE`` (an absolute path, no default), with ``ONEX_LEDGER_COMMAND`` (the proven ``onex-ledger`` command
-line) in the environment, plus the four settings the old ledger-publish unit rendered: ``ONEX_LEDGER_PARITY_PYTHON``,
-``ONEX_LEDGER_PARITY_OVERLAY``, ``ONEX_LEDGER_PARITY_ENV_FILE`` and ``ONEX_LEDGER_PARITY_PG_PORT``. Exit codes are the
+line) in the environment, plus ``ONEX_LEDGER_PARITY_PYTHON`` and ``ONEX_LEDGER_PARITY_PG_PORT``. The database login (host, database, user and the
+password's reference) is read from the settings store, never from a file or the unit's environment. Exit codes are the
 unit's: 0 nothing owed or a receipt appended, 1 failed or not configured, 2 usage.
 """
 
@@ -35,8 +35,6 @@ LEDGER_VARIABLE = "ONEX_LEDGER_PARITY_FILE"
 LEDGER_COMMAND_VARIABLE = "ONEX_LEDGER_COMMAND"
 EVIDENCE_FILE = "last-run.json"
 PYTHON_VARIABLE = "ONEX_LEDGER_PARITY_PYTHON"
-OVERLAY_VARIABLE = "ONEX_LEDGER_PARITY_OVERLAY"
-ENV_FILE_VARIABLE = "ONEX_LEDGER_PARITY_ENV_FILE"
 PG_PORT_VARIABLE = "ONEX_LEDGER_PARITY_PG_PORT"
 VERB_COMMAND_VARIABLE = "ONEX_LEDGER_PARITY_VERB_COMMAND"
 
@@ -81,10 +79,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             ledger_path=ledger,
             parity_python=os.environ.get(PYTHON_VARIABLE, ""),
             verb_command=os.environ.get(VERB_COMMAND_VARIABLE, ""),
-            dsn_overlay_path=os.environ.get(OVERLAY_VARIABLE, ""),
-            dsn_env_file=os.environ.get(ENV_FILE_VARIABLE, ""),
             pg_port=os.environ.get(PG_PORT_VARIABLE, ""),
-            host_environment=dict(os.environ),
             now=args.now,
             dry_run=args.dry_run,
         )

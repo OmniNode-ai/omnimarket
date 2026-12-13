@@ -8,13 +8,13 @@ from collections.abc import Sequence
 from datetime import datetime
 from typing import Any
 
-from omnimarket.nodes.node_hook_install_emission_compute.models import (
+from omnimarket.models.hook_install_emission import (
     ModelHookInstallObservedEvent,
 )
 
 DSN_ENV = "OMNINODE_INTERNAL_DB_URL"
 _QUERY = (
-    "SELECT host, payload->>'actor', hook_event_name, emitted_at "
+    "SELECT host, actor, hook_event_name, emitted_at "
     "FROM omninode_internal.claude_hook_events "
     "WHERE emitted_at >= %s AND host IS NOT NULL"
 )
@@ -48,10 +48,10 @@ class PostgresHookInstallEventsReader:
                 cursor.execute(_QUERY, (since,))
                 fetched = cursor.fetchall()
             if fetched and all(row[1] is None for row in fetched):
-                # The writer does not project the wire event's `actor` today (no column; the payload does not carry
-                # it), so every row would read as `unknown` and every install as silent. Refuse instead.
+                # Legacy rows cannot establish a tool's emission. Never guess
+                # their identities or turn a wholly unattributed read into silence.
                 raise RuntimeError(
-                    "claude_hook_events rows carry no actor: the projection does not store it"
+                    "claude_hook_events rows carry no actor: tool identity is unavailable"
                 )
             return tuple(
                 ModelHookInstallObservedEvent(

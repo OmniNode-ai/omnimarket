@@ -441,6 +441,7 @@ from omnimarket.nodes.node_llm_delegation_call_effect import (
     ModelLlmDelegationCallResult,
     current_call_observer,
     current_local_model_entry,
+    slot_receipt_fields,
 )
 from omnimarket.nodes.node_projection_delegation.handlers.handler_projection_delegation import (
     HandlerProjectionDelegation,
@@ -957,7 +958,18 @@ def _record_run_step_calls(
                 else "provider_call_failed"
             )
         ),
-        reason=result.error_message or None,
+        reason=result.error_message or file_tool_calls_summary(result),
+    )
+
+
+def file_tool_calls_summary(result: ModelLlmDelegationCallResult) -> str | None:
+    """OMN-19998: the receipt line naming each read-only file tool call and its outcome."""
+    if not result.file_tool_calls:
+        return None
+    return "file tools: " + "; ".join(
+        f"{c['name']}({c['arguments'].get('path', '')}) "
+        + ("ok" if c["ok"] else f"refused: {c['error']}")
+        for c in result.file_tool_calls
     )
 
 
@@ -1117,6 +1129,8 @@ def _local_rung_attempt(
         "acceptance_reason": EnumDelegationAcceptanceReason.PROVIDER_CALL_FAILED.value,
         # OMN-22474: the key this call ran on; the handler keeps a customer key only.
         "secret_ref": result.secret_ref,
+        # OMN-27099: the key slots tried, by name (never a value).
+        **slot_receipt_fields(backend.credential_refs, result),
     }
 
 
@@ -1560,7 +1574,7 @@ def _resolve_class_sampling_call_values(
     """
     if not task_type:
         return max_tokens, temperature
-    sampling = read_sampling_settings(task_type)
+    sampling = read_sampling_settings(task_type, files=False)
     if sampling is None:
         return max_tokens, temperature
     return (
@@ -1845,6 +1859,7 @@ class LocalDelegationDispatchPort:
         evidence_db: DatabaseAdapter | None = None,
         evidence_db_path: Path | None = None,
         effect_process_boundary: bool = True,
+        file_tools_root: Path | None = None,
         roi_db: DatabaseAdapter | None = None,
         roi_overlay_reader: Callable[[str], ModelRoutingRoiOverlay | None]
         | None = None,
@@ -1930,6 +1945,8 @@ class LocalDelegationDispatchPort:
         else:
             self._evidence_db = resolve_local_delegation_evidence_db()
         self._effect_process_boundary = effect_process_boundary
+        # OMN-19998: the folder the model may read, read-only; None offers no tools.
+        self._file_tools_root = file_tools_root
         # OMN-14001 — the first closed platform learning loop. The ROI overlay is
         # read from the ``context_roi_scores`` projection and threaded (as a pure
         # input) into the routing authority so a proven-failing tier is demoted
@@ -3606,6 +3623,10 @@ class LocalDelegationDispatchPort:
                         "cost_usd": float(transport_result.actual_cost_usd),
                         # OMN-22474: the key this call ran on (customer keys only survive).
                         "secret_ref": transport_result.secret_ref,
+                        # OMN-27099: the key slots tried, by name (never a value).
+                        **slot_receipt_fields(
+                            backend.credential_refs, transport_result
+                        ),
                         # OMN-22224: the call's measured time (a timeout carries
                         # the time spent before the bound ended it).
                         "duration_ms": transport_result.latency_ms,
@@ -4084,6 +4105,8 @@ class LocalDelegationDispatchPort:
                     "cost_usd": float(result.actual_cost_usd),
                     # OMN-22474: the key this call ran on (customer keys only survive).
                     "secret_ref": result.secret_ref,
+                    # OMN-27099: the key slot that answered, by name (never a value).
+                    **slot_receipt_fields(backend.credential_refs, result),
                     # OMN-22224: the call's measured time.
                     "duration_ms": result.latency_ms,
                     # OMN-20717: whether this rung's cost was measured.
@@ -5415,7 +5438,9 @@ class LocalDelegationDispatchPort:
         #    OMN-26640: a backend the code budget overlay names in ``output_budgets`` is sent the
         #    window less the request's measured input less the declared margin instead (resolved
         #    below, once the outbound messages exist); the fixed local-member tables do not apply.
-        output_budget_named = read_output_budget_setting(backend.backend_id) is not None
+        output_budget_named = (
+            read_output_budget_setting(backend.backend_id, files=False) is not None
+        )
         effective_max_tokens = (
             backend.max_tokens
             if output_budget_named
@@ -5630,7 +5655,9 @@ class LocalDelegationDispatchPort:
         # ``/no_think`` switch off, so the messages are measured after they are applied.
         # OMN-24061: the overlay's sampling values for this task class go over the
         # profile's request options; a class the overlay does not name changes nothing.
-        class_sampling = read_sampling_settings(task_type) if task_type else None
+        class_sampling = (
+            read_sampling_settings(task_type, files=False) if task_type else None
+        )
         if class_sampling is not None:
             provider_request_options, outbound_prompt = _apply_class_sampling(
                 provider_request_options, outbound_prompt, class_sampling
@@ -5643,6 +5670,7 @@ class LocalDelegationDispatchPort:
                 messages=_chat_messages(outbound_system_prompt, outbound_prompt),
                 requested=max_tokens,
                 meter=self._input_token_meter,
+                files=False,
             )
             if output_budget_named
             else None
@@ -5715,6 +5743,11 @@ class LocalDelegationDispatchPort:
             model_tier=_routing_tier_name(backend),
             provider=backend.backend_id,
             extra_headers=backend.extra_headers,
+            # OMN-27099: ordered store key names and the wire protocol the
+            # declaration names; both default to the single-key chat path.
+            credential_refs=backend.credential_refs,
+            credential_workspace_ids=backend.credential_workspace_ids,
+            inference_protocol=backend.inference_protocol,
             provider_request_options=provider_request_options,
             # OMN-13861: carry the backend's logical secret reference so the effect
             # handler can resolve it to an Authorization header at the call boundary.
@@ -5733,6 +5766,9 @@ class LocalDelegationDispatchPort:
             # OMN-18989 may have upgraded this to a provider-native json_schema
             # constraint over the declared contract; see above.
             response_format=effective_response_format,
+            file_tools_root=(
+                None if self._file_tools_root is None else str(self._file_tools_root)
+            ),
             # OMN-15482: the caller's sampling temperature, falling back to the
             # effect model's OWN declared default (read off the model, not
             # re-typed here, so the two can never drift apart). This

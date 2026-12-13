@@ -57,7 +57,7 @@ class _RecordingDb:
 def test_golden_chain_hook_record_to_session_content_row() -> None:
     (target,) = resolve_event_type("content.captured")
     assert target.transform_name == "passthrough"
-    # OMN-24302 (RULING 2026-12-06T22:19:23Z): the full payload is captured with
+    # OMN-27005 (RULING 2026-12-06T22:19:23Z): the full payload is captured with
     # no redaction step, so the record the projection folds is the record the
     # hook journalled.
     transform = TRANSFORM_REGISTRY[target.transform_name]

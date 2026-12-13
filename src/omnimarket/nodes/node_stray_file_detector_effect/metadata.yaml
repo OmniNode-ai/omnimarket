@@ -1,0 +1,22 @@
+name: node_stray_file_detector_effect
+version: "1.0.0"
+description: Reports stray files under the forbidden roots as a typed result
+omnibase_core_compat: ">=0.47.28,<0.48.0"
+entry_points:
+  onex.nodes:
+    node_stray_file_detector_effect: omnimarket.nodes.node_stray_file_detector_effect
+capabilities:
+  standalone: true
+  full_runtime: false
+  requires_network: false
+  requires_repo: false
+  requires_secrets: false
+  side_effect_class: read
+dependencies:
+  - pydantic>=2.11.0
+authors: [OmniNode Team]
+license: MIT
+tags: [effect, detector, settings]
+node_role: effect
+pack: data
+display_name: Stray File Detector

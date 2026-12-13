@@ -81,6 +81,7 @@ from omnimarket.handlers.routing.routing_tiers_path import (
     load_delegation_routing_overlay,
 )
 from omnimarket.inference.local_byok_credential_adapter import (
+    LOCAL_INSTALL_TENANT_ID,
     local_byok_key_test_failed,
     local_model_tests_path,
     registered_local_byok_providers,
@@ -102,6 +103,9 @@ from omnimarket.nodes.node_model_setup_effect.models.model_endpoint_connection i
 )
 from omnimarket.nodes.node_model_setup_effect.models.model_model_setup_result import (
     ModelModelTestResult,
+)
+from omnimarket.nodes.node_secret_store_effect.handlers.delegation_key_store import (
+    machine_store_declared,
 )
 
 
@@ -190,6 +194,31 @@ def substitute_local_byok_route(
     if route is None:
         return backend
     return _keep_eval_arm_model(route, replaced=backend)
+
+
+def local_install_ref(secret_ref: str | None) -> bool:
+    """Whether ``secret_ref`` is a ``cred_localinstall_`` row of this machine's delegation database."""
+    return bool(secret_ref) and str(secret_ref).startswith(
+        f"cred_{LOCAL_INSTALL_TENANT_ID}_"
+    )
+
+
+def _local_row_is_a_source(local_ref: str) -> bool:
+    """Whether this machine's own install row may route; never on a machine that declares a store (OMN-21148).
+
+    A ``cred_localinstall_`` row is the install's own key, kept in the machine's database. On a
+    customer laptop that database is the machine's store, so the row routes. On a machine whose
+    overlay names a store, every key lives in that store and is read by reference: the row is a
+    host-local copy, so it is ignored, named in the log (never a value), and the rung keeps its own
+    store reference, which the store answers or refuses by name.
+    """
+    if not local_install_ref(local_ref) or not machine_store_declared():
+        return True
+    logger.warning(
+        "LocalByokRoute: this machine reads keys from its declared secret store; "
+        "a host-local credential row is not a source and is ignored (OMN-21148)"
+    )
+    return False
 
 
 def _keep_eval_arm_model(
@@ -284,7 +313,7 @@ def _registered_byok_route(
     """
     slug = byok.provider
     customer_ref = resolve_local_byok_credential_ref(slug, db_path=db_path)
-    if customer_ref is None:
+    if customer_ref is None or not _local_row_is_a_source(customer_ref):
         return None
     if not pinned and local_byok_key_test_failed(slug, db_path=db_path):
         logger.info(

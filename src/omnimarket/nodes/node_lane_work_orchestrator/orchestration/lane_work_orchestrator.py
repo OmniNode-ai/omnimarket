@@ -959,6 +959,10 @@ class LaneWorkOrchestrator:
             "brief_file": brief_file,
             **settings.host_values(),
         }
+        # A host path may name the workflow ({workflow_id}), so each worker reads its own brief file.
+        fill.update(
+            {key: path.format_map(fill) for key, path in settings.host_values().items()}
+        )
         if settings.commit_sha is None:
             msg = "worker_start.commit_sha is unset in the settings store"
             raise ValueError(msg)

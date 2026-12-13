@@ -36,6 +36,7 @@ from tests.nodes.node_host_installer_registry_units.test_registry_units import (
     make_checkout,
     request,
 )
+from tests.onex_cli import ONEX_ARGV
 
 pytestmark = pytest.mark.unit
 
@@ -245,8 +246,10 @@ def _run_real_probe(
 ) -> subprocess.CompletedProcess[str]:
     """The real command, with the argv a tick builds, under only the given environment and an empty key store."""
     (tmp_path / "home").mkdir(exist_ok=True)
+    argv = _tick_argv(tmp_path, host)
     return subprocess.run(
-        _tick_argv(tmp_path, host),
+        # the tick's argv names the launcher beside the interpreter; core no longer declares one
+        [*ONEX_ARGV, *argv[1:]],
         env=tick.child_environment(environment) if child_switch else environment,
         capture_output=True,
         text=True,
@@ -606,12 +609,12 @@ def test_the_overlay_example_loads_through_the_model() -> None:
     assert ModelReviewKeyProbeOverlay.model_validate(document).model
 
 
-def test_the_probe_command_does_not_resolve_without_the_tick_s_child_switch(
+def test_the_probe_command_resolves_without_the_tick_s_child_switch(
     tmp_path: Path,
 ) -> None:
-    """Positive control: the unit's own environment alone cannot reach ``onex models``; the tick's child environment can."""
-    done = _run_real_probe(
-        tmp_path, _rendered_environment(tmp_path), child_switch=False
-    )
-    assert "No such command 'models'" in done.stderr, done.stderr
+    """core#2354 made ``models`` a customer group: the probe resolves with no switch, and the tick still sets it for the groups core hides."""
+    environment = _rendered_environment(tmp_path)
+    done = _run_real_probe(tmp_path, environment, child_switch=False)
+    assert "No such command" not in done.stderr, done.stderr
+    assert "no key gave a reading" in done.stderr, done.stderr
     assert tick.child_environment({})[tick.CORE_SURFACE_SWITCH] == "1"

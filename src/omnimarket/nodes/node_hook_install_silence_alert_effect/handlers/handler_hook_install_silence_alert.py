@@ -15,17 +15,18 @@ from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
+from omnimarket.models.hook_install_emission import (
+    ModelHookInstallDeclared,
+    ModelHookInstallEmissionRequest,
+)
 from omnimarket.models.lab_alarm_delivery import (
     EnumDeliveryCondition,
     ModelLabAlarm,
     ModelLabAlarmDeliveryRequest,
 )
+from omnimarket.models.work_progress_ledger import ModelLedgerRow
 from omnimarket.nodes.node_hook_install_emission_compute.handlers import (
     HandlerHookInstallEmission,
-)
-from omnimarket.nodes.node_hook_install_emission_compute.models import (
-    ModelHookInstallDeclared,
-    ModelHookInstallEmissionRequest,
 )
 from omnimarket.nodes.node_hook_install_silence_alert_effect.handlers.postgres_events_reader import (
     DSN_ENV,
@@ -39,6 +40,7 @@ from omnimarket.nodes.node_hook_install_silence_alert_effect.models import (
     ModelOwnedInstall,
 )
 from omnimarket.nodes.node_hook_install_silence_alert_effect.overlay import (
+    ProtocolStoreDocumentReader,
     load_settings,
 )
 from omnimarket.nodes.node_hook_install_silence_alert_effect.protocols import (
@@ -58,7 +60,6 @@ from omnimarket.nodes.node_work_progress_alert_effect.handlers.ledger_row_reader
 from omnimarket.nodes.node_work_progress_alert_effect.handlers.protocol_ledger_row_reader import (
     ProtocolLedgerRowReader,
 )
-from omnimarket.nodes.node_work_progress_alert_effect.models import ModelLedgerRow
 
 logger = logging.getLogger(__name__)
 CONDITION = "hook_install_silent"
@@ -74,6 +75,7 @@ class HandlerHookInstallSilenceAlert:
         self,
         *,
         settings: ModelHookInstallSilenceSettings | None = None,
+        settings_reader: ProtocolStoreDocumentReader | None = None,
         events_reader: ProtocolHookInstallEventsReader | None = None,
         ledger_reader: ProtocolLedgerRowReader | None = None,
         alarm: ProtocolHookInstallAlarm | None = None,
@@ -81,6 +83,7 @@ class HandlerHookInstallSilenceAlert:
     ) -> None:
         # Left None, each is resolved on the first request (overlay, DSN), never while the runtime wires the node.
         self._settings_in = settings
+        self._settings_reader = settings_reader
         self._events_in = events_reader
         self._ledger_in = ledger_reader
         self._alarm_in = alarm
@@ -102,6 +105,11 @@ class HandlerHookInstallSilenceAlert:
             logger.error("Hook install silence refused: %s", reason)
             return ModelHookInstallSilenceResult(
                 outcome=EnumSilenceOutcome.UNREADABLE, reason=reason, alert_text=reason
+            )
+        if not self._settings.installs:
+            return ModelHookInstallSilenceResult(
+                outcome=EnumSilenceOutcome.QUIET,
+                reason="no install is declared in the settings store; nothing is judged",
             )
         now = self._clock()
         interval = timedelta(seconds=self._settings.check_interval_seconds)
@@ -175,15 +183,14 @@ class HandlerHookInstallSilenceAlert:
         )
 
     def _resolve(self) -> None:
-        if self._settings_in is None:
-            self._settings_in = load_settings()
+        # The store is read on every request, so a value set there is the next request's value with no restart.
+        self._settings = self._settings_in or load_settings(self._settings_reader)
         if self._events_in is None:
             self._events_in = PostgresHookInstallEventsReader(dsn=resolve_dsn(DSN_ENV))
         if self._ledger_in is None:
             self._ledger_in = PostgresLedgerRowReader(dsn=resolve_dsn(DSN_ENV))
         if self._alarm_in is None:
             self._alarm_in = HandlerLabAlarmDeliverRoute()
-        self._settings = self._settings_in
         self._events = self._events_in
         self._ledger = self._ledger_in
         self._alarm = self._alarm_in
@@ -198,8 +205,17 @@ class HandlerHookInstallSilenceAlert:
             cells = parse_cells(row.raw_row)
             host = cells.get("host", "").casefold()
             actor = cells.get("actor", "").casefold()
+            tool = actor.partition(":")[0]
+            if tool in ("claude-sonnet", "claude-opus"):
+                tool = "claude"
+            elif actor == "script:onex-remote-lane":
+                # The remote executor owns the CLAIM; its model names the
+                # actual tool running the session (including headless Codex).
+                tool = cells.get("model", "").casefold()
+                if tool.startswith(("claude_", "claude-")):
+                    tool = "claude"
             for install in self._settings.installs:
-                if host in _names(install) and actor.startswith(install.tool):
+                if host in _names(install) and tool == install.tool:
                     key = (install.host, install.tool)
                     ts = row.row_ts
                     if key not in out or ts > out[key]:

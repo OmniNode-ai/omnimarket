@@ -52,6 +52,9 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  UV_VERSION: "0.8.3"
+
 jobs:
   canonical-inference-gate:
     name: Canonical Inference Gate
@@ -64,16 +67,18 @@ jobs:
 
       - name: Set up uv
         uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78  # v7
+        with:
+          version: ${{ env.UV_VERSION }}
 
       - name: Run canonical-inference gate (full-repo, against frozen baseline)
         run: |
-          uv run --with "omnibase-core @ git+https://github.com/OmniNode-ai/omnibase_core.git@940d2f2ab44d2f455a607926674b90ecbc9b74ba" \
+          uv run --with "omnibase-core @ git+https://github.com/OmniNode-ai/omnibase_core.git@6b3bad5d94763853c17b93c155378ca310fe4f55" \
             python -m omnibase_core.validation.validator_canonical_inference \
             --all --repo omnimarket --repo-root .
 
       - name: Assert baseline did not grow (anti-gaming)
         run: |
-          uv run --with "omnibase-core @ git+https://github.com/OmniNode-ai/omnibase_core.git@940d2f2ab44d2f455a607926674b90ecbc9b74ba" python - <<'PY'
+          uv run --with "omnibase-core @ git+https://github.com/OmniNode-ai/omnibase_core.git@6b3bad5d94763853c17b93c155378ca310fe4f55" python - <<'PY'
           import json
           import subprocess
           import sys

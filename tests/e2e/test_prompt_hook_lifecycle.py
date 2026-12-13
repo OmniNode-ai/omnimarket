@@ -234,6 +234,9 @@ def test_cli_on_off_owns_both_registrations_and_preserves_settings(
     module.write_bytes(before_module + b"\n// external cache edit\n")
     assert invoke("on", expected_exit=1)["status"] == "not_ready"
     assert module.read_bytes() == before_module + b"\n// external cache edit\n"
+    # A refused "on" over a same-version edited cache changes no settings: it
+    # adds no marketplace and leaves the user's settings as "on" left them.
+    assert json.loads(settings.read_text()) == once
     module.write_bytes(before_module)
     assert invoke("off")["status"] == "off"
     after = json.loads(settings.read_text())

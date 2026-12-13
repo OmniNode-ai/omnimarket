@@ -1,0 +1,243 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+"""The queue backfill compute derives queue lines from live sources (OMN-27478).
+
+Exemplar: node_floor_fill_lines_compute and its tests. Recorded inputs: the ruling
+mechanism audit JSON as queue-status prints it, the 2026-12-13 snapshot failure (the
+ticket feed unreadable) and a live CLAIM on one ticket.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from omnimarket.nodes.node_queue_backfill_compute.handlers.handler_queue_backfill import (
+    HandlerQueueBackfill,
+)
+from omnimarket.nodes.node_queue_backfill_compute.models.model_queue_backfill import (
+    ModelQueueBackfillRequest,
+)
+
+pytestmark = pytest.mark.unit
+
+FIXTURES = Path(__file__).parent / "fixtures" / "queue_backfill"
+
+
+def ticket(tid: str, state: str = "Backlog", **kw: Any) -> dict[str, Any]:
+    return {"id": tid, "title": f"title {tid}", "state": state, **kw}
+
+
+def rulings_from_recorded_json() -> list[dict[str, Any]]:
+    data = json.loads((FIXTURES / "ruling_mechanisms.json").read_text())
+    return [
+        {
+            "ts": u["ts"],
+            "pending_ticket": ticket(u["pending_ticket"]),
+            "mechanisms": u["mechanisms"],
+        }
+        for u in data["unmechanized"]
+    ]
+
+
+def run(**kw: Any) -> Any:
+    return HandlerQueueBackfill().handle(ModelQueueBackfillRequest(**kw))
+
+
+def test_ruling_json_fixture_yields_one_line_per_unmechanized_ruling() -> None:
+    result = run(rulings=rulings_from_recorded_json())
+    tickets = [line.ticket for line in result.lines]
+    assert tickets == ["OMN-27155", "OMN-27470", "OMN-27477", "OMN-27478"]
+    assert all(line.source == "ruling" for line in result.lines)
+    assert result.queue_empty_line is None
+
+
+def test_ruling_with_merged_pr_queues_the_link_or_wiring_fix() -> None:
+    rulings = rulings_from_recorded_json()
+    rulings[0]["merged_pr"] = "OmniNode-ai/omnimarket#1234"
+    result = run(rulings=rulings)
+    first = result.lines[0]
+    assert "omnimarket#1234" in first.text
+    assert "link" in first.text
+    assert "wiring" in first.text
+
+
+def test_live_claim_holds_ticket_back() -> None:
+    result = run(rulings=rulings_from_recorded_json(), live_claim_tickets=["OMN-27478"])
+    assert "OMN-27478" not in [line.ticket for line in result.lines]
+    assert ("OMN-27478", "live-claim") in [(s.ticket, s.reason) for s in result.skipped]
+
+
+def test_snapshot_failure_prints_ticket_feed_unread_not_queue_empty() -> None:
+    result = run(
+        unread_sources=[
+            {"source": "ticket-feed", "reason": "snapshot failed 2026-12-13"}
+        ]
+    )
+    assert result.queue_empty_line is None
+    assert len(result.unread_lines) == 1
+    assert result.unread_lines[0].startswith("TICKET-FEED-UNREAD")
+    assert "snapshot failed" in result.unread_lines[0]
+
+
+def test_other_unread_source_prints_source_unread() -> None:
+    result = run(unread_sources=[{"source": "ruling-audit", "reason": "reader down"}])
+    assert result.unread_lines == [
+        "SOURCE-UNREAD source=ruling-audit reason=reader down"
+    ]
+    assert result.queue_empty_line is None
+
+
+def test_unread_source_still_emits_lines_from_readable_ones() -> None:
+    result = run(
+        unread_sources=[{"source": "ticket-feed", "reason": "down"}],
+        rulings=rulings_from_recorded_json(),
+    )
+    assert len(result.lines) == 4
+    assert len(result.unread_lines) == 1
+
+
+def test_queue_empty_only_when_every_source_read_and_nothing_to_queue() -> None:
+    result = run()
+    assert result.lines == []
+    assert result.queue_empty_line == "QUEUE-EMPTY"
+
+
+@pytest.mark.parametrize(
+    ("kw", "reason"),
+    [
+        ({"state": "Done"}, "done"),
+        ({"state": "Canceled"}, "canceled"),
+        ({"collaborator": True}, "collaborator"),
+        ({"umbrella": True}, "umbrella"),
+    ],
+)
+def test_sprint_ticket_skip_rules(kw: dict[str, Any], reason: str) -> None:
+    result = run(sprint_tickets=[ticket("OMN-1", **kw), ticket("OMN-2")])
+    assert [line.ticket for line in result.lines] == ["OMN-2"]
+    assert [(s.ticket, s.reason) for s in result.skipped] == [("OMN-1", reason)]
+
+
+def test_readiness_goal_items_first_cloud_dev_before_delegation_before_process() -> (
+    None
+):
+    reds = [
+        {
+            "criterion": "key-in-pod",
+            "environment": "dev",
+            "goal_rank": 2,
+            "ticket": ticket("OMN-30"),
+        },
+        {
+            "criterion": "cloud-delegation",
+            "environment": "dev",
+            "goal_rank": 1,
+            "ticket": ticket("OMN-20"),
+        },
+        {
+            "criterion": "teammates-connected",
+            "environment": "dev",
+            "goal_rank": 0,
+            "ticket": ticket("OMN-10"),
+        },
+    ]
+    result = run(readiness_reds=reds, sprint_tickets=[ticket("OMN-40")])
+    assert [line.ticket for line in result.lines] == [
+        "OMN-10",
+        "OMN-20",
+        "OMN-30",
+        "OMN-40",
+    ]
+    assert result.lines[0].source == "readiness"
+    assert "teammates-connected" in result.lines[0].text
+    assert "dev" in result.lines[0].text
+
+
+def test_readiness_red_whose_ticket_is_skipped_is_not_queued() -> None:
+    reds = [
+        {
+            "criterion": "c",
+            "environment": "dev",
+            "goal_rank": 0,
+            "ticket": ticket("OMN-10", collaborator=True),
+        },
+    ]
+    result = run(readiness_reds=reds)
+    assert result.lines == []
+    assert result.skipped[0].reason == "collaborator"
+
+
+def test_readiness_red_without_ticket_is_queued_as_needs_ticket() -> None:
+    result = run(
+        readiness_reds=[{"criterion": "c", "environment": "dev", "goal_rank": 0}]
+    )
+    assert result.lines[0].ticket == "NONE"
+    assert "needs-ticket" in result.lines[0].text
+
+
+def test_ticket_is_queued_once_across_sources() -> None:
+    result = run(
+        readiness_reds=[
+            {
+                "criterion": "c",
+                "environment": "dev",
+                "goal_rank": 0,
+                "ticket": ticket("OMN-10"),
+            }
+        ],
+        sprint_tickets=[ticket("OMN-10")],
+    )
+    assert [line.ticket for line in result.lines] == ["OMN-10"]
+    assert ("OMN-10", "duplicate") in [(s.ticket, s.reason) for s in result.skipped]
+
+
+def test_already_queued_ticket_is_skipped() -> None:
+    result = run(sprint_tickets=[ticket("OMN-10")], queued_tickets=["OMN-10"])
+    assert result.lines == []
+    assert result.skipped[0].reason == "already-queued"
+
+
+def test_exception_class_seen_twice_without_lane_is_queued() -> None:
+    result = run(
+        exception_classes=[
+            {"name": "settings-store-outage", "seen": 2, "has_mechanize_lane": False},
+            {"name": "once", "seen": 1, "has_mechanize_lane": False},
+            {"name": "covered", "seen": 5, "has_mechanize_lane": True},
+        ]
+    )
+    assert [line.text for line in result.lines] == [result.lines[0].text]
+    assert "settings-store-outage" in result.lines[0].text
+    assert result.lines[0].source == "exception"
+
+
+def test_ruling_without_pending_ticket_is_skipped() -> None:
+    result = run(rulings=[{"ts": "2026-12-12T16:58:31Z", "mechanisms": []}])
+    assert result.lines == []
+    assert result.skipped[0].reason == "no-pending-ticket"
+
+
+def test_at_least_ten_valid_lines_from_a_full_input() -> None:
+    result = run(
+        readiness_reds=[
+            {
+                "criterion": f"c{i}",
+                "environment": "dev",
+                "goal_rank": i % 3,
+                "ticket": ticket(f"OMN-{100 + i}"),
+            }
+            for i in range(4)
+        ],
+        sprint_tickets=[ticket(f"OMN-{200 + i}") for i in range(4)],
+        rulings=rulings_from_recorded_json(),
+        exception_classes=[{"name": "x", "seen": 3, "has_mechanize_lane": False}],
+    )
+    assert len(result.lines) >= 10
+    for line in result.lines:
+        cells = line.tsv.split("\t")
+        assert len(cells) == 4
+        assert cells[0] == line.lane
+        assert cells[2] == line.ticket
+        assert "\n" not in line.tsv

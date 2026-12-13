@@ -16,7 +16,7 @@ import inspect
 import logging
 import math
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal, Protocol, TypedDict
 from uuid import UUID
@@ -77,6 +77,9 @@ from omnimarket.models.delegation.delegation_ticket_id import (
 from omnimarket.models.delegation.local_credential_refusal import (
     ModelLocalCredentialRefusal,
 )
+from omnimarket.models.delegation.model_delegation_routing_overlay import (
+    ModelDelegationRoutingOverlay,
+)
 from omnimarket.models.delegation.wire.model_attempt_configuration import (
     ModelAttemptConfiguration,
 )
@@ -112,6 +115,11 @@ from omnimarket.nodes.node_delegate_skill_orchestrator.dispatch_progress import 
     budget_cancelled_result,
     current_dispatch_progress,
 )
+from omnimarket.nodes.node_delegate_skill_orchestrator.handlers.probe_admission import (
+    PROBE_NOT_ADMITTED_PREFIX,
+    ProbeAdmission,
+    is_probe,
+)
 from omnimarket.nodes.node_delegate_skill_orchestrator.models.model_delegation_dispatch_progress import (
     ModelDelegationDispatchProgress,
 )
@@ -130,6 +138,9 @@ from omnimarket.nodes.node_delegate_skill_orchestrator.models.model_prompt_size_
 )
 from omnimarket.nodes.node_delegate_skill_orchestrator.ports.port_delegation_claim import (
     ProtocolDelegationIdempotencyPort,
+)
+from omnimarket.nodes.node_delegate_skill_orchestrator.ports.port_harness_delegation_dispatch import (
+    HarnessDelegationDispatch,
 )
 from omnimarket.nodes.node_delegate_skill_orchestrator.ports.port_runtime_delegation_dispatch import (
     ProtocolDelegationEventBus,
@@ -1110,11 +1121,37 @@ def _request_ticket_id(request: ModelDelegateSkillRequest) -> str | None:
     return value
 
 
+#: The delivery tag the workflow gateway stamps with the principal it authenticated for a command.
+GATEWAY_PRINCIPAL_TAG = "source_tenant_principal_id"
+
+
+def _delivery_principal_lane() -> str | None:
+    """The authenticated principal the gateway stamped on the bound delivery, as a lane; None when absent or not a lane token.
+
+    A gateway caller cannot name a lane (the delegate-skill payload schema allows four keys), so the principal the gateway
+    verified is the only attribution its runs have (OMN-23331).
+    """
+    delivery = current_dispatch_envelope()
+    if delivery is None:
+        return None
+    principal = delivery.metadata.tags.get(GATEWAY_PRINCIPAL_TAG)
+    if principal is None:
+        return None
+    lane = f"principal:{principal}"
+    if caller_lane_refusal(lane) is not None:
+        logger.warning(
+            "delegate-skill delivery principal is not a lane token: %s",
+            caller_lane_refusal(lane),
+        )
+        return None
+    return lane
+
+
 def _request_caller_lane(request: ModelDelegateSkillRequest) -> str | None:
-    """The lane the caller named in metadata, or None; never guess a lane."""
+    """The lane the caller named in metadata, else the delivery's authenticated principal, else None; never guess a lane."""
     value = request.metadata.get(DELEGATION_CALLER_LANE_METADATA_KEY)
     if value is None:
-        return None
+        return _delivery_principal_lane()
     refusal = caller_lane_refusal(value)
     if refusal is not None:
         logger.warning(
@@ -1544,7 +1581,19 @@ class HandlerDelegateSkill:
         *,
         dispatch_port: ProtocolDelegationDispatchPort | None = None,
         idempotency_port: ProtocolDelegationIdempotencyPort | None = None,
+        harness_overlay: ModelDelegationRoutingOverlay | None = None,
+        probe_admission: ProbeAdmission | None = None,
     ) -> None:
+        # OMN-18925: probe-provenance requests run through a per-check single
+        # flight behind lane work; organic requests are never gated.
+        self._probe_admission = (
+            probe_admission if probe_admission is not None else ProbeAdmission()
+        )
+        # OMN-26219: kept so a pin on a kind: harness backend can be published to the harness
+        # handler even when the runtime injected its own dispatch port (see _harness_route).
+        self._event_bus = event_bus
+        self._harness_overlay = harness_overlay
+        self._port_injected = dispatch_port is not None
         # OMN-18887: the correlation-keyed claim. Injected on the same terms as
         # the dispatch port and resolved by the same ports package, so this
         # handler owns a protocol rather than a database, and every one of the
@@ -1585,7 +1634,73 @@ class HandlerDelegateSkill:
 
             self._dispatch_port = select_delegation_dispatch_port(event_bus)
 
+    def _harness_route(
+        self, backend_id: str | None
+    ) -> HarnessDelegationDispatch | None:
+        """The harness dispatch for a pin the routing overlay declares a harness backend (OMN-26219).
+
+        The runtime auto-wiring injects its own dispatch port, which knows nothing of the
+        harness handler, so the pin has to be sent here, ahead of the injected port. Only an
+        injected port on a real broker bus takes this route: the port this handler selects
+        for itself already carries the harness branch, and an in-memory bus has no harness
+        handler consuming the command.
+        """
+        if backend_id is None or not self._port_injected or self._event_bus is None:
+            return None
+        from omnibase_core.event_bus.event_bus_inmemory import EventBusInmemory
+
+        if isinstance(self._event_bus, EventBusInmemory):
+            return None
+        from omnimarket.handlers.routing import routing_tiers_path as rtp
+        from omnimarket.nodes.node_delegate_skill_orchestrator.ports.port_runtime_delegation_dispatch import (
+            load_runtime_delegation_dispatch_config,
+        )
+
+        overlay = (
+            self._harness_overlay
+            if self._harness_overlay is not None
+            else rtp.load_delegation_routing_overlay()
+        )
+        try:
+            harness = HarnessDelegationDispatch(
+                event_bus=self._event_bus,
+                config=load_runtime_delegation_dispatch_config(),
+                overlay=overlay,
+            )
+        except ValueError:
+            # The node contract declares no harness-execute route: stay on the injected port.
+            return None
+        return harness if harness.admits(backend_id) else None
+
     async def _dispatch_and_build_terminal(
+        self, request: ModelDelegateSkillRequest
+    ) -> ModelDelegateSkillCompleted | ModelDelegateSkillFailed:
+        """Admit the request (OMN-18925), then dispatch it and build its terminal."""
+        verdict = self._probe_admission.admit(request)
+        if not verdict.admitted:
+            return ModelDelegateSkillFailed(
+                status="failed",
+                correlation_id=request.correlation_id,
+                task_type=request.task_type,
+                tenant_id=_request_tenant_id(request),
+                provenance=request.provenance,
+                error_message=(
+                    f"{PROBE_NOT_ADMITTED_PREFIX}: reason={verdict.reason}; "
+                    "a probe request runs once per check per minimum interval "
+                    "and never ahead of lane work, so no rung was run "
+                    "(OMN-18925)"
+                ),
+                terminal_failure_cause=(
+                    EnumDelegationTerminalFailureCause.REFUSED_BEFORE_DISPATCH
+                ),
+                attempts_count=0,
+            )
+        if is_probe(request):
+            return await self._dispatch_and_build_terminal_admitted(request)
+        with self._probe_admission.organic_flight():
+            return await self._dispatch_and_build_terminal_admitted(request)
+
+    async def _dispatch_and_build_terminal_admitted(
         self, request: ModelDelegateSkillRequest
     ) -> ModelDelegateSkillCompleted | ModelDelegateSkillFailed:
         """Dispatch, build the terminal, and stamp the request's attribution.
@@ -1818,8 +1933,20 @@ class HandlerDelegateSkill:
             # orphaning it, which matters because an abandoned dispatch keeps
             # the runtime port's correlation-scoped broker subscription open
             # and hands the same stall to the next record.
-            result = await asyncio.wait_for(
-                self._dispatch_port.dispatch(
+            harness = self._harness_route(request.backend_id)
+            if harness is not None and request.backend_id is not None:
+                dispatch_call: Awaitable[dict[str, object]] = harness.dispatch(
+                    prompt=request.prompt,
+                    task_type=request.task_type,
+                    correlation_id=request.correlation_id,
+                    wait=request.wait,
+                    execution_timeout_seconds=dispatch_execution_timeout_seconds,
+                    tenant_id=request.tenant_id,
+                    backend_id=request.backend_id,
+                    attribution=_request_attribution(request) or None,
+                )
+            else:
+                dispatch_call = self._dispatch_port.dispatch(
                     prompt=request.prompt,
                     task_type=request.task_type,
                     correlation_id=request.correlation_id,
@@ -1877,7 +2004,9 @@ class HandlerDelegateSkill:
                     **_terminal_measure_dispatch_kwargs(
                         request, queue_wait_ms, self._dispatch_port.dispatch
                     ),
-                ),
+                )
+            result = await asyncio.wait_for(
+                dispatch_call,
                 timeout=remaining_execution_ms / 1000.0 + wait_allowance_seconds,
             )
         except asyncio.CancelledError:

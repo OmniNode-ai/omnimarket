@@ -25,6 +25,7 @@ from omnimarket.handlers.overlay_store.store_backend_registry import (
 from omnimarket.handlers.overlay_store.store_wiring import (
     KIND_INPUT,
     build_overlay_store,
+    environ_secrets,
 )
 
 PROVISION_NODE = "node_settings_store_provision_effect"
@@ -49,17 +50,22 @@ def resolve_declared_overlay_store(
     environ: Mapping[str, str],
     *,
     backends: Mapping[str, ProtocolStoreBackend] | None = None,
+    bootstrap_overlay: bool = True,
 ) -> ProtocolOverlayStore | None:
-    """The store the declared source names, or None when the process declares none."""
+    """The store the declared source names, or None when the process declares none.
+
+    ``bootstrap_overlay=False`` (the customer-path read, OMN-27465) names the store from the process's own inputs alone and
+    never opens an overlay root to find the bootstrap file.
+    """
     inputs = dict(environ)
-    if not inputs.get(KIND_INPUT, "").strip():
+    if bootstrap_overlay and not inputs.get(KIND_INPUT, "").strip():
         inputs = {**_declared_bootstrap_inputs(environ), **environ}
     if not inputs.get(KIND_INPUT, "").strip():
         return None
     return build_overlay_store(
         inputs,
         backends=backends,
-        fetch_secrets=lambda names: {name: environ.get(name, "") for name in names},
+        fetch_secrets=environ_secrets(environ),
     )
 
 

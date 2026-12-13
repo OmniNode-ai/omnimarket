@@ -6,11 +6,13 @@ The script is the node's output for packages/omninode-onex/installer.json, or th
 file named by ONEX_TEST_INSTALL_SCRIPT when a workflow rendered it already.
 
 Every case pipes the script into bash, as `curl -fsSL .../install.sh | bash`
-does, so nothing may depend on the script having a file path.
+does, so nothing may depend on the script having a file path. Since amendment 6
+(2026-12-08) the script pins no onex version: it reads the latest from the
+package index, so each offline case names a local index (``_index``).
 
 Failure modes each test catches: a syntax construct the macOS Bash 3.2 cannot
-parse; the script pinning a package version the package does not have, or a
-uv target without a checksum; a platform mapped to the wrong uv build, or an
+parse; the script pinning an onex version, which it reads from the package
+index instead, or a uv target without a checksum; a platform mapped to the wrong uv build, or an
 unsupported one accepted; a missing tool reported late or not at all; a uv
 download that is run although its sha256 differs; a launcher another tool owns
 being overwritten; and (opt-in, real network) a clean install, reinstall or
@@ -92,10 +94,13 @@ def _stub(directory: Path, name: str, body: str) -> None:
 
 
 def _run(
-    env: dict[str, str], script: str | None = None, timeout: int = 120
+    env: dict[str, str],
+    script: str | None = None,
+    timeout: int = 120,
+    args: tuple[str, ...] = (),
 ) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        ["/bin/bash"],
+        ["/bin/bash", "-s", "--", *args],
         input=script if script is not None else SCRIPT_TEXT,
         env=env,
         capture_output=True,
@@ -103,6 +108,19 @@ def _run(
         check=False,
         timeout=timeout,
     )
+
+
+def _index(root: Path, version: str) -> str:
+    """A local package index whose latest omninode-onex is ``version``."""
+    package = root / "index" / "omninode-onex"
+    package.mkdir(parents=True, exist_ok=True)
+    (package / "json").write_text(json.dumps({"info": {"version": version}}))
+    return (root / "index").as_uri()
+
+
+def _project_version() -> str:
+    with (PACKAGE_DIR / "pyproject.toml").open("rb") as stream:
+        return str(tomllib.load(stream)["project"]["version"])
 
 
 def _script_value(name: str) -> str:
@@ -150,10 +168,10 @@ def test_shellcheck_is_clean() -> None:
 
 
 @pytest.mark.unit
-def test_pins_match_the_package_and_every_target_has_a_checksum() -> None:
-    with (PACKAGE_DIR / "pyproject.toml").open("rb") as stream:
-        version = tomllib.load(stream)["project"]["version"]
-    assert _script_value("ONEX_VERSION") == version
+def test_pins_no_onex_version_and_every_target_has_a_checksum() -> None:
+    # Amended 2026-12-08 (amendment 6, AC28): the latest comes from the index.
+    assert _script_value("ONEX_VERSION") == ""
+    assert _script_value("INDEX_DEFAULT_URL") == "https://pypi.org/pypi"
     assert _script_value("ONEX_PACKAGE") == "omninode-onex"
     text = SCRIPT_TEXT
     for target in TARGETS:
@@ -256,8 +274,12 @@ def test_help_works_when_piped(tmp_path: Path) -> None:
         timeout=60,
     )
     assert result.returncode == 0, result.stderr
-    assert "curl -fsSL https://omninode.ai/install.sh | bash" in result.stdout
-    assert f"omninode-onex {_script_value('ONEX_VERSION')}" in result.stdout
+    # Amended 2026-12-08 (amendment 6, AC30): the opencode-style help.
+    assert result.stdout.startswith("onex Installer\n"), result.stdout
+    assert (
+        "curl -fsSL https://dev.omninode.ai/install.sh | bash -s -- --version 0.0.3"
+        in result.stdout
+    )
 
 
 @pytest.mark.unit
@@ -300,12 +322,51 @@ def test_uv_with_a_wrong_checksum_is_never_installed(tmp_path: Path) -> None:
             "HOME": str(home),
             "PATH": str(tools),
             "ONEX_INSTALL_UV_BASE_URL": (tmp_path / "release").as_uri(),
+            "ONEX_INSTALL_INDEX_URL": _index(tmp_path, "0.0.3"),
         }
     )
     assert result.returncode == 1, result.stderr
     assert "does not match its published sha256" in result.stderr
     assert not (home / ".local" / "share" / "omninode" / "uv" / "uv").exists()
     assert not (home / "fake-uv-ran").exists()
+
+
+@pytest.mark.unit
+def test_a_uv_that_cannot_report_its_version_is_skipped(tmp_path: Path) -> None:
+    """A uv on PATH whose --version fails is passed over, not fatal (OMN-25070 AC4).
+
+    Before the fix the installer's pipefail ended it with exit 127 and no
+    message. Now it fetches its own uv: here a local archive whose sha256 is
+    wrong, so reaching the checksum refusal proves the broken uv was skipped.
+    """
+    target = _native_target()
+    if target == "x86_64-apple-darwin":
+        pytest.skip(
+            "Intel Macs are not supported yet; the installer refuses before this step"
+        )
+    release = tmp_path / "release" / _script_value("UV_VERSION")
+    payload = tmp_path / "payload" / f"uv-{target}"
+    payload.mkdir(parents=True)
+    (payload / "uv").write_text("#!/bin/sh\nexit 0\n")
+    (payload / "uv").chmod(0o755)
+    release.mkdir(parents=True)
+    with tarfile.open(release / f"uv-{target}.tar.gz", "w:gz") as archive:
+        archive.add(payload, arcname=f"uv-{target}")
+    home = tmp_path / "home"
+    home.mkdir()
+    broken = tmp_path / "broken"
+    _stub(broken, "uv", "exit 127")
+    tools = _toolbox(tmp_path / "tools")
+    result = _run(
+        {
+            "HOME": str(home),
+            "PATH": f"{broken}{os.pathsep}{tools}",
+            "ONEX_INSTALL_UV_BASE_URL": (tmp_path / "release").as_uri(),
+            "ONEX_INSTALL_INDEX_URL": _index(tmp_path, "0.0.3"),
+        }
+    )
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "does not match its published sha256" in result.stderr
 
 
 @pytest.mark.unit
@@ -332,6 +393,7 @@ def test_a_launcher_another_tool_owns_is_left_alone(tmp_path: Path) -> None:
             "PATH": str(tools),
             "UV_TOOL_DIR": str(tmp_path / "tool-envs"),
             "UV_TOOL_BIN_DIR": str(bin_dir),
+            "ONEX_INSTALL_INDEX_URL": _index(tmp_path, "0.0.3"),
         }
     )
     assert result.returncode == 1, result.stderr
@@ -341,14 +403,72 @@ def test_a_launcher_another_tool_owns_is_left_alone(tmp_path: Path) -> None:
     assert not (bin_dir / "omni-agent").exists()
 
 
+@pytest.mark.unit
+@pytest.mark.parametrize("foreign_first", [True, False])
+def test_only_a_foreign_launcher_that_shadows_the_install_is_refused(
+    tmp_path: Path, foreign_first: bool
+) -> None:
+    """A foreign onex before uv's bin directory on PATH hides the install, so the
+    installer refuses and names it; one after it cannot, so the install goes on."""
+    if _native_target() == "x86_64-apple-darwin":
+        pytest.skip("Intel Macs are not supported yet; the installer refuses first")
+    tools = _toolbox(tmp_path / "tools")
+    _stub(
+        tools,
+        "uv",
+        r"""
+case "$1 ${2:-}" in
+    "--version ") echo "uv 0.13.8" ;;
+    "tool dir") echo "$UV_TOOL_BIN_DIR" ;;
+    "tool list") ;;
+    "tool install")
+        printf '#!/bin/sh\necho installed-onex\n' > "$UV_TOOL_BIN_DIR/onex"
+        chmod +x "$UV_TOOL_BIN_DIR/onex"
+        ;;
+    *) exit 2 ;;
+esac
+""",
+    )
+    home, bin_dir = tmp_path / "home", tmp_path / "uv-bin"
+    home.mkdir()
+    bin_dir.mkdir()
+    foreign = tmp_path / "foreign tools"
+    _stub(foreign, "onex", "echo foreign-onex")
+    before = (foreign / "onex").read_bytes()
+    launchers = (foreign, bin_dir) if foreign_first else (bin_dir, foreign)
+
+    result = _run(
+        {
+            "HOME": str(home),
+            "PATH": os.pathsep.join(str(path) for path in (*launchers, tools)),
+            "UV_TOOL_BIN_DIR": str(bin_dir),
+            "TMPDIR": str(tmp_path),
+            "ONEX_INSTALL_INDEX_URL": _index(tmp_path, "0.0.3"),
+        }
+    )
+
+    assert (foreign / "onex").read_bytes() == before
+    if foreign_first:
+        assert result.returncode == 1, result.stderr
+        assert str(foreign / "onex") in result.stderr
+        assert "would hide the one installed here" in result.stderr
+        assert not (bin_dir / "onex").exists()
+    else:
+        # The stand-in uv has no tool environment, so the installer's last
+        # checks fail; what matters is that it got past the PATH check and ran
+        # the install, which is when the stand-in writes onex.
+        assert "would hide the one installed here" not in result.stderr, result.stderr
+        assert (bin_dir / "onex").is_file(), result.stderr
+
+
 @pytest.mark.e2e
 @pytest.mark.release_proof
 def test_install_reinstall_and_upgrade_for_real(tmp_path: Path) -> None:
-    """Real network: pinned uv from GitHub, packages from PyPI.
+    """Real network: pinned uv from Astral's mirror, packages from PyPI.
 
     Opt in with ONEX_TEST_ONEX_WHEEL, the built omninode-onex wheel at the
-    script's pinned version; until that version is on PyPI the installer finds
-    it through ONEX_INSTALL_FIND_LINKS. No uv is on PATH, so the installer
+    package's version, which is asked for with --version; until that version is
+    on PyPI the installer finds it through ONEX_INSTALL_FIND_LINKS. No uv is on PATH, so the installer
     downloads and verifies its own.
     """
     supplied = os.environ.get("ONEX_TEST_ONEX_WHEEL")
@@ -370,21 +490,24 @@ def test_install_reinstall_and_upgrade_for_real(tmp_path: Path) -> None:
         "ONEX_INSTALL_FIND_LINKS": str(wheel.parent),
     }
     bin_dir = home / ".local" / "bin"
+    current = _project_version()
 
-    first = _run(env, timeout=1800)
-    assert first.returncode == 0, first.stderr
-    assert "checksum verified" in first.stderr
+    first = _run(env, timeout=1800, args=("--version", current))
+    assert first.returncode == 0, first.stdout + first.stderr
+    assert "checksum verified" in (home / ".onex" / "install.log").read_text()
     assert {p.name for p in bin_dir.iterdir()} == {"onex"}
-    assert "is not on your PATH yet" in first.stderr
+    assert "Successfully added onex to $PATH in ~/.bashrc" in first.stdout or (
+        "Successfully added onex to $PATH in ~/.bash_profile" in first.stdout
+    )
 
-    again = _run(env, timeout=1800)
-    assert again.returncode == 0, again.stderr
+    again = _run(env, timeout=1800, args=("--version", current))
+    assert again.returncode == 0, again.stdout + again.stderr
+    assert f"Version {current} already installed" in again.stdout
     assert {p.name for p in bin_dir.iterdir()} == {"onex"}
 
     uv_bin = shutil.which("uv")
     if uv_bin is None:
         pytest.skip("building the upgrade wheel needs uv on PATH")
-    current = _script_value("ONEX_VERSION")
     # Bump the trailing number: 0.0.2 -> 0.0.3, 0.0.1.post1 -> 0.0.1.post2.
     trailing = re.search(r"(\d+)$", current)
     assert trailing, current
@@ -410,12 +533,14 @@ def test_install_reinstall_and_upgrade_for_real(tmp_path: Path) -> None:
     for sibling in wheel.parent.glob("*.whl"):
         if not sibling.name.startswith("omninode_onex-"):
             shutil.copy2(sibling, wheels / sibling.name)
-    newer_script = SCRIPT_TEXT.replace(
-        f'ONEX_VERSION="{current}"', f'ONEX_VERSION="{newer}"'
+    upgraded = _run(
+        {**env, "ONEX_INSTALL_FIND_LINKS": str(wheels)},
+        timeout=1800,
+        args=("--version", newer),
     )
-    upgraded = _run({**env, "ONEX_INSTALL_FIND_LINKS": str(wheels)}, newer_script, 1800)
-    assert upgraded.returncode == 0, upgraded.stderr
-    assert f"omninode-onex=={newer}" in upgraded.stderr
+    assert upgraded.returncode == 0, upgraded.stdout + upgraded.stderr
+    assert f"Updated to onex {newer}" in upgraded.stdout
+    assert f"omninode-onex=={newer}" in (home / ".onex" / "install.log").read_text()
     assert {p.name for p in bin_dir.iterdir()} == {"onex"}
 
 
@@ -446,6 +571,61 @@ def _build_customer_wheel(
 class _QuietIndex(SimpleHTTPRequestHandler):
     def log_message(self, format: str, *args: object) -> None:
         return None
+
+
+# Saves a test sign-in, valid for an hour, with the installed onex's own store,
+# the way onex login saves one. It runs in the installed Python because the
+# sign-in code needs packages this test's own environment does not carry.
+_STORE_TEST_SIGN_IN = """
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+import sys
+
+from pydantic import SecretStr
+
+from omnimarket.nodes.node_onex_sign_in_effect.handlers.sign_in_environments import (
+    load_sign_in_environments,
+)
+from omnimarket.nodes.node_onex_sign_in_effect.handlers.sign_in_session_store import (
+    StoreSignInSession,
+)
+from omnimarket.nodes.node_onex_sign_in_effect.models.model_sign_in_session import (
+    ModelSignInSession,
+)
+
+default, environments = load_sign_in_environments()
+env = environments[default]
+StoreSignInSession(onex_home=Path(sys.argv[1])).save(
+    ModelSignInSession(
+        environment=env.name,
+        issuer=env.issuer,
+        client_id=env.client_id,
+        email="fixture@example.test",
+        subject="fixture-subject",
+        token_endpoint=env.issuer + "/protocol/openid-connect/token",
+        revocation_endpoint=env.issuer + "/protocol/openid-connect/revoke",
+        access_token=SecretStr("fixture-access"),
+        refresh_token=SecretStr("fixture-refresh"),
+        access_expires_at=datetime.now(UTC) + timedelta(hours=1),
+    )
+)
+"""
+
+
+def _store_test_sign_in(tool_python: Path, home: Path, env: dict[str, str]) -> None:
+    """A stored test sign-in in this HOME, saved by the installed onex's Python."""
+    assert tool_python.is_file(), f"no installed Python at {tool_python}"
+    done = subprocess.run(
+        [str(tool_python), "-c", _STORE_TEST_SIGN_IN, str(home / ".onex")],
+        env=env,
+        cwd=home,
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=120,
+    )
+    assert done.returncode == 0, done.stdout + done.stderr
 
 
 @pytest.mark.e2e
@@ -489,10 +669,8 @@ def test_onex_update_for_real(tmp_path: Path) -> None:
         "SHELL": "/bin/bash",
         "ONEX_INSTALL_FIND_LINKS": str(wheels),
     }
-    current = _script_value("ONEX_VERSION")
-    script = SCRIPT_TEXT.replace(f'ONEX_VERSION="{current}"', f'ONEX_VERSION="{old}"')
-    installed = _run(env, script, 1800)
-    assert installed.returncode == 0, installed.stderr
+    installed = _run(env, timeout=1800, args=("--version", old))
+    assert installed.returncode == 0, installed.stdout + installed.stderr
     assert (data / "omninode" / "uv" / "uv").is_file(), installed.stderr
     assert not (home / ".local" / "share" / "omninode").exists()
     onex = home / "custom" / "bin" / "onex"
@@ -516,6 +694,11 @@ def test_onex_update_for_real(tmp_path: Path) -> None:
         return int(json.loads(record.read_text(encoding="utf-8"))["pid"])
 
     before_version = onex_run("--version").stdout.strip()
+    # Every onex command needs a sign-in (amendment 8), so a stored test
+    # sign-in goes into this HOME first, the way onex login stores one.
+    _store_test_sign_in(
+        data / "uv" / "tools" / "omninode-onex" / "bin" / "python", home, env
+    )
     for args in (("local", "init"), ("dashboard", "start")):
         done = onex_run(*args)
         assert done.returncode == 0, (args, done.stdout, done.stderr)
@@ -552,11 +735,12 @@ def test_onex_update_for_real(tmp_path: Path) -> None:
             server.shutdown()
             server.server_close()
         assert updated.returncode == 0, (updated.stdout, updated.stderr)
-        assert f"omninode-onex  {old} -> {new}" in updated.stdout
-        assert f"onex is now {new}" in updated.stdout
+        # Amended 2026-12-08 (amendment 6, AC32): the installer's look.
+        assert f"Installed version: onex {old}." in updated.stdout
+        assert f"Updated to onex {new}. Your settings and login stay." in updated.stdout
         assert "dashboard was restarted" in updated.stdout, updated.stderr
         assert again.returncode == 0, again.stderr
-        assert f"onex {new} is up to date" in again.stdout
+        assert f"Version {new} already installed" in again.stdout
         after_version = onex_run("--version").stdout.strip()
         assert new in after_version, after_version
         new_pid = dashboard_pid()
@@ -590,15 +774,15 @@ def test_onex_update_for_real(tmp_path: Path) -> None:
 
 
 @pytest.mark.unit
-def test_the_last_line_sends_the_customer_to_the_tui() -> None:
-    """A customer lands in the TUI: bare `onex` in a terminal opens it, and /config sets up a model."""
+def test_the_last_line_sends_the_customer_to_the_docs() -> None:
+    """Amended 2026-12-08 (amendment 6, AC25): the install ends on the docs
+    address from installer.json, after `onex` is named as the way to start."""
+    docs = json.loads(INSTALLER_REQUEST.read_text(encoding="utf-8"))["docs_url"]
+    assert _script_value("DOCS_URL") == docs
     last = [
         line
         for line in SCRIPT_TEXT.splitlines()
-        if line.strip().startswith('say "Done.')
+        if "For more information visit" in line
     ]
-    assert len(last) == 1, last
-    # Amended 2026-12-06 (OMN-26620, customer E2E: the product is "onex" in lowercase).
-    assert "Run 'onex' to open onex" in last[0]
-    assert "ONEX" not in last[0]
-    assert "/config" in last[0]
+    assert last == ['    out "For more information visit $DOCS_URL"'], last
+    assert "# Sign in and start" in SCRIPT_TEXT

@@ -4,6 +4,7 @@ title: The lane priority contract reads delegation check results, so a lane on a
 summary: node_lab_placement_compute's priority block declares red_checks (the delegation checks that count, the class a red one takes, and the ordered sources its result is read from); HandlerLabLanePriority resolves a lane whose ticket text or brief names a red declared check to that class, reports an unread or unreadable result and never reads it as green; the lab fill places a row naming a red check before every other row and reports a red check no row names.
 is_seam_ticket: false
 interface_change: false
+delivers: [AC1, AC2, AC3, AC4, AC5]
 interfaces_touched: []
 requirements:
 - id: req-omn26624-red-check-priority
@@ -80,3 +81,12 @@ dod_evidence:
   checks:
   - check_type: command
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26624 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lab_placement_compute/test_red_check_priority.py tests/nodes/node_lab_fill_effect/test_red_check_order_lab_fill.py -q --no-cov
+- id: dod-omn26624-ac3-fill-order-and-narrowed-selection
+  description: 'AC3: the lab fill red-check order holds with the placement contract declaring only the lab-work runner as its caller, and the remote-lane placement change still selects a narrowed test set (test_red_check_order_lab_fill.py, test_pr_code_change_is_narrowed)'
+  source: manual
+  binds_ac:
+  - AC3
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_lab_fill_effect/test_red_check_order_lab_fill.py tests/ci/test_queue_run_once_omn19998.py -k "red_check or narrowed" -q -n 0 --no-cov -p no:cacheprovider -p no:randomly
+    cwd: .

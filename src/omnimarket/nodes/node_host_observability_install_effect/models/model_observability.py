@@ -33,6 +33,8 @@ class ModelObservabilityInstallRequest(_Frozen):
     mode: Mode
     overlay_file: str = ""
     hosts_file: str = ""
+    # A readback with publish also puts its result on the bus when the overlay declares where.
+    publish: bool = False
 
 
 class ModelObservabilityInstallResult(_Frozen):

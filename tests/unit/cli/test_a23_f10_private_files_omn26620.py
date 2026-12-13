@@ -34,7 +34,7 @@ __all__ = ["fake"]
 
 def _run(home: Path, *args: str, stdin: str = "") -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        [ONEX, *args],
+        [*ONEX, *args],
         input=stdin,
         capture_output=True,
         text=True,

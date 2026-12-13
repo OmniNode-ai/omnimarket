@@ -29,12 +29,6 @@ import pytest
 import yaml
 
 from omnimarket.handlers.ledger_row_grammar import GOVERNED_LEDGER_NAMES
-from omnimarket.handlers.work_ledger_db_flip import (
-    SERVE_MODE_OVERLAY_ID,
-    ReducerBusJudge,
-    load_serve_mode,
-)
-from omnimarket.handlers.work_ledger_row_event_journal import events_for_rows
 from omnimarket.models.work_ledger_append import (
     EnumLedgerAppendMode,
     ModelBusAppend,
@@ -47,6 +41,14 @@ from omnimarket.nodes.node_work_ledger_append_effect import (
 from omnimarket.nodes.node_work_ledger_append_effect.adapters import (
     InMemoryBusLedgerJudge,
     InMemoryBusLedgerStore,
+)
+from omnimarket.nodes.node_work_ledger_append_effect.adapters.database_flip import (
+    SERVE_MODE_OVERLAY_ID,
+    ReducerBusJudge,
+    load_serve_mode,
+)
+from omnimarket.nodes.node_work_ledger_append_effect.adapters.row_event_journal import (
+    events_for_rows,
 )
 from omnimarket.nodes.node_work_ledger_append_effect.handlers import LedgerFlipFence
 from omnimarket.nodes.node_work_ledger_append_effect.protocols import (
@@ -107,7 +109,9 @@ def _serve(
     )
     if judge is not None:
         handler.bind_bus(
-            store if store is not None else InMemoryBusLedgerStore(head=594929),
+            store
+            if store is not None
+            else InMemoryBusLedgerStore(head=594929, head_row=PRIOR),
             judge,
             sink,
         )
@@ -140,7 +144,7 @@ def test_a_refused_command_is_refused_on_the_database_and_nothing_lands(
 ) -> None:
     path = _ledger(tmp_path)
     runner = _FileJudge(path)
-    store = InMemoryBusLedgerStore(head=10)
+    store = InMemoryBusLedgerStore(head=10, head_row=PRIOR)
     judge = InMemoryBusLedgerJudge(refuse="OMN-18258 ruling guard rejected append")
     serve = _serve(path, runner, judge=judge, store=store)
     assert serve.flip_to_bus(drain_timeout_s=1).flipped is True
@@ -244,7 +248,10 @@ def test_the_row_events_match_the_file_judges_emit() -> None:
     rows = f"{STATUS} | req=00000000-0000-4000-8000-000000000002\n  a continuation\n"
     events = events_for_rows(rows, first_seq=594930, source="work-ledger-serve")
 
-    assert len(events) == 1
+    assert [e.event_type for e in events] == [
+        "work.ledger.status",
+        "work.ledger.row_accepted",
+    ]
     event = events[0]
     body = json.loads(event.payload_json)
     raw = rows.strip()

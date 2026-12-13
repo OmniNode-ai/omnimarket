@@ -67,6 +67,15 @@ class WorkLedgerReadError(RuntimeError):
     """A failed database read, its message already redacted and type-prefixed."""
 
 
+class WorkLedgerRowBoundError(RuntimeError):
+    """A rows read whose store count is over the declared row bound (OMN-27462)."""
+
+    def __init__(self, *, bound: int, store_rows: int) -> None:
+        super().__init__(f"{store_rows} rows over the bound of {bound}")
+        self.bound = bound
+        self.store_rows = store_rows
+
+
 class ProtocolWorkLedgerQueryReader(Protocol):
     """Read rows, daily parity receipts and projection freshness."""
 
@@ -127,6 +136,52 @@ class ProtocolWorkLedgerAppendedRowReader(Protocol):
         contains: str | None,
         term: str | None = None,
     ) -> tuple[ModelWorkLedgerRowRecord, ...]: ...
+
+
+@runtime_checkable
+class ProtocolWorkLedgerNewestRowReader(Protocol):
+    """Read only the newest ``limit`` rows of a window, in the window's row order (OMN-27234).
+
+    A rows query that names a limit and narrows by nothing else needs no more than those rows;
+    reading the whole window to cut its tail held the one partition behind every other read.
+    """
+
+    def read_newest_rows(
+        self, *, since: datetime | None, until: datetime, limit: int
+    ) -> tuple[ModelWorkLedgerRowRecord, ...]: ...
+
+
+@runtime_checkable
+class ProtocolWorkLedgerNarrowedNewestRowReader(Protocol):
+    """Read the newest ``limit`` rows of a window that match a narrowing, and count them up to a bound (OMN-27462).
+
+    ``kinds`` keeps those row types; every string of ``contains`` must appear in the row's text;
+    ``term`` keeps rows whose text holds it ignoring case. The narrowing is a superset of what the
+    handler keeps, so the handler still applies its own filters. ``count_rows_up_to`` counts the
+    narrowed window but stops at ``stop`` rows, so a count is never more than ``stop``.
+    """
+
+    def read_newest_rows_matching(
+        self,
+        *,
+        since: datetime | None,
+        until: datetime,
+        limit: int,
+        kinds: tuple[str, ...],
+        contains: tuple[str, ...],
+        term: str | None = None,
+    ) -> tuple[ModelWorkLedgerRowRecord, ...]: ...
+
+    def count_rows_up_to(
+        self,
+        *,
+        since: datetime | None,
+        until: datetime,
+        kinds: tuple[str, ...],
+        contains: tuple[str, ...],
+        term: str | None,
+        stop: int,
+    ) -> int: ...
 
 
 @runtime_checkable
@@ -457,6 +512,96 @@ class PostgresWorkLedgerQueryReader:
                 strict=True,
             )
         )
+
+    def read_newest_rows(
+        self, *, since: datetime | None, until: datetime, limit: int
+    ) -> tuple[ModelWorkLedgerRowRecord, ...]:
+        """The newest ``limit`` rows of the window, oldest first: the store cuts the tail, not the handler."""
+        columns = "row_id, row_ts, row_type, row_lane, raw_row, source, projected_at, ledger_seq, legacy_ordinal"
+        clauses = ["row_ts <= %s"]
+        params: list[object] = [until]
+        if since is not None:
+            clauses.insert(0, "row_ts >= %s")
+            params.insert(0, since)
+        params.append(limit)
+        rows = self._query(
+            f"SELECT * FROM (SELECT {columns} FROM {{relation}} WHERE "
+            + " AND ".join(clauses)
+            + " ORDER BY row_ts DESC, projected_at DESC, row_id DESC LIMIT %s) newest "
+            "ORDER BY row_ts, projected_at, row_id",
+            tuple(params),
+        )
+        return tuple(
+            record.model_copy(update={"ledger_seq": seq, "legacy_ordinal": ordinal})
+            for record, (seq, ordinal) in zip(
+                self._records([row[:7] for row in rows]),
+                [(row[7], row[8]) for row in rows],
+                strict=True,
+            )
+        )
+
+    @staticmethod
+    def _narrow_clauses(
+        since: datetime | None,
+        until: datetime,
+        kinds: tuple[str, ...],
+        contains: tuple[str, ...],
+        term: str | None,
+    ) -> tuple[str, list[object]]:
+        clauses = ["row_ts <= %s"]
+        params: list[object] = [until]
+        if since is not None:
+            clauses.insert(0, "row_ts >= %s")
+            params.insert(0, since)
+        if kinds:
+            clauses.append("row_type = ANY(%s)")
+            params.append(list(kinds))
+        for text in contains:
+            clauses.append("strpos(raw_row, %s) > 0")
+            params.append(text)
+        if term:
+            clauses.append("position(lower(%s) in lower(raw_row)) > 0")
+            params.append(term)
+        return " AND ".join(clauses), params
+
+    def read_newest_rows_matching(
+        self,
+        *,
+        since: datetime | None,
+        until: datetime,
+        limit: int,
+        kinds: tuple[str, ...],
+        contains: tuple[str, ...],
+        term: str | None = None,
+    ) -> tuple[ModelWorkLedgerRowRecord, ...]:
+        """The newest ``limit`` narrowed rows of the window, oldest first: the store cuts the tail (OMN-27462)."""
+        where, params = self._narrow_clauses(since, until, kinds, contains, term)
+        rows = self._query(
+            "SELECT * FROM (SELECT row_id, row_ts, row_type, row_lane, raw_row, source, projected_at "
+            f"FROM {{relation}} WHERE {where} "
+            "ORDER BY row_ts DESC, projected_at DESC, row_id DESC LIMIT %s) newest "
+            "ORDER BY row_ts, projected_at, row_id",
+            (*params, limit),
+        )
+        return self._records(rows)
+
+    def count_rows_up_to(
+        self,
+        *,
+        since: datetime | None,
+        until: datetime,
+        kinds: tuple[str, ...],
+        contains: tuple[str, ...],
+        term: str | None,
+        stop: int,
+    ) -> int:
+        """The narrowed window's row count, read no further than ``stop`` rows."""
+        where, params = self._narrow_clauses(since, until, kinds, contains, term)
+        rows = self._query(
+            f"SELECT count(*) FROM (SELECT 1 FROM {{relation}} WHERE {where} LIMIT %s) bounded",
+            (*params, stop),
+        )
+        return int(rows[0][0])
 
     def read_rows_matching(
         self,

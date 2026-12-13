@@ -43,7 +43,7 @@ output_model:
   name: "ModelLaneWorkStepCompleted"
   module: "omnimarket.nodes.node_lane_work_orchestrator.models.model_lane_work_step_completed"
   description: "The step reply: workflow id, new state, receipt id and the next action."
-# The orchestrator loads its settings through load_orchestrator_overlay, whose bootstrap source is overlay.example.yaml; the settings store row replaces it when the store holds one. Every setting has its tested value in that file except the worker_start host facts (commit_sha and four host paths), which only the settings store holds, so the overlay is optional for the node to load (overlay.required false) and a start without them is refused with worker_start_unset.
+# The orchestrator loads its settings through load_orchestrator_overlay, whose bootstrap source is overlay.example.yaml; the settings store row replaces it when the store holds one. Of the worker_start host paths only pool_snapshot_path is declared there as a default; settings.sketch.yaml names each key, its default and where the real value lives. The settings with no default are commit_sha, start_overlay_path, ledger_path and brief_path (an absolute directory the brief writer writes under), which only the settings store holds, so the overlay is optional for the node to load (overlay.required false) and a start without it is refused with worker_start_unset.
 overlay:
   required: false
 

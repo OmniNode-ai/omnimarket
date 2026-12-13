@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shlex
 import subprocess
 import sys
@@ -53,6 +54,7 @@ with (state / "uv.dirs").open("a") as dirs:
     dirs.write(os.environ.get("UV_TOOL_BIN_DIR", "-") + "\\n")
 with (state / "uv.log").open("a") as log:
     log.write("\\t".join(sys.argv[1:]) + "\\n")
+print("Resolved 3 packages in 9ms", file=sys.stderr)
 if (state / "uv.fails").exists():
     sys.exit(2)
 if not (state / "uv.noop").exists():
@@ -232,15 +234,19 @@ def machine(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Machine
 
 
 def test_an_update_shows_what_changes_and_keeps_settings(machine: Machine) -> None:
+    # Amended 2026-12-08 (amendment 6, AC32): the package list moved from the
+    # screen to ~/.onex/install.log, as in the installer.
     result = machine.run()
     assert result.exit_code == 0, result.output
-    assert f"omninode-onex    {OLD} -> {NEW}" in result.output
-    assert "omnimarket       0.4.333 -> 0.4.340" in result.output
-    assert "omninode-claude  new -> 0.28.0" in result.output
-    assert "omnibase-core" not in result.output  # unchanged
-    assert "requests" not in result.output  # not a pin
+    log = (machine.home / ".onex" / "install.log").read_text()
+    assert f"omninode-onex    {OLD} -> {NEW}" in log
+    assert "omnimarket       0.4.333 -> 0.4.340" in log
+    assert "omninode-claude  new -> 0.28.0" in log
+    assert "omnibase-core " not in log  # unchanged
+    assert "requests" not in log  # not a pin
+    assert "omnimarket" not in result.output
     assert "Your settings and login stay" in result.output
-    assert f"onex is now {NEW}" in result.output
+    assert f"Updated to onex {NEW}." in result.output
     assert machine.log("uv.log") == [
         "\t".join(
             [
@@ -260,10 +266,10 @@ def test_an_update_shows_what_changes_and_keeps_settings(machine: Machine) -> No
 @pytest.mark.parametrize(
     ("latest", "args", "said"),
     [
-        (OLD, (), "is up to date"),
+        (OLD, (), f"Version {OLD} already installed"),
         ("0.0.1.post1", (), "is newer than"),
         (NEW, ("--to", "0.0.1"), "is newer than"),
-        (NEW, ("--check",), f"{OLD} -> {NEW}"),
+        (NEW, ("--check",), "Run onex update to update."),
     ],
 )
 def test_nothing_is_installed(
@@ -284,8 +290,39 @@ def test_a_person_is_asked_before_the_update(
     monkeypatch.setattr(update_cli, "_a_person_is_there", lambda: True)
     result = machine.run(stdin=answer)
     assert result.exit_code == 0, result.output
-    assert "Update now?" in result.output
+    assert f"Update to onex {NEW}? [Y/n]" in result.output
     assert len(machine.log("uv.log")) == installs
+
+
+class _Terminal:
+    """A stream that says it is a terminal."""
+
+    def isatty(self) -> bool:
+        return True
+
+
+@pytest.mark.parametrize(
+    ("term", "asks"),
+    [("xterm-256color", True), ("dumb", False), ("DUMB", False)],
+)
+def test_a_dumb_terminal_is_no_terminal(
+    monkeypatch: pytest.MonkeyPatch, term: str, asks: bool
+) -> None:
+    """TERM=dumb cannot show a question, so it is treated as no terminal at all,
+    the same as when stdin is not a terminal (OMN-25070 0.0.4, item B2)."""
+    monkeypatch.setattr(sys, "stdin", _Terminal())
+    monkeypatch.setattr(sys, "stdout", _Terminal())
+    monkeypatch.setenv("TERM", term)
+    assert update_cli._a_person_is_there() is asks
+
+
+def test_a_missing_term_still_asks_in_a_terminal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(sys, "stdin", _Terminal())
+    monkeypatch.setattr(sys, "stdout", _Terminal())
+    monkeypatch.delenv("TERM", raising=False)
+    assert update_cli._a_person_is_there() is True
 
 
 @pytest.mark.parametrize("answer", [None, "<html>", '{"info": {}}'])
@@ -314,7 +351,7 @@ def test_an_onex_the_installer_did_not_install_is_left_alone(
     result = machine.run()
     assert result.exit_code == 1, result.output
     assert "was not installed by the onex installer" in result.output
-    assert "curl -fsSL https://omninode.ai/install.sh | bash" in result.output
+    assert "curl -fsSL https://dev.omninode.ai/install.sh | bash" in result.output
     assert machine.log("uv.log") == []
 
 
@@ -324,6 +361,8 @@ def test_without_uv_the_installer_is_named(machine: Machine) -> None:
     assert result.exit_code == 1, result.output
     assert "uv was not found" in result.output
     assert "install.sh" in result.output
+    # uv never ran, so there is no install.log to send anyone to.
+    assert "Details:" not in result.output
     assert machine.installed() == OLD
 
 
@@ -359,12 +398,16 @@ def test_a_failed_install_says_what_is_still_installed(machine: Machine) -> None
     result = machine.run()
     assert result.exit_code == 1, result.output
     assert f"onex {OLD} is still installed" in result.output
-    assert "onex is now" not in result.output
+    assert "Updated to" not in result.output
 
 
 @pytest.mark.parametrize(
     ("fault", "said"),
-    [("uv.noop", f"still {OLD}"), ("command.broken", "onex models cannot load")],
+    # Amended 2026-12-08 (OMN-26620 amendment 25, AC167): the broken command's own words are in the log.
+    [
+        ("uv.noop", f"still {OLD}"),
+        ("command.broken", "one of its commands cannot start"),
+    ],
 )
 def test_an_install_that_did_not_work_is_not_reported_as_done(
     machine: Machine, fault: str, said: str
@@ -373,7 +416,7 @@ def test_an_install_that_did_not_work_is_not_reported_as_done(
     result = machine.run()
     assert result.exit_code == 1, result.output
     assert said in result.output
-    assert "onex is now" not in result.output
+    assert "Updated to" not in result.output
 
 
 def test_packages_added_to_the_tool_are_kept(machine: Machine) -> None:
@@ -451,6 +494,8 @@ def test_the_update_installs_under_the_installers_python() -> None:
     pinned = json.loads((root / "packages/omninode-onex/installer.json").read_text())
     assert pinned["python"] == handler_onex_update.PYTHON
     assert pinned["package"] == handler_onex_update.PACKAGE
+    # AC32: onex update sends people to the docs the installer names.
+    assert pinned["docs_url"] == handler_onex_update.DOCS_URL
 
 
 def test_the_update_installs_where_this_onex_is(
@@ -472,7 +517,7 @@ def test_the_update_installs_where_this_onex_is(
 def test_a_version_typed_another_way_is_still_the_version(machine: Machine) -> None:
     result = machine.run("--to", f"v{NEW}")
     assert result.exit_code == 0, result.output
-    assert f"onex is now {NEW}" in result.output
+    assert f"Updated to onex {NEW}." in result.output
     assert machine.installed() == NEW
     assert machine.log("uv.log")[-1].endswith(f"omninode-onex=={NEW}")
 
@@ -492,7 +537,7 @@ def test_an_old_uv_and_no_other_names_the_installer(machine: Machine) -> None:
     result = machine.run()
     assert result.exit_code == 1, result.output
     assert "older than 0.8.0" in result.output
-    assert "https://omninode.ai/install.sh" in result.output
+    assert "https://dev.omninode.ai/install.sh" in result.output
     assert machine.installed() == OLD
 
 
@@ -511,13 +556,16 @@ def test_a_proxy_onex_cannot_use_is_said_plainly(
     assert result.exit_code == 1, result.output
     assert isinstance(result.exception, SystemExit), repr(result.exception)
     assert "SOCKS proxy" in result.output
-    assert "Nothing was changed" in result.output
+    assert "nothing was changed" in result.output.lower()
     assert "socksio" not in result.output
     assert machine.log("uv.log") == []
 
 
-def _way_back(output: str) -> list[str]:
-    line = " ".join(output.split()).split("Go back with: ", 1)[1]
+def _way_back(machine: Machine) -> list[str]:
+    # Amended 2026-12-08 (OMN-26620 amendment 25, AC167): the way back names the person's tool
+    # folders, so it is kept in ~/.onex/logs/onex.log and no longer shown.
+    log = (machine.home / ".onex" / "logs" / "onex.log").read_text(encoding="utf-8")
+    line = " ".join(log.split()).split("Go back with: ", 1)[1]
     return shlex.split(line)
 
 
@@ -525,7 +573,7 @@ def test_the_way_back_names_the_uv_that_was_used(machine: Machine) -> None:
     (machine.state / "command.broken").write_text("")
     result = machine.run()
     assert result.exit_code == 1, result.output
-    words = _way_back(result.output)
+    words = _way_back(machine)
     uv = words.index(str(machine.path / "uv"))
     assert words[uv + 1 : uv + 3] == ["tool", "install"]
 
@@ -549,7 +597,7 @@ def test_the_way_back_can_be_pasted_as_it_is(
     (machine.state / "command.broken").write_text("")
     result = machine.run()
     assert result.exit_code == 1, result.output
-    words = _way_back(result.output)
+    words = _way_back(machine)
     assert words[:3] == [
         f"UV_TOOL_BIN_DIR={launchers}",
         f"UV_TOOL_DIR={machine.env.parent}",
@@ -576,3 +624,79 @@ def test_a_socks_proxy_message_names_every_variable_that_sets_it(
     text = " ".join(result.output.split())
     for name in ("ALL_PROXY", "all_proxy", "HTTPS_PROXY", "https_proxy"):
         assert name in text, name
+
+
+# OMN-25070 AC32 (spec amendment 6, 2026-12-08): onex update keeps what it does
+# and takes the installer's look, as the approved mock-up shows. Failure modes:
+# the old "What changes" table or "onex is now" line still printed; uv's own
+# lines on screen instead of in ~/.onex/install.log; --check or an up-to-date
+# onex shown another way than the installer shows it; the look changed but the
+# install, settings or way back lost.
+
+_DOCS_LINE = "For what changed visit https://dev.omninode.ai/docs"
+
+
+def _screen(output: str) -> list[str]:
+    return [" ".join(line.split()) for line in output.splitlines() if line.strip()]
+
+
+def test_onex_update_screen_and_behaviour(machine: Machine) -> None:
+    result = machine.run()
+    assert result.exit_code == 0, result.output
+    assert _screen(result.output) == [
+        f"Installed version: onex {OLD}.",
+        f"Updating onex to version: {NEW}",
+        _screen(result.output)[2],
+        f"Updated to onex {NEW}. Your settings and login stay.",
+        _DOCS_LINE,
+    ], result.output
+    assert re.fullmatch(r"\S+ 100%", _screen(result.output)[2]), result.output
+    assert machine.log("uv.log") == [
+        "\t".join(
+            [
+                "tool",
+                "install",
+                "--python",
+                "3.12",
+                "--no-build",
+                f"omninode-onex=={NEW}",
+            ]
+        )
+    ]
+    assert machine.installed() == NEW
+    assert machine.settings() == SETTINGS
+    log = (machine.home / ".onex" / "install.log").read_text()
+    assert "Resolved 3 packages" in log, log
+    assert f"omninode-onex=={NEW}" in log, log
+
+
+def test_onex_update_screen_and_behaviour_check(machine: Machine) -> None:
+    result = machine.run("--check")
+    assert result.exit_code == 0, result.output
+    assert _screen(result.output) == [
+        f"Installed version: onex {OLD}.",
+        f"Latest version: onex {NEW}.",
+        "Run onex update to update.",
+    ], result.output
+    assert machine.log("uv.log") == []
+    assert machine.installed() == OLD
+
+
+def test_onex_update_screen_and_behaviour_already_current(machine: Machine) -> None:
+    machine.publish(OLD)
+    for args in ((), ("--check",)):
+        result = machine.run(*args)
+        assert result.exit_code == 0, result.output
+        assert _screen(result.output) == [f"Version {OLD} already installed"], args
+    assert machine.log("uv.log") == []
+
+
+def test_onex_update_screen_and_behaviour_failure_keeps_the_reason(
+    machine: Machine,
+) -> None:
+    (machine.state / "uv.fails").touch()
+    result = machine.run()
+    assert result.exit_code == 1, result.output
+    assert f"onex {OLD} is still installed" in result.output
+    assert "Details: ~/.onex/install.log" in result.output
+    assert "Resolved 3 packages" in (machine.home / ".onex" / "install.log").read_text()

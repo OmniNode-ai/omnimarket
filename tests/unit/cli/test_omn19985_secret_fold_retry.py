@@ -168,7 +168,8 @@ def test_r5_a_malformed_pending_file_is_refused_and_kept(store: Path) -> None:
 
     result = _run(["list"])
     assert result.exit_code != 0
-    assert str(pending) in result.output
+    assert _PENDING_NAME in result.output
+    assert str(pending) not in result.output
     assert pending.read_text() == "{not json\n"
 
 
@@ -192,7 +193,8 @@ def test_r8_a_pending_record_that_is_not_a_whole_event_is_refused_and_kept(
 
     result = _run(["list"])
     assert result.exit_code != 0, result.output
-    assert str(pending) in result.output
+    assert _PENDING_NAME in result.output
+    assert str(pending) not in result.output
     assert pending.read_bytes() == before
 
 
@@ -224,7 +226,8 @@ def test_r10_a_pending_file_that_is_not_utf8_is_refused_and_kept(store: Path) ->
 
     result = _run(["list"])
     assert result.exit_code != 0
-    assert str(pending) in result.output
+    assert _PENDING_NAME in result.output
+    assert str(pending) not in result.output
     assert pending.read_bytes() == b"\xff\xfe not utf-8\n"
 
 

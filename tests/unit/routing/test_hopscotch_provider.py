@@ -53,9 +53,7 @@ from __future__ import annotations
 import os
 import re
 import subprocess
-import sys
 from collections.abc import Iterator
-from pathlib import Path
 
 import pytest
 
@@ -64,6 +62,7 @@ from omnimarket.handlers.routing.byok_provider_backends import (
     key_provider_hint,
     resolve_byok_provider_backend,
 )
+from tests.onex_cli import ONEX_ARGV
 
 pytestmark = pytest.mark.unit
 
@@ -98,9 +97,8 @@ def test_hopscotch_is_in_the_customer_catalogue() -> None:
 def test_onex_models_add_help_leaves_hopscotch_out() -> None:
     """H1: the installed `onex`. Its help reads the same with the flag on or off, so it
     does not name Hopscotch, which a feature flag keeps off by default (OMN-26688)."""
-    onex = Path(sys.executable).parent / "onex"
     shown = subprocess.run(
-        [str(onex), "models", "add", "--help"],
+        [*ONEX_ARGV, "models", "add", "--help"],
         capture_output=True,
         text=True,
         check=False,

@@ -124,6 +124,15 @@ class ModelSilentFailureAlarmOptions(BaseModel):
     brief_dir: Path = Field(
         default_factory=lambda: _state_home() / "omni/silent-failure-alarm/briefs"
     )
+    # The omni plugin root that holds the lane-brief skill (OMN-18603); unset reads OMNI_PLUGIN_ROOT.
+    lane_brief_root: Path | None = None
+    # Lane starts attempted in one run: the rest of the open episodes wait for the next run (OMN-18603).
+    dispatch_max_per_run: int = Field(default=3, gt=0)
+    dispatch_unconfigured_state_file: Path = Field(
+        default_factory=lambda: (
+            _state_home() / "omni/silent-failure-alarm/dispatch-unconfigured.json"
+        )
+    )
     job_lanes: dict[str, str] = Field(default_factory=dict)
     # One failed exit opens an episode (OMN-19998): a daily job at three runs in a row stayed
     # unseen for three days. The cooldown and the per-tick cap keep that from flooding the lab.

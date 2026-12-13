@@ -9,7 +9,7 @@ from enum import StrEnum
 
 class EnumMcpServerRefusal(StrEnum):
     REGISTRY_UNREADABLE = "registry_unreadable"
-    DUPLICATE_TOOL_NAME = "duplicate_tool_name"
+    TOOL_NAME_AMBIGUOUS = "tool_name_ambiguous"
     INFRA_TOOLS_LIST_ABSENT = "infra_tools_list_absent"
     TOOL_NOT_LISTED = "tool_not_listed"
 

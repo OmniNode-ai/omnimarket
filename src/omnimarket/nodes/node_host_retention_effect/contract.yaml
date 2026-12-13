@@ -7,7 +7,7 @@ name: node_host_retention_effect
 node_type: EFFECT_GENERIC
 version: 1.0.0
 lifecycle: experimental
-contract_version: {major: 1, minor: 5, patch: 0}
+contract_version: {major: 1, minor: 6, patch: 0}
 node_version: "1.0.0"
 runtime_profiles: []
 description: >-
@@ -20,7 +20,7 @@ description: >-
   loader command (the node opens no ledger file), an entry whose name names no lane, a lane with no TERMINAL in the loader's window or with a
   CLAIM newer than its TERMINAL is kept, and an unreadable ledger removes nothing of the class. A lane the loader's window does not hold (an old lane) is judged by its own receipt files, read from the
   receipt evidence the class declares: every receipt final means finished, a receipt not final and untouched for dead_after_days means the lane died, and anything the receipts cannot say is kept and counted as unknown in the class totals. A lane_results class may
-  declare `archive: true`: the entry is then compressed into the archive tree of node_retention_cleanup's file_retention policy (its archive_root_env and synced marker, the same verified-copy code), read back and compared, and removed only after that; with no archive tree it removes nothing. A terminal guard must declare its receipt evidence (a lane the ledger window does not hold is otherwise kept forever); an entry that the archive cannot hold whole (a symlink or a .git inside) is kept as not_archivable and counted as unknown in the class totals. A lane_results class whose root is a folder that node_retention_cleanup's policy archives (an `action: archive` entry there, enabled or disabled: the operator's archive consent) must declare `archive: true`: a host row that would delete such a folder is refused before anything is read. The one exception is a class that declares `plain_delete_consent` (the operator consent row that names the run folders of ended lanes removable; lane_results only, never with archive, keep_days at least 1): it deletes a run folder no live process holds that is older than keep_days, and still keeps a held or newer one. RUNNER WORK: a CI runner container's mounted work and cache folders
+  declare `archive: true`: the entry is then compressed into the archive tree of node_retention_cleanup's file_retention policy (its archive_root_env and synced marker, the same verified-copy code), read back and compared, and removed only after that; with no archive tree it removes nothing. A terminal guard must declare its receipt evidence (a lane the ledger window does not hold is otherwise kept forever); an entry that the archive cannot hold whole (a symlink or a .git inside) is kept as not_archivable and counted as unknown in the class totals. A lane_results class whose root is a folder that node_retention_cleanup's policy archives (an `action: archive` entry there, enabled or disabled: the operator's archive consent) must declare `archive: true`: a host row that would delete such a folder is refused before anything is read. The one exception is a class that declares `plain_delete_consent` (the operator consent row that names the run folders of ended lanes removable; lane_results only, never with archive, keep_days at least 1): it deletes a run folder no live process holds that is older than keep_days, and still keeps a held or newer one. COLD STORE: a host row may declare `cold_store`, per-source path globs whose files nothing has changed for min_age_days (30 for hook, ledger, receipt and transcript sources) move to an archive_target, an external volume path: each file is copied, read back and compared by sha256 on the target, one manifest line (source path, size, sha256, archived_at) is appended, and only then is the source deleted, so a failed verify deletes nothing. An unset archive_target, or one that is not an existing folder, is a dry run that reports per source the count and bytes it would move. RUNNER WORK: a CI runner container's mounted work and cache folders
   are evicted, largest declared entry first, down to keep_gib, only while `docker top` shows no Runner.Worker in the runner's
   container (re-read before every removal; an unreadable state refuses the runner) and only through `docker exec` in that
   container as the runner's own user. UV CACHE: `uv cache prune` once the cache holds min_gib, and, when a cap is declared, evict whole entries (unpacked wheels, git dependency checkouts) of the declared buckets oldest-first until the cache is at or under cap_gib, keeping entries that are hardlinked into a virtual environment, changed within keep_days, held by a live process, or not a plain folder. A cache may instead declare a free_disk rule: the node never measures it; it reads the free space of the cache's filesystem once and, only when that is below min_free_gib, evicts whole entries of the declared buckets untouched for keep_days, oldest first, until their bytes bring the free space to target_free_gib (the same keep guards apply).
@@ -125,6 +125,13 @@ retention_bounds:
   # The one sanctioned reader of the rolling work ledger (the bus-fed rows loader; it counts any file fallback itself). A terminal guard
   # runs this module and no other, and opens no ledger file: 720 hours is the loader's own window cap.
   terminal_loader: {module: omnimarket.nodes.node_ledger_rows_loader_effect, max_window_hours: 720}
+  # The cold store class (OMN-22516): what a source may never reach and the youngest bound it may declare. A matched file with a
+  # path component in protected_names (a git checkout, an ssh or cloud credential folder) or a file name matching a protected glob
+  # (credentials, keys, tokens, env files, a live work ledger file: a roll in an archive folder carries a date and is not matched) is never moved, whatever a source declares.
+  cold_store:
+    min_age_days: 1
+    protected_names: [.git, .ssh, .aws, .gnupg, .config]
+    protected_file_globs: ["*credential*", "*secret*", "*token*", "*.pem", "*.key", ".env*", "*.env", "id_rsa*", "id_ed25519*", "rolling_*ledger.md"]
 metadata:
   transport_type: inmemory
   execution_locus: host-local

@@ -860,22 +860,21 @@ def test_omn24874_contract_ac4_check_fails_on_rows_that_are_not_alarm_rows_of_r8
 
 
 @pytest.mark.unit
-def test_omn24874_contract_binds_no_proxy_test_to_ac2_ac3_or_ac5() -> None:
-    # AC2 (the R9 record), AC3 (the running revision) and AC5 (the CLEAN rows) are facts about a host, a deployment and the
-    # ledger. A hosted test cannot go red with R9 red or the fix undeployed, so a bound test would be a proxy that passes
-    # whether or not the AC holds. The hosted gate also refuses a bound local_done_gate item (see the repo-evidence binds
-    # test), so these three readings stay unbound local_done_gate items and the contract declares AC1 only.
-    document = yaml.safe_load(_CONTRACT.read_text(encoding="utf-8"))
-    declared = {
-        ac["id"]
-        for requirement in document["requirements"]
-        for ac in requirement["acceptance"]
-    }
-    assert declared == {"AC1"}
+def test_omn24874_contract_binds_no_proxy_test_as_proof_of_ac3_or_ac5() -> None:
+    # AC3 (the running revision) and AC5 (the CLEAN rows) are facts about a deployment and the ledger. A hosted test cannot
+    # go red with the fix undeployed, so the only item that binds them is the pin item, whose description says it is not
+    # proof, and whose live readings stay unbound local_done_gate items (the hosted gate refuses a bound local_done_gate
+    # item, see the repo-evidence binds test). AC2 rides the responder-wait test, which goes red without the wait.
     items = _items()
     assert not (_REMOVED_PROXIES & set(items))
     for item in items.values():
-        assert not (set(item.get("binds_ac") or []) & {"AC2", "AC3", "AC5"}), item["id"]
+        claimed = set(item.get("binds_ac") or []) & {"AC2", "AC3", "AC5"}
+        if claimed:
+            assert item["id"] in {
+                "dod-omn24874-scenarios-wait-for-responders",
+                "dod-omn24874-ac3-ac4-ac5-pinned",
+            }, item["id"]
+    assert "it is not proof" in items["dod-omn24874-ac3-ac4-ac5-pinned"]["description"]
     for live in (
         "dod-omn24874-ac2-r9-live",
         "dod-omn24874-ac3-running-revision",
@@ -901,10 +900,15 @@ def test_omn24874_contract_text_names_no_rule_the_code_no_longer_has() -> None:
     text = _CONTRACT.read_text(encoding="utf-8")
     assert "by their own rule" not in text
     assert "resolve_tier_cost returns None for the tenant_overlay tier" in text
-    # AC4 (the alarm, omnimarket#6353) is not declared here: it is unmet, and only its
-    # unbound live reading is kept (review finding 2, OMN-25411).
+    # AC4 (the alarm, omnimarket#6353) is declared and pinned by the pin item only; its
+    # live reading stays an unbound local_done_gate item (review finding 2, OMN-25411).
     document = yaml.safe_load(text)
-    assert "AC4" not in _declared(document)
+    assert "AC4" in _declared(document)
+    assert _items()["dod-omn24874-ac3-ac4-ac5-pinned"]["binds_ac"] == [
+        "AC3",
+        "AC4",
+        "AC5",
+    ]
     assert _items()[_ALARM_READING_ITEM]["execution_scope"] == "local_done_gate"
     assert not _items()[_ALARM_READING_ITEM].get("binds_ac")
 
@@ -1142,7 +1146,6 @@ _UNDECLARED_CRITERIA_EVIDENCE = {
         "AC9": "dod-omn24918-ac9",
         "AC10": "dod-omn24918-ac10",
     },
-    "OMN-24874": {"AC4": "dod-omn24874-ac4-alarm-ledger-row"},
     "OMN-24978": {"AC6": "dod-omn24978-ac6-alarm", "AC7": "dod-omn24978-ac7"},
     "OMN-25168": {"AC4": "dod-omn25168-ac4-lab-comment-names-head"},
     "OMN-25186": {"AC3": "dod-omn25186-ac3-comments-name-findings-and-head"},

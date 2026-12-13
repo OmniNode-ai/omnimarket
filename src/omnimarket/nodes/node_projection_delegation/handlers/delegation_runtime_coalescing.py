@@ -19,6 +19,7 @@ from typing import Any
 from omnimarket.nodes.node_projection_delegation.handlers.delegation_aggregate_coalescer import (
     AggregateCoalescer,
 )
+from omnimarket.projection.envelope import DATA_SOURCE_EXPERIMENT, DATA_SOURCE_REAL
 from omnimarket.projection.runner import BaseProjectionRunner, MessageMeta
 
 
@@ -30,6 +31,25 @@ class CoalescingProjectionBase(BaseProjectionRunner):
     # each delivery and `_stop_producer` leaves the producer and the pending
     # republish to the window and to `close_runtime_resources`.
     _kept_across_deliveries: bool = False
+
+    _table_delegation: str
+
+    def _upsert_set_pairs(self, table: str, update_cols: list[str]) -> list[str]:
+        """``DO UPDATE SET`` pairs; the delegation table keeps a stored experiment label (OMN-24874).
+
+        The read-then-write keep step cannot see a terminal that another worker
+        writes between its read and its write, and that race made a synthetic
+        run read organic and count in the totals, so the statement keeps it.
+        """
+        pairs = [f"{c} = EXCLUDED.{c}" for c in update_cols]
+        if table == self._table_delegation and "data_source" in update_cols:
+            pairs[update_cols.index("data_source")] = (
+                f"data_source = CASE WHEN {table}.data_source = "
+                f"'{DATA_SOURCE_EXPERIMENT}' AND EXCLUDED.data_source = "
+                f"'{DATA_SOURCE_REAL}' THEN {table}.data_source "
+                "ELSE EXCLUDED.data_source END"
+            )
+        return pairs
 
     async def run(self) -> None:
         if self._coalescer.window_s is not None:

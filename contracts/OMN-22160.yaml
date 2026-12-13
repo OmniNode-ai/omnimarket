@@ -1,0 +1,56 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-22160"
+title: "T18d Port the 49 private onex-api routes into the private node package with an idempotent signup (one-runtime plan)"
+summary: >-
+  The first two private routes of T18d, ported as runtime nodes on the /v1 gateway: GET /v1/whoami and POST /v1/auth/provision.
+  The remaining private routes and the T18b fixture replay of these two are separate changes.
+delivers: ["AC2"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn22160-signup-idempotent"
+    statement: >-
+      A signup retried after a lost response creates no second tenant.
+    acceptance:
+      - id: "AC2"
+        statement: >-
+          AC2: a signup whose response is lost and retried yields exactly one tenant -- falsifier: a pytest that plants a lost response on signup, retries, and fails unless the tenant count is one
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn22160-ac2-signup-lost-response-one-tenant"
+    description: >-
+      AC2: POST /v1/auth/provision, served by node_auth_provision_effect, answers a retried signup with the tenant the first
+      call created; the tenant count stays one, also under five concurrent sign-ins of one user.
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_auth_provision_effect/test_golden_chain_auth_provision.py -q --no-cov -k 'lost or concurrent or second_sign_in'"
+        cwd: "."
+  - id: "dod-omn22160-overlay-settings-declared"
+    description: >-
+      node_auth_provision_effect answers for every top-level setting of its overlay example through overlay.store_refs in its
+      contract, so the overlay required check needs no overlay file for it (settings live in the store; ruling 2026-12-10T12:18:31Z).
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_auth_provision_effect/test_overlay_contract_settings.py -q --no-cov"
+        cwd: "."
+  - id: "dod-omn22160-integration-proof"
+    description: >-
+      The pushed head ran both nodes' tests on a lab host through the lab work runner and exited 0. Hosted CI cannot reach
+      the lab, so only the local Done gate runs this check.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-22160 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_auth_provision_effect tests/nodes/node_whoami_read_effect -q --no-cov'
+        cwd: "."

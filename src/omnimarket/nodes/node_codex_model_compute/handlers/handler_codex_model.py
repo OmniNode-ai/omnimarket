@@ -44,7 +44,7 @@ class HandlerCodexModel:
         declared = self.declaration.codex_models
         asked = (request.codex_model or "").strip()
         if not asked:
-            model, why = self._from_brief(request.brief)
+            model, why = self._from_facts(request)
             return ModelCodexModelResult(
                 accepted=True, model=model, reason=why, declared=declared
             )
@@ -62,20 +62,29 @@ class HandlerCodexModel:
             declared=declared,
         )
 
-    def _from_brief(self, brief: str) -> tuple[str | None, str]:
-        """The overlay's model for a lane that asked for none: escalation on security scope or a late round."""
+    def _from_facts(self, request: ModelCodexModelRequest) -> tuple[str | None, str]:
+        """The overlay's model for a lane that asked for none: escalation on security scope or a late round.
+
+        The typed fields win; a fact the request omits is read from the brief's metadata lines.
+        """
         d = self.declaration
         if d.escalation_model is not None:
-            round_ = _ROUND.search(brief)
+            scope = request.security_scope
+            if scope is None:
+                scope = _SECURITY_SCOPE.search(request.brief) is not None
+            rounds = request.round_count
+            if rounds is None:
+                found = _ROUND.search(request.brief)
+                rounds = int(found.group(1)) if found else None
             late = (
                 d.escalation_round_threshold is not None
-                and round_ is not None
-                and int(round_.group(1)) >= d.escalation_round_threshold
+                and rounds is not None
+                and rounds >= d.escalation_round_threshold
             )
-            if _SECURITY_SCOPE.search(brief) or late:
+            if scope or late:
                 return (
                     d.escalation_model,
-                    "brief: security scope or round at the threshold",
+                    "security scope or round at the threshold",
                 )
         if d.initial_model is not None:
             return d.initial_model, "no model asked: the overlay's initial model"

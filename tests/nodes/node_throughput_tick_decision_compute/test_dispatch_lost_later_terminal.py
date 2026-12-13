@@ -76,7 +76,19 @@ def test_dispatch_lost_later_terminal_pinwire_spi_1745() -> None:
     assert dispatch_lines([lost, again], now="2026-11-03T19:09:00Z") == []
 
 
-@pytest.mark.parametrize("status", ["blocked", "cloud-no-pr", "handed-off", "partial"])
+@pytest.mark.parametrize(
+    "status",
+    [
+        "blocked",
+        "cloud-no-pr",
+        "handed-off",
+        "partial",
+        "lane-error",
+        "lane-timeout",
+        "landing-failed",
+        "no-result",
+    ],
+)
 def test_dispatch_lost_later_terminal_statuses(status: str) -> None:
     lost = receipt(
         "pinwire-spi-1745",
@@ -89,6 +101,29 @@ def test_dispatch_lost_later_terminal_statuses(status: str) -> None:
         ticket="ticket-a",
         started_at="2026-11-03T18:35:00Z",
         status=status,
+        host="h053",
+        final=True,
+    )
+    assert len(dispatch_lines([lost], now="2026-11-03T19:09:00Z")) == 1
+    assert dispatch_lines([lost, again], now="2026-11-03T19:09:00Z") == []
+
+
+def test_dispatch_lost_later_terminal_same_brief() -> None:
+    lost = receipt(
+        "pinwire-spi-1745",
+        ticket="ticket-a",
+        brief="/briefs/pinwire-spi-1745.md",
+        started_at="2026-11-03T17:56:00Z",
+        status="no-host",
+    )
+    again = receipt(
+        "replacement",
+        ticket="ticket-b",
+        brief="/briefs/pinwire-spi-1745.md",
+        started_at="2026-11-03T18:35:00Z",
+        status="lane-error",
+        host="h053",
+        final=True,
     )
     assert len(dispatch_lines([lost], now="2026-11-03T19:09:00Z")) == 1
     assert dispatch_lines([lost, again], now="2026-11-03T19:09:00Z") == []
@@ -131,8 +166,19 @@ def test_dispatch_lost_still_missing_only_without_later_terminal_run() -> None:
     assert lines[0].startswith("MISSING dispatch:pinwire-spi-1745 |")
 
 
-@pytest.mark.parametrize("status", ["failed", "no-host", "placing", "host-limited"])
-def test_dispatch_lost_still_missing_when_later_never_ran(status: str) -> None:
+@pytest.mark.parametrize(
+    ("status", "host", "final"),
+    [
+        ("failed", "h053", True),
+        ("no-host", None, True),
+        ("placing", None, False),
+        ("host-limited", "h053", True),
+        ("setup-failed", "h053", True),
+    ],
+)
+def test_dispatch_lost_still_missing_when_later_never_ran(
+    status: str, host: str | None, final: bool
+) -> None:
     lost = receipt(
         "pinwire-spi-1745",
         run_id="rlane-pinwire-spi-1745-96bda2",
@@ -143,6 +189,8 @@ def test_dispatch_lost_still_missing_when_later_never_ran(status: str) -> None:
         "pinwire-spi-1745",
         started_at="2026-11-03T18:35:00Z",
         status=status,
+        host=host,
+        final=final,
     )
     lines = dispatch_lines([lost, later], now="2026-11-03T19:09:00Z")
     assert any(line.startswith("MISSING dispatch:pinwire-spi-1745 |") for line in lines)

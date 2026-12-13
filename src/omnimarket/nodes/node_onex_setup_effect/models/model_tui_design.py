@@ -29,10 +29,12 @@ EnumTuiAction = Literal[
     "docker",
     "metering",
     "themes",
+    "update",
     "resume",
     "settings",
     "login",
     "logout",
+    "debug",
     "clear",
     "help",
     "quit",
@@ -490,6 +492,12 @@ class ModelTuiDocker(BaseModel):
     #: The stack's per-service state read, and the stop command (OMN-26689).
     status: tuple[str, ...] = Field(min_length=1)
     stop: tuple[str, ...] = Field(min_length=1)
+    #: The other `onex stack` commands the /docker keys run (OMN-26620 AC161).
+    start: tuple[str, ...] = Field(min_length=1)
+    stop_docker: tuple[str, ...] = Field(min_length=1)
+    restart: tuple[str, ...] = Field(min_length=1)
+    logs: tuple[str, ...] = Field(min_length=1)
+    reset: tuple[str, ...] = Field(min_length=1)
     names: dict[str, str]
     started: str
     stopped: str
@@ -900,6 +908,9 @@ class ModelTuiDesign(BaseModel):
     #: The only commands `/` lists and the TUI runs, in this order; every other
     #: CLI command stays in the CLI; the TUI has no list-everything switch.
     customer_commands: tuple[tuple[str, ...], ...] = Field(min_length=1)
+    #: CLI command paths the TUI runs inside itself instead of starting a new
+    #: onex program (OMN-26611); a path covers every command under it.
+    in_process: tuple[tuple[str, ...], ...] = ()
     # Release notes, newest first; the docs Changelog page is built from them (OMN-26768 B9).
     changelog: tuple[ModelTuiChangelogEntry, ...] = Field(min_length=1)
     model_table: ModelTuiModelTable

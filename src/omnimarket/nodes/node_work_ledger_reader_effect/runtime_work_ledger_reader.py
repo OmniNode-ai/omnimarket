@@ -39,7 +39,9 @@ from omnimarket.nodes.node_work_ledger_reader_effect.models import (
 from omnimarket.nodes.node_work_ledger_reader_effect.models.model_detail_capture import (
     ModelDetailCaptureSettings,
 )
-from omnimarket.nodes.node_work_ledger_reader_effect.overlay import load_overlay
+from omnimarket.nodes.node_work_ledger_reader_effect.overlay import (
+    load_declared_overlay,
+)
 from omnimarket.nodes.node_work_ledger_reader_effect.protocols import (
     ProtocolLedgerPointRead,
     ProtocolReaderEventSink,
@@ -140,7 +142,7 @@ def main(
     )
     args = parser.parse_args(argv)
     env = os.environ if environ is None else environ
-    overlay = load_overlay(env)
+    overlay = load_declared_overlay(env)
     handler = HandlerWorkLedgerReader(
         overlay,
         point_read if point_read is not None else build_point_read(overlay.route, env),

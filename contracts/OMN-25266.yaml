@@ -13,6 +13,9 @@ requirements:
     statement: 'AC1: the contract declares READ and DESCRIBE on onex.cmd.omnimarket.pr-handoff-install-proof-requested.v1 and WRITE and DESCRIBE on onex.evt.omnimarket.pr-handoff-install-proof-decided.v1 for the runtime principal, and no other grant -- falsifier: uv run pytest tests/nodes/node_pr_handoff_install_proof_compute/test_contract_broker_grants.py -q fails'
   - id: AC2
     statement: 'AC2: the contract still subscribes to the command topic, publishes the decided topic and names it as its terminal event, and its grants cover each subscribed topic with READ and each published topic with WRITE -- falsifier: the same test file fails on test_the_grants_cover_the_subscribed_and_published_topics'
+  - id: AC3
+    statement: 'AC3: no host file, unit or plist was edited by hand: every change went through the declared installer, read from the installer''s own receipt -- falsifier: the STATUS row cites no installer receipt, or the installed revision differs from the one the receipt names'
+
 evidence_requirements:
 - kind: tests
   description: The focused contract grant tests.
@@ -23,10 +26,11 @@ emergency_bypass:
   follow_up_ticket_id: ''
 dod_evidence:
 - id: dod-omn25266-ac1-grants
-  description: The contract declares exactly the four runtime grants.
+  description: The contract declares exactly the four runtime grants, the declared source the installer applies (AC3); the installer-receipt read itself runs only in the local Done gate.
   source: manual
   binds_ac:
   - AC1
+  - AC3
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_pr_handoff_install_proof_compute/test_contract_broker_grants.py -q --no-cov -n 0 -p no:randomly
@@ -46,5 +50,5 @@ dod_evidence:
   execution_scope: local_done_gate
   checks:
   - check_type: command
-    check_value: onex run-node node_pr_handoff_install_proof_compute --timeout 30 --input '{"repo":"OmniNode-ai/overlays","head":"0ac3c4ba0d2c9fdf78197280d760c11737ed4585","files":["overlays/node_pr_handoff_install_proof_compute/overlay.yaml"],"exempt_kind":"","sources":[],"ancestry":[]}'
+    check_value: onex run-node node_pr_handoff_install_proof_compute --timeout 30 --input '{"repo":"OmniNode-ai/omnimarket","head":"0ac3c4ba0d2c9fdf78197280d760c11737ed4585","files":["src/omnimarket/nodes/node_pr_handoff_install_proof_compute/overlay.example.yaml"],"exempt_kind":"","sources":[],"ancestry":[]}'
     cwd: .

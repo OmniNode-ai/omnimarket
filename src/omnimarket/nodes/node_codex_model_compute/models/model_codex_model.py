@@ -14,6 +14,10 @@ class ModelCodexModelRequest(BaseModel):
     # The lane's brief text, as the runner sends it: its metadata lines (``Security scope: yes``,
     # ``Round: <n>``) choose between the overlay's initial and escalation models when no id is asked.
     brief: str = ""
+    # The lane's routing facts as typed fields (OMN-25633). An omitted fact is read from the brief;
+    # a given one wins over the brief's text.
+    security_scope: bool | None = Field(default=None, strict=True)
+    round_count: int | None = Field(default=None, ge=1, strict=True)
 
 
 class ModelCodexModelDeclaration(BaseModel):

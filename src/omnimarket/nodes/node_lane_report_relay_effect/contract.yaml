@@ -6,7 +6,7 @@
     "minor": 0,
     "patch": 0
   },
-  "description": "A remote lane writes its report under the running host's claude_scratch reports directory; at close the launching host copies the lane's own report files into its own reports directory in one remote call, or leaves the lane's final message there when the lane wrote none. It never raises and never changes the lane's outcome. It follows the delegation receipt relay: the runner already holds the ssh path to the host at close, so no second store is added.",
+  "description": "A lane's close-time report is a typed request event on the lane-report-relay-requested topic; any host serving the request in the lane-report-relay consumer group turns it into a result event on lane-report-relay-completed carrying the report document and its content-addressed document id. A projection fed by those result events is the read path a brief's cited document id resolves through. No file on one machine feeds or triggers it and it never raises.",
   "input_model": {
     "name": "ModelLaneReportRelayRequest",
     "module": "omnimarket.nodes.node_lane_report_relay_effect.models.model_lane_report_relay"
@@ -26,8 +26,7 @@
     "module": "omnimarket.nodes.node_lane_report_relay_effect"
   },
   "policy": {
-    "report_max_bytes": 8388608,
-    "ssh_timeout_seconds": 180
+    "report_max_bytes": 8388608
   },
   "contract_version": {
     "major": 1,
@@ -70,13 +69,13 @@
     "runtime_profiles": [
       "effects"
     ],
-    "idempotent": false,
+    "idempotent": true,
     "timeout_ms": 300000
   },
   "replay": {
     "requires_validator_version": true,
     "timestamp_authority": "ingest_sequence",
-    "deterministic": false
+    "deterministic": true
   },
   "terminal_event": "onex.evt.omnimarket.lane-report-relay-completed.v1",
   "metadata": {
@@ -87,5 +86,6 @@
   ],
   "runtime_profiles": [
     "effects"
-  ]
+  ],
+  "consumer_group": "lane-report-relay"
 }

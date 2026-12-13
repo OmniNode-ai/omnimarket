@@ -10,6 +10,7 @@ from omnimarket.handlers.handler_model_keys import model_handler
 from omnimarket.handlers.model_provider_labels import MODEL_LABELS, ModelProviderChoice
 from omnimarket.nodes.node_model_setup_effect.handlers.handler_model_setup import (
     ModelSetupRefusedError,
+    nothing_changed,
 )
 from omnimarket.nodes.node_model_setup_effect.models.model_model_setup_request import (
     ModelModelSetupRequest,
@@ -96,7 +97,7 @@ def first_model(
             )
         )
     except ModelSetupRefusedError as refusal:
-        raise click.ClickException(f"{refusal}. Nothing was changed.") from None
+        raise click.ClickException(nothing_changed(refusal)) from None
     chosen = model or result.models[0]
     rows = handler.handle(
         ModelModelSetupRequest(operation="status", provider=name)

@@ -53,7 +53,10 @@ output_model:
     the row id then the error type.
 
 runtime_dispatch:
-  external_trigger: true
+  # Every 3600 s and at load one host timer tick reads the register on a lab host (the unit is declared in the host installer's contract).
+  external_trigger: One host timer tick reads the standing-rulings register on a lab host and journals one event per row.
+  host_unit:
+    unit: ruling-register-systemd
   callers:
     - path: src/omnimarket/nodes/node_throughput_tick_facts_effect/handlers/tick_facts_ports.py
 

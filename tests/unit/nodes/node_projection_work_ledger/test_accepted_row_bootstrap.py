@@ -15,12 +15,13 @@ import pytest
 
 from omnimarket.models.model_work_ledger_accepted_row import (
     EnumAcceptedRowSource,
+    ModelAcceptedRowEvent,
 )
-from omnimarket.nodes.node_projection_work_ledger.handlers.handler_work_ledger_accepted_row_relay import (
+from omnimarket.nodes.node_work_ledger_accepted_row_relay_effect.handlers.handler_work_ledger_accepted_row_relay import (
     AcceptedRowRelayError,
     HandlerWorkLedgerAcceptedRowRelay,
 )
-from omnimarket.nodes.node_projection_work_ledger.models.model_work_ledger_accepted_row_relay import (
+from omnimarket.nodes.node_work_ledger_accepted_row_relay_effect.models.model_work_ledger_accepted_row_relay import (
     ModelAcceptedRowRelayRequest,
 )
 from omnimarket.nodes.node_work_ledger_reducer_compute.logic.work_ledger_rebuild import (
@@ -43,7 +44,7 @@ pytestmark = pytest.mark.unit
 WATERMARK = 4
 
 
-def _history() -> tuple:  # type: ignore[type-arg]
+def _history() -> tuple[ModelAcceptedRowEvent, ...]:
     legacy = [history_event(n, ordinal=n) for n in (1, 2, 3)]
     sequenced = [history_event(n, seq=n - 3) for n in (4, 5, 6, 7)]
     return tuple(
@@ -51,7 +52,7 @@ def _history() -> tuple:  # type: ignore[type-arg]
     )  # the table hands them back in no useful order
 
 
-def _live(*pairs: tuple[int, int]) -> tuple:  # type: ignore[type-arg]
+def _live(*pairs: tuple[int, int]) -> tuple[ModelAcceptedRowEvent, ...]:
     return tuple(live_event(n, seq) for n, seq in pairs)
 
 

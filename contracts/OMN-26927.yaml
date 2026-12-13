@@ -2,6 +2,7 @@ schema_version: 1.0.0
 ticket_id: OMN-26927
 title: The ticket closer's Done write finishes inside the runtime verifier's time limit
 summary: The dod_verify evidence collector runs a test_passes or pytest command check once per run and records its outcome for every item that binds the same command, so a contract of many identical checks no longer pays the test run once per criterion.
+delivers: [AC2]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -64,3 +65,11 @@ dod_evidence:
       - check_type: command
         check_value: timeout 300 uv run python -m omnimarket.nodes.node_dod_verify --ticket-id OMN-26656 --execution-audience local_done_gate --dry-run
         cwd: "${OMNI_HOME}/omnimarket"
+  - id: dod-omn26927-transition-wait-outlasts-verifier
+    description: "The onex ticket transition default wait (570 s) outlasts the done-write verifier budget (540 s), so a Done refusal reads as its own terminal and not as no_terminal."
+    source: manual
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_linear_ticket_write_effect/test_ticket_cli.py -q --no-cov -p no:cacheprovider -k default_wait
+        cwd: .

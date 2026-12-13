@@ -50,7 +50,8 @@ LOADER_ASSERTED = {
 def test_only_the_overlays_the_loader_lists_keep_the_age_bound() -> None:
     declared = contract()["settable_settings"]
     kept = {row["overlay_id"] for row in declared if row.get("loader_asserted", True)}
-    assert kept == LOADER_ASSERTED
+    # lab_hosts (OMN-24489) is asserted by the loader each hour too: the host table is projected from the overlay home.
+    assert kept == LOADER_ASSERTED | {"lab_hosts"}
     # One overlay id never mixes the two kinds.
     for overlay_id in {row["overlay_id"] for row in declared}:
         kinds = {

@@ -5,7 +5,7 @@ contract_version: {major: 1, minor: 0, patch: 0}
 node_version: {major: 1, minor: 0, patch: 0}
 node_type: effect
 lifecycle: experimental
-runtime_profiles: []
+runtime_profiles: [effects]
 
 description: >
   A host leaves placement by a command, not by a data pull request (rebuild plan 7.4, piece 2, OMN-22905).
@@ -61,7 +61,7 @@ handler_routing:
 
 descriptor:
   node_archetype: effect
-  runtime_profiles: []
+  runtime_profiles: [effects]
   purity: impure
   idempotent: true
   side_effects: [drain-state-write, runner-service-stop]
@@ -79,6 +79,7 @@ output_model:
 terminal_event: onex.evt.omnimarket.host-drain-completed.v1
 
 runtime_dispatch:
+  command_topic: onex.cmd.omnimarket.host-drain-requested.v1
   external_trigger: "python -m omnimarket.nodes.node_host_drain_effect (runtime_host_drain.py), which reads the overlay, runs HandlerHostDrain.handle for the drain verb and prints the result"
   on_demand:
     command: uv run python -m omnimarket.nodes.node_host_drain_effect --help
@@ -91,9 +92,39 @@ topics:
   host_drain_failed: onex.evt.omnimarket.host-drain-failed.v1
   runner_stop_requested: onex.cmd.omnimarket.runner-stop-requested.v1
 
+# The runtime does not wire this node's handlers: both take their ports as constructor parameters that the command line supplies,
+# so the topics are declared as consumed and published events, which topic provisioning reads, and event_bus stays empty.
 event_bus:
   subscribe_topics: []
   publish_topics: []
+
+consumed_events:
+  - event_type: ModelHostDrainRequest
+    topic: onex.cmd.omnimarket.host-drain-requested.v1
+    description: "A drain, undrain, status or start check for one host, published by the drain command line."
+
+published_events:
+  - event_type: ModelHostDrainResult
+    topic: onex.evt.omnimarket.host-drain-completed.v1
+    description: "The outcome of one drain command."
+  - event_type: ModelHostDrainResult
+    topic: onex.evt.omnimarket.host-drain-failed.v1
+    description: "The typed failure of one drain command."
+
+# The broker grants the three topics need (coverage gate): the runtime login reads the command and writes the terminal and failed events.
+broker_acl_grants:
+  - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.host-drain-requested.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.host-drain-requested.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.host-drain-completed.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.host-drain-completed.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.host-drain-failed.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.host-drain-failed.v1, operation: DESCRIBE}
+
+externally_produced_topics:
+  - topic: onex.cmd.omnimarket.host-drain-requested.v1
+    producer: "the host drain command line (`python -m omnimarket.nodes.node_host_drain_effect`, bus backend), which publishes the drain command directly -- not a node contract"
 
 externally_consumed_topics:
   - onex.evt.omnimarket.host-drain-completed.v1
@@ -108,4 +139,3 @@ requires_external_dependencies: true
 
 metadata:
   ticket: OMN-22905
-  transport_type: local

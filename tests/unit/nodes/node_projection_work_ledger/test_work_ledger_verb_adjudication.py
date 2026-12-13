@@ -249,3 +249,33 @@ def test_claim_class_counts_per_class_for_a_mixed_answer() -> None:
         "unclassified": 0,
     }
     assert claims.shared == 1
+
+
+def test_adjudicate_from_runs_reads_both_verbs_from_both_sources() -> None:
+    from omnimarket.nodes.node_projection_work_ledger.handlers.work_ledger_verb_adjudication import (
+        adjudicate_from_runs,
+    )
+    from omnimarket.nodes.node_projection_work_ledger.models.model_work_ledger_history import (
+        ModelDiffWindow,
+    )
+
+    def run(args: tuple[str, ...], source: str) -> str:
+        if args == ("holds",):
+            return "HOLD 2026-12-01T00:00:00Z-a until=2026-12-20T00:00:00Z x\n"
+        return (
+            "OPEN-CLAIM lane=l1 claim=2026-12-02T00:00:00Z x\n"
+            if source == "file"
+            else ""
+        )
+
+    window = ModelDiffWindow(
+        file_first_stamp=datetime(2026, 9, 1, tzinfo=UTC),
+        file_reads_archives=True,
+        db_first_row_ts=datetime(2026, 9, 28, tzinfo=UTC),
+        as_of=datetime(2026, 12, 8, tzinfo=UTC),
+    )
+    holds, claims = adjudicate_from_runs(run, window)
+    assert holds.agrees
+    assert holds.shared == 1
+    assert not claims.agrees
+    assert claims.diffs[0].diff_class.value == "database_fold_difference"

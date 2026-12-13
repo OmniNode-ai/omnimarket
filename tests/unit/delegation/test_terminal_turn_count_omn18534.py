@@ -82,7 +82,9 @@ def db(request: pytest.FixtureRequest, tmp_path: Path) -> Any:
 
 
 def _single_turn_skill_terminal() -> dict[str, Any]:
-    payload = _skill_terminal([_attempt(backend_id="local", host="h201", passed=True)])
+    payload = _skill_terminal(
+        [_attempt(backend_id="local", host="host-a", passed=True)]
+    )
     payload["attempts_count"] = 1
     return payload
 
@@ -99,13 +101,13 @@ def _escalated_skill_terminal() -> dict[str, Any]:
         [
             _attempt(
                 backend_id="local-a",
-                host="h201",
+                host="host-a",
                 passed=False,
                 failure_class="quality_gate",
             ),
             _attempt(
                 backend_id="local-a",
-                host="h201",
+                host="host-a",
                 passed=False,
                 failure_class="quality_gate",
             ),
@@ -265,7 +267,7 @@ def test_ticket_contract_names_the_omnibase_infra_copy_as_0069() -> None:
 # test then reads that file: a named root that cannot be read, or whose copy
 # differs by one byte, fails the test; it never skips.
 _MIGRATION_0069_SHA256 = (
-    "cbbdc1679ee7aa430dd807f00960122054affd15636b0bdd22baae39f646a4cb"
+    "43a0a993223d7c71e392860334aaa9c47a81b1bf7afadd7f4884112dd2d4c0e3"
 )
 _INFRA_COPY_ROOT_ENV = "ONEX_INFRA_COPY_ROOT"
 _INFRA_COPY_DIR = "docker/migrations/forward/nodes/node_projection_delegation"
@@ -318,9 +320,8 @@ def test_migration_0069_comment_states_what_the_column_stores() -> None:
     sql = (_NODE / "migrations" / "0069_delegation_events_turn_count.sql").read_text()
     header = sql.split("BEGIN;")[0]
     flat = " ".join(line.removeprefix("--").strip() for line in header.splitlines())
-    assert "never derived from attempt_history" in flat
-    assert "a routed terminal with no count stores NULL" in flat
-    assert "every new terminal writes an integer" not in flat
+    assert "never derived at read time from attempt_history" in flat
+    assert "NULL marks only a row written before this migration" in flat
 
 
 @pytest.mark.parametrize("path", ["skill", "canonical"])

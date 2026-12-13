@@ -1,0 +1,25 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_agent_performance_review_start_orchestrator
+version: 0.1.0
+description: Local performance review start orchestration
+omnibase_core_compat: '>=0.47.28,<0.48.0'
+entry_points:
+  onex.nodes:
+    node_agent_performance_review_start_orchestrator: omnimarket.nodes.node_agent_performance_review_start_orchestrator
+capabilities:
+  standalone: true
+  full_runtime: true
+  requires_network: false
+  requires_repo: false
+  requires_secrets: false
+  side_effect_class: filesystem_write
+dependencies:
+- omnibase-spi
+authors:
+- OmniNode Team
+license: MIT
+tags: [orchestrator, agent-performance-review]
+node_role: orchestrator
+pack: delegation
+display_name: Agent Performance Review Start Orchestrator

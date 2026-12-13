@@ -30,6 +30,7 @@ CUSTOMER_NAME = "omninode-onex"
 SLIM_NAME = "omninode-apr"
 NODE_GROUP = "onex.nodes"
 CLI_GROUP = "onex.cli"
+CLI_HELP_GROUP = "onex.cli.help"
 CONSOLE_GROUP = "console_scripts"
 EXPECTED_NODES = frozenset(
     {
@@ -37,10 +38,10 @@ EXPECTED_NODES = frozenset(
         "node_agent_performance_review_finish_orchestrator",
         "node_agent_performance_review_store_effect",
         "node_agent_performance_review_form_effect",
-        "node_mcp_stdio_serve_effect",
+        "node_mcp_server_effect",
     }
 )
-EXPECTED_CLI = frozenset({"performance-review", "mcp-stdio"})
+EXPECTED_CLI = frozenset({"performance-review", "mcp-server"})
 FORBIDDEN_SLIM_DEPENDENCIES = frozenset({FULL_NAME, CUSTOMER_NAME})
 FORM_NODE = "node_agent_performance_review_form_effect"
 FORM_ROOT = f"omnimarket/nodes/{FORM_NODE}"
@@ -48,18 +49,89 @@ REQUIRED_FORM_FILES = frozenset(
     {
         f"{FORM_ROOT}/page/index.html",
         f"{FORM_ROOT}/page/styles.css",
-        f"{FORM_ROOT}/overlay.example.yaml",
+        "omnimarket/models/agent_performance_review/secret_patterns.yaml",
     }
 )
+REQUIRED_SKILL_FILES = frozenset(
+    {
+        "omnimarket/adapters/codex/skills/agent-performance-review/SKILL.md",
+        "omnimarket/adapters/claude_code/agent-performance-review_SKILL.md",
+    }
+)
+REQUIRED_MCP_FILES = frozenset(
+    {
+        "omnimarket/nodes/node_mcp_server_effect/runtime_local_mcp.py",
+        "omnimarket/nodes/node_mcp_server_effect/local_profiles.yaml",
+    }
+)
+RESOLVER_NODE_ROOT = "omnimarket/nodes/node_overlay_roots_resolve_effect"
+REQUIRED_RESOLVER_FILES = frozenset(
+    {
+        "omnimarket/handlers/node_overlay_reader.py",
+        "omnimarket/handlers/node_overlay_resolved_roots.py",
+        "omnimarket/models/overlay_roots/__init__.py",
+        "omnimarket/models/overlay_roots/model_overlay_roots.py",
+        f"{RESOLVER_NODE_ROOT}/__init__.py",
+        f"{RESOLVER_NODE_ROOT}/contract.yaml",
+        f"{RESOLVER_NODE_ROOT}/adapters/__init__.py",
+        f"{RESOLVER_NODE_ROOT}/adapters/filesystem_probe.py",
+        f"{RESOLVER_NODE_ROOT}/handlers/__init__.py",
+        f"{RESOLVER_NODE_ROOT}/handlers/handler_overlay_roots_resolve.py",
+        f"{RESOLVER_NODE_ROOT}/protocols/__init__.py",
+        f"{RESOLVER_NODE_ROOT}/protocols/protocol_overlay_roots_probe.py",
+    }
+)
+MCP_CLI_MODULE = "omnimarket.nodes.node_mcp_server_effect.runtime_local_mcp"
+SELECTED_SHARED_FILES = (
+    frozenset(
+        {
+            "omnimarket/__init__.py",
+            "omnimarket/nodes/__init__.py",
+            "omnimarket/models/__init__.py",
+            "omnimarket/protocols/__init__.py",
+            "omnimarket/handlers/__init__.py",
+            "omnimarket/handlers/container/__init__.py",
+            "omnimarket/handlers/container/container_overlay_dependencies.py",
+            "omnimarket/protocols/protocol_agent_performance_review_form_host.py",
+            "omnimarket/protocols/protocol_agent_performance_review_store.py",
+            "omnimarket/protocols/protocol_call_deadline.py",
+            "omnimarket/protocols/protocol_overlay_document.py",
+            "omnimarket/protocols/protocol_process_environment.py",
+            "omnimarket/adapters/__init__.py",
+        }
+    )
+    | REQUIRED_SKILL_FILES
+    | REQUIRED_RESOLVER_FILES
+)
+SELECTED_SHARED_PREFIXES = ("omnimarket/models/agent_performance_review/",)
+
+
+def selected_source_path(path: str) -> bool:
+    """Select the identical explicit payload from a release or source checkout."""
+    parts = path.split("/")
+    if any(part.startswith(".") or part == "__pycache__" for part in parts):
+        return False
+    if path.endswith((".pyc", ".pyo", "/")):
+        return False
+    if path in SELECTED_SHARED_FILES or path.startswith(SELECTED_SHARED_PREFIXES):
+        return True
+    return (
+        len(parts) >= 4
+        and parts[:2] == ["omnimarket", "nodes"]
+        and parts[2] in EXPECTED_NODES
+    )
+
+
 EXPECTED_CLI_MODULES = {
     "performance-review": "omnimarket.nodes.node_agent_performance_review_form_effect.cli",
-    "mcp-stdio": "omnimarket.nodes.node_mcp_stdio_serve_effect.cli",
+    "mcp-server": MCP_CLI_MODULE,
 }
 EXPECTED_CLI_TARGETS = {
     "performance-review": (
         "omnimarket.nodes.node_agent_performance_review_form_effect.cli:"
         "performance_review_group"
-    )
+    ),
+    "mcp-server": f"{MCP_CLI_MODULE}:mcp_server_group",
 }
 
 
@@ -168,16 +240,15 @@ def _customer_pins(customer: Iterable[str]) -> dict[str, Requirement]:
     pins: dict[str, Requirement] = {}
     for pin in map(Requirement, customer):
         name = canonicalize_name(pin.name)
-        if name == CORE_NAME:
-            if pin.marker is not None:
-                continue
-            previous = pins.get(name)
-            if previous is not None:
-                if pin.specifier != previous.specifier or pin.url != previous.url:
-                    raise VerificationError(
-                        f"Conflicting unconditional {CORE_NAME} pins: {previous}, {pin}"
-                    )
-                pin.extras.update(previous.extras)
+        if pin.marker is not None or name == FULL_NAME:
+            continue
+        previous = pins.get(name)
+        if previous is not None:
+            if pin.specifier != previous.specifier or pin.url != previous.url:
+                raise VerificationError(
+                    f"Conflicting unconditional {name} pins: {previous}, {pin}"
+                )
+            pin.extras.update(previous.extras)
         pins[name] = pin
     return pins
 
@@ -186,13 +257,14 @@ def release_requirements(market: Iterable[str], customer: Iterable[str]) -> list
     """Retain Market runtime dependencies and apply compatible exact customer pins."""
     pins = _customer_pins(customer)
     dependencies = []
+    applied: set[str] = set()
     for raw in market:
         req = Requirement(raw)
         if req.marker and "extra" in str(req.marker):
             continue
         name = canonicalize_name(req.name)
         pin = pins.get(name)
-        if pin and not req.marker and (name == CORE_NAME or not req.extras):
+        if pin and not req.marker:
             spec = list(pin.specifier)
             if (
                 len(spec) != 1
@@ -206,11 +278,13 @@ def release_requirements(market: Iterable[str], customer: Iterable[str]) -> list
             ):
                 raise VerificationError(f"Customer pin conflicts with {req}: {pin}")
             raw = str(pin)
-            if name == CORE_NAME and req.extras:
+            applied.add(name)
+            if req.extras:
                 req.specifier = pin.specifier
                 req.extras.update(pin.extras)
                 raw = str(req)
         dependencies.append(raw)
+    dependencies.extend(str(pin) for name, pin in pins.items() if name not in applied)
     return dependencies
 
 
@@ -335,6 +409,15 @@ def verify_wheels(
         )
 
     _verify_core_dependency(full, customer, slim)
+    expected_dependencies = {
+        Requirement(raw)
+        for raw in release_requirements(_dependencies(full), _dependencies(customer))
+    }
+    actual_dependencies = {Requirement(raw) for raw in _dependencies(slim)}
+    if actual_dependencies != expected_dependencies:
+        raise VerificationError(
+            "Slim dependencies differ from matched Market/customer release"
+        )
 
     slim_namespace = {name for name in slim.members if name.startswith("omnimarket/")}
     full_namespace = {name for name in full.members if name.startswith("omnimarket/")}
@@ -348,7 +431,9 @@ def verify_wheels(
     unrelated_node_paths = sorted(
         name
         for name in slim_node_files
-        if len(name.split("/")) >= 4 and name.split("/")[2] not in EXPECTED_NODES
+        if len(name.split("/")) >= 4
+        and name.split("/")[2] not in EXPECTED_NODES
+        and name not in REQUIRED_RESOLVER_FILES
     )
     if unrelated_node_paths:
         raise VerificationError(
@@ -387,7 +472,9 @@ def verify_wheels(
         return len(parts) >= 4 and parts[0] == "omnimarket" and parts[1] == "nodes"
 
     full_shared_namespace = {
-        name for name in full_namespace if not is_node_package_file(name)
+        name
+        for name in full_namespace
+        if not is_node_package_file(name) and selected_source_path(name)
     }
     slim_shared_namespace = {
         name for name in slim_namespace if not is_node_package_file(name)
@@ -419,6 +506,9 @@ def verify_wheels(
 
     _require_ep_group_exact(slim, full, NODE_GROUP, EXPECTED_NODES)
     _require_ep_group_exact(slim, full, CLI_GROUP, EXPECTED_CLI)
+    _require_ep_group_exact(
+        slim, full, CLI_HELP_GROUP, EXPECTED_CLI & _group(full, CLI_HELP_GROUP).keys()
+    )
 
     customer_onex = _group(customer, CONSOLE_GROUP).get("onex")
     slim_onex = _group(slim, CONSOLE_GROUP).get("onex")
@@ -444,7 +534,15 @@ def verify_wheels(
             "Slim wheel is missing required node contracts/metadata: "
             + ", ".join(sorted(required_metadata))
         )
-    missing_form_files = sorted(REQUIRED_FORM_FILES - slim.members)
+    missing_form_files = sorted(
+        (
+            REQUIRED_FORM_FILES
+            | REQUIRED_SKILL_FILES
+            | REQUIRED_MCP_FILES
+            | REQUIRED_RESOLVER_FILES
+        )
+        - slim.members
+    )
     if missing_form_files:
         raise VerificationError(
             "Slim wheel is missing required form files: "

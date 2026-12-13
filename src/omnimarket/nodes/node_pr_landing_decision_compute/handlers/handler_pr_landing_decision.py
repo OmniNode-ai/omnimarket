@@ -112,6 +112,11 @@ from omnimarket.nodes.node_pr_landing_decision_compute.lab_line_gate import (
     EnumLabLineVerdict,
     read_lab_line_gate,
 )
+from omnimarket.nodes.node_pr_landing_decision_compute.merged_tree_gate import (
+    SKIP_FOR_MERGED_TREE,
+    EnumMergedTreeVerdict,
+    read_merged_tree_gate,
+)
 from omnimarket.nodes.node_pr_landing_decision_compute.models.enum_landing import (
     BLOCKED_OUTCOMES,
     CAUSE_EXCLUDED_SUSPENSIONS,
@@ -141,6 +146,7 @@ from omnimarket.nodes.node_pr_landing_decision_compute.models.enum_landing impor
 from omnimarket.nodes.node_pr_landing_decision_compute.models.model_landing_decision import (
     BRIEF_INSTRUCTIONS,
     ModelLandingAction,
+    ModelLandingBlockedHold,
     ModelLandingCauseBrief,
     ModelLandingCompanionVerdictRow,
     ModelLandingDecision,
@@ -304,6 +310,7 @@ class _Tick:
     liveness_files: dict[str, tuple[str, ...]] = field(default_factory=dict)
     non_required_red: tuple[ModelLandingNonRequiredRed, ...] = ()
     required_unread: tuple[ModelLandingRequiredUnread, ...] = ()
+    blocked_holds: list[ModelLandingBlockedHold] = field(default_factory=list)
 
     def lifted(self, lease: ModelLandingLease) -> ModelLandingLease:
         """The lease payload with its deadline, revoked flag and recorded result read from the lease table.
@@ -506,6 +513,10 @@ def _read_result(t: _Tick, result: ModelLandingWorkerResult) -> None:
         if reason is EnumLandingOutcomeReason.NONE:
             outcome = EnumLandingOutcome.FIX_SUBMITTED
     _record(t, pr, lease.lease_id, outcome, reason)
+    if reason is EnumLandingOutcomeReason.BARE_BLOCKED:
+        # a well-formed external_blocker names a ref and is suppressed by its fingerprint (R8);
+        # only a blocked result with no ref to watch needs the head held
+        _hold_blocked_head(t, lease, reason)
     if outcome is EnumLandingOutcome.FIX_SUBMITTED:
         t.put_record(
             pr,
@@ -517,6 +528,38 @@ def _read_result(t: _Tick, result: ModelLandingWorkerResult) -> None:
             ModelLandingViolation(pr=pr, lease_id=lease.lease_id, reason=reason)
         )
         _escalate(t, pr)
+
+
+def _hold_blocked_head(
+    t: _Tick,
+    lease: ModelLandingLease,
+    reason: EnumLandingOutcomeReason,
+) -> None:
+    """A worker ended blocked at its dispatch head: hold that head, naming why.
+
+    The hold keeps the red set the worker was sent with. A new worker is dispatched
+    only when the head moves or the red set changes (``_blocked_head_held``).
+    """
+    named = reason.value
+    red = tuple(sorted(lease.dispatch_red_checks))
+    t.put_record(
+        lease.pr,
+        blocked_head=lease.dispatch_head,
+        blocked_red_checks=red,
+        blocked_reason=named,
+    )
+    t.blocked_holds.append(
+        ModelLandingBlockedHold(
+            pr=lease.pr, head_sha=lease.dispatch_head, red_checks=red, reason=named
+        )
+    )
+
+
+def _blocked_head_held(rec: ModelLandingPrRecord, p: ModelLandingPrFacts) -> bool:
+    """True while the head and its red set are those a blocked worker reported."""
+    return rec.blocked_head == p.head_sha and rec.blocked_red_checks == tuple(
+        sorted(p.red_checks)
+    )
 
 
 # -------------------------------------------------------------------- leases
@@ -744,6 +787,8 @@ def _try_dispatch(
     policy = t.facts.policy
     repo = repo_of(subject)
     if repo in t.draining or t.held(repo, subject) or subject in t.leases:
+        return False
+    if _bus_owned(t, subject):
         return False
     if t.facts.load1 > policy.load_pause_threshold:
         return False
@@ -1160,6 +1205,13 @@ def _blocks(t: _Tick, rec: ModelLandingCauseRecord) -> bool:
         if p.head_sha != m.head_sha:
             return False
     return True
+
+
+def _bus_owned(t: _Tick, subject: str) -> bool:
+    """Owned by the red-CI bus path: a member PR it claimed, or the cause its owner key names."""
+    return any(
+        subject in (f"{o.repo}#{o.pr_number}", o.owner_key) for o in t.facts.bus_owners
+    )
 
 
 def _owned(t: _Tick, rec: ModelLandingCauseRecord) -> bool:
@@ -1601,6 +1653,8 @@ def _try_dispatch_cause(t: _Tick, rec: ModelLandingCauseRecord) -> bool:
     key = rec.key
     if key in t.leases or _parked(t, rec) or _active(t, rec) or _owned(t, rec):
         return False
+    if _bus_owned(t, key):
+        return False
     if rec.repo in t.draining or t.held(rec.repo):
         return False
     diagnosis = rec.attempts == policy.cause_attempt_budget
@@ -1731,6 +1785,16 @@ def _dispatch_proof(t: _Tick, p: ModelLandingPrFacts) -> None:
         t.put_record(p.pr, proof_heads=(*rec.proof_heads, p.head_sha))
 
 
+def _dispatch_merged_tree(t: _Tick, p: ModelLandingPrFacts, base_head: str) -> None:
+    """Dispatch one merged-tree worker per head and base head (OMN-21877); the key rides the proof heads."""
+    rec = t.record_of(p.pr)
+    key = f"merged-tree:{p.head_sha}:{base_head}"
+    if key in rec.proof_heads:
+        return
+    if _try_dispatch(t, p.pr, EnumLandingBriefClass.MERGED_TREE, p.head_sha, ()):
+        t.put_record(p.pr, proof_heads=(*rec.proof_heads, key))
+
+
 def _merge(t: _Tick, p: ModelLandingPrFacts) -> None:
     """Merge pinned to the head; a runtime PR lands only holding the token (R6).
 
@@ -1763,6 +1827,19 @@ def _merge(t: _Tick, p: ModelLandingPrFacts) -> None:
         and downstream.verdict is not EnumDownstreamGateVerdict.PASS
     ):
         t.skips[p.pr] = SKIP_FOR_DOWNSTREAM[downstream.verdict]
+        return
+    merged_tree = read_merged_tree_gate(p, t.facts.policy)
+    if (
+        merged_tree is not None
+        and merged_tree.verdict is not EnumMergedTreeVerdict.PASS
+    ):
+        t.skips[p.pr] = SKIP_FOR_MERGED_TREE[merged_tree.verdict]
+        if (
+            merged_tree.verdict
+            in (EnumMergedTreeVerdict.NEEDS_CHECK, EnumMergedTreeVerdict.SUPERSEDED)
+            and p.merged_tree is not None
+        ):
+            _dispatch_merged_tree(t, p, p.merged_tree.base_head)
         return
     undeclared = _liveness_undeclared(p)
     if undeclared:
@@ -2298,6 +2375,8 @@ def _product_pr(t: _Tick, p: ModelLandingPrFacts) -> None:
     suppressed = rec.outcome in BLOCKED_OUTCOMES and rec.blocker_fingerprint == fp
     if suppressed or parked:
         return
+    if needs_worker and _blocked_head_held(rec, p):
+        return  # a worker ended blocked at this head with this red set: no worker until either changes
     if needs_worker and _external_judgement_stands(t, p):
         return  # a worker judged an external blocker at this head and it still stands: no worker
     if (
@@ -2626,6 +2705,7 @@ def _decision(
         liveness_unread=_liveness_unread(t),
         non_required_red=t.non_required_red,
         required_contexts_unread=t.required_unread,
+        blocked_holds=tuple(t.blocked_holds),
         next_state=next_state,
     )
 

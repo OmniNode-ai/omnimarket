@@ -486,7 +486,7 @@ async def start_changes(
     cfg: dict[str, Any],
     task_queue: str,
 ) -> list[dict[str, str]]:
-    """One start per change, id ``<repo>#<n>@<sha>``: a running one is joined, a finished one is refused."""
+    """One start per change, id ``<repo>#<n>@<sha>``: a running one is joined, a completed one is refused, a failed or terminated one is started again."""
     from temporalio.common import WorkflowIDConflictPolicy, WorkflowIDReusePolicy
     from temporalio.exceptions import WorkflowAlreadyStartedError
 
@@ -504,7 +504,7 @@ async def start_changes(
                 id=change.workflow_id,
                 task_queue=task_queue,
                 execution_timeout=DEFAULT_EXECUTION_TIMEOUT,
-                id_reuse_policy=WorkflowIDReusePolicy.REJECT_DUPLICATE,
+                id_reuse_policy=WorkflowIDReusePolicy.ALLOW_DUPLICATE_FAILED_ONLY,
                 id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
             )
             out.append(

@@ -38,6 +38,9 @@ class EnumRead(StrEnum):
     TICKET = "ticket"
     PLAN_TASK = "plan_task"
     OWNER = "owner"
+    PRECONDITION_LANE = "precondition_lane"
+    PRECONDITION_RULING = "precondition_ruling"
+    TICKET_CRITERIA = "ticket_criteria"
 
 
 class EnumRefusalCode(StrEnum):
@@ -54,6 +57,8 @@ class EnumRefusalCode(StrEnum):
     READ_FAILED = "read-failed"
     READ_MISSING = "read-missing"
     READ_STALE = "read-stale"
+    PRECONDITION_UNMET = "precondition-unmet"
+    AC_NOT_IN_TICKET = "ac-not-in-ticket"
 
 
 class ModelStateRead(BaseModel):
@@ -69,6 +74,9 @@ class ModelStateRead(BaseModel):
     pr_class: str | None = None
     done_by: tuple[str, ...] = ()
     owners: tuple[str, ...] = ()
+    outcome: str | None = None
+    found: bool | None = None
+    criteria: tuple[str, ...] = ()
 
 
 class ModelReadRequirement(BaseModel):
@@ -93,6 +101,7 @@ class ModelLaunchValidityPolicy(BaseModel):
     pr_state_codes: dict[str, EnumRefusalCode]
     pr_class_codes: dict[str, EnumRefusalCode]
     done_states: tuple[str, ...]
+    precondition_ok_outcomes: tuple[str, ...]
     reads: tuple[ModelReadRequirement, ...]
 
 
@@ -106,6 +115,9 @@ class ModelLaunchTarget(BaseModel):
     plan_task: str | None = None
     pr: str | None = None
     expected_head: str | None = None
+    precondition_lane: str | None = None
+    precondition_ruling: str | None = None
+    delivers: tuple[str, ...] = ()
 
 
 class ModelLaunchValidityRequest(BaseModel):

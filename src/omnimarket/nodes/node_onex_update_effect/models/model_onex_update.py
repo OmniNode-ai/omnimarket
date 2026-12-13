@@ -6,37 +6,15 @@ from __future__ import annotations
 
 from enum import StrEnum
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict
 
-
-class EnumOnexUpdateStatus(StrEnum):
-    UPDATE = "update"
-    CURRENT = "current"
-    AHEAD = "ahead"
+from omnimarket.models.onex_update import EnumOnexUpdateStatus
 
 
 class EnumOnexDashboardAfterUpdate(StrEnum):
     NOT_RUNNING = "not_running"
     RESTARTED = "restarted"
     RESTART_FAILED = "restart_failed"
-
-
-class ModelOnexUpdateRequest(BaseModel):
-    """What to update to, and whether to do it."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    index_url: str | None = Field(
-        default=None,
-        description="Base of the package index JSON API; the endpoint catalog's when absent.",
-    )
-    find_links: str | None = Field(
-        default=None, description="Extra local directory of wheels for uv."
-    )
-    target: str | None = Field(
-        default=None, description="Version to update to; the latest when absent."
-    )
-    apply: bool = Field(default=False, description="Install, not only plan.")
 
 
 class ModelOnexPinChange(BaseModel):

@@ -127,7 +127,8 @@ def test_f4_a_sign_in_node_that_cannot_load_does_not_crash(
 
     monkeypatch.undo()
     monkeypatch.setattr(cli_tui, "_lazy", broken)
-    assert cli_tui.sign_in_required() is False
+    # Amendment 8: a rule that cannot be read asks for a sign-in, never skips it.
+    assert cli_tui.sign_in_required() is True
 
 
 @pytest.mark.parametrize("sub", ["get", "list", "set", "seed"])

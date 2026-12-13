@@ -38,6 +38,9 @@ from tests.nodes.node_silent_failure_alarm_compute.test_golden_chain_silent_fail
     HOST_NOW,
     world,
 )
+from tests.nodes.node_silent_failure_alarm_effect.test_job_exit_brief_checked_omn18603 import (
+    _plugin,
+)
 from tests.nodes.node_silent_failure_alarm_effect.test_job_exit_row_matches_dispatch_omn22881 import (
     _launchctl,
 )
@@ -151,6 +154,8 @@ def _alarm_rows(tmp_path: Path, command: tuple[str, ...] | None) -> tuple[str, .
             "launchctl": str(_launchctl(tmp_path)),
             "dispatch_command": command,
             "brief_dir": tmp_path / "briefs",
+            "lane_brief_root": _plugin(tmp_path / "plugin-root"),
+            "dispatch_unconfigured_state_file": tmp_path / "unconfigured.json",
         }
     )
     result = HandlerSilentFailureAlarm(

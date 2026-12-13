@@ -156,6 +156,8 @@ handler_routing:
 # Hosts whose facts a brief may cite and that only some lab hosts reach (read by the send gate).
 send_gate:
   fact_hosts: [h200]
+  # A lab-hosted brief naming one of these needs the operator Mac, which no lab lane can reach (case-insensitive regexes).
+  mac_bound_patterns: ['\blaunchctl\b', '\blaunchd\b', '\.plist\b', '\binstalled=h200\b', '\boperator Mac\b']
 
 # OMN-23376: the public canonical clones whose default branches the merged-ticket skip reads beside the PR watcher's state (no GitHub
 # read). The private repositories the deployment also reads are the overlay's extra_repos, never named here.

@@ -71,6 +71,18 @@ class ModelJobLogFillerOverlay(BaseModel):
     #: Most failure lines one record keeps (the last ones) and the characters each line keeps.
     red_facts_max_lines: int = Field(ge=1)
     red_facts_line_chars: int = Field(ge=1)
+    #: Most bytes of a red job's log, taken from its end in cache-only windows, the record is built from. A job with a
+    #: service container ends its log with that container's output, so the last window alone misses the failing step.
+    red_facts_max_log_bytes: int = Field(default=1048576, ge=1)
+    #: Seconds between two ticks of the filler unit; a not-cached answer of ``onex scm job-log`` names the wait.
+    filler_tick_seconds: int = Field(default=120, ge=1)
+    #: Runs one batched cache probe covers when the reader can probe in batches (one round trip per batch, not per run).
+    probe_batch_size: int = Field(default=50, ge=1)
+    #: Environment variable naming a JSON list of ``owner/name#number`` pull requests that hold a live CLAIM or a handoff;
+    #: their red jobs are filled before every other red job. Absent: no ownership ordering.
+    owned_prs_file_env: str | None = Field(default=None, min_length=1)
+    #: Share of merge-relevant runs whose log must be cached after a pass; below it the tick writes an alarm row.
+    coverage_floor: float | None = Field(default=None, ge=0, le=1)
     profiles: dict[str, ModelJobLogFillerBusProfile] = Field(min_length=1)
     default_profile: str = Field(min_length=1)
 
@@ -186,6 +198,11 @@ class ModelJobLogFillResult(BaseModel):
     )
     records_written: int = Field(
         default=0, ge=0, description="Red-facts records this pass wrote (OMN-23832)."
+    )
+    owned_first: int = Field(
+        default=0,
+        ge=0,
+        description="Runs ordered ahead of the rest because their pull request holds a live CLAIM or a handoff.",
     )
     records_failed: int = Field(
         default=0,

@@ -635,7 +635,7 @@ def test_dead_local_holder_reclaimed(
     lock.mkdir()
     (lock / "holder").write_text(f"pid=999999999\nhost={socket.gethostname()}\n")
     result = handler(RecordingEvaluator(), RecordingPublisher()).handle(
-        command(root, "check")
+        command(root, "repair")
     )
     assert result.exit_code == 0
     assert any("RECLAIMING" in line for line in result.diagnostics)

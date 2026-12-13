@@ -1,0 +1,25 @@
+name: node_c28_check_trigger_effect
+version: "1.0.0"
+description: "Publish the C28 consumer-flow check command on a host timer tick."
+omnibase_core_compat: ">=0.46.13,<0.47.0"
+entry_points:
+  onex.nodes:
+    node_c28_check_trigger_effect: "omnimarket.nodes.node_c28_check_trigger_effect"
+capabilities:
+  standalone: false
+  full_runtime: true
+  requires_network: true
+  requires_repo: false
+  requires_secrets: false
+  requires_docker: false
+  side_effect_class: event_publish
+dependencies:
+  - "omnibase_core>=0.46.13"
+  - "pydantic>=2.0"
+  - "pyyaml>=6.0"
+authors: ["OmniNode Platform Team"]
+license: "MIT"
+tags: ["effect", "canary", "delegation"]
+pack: "observability"
+display_name: "C28 Check Trigger Effect"
+node_role: "effect"

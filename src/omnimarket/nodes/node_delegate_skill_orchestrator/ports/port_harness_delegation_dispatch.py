@@ -13,6 +13,7 @@ from the node contract; which backends are harness backends is an overlay fact.
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json
 from collections.abc import Awaitable, Callable, Mapping
 from datetime import UTC, datetime
@@ -196,12 +197,24 @@ class HarnessDelegationDispatch:
             if result is not None:
                 await queue.put(result)
 
+        # OMN-26905: the group is new for this request, so it starts at the broker's
+        # default (latest) and a handler that answers before the group is assigned
+        # is never read; state earliest, the reply is matched by request id.
+        subscribe: Callable[..., Awaitable[Callable[[], Awaitable[None]]]] = (
+            self._bus.subscribe
+        )
+        start_at = (
+            {"auto_offset_reset": "earliest"}
+            if "auto_offset_reset" in inspect.signature(subscribe).parameters
+            else {}
+        )
         with dispatch_stage("subscribe"):
-            unsubscribe: Callable[[], Awaitable[None]] = await self._bus.subscribe(
+            unsubscribe = await subscribe(
                 self._completed_topic,
                 None,
                 on_message,
                 group_id=f"{self._config.consumer_group_prefix}-harness-{correlation_id.hex}",
+                **start_at,
             )
         stage = "publish"
         try:

@@ -27,6 +27,14 @@ def _compose(monkeypatch: pytest.MonkeyPatch, code: int, err: str, out: str) -> 
         return code, err, out
 
     monkeypatch.setattr(cli_stack, "run_compose", run)
+    # The engine answers unless the error is one only an unreachable Docker gives
+    # (OMN-27473 AC1: a daemon that answers is never "unreadable").
+    problem = cli_stack.engine_problem(code, err)
+    monkeypatch.setattr(
+        cli_stack,
+        "_engine_answer",
+        lambda **_: (problem, err) if problem else (None, ""),
+    )
 
 
 def test_empty_listings_say_so(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -46,7 +54,7 @@ def test_empty_listings_say_so(monkeypatch: pytest.MonkeyPatch) -> None:
     [
         (127, "docker: command not found", "Docker is not running or not installed."),
         (1, "permission denied while connecting", "Docker refused access."),
-        (1, "something else", "The stack could not be read."),
+        (1, "something else", "The self-hosted stack has no services yet."),
     ],
 )
 def test_a_stack_that_cannot_be_read_says_why(
@@ -55,7 +63,8 @@ def test_a_stack_that_cannot_be_read_says_why(
     _compose(monkeypatch, code, error, "")
     result = CliRunner().invoke(cli_stack.stack_group, ["status"])
     assert words in result.output, result.output
-    assert "no services" not in result.output
+    if "no services" not in words:
+        assert "no services" not in result.output
 
 
 def test_json_stays_machine_readable(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -66,3 +75,26 @@ def test_json_stays_machine_readable(monkeypatch: pytest.MonkeyPatch) -> None:
     )
     listed = CliRunner().invoke(connections_command, ["--json"])
     assert listed.output.startswith("{"), listed.output
+
+
+@pytest.mark.parametrize(
+    ("code", "error", "word"),
+    [
+        (0, "", "stack_status_no_services"),
+        (127, "docker: command not found", "stack_status_unavailable"),
+        (1, "permission denied while connecting", "stack_status_permission"),
+    ],
+)
+def test_the_status_sentences_come_from_tui_design(
+    monkeypatch: pytest.MonkeyPatch, code: int, error: str, word: str
+) -> None:
+    """Review w3-rev2 note 2: these four status sentences were English written in
+    cli_stack.py. Each is now a word in tui_design.yaml, so planting a new word
+    there changes what onex stack status says."""
+    real = cli_stack.tui_design()
+    planted = f"Planted {word} sentence."
+    design = real.model_copy(update={"words": {**real.words, word: planted}})
+    monkeypatch.setattr(cli_stack, "tui_design", lambda: design)
+    _compose(monkeypatch, code, error, "")
+    result = CliRunner().invoke(cli_stack.stack_group, ["status"])
+    assert planted in result.output, result.output

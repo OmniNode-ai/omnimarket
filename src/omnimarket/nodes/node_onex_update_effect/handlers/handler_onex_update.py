@@ -5,7 +5,9 @@
 The running command lives in the tool environment it replaces, so everything it
 needs is imported before the install, and the new install is checked by reading
 that environment and starting its own ``onex``. Settings and login live in
-``~/.onex``, which nothing here writes.
+``~/.onex``; the only file written there is ``install.log``, which holds uv's
+own lines and the package changes, as the installer's does (OMN-25070
+amendment 6, AC32).
 """
 
 from __future__ import annotations
@@ -16,9 +18,13 @@ import shlex
 import shutil
 import subprocess
 import sys
+import time
 import tomllib
+from collections.abc import Callable
+from datetime import UTC, datetime
 from importlib.metadata import distributions
 from pathlib import Path
+from typing import IO
 
 import httpx
 from omnibase_core.errors.model_onex_error import ModelOnexError
@@ -27,12 +33,13 @@ from packaging.utils import canonicalize_name
 from packaging.version import InvalidVersion, Version
 
 from omnimarket.config.service_endpoints import service_endpoint_url
+from omnimarket.handlers.cli_failure import say
+from omnimarket.models.install_address import INSTALL_LINE
+from omnimarket.models.onex_update import EnumOnexUpdateStatus, ModelOnexUpdateRequest
 from omnimarket.nodes.node_onex_update_effect.models.model_onex_update import (
     EnumOnexDashboardAfterUpdate,
-    EnumOnexUpdateStatus,
     ModelOnexPinChange,
     ModelOnexUpdatePlan,
-    ModelOnexUpdateRequest,
     ModelOnexUpdateResult,
 )
 
@@ -41,7 +48,11 @@ PACKAGE = "omninode-onex"
 PYTHON = "3.12"
 UV_MIN_VERSION = "0.8.0"
 
-INSTALL_LINE = "curl -fsSL https://omninode.ai/install.sh | bash"
+#: Where onex update sends people to read what changed; equal to the
+#: installer's docs_url in packages/omninode-onex/installer.json (a test).
+DOCS_URL = service_endpoint_url("omninode.docs_url")
+#: Where uv's lines and the package changes go, as the installer writes them.
+LOG_NAME = "install.log"
 _CARRIED_KEYS = frozenset({"name", "specifier", "extras"})
 
 # Loads every command onex lists, in the installed environment's own python.
@@ -62,6 +73,98 @@ for name in cli.list_commands(ctx):
 """
 
 
+class OnexUpdateRefusedError(ModelOnexError):
+    """An update that stopped, with one plain onex sentence in ``message``.
+
+    Every refusal the update raises itself is plain (OMN-26620 amendment 25, AC168), so the
+    command shows ``message`` as it is. What was observed (a path, another program's stderr, a
+    URL) is in ``detail``, for ~/.onex/logs/onex.log and never for the screen. A
+    ``ModelOnexError`` that is not this one is not known to be plain: the command shows its
+    generic sentence and logs the text.
+    """
+
+    def __init__(self, message: str, *, detail: str = "") -> None:
+        super().__init__(message)
+        self.detail = detail
+
+
+def _open_log(path: Path) -> IO[str]:
+    """The log file, or the null device when it cannot be written."""
+    try:
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        return path.open("w", encoding="utf-8")
+    except OSError:
+        return Path(os.devnull).open("w", encoding="utf-8")
+
+
+def tool_requirements(env: Path, refusal: str) -> list[dict[str, object]]:
+    """What uv records the tool environment ``env`` was installed from.
+
+    Raises ``refusal`` when uv has no record of it, or the record does not name
+    omninode-onex: then the onex installer did not install it. Shared by onex
+    update and onex uninstall (OMN-25070).
+    """
+    try:
+        receipt = tomllib.loads((env / "uv-receipt.toml").read_text(encoding="utf-8"))
+        requirements = list(receipt["tool"]["requirements"])
+        names = {canonicalize_name(item["name"]) for item in requirements}
+    except (OSError, tomllib.TOMLDecodeError, KeyError, TypeError) as error:
+        raise ModelOnexError(refusal) from error
+    if PACKAGE not in names:
+        raise ModelOnexError(refusal)
+    return requirements
+
+
+def uv_tool_dirs(env: Path) -> dict[str, str]:
+    """uv's tool and bin directories for the install in ``env``.
+
+    Today's shell may lack the XDG variables the install was made with, and
+    uv would then act on a second onex beside this one.
+    """
+    dirs = {"UV_TOOL_DIR": str(env.parent)}
+    receipt = tomllib.loads((env / "uv-receipt.toml").read_text(encoding="utf-8"))
+    for entry in receipt["tool"].get("entrypoints", []):
+        if entry.get("name") == "onex" and entry.get("install-path"):
+            dirs["UV_TOOL_BIN_DIR"] = str(Path(entry["install-path"]).parent)
+    return dirs
+
+
+def installed_versions(env: Path) -> dict[str, str]:
+    """Each distribution installed in ``env``, by its canonical name."""
+    paths = [str(path) for path in env.glob("lib/python*/site-packages")]
+    return {
+        canonicalize_name(found.metadata["Name"]): found.version
+        for found in distributions(path=paths)
+    }
+
+
+def uv_data_homes(env: Path, home: Path) -> list[Path]:
+    """Where the installer may have put its private uv.
+
+    It uses the XDG data directory, which is where uv put this tool too
+    (<data>/uv/tools/<package>), so a custom one is read from where this
+    install is rather than from the environment of today's shell.
+    """
+    homes = [home / ".local" / "share"]
+    parents = env.parents
+    if len(parents) > 2 and (parents[0].name, parents[1].name) == ("tools", "uv"):
+        homes.insert(0, parents[2])
+    return homes
+
+
+def dashboard_running(home: Path) -> bool:
+    """Whether the dashboard onex started (~/.onex/dashboard.json) is running."""
+    record = home / ".onex" / "dashboard.json"
+    try:
+        pid = int(json.loads(record.read_text(encoding="utf-8"))["pid"])
+        if pid <= 1:
+            return False
+        os.kill(pid, 0)
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+    return True
+
+
 class HandlerOnexUpdate:
     """Handler for ``node_onex_update_effect``."""
 
@@ -70,6 +173,7 @@ class HandlerOnexUpdate:
     ) -> None:
         self._env = tool_env or Path(sys.prefix)
         self._home = home or Path.home()
+        self._uv_ran = False
 
     def handle(self, request: ModelOnexUpdateRequest) -> ModelOnexUpdateResult:
         plan = self.plan(request)
@@ -83,14 +187,16 @@ class HandlerOnexUpdate:
         versions = self._installed_versions()
         installed = versions.get(PACKAGE)
         if installed is None:
-            raise ModelOnexError(self._not_ours())
+            raise OnexUpdateRefusedError(self._not_ours())
         index_url = request.index_url or f"{service_endpoint_url('pypi.base_url')}/pypi"
         base = f"{index_url.rstrip('/')}/{PACKAGE}"
         target = request.target or self._latest(base)
         try:
             old, new = Version(installed), Version(target)
         except InvalidVersion as error:
-            raise ModelOnexError(f"{target!r} is not a release version.") from error
+            raise OnexUpdateRefusedError(
+                say("update_not_a_release"), detail=f"{target!r}: {error}"
+            ) from error
         target = str(new)  # v1.0.1 and 1.0.1 are one release, installed as one
         if new == old:
             status = EnumOnexUpdateStatus.CURRENT
@@ -112,10 +218,29 @@ class HandlerOnexUpdate:
             status=status, installed=installed, target=target, changes=changes
         )
 
+    @property
+    def uv_ran(self) -> bool:
+        """Whether apply got as far as running uv, so install.log has its lines."""
+        return self._uv_ran
+
+    @property
+    def log_path(self) -> Path:
+        """The file uv's own lines go to: ~/.onex/install.log."""
+        return self._home / ".onex" / LOG_NAME
+
     def apply(
-        self, request: ModelOnexUpdateRequest, plan: ModelOnexUpdatePlan
+        self,
+        request: ModelOnexUpdateRequest,
+        plan: ModelOnexUpdatePlan,
+        progress: Callable[[int], None] | None = None,
     ) -> ModelOnexUpdateResult:
-        """Install the planned target over the current one and check it."""
+        """Install the planned target over the current one and check it.
+
+        ``progress`` is told a percentage that only grows: it creeps while uv
+        is quiet and reaches 100 only when everything is done.
+        """
+        report = progress or (lambda _percent: None)
+        report(0)
         command = [self._uv(), "tool", "install", "--python", PYTHON, "--no-build"]
         if request.find_links:
             command += ["--find-links", request.find_links]
@@ -123,32 +248,41 @@ class HandlerOnexUpdate:
             command += ["--with", requirement]
         command.append(f"{PACKAGE}=={plan.target}")
         dashboard_was_running = self._dashboard_running()
-        completed = subprocess.run(
-            command,
-            stdin=subprocess.DEVNULL,
-            env={**os.environ, **self._uv_dirs()},
-            check=False,
+        report(5)
+        returncode = self._run_logged(
+            command, plan, {**os.environ, **self._uv_dirs()}, report
         )
+        report(85)
         now = self._installed_versions().get(PACKAGE)
-        if completed.returncode != 0:
-            state = (
-                f"onex {now} is still installed."
-                if now
-                else f"Run the installer again: {INSTALL_LINE}"
+        if returncode != 0:
+            if now:
+                raise OnexUpdateRefusedError(
+                    say(
+                        "update_install_failed_kept",
+                        target=plan.target,
+                        now=now,
+                        line=INSTALL_LINE,
+                    )
+                )
+            raise OnexUpdateRefusedError(
+                say("update_install_failed_gone", target=plan.target, line=INSTALL_LINE)
             )
-            raise ModelOnexError(f"uv could not install onex {plan.target}. {state}")
         if now != plan.target:
-            raise ModelOnexError(
-                f"uv finished, but this onex is still {now}: it installed somewhere"
-                f" else than {self._env}. Run the installer again: {INSTALL_LINE}"
+            raise OnexUpdateRefusedError(
+                say("update_installed_elsewhere", now=now, line=INSTALL_LINE),
+                detail=f"this onex is {now}; the install went somewhere else than {self._env}",
             )
         onex = str(self._env / "bin" / "onex")
         broken = self._broken_command()
         if broken:
-            raise ModelOnexError(
-                f"onex {plan.target} was installed but {broken}. Go back with:"
-                f" {self._way_back(command, plan)}"
+            raise OnexUpdateRefusedError(
+                say("update_new_install_broken", target=plan.target, line=INSTALL_LINE),
+                detail=(
+                    f"onex {plan.target} was installed but {broken}. Go back with:"
+                    f" {self._way_back(command, plan)}"
+                ),
             )
+        report(95)
         dashboard = EnumOnexDashboardAfterUpdate.NOT_RUNNING
         if dashboard_was_running:
             restarted = self._succeeds([onex, "dashboard", "stop"]) and self._succeeds(
@@ -159,7 +293,57 @@ class HandlerOnexUpdate:
                 if restarted
                 else EnumOnexDashboardAfterUpdate.RESTART_FAILED
             )
+        report(100)
         return ModelOnexUpdateResult(plan=plan, applied=True, dashboard=dashboard)
+
+    def _run_logged(
+        self,
+        command: list[str],
+        plan: ModelOnexUpdatePlan,
+        env: dict[str, str],
+        report: Callable[[int], None],
+    ) -> int:
+        """Run uv with its lines in the log, the percentage creeping 5 to 84.
+
+        The steps slow as it goes (1 s, then 2, 3 and 4 s apart), so a long
+        install still moves at least every 5 s, as the installer's bar does.
+        """
+        self._uv_ran = True
+        with _open_log(self.log_path) as stream:
+            stamp = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+            stream.write(f"onex update, {stamp}: {plan.installed} -> {plan.target}\n")
+            if plan.changes:
+                width = max(len(change.name) for change in plan.changes)
+                stream.write("What changes:\n")
+                for change in plan.changes:
+                    stream.write(
+                        f"  {change.name:<{width}}  {change.installed or 'new'}"
+                        f" -> {change.target}\n"
+                    )
+            stream.write(f"Running: {shlex.join(command)}\n")
+            stream.flush()
+            try:
+                running = subprocess.Popen(
+                    command,
+                    stdin=subprocess.DEVNULL,
+                    stdout=stream,
+                    stderr=subprocess.STDOUT,
+                    env=env,
+                )
+            except OSError as error:
+                stream.write(f"uv could not start: {type(error).__name__}: {error}\n")
+                return 127
+            percent, last = 5, time.monotonic()
+            while running.poll() is None:
+                time.sleep(0.2)
+                share = (percent - 5) * 100 // 80
+                gap = 1 if share < 25 else 2 if share < 60 else 3 if share < 85 else 4
+                if time.monotonic() - last >= gap and percent < 84:
+                    percent += 1
+                    last = time.monotonic()
+                    report(percent)
+            stream.write(f"uv exited {running.returncode}\n")
+            return running.returncode
 
     def repair_delegation(self) -> dict[str, object] | None:
         """Repair an older delegation setup with the installed onex's own "on".
@@ -206,25 +390,14 @@ class HandlerOnexUpdate:
         return f"{dirs} {shlex.join(back)}"
 
     def _not_ours(self) -> str:
-        return (
-            "This onex was not installed by the onex installer, so onex update leaves"
-            " it as it is. Update it the way you installed it, or remove it and run:"
-            f" {INSTALL_LINE}"
-        )
+        return say("update_not_ours", line=INSTALL_LINE)
 
     def _requirements(self) -> list[dict[str, object]]:
         """What uv records this tool environment was installed from."""
         try:
-            receipt = tomllib.loads(
-                (self._env / "uv-receipt.toml").read_text(encoding="utf-8")
-            )
-            requirements = list(receipt["tool"]["requirements"])
-            names = {canonicalize_name(item["name"]) for item in requirements}
-        except (OSError, tomllib.TOMLDecodeError, KeyError, TypeError) as error:
-            raise ModelOnexError(self._not_ours()) from error
-        if PACKAGE not in names:
-            raise ModelOnexError(self._not_ours())
-        return requirements
+            return tool_requirements(self._env, self._not_ours())
+        except ModelOnexError as error:
+            raise OnexUpdateRefusedError(self._not_ours()) from error
 
     def _added_requirements(self) -> list[str]:
         """Packages a person added to the tool, which a reinstall must carry."""
@@ -234,10 +407,8 @@ class HandlerOnexUpdate:
             if canonicalize_name(name) == PACKAGE:
                 continue
             if set(item) - _CARRIED_KEYS:
-                raise ModelOnexError(
-                    f"The package {name} was added to onex from a local or git"
-                    " source, which an update would lose. Remove it first, then add"
-                    " it again after the update."
+                raise OnexUpdateRefusedError(
+                    say("update_added_package_unsupported", package=name)
                 )
             extras = item.get("extras")
             suffix = f"[{','.join(extras)}]" if isinstance(extras, list) else ""
@@ -245,35 +416,17 @@ class HandlerOnexUpdate:
         return added
 
     def _uv_dirs(self) -> dict[str, str]:
-        """uv's tool and bin directories for this install.
-
-        Today's shell may lack the XDG variables the install was made with, and
-        uv would then make a second onex beside this one.
-        """
-        dirs = {"UV_TOOL_DIR": str(self._env.parent)}
-        receipt = tomllib.loads(
-            (self._env / "uv-receipt.toml").read_text(encoding="utf-8")
-        )
-        for entry in receipt["tool"].get("entrypoints", []):
-            if entry.get("name") == "onex" and entry.get("install-path"):
-                dirs["UV_TOOL_BIN_DIR"] = str(Path(entry["install-path"]).parent)
-        return dirs
+        return uv_tool_dirs(self._env)
 
     def _installed_versions(self) -> dict[str, str]:
-        paths = [str(path) for path in self._env.glob("lib/python*/site-packages")]
-        return {
-            canonicalize_name(found.metadata["Name"]): found.version
-            for found in distributions(path=paths)
-        }
+        return installed_versions(self._env)
 
     def _get(self, url: str) -> dict[str, object]:
         try:
             response = httpx.get(url, timeout=20, follow_redirects=True)
         except ImportError as error:  # httpx lacks what this proxy needs
-            raise ModelOnexError(
-                "onex update cannot use your SOCKS proxy. Unset the variable that sets"
-                " it (ALL_PROXY, all_proxy, HTTPS_PROXY or https_proxy), or update"
-                f" with the installer: {INSTALL_LINE}. Nothing was changed."
+            raise OnexUpdateRefusedError(
+                say("update_socks_proxy", line=INSTALL_LINE)
             ) from error
         response.raise_for_status()
         info = response.json()["info"]
@@ -285,9 +438,8 @@ class HandlerOnexUpdate:
         try:
             return str(self._get(f"{base}/json")["version"])
         except (httpx.HTTPError, ValueError, KeyError, TypeError) as error:
-            raise ModelOnexError(
-                f"Could not read the latest onex version from {base}/json. Check your"
-                " connection and run onex update again. Nothing was changed."
+            raise OnexUpdateRefusedError(
+                say("update_latest_unread"), detail=f"{base}/json: {error!r}"
             ) from error
 
     def _pins(self, base: str, target: str) -> dict[str, str]:
@@ -299,8 +451,8 @@ class HandlerOnexUpdate:
                 raise ValueError("requires_dist is not a list")
             requirements = [Requirement(str(item)) for item in declared]
         except (httpx.HTTPError, ValueError, KeyError, InvalidRequirement) as error:
-            raise ModelOnexError(
-                f"Could not read onex {target} from {url}. Nothing was changed."
+            raise OnexUpdateRefusedError(
+                say("update_target_unread", target=target), detail=f"{url}: {error!r}"
             ) from error
         return {
             canonicalize_name(requirement.name): specifier.version
@@ -318,13 +470,12 @@ class HandlerOnexUpdate:
             private = data / "omninode" / "uv" / "uv"
             if private.is_file() and os.access(private, os.X_OK):
                 return str(private)
-        problem = (
-            f"The uv on your PATH is older than {UV_MIN_VERSION}."
-            if found
-            else "uv was not found."
-        )
-        raise ModelOnexError(
-            f"{problem} Run the installer to update onex: {INSTALL_LINE}"
+        raise OnexUpdateRefusedError(
+            say(
+                "update_uv_too_old" if found else "update_uv_missing",
+                minimum=UV_MIN_VERSION,
+                line=INSTALL_LINE,
+            )
         )
 
     @staticmethod
@@ -344,28 +495,10 @@ class HandlerOnexUpdate:
             return False
 
     def _data_homes(self) -> list[Path]:
-        """Where the installer may have put its private uv.
-
-        It uses the XDG data directory, which is where uv put this tool too
-        (<data>/uv/tools/<package>), so a custom one is read from where this
-        install is rather than from the environment of today's shell.
-        """
-        homes = [self._home / ".local" / "share"]
-        parents = self._env.parents
-        if len(parents) > 2 and (parents[0].name, parents[1].name) == ("tools", "uv"):
-            homes.insert(0, parents[2])
-        return homes
+        return uv_data_homes(self._env, self._home)
 
     def _dashboard_running(self) -> bool:
-        record = self._home / ".onex" / "dashboard.json"
-        try:
-            pid = int(json.loads(record.read_text(encoding="utf-8"))["pid"])
-            if pid <= 1:
-                return False
-            os.kill(pid, 0)
-        except (OSError, ValueError, KeyError, TypeError):
-            return False
-        return True
+        return dashboard_running(self._home)
 
     def _broken_command(self) -> str | None:
         """Why a command of the new install cannot load, or None when all load."""

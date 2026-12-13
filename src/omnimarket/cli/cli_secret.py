@@ -31,8 +31,6 @@ HOW THIS COMMAND REACHES THE CLI
 from __future__ import annotations
 
 import asyncio
-import contextlib
-import inspect
 import json
 import os
 import socket
@@ -50,9 +48,11 @@ from pydantic import SecretStr, ValidationError
 
 import omnimarket.nodes.node_claude_review_gateway_effect.handlers.handler_lab_host_bus_lane as lane_reader
 import omnimarket.nodes.node_review_key_credit_probe_effect.handlers.handler_review_key_credit_probe as key_probe
+from omnimarket.handlers import cli_failure
 from omnimarket.handlers import handler_model_keys as model_keys
 from omnimarket.handlers import model_provider_labels as provider_labels
-from omnimarket.handlers.model_default_listing import listed_default_model
+from omnimarket.handlers.declared_bus_lane import register_on_lane
+from omnimarket.handlers.model_default_listing import key_models, listed_default_model
 from omnimarket.handlers.models_add_flow import (
     add_hosted_key,
     add_local_model,
@@ -69,6 +69,7 @@ from omnimarket.handlers.models_test_output import (
     NOT_ROUTED,
     show_model_test,
 )
+from omnimarket.handlers.review_gateway_dry_run import DRY_RUN_PAYLOAD
 from omnimarket.handlers.routing.byok_provider_backends import (
     resolve_byok_provider_backend,
 )
@@ -94,6 +95,8 @@ from omnimarket.handlers.secret_environment_option import (
     secret_environment_option,
 )
 from omnimarket.handlers.secret_group_options import SecretGroup, model_verbose
+from omnimarket.handlers.secret_key_prefixes import KNOWN_KEY_PREFIXES
+from omnimarket.handlers.secret_store_failures import CAPTURED_STORE_WORDS, store_read
 from omnimarket.inference.local_byok_credential_adapter import (
     LocalByokCredentialStore,
     local_credential_registered_at,
@@ -146,15 +149,6 @@ from omnimarket.projection.sqlite_database import SqliteDatabaseAdapter
 
 __all__ = ["delete_secret_value", "models_group", "secret_group", "store_secret_value"]
 
-#: The leading characters a key for a known provider starts with. Checked only
-#: on the terminal prompt, where a mistyped or mis-pasted value is the failure;
-#: a piped value is a script's choice and is stored as given. A provider absent
-#: here has no documented fixed prefix, so nothing is checked for it.
-_KNOWN_KEY_PREFIXES: dict[str, str] = {
-    "openrouter": "sk-or-v1-",
-    "anthropic": "sk-ant-",
-}
-
 
 def _refused(error: model_keys.ModelKeyRefusedError) -> click.ClickException:
     """The shared path's refusal as this command's error. Its text is unchanged."""
@@ -198,7 +192,7 @@ def _prompt_value(secret_ref: str) -> str:
             f"no value was entered for {secret_ref}; nothing was stored."
         )
     slug = house_provider_slug(secret_ref)
-    prefix = _KNOWN_KEY_PREFIXES.get(slug) if slug is not None else None
+    prefix = KNOWN_KEY_PREFIXES.get(slug) if slug is not None else None
     if prefix is not None and not value.startswith(prefix):
         raise click.ClickException(
             f"that does not look like a {slug} key: a {slug} key starts with "
@@ -301,30 +295,8 @@ async def _register_on_declared_bus[T](
     injected = _tenant_key_event_bus()
     if injected is not None or lane is None or _environment_names_broker():
         return await register(injected)
-    from omnimarket.delegated_test_loop.lab_run_bus import ProtocolLabRunBus
-    from omnimarket.delegated_test_loop.lane_bus import LabRunBusError, open_lab_run_bus
-
     workspace = os.environ.get("OMNIBASE_PATH") or os.environ.get("OMNI_HOME")
-    # The opener's fourth keyword (the workspace root) carries the private
-    # registry clone's name, which the public-repo hygiene gate refuses; its
-    # parameters are bound from its signature in declared order, as
-    # ``onex scm`` binds them.
-    names = tuple(inspect.signature(open_lab_run_bus).parameters)
-    if names[:3] != ("bus", "lane", "kafka_bootstrap") or len(names) != 4:
-        raise click.ClickException(f"unexpected bus opener parameters: {names}")
-    opener = cast(
-        Callable[..., contextlib.AbstractAsyncContextManager[ProtocolLabRunBus]],
-        open_lab_run_bus,
-    )
-    values = ("kafka", lane, None, Path(workspace) if workspace else None)
-    try:
-        async with opener(**dict(zip(names, values, strict=True))) as bus:
-            return await register(cast(ProtocolCredentialEventBus, bus))
-    except LabRunBusError as exc:
-        raise click.ClickException(
-            f"the declared bus lane {lane!r} could not be opened ({exc}); set "
-            "KAFKA_BOOTSTRAP_SERVERS or fix the host's ledger_bus_lane."
-        ) from exc
+    return await register_on_lane(register, lane, workspace)
 
 
 #: OMN-21012. The lab host table is a deployment fact kept outside this
@@ -490,7 +462,7 @@ def register_tenant_key(
                     value,
                     provider=provider,
                     name=name,
-                    model_option=model_option,
+                    model_option=key_models(provider, plan, model_option, _ask_model),
                     tenant=tenant,
                     plan=plan,
                     expected_version=expected_version,
@@ -509,7 +481,7 @@ def register_tenant_key(
             provider=provider,
             key_value=SecretStr(value),
             plan=plan,
-            models=list(model_option) if model_option else None,
+            models=list(key_models(provider, plan, model_option, _ask_model)) or None,
             base_url=base_url,
             connection_id=connection_id,
             expected_version=expected_version,
@@ -586,7 +558,11 @@ def revoke_tenant_key(
             )
         )
     except CredentialStoreError as exc:
-        raise click.ClickException(str(exc)) from exc
+        cli_failure.fail(
+            "cli_failed_try_doctor",
+            command="onex secret revoke-tenant-key",
+            detail=str(exc),
+        )
     click.echo(shown)
 
 
@@ -646,7 +622,10 @@ def set_secret(
     """
     store = LocalByokCredentialStore()
     _drain_pending_credential_events(store.db_path)
-    if not force and asyncio.run(store.get_secret(secret_ref)) is not None:
+    if (
+        not force
+        and store_read(lambda: asyncio.run(store.get_secret(secret_ref))) is not None
+    ):
         raise click.ClickException(
             f"{secret_ref} already has a stored value. Pass --force to "
             "replace it. Refusing by default so a re-run of a setup script "
@@ -703,7 +682,7 @@ def list_secrets() -> None:
     """List the references this machine holds. Never prints a value."""
     store = LocalByokCredentialStore()
     _drain_pending_credential_events(store.db_path)
-    refs = asyncio.run(store.list_keys())
+    refs = store_read(lambda: asyncio.run(store.list_keys()))
     if not refs:
         click.echo(
             "This machine holds no provider credentials. Register one with: "
@@ -760,12 +739,14 @@ def store_captured(session: str) -> None:
             value=SecretStr(value), session_id=session, captured_at=datetime.now(UTC)
         )
     )
-    click.echo(
-        f"{result.outcome.value}: {result.reference or '-'}"
-        + (f" ({result.detail})" if result.detail else "")
-    )
     if result.reference is None:
-        raise SystemExit(1)
+        cli_failure.fail(
+            CAPTURED_STORE_WORDS.get(result.outcome, "secret_captured_write_failed"),
+            command="onex secret store-captured",
+            detail=f"{result.outcome.value}: {result.detail or ''}",
+        )
+    cli_failure.log_detail("onex secret store-captured", result.detail or "")
+    click.echo(f"{result.outcome.value}: {result.reference}")
 
 
 @secret_group.command("check-captured")
@@ -789,15 +770,27 @@ def check_captured(reference: str, accessor: str) -> None:
             reference=reference, accessor=accessor
         )
         reader = reader_for_this_machine(Path.home() / ".onex")
-    except (CapturedSecretReaderNotConfiguredError, ValidationError) as exc:
-        raise click.ClickException(str(exc)) from None
-    except ModelOnexError as exc:  # a credentials.json refusal: names keys only
-        raise click.ClickException(exc.message) from None
+    except CapturedSecretReaderNotConfiguredError as exc:
+        cli_failure.fail(
+            "secret_reader_not_configured",
+            command="onex secret check-captured",
+            detail=str(exc),
+        )
+    except ValidationError as exc:
+        cli_failure.fail(
+            "secret_captured_request_invalid",
+            command="onex secret check-captured",
+            detail=str(exc),
+        )
+    except ModelOnexError as exc:  # a credentials.json refusal
+        cli_failure.fail(
+            "secret_credentials_file_refused",
+            command="onex secret check-captured",
+            detail=exc.message,
+        )
     result = HandlerCapturedSecretResolve(store=reader).handle(request)
-    click.echo(
-        f"{result.outcome.value}: {result.store_key or '-'}"
-        + (f" ({result.detail})" if result.detail else "")
-    )
+    cli_failure.log_detail("onex secret check-captured", result.detail or "")
+    click.echo(f"{result.outcome.value}: {result.store_key or '-'}")
     if result.outcome is not EnumCapturedSecretResolveOutcome.RESOLVED:
         raise SystemExit(1)
 
@@ -1109,16 +1102,6 @@ def remove_model(
         raise _refused(refusal) from None
 
 
-#: OMN-21014: the review a dry run plans. It carries no sampling fields: the
-#: plan shows the gateway's own temperature and default max_tokens.
-_REVIEW_GATEWAY_DRY_RUN_PAYLOAD: dict[str, object] = {
-    "messages": [
-        {"role": "system", "content": "You are a hostile code reviewer."},
-        {"role": "user", "content": "Dry run: no diff is sent."},
-    ],
-}
-
-
 key_probe.attach_review_key_probe_command(
     models_group,
     resolve_host=lambda host: _resolve_bound_host(host),
@@ -1251,9 +1234,11 @@ def review_gateway(
             dry_run=dry_run,
         )
     except (ValidationError, ValueError) as exc:
-        raise click.ClickException(
-            f"review-gateway refused its options: {exc}"
-        ) from None
+        cli_failure.fail(
+            "secret_review_gateway_options",
+            command="onex models review-gateway",
+            detail=str(exc),
+        )
     from omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_llm_delegation_call import (
         HandlerLlmDelegationCall,
     )
@@ -1268,7 +1253,7 @@ def review_gateway(
         endpoint_url=backend.endpoint_url,
     )
     if dry_run:
-        payload = _REVIEW_GATEWAY_DRY_RUN_PAYLOAD.copy()
+        payload = DRY_RUN_PAYLOAD.copy()
         if repository is not None:
             payload["metadata"] = {"repository": repository}
         plan = run_dry(handler, request, payload)

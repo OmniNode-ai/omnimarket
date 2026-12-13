@@ -14,8 +14,15 @@ same lease space as a PR's.
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    SerializerFunctionWrapHandler,
+    model_serializer,
+)
 
 from omnimarket.nodes.node_pr_landing_decision_compute.models.enum_landing import (
     EnumLandingBriefClass,
@@ -89,6 +96,14 @@ class ModelLandingVerdictRerun(BaseModel):
     verdict_id: str = Field(..., min_length=1)
 
 
+_SHARED_RED_RECORD_FIELDS = (
+    "update_base_heads",
+    "conflict_head",
+    "conflict_since",
+    "dirty_msg_heads",
+)
+
+
 class ModelLandingPrRecord(BaseModel):
     """Everything the controller remembers about one PR between ticks."""
 
@@ -116,6 +131,20 @@ class ModelLandingPrRecord(BaseModel):
         default=None, description="Set while parked escalation_exhausted."
     )
     parked_fingerprint: str = ""
+    blocked_head: str | None = Field(
+        default=None,
+        description=(
+            "The head a worker ended blocked on: no new worker at this head while "
+            "its red set equals blocked_red_checks."
+        ),
+    )
+    blocked_red_checks: tuple[str, ...] = Field(
+        default=(),
+        description="The red checks at blocked_head when the worker ended blocked.",
+    )
+    blocked_reason: str = Field(
+        default="", description="Why that worker was blocked, as its result named it."
+    )
     exhaustion_owner: ModelLandingExhaustionOwner | None = None
     rerun_heads: tuple[str, ...] = Field(
         default=(), description="Heads that already had their one whole-run rerun (R5)."
@@ -162,6 +191,22 @@ class ModelLandingPrRecord(BaseModel):
             "controller sends it no worker (OMN-23345)."
         ),
     )
+
+    @model_serializer(mode="wrap")
+    def _omit_unset_shared_red_fields(
+        self, handler: SerializerFunctionWrapHandler
+    ) -> dict[str, Any]:
+        """Leave the OMN-26213 fields out of the dump while they hold their default.
+
+        A record that never met a shared-red cause PR or a red head refreshed per
+        base head dumps byte-equal to what it dumped before those fields existed,
+        so the recorded decisions of every earlier test stay the capture's.
+        """
+        dumped: dict[str, Any] = handler(self)
+        for name in _SHARED_RED_RECORD_FIELDS:
+            if dumped.get(name) in ((), [], None):
+                dumped.pop(name, None)
+        return dumped
 
 
 class ModelLandingRebuildRecord(BaseModel):

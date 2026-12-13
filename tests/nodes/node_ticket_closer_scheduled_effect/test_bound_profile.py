@@ -44,6 +44,10 @@ from omnimarket.nodes.node_ticket_closer_scheduled_effect.handlers.handler_ticke
 from omnimarket.nodes.node_ticket_closer_scheduled_effect.handlers.ticket_done_writer import (
     BusTicketDoneWriter,
 )
+from omnimarket.nodes.node_ticket_closer_scheduled_effect.handlers.watcher_candidate_source import (
+    UnionCandidateSource,
+    WatcherMergedCandidateSource,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -100,7 +104,7 @@ def test_bound_profile_golden_builds_the_real_adapters(
     )
     parts = bound_closer_parts(contract_schedule(), {"TEST_HOME": str(tmp_path)})
     assert isinstance(parts, CloserParts)
-    assert isinstance(parts.source, ContractCandidateSource)
+    assert isinstance(parts.source, UnionCandidateSource)
     assert isinstance(parts.verifier, DodVerifyReader)
     assert isinstance(parts.writer, BusTicketDoneWriter)
 
@@ -138,8 +142,10 @@ def test_bound_profile_merged_after_lane_end_candidate_comes_from_watcher_merges
     parts = bound_closer_parts(
         contract_schedule(), {"TEST_HOME": str(tmp_path)}, clock=lambda: T0
     )
-    assert isinstance(parts.source, ContractCandidateSource)
-    assert parts.source._contracts.contract_ids() == frozenset({"OMN-26811"})
+    assert isinstance(parts.source, UnionCandidateSource)
+    contract_source = parts.source.sources[0]
+    assert isinstance(contract_source, ContractCandidateSource)
+    assert contract_source._contracts.contract_ids() == frozenset({"OMN-26811"})
 
 
 @pytest.mark.parametrize(
@@ -319,7 +325,9 @@ def test_seam_the_bound_profile_builds_from_the_scope_overlay_the_node_ships(
         lambda: shipped,
     )
     parts = bound_closer_parts(contract_schedule(), {"TEST_HOME": str(tmp_path)})
-    assert isinstance(parts.source, ContractCandidateSource)
+    assert isinstance(parts.source, UnionCandidateSource)
+    assert isinstance(parts.source.sources[0], ContractCandidateSource)
+    assert isinstance(parts.source.sources[1], WatcherMergedCandidateSource)
 
 
 async def test_failing_control_a_bound_schedule_never_reads_as_the_unread_profile() -> (

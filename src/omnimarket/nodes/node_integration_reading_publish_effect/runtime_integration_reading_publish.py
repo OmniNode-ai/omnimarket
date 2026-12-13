@@ -254,7 +254,9 @@ def main(argv: list[str] | None = None) -> int:
     try:
         publisher = build_publisher(overlay, env, runtime["topic"])
         # OMN-25103: the same pass on the event topic node_projection_floor_integration reads.
-        event_publisher = build_publisher(overlay, env, runtime["event_topic"])
+        event_publisher = build_publisher(
+            overlay.for_event(), env, runtime["event_topic"]
+        )
         producer = f"{NODE}:{host}"
         if args.incremental:
             result = _publish_incremental(

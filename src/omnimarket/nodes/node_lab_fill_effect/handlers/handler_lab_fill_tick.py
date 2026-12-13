@@ -56,7 +56,9 @@ from omnimarket.models.lab_fill import (
 from omnimarket.nodes.node_cloud_session_placement_effect.handlers import (
     HandlerCloudSessionPlacement,
 )
-from omnimarket.nodes.node_lab_placement_compute.handlers import load_priority_rules
+from omnimarket.nodes.node_lab_placement_compute.handlers.handler_lab_lane_priority import (
+    load_priority_rules,
+)
 
 from ..models import (
     ModelLabFillLaunchRequest,

@@ -53,6 +53,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
+  UV_VERSION: "0.8.3"
   # SYNC: the shard matrix below lists 1..NIGHTLY_SPLIT_COUNT.
   NIGHTLY_SPLIT_COUNT: "20"
 
@@ -77,7 +78,7 @@ jobs:
     runs-on: ubuntu-24.04
     # Measured on runs 59 to 70: at ten shards nine of ten jobs were cancelled at
     # the 30m17s budget and the tenth passed at 29m17s, so a night never
-    # completed and no attribution record was published. Twenty shards halve the
+    # completed and no nightly record was published. Twenty shards halve the
     # per-shard work (about 15m); the budget holds 3x that, with count-balancing
     # slack when no durations cache exists.
     timeout-minutes: 45
@@ -96,7 +97,7 @@ jobs:
         ports:
           - 5432/tcp
         options: >-
-          --health-cmd pg_isready
+          --health-cmd "pg_isready -U postgres"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
@@ -111,7 +112,7 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@38f3f104447c67c051c4a08e39b64a148898af3a # v4
         with:
-          version: "latest"
+          version: ${{ env.UV_VERSION }}
       - name: Set up Python 3.12
         run: uv python install 3.12
       - name: Install dependencies
@@ -267,7 +268,7 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@38f3f104447c67c051c4a08e39b64a148898af3a # v4
         with:
-          version: "latest"
+          version: ${{ env.UV_VERSION }}
       - name: Set up Python 3.12
         run: uv python install 3.12
       - name: Install dependencies

@@ -15,10 +15,11 @@ from __future__ import annotations
 import threading
 import time
 from bisect import bisect_left, bisect_right
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from itertools import pairwise
+from typing import overload
 
 from omnimarket.models.work_ledger_query import ModelWorkLedgerRowRecord
 from omnimarket.nodes.node_work_ledger_query_effect.handlers import (
@@ -36,6 +37,36 @@ def sort_key(record: ModelWorkLedgerRowRecord) -> tuple[datetime, datetime, str]
         record.projected_at or datetime.max.replace(tzinfo=record.row_ts.tzinfo),
         record.row_id,
     )
+
+
+class RowsView(Sequence[replay.LedgerRow]):
+    """A read-only slice of a held parsed window: no row is copied, only the bounds are held."""
+
+    def __init__(self, rows: tuple[replay.LedgerRow, ...], lo: int, hi: int) -> None:
+        self._rows = rows
+        self._lo = lo
+        self._hi = max(lo, hi)
+
+    def __len__(self) -> int:
+        return self._hi - self._lo
+
+    def __iter__(self) -> Iterator[replay.LedgerRow]:
+        for i in range(self._lo, self._hi):
+            yield self._rows[i]
+
+    @overload
+    def __getitem__(self, index: int) -> replay.LedgerRow: ...
+    @overload
+    def __getitem__(self, index: slice) -> list[replay.LedgerRow]: ...
+    def __getitem__(
+        self, index: int | slice
+    ) -> replay.LedgerRow | list[replay.LedgerRow]:
+        if isinstance(index, slice):
+            return list(self._rows[self._lo : self._hi][index])
+        n = len(self)
+        if not -n <= index < n:
+            raise IndexError(index)
+        return self._rows[self._lo + (index if index >= 0 else n + index)]
 
 
 @dataclass(frozen=True)
@@ -159,15 +190,21 @@ class HeldRead:
 
     def cut(
         self, since: datetime | None, until: datetime | None = None
-    ) -> tuple[list[replay.LedgerRow], int]:
-        """The parsed rows and the record count from ``since`` to ``until``, both inclusive."""
+    ) -> tuple[Sequence[replay.LedgerRow], int]:
+        """The parsed rows and the record count from ``since`` to ``until``, both inclusive.
+
+        The rows are a view of the held window, never a copy of it: a held read of 800,000 rows
+        copied the whole list on every cut and held the event loop while it did.
+        """
         p_lo = 0 if since is None else bisect_left(self.parsed_ts, since)
         r_lo = 0 if since is None else bisect_left(self.record_ts, since)
         if until is None or until >= self.until:
-            return list(self.parsed[p_lo:]), len(self.record_ts) - r_lo
+            return RowsView(self.parsed, p_lo, len(self.parsed)), len(
+                self.record_ts
+            ) - r_lo
         p_hi = bisect_right(self.parsed_ts, until)
         r_hi = bisect_right(self.record_ts, until)
-        return list(self.parsed[p_lo:p_hi]), max(0, r_hi - r_lo)
+        return RowsView(self.parsed, p_lo, p_hi), max(0, r_hi - r_lo)
 
 
 class ReadCache:
@@ -182,6 +219,8 @@ class ReadCache:
         self._clock = clock
         self._lock = threading.Lock()
         self._entries: dict[tuple[object, ...], tuple[HeldRead, float]] = {}
+        # when each entry was last asked or put: the entry used least recently is evicted (OMN-27234)
+        self._used: dict[tuple[object, ...], float] = {}
 
     def get(self, key: tuple[object, ...]) -> HeldRead | None:
         now = self._clock()
@@ -191,7 +230,9 @@ class ReadCache:
                 return None
             if now - entry[1] > self._settings.ttl_seconds:
                 del self._entries[key]
+                self._used.pop(key, None)
                 return None
+            self._used[key] = now
             return entry[0]
 
     def put(self, key: tuple[object, ...], held: HeldRead) -> None:
@@ -206,9 +247,11 @@ class ReadCache:
             ):
                 return
             self._entries[key] = (held, now)
+            self._used[key] = now
             while len(self._entries) > self._settings.max_read_windows:
-                oldest = min(self._entries, key=lambda k: self._entries[k][1])
+                oldest = min(self._entries, key=lambda k: self._used.get(k, 0.0))
                 del self._entries[oldest]
+                self._used.pop(oldest, None)
 
 
-__all__ = ["HeldRead", "ReadCache", "sort_key"]
+__all__ = ["HeldRead", "ReadCache", "RowsView", "sort_key"]

@@ -21,6 +21,7 @@ from omnimarket.handlers.routing.byok_provider_backends import (
     require_byok_plan_permitted,
 )
 from omnimarket.inference.local_byok_credential_adapter import LocalByokCredentialStore
+from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import tui_design
 from omnimarket.nodes.node_projection_tenant_credentials.handlers.handler_tenant_credentials_store import (
     CREDENTIALS_TABLE,
     apply_credential_registered,
@@ -263,8 +264,12 @@ def test_provider_outside_customer_catalogue_is_refused(
 def test_publisher_refusals_become_click_errors(
     intake: tuple[LocalByokCredentialStore, FakeBus],
     monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
     error: Exception,
 ) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setattr(Path, "home", classmethod(lambda _cls: tmp_path))
+
     async def refuse(*args: Any, **kwargs: Any) -> None:
         raise error
 
@@ -284,7 +289,13 @@ def test_publisher_refusals_become_click_errors(
         input=f"{_VALUE}\n",
     )
     assert result.exit_code == 1
-    assert result.output.strip() == f"Error: {error}"
+    # A credential store error's text is kept for support; the person reads one onex sentence.
+    shown = (
+        str(tui_design().words["cli_failed_try_doctor"])
+        if isinstance(error, CredentialStoreError)
+        else str(error)
+    )
+    assert result.output.strip() == f"Error: {shown}"
     assert _VALUE not in result.output
 
 
