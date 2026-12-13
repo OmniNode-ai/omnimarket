@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import io
 import urllib.error
+import urllib.parse
 from email.message import Message
 from pathlib import Path
 from unittest.mock import Mock, call
@@ -129,3 +130,70 @@ def test_local_write_failure_does_not_download_again(
 
     assert open_url.call_count == 1
     assert write_bytes.call_args_list == [call(b"asset")]
+
+
+def test_jwt_expiry_recovers_with_a_fresh_public_request(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    url = f"{_URL}?download=1"
+    expired_body = io.BytesIO()
+    expiry = urllib.error.HTTPError(
+        "https://example.com/expired-release-asset",
+        618,
+        "jwt:expired",
+        Message(),
+        expired_body,
+    )
+    open_url = Mock(side_effect=[expiry, io.BytesIO(b"release bytes")])
+    monkeypatch.setattr("omnimarket.github_api.urllib.request.urlopen", open_url)
+    sleep = Mock()
+    monkeypatch.setattr("omnimarket.github_api.time.sleep", sleep)
+    destination = tmp_path / "bundle.tar.gz"
+
+    github_api.download_release_asset(url, destination)
+
+    assert destination.read_bytes() == b"release bytes"
+    assert open_url.call_count == 2
+    sleep.assert_not_called()
+    first_request = open_url.call_args_list[0].args[0]
+    second_request = open_url.call_args_list[1].args[0]
+    assert first_request.full_url == url
+    original = urllib.parse.urlsplit(first_request.full_url)
+    refreshed = urllib.parse.urlsplit(second_request.full_url)
+    assert refreshed._replace(query=original.query) == original
+    query = urllib.parse.parse_qsl(refreshed.query)
+    assert query[0] == ("download", "1")
+    assert len(query) == 2
+    assert first_request.get_header("Authorization") is None
+    assert second_request.get_header("Authorization") is None
+    assert expired_body.closed
+
+
+def test_persistent_jwt_expiry_stops_after_one_refresh_and_the_declared_attempts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    expiries = [
+        urllib.error.HTTPError(
+            f"https://example.com/expired-release-asset-{i}",
+            618,
+            "jwt:expired",
+            Message(),
+            io.BytesIO(),
+        )
+        for i in range(_POLICY.attempts + 1)
+    ]
+    open_url = Mock(side_effect=expiries)
+    monkeypatch.setattr("omnimarket.github_api.urllib.request.urlopen", open_url)
+    sleep = Mock()
+    monkeypatch.setattr("omnimarket.github_api.time.sleep", sleep)
+    destination = tmp_path / "bundle.tar.gz"
+    destination.write_bytes(b"existing")
+
+    with pytest.raises(github_api.GitHubApiError) as refused:
+        github_api.download_release_asset(_URL, destination)
+
+    assert refused.value.status_code == 618
+    assert refused.value.__cause__ is expiries[-1]
+    assert open_url.call_count == _POLICY.attempts + 1
+    assert sleep.call_args_list == [call(d) for d in _POLICY.delays_seconds]
+    assert destination.read_bytes() == b"existing"

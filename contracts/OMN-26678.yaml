@@ -167,3 +167,23 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/ci/test_omn26678_no_stale_retirements.py -q --no-cov -n 0 -p no:randomly
     cwd: .
+- id: dod-omn26678-bus-lane-config-root-named-refusal
+  description: On a runtime that mounts the lane declaration but exports no ONEX_WORKSPACE_CONFIG_ROOT, the node's publishes and the probe each check runs get the overlay's declared workspace_config_root, so the lane resolves and the check reads pass instead of "unavailable ... exit 3"; a root the environment names wins. A refused publish names the cause the bus gave, not only the exception type, and an unmeasured probe's last diagnostic line rides on its record. The new tests fail on the known bad (no root declared) and pass on the known good (root declared), built from the records of the dev build of 2026-12-01T02:13:00Z.
+  source: manual
+  binds_ac:
+  - AC3
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_build_delegation_checks/test_bus_lane_config_root.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26678-expired-release-redirect-recovery
+  description: >-
+    An HTTP 618 jwt:expired response triggers one fresh request to the original public release URL.
+    The recovery test checks that the request preserves the existing query, bypasses the stale cache key,
+    and writes the successful response without a gateway retry delay. The persistent-expiry test checks
+    that the downloader reports the final HTTP error and preserves the destination.
+  source: manual
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/test_github_release_asset_retry.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
