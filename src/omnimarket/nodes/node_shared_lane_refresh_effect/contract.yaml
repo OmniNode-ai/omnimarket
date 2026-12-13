@@ -1,0 +1,102 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# ONEX Node Contract - Shared Lab Lane Refresh Effect (OMN-17541)
+#
+# WHY. The shared lab lane ran 40-day-old images with nothing re-applying it and nothing alarming. This node
+# does both halves. REFRESH: when a dev candidate is announced (the same announcement cloud dev deploys from:
+# a runtime image and the migrate bundle, digest-pinned, plus the onex-api and cloud migrate images derived
+# from that build) it re-applies the shared lane through the lane's own apply script on the shared tier.
+# Every image is an argument taken from the announcement; a tag is refused. The database volume is never
+# reset. STALENESS: compares the running Deployments' image build times, read live, with the newest announced
+# build and alarms when they trail it by more than one day. A receipt is never the source.
+#
+# WHO HOSTS THIS NODE. One serve process on a lab host that holds cluster access. The handlers take a runner,
+# a Deployment reader, the apply script path and the secret-store env file as constructor parameters, all
+# supplied by the host's serve wiring from the injected settings store. The contract holds no host fact and
+# declares no overlay.
+name: node_shared_lane_refresh_effect
+contract_name: node_shared_lane_refresh_effect
+node_name: node_shared_lane_refresh_effect
+contract_version: {major: 0, minor: 1, patch: 0}
+node_version: {major: 0, minor: 1, patch: 0}
+node_type: effect
+lifecycle: experimental
+runtime_profiles: [effects]
+
+description: >
+  Re-applies the shared lab lane through its apply script whenever a new dev candidate is announced, with all
+  four images taken from the announcement, and reads the live Deployments to alarm when the running images
+  are older than the newest announced build by more than one day.
+
+handler:
+  module: omnimarket.nodes.node_shared_lane_refresh_effect.handlers.handler_shared_lane_refresh
+  class: HandlerLabLaneRefresh
+  input_model: omnimarket.nodes.node_shared_lane_refresh_effect.models.model_lab_lane_refresh.ModelLabLaneRefreshRequest
+
+# Both handlers take their dependencies through the constructor, so the runtime wires neither; the host's
+# serve process builds them.
+in_process_handlers:
+  lab_lane_refresh:
+    handler:
+      module: omnimarket.nodes.node_shared_lane_refresh_effect.handlers.handler_shared_lane_refresh
+      class: HandlerLabLaneRefresh
+  shared_lane_staleness:
+    handler:
+      module: omnimarket.nodes.node_shared_lane_refresh_effect.handlers.handler_shared_lane_staleness
+      class: HandlerLabLaneStaleness
+
+descriptor:
+  node_archetype: effect
+  runtime_profiles: [effects]
+  purity: impure
+  idempotent: true
+  side_effects: [kubectl-apply, kubectl-read]
+  timeout_ms: 3600000
+
+input_model:
+  name: ModelLabLaneRefreshRequest
+  module: omnimarket.nodes.node_shared_lane_refresh_effect.models.model_lab_lane_refresh
+  description: One announced dev candidate (four digest-pinned images and the build time).
+output_model:
+  name: ModelLabLaneRefreshResult
+  module: omnimarket.nodes.node_shared_lane_refresh_effect.models.model_lab_lane_refresh
+  description: Applied, already current or failed, with the exit code and the apply argv.
+
+terminal_event: onex.evt.omnimarket.shared-lane-refreshed.v1
+
+topics:
+  dev_candidate_announced: onex.evt.omnimarket.dev-candidate-announced.v1
+  shared_lane_refreshed: onex.evt.omnimarket.shared-lane-refreshed.v1
+  shared_lane_stale: onex.evt.omnimarket.shared-lane-stale.v1
+
+event_bus:
+  subscribe_topics:
+    - onex.evt.omnimarket.dev-candidate-announced.v1
+  publish_topics:
+    - onex.evt.omnimarket.shared-lane-refreshed.v1
+    - onex.evt.omnimarket.shared-lane-stale.v1
+
+externally_produced_topics:
+  - topic: onex.evt.omnimarket.dev-candidate-announced.v1
+    producer: "the bridge from the dev candidate announcement cloud dev deploys from; not a node contract in this repository"
+externally_consumed_topics:
+  - onex.evt.omnimarket.shared-lane-refreshed.v1
+  - onex.evt.omnimarket.shared-lane-stale.v1
+
+metadata:
+  ticket: OMN-17541
+  transport_type: inmemory
+
+# The login the serve process runs under (filled from the host's broker principal settings,
+# never this contract): it reads the announcement and writes the two answers.
+broker_acl_grants:
+  - principal: "${ONEX_ACL_SHARED_LANE_REFRESH_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.dev-candidate-announced.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.dev-candidate-announced.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.shared-lane-refreshed.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.shared-lane-refreshed.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.shared-lane-stale.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.shared-lane-stale.v1, operation: DESCRIBE}
+      - {resource_type: GROUP, pattern: PREFIXED, name: local.omnimarket.node_shared_lane_refresh_effect.consume.v1., operation: READ}
+      - {resource_type: GROUP, pattern: PREFIXED, name: local.omnimarket.node_shared_lane_refresh_effect.consume.v1., operation: DESCRIBE}

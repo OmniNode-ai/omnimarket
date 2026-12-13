@@ -1,0 +1,25 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_shared_lane_refresh_effect
+version: "0.1.0"
+description: "Effect: re-apply the shared lab lane through its apply script on each announced dev candidate (images from the announcement only) and alarm when the live Deployments trail the newest announced build by more than a day."
+pack: pipeline
+node_role: effect
+display_name: "Shared Lab Lane Refresh and Staleness Alarm"
+omnibase_core_compat: ">=0.39.0,<1.0.0"
+entry_points:
+  onex.nodes:
+    node_shared_lane_refresh_effect: "omnimarket.nodes.node_shared_lane_refresh_effect"
+capabilities:
+  standalone: false
+  full_runtime: false
+  requires_network: true
+  requires_repo: false
+  requires_secrets: false
+  requires_docker: false
+  side_effect_class: write
+dependencies:
+  - "pydantic>=2.0"
+authors: ["OmniNode Platform Team"]
+license: "MIT"
+tags: ["effect", "lab-lane", "OMN-17541"]

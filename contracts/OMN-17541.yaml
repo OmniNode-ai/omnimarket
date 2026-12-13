@@ -1,0 +1,31 @@
+schema_version: 1.0.0
+ticket_id: OMN-17541
+title: "The shared lab lane re-applies on each announced dev build and a staleness alarm reads the live Deployments"
+summary: "node_shared_lane_refresh_effect re-applies the shared lab lane through its apply script with all four images taken from the dev candidate announcement, and alarms when the live Deployments run images built more than one day before the newest announced build. It does not implement the tick-driven refresh orchestrator criteria of the ticket, so it delivers none of them."
+delivers: [AC9]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn17541-lab-lane-refresh-and-alarm
+    statement: A new announced dev build re-applies the shared lab lane from its own images, and a lane trailing the newest build by more than a day alarms.
+    acceptance:
+      - id: AC9
+        statement: "AC9: integrated: an announced dev build re-applies the shared lab lane from its own digest-pinned images through the apply script, and a lane whose live Deployments trail the newest announced build by more than one day alarms -- falsifier: the handler tests with a tag, an unchanged lane and a 40-day-old lane"
+evidence_requirements:
+  - kind: tests
+    description: The refresh and staleness tests pass at the pushed head.
+    command: uv run --frozen pytest tests/nodes/node_shared_lane_refresh_effect -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn17541-lab-lane-refresh-node
+    description: 'The tests drive the handlers: an announced build runs the apply script on the shared tier with the four announced images and never the database reset; a tag is refused; a lane already on the announced images runs nothing; a lane 40 days behind alarms naming each stale Deployment, one day exactly does not, one day and a second does.'
+    source: manual
+    binds_ac: [AC9]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_shared_lane_refresh_effect -q --no-cov -n 0 -p no:randomly
+        cwd: .

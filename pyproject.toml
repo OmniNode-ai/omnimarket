@@ -1556,6 +1556,7 @@ node_settings_store_acl_apply_effect = "omnimarket.nodes.node_settings_store_acl
 node_settings_store_provision_effect = "omnimarket.nodes.node_settings_store_provision_effect"
 node_shadow_review_effect = "omnimarket.nodes.node_shadow_review_effect"
 node_shared_blocker_escalation_compute = "omnimarket.nodes.node_shared_blocker_escalation_compute"
+node_shared_lane_refresh_effect = "omnimarket.nodes.node_shared_lane_refresh_effect"
 node_shim_scanner = "omnimarket.nodes.node_shim_scanner"
 node_sibling_pin_hook_revs_compute = "omnimarket.nodes.node_sibling_pin_hook_revs_compute"
 node_silent_failure_alarm_compute = "omnimarket.nodes.node_silent_failure_alarm_compute"
