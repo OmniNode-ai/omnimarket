@@ -11,6 +11,21 @@ requirements:
   acceptance:
   - id: AC1
     statement: 'AC1: a read the user starts after start-up runs inside the running TUI; each of /config, /model, /delegation and /dashboard shows in under 1 second and its own reads (models, delegation, dashboard) finish in under 1 second; the Docker status line is a separate onex run and fills when that read lands; the reads the TUI starts while it starts up stay separate onex runs that a quit ends. falsifier: uv run pytest -q tests/unit/nodes/node_onex_setup_effect/test_onex_tui_timing_omn26611.py -k ''after_start_up or start_up_reads_start or hung_in_tui'' and tests/unit/nodes/node_onex_setup_effect/test_onex_tui_speed_omn26611.py and tests/unit/nodes/node_onex_setup_effect/test_quit_during_startup_omn26620.py'
+- id: req-omn26611-ac2
+  statement: Any wait of 0.4 seconds or more shows the busy line within 0.4 seconds plus one frame, and Esc cancels it (the 2026-12-05 slow-job rule).
+  acceptance:
+  - id: AC2
+    statement: 'AC2: any wait of 0.4 seconds or more shows the busy line (spinner, what it is doing, Esc to cancel) within 0.4 seconds plus one frame, and Esc cancels it -- falsifier: uv run pytest -q tests/unit/nodes/node_onex_setup_effect/test_onex_tui_timing_omn26611.py -k busy_chip, and tests/unit/nodes/node_onex_setup_effect/test_onex_tui_cancel.py for Esc.'
+- id: req-omn26611-ac3
+  statement: The /model table shows within 1 second after start-up even when the provider takes 3 seconds, filled from the start-up read, and refreshes in the background.
+  acceptance:
+  - id: AC3
+    statement: 'AC3: the /model table shows within 1 second after start-up even when the provider takes 3 seconds, filled from the start-up read, and refreshes in the background -- falsifier: uv run pytest -q tests/unit/nodes/node_onex_setup_effect/test_onex_tui_timing_omn26611.py -k ''model_table or without_the_start_up_read''.'
+- id: req-omn26611-ac4
+  statement: The installer's progress bar moves at least every 5 seconds through every silent step (OMN-25070 AC27, 2026-12-08).
+  acceptance:
+  - id: AC4
+    statement: 'AC4: the installer''s progress bar moves at least every 5 seconds through every silent step, as OMN-25070 AC27 requires -- falsifier: uv run pytest tests/e2e/test_setup_packaged_journey.py -q -k installer_bar_keeps_moving.'
 - id: req-omn26611-ac5
   statement: Before and after timings for the four tabs, measured on an Apple Silicon Mac with the branch build, are recorded on the ticket.
   acceptance:
@@ -36,6 +51,36 @@ dod_evidence:
     cwd: .
   - check_type: test_passes
     check_value: uv run pytest -q tests/unit/nodes/node_onex_setup_effect/test_onex_tui_speed_omn26611.py
+    cwd: .
+- id: dod-omn26611-ac2
+  description: 'AC2: the busy line shows by the 0.4 s slow-job rule plus one frame, and Esc cancels the wait. Dev meets it under the 2026-12-05 ruling, so this contract-only change binds tests that pass at the merge base (spec amendment 3).'
+  source: manual
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest -q tests/unit/nodes/node_onex_setup_effect/test_onex_tui_timing_omn26611.py -k busy_chip
+    cwd: .
+  - check_type: test_passes
+    check_value: uv run pytest -q tests/unit/nodes/node_onex_setup_effect/test_onex_tui_cancel.py
+    cwd: .
+- id: dod-omn26611-ac3
+  description: 'AC3: the /model table shows within 1 second from the start-up read with a 3-second provider, and without that read it waits for the provider (the control). Dev meets it, so this binds tests that pass at the merge base (spec amendment 3).'
+  source: manual
+  binds_ac:
+  - AC3
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest -q tests/unit/nodes/node_onex_setup_effect/test_onex_tui_timing_omn26611.py -k 'model_table or without_the_start_up_read'
+    cwd: .
+- id: dod-omn26611-ac4
+  description: 'AC4: the installer bar moves at least every 5 seconds, OMN-25070 AC27''s test, also run by the onex installer workflow on each push to dev (run 49126045654 at 9cb4390ce812eb5583c268e91380aa17702539b0). This ticket changes no installer code (spec amendment 3).'
+  source: manual
+  binds_ac:
+  - AC4
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/e2e/test_setup_packaged_journey.py -q -k installer_bar_keeps_moving
     cwd: .
 - id: dod-omn26611-ac5
   description: 'AC5: the AC1 timing test measures the shown and filled time of each tab, the after times
