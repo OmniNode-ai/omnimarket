@@ -2,6 +2,8 @@ schema_version: 1.0.0
 ticket_id: OMN-26938
 title: The goal scope ticket rule's read bounds, reads_per_tick and cache_seconds, are settable settings
 summary: node_overlay_setting_set_effect declares goal_scope_ticket_rule / reads_per_tick and cache_seconds as settable settings validated against the whole-document model, so the reads one landing tick may spend can be raised in the settings store with no merge. This is the first delivery of the ticket; the alarm and the branch-install criteria of the ticket are not delivered here. The second delivery makes the throughput tick print one MISSING line for a landing tick whose goal rule read failed (the tick-side half of AC1); the controller-side alarm and AC2 are not delivered here.
+delivers:
+- AC1
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
