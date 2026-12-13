@@ -3,6 +3,7 @@ schema_version: "1.0.0"
 ticket_id: "OMN-20730"
 title: "Red CI emits ci-run-failed and the lifecycle orchestrator triages it over the bus"
 summary: "node_pr_state_emit_effect emits onex.evt.omnimarket.ci-run-failed.v1 once per repo, PR, head and failing-check set for open, non-draft RED PRs. node_pr_lifecycle_triage_compute classifies the red with the landing controller rules. node_pr_lifecycle_orchestrator decides once per repo, head and check, claims one owner per cause, emits the decision on onex.evt.omnimarket.ci-red-triage-decided.v1 and a dry-run fix-only start while ci_red_triage.act is false. node_pr_lifecycle_state_reducer projects each decision into pr_lifecycle_ledger_entries."
+delivers: ["AC3"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
