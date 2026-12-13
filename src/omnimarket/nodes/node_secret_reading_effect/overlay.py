@@ -74,6 +74,9 @@ class ModelExposureSettings(BaseModel):
 
     #: Glob patterns of ledger and log surfaces; ``~`` and variables expand on the host.
     surfaces: tuple[str, ...] = Field(min_length=1)
+    #: Surfaces that may legitimately be absent on a host. One that matches nothing is named in the
+    #: scan and does not fail the reading; one that matches is scanned like any other. Default none.
+    optional_surfaces: tuple[str, ...] = ()
     max_bytes_per_surface: int = Field(ge=1024)
     planted_dummy: ModelPlantedDummy
 
@@ -144,6 +147,7 @@ class ModelSecretReadingOverlay(BaseModel):
                 "consumers": [c.model_dump(mode="json") for c in self.consumers],
                 "max_age": self.publish.publish_max_age_seconds,
                 "surfaces": list(self.exposure.surfaces),
+                "optional_surfaces": list(self.exposure.optional_surfaces),
                 "open_exposures": [e.name for e in self.open_exposures],
             },
             sort_keys=True,
