@@ -109,7 +109,6 @@ RECENT_DELEGATIONS_FALLBACK_SQL = """
       d.cost_savings_usd AS saved_usd,
       (d.tokens_input + d.tokens_output) AS tokens,
       d.data_source    AS data_source,
-      NULL::text       AS savings_method,
       d.timestamp      AS occurred_at
     FROM delegation_events d
     WHERE d.tenant_id = %(tenant_uuid)s
