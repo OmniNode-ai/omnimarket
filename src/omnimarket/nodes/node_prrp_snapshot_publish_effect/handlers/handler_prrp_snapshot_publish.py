@@ -37,10 +37,13 @@ import tempfile
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import yaml
 
+from omnimarket.models.overlay_documents.model_prrp_variables_snapshot_overlay import (
+    trim_scope,
+)
 from omnimarket.models.overlay_keys.model_overlay_documents import (
     ModelLabHostRow,
     ModelLabHostsTable,
@@ -279,13 +282,32 @@ def merge_hosts(
     return (*declared, *extra)
 
 
+def store_document(merged: dict[str, Any]) -> dict[str, Any]:
+    """The merged snapshot trimmed for the settings store: runner label variables only, no other variable."""
+    return {
+        "schema": merged["schema"],
+        "captured_at": merged["captured_at"],
+        "visibility": merged["visibility"],
+        "scopes": {
+            scope: trim_scope(variables)
+            for scope, variables in merged["scopes"].items()
+        },
+    }
+
+
 class HandlerPrrpSnapshotPublish:
-    """Publish the merged snapshot; ``read_lab_table`` None publishes to the request's hosts only."""
+    """Publish the merged snapshot; ``read_lab_table`` None publishes to the request's hosts only.
+
+    ``write_store`` takes the trimmed document and returns the problem text, empty when the settings store holds it.
+    """
 
     def __init__(
-        self, read_lab_table: Callable[[], ModelLabHostsTable] | None = None
+        self,
+        read_lab_table: Callable[[], ModelLabHostsTable] | None = None,
+        write_store: Callable[[dict[str, Any]], str] | None = None,
     ) -> None:
         self._read_lab_table = read_lab_table
+        self._write_store = write_store
 
     def _hosts(
         self, request: ModelPrrpSnapshotPublishRequest
@@ -308,6 +330,7 @@ class HandlerPrrpSnapshotPublish:
         outcomes: list[ModelPrrpSnapshotHostOutcome] = []
         captured_at: str | None = None
         repos = 0
+        store: Literal["written", "failed", "not-configured"] = "not-configured"
         try:
             slugs = _registry_slugs(request.repos_file)
         except (OSError, ValueError, yaml.YAMLError) as error:
@@ -324,6 +347,11 @@ class HandlerPrrpSnapshotPublish:
                 merged = merge_snapshots(pieces)
                 captured_at, repos = merged["captured_at"], len(slugs)
                 data = (json.dumps(merged, indent=2, sort_keys=True) + "\n").encode()
+                if self._write_store is not None:
+                    problem = self._write_store(store_document(merged))
+                    store = "failed" if problem else "written"
+                    if problem:
+                        failures.append(f"settings store: {problem}")
                 for host in hosts:
                     if not host.available:
                         outcomes.append(
@@ -386,4 +414,5 @@ class HandlerPrrpSnapshotPublish:
             repos=repos,
             hosts=tuple(outcomes),
             failures=tuple(failures),
+            store=store,
         )
