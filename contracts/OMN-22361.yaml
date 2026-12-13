@@ -2,6 +2,8 @@ schema_version: 1.0.0
 ticket_id: OMN-22361
 title: The Linear snapshot writer emits linear-DATE.json with title, assignee, labels and description
 summary: Adds node_linear_snapshot_effect to omnimarket. It reads the signed-in subject's open Linear issues through the GraphQL API with the environment's LINEAR_API_KEY, follows every page, validates them with one typed model and writes linear-<UTC date>.json (id, title, status, statusType, assignee, labels, project, updatedAt, description per issue and operator, the resolved Linear user id, at the top). The lab fill generator reads that file for the operator's open tickets and plans-today reads it as the identity sidecar; with only the compact text snapshot the generator reports linear_snapshot unread and generates no ticket.
+delivers:
+- AC2
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
