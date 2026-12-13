@@ -10,6 +10,7 @@ is abandoned (a daemon thread never holds the process at exit) and raises ``Pool
 
 from __future__ import annotations
 
+import sys
 import threading
 import time
 from collections.abc import Callable
@@ -17,6 +18,12 @@ from collections.abc import Callable
 from omnimarket.nodes.node_lane_host_pool_snapshot_effect.handlers.snapshot_errors import (
     PoolSnapshotStepSlowError,
 )
+
+
+def trace(message: str) -> None:
+    """One line on stderr, flushed at once: a pass the unit kills at its run limit leaves the last phase it reached in the unit's log."""
+    sys.stderr.write(f"pool-snapshot: {message}\n")
+    sys.stderr.flush()
 
 
 class StepRead[T]:
@@ -48,6 +55,9 @@ class StepRead[T]:
         except BaseException as exc:  # carried to the waiting pass, which re-raises it
             self._error = exc
         finally:
+            trace(
+                f"step {self._step} answered after {self._monotonic() - self._started:.1f}s"
+            )
             self._done.set()
 
     def result(self, deadline: float) -> T:
@@ -78,4 +88,4 @@ def run_bounded(step: str, run: Callable[[], object], *, wait_seconds: float) ->
     return True
 
 
-__all__: list[str] = ["StepRead", "run_bounded"]
+__all__: list[str] = ["StepRead", "run_bounded", "trace"]

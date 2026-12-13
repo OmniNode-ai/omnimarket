@@ -30,6 +30,7 @@ from omnimarket.nodes.node_lab_work_unit_effect.protocols.local_host_reader impo
 )
 from omnimarket.nodes.node_lane_host_pool_snapshot_effect.handlers.pool_snapshot_budget import (
     StepRead,
+    trace,
 )
 from omnimarket.nodes.node_lane_host_pool_snapshot_effect.handlers.pool_snapshot_ports import (
     InMemoryHostAccountsSource,
@@ -421,6 +422,9 @@ class HandlerPoolSnapshot:
                 record=record,
             )
 
+        trace(
+            f"reads done {self._monotonic() - started:.1f}s after the process start; writing the snapshot"
+        )
         try:
             self._store.write(snapshot, record)
         except PoolSnapshotSourceError as exc:
@@ -428,6 +432,7 @@ class HandlerPoolSnapshot:
                 request, EnumPoolSnapshotFailureReason.WRITE_FAILED, str(exc)
             )
 
+        trace(f"snapshot written at {self._monotonic() - started:.1f}s; publishing")
         unpublished = self._publish(self._overlay.snapshot_topic, record)
         if unpublished is not None:
             return self._fail(
