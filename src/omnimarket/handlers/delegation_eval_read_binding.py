@@ -28,7 +28,7 @@ READ_DSN_ENV_FIELD = "read_dsn_env"
 
 
 def build_tenant_row_query(
-    tenant_id: str, environ: Mapping[str, str] | None = None
+    tenant_id: str | None, environ: Mapping[str, str] | None = None
 ) -> ProtocolTenantRowQuery:
     """Return a read-only reader bound to ``tenant_id`` over the DSN the overlay names."""
     env = os.environ if environ is None else environ
