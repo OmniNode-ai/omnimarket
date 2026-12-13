@@ -115,6 +115,11 @@ from omnimarket.nodes.node_delegate_skill_orchestrator.dispatch_progress import 
     budget_cancelled_result,
     current_dispatch_progress,
 )
+from omnimarket.nodes.node_delegate_skill_orchestrator.handlers.probe_admission import (
+    PROBE_NOT_ADMITTED_PREFIX,
+    ProbeAdmission,
+    is_probe,
+)
 from omnimarket.nodes.node_delegate_skill_orchestrator.models.model_delegation_dispatch_progress import (
     ModelDelegationDispatchProgress,
 )
@@ -1551,7 +1556,13 @@ class HandlerDelegateSkill:
         dispatch_port: ProtocolDelegationDispatchPort | None = None,
         idempotency_port: ProtocolDelegationIdempotencyPort | None = None,
         harness_overlay: ModelDelegationRoutingOverlay | None = None,
+        probe_admission: ProbeAdmission | None = None,
     ) -> None:
+        # OMN-18925: probe-provenance requests run through a per-check single
+        # flight behind lane work; organic requests are never gated.
+        self._probe_admission = (
+            probe_admission if probe_admission is not None else ProbeAdmission()
+        )
         # OMN-26219: kept so a pin on a kind: harness backend can be published to the harness
         # handler even when the runtime injected its own dispatch port (see _harness_route).
         self._event_bus = event_bus
@@ -1636,6 +1647,34 @@ class HandlerDelegateSkill:
         return harness if harness.admits(backend_id) else None
 
     async def _dispatch_and_build_terminal(
+        self, request: ModelDelegateSkillRequest
+    ) -> ModelDelegateSkillCompleted | ModelDelegateSkillFailed:
+        """Admit the request (OMN-18925), then dispatch it and build its terminal."""
+        verdict = self._probe_admission.admit(request)
+        if not verdict.admitted:
+            return ModelDelegateSkillFailed(
+                status="failed",
+                correlation_id=request.correlation_id,
+                task_type=request.task_type,
+                tenant_id=_request_tenant_id(request),
+                provenance=request.provenance,
+                error_message=(
+                    f"{PROBE_NOT_ADMITTED_PREFIX}: reason={verdict.reason}; "
+                    "a probe request runs once per check per minimum interval "
+                    "and never ahead of lane work, so no rung was run "
+                    "(OMN-18925)"
+                ),
+                terminal_failure_cause=(
+                    EnumDelegationTerminalFailureCause.REFUSED_BEFORE_DISPATCH
+                ),
+                attempts_count=0,
+            )
+        if is_probe(request):
+            return await self._dispatch_and_build_terminal_admitted(request)
+        with self._probe_admission.organic_flight():
+            return await self._dispatch_and_build_terminal_admitted(request)
+
+    async def _dispatch_and_build_terminal_admitted(
         self, request: ModelDelegateSkillRequest
     ) -> ModelDelegateSkillCompleted | ModelDelegateSkillFailed:
         """Dispatch, build the terminal, and stamp the request's attribution.
