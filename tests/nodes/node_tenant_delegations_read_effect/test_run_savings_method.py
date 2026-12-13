@@ -55,7 +55,7 @@ def _row(run_id: str, method: str | None) -> ModelDelegationRunRow:
 
 
 async def test_served_run_carries_its_savings_method_and_never_invents_one() -> None:
-    rows = (_row("a", "measured"), _row("b", "estimated"), _row("c", None))
+    rows = (_row("a", "measured"), _row("b", "estimated"), _row("c", "unrecorded"))
     handler = HandlerTenantDelegationsReadBus(
         reader=InMemoryTenantProjectionReader(runs={TENANT: rows})
     )
@@ -70,7 +70,7 @@ async def test_served_run_carries_its_savings_method_and_never_invents_one() -> 
     served = {r["run_id"]: r for r in result.body["runs"]}
     assert served["a"]["savings_method"] == "measured"
     assert served["b"]["savings_method"] == "estimated"
-    assert served["c"]["savings_method"] is None
+    assert served["c"]["savings_method"] == "unrecorded"
     assert served["a"]["task_type"] == "code_generation"
     assert served["a"]["total_tokens"] == 640
 
