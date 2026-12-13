@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -327,7 +328,8 @@ def test_a_hung_in_tui_read_never_holds_a_quit() -> None:
     """M2: a listed read that hangs (a network call with a timeout) runs on a
     daemon thread, so ending the loop does not wait for it. On the loop's
     default executor (asyncio.to_thread) the loop's close joins the thread and
-    this takes the full 5 seconds."""
+    this takes the full 3 seconds. Once timed, the test waits for its own
+    thread, so the hung read's stdout routing never reaches the next test."""
 
     @click.group()
     def root() -> None:
@@ -340,7 +342,7 @@ def test_a_hung_in_tui_read_never_holds_a_quit() -> None:
     @models.command("list")
     @click.option("--json", "as_json", is_flag=True)
     def listing(as_json: bool) -> None:
-        time.sleep(5)
+        time.sleep(3)
 
     runner = HandlerOnexCommand(root=root)
 
@@ -352,6 +354,11 @@ def test_a_hung_in_tui_read_never_holds_a_quit() -> None:
             await read
 
     begun = time.monotonic()
-    asyncio.run(quit_while_it_hangs())
-    took = time.monotonic() - begun
-    assert took < 2.0, f"the quit waited {took:.2f}s for a hung in-TUI read"
+    try:
+        asyncio.run(quit_while_it_hangs())
+        took = time.monotonic() - begun
+        assert took < 2.0, f"the quit waited {took:.2f}s for a hung in-TUI read"
+    finally:
+        for thread in threading.enumerate():
+            if thread.name == "onex-in-tui":
+                thread.join(timeout=10)
