@@ -122,6 +122,14 @@ class ModelPoolSnapshotOverlay(BaseModel):
             "How long the last good open claims stand in for a timed-out open-claims read, counted from when they were read."
         ),
     )
+    tick_budget_seconds: float = Field(
+        default=40,
+        gt=0,
+        description=(
+            "How long a pass waits for its far reads, from its start. The unit kills a pass at its run limit and a kill writes nothing, "
+            "so this is set under that limit: a read with no answer by then is named slow, and the snapshot is written from the parts read."
+        ),
+    )
     cores_per_lane: int = Field(
         ge=1,
         description=(

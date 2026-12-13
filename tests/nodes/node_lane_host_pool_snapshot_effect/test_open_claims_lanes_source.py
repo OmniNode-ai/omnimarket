@@ -338,7 +338,10 @@ def test_golden_one_timeout_on_the_open_claims_read_still_writes_the_record_from
     assert [t for t, _ in publisher.published] == [overlay().snapshot_topic]
 
 
-def test_error_a_timeout_with_no_last_good_record_still_fails_lanes_unread() -> None:
+def test_error_a_timeout_with_no_last_good_record_writes_the_snapshot_with_the_open_claims_unread() -> (
+    None
+):
+    # OMN-23664: a pass that wrote nothing left the readers a stale record for as long as the read stayed slow.
     store, publisher = InMemoryPoolSnapshotStore(), InMemoryPoolSnapshotPublisher()
     timed_out = ScriptedPointRead(
         ModelPointAnswer(error="read-command-failed:TimeoutExpired")
@@ -346,9 +349,14 @@ def test_error_a_timeout_with_no_last_good_record_still_fails_lanes_unread() -> 
     result = _chain(LedgerOpenClaimsLanesSource(timed_out, 6), store, publisher).handle(
         pool_request()
     )
-    assert result.status is EnumPoolSnapshotStatus.FAILED
-    assert result.failure_reason is EnumPoolSnapshotFailureReason.LANES_UNREAD
-    assert store.record is None
+    assert result.status is EnumPoolSnapshotStatus.WRITTEN
+    assert result.record is not None
+    assert "ledger-open-claims(unread)" in result.record.provenance
+    assert all(
+        (row.refusal or "").startswith("open-claims-unread")
+        for row in result.record.hosts
+    )
+    assert store.record is result.record
 
 
 def _timed_out_pass(
@@ -401,8 +409,11 @@ def test_error_the_last_good_claims_are_carried_only_for_the_open_claims_bound_a
         assert _timed_out_pass(store, at).status is EnumPoolSnapshotStatus.WRITTEN
     at += timedelta(seconds=step)
     result = _timed_out_pass(store, at)
-    assert result.status is EnumPoolSnapshotStatus.FAILED
-    assert result.failure_reason is EnumPoolSnapshotFailureReason.LANES_UNREAD
+    # Past the bound the claims no longer stand in: the snapshot is still written, its open-claims part marked unread (OMN-23664).
+    assert result.status is EnumPoolSnapshotStatus.WRITTEN
+    assert result.record is not None
+    assert "ledger-open-claims(unread)" in result.record.provenance
+    assert result.record.open_claims_read_at == T0
 
 
 def test_failing_control_a_non_timeout_answer_error_is_not_masked_by_the_last_good_claims() -> (

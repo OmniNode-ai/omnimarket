@@ -38,6 +38,9 @@ from omnimarket.nodes.node_friction_rollup_tick_effect.handlers.friction_rollup_
 from omnimarket.nodes.node_lane_host_pool_snapshot_effect.handlers.handler_pool_snapshot import (
     HandlerPoolSnapshot,
 )
+from omnimarket.nodes.node_lane_host_pool_snapshot_effect.handlers.pool_snapshot_refusals import (
+    OPEN_CLAIMS_UNREAD_PROVENANCE,
+)
 from omnimarket.nodes.node_lane_host_pool_snapshot_effect.handlers.pool_snapshot_sources import (
     resolve_path,
 )
@@ -114,6 +117,12 @@ def run_once(
     }
     if result.record and result.record.unread_hosts:
         line["unread_hosts"] = list(result.record.unread_hosts)
+    if result.record and OPEN_CLAIMS_UNREAD_PROVENANCE in result.record.provenance:
+        line["open_claims"] = "unread"
+        if result.record.open_claims_read_at is not None:
+            line["open_claims_read_at"] = result.record.open_claims_read_at.isoformat()
+    elif result.record and "last-good-open-claims" in result.record.provenance:
+        line["open_claims"] = "last-good"
     if result.status is EnumPoolSnapshotStatus.WRITTEN:
         if chain is not None:
             chain.success(

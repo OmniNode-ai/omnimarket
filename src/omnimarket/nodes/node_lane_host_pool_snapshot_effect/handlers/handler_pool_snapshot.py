@@ -9,8 +9,8 @@ A source that cannot read ends in the typed failed event and replaces no earlier
 
 from __future__ import annotations
 
+import time
 from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -28,6 +28,9 @@ from omnimarket.models.overlay_keys import ModelLabHostRow
 from omnimarket.nodes.node_lab_work_unit_effect.protocols.local_host_reader import (
     draining_until_from_tools,
 )
+from omnimarket.nodes.node_lane_host_pool_snapshot_effect.handlers.pool_snapshot_budget import (
+    StepRead,
+)
 from omnimarket.nodes.node_lane_host_pool_snapshot_effect.handlers.pool_snapshot_ports import (
     InMemoryHostAccountsSource,
     InMemoryHostAdvertisementSource,
@@ -38,10 +41,13 @@ from omnimarket.nodes.node_lane_host_pool_snapshot_effect.handlers.pool_snapshot
 )
 from omnimarket.nodes.node_lane_host_pool_snapshot_effect.handlers.pool_snapshot_refusals import (
     ACCOUNTS_UNREAD_PREFIX,
+    OPEN_CLAIMS_UNREAD_PREFIX,
+    OPEN_CLAIMS_UNREAD_PROVENANCE,
 )
 from omnimarket.nodes.node_lane_host_pool_snapshot_effect.handlers.snapshot_errors import (
     PoolSnapshotReadTimedOutError,
     PoolSnapshotSourceError,
+    PoolSnapshotStepSlowError,
 )
 from omnimarket.nodes.node_lane_host_pool_snapshot_effect.models.model_pool_snapshot import (
     EnumPoolSnapshotFailureReason,
@@ -87,8 +93,14 @@ def build_pool_snapshot(
     accounts: tuple[ModelHostAccounts, ...],
     overlay: ModelPoolSnapshotOverlay,
     read_at: datetime,
+    open_claims_unread: str | None = None,
 ) -> tuple[ModelLaneHostPoolSnapshot, tuple[ModelPoolHostRow, ...]]:
-    """Build the pool snapshot and per-host rows from the read sources."""
+    """Build the pool snapshot and per-host rows from the read sources.
+
+    ``open_claims_unread`` is the reason the open claims were not read (with no last good claims standing): every host that would
+    otherwise admit lanes then carries an ``open-claims-unread`` refusal, because its running lanes are unknown and a free figure
+    built on zero running lanes would be a guess. Every other part of the row (accounts, away state, advertisement) is as read.
+    """
     ad_by_host: dict[str, ModelHostCapacityAdvertisement] = {}
     for candidate in ads:
         held = ad_by_host.get(candidate.host_name)
@@ -138,6 +150,8 @@ def build_pool_snapshot(
             refusal = "no-usable-account"
         elif row.contributor and not row.lane_ready:
             refusal = f"lane-not-ready: {row.lane_not_ready_reason or 'not ready'}"
+        elif open_claims_unread is not None:
+            refusal = f"{OPEN_CLAIMS_UNREAD_PREFIX}: {open_claims_unread}"
 
         free_slots: int | None
         if accounts_unread:
@@ -235,6 +249,7 @@ class HandlerPoolSnapshot:
         store: ProtocolPoolSnapshotStore | None = None,
         publisher: ProtocolPoolSnapshotPublisher | None = None,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+        monotonic: Callable[[], float] = time.monotonic,
     ) -> None:
         self._overlay = default_overlay() if overlay is None else overlay
         self._advertisement_source = (
@@ -260,81 +275,117 @@ class HandlerPoolSnapshot:
             InMemoryPoolSnapshotPublisher() if publisher is None else publisher
         )
         self._clock = clock
+        self._monotonic = monotonic
 
     def handle(self, request: ModelPoolSnapshotRequest) -> ModelPoolSnapshotResult:
         read_at = self._clock()
+        started = self._monotonic()
+        budget = self._overlay.tick_budget_seconds
+        deadline = started + budget
 
         # The advertisement, the lane count and the account reads are independent and each waits on a far command; read at once, a pass
-        # takes the longest of them and not their sum (measured on h051: 28 s, 26 s and 6.5 s against the unit's 50 s bound). The
-        # failures below are judged in the order the sources were once read in, so a pass with two failures names the same first one.
+        # takes the longest of them and not their sum (measured: 28 s, 26 s and 6.5 s against the unit's 50 s bound). Each runs
+        # on its own thread the pass waits on only until the tick budget's deadline: a read with no answer by then is named slow, never
+        # waited on until the unit's run limit kills the pass with nothing written (OMN-23664, 2026-12-13: the open-claims read took
+        # about 60 s and 390 fill passes refused on a record that aged out). The failures below are judged in the order the sources
+        # were once read in, so a pass with two failures names the same first one.
+        ads_read = StepRead(
+            "advertisements",
+            self._advertisement_source.read_advertisements,
+            budget_seconds=budget,
+            monotonic=self._monotonic,
+        )
+        lanes_read = StepRead(
+            "open-claims",
+            lambda: self._lanes_source.running_lanes(read_at),
+            budget_seconds=budget,
+            monotonic=self._monotonic,
+        )
         rows: tuple[ModelLabHostRow, ...] = ()
         rows_error: PoolSnapshotSourceError | None = None
-        with ThreadPoolExecutor(max_workers=3) as pool:
-            ads_read = pool.submit(self._advertisement_source.read_advertisements)
-            lanes_read = pool.submit(self._lanes_source.running_lanes, read_at)
-            try:
-                rows = self._host_table_source.read_hosts()
-            except PoolSnapshotSourceError as exc:
-                rows_error = exc
-            accounts_read = (
-                pool.submit(self._accounts_source.read_accounts, rows)
-                if rows_error is None and rows
-                else None
+        try:
+            rows = self._host_table_source.read_hosts()
+        except PoolSnapshotSourceError as exc:
+            rows_error = exc
+        accounts_read = (
+            StepRead(
+                "accounts",
+                lambda: self._accounts_source.read_accounts(rows),
+                budget_seconds=budget,
+                monotonic=self._monotonic,
+            )
+            if rows_error is None and rows
+            else None
+        )
+
+        try:
+            ads = ads_read.result(deadline)
+        except PoolSnapshotSourceError as exc:
+            return self._fail(
+                request, EnumPoolSnapshotFailureReason.ADVERTISEMENTS_UNREAD, str(exc)
             )
 
-            try:
-                ads = ads_read.result()
-            except PoolSnapshotSourceError as exc:
-                return self._fail(
-                    request,
-                    EnumPoolSnapshotFailureReason.ADVERTISEMENTS_UNREAD,
-                    str(exc),
-                )
+        if rows_error is not None:
+            return self._fail(
+                request,
+                EnumPoolSnapshotFailureReason.HOST_TABLE_UNREAD,
+                str(rows_error),
+            )
 
-            if rows_error is not None:
-                return self._fail(
-                    request,
-                    EnumPoolSnapshotFailureReason.HOST_TABLE_UNREAD,
-                    str(rows_error),
-                )
+        if not rows or accounts_read is None:
+            return self._fail(
+                request,
+                EnumPoolSnapshotFailureReason.NO_HOSTS,
+                "host table is empty",
+            )
 
-            if not rows or accounts_read is None:
-                return self._fail(
-                    request,
-                    EnumPoolSnapshotFailureReason.NO_HOSTS,
-                    "host table is empty",
-                )
-
-            lanes_source_name = self._lanes_source.name
-            open_claims_read_at = read_at
-            try:
-                lanes = lanes_read.result()
-            except PoolSnapshotReadTimedOutError as exc:
-                # One timed-out open-claims read keeps the last good open claims, the previous record's per-host counts, while the
-                # claims' own read time is inside the open-claims bound; with none, the pass ends failed as before (OMN-27381). The
-                # bound runs from the claims' read time, which a fallback write carries forward, so the record's own freshness (three
-                # ticks) never voids claims that are still good and a hang cannot be carried forever.
-                last_good = self._last_good_lanes(read_at)
-                if last_good is None:
-                    return self._fail(
-                        request, EnumPoolSnapshotFailureReason.LANES_UNREAD, str(exc)
-                    )
+        lanes_source_name = self._lanes_source.name
+        open_claims_read_at: datetime | None = read_at
+        open_claims_unread: str | None = None
+        slow_step: str | None = None
+        lanes: dict[str, int] = {}
+        try:
+            lanes = lanes_read.result(deadline)
+        except (PoolSnapshotReadTimedOutError, PoolSnapshotStepSlowError) as exc:
+            # A slow open-claims read, one that timed out on its own limit or one the tick budget ran out on, keeps the last good open
+            # claims, the previous record's per-host counts, while the claims' own read time is inside the open-claims bound
+            # (OMN-27381). Past the bound, or with none, the snapshot is still written from the parts that were read and its open-claims
+            # part is marked unread, with the age of the claims last read, so no reader finds only a stale record (OMN-23664). The
+            # bound runs from the claims' read time, which a fallback write carries forward, so the record's own freshness (three
+            # ticks) never voids claims that are still good and a hang cannot be carried forever.
+            slow_step = f"open-claims: {exc}"
+            last_good = self._last_good_lanes(read_at)
+            if last_good is not None:
                 lanes, open_claims_read_at = last_good
                 lanes_source_name = f"{lanes_source_name}(last-good-open-claims)"
-            except PoolSnapshotSourceError as exc:
-                return self._fail(
-                    request, EnumPoolSnapshotFailureReason.LANES_UNREAD, str(exc)
+                slow_step += (
+                    f"; the last good claims, "
+                    f"{int((read_at - open_claims_read_at).total_seconds())}s old, stand in"
                 )
+            else:
+                open_claims_read_at = self._open_claims_last_read_at()
+                age = (
+                    "never read"
+                    if open_claims_read_at is None
+                    else f"last read {int((read_at - open_claims_read_at).total_seconds())}s ago"
+                )
+                open_claims_unread = f"{exc} (claims {age})"
+                lanes_source_name = OPEN_CLAIMS_UNREAD_PROVENANCE
+                slow_step += f"; claims {age}, the hosts' running lanes are unknown"
+        except PoolSnapshotSourceError as exc:
+            return self._fail(
+                request, EnumPoolSnapshotFailureReason.LANES_UNREAD, str(exc)
+            )
 
-            try:
-                accounts = accounts_read.result()
-            except PoolSnapshotSourceError as exc:
-                return self._fail(
-                    request, EnumPoolSnapshotFailureReason.ACCOUNTS_UNREAD, str(exc)
-                )
+        try:
+            accounts = accounts_read.result(deadline)
+        except PoolSnapshotSourceError as exc:
+            return self._fail(
+                request, EnumPoolSnapshotFailureReason.ACCOUNTS_UNREAD, str(exc)
+            )
 
         snapshot, host_rows = build_pool_snapshot(
-            rows, ads, lanes, accounts, self._overlay, read_at
+            rows, ads, lanes, accounts, self._overlay, read_at, open_claims_unread
         )
 
         record = ModelPoolSnapshotRecord(
@@ -377,10 +428,26 @@ class HandlerPoolSnapshot:
                 EnumPoolSnapshotFailureReason.PUBLISH_FAILED,
                 f"the snapshot was written but its record was not published: {unpublished}",
             )
+        if slow_step is not None:
+            # One failure record for the pass, naming the slow step; the snapshot is already written, so this never costs the readers it.
+            self._publish_slow_step(request, slow_step, read_at)
         return ModelPoolSnapshotResult(
             correlation_id=request.correlation_id,
             status=EnumPoolSnapshotStatus.WRITTEN,
             record=record,
+        )
+
+    def _publish_slow_step(
+        self, request: ModelPoolSnapshotRequest, detail: str, read_at: datetime
+    ) -> None:
+        self._publish(
+            self._overlay.failed_topic,
+            ModelPoolSnapshotFailedEvent(
+                correlation_id=request.correlation_id,
+                reason=EnumPoolSnapshotFailureReason.LANES_UNREAD,
+                detail=f"the snapshot was written from the parts read; {detail}",
+                read_at=read_at,
+            ),
         )
 
     def _last_good_lanes(
@@ -391,13 +458,26 @@ class HandlerPoolSnapshot:
             previous = self._store.read_record()
         except PoolSnapshotSourceError:
             return None
-        if previous is None:
+        if previous is None or OPEN_CLAIMS_UNREAD_PROVENANCE in previous.provenance:
+            # An unread record carries no counts: its running lanes are zeros by default, never claims that were read.
             return None
         claims_read_at = previous.open_claims_read_at or previous.read_at
         age = (read_at - claims_read_at).total_seconds()
         if age < 0 or age > self._overlay.open_claims_last_good_max_age_seconds:
             return None
         return {row.host: row.running_lanes for row in previous.hosts}, claims_read_at
+
+    def _open_claims_last_read_at(self) -> datetime | None:
+        """When the open claims were last read, from the previous record, or None when no record says."""
+        try:
+            previous = self._store.read_record()
+        except PoolSnapshotSourceError:
+            return None
+        if previous is None:
+            return None
+        if OPEN_CLAIMS_UNREAD_PROVENANCE in previous.provenance:
+            return previous.open_claims_read_at
+        return previous.open_claims_read_at or previous.read_at
 
     def _publish(self, topic: str, event: BaseModel) -> str | None:
         """Publish through the injected transport; the error text when it refuses, else None."""
