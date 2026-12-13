@@ -197,25 +197,30 @@ class HarnessDelegationDispatch:
             if result is not None:
                 await queue.put(result)
 
-        # OMN-26905: the group is new for this request, so it starts at the broker's
-        # default (latest) and a handler that answers before the group is assigned
-        # is never read; state earliest, the reply is matched by request id.
-        subscribe: Callable[..., Awaitable[Callable[[], Awaitable[None]]]] = (
-            self._bus.subscribe
-        )
-        start_at = (
-            {"auto_offset_reset": "earliest"}
-            if "auto_offset_reset" in inspect.signature(subscribe).parameters
-            else {}
-        )
+        # OMN-27461: the result is read once, so a bus that offers ``subscribe_ungrouped`` reads it with no
+        # consumer group (the pattern of OMN-21818): the listener is positioned before the command is published,
+        # so a handler that answers at once is still read, and nothing is left on the broker. A bus without it
+        # keeps the grouped subscribe, whose group is new for this request and so starts at "earliest" (OMN-26905).
+        ungrouped = getattr(self._bus, "subscribe_ungrouped", None)
         with dispatch_stage("subscribe"):
-            unsubscribe = await subscribe(
-                self._completed_topic,
-                None,
-                on_message,
-                group_id=f"{self._config.consumer_group_prefix}-harness-{correlation_id.hex}",
-                **start_at,
-            )
+            if callable(ungrouped):
+                unsubscribe = await ungrouped(self._completed_topic, on_message)
+            else:
+                subscribe: Callable[..., Awaitable[Callable[[], Awaitable[None]]]] = (
+                    self._bus.subscribe
+                )
+                start_at = (
+                    {"auto_offset_reset": "earliest"}
+                    if "auto_offset_reset" in inspect.signature(subscribe).parameters
+                    else {}
+                )
+                unsubscribe = await subscribe(
+                    self._completed_topic,
+                    None,
+                    on_message,
+                    group_id=f"{self._config.consumer_group_prefix}-harness-{correlation_id.hex}",
+                    **start_at,
+                )
         stage = "publish"
         try:
             with dispatch_stage("publish"):

@@ -55,3 +55,14 @@ dod_evidence:
       - check_type: "command"
         check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-27461 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_overlay_setting_set -q --no-cov"
         cwd: "."
+  - id: "dod-omn27461-harness-reply-no-group"
+    description: >-
+      The harness delegation dispatch reads its result with no consumer group: 50 dispatches against the test broker
+      leave no group on the completed topic, and a bus without an ungrouped read keeps the grouped subscribe.
+    source: "manual"
+    execution_scope: "hosted_and_local"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/nodes/node_delegate_skill_orchestrator/test_harness_reply_joins_no_group_omn27461.py -q --no-cov"
+        cwd: "."
