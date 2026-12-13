@@ -68,7 +68,15 @@ def select_delegation_dispatch_port(
         from omnimarket.nodes.node_delegate_skill_orchestrator.ports.port_local_delegation_dispatch import (
             LocalDelegationDispatchPort,
         )
+        from omnimarket.nodes.node_delegation_routing_reducer.handlers.handler_delegation_routing import (
+            allow_lane_overlay_files,
+        )
         from omnimarket.routing import dod_overlay
+
+        # OMN-19215: this is the lane's `onex delegate` caller, not the customer
+        # runtime. A lane process declares no settings store, so its packaged
+        # local rungs take their window from the overlay files it names.
+        allow_lane_overlay_files()
 
         # OMN-19528: the OMN-14001 overlay seam now reads the per-(task type,
         # model) DoD pass rate, the same signal the deployed-lane routing

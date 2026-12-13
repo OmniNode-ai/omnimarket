@@ -172,7 +172,7 @@ from omnimarket.nodes.node_delegation_routing_reducer.handlers.tenant_overlay_de
 )
 from omnimarket.nodes.node_delegation_routing_reducer.models.model_delegation_config import (
     ModelDelegationConfig,
-    parse_delegation_config_yaml,
+    parse_delegation_config_yaml_reporting_unoffered,
 )
 from omnimarket.nodes.node_delegation_routing_reducer.models.model_dod_resolution import (
     ModelDodResolution,
@@ -619,6 +619,23 @@ _DEFAULT_TASK_CLASS_CONTRACT_PATH = TASK_CLASS_CONTRACT_PACKAGED_DEFAULT_PATH
 # Module-level config singletons — reused while their bindings remain unchanged.
 # Tests can override by replacing these variables before calling delta().
 _config: ModelDelegationConfig | None = None
+# OMN-19215: the lane delegate path (the in-process ``onex delegate`` caller)
+# reads the code budget overlay files for a packaged local rung's window; the
+# customer runtime keeps the store-only read (OMN-27465).
+_lane_overlay_files: bool = False
+
+
+def allow_lane_overlay_files() -> None:
+    """Let this process read overlay files for the packaged local rungs' windows."""
+    global _lane_overlay_files
+    _lane_overlay_files = True
+
+
+def lane_overlay_files_allowed() -> bool:
+    """Whether :func:`allow_lane_overlay_files` was called in this process."""
+    return _lane_overlay_files
+
+
 # Placements belong to the bifrost binding as well as the tiers file. Reusing
 # a ladder across bindings can leave a newly placed tier empty, or retain a
 # backend the replacement contract withdrew.
@@ -627,7 +644,7 @@ _config: ModelDelegationConfig | None = None
 _config_binding: (
     tuple[
         ModelDelegationConfig,
-        tuple[Path, Path | None, Path | None, ModelDelegationRoutingOverlay],
+        tuple[Path, Path | None, Path | None, ModelDelegationRoutingOverlay, bool],
     ]
     | None
 ) = None
@@ -661,6 +678,7 @@ def _get_config() -> ModelDelegationConfig:
         bifrost_binding.contract_path,
         bifrost_binding.overlay_path,
         routing_overlay,
+        _lane_overlay_files,
     )
     if _config is None or _config_binding is None or _config_binding[1] != binding_key:
         # OMN-16200: an unbound DELEGATION_ROUTING_TIERS_PATH resolves to the
@@ -694,8 +712,11 @@ def _get_config() -> ModelDelegationConfig:
         placed = _load_placed_backends()
         # OMN-23756: the overlay's paid tiers are placed after their anchor tier
         # once the switch is on; off, the ladder is the placed ladder unchanged.
+        _parsed, _unoffered = parse_delegation_config_yaml_reporting_unoffered(
+            yaml_text, files=_lane_overlay_files
+        )
         _config = apply_paid_rungs(
-            apply_backend_placements(parse_delegation_config_yaml(yaml_text), placed),
+            apply_backend_placements(_parsed, placed, unoffered_rungs=_unoffered),
             routing_overlay.paid_rungs,
         )
         _config_spread_peers = (_config, spread_groups(placed))

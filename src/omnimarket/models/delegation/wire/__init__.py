@@ -117,6 +117,23 @@ def _parse_tier_cost(raw_cost: object) -> ModelTierCost | None:
 
 def parse_delegation_config_yaml(yaml_text: str) -> ModelDelegationConfig:
     """Parse routing_tiers.yaml into the canonical delegation config DTO."""
+    return parse_delegation_config_yaml_reporting_unoffered(yaml_text)[0]
+
+
+def parse_delegation_config_yaml_reporting_unoffered(
+    yaml_text: str, *, files: bool = False
+) -> tuple[ModelDelegationConfig, frozenset[str]]:
+    """Parse routing_tiers.yaml, and name the rungs left out for an undeclared window.
+
+    ``files=False`` is the customer-path read (OMN-27465): a local rung's window
+    comes from the settings store only. ``files=True`` is the lane delegate path
+    (OMN-19215): the code budget overlay files a lane process names are read
+    too. A packaged local rung whose window
+    no source declares is not offered, and its ``backend_id`` is returned so a
+    placement that names it as a fallback can tell it from a rung the file never
+    declared.
+    """
+    unoffered: set[str] = set()
     raw = yaml.safe_load(yaml_text)
     if not isinstance(raw, dict):
         raise ValueError(
@@ -163,12 +180,13 @@ def parse_delegation_config_yaml(yaml_text: str) -> ModelDelegationConfig:
 
                 try:
                     max_context_tokens = local_input_window(
-                        model_data["backend_id"], files=False
+                        model_data["backend_id"], files=files
                     )
                 except CodeBudgetOverlayAbsentError:
                     # An install no overlay root names declares no local window,
                     # so the packaged local rung is not offered (a customer's own
                     # local backend carries its own declaration).
+                    unoffered.add(model_data["backend_id"])
                     continue
             models.append(
                 ModelTierModel(
@@ -192,7 +210,7 @@ def parse_delegation_config_yaml(yaml_text: str) -> ModelDelegationConfig:
                 cost=_parse_tier_cost(tier_data.get("cost")),
             )
         )
-    return ModelDelegationConfig(tiers=tuple(tiers))
+    return ModelDelegationConfig(tiers=tuple(tiers)), frozenset(unoffered)
 
 
 __all__: list[str] = [
@@ -244,5 +262,6 @@ __all__: list[str] = [
     "ModelTierCost",
     "ModelTierModel",
     "parse_delegation_config_yaml",
+    "parse_delegation_config_yaml_reporting_unoffered",
     "validate_acceptance_criteria",
 ]

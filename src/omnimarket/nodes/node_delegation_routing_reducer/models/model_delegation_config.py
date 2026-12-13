@@ -6,6 +6,11 @@
 from omnimarket.models.delegation.wire import (
     ModelDelegationConfig,
     parse_delegation_config_yaml,
+    parse_delegation_config_yaml_reporting_unoffered,
 )
 
-__all__: list[str] = ["ModelDelegationConfig", "parse_delegation_config_yaml"]
+__all__: list[str] = [
+    "ModelDelegationConfig",
+    "parse_delegation_config_yaml",
+    "parse_delegation_config_yaml_reporting_unoffered",
+]
