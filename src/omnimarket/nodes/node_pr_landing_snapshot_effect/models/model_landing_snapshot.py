@@ -30,6 +30,7 @@ class EnumSnapshotStatus(StrEnum):
 class EnumSnapshotFailureReason(StrEnum):
     FACTS_UNREAD = "facts_unread"
     WRITE_FACTS_UNREAD = "write_facts_unread"
+    BUS_OWNERS_UNREAD = "bus_owners_unread"
     TICK_MISMATCH = "tick_mismatch"
     TICK_ALREADY_RECORDED = "tick_already_recorded"
     CONTROLLER_STATE_UNREAD = "controller_state_unread"

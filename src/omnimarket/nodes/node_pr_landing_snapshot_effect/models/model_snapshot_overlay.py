@@ -131,6 +131,14 @@ class ModelSnapshotOverlay(BaseModel):
         default=False,
         description="Read open PR heads using the declared liveness-reader overlay before recording the snapshot.",
     )
+    bus_owner_dsn_env: str | None = Field(
+        default=None,
+        description=(
+            "Name of the environment variable holding the claim projection's read DSN; when set, the step fills "
+            "the facts' bus_owners from the live owner claims of the red-CI bus path (OMN-20730, S5b). An unset "
+            "variable fails the tick as unread; absent, bus_owners stay as the facts source gave them."
+        ),
+    )
     controller_facts_path: str | None = Field(
         default=None,
         description=(
