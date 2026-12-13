@@ -29,3 +29,10 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_shared_lane_refresh_effect -q --no-cov -n 0 -p no:randomly
         cwd: .
+  - id: dod-omn17541-integration-proof
+    description: On a lab host, at the pushed sha, the node's tests run through the lab work unit. It binds no acceptance criterion; the Lab line of the PR carries the reading.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-17541 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_shared_lane_refresh_effect -q --no-cov -n 0 -p no:randomly
