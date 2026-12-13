@@ -33,6 +33,9 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  UV_VERSION: "0.8.3"
+
 jobs:
   reviewer-eval:
     name: reviewer-eval
@@ -45,6 +48,8 @@ jobs:
           fetch-depth: 0
       - name: Install uv
         uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86  # v5
+        with:
+          version: ${{ env.UV_VERSION }}
       - name: Sync omnimarket environment
         run: uv sync
       - name: Score the reviewer against the eval set

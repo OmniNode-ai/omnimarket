@@ -144,6 +144,9 @@ from omnimarket.models.delegation.credential_withheld_rung import (
 from omnimarket.models.delegation.model_delegation_backend_placement import (
     ModelPlacedDelegationBackend,
 )
+from omnimarket.models.delegation.model_delegation_routing_overlay import (
+    ModelDelegationRoutingOverlay,
+)
 from omnimarket.models.delegation.model_endpoint_load_snapshot import (
     ModelEndpointLoadSnapshot,
 )
@@ -155,9 +158,6 @@ from omnimarket.models.delegation.model_entry_tier_share import (
 )
 from omnimarket.models.delegation.model_escalation_transitions import (
     ModelTaskClassTransitions,
-)
-from omnimarket.models.delegation.model_paid_rungs_overlay import (
-    ModelPaidRungsOverlay,
 )
 from omnimarket.models.delegation.model_size_band import ModelSizeBand
 from omnimarket.models.delegation.wire.model_token_limits import (
@@ -630,7 +630,7 @@ _config: ModelDelegationConfig | None = None
 _config_binding: (
     tuple[
         ModelDelegationConfig,
-        tuple[Path, Path | None, Path | None, ModelPaidRungsOverlay | None],
+        tuple[Path, Path | None, Path | None, ModelDelegationRoutingOverlay],
     ]
     | None
 ) = None
@@ -655,12 +655,15 @@ def _get_config() -> ModelDelegationConfig:
 
     config_path = resolve_routing_tiers_path()
     bifrost_binding = resolve_bifrost_path_binding()
-    paid_rungs = load_delegation_routing_overlay().paid_rungs
+    routing_overlay = load_delegation_routing_overlay()
+    # OMN-27019: a routing change is a settings-store write, and the store's value reaches this process as a new
+    # routing document under the same path. The document is read on every call, so the ladder and the cached
+    # endpoints reload when it changes, with no restart; an unchanged document keeps the loaded ladder.
     binding_key = (
         config_path,
         bifrost_binding.contract_path,
         bifrost_binding.overlay_path,
-        paid_rungs,
+        routing_overlay,
     )
     if _config is None or _config_binding is None or _config_binding[1] != binding_key:
         # OMN-16200: an unbound DELEGATION_ROUTING_TIERS_PATH resolves to the
@@ -696,7 +699,7 @@ def _get_config() -> ModelDelegationConfig:
         # once the switch is on; off, the ladder is the placed ladder unchanged.
         _config = apply_paid_rungs(
             apply_backend_placements(parse_delegation_config_yaml(yaml_text), placed),
-            paid_rungs,
+            routing_overlay.paid_rungs,
         )
         _config_spread_peers = (_config, spread_groups(placed))
         _config_spread_weights = (_config, spread_weights(placed))
@@ -859,7 +862,7 @@ def _load_bifrost_endpoints() -> dict[str, BifrostBackendRef]:
         # generation consumer's call site again (the seam-divergence finding:
         # this call site previously substituted a local sentinel overlay path
         # that the generation consumer's call site did not, so the two
-        # callers resolved DIFFERENT overlays given identical env bindings).
+        # callers resolved DIFFERENT overlay files given identical env bindings).
         config = load_bifrost_delegation_config(
             config_path=contract_override,
             overlay_path=overlay_override,
@@ -2028,18 +2031,18 @@ def backend_id_for_tier(
     byok_backends: tuple[ModelResolvedDelegationBackend, ...] = (),
     prompt: str,
     load_state: ModelEndpointLoadSnapshot | None = None,
+    exclude_backend_refs: frozenset[str] = frozenset(),
 ) -> str | None:
     """Return the bifrost ``backend_id`` ``tier_name`` would select for ``task_type``.
 
+    ``exclude_backend_refs`` (OMN-26775) names backends the caller found dead.
+
     Single parsing path for tier→backend resolution on escalation (OMN-13849): a
     caller that escalated to ``tier_name`` via :func:`next_eligible_tier` resolves
-    the concrete backend for that tier here, using the SAME model-selection logic
-    ``delta`` applies (``_select_model_for_task`` with a 0-token availability
-    probe + the contract model override). This keeps the tier→backend mapping in
-    the routing authority instead of re-deriving it in a dispatch port — the local
-    bus-less path can then re-resolve the escalated backend through
-    ``resolve_delegation_backend(task_type, backend_id=...)`` without reaching into
-    the reducer's private selection helpers.
+    the concrete backend here with the SAME model-selection logic ``delta`` applies
+    (``_select_model_for_task``, 0-token availability probe + contract model
+    override), so the mapping stays in the routing authority and the local
+    bus-less path can re-resolve it via ``resolve_delegation_backend``.
 
     Returns the selected model's ``backend_ref`` (the bifrost ``backend_id``), or
     ``None`` when the tier is unknown or declares no model that can route the task
@@ -2090,6 +2093,7 @@ def backend_id_for_tier(
             task_type, contract
         ),
         require_credential=require_credential,
+        exclude_backend_refs=exclude_backend_refs,
         spread_key=spread_key,
         spread_peers=_spread_peers_for(config),
         spread_member_weights=_spread_weights_for(config),
@@ -2828,7 +2832,7 @@ def delta(
             # vendor with no Authorization header at all. A tenant that had
             # never held a key was refused correctly; the same tenant after
             # holding and withdrawing one got the vendor's 401. Measured as a
-            # controlled A/B on the onex-lab lane, 2026-09-11.
+            # controlled A/B on the lab lane, 2026-09-11.
             #
             # The test is the ABSENCE OF A USABLE REF, deliberately, not "was
             # this row withdrawn". Keying on a withdrawal marker would refuse
@@ -3244,7 +3248,7 @@ def delta(
     # why nothing was routable. Say so. The message this replaced named no
     # candidate and no reason, and offered a remedy — populate an overlay file,
     # bind an environment variable — that is not the configuration surface of a
-    # deployed lane: on onex-dev the file it named does not exist on the image,
+    # deployed lane: on the dev lane the file it named does not exist on the image,
     # the endpoints it said were missing were present and complete, and the
     # actual exclusion was credential resolution on a ladder that is
     # deliberately credential-less there. Same masking class as OMN-13143,

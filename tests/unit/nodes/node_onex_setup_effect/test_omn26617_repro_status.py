@@ -24,17 +24,37 @@ INSTALL_HINT: str = getattr(
 )
 
 
+@pytest.fixture(autouse=True)
+def _runnable(monkeypatch: pytest.MonkeyPatch) -> None:
+    # AC95 checks saved models before reaching these scripted Claude states.
+    monkeypatch.setattr(cli_delegation, "_has_runnable_model", lambda: True)
+
+
 class _Step:
     def __init__(self, observation: ModelSetupObservation) -> None:
         self._observation = observation
 
-    def observe(self, plan: object) -> ModelSetupObservation:
+    def observe(
+        self, plan: object, *, delegation: bool = False, read_only: bool = False
+    ) -> ModelSetupObservation:
         return self._observation
 
     def apply(self, plan: object) -> ModelSetupObservation | None:
         return None
 
+    def skill_state(self, developer: bool, *, read_only: bool = False) -> str:
+        return "disabled"
+
+    def enable_customer_plugin(self) -> None:
+        pass
+
     def developer_registered(self) -> bool:
+        return False
+
+    def customer_version_differs(self) -> bool:
+        return False
+
+    def outdated_delegation(self) -> bool:
         return False
 
 
@@ -77,16 +97,18 @@ def _run_status(
     return text.output, document
 
 
-def test_ac1_off_and_ready_names_onex_delegation_on_not_an_install(
+def test_ac1_off_and_ready_names_where_to_switch_it_on_not_an_install(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
+    """A healthy off uses the reference terminal and TUI recovery steps."""
     text, document = _run_status(monkeypatch, tmp_path, switch=False)
     assert document["status"] == "off"
     assert document["claude_code"] == "ready"
-    assert "onex delegation on" in text
+    fix = "Run onex delegation on, or switch it on in onex under /delegation."
+    # AC100 retains setup advice in JSON while plain status is one line.
+    assert text == "onex plugin  off\n"
     assert "onex install" not in text
-    assert "onex delegation on" in str(document["fix"])
-    assert "onex install" not in str(document["fix"])
+    assert document["fix"] == fix
 
 
 def _break_the_hook_assets(
@@ -142,74 +164,15 @@ def _run_status_with_real_hooks_step(
 
 
 @pytest.mark.parametrize("how", ["installer", "bundle"])
-def test_ac2_assets_really_removed_keeps_the_repair_command(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, how: str
+@pytest.mark.parametrize("switch", [True, False])
+def test_customer_status_needs_no_separate_installer_or_bundle(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, how: str, switch: bool
 ) -> None:
-    """AC2: with the hook assets really removed (or broken) and delegation wanted
-    (the switch on), status still names the repair command, not a plain on."""
+    # AC99/100: a missing legacy bundle has no bearing on the installed plugin.
     _break_the_hook_assets(monkeypatch, tmp_path, how)
     text, document = _run_status_with_real_hooks_step(
-        monkeypatch, tmp_path, switch=True
+        monkeypatch, tmp_path, switch=switch
     )
-    assert "onex install omninode-claude" in text
-    assert "onex install omninode-claude" in str(document["fix"])
-    assert "Run onex delegation on" not in text
-
-
-@pytest.mark.parametrize("how", ["installer", "bundle"])
-def test_assets_removed_with_delegation_off_leads_with_onex_delegation_on(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, how: str
-) -> None:
-    """The boundary the approved spec chose, kept visible: the reading the Mac showed
-    (the unreadable-assets text with the switch off) is told from a break by the
-    switch alone, so even really removed assets lead with `onex delegation on` while
-    delegation is off. `onex delegation on` then fails and names the repair (the next
-    test). Whether that is the wanted reading of AC2 is the ticket owner's decision;
-    if the answer is "repair first, always", delete this test and the switch term in
-    cli_delegation._report."""
-    _break_the_hook_assets(monkeypatch, tmp_path, how)
-    text, document = _run_status_with_real_hooks_step(
-        monkeypatch, tmp_path, switch=False
-    )
+    assert text == "onex plugin  off\n"
     assert document["status"] == "off"
-    assert "onex delegation on" in text
-    assert "onex install" not in str(document["fix"])
-
-
-def test_ac2_a_different_hooks_break_with_delegation_off_keeps_its_own_repair(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    """AC2: broken assets still name the repair. Delegation off and Claude Code ready
-    is a healthy off only when the hooks fix is exactly the generic unreadable-assets
-    text. A different hooks break keeps its own fix and never reads as a plain on."""
-    other_fix = "Restore the hook bundle at /opt/onex/plugins/onex, then retry."
-    assert other_fix != INSTALL_HINT
-    text, document = _run_status(
-        monkeypatch, tmp_path, switch=False, hooks_fix=other_fix
-    )
-    assert other_fix in text
-    assert document["fix"] == other_fix
-    assert "Run onex delegation on" not in text
-
-
-def test_on_that_fails_to_install_names_the_repair_not_healthy_off(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    """`onex delegation on` with really broken assets must not read as healthy off."""
-    plugin = _obs("claude-plugin", "success")
-    hooks = _obs("claude-hooks", "action_required", INSTALL_HINT)
-    monkeypatch.setattr(
-        cli_delegation,
-        "HandlerSetupClaude",
-        lambda name, _replace=False: _Step(
-            plugin if name == "claude-plugin" else hooks
-        ),
-    )
-    monkeypatch.delenv("ONEX_HOOKS_MASK", raising=False)
-    monkeypatch.setattr(cli_delegation, "delegation_switch_enabled", lambda: False)
-    monkeypatch.setenv("HOME", str(tmp_path / "home"))
-    (tmp_path / "home").mkdir(exist_ok=True)
-    result = CliRunner().invoke(cli_delegation.delegation_group, ["on"])
-    assert result.exit_code == 1
-    assert "onex install omninode-claude" in result.output
-    assert "Run onex delegation on" not in result.output
+    assert "Reinstall" not in str(document["fix"])

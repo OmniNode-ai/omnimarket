@@ -155,3 +155,64 @@ def test_readiness_polls_until_ready_or_deadline(
     ) is (final_status == 200)
     assert attempts == [0, 1]
     assert now == (1 if final_status == 200 else 2)
+
+
+def _stub_ready_dev(monkeypatch, clock: dict[str, float]) -> None:
+    """A dev host whose /ready answers 200 at once; time moves only when the wait sleeps."""
+
+    def sleep(seconds: float) -> None:
+        clock["now"] += seconds
+
+    hosts = ModelLabHostsTable(
+        hosts=(ModelLabHostRow(name="dev", target="dev.example.test"),)
+    )
+    monkeypatch.setattr(
+        delegation_readiness_scenario,
+        "time",
+        SimpleNamespace(monotonic=lambda: clock["now"], sleep=sleep),
+    )
+    monkeypatch.setattr(
+        delegation_readiness_scenario, "resolve_lab_hosts_table", lambda _: hosts
+    )
+    monkeypatch.setattr(
+        delegation_readiness_scenario, "_probe_ready", lambda _url, _timeout: True
+    )
+
+
+@pytest.mark.unit
+def test_readiness_waits_for_the_responders_after_ready_answers(monkeypatch) -> None:
+    """The dev runtime answered /ready 200 while the tenant savings read had no consumer (2026-12-08, h053 R9 09:28Z)."""
+    clock = {"now": 0.0}
+    _stub_ready_dev(monkeypatch, clock)
+    answers = iter([False, False, True])
+    asked: list[float] = []
+
+    def responders_present() -> bool:
+        asked.append(clock["now"])
+        return next(answers)
+
+    config = delegation_readiness_scenario.ModelDevReadiness(
+        host_env="DEV_HOST", port=8085, wait_seconds=10, poll_seconds=1
+    )
+
+    assert delegation_readiness_scenario.wait_for_dev_readiness(
+        config, {"DEV_HOST": "dev"}, responders_present
+    )
+    assert asked == [0, 1, 2]
+
+
+@pytest.mark.unit
+def test_readiness_runs_the_scenario_when_a_responder_never_returns(
+    monkeypatch,
+) -> None:
+    """A responder that stays gone for the whole budget is a failure the scenario must record, never a skip."""
+    clock = {"now": 0.0}
+    _stub_ready_dev(monkeypatch, clock)
+    config = delegation_readiness_scenario.ModelDevReadiness(
+        host_env="DEV_HOST", port=8085, wait_seconds=3, poll_seconds=1
+    )
+
+    assert delegation_readiness_scenario.wait_for_dev_readiness(
+        config, {"DEV_HOST": "dev"}, lambda: False
+    )
+    assert clock["now"] == 3

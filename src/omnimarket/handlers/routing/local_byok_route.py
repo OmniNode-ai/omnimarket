@@ -48,14 +48,22 @@ Related:
 
 from __future__ import annotations
 
+import contextlib
+import json
 import logging
+import os
 import re
+import threading
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import NamedTuple
 
 from omnibase_infra.errors import ProtocolConfigurationError
 
 from omnimarket.handlers.model_catalog import catalog_config, runtime_catalog_entry
 from omnimarket.handlers.openai_compatible_endpoint import registered_endpoint_url
+from omnimarket.handlers.routing.byok_model_discovery import get_models_json
 from omnimarket.handlers.routing.byok_provider_backends import (
     BYOK_MODEL_UNRESOLVED,
     ByokPlanNotPermittedError,
@@ -73,7 +81,9 @@ from omnimarket.handlers.routing.routing_tiers_path import (
     load_delegation_routing_overlay,
 )
 from omnimarket.inference.local_byok_credential_adapter import (
+    LOCAL_INSTALL_TENANT_ID,
     local_byok_key_test_failed,
+    local_model_tests_path,
     registered_local_byok_providers,
     resolve_local_byok_credential_model,
     resolve_local_byok_credential_models,
@@ -90,6 +100,12 @@ from omnimarket.nodes.node_model_setup_effect.connection_storage import (
 )
 from omnimarket.nodes.node_model_setup_effect.models.model_endpoint_connection import (
     ModelEndpointConnection,
+)
+from omnimarket.nodes.node_model_setup_effect.models.model_model_setup_result import (
+    ModelModelTestResult,
+)
+from omnimarket.nodes.node_secret_store_effect.handlers.delegation_key_store import (
+    machine_store_declared,
 )
 
 
@@ -178,6 +194,31 @@ def substitute_local_byok_route(
     if route is None:
         return backend
     return _keep_eval_arm_model(route, replaced=backend)
+
+
+def local_install_ref(secret_ref: str | None) -> bool:
+    """Whether ``secret_ref`` is a ``cred_localinstall_`` row of this machine's delegation database."""
+    return bool(secret_ref) and str(secret_ref).startswith(
+        f"cred_{LOCAL_INSTALL_TENANT_ID}_"
+    )
+
+
+def _local_row_is_a_source(local_ref: str) -> bool:
+    """Whether this machine's own install row may route; never on a machine that declares a store (OMN-21148).
+
+    A ``cred_localinstall_`` row is the install's own key, kept in the machine's database. On a
+    customer laptop that database is the machine's store, so the row routes. On a machine whose
+    overlay names a store, every key lives in that store and is read by reference: the row is a
+    host-local copy, so it is ignored, named in the log (never a value), and the rung keeps its own
+    store reference, which the store answers or refuses by name.
+    """
+    if not local_install_ref(local_ref) or not machine_store_declared():
+        return True
+    logger.warning(
+        "LocalByokRoute: this machine reads keys from its declared secret store; "
+        "a host-local credential row is not a source and is ignored (OMN-21148)"
+    )
+    return False
 
 
 def _keep_eval_arm_model(
@@ -272,7 +313,7 @@ def _registered_byok_route(
     """
     slug = byok.provider
     customer_ref = resolve_local_byok_credential_ref(slug, db_path=db_path)
-    if customer_ref is None:
+    if customer_ref is None or not _local_row_is_a_source(customer_ref):
         return None
     if not pinned and local_byok_key_test_failed(slug, db_path=db_path):
         logger.info(
@@ -466,16 +507,277 @@ def is_local_url_backend(backend_id: object) -> bool:
     )
 
 
+def _server_base(url: str) -> str:
+    """A server's base URL, from its base or its complete chat endpoint."""
+    return url.rstrip("/").removesuffix("/v1/chat/completions").removesuffix("/v1")
+
+
+def local_model_test_failed(
+    endpoint_url: str,
+    model_id: str,
+    *,
+    last_test: object = None,
+    db_path: Path | None = None,
+) -> bool:
+    """True when ``model_id``'s own last test on the server at ``endpoint_url``
+    failed (OMN-26620 AC97).
+
+    The one rule routing and the Models page share, as
+    ``local_byok_key_test_failed`` is for a key. ``last_test`` is the record
+    ``onex models list --json`` gives for that server (``local_models[].last_test``);
+    without it the same record is read from disk. A model never tested, a
+    record that cannot be read as the listing reads it, one that names no
+    server, or one of another model or server, is no failure.
+    """
+    base = _server_base(endpoint_url)
+    if last_test is None:
+        try:
+            recorded = json.loads(
+                local_model_tests_path(db_path).read_text(encoding="utf-8")
+            )
+            last_test = next(
+                (
+                    recorded.get(f"local:{backend.get('backend_id')}")
+                    for backend in load_bifrost_backends()
+                    if is_local_url_backend(backend.get("backend_id"))
+                    and _server_base(str(backend.get("endpoint_url") or "")) == base
+                    and backend.get("model_name") == model_id
+                ),
+                None,
+            )
+        except (OSError, ValueError, AttributeError, ProtocolConfigurationError):
+            return False
+    if not isinstance(last_test, Mapping):
+        return False
+    # The listing's own reading: what Models shows as Not tested skips nothing.
+    try:
+        record = ModelModelTestResult.model_validate(dict(last_test))
+    except ValueError:
+        return False
+    return (
+        record.status == "failed"
+        and record.model == model_id
+        # A backend id is reused after a removal, so the record must name this
+        # server; one that names none cannot be tied to it.
+        and record.endpoint is not None
+        and _server_base(record.endpoint) == base
+    )
+
+
+#: How old a failure must be before its server is asked again, and how long the
+#: question may take (OMN-26620 AC97 point 7).
+_RECHECK_AFTER = timedelta(minutes=5)
+_RECHECK_TIMEOUT_S = 3
+
+
+class LocalModelRecheck(NamedTuple):
+    """One failed local model asked about again, and whether it is back."""
+
+    model_id: str
+    base_url: str
+    back: bool
+
+
+def _utc_now() -> datetime:
+    return datetime.now(UTC)
+
+
+def _test_records(path: Path) -> dict[str, object]:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _write_record(path: Path, key: str, record: dict[str, object]) -> None:
+    """Replace one local model's record, and the provider's when it is the same."""
+    data = _test_records(path)
+    data[key] = record
+    provider = data.get("local")
+    if isinstance(provider, dict) and provider.get("backend_id") == record.get(
+        "backend_id"
+    ):
+        data["local"] = record
+    temporary = path.with_suffix(".recheck.tmp")
+    temporary.write_text(json.dumps(data, indent=2, sort_keys=True), encoding="utf-8")
+    temporary.replace(path)
+
+
+def _due(record: Mapping[str, object], now: datetime) -> bool:
+    """More than five minutes since the failure, or its time cannot be read."""
+    try:
+        return now - datetime.fromisoformat(str(record["tested_at"])) > _RECHECK_AFTER
+    except (KeyError, ValueError, TypeError):
+        return True
+
+
+def _listed_models(base: str) -> frozenset[str]:
+    """The models the server at ``base`` lists; none when it does not answer.
+
+    The limit is for the whole answer. The transport's own timeout starts again
+    at every read, so the question is asked on a thread left behind when late.
+    """
+    answers: list[object] = []
+
+    def ask() -> None:
+        # Any failure is the answer: it is not answering.
+        with contextlib.suppress(Exception):
+            answers.append(
+                get_models_json(
+                    url=f"{base}/v1/models", timeout_seconds=_RECHECK_TIMEOUT_S
+                )
+            )
+
+    asking = threading.Thread(target=ask, name="local-model-recheck", daemon=True)
+    asking.start()
+    asking.join(_RECHECK_TIMEOUT_S)
+    listed = answers[0] if answers and not asking.is_alive() else None
+    data = listed.get("data") if isinstance(listed, dict) else None
+    if not isinstance(data, list):
+        return frozenset()
+    return frozenset(
+        str(item["id"]) for item in data if isinstance(item, dict) and item.get("id")
+    )
+
+
+@contextlib.contextmanager
+def _records_locked(path: Path) -> Iterator[None]:
+    """One caller at a time reads and rewrites the records, across processes."""
+    import fcntl
+
+    descriptor = os.open(path.with_suffix(".lock"), os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(descriptor, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(descriptor)
+
+
+#: A failed record claimed for one re-check: its key, model and claimed record.
+type _Claim = tuple[str, str, dict[str, object]]
+
+
+def _claim_due(
+    path: Path, backends: Sequence[Mapping[str, object]], asked_at: datetime
+) -> dict[str, list[_Claim]]:
+    """The failed models due to be asked about, by server, claimed by this caller.
+
+    Their time is moved to now before anyone is asked, so another caller finds
+    nothing due. The five minutes are each model's own: one that failed since
+    stays as it is, though its server is asked for another.
+    """
+    records = _test_records(path)
+    claimed: dict[str, list[_Claim]] = {}
+    for backend in backends:
+        backend_id = backend.get("backend_id")
+        endpoint = str(backend.get("endpoint_url") or "")
+        model_id = str(backend.get("model_name") or "")
+        if not is_local_url_backend(backend_id) or not endpoint:
+            continue
+        key = f"local:{backend_id}"
+        record = records.get(key)
+        if (
+            isinstance(record, dict)
+            and local_model_test_failed(endpoint, model_id, last_test=record)
+            and _due(record, asked_at)
+        ):
+            claim = {**record, "tested_at": asked_at.isoformat()}
+            _write_record(path, key, claim)
+            claimed.setdefault(_server_base(endpoint), []).append(
+                (key, model_id, claim)
+            )
+    return claimed
+
+
+def recheck_failed_local_models(
+    *, db_path: Path | None = None, now: Callable[[], datetime] | None = None
+) -> tuple[LocalModelRecheck, ...]:
+    """Ask again about each local model that failed over five minutes ago
+    (OMN-26620 AC97 point 7), so a server that came back is used by itself.
+
+    Each server is asked once, with one limit for its whole answer, for all of
+    its models that are due. A listed
+    model is recorded as passed; otherwise the new failure time stands, so a
+    dead server is asked at most once every five minutes. A test recorded while
+    the server was being asked is never overwritten.
+    """
+    path = local_model_tests_path(db_path)
+    if not path.is_file():
+        return ()
+    try:
+        backends = load_bifrost_backends()
+        with _records_locked(path):
+            claimed = _claim_due(path, backends, (now or _utc_now)())
+    except (OSError, ValueError, ProtocolConfigurationError):
+        return ()  # an unreadable or unwritable record leaves the models as they were
+    checked: list[LocalModelRecheck] = []
+    for base, claims in claimed.items():
+        listed = _listed_models(base)
+        for key, model_id, claim in claims:
+            back = model_id in listed
+            if back:
+                passed = {
+                    **claim,
+                    "status": "passed",
+                    "reason": None,
+                    "duration_ms": None,
+                }
+                with contextlib.suppress(OSError), _records_locked(path):
+                    if _test_records(path).get(key) == claim:
+                        _write_record(path, key, passed)
+            checked.append(LocalModelRecheck(model_id, base, back))
+    return tuple(checked)
+
+
+def local_model_tests_recorded() -> bool:
+    """True when any local model test was ever recorded on this machine.
+
+    Amended 2026-12-07 (OMN-26620, Tests Split 7/20 on #7450): with none
+    recorded no local model failed a test, so a run neither re-asks a server
+    nor re-reads the overlay for failed models.
+    """
+    return local_model_tests_path().is_file()
+
+
+def skipped_local_model_routes(
+    task_type: str,
+) -> tuple[ModelResolvedDelegationBackend, ...]:
+    """The declared local models routing leaves out: each failed its last test."""
+    # Amended 2026-12-07 (OMN-26620, Tests Split 7/20 on #7450): with no test
+    # recorded no model failed one, so the overlay is not read and parsed again
+    # on every unpinned run.
+    if not local_model_tests_recorded():
+        return ()
+    return tuple(
+        route
+        for route in _declared_local_model_routes(task_type)
+        if local_model_test_failed(route.endpoint_ref, route.model_id)
+    )
+
+
 def registered_local_model_routes(
     task_type: str,
 ) -> tuple[ModelResolvedDelegationBackend, ...]:
     """The customer's own local models, first tried first (OMN-21211).
 
-    Read from the same bifrost overlay the dispatch resolves every backend
+    One whose own last test failed is left out until a test passes
+    (OMN-26620 AC97). Read from the same bifrost overlay the dispatch resolves every backend
     through, in overlay order. A run on this machine tries them, in this order,
     before its ladder, and so before any key. Empty when none is declared or
     the overlay cannot be read; a run then starts on its ladder as before.
     """
+    return tuple(
+        route
+        for route in _declared_local_model_routes(task_type)
+        if not local_model_test_failed(route.endpoint_ref, route.model_id)
+    )
+
+
+def _declared_local_model_routes(
+    task_type: str,
+) -> tuple[ModelResolvedDelegationBackend, ...]:
+    """Every declared local model's route, tested or not, in overlay order."""
     try:
         backends = load_bifrost_backends()
     except (OSError, ValueError, ProtocolConfigurationError):
@@ -657,15 +959,19 @@ __all__: list[str] = [
     "LOCAL_URL_BACKEND",
     "ByokKeyNotRegisteredError",
     "ByokPinNotPermittedError",
+    "LocalModelRecheck",
     "house_provider_slug",
     "is_local_url_backend",
+    "local_model_test_failed",
     "local_url_backend_id",
     "model_budget_backend",
     "model_output_budget",
     "next_chosen_model_byok_route",
     "next_registered_byok_route",
+    "recheck_failed_local_models",
     "registered_local_model_routes",
     "resolve_pinned_byok_route",
+    "skipped_local_model_routes",
     "substitute_any_registered_byok_route",
     "substitute_local_byok_route",
     "with_byok_model",

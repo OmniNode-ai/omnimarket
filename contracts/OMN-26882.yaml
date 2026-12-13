@@ -1,0 +1,71 @@
+schema_version: 1.0.0
+ticket_id: OMN-26882
+title: The four omnimarket contracts on the old route dialect declare routes omnibase_infra ModelHttpIngressRoute accepts, so the dev runtime boots on the new build
+summary: The customer gateway node (node_workflow_gateway_effect) declares authorization tenant on each of its five http_routes, so the strict ModelHttpIngressRoute accepts them, and the node's own route model reads the declared authorization. The gateway tests read no overlay document of the host they run on, which fixes two tests that failed on any host holding a gateway overlay.
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+- id: req-omn26882-route-dialect
+  statement: Every route of the four contracts loads through ModelHttpIngressRoute.
+  acceptance:
+  - id: AC1
+    statement: 'AC1: every route of the four contracts loads through ModelHttpIngressRoute (methods list, handler name and module, auth in place of authorization) and the PR states what each route handler and auth became -- falsifier: uv run pytest tests/ -k route_model in omnimarket loads every nodes/*/contract.yaml route through the model and fails on the old dialect at the merge base'
+  - id: AC2
+    statement: 'AC2: the dev runtime boots on the omnibase_infra build that carries #6503 with the branch installed, never prod -- falsifier: dev /health returns 200 within 5 minutes of the container start and the boot log has no ModelHttpIngressRoute validation error for the four nodes'
+evidence_requirements:
+- kind: tests
+  description: The focused gateway tests, the route auth tests failing at the merge base first.
+  command: uv run pytest tests/nodes/node_workflow_gateway_effect -q --no-cov
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+- id: dod-omn26882-gateway-routes-declare-auth
+  description: Each of the five gateway routes declares authorization tenant in contract.yaml and the gateway's own route model carries it; the tests fail at the merge base, where no route declares auth. Partial delivery of AC1 for the gateway contract; the other three contracts load as they stand.
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_workflow_gateway_effect/test_route_model_auth_omn26882.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26882-gateway-tests-read-no-host-overlay
+  description: The gateway test folder reads no overlay document of the host it runs on, so the two no-overlay 503 tests pass on a host that holds a gateway overlay. This binds no criterion by itself.
+  source: manual
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_workflow_gateway_effect -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26882-hosted-deploy-check
+  description: Deploy check the hosted runner can run - the gateway contract declares authorization on its routes. This binds no criterion by itself.
+  source: manual
+  checks:
+  - check_type: command
+    check_value: "grep -q 'authorization: tenant' src/omnimarket/nodes/node_workflow_gateway_effect/contract.yaml"
+    cwd: .
+- id: dod-omn26882-integration-proof-gateway
+  description: On a lab host at the pushed sha, the gateway test folder runs, including the test that builds the mount from the contract's routes; hosted CI holds no lab bus, so only the local Done gate runs this check, which stays unbound because the hosted control at the merge base cannot run a local_done_gate item. The dev runtime boot reading (health and boot log) is in the PR's Lab line, and the other three contracts' boot is not covered here.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: env PYTHONDONTWRITEBYTECODE=1 ${OMNI_HOME:?}/omnibase_infra/scripts/onex lab-work run --bus-lane dev --omnibase-path "${OMNI_HOME:?}" --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26882 --kind test --timeout 600 -- uv run --frozen pytest tests/nodes/node_workflow_gateway_effect -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26882-gateway-mount-reads-declared-auth
+  description: Hosted, default-scope check bound to AC2. The mount the dev runtime builds from the gateway contract's routes carries each route's declared authorization; the test fails at the merge base, where no route declares one. This is the in-process part of the boot only; the dev /health and boot-log reading of AC2 is not covered here and is not read.
+  source: manual
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_workflow_gateway_effect/test_route_model_auth_omn26882.py -k mount_reads_the_declared_auth -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26882-contract-scan-test-stays-fast
+  description: The contract-scan test added by this PR parses only each contract's dod_evidence block with the shared libyaml loader, so a data-only merge selects 51 recorded seconds or less again (it recorded 36.24 seconds before, which took the selection to 86.31). The selection test and the scan test pass on the branch. This binds no criterion by itself.
+  source: manual
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/ci/test_bound_item_not_local_done_gate_omn26882.py -q --no-cov -n 0 -p no:randomly
+    cwd: .

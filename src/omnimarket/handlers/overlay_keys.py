@@ -112,7 +112,8 @@ def _field_adapter(spec: OverlayKeySpec) -> TypeAdapter[Any]:
     model = OVERLAY_DOCUMENT_MODELS[spec.overlay_id]
     info = model.model_fields[spec.field]
     # The field's constraints (length, pattern) ride in ``metadata``, not in the bare annotation.
-    return TypeAdapter(Annotated[info.annotation, *info.metadata])
+    annotated: Any = Annotated[info.annotation, *info.metadata]
+    return TypeAdapter(annotated)
 
 
 def _validate_explicit(spec: OverlayKeySpec, value: object) -> Any:

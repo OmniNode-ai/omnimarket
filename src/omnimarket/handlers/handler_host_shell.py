@@ -69,6 +69,15 @@ def measure_script(profile: ModelHostProfile) -> str:
     if profile.liveness is not None:
         rows = q(profile.resolve(profile.liveness.rows_target))
         lines.append(f"[ -f {rows} ] && sed -n 's/^ *native_id: /L\\t/p' {rows}; true")
+    if profile.overlay_clone is not None:
+        oc, ref = q(profile.overlay_clone.path), profile.overlay_clone.ref
+        # No fetch here: the check reads the clone's own origin/<ref> (kept current by the host's clone sync), so it adds no remote call.
+        lines.append(
+            f"if git -C {oc} rev-parse --verify --quiet origin/{ref} >/dev/null; then "
+            f'printf "O\\tbehind\\t%s\\n" "$(git -C {oc} rev-list --count HEAD..origin/{ref})"; '
+            f'[ -z "$(git -C {oc} status --porcelain --untracked-files=no)" ] || printf "O\\tdirty\\n"; '
+            f"else printf 'E\\t%s\\n' {q('overlay clone unreadable')}; fi"
+        )
     glob = q(profile.unit_prefix + "*")
     for scope in ("--user", "--system"):
         lines.append(
@@ -88,6 +97,9 @@ def parse_measurement(profile: ModelHostProfile, output: str) -> ModelHostMeasur
     native_ids: list[str] = []
     rows: dict[str, list[str]] = {}
     workroot = False
+    overlay_measured = False
+    overlay_behind = 0
+    overlay_dirty = False
     for raw in output.splitlines():
         tag, _, rest = raw.partition("\t")
         if tag == "E":
@@ -107,6 +119,13 @@ def parse_measurement(profile: ModelHostProfile, output: str) -> ModelHostMeasur
             native_ids.append(rest.strip())
         elif tag == "U":
             units.append(rest)
+        elif tag == "O":
+            kind, _, count = rest.partition("\t")
+            if kind == "behind":
+                overlay_measured = True
+                overlay_behind = int(count)
+            elif kind == "dirty":
+                overlay_dirty = True
     return ModelHostMeasurement(
         host=profile.host,
         errors=tuple(errors),
@@ -117,6 +136,9 @@ def parse_measurement(profile: ModelHostProfile, output: str) -> ModelHostMeasur
         prepush_rows={k: tuple(v) for k, v in rows.items()},
         liveness_native_ids=tuple(native_ids),
         units=tuple(sorted(set(units))),
+        overlay_clone_measured=overlay_measured,
+        overlay_clone_behind=overlay_behind,
+        overlay_clone_dirty=overlay_dirty,
     )
 
 

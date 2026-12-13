@@ -237,6 +237,12 @@ def test_the_auto_tag_workflow_reopens_dev_after_it_tags() -> None:
     assert action["with"]["released-version"] == "${{ needs.auto-tag.outputs.version }}"
 
 
+def test_the_auto_tag_existence_check_reads_the_remote_tag() -> None:
+    text = (_WORKFLOWS / "auto-tag-on-merge.yml").read_text(encoding="utf-8")
+    assert "git ls-remote --exit-code --tags origin" in text
+    assert 'git rev-parse "refs/tags/' not in text
+
+
 def test_the_reopen_dev_action_runs_the_bump_and_stages_the_removal() -> None:
     action = yaml.safe_load(_REOPEN_ACTION.read_text(encoding="utf-8"))
     shell = "\n".join(str(s.get("run", "")) for s in action["runs"]["steps"])
@@ -262,4 +268,74 @@ def test_the_0_4_330_bump_left_no_release_changelog() -> None:
     """The 0.4.330 bump removes the CHANGELOG.md the 0.4.329 cut added."""
     version = tuple(int(x) for x in _pyproject_version().split("."))
     assert version >= (0, 4, 330)
+    assert not (ROOT / "CHANGELOG.md").exists()
+
+
+def test_the_0_4_331_bump_left_no_release_changelog() -> None:
+    """The 0.4.331 bump removes the CHANGELOG.md the 0.4.330 cut added."""
+    version = tuple(int(x) for x in _pyproject_version().split("."))
+    assert version >= (0, 4, 331)
+    assert not (ROOT / "CHANGELOG.md").exists()
+
+
+def test_the_0_4_332_bump_left_no_release_changelog() -> None:
+    """The 0.4.332 bump removes the CHANGELOG.md the 0.4.331 cut added."""
+    version = tuple(int(x) for x in _pyproject_version().split("."))
+    assert version >= (0, 4, 332)
+    assert not (ROOT / "CHANGELOG.md").exists()
+
+
+def test_the_0_4_341_bump_left_no_release_changelog() -> None:
+    """The 0.4.341 bump removes the CHANGELOG.md the 0.4.340 cut added."""
+    version = tuple(int(x) for x in _pyproject_version().split("."))
+    assert version >= (0, 4, 341)
+    assert not (ROOT / "CHANGELOG.md").exists()
+
+
+def test_the_0_4_342_bump_left_no_release_changelog() -> None:
+    """The 0.4.342 bump removes the CHANGELOG.md the 0.4.341 cut added."""
+    version = tuple(int(x) for x in _pyproject_version().split("."))
+    assert version >= (0, 4, 342)
+    assert not (ROOT / "CHANGELOG.md").exists()
+
+
+def test_the_0_4_343_bump_left_no_release_changelog() -> None:
+    """The 0.4.343 bump removes the CHANGELOG.md the 0.4.342 cut added."""
+    version = tuple(int(x) for x in _pyproject_version().split("."))
+    assert version >= (0, 4, 343)
+    assert not (ROOT / "CHANGELOG.md").exists()
+
+
+def test_the_0_4_344_bump_left_no_release_changelog() -> None:
+    """The 0.4.344 bump removes the CHANGELOG.md the 0.4.343 cut added."""
+    version = tuple(int(x) for x in _pyproject_version().split("."))
+    assert version >= (0, 4, 344)
+    assert not (ROOT / "CHANGELOG.md").exists()
+
+
+def test_the_0_4_345_bump_left_no_release_changelog() -> None:
+    """The 0.4.345 bump removes the CHANGELOG.md the 0.4.344 cut added."""
+    version = tuple(int(x) for x in _pyproject_version().split("."))
+    assert version >= (0, 4, 345)
+    assert not (ROOT / "CHANGELOG.md").exists()
+
+
+def test_the_0_4_346_bump_left_no_release_changelog() -> None:
+    """The 0.4.346 bump removes the CHANGELOG.md the 0.4.345 cut added."""
+    version = tuple(int(x) for x in _pyproject_version().split("."))
+    assert version >= (0, 4, 346)
+    assert not (ROOT / "CHANGELOG.md").exists()
+
+
+def test_the_0_4_348_bump_left_no_release_changelog() -> None:
+    """The 0.4.348 bump removes the CHANGELOG.md the 0.4.347 cut added."""
+    version = tuple(int(x) for x in _pyproject_version().split("."))
+    assert version >= (0, 4, 348)
+    assert not (ROOT / "CHANGELOG.md").exists()
+
+
+def test_the_0_4_349_bump_left_no_release_changelog() -> None:
+    """The 0.4.349 bump removes the CHANGELOG.md the 0.4.348 cut added."""
+    version = tuple(int(x) for x in _pyproject_version().split("."))
+    assert version >= (0, 4, 349)
     assert not (ROOT / "CHANGELOG.md").exists()

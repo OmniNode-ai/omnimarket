@@ -8,18 +8,25 @@ cell, the lock-file suffix beside the ledger and the lock wait, and an absent ke
 refuses by name, so none of them is a constant in code.
 """
 
+import fcntl
+import sys
 from collections.abc import Iterable, Mapping
 from importlib import resources
 from pathlib import Path
-from typing import Any
+from typing import IO, Any
 
+import click
 import yaml
 
 from omnimarket.models.work_ledger_append import ModelAppendIfAbsentPolicy
+from omnimarket.nodes.node_work_ledger_append_effect.adapters.ledger_export import (
+    export_watermark_path,
+)
 from omnimarket.nodes.node_work_ledger_append_effect.handlers.handler_work_ledger_append_effect import (
     HandlerWorkLedgerAppendEffect,
 )
 from omnimarket.nodes.node_work_ledger_append_effect.protocols import (
+    LocalLedgerAppendCommand,
     LocalLedgerAppendLock,
     LocalLedgerFile,
     ProtocolLedgerAppendRunner,
@@ -57,6 +64,8 @@ def local_serve_handler(
 ) -> HandlerWorkLedgerAppendEffect:
     """The handler on a local ledger file, its check-then-append step under a flock beside it."""
     policy = load_append_if_absent_policy()
+    if isinstance(runner, LocalLedgerAppendCommand):
+        runner.guard_export(export_watermark_path(ledger))
     return HandlerWorkLedgerAppendEffect(
         runner,
         LocalLedgerFile(ledger),
@@ -69,3 +78,29 @@ def local_serve_handler(
         ),
         append_if_absent=policy,
     )
+
+
+_HELD_SERVE_LOCKS: list[IO[str]] = []
+
+
+def take_serve_lock(ledger: Path) -> None:
+    """Hold the one-serve-per-ledger lock for the life of the process, or exit naming why.
+
+    A second serve process (or an old one still finishing after a rebalance) would let two
+    check-then-append steps overlap (the ledger bus append model's REVIEW.md).
+    """
+    lock_path = ledger.with_name(ledger.name + ".work-ledger-serve.lock")
+    try:
+        lock_file = lock_path.open("a+")
+    except OSError as exc:
+        click.echo(f"serve lock {lock_path}: {exc}", err=True)
+        sys.exit(73)
+    try:
+        fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        click.echo(
+            f"another work-ledger serve process holds {lock_path}; refusing to start",
+            err=True,
+        )
+        sys.exit(75)
+    _HELD_SERVE_LOCKS.append(lock_file)

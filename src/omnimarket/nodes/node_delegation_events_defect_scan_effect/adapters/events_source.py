@@ -22,8 +22,9 @@ from omnimarket.nodes.node_delegation_completion_rate_effect.adapters.events_sou
     Runner,
     run_process,
 )
-from omnimarket.nodes.node_delegation_completion_rate_effect.overlay import (
-    ModelDelegationEventsSource,
+from omnimarket.nodes.node_delegation_events_defect_scan_effect.overlay import (
+    NODE_NAME,
+    ModelDefectEventsSource,
 )
 from omnimarket.nodes.node_delegation_events_defect_scan_effect.protocols import (
     ModelDefectEventsRead,
@@ -91,7 +92,7 @@ class SshPostgresDefectEventSource:
 
     def __init__(
         self,
-        source: ModelDelegationEventsSource,
+        source: ModelDefectEventsSource,
         environ: Mapping[str, str],
         run: Runner = run_process,
     ) -> None:
@@ -132,9 +133,14 @@ class SshPostgresDefectEventSource:
         )
 
     def read(self, window_seconds: int) -> ModelDefectEventsRead:
-        host = self._environ.get(self._source.ssh_host_env, "").strip()
+        host = (self._source.ssh_host or "").strip() or self._environ.get(
+            self._source.ssh_host_env, ""
+        ).strip()
         if not host:
-            return ModelDefectEventsRead(error="ssh-host-variable-unset")
+            return ModelDefectEventsRead(
+                error=f"ssh-host-unset: {NODE_NAME} overlay setting events_source.ssh_host "
+                f"is absent from the settings store, and the variable {self._source.ssh_host_env} is unset"
+            )
         try:
             done = self._run(
                 [

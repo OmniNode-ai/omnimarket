@@ -37,7 +37,7 @@ from omnimarket.handlers.adapter_work_ledger_rows_reader import (
     INTERPRETER_ENV,
     SubprocessLedgerRowsReader,
 )
-from omnimarket.handlers.handler_ledger_claims import claim_lane
+from omnimarket.handlers.rules_ledger_claims import claim_lane
 from omnimarket.handlers.scm import scm_cli
 from omnimarket.handlers.scm.scm_duplicate_guard import EXIT_CLEAR, EXIT_UNCHECKED
 from omnimarket.models.model_ledger_claims_read import ModelLedgerClaimsReadConfig

@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""Unit and CLI coverage for the plain-language standup draft gate."""
+"""Unit and CLI coverage for the plain-language standup draft gate (OMN-26999: the Milestone lead)."""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ import json
 import subprocess
 import sys
 from dataclasses import asdict
+from datetime import date
 from io import BytesIO, TextIOWrapper
 from pathlib import Path
 
@@ -35,7 +36,13 @@ FIXTURES = Path(__file__).parent / "fixtures"
 REFERENCE = (FIXTURES / "pass_reference.md").read_text(encoding="utf-8")
 
 
-M4_LINE = "M4 delegation: 8 of 9 checks pass; one check has failed since Oct 8."
+M4_LINE = "M4 delegation: 8 of 9 checks pass as of the 14:00 UTC scheduled run; one check has failed since Oct 8."
+
+
+MILESTONE_LINE = (
+    "Milestone: Cloud dev working. It does not work yet: the sign-in page loads, but the gateway cannot reach its "
+    "database, so nobody can send work; the database connection fix is in review."
+)
 
 
 THEMES = (
@@ -44,6 +51,19 @@ THEMES = (
 )
 
 
+CURRENT_MILESTONE = {
+    "configured": True,
+    "name": "Cloud dev working",
+    "overall": "fails",
+    "steps": [],
+    "date": {"source": "ledger_ruling", "ref": "cloud-dev-working", "value": ""},
+}
+MILESTONE_WORK = {
+    "read": True,
+    "linked_changes": 14,
+    "merged_total": 60,
+    "linked_tickets": {},
+}
 MILESTONE_WARNING = "STANDUP-CHECK WARN milestone transition absent from draft: C90"
 
 
@@ -51,12 +71,15 @@ M4_WARNING = "STANDUP-CHECK WARN no sentence on where M4 delegation stands"
 
 
 def draft(
-    headline: str = "Staging deploys work again.",
+    headline: str | None = None,
     themes: str = THEMES,
     blocked: str = "Still blocked: nothing.",
+    milestone: str = MILESTONE_LINE,
 ) -> str:
-    """A valid message whose parts a test replaces one at a time."""
-    return f"{headline}\n\n{themes}\n\n{M4_LINE}\n\n{blocked}\n"
+    """A valid message whose parts a test replaces one at a time; `headline` replaces the whole lead line."""
+    lead = milestone if headline is None else headline
+    body = f"{lead}\n\n" + (f"{themes}\n\n" if themes else "")
+    return f"{body}{M4_LINE}\n\n{blocked}\n"
 
 
 def rule_ids(text: str) -> list[str]:
@@ -86,7 +109,7 @@ def test_reference_passes() -> None:
     result = check(REFERENCE)
     assert result.ok
     assert not result.findings
-    assert result.words <= 170
+    assert result.words <= 200
     assert (result.themes, result.links, result.refs) == (3, 1, 1)
     output = cli(text=REFERENCE)
     assert output.returncode == 0
@@ -104,7 +127,13 @@ def test_pr_list_fixture_fails() -> None:
     assert not output.stdout
     findings = output.stderr.splitlines()
     rules = {line.split(":", 1)[0].removeprefix("FAIL ") for line in findings[:-1]}
-    assert {"first-sentence", "themes", "still-blocked", "ref-list", "refs"} <= rules
+    assert {
+        "first-sentence",
+        "milestone-line",
+        "still-blocked",
+        "ref-list",
+        "refs",
+    } <= rules
     assert all(line.startswith("FAIL ") for line in findings[:-1])
     assert findings[-1].startswith("STANDUP-CHECK FAIL words=")
 
@@ -113,7 +142,7 @@ def test_previous_internal_voice_fails_on_jargon_and_shape() -> None:
     """The report that prompted the format fails: no groups, internal words, ids."""
     result = check((FIXTURES / "fail_internal_voice.md").read_text("utf-8"))
     rules = [finding.rule for finding in result.findings]
-    assert "themes" in rules
+    assert "milestone-line" in rules
     assert "jargon" in rules
     assert "refs-in-body" not in rules
     message = next(f.message for f in result.findings if f.rule == "jargon")
@@ -121,16 +150,16 @@ def test_previous_internal_voice_fails_on_jargon_and_shape() -> None:
         assert word in message
 
 
-@pytest.mark.parametrize("count", [170, 171])
+@pytest.mark.parametrize("count", [200, 201])
 def test_word_boundary(count: int) -> None:
-    """Exactly 170 words passes while 171 triggers the word rule."""
+    """Exactly 200 words passes while 201 triggers the word rule."""
     base = check(REFERENCE).words
     text = REFERENCE.replace("\n\n", " " + "extra " * (count - base) + "\n\n", 1)
     result = check(text)
     assert result.words == count
-    assert result.ok == (count == 170)
-    if count == 171:
-        assert result.findings[0].message.startswith("171 words, limit 170")
+    assert result.ok == (count == 200)
+    if count == 201:
+        assert result.findings[0].message.startswith("201 words, limit 200")
 
 
 @pytest.mark.parametrize("count", [3, 4])
@@ -163,9 +192,7 @@ def test_reference_boundary(count: int) -> None:
 )
 def test_reference_above_the_blocked_paragraph_fails(ref: str) -> None:
     """A ticket or pull request reference belongs only where someone must act."""
-    assert rule_ids(draft(headline=f"Staging deploys work again ({ref}).")) == [
-        "refs-in-body"
-    ]
+    assert rule_ids(draft(milestone=MILESTONE_LINE + f" ({ref})")) == ["refs-in-body"]
     themed = THEMES.replace("restarts.", f"restarts ({ref}).")
     assert rule_ids(draft(themes=themed)) == ["refs-in-body"]
 
@@ -234,7 +261,7 @@ def test_preamble_openers(opener: str) -> None:
 )
 def test_change_claims(sentence: str) -> None:
     """Concrete claims pass the first sentence rule."""
-    assert check(draft(headline=sentence)).ok
+    assert "first-sentence" not in rule_ids(draft(headline=sentence))
 
 
 @pytest.mark.parametrize(
@@ -304,10 +331,10 @@ def test_list_link_url_is_checked(url: str) -> None:
 
 
 @pytest.mark.parametrize(
-    ("labels", "ok"), [(1, False), (2, True), (5, True), (6, False)]
+    ("labels", "ok"), [(0, True), (1, True), (2, True), (5, True), (6, False)]
 )
-def test_theme_count_bounds(labels: int, ok: bool) -> None:
-    """Two to five grouped themes pass; one, or a list of six, does not."""
+def test_group_count_bounds(labels: int, ok: bool) -> None:
+    """None (a day when nothing moved on the milestone) to five groups pass; a list of six does not."""
     themes = "\n".join(
         f"*Group {n}:* It improved. (about {n} changes)" for n in range(1, labels + 1)
     )
@@ -319,7 +346,7 @@ def test_theme_count_bounds(labels: int, ok: bool) -> None:
 def test_a_flat_list_of_changes_is_not_grouping() -> None:
     """Prose and bullets with no bold label are not themes."""
     flat_list = "- Retries improved.\n- Receipts are readable."
-    assert rule_ids(draft(themes=flat_list)) == ["themes"]
+    assert check(draft(themes=flat_list)).themes == 0
 
 
 def test_theme_marker_and_label_forms() -> None:
@@ -464,7 +491,7 @@ def test_all_findings_in_rule_order() -> None:
     """All violations appear together in the specified rule order."""
     text = (
         "Today I investigated the ledger. "
-        + "extra " * 171
+        + "extra " * 201
         + "\n- OMN-9001 OMN-9002 OMN-9003\n"
     )
     text += " ".join(f"https://example.test/{number}" for number in range(4))
@@ -472,7 +499,7 @@ def test_all_findings_in_rule_order() -> None:
         "words",
         "first-sentence",
         "still-blocked",
-        "themes",
+        "milestone-line",
         "jargon",
         "ref-list",
         "links",
@@ -571,6 +598,10 @@ def facts_cli(
                 "transitions": [{"criterion": "C90", "probe": "recovery-probe"}]
             }
         }
+    if isinstance(facts, dict) and "current_milestone" not in facts:
+        facts = dict(
+            facts, current_milestone=CURRENT_MILESTONE, milestone_work=MILESTONE_WORK
+        )
 
     monkeypatch.setattr(
         sys,
@@ -627,15 +658,14 @@ def test_facts_transition_named_by_its_description_is_silent(
         }
     }
     covered = draft(
-        headline="A developer can delegate a reasoning task with their own key."
+        milestone=MILESTONE_LINE
+        + " A developer can delegate a reasoning task with their own key."
     )
     code, output, error = facts_cli(monkeypatch, capsys, facts, text=covered)
     assert code == 0
     assert not error
     assert output.startswith("STANDUP-CHECK OK")
-    code, output, _ = facts_cli(
-        monkeypatch, capsys, facts, text=draft(headline="Deploys work.")
-    )
+    code, output, _ = facts_cli(monkeypatch, capsys, facts, text=draft())
     assert output.startswith(MILESTONE_WARNING)
 
 
@@ -693,8 +723,12 @@ def test_facts_failure_stream(
     assert code == 1
     assert not output
     lines = error.splitlines()
-    assert lines[-2] == MILESTONE_WARNING
     assert lines[-1].startswith("STANDUP-CHECK FAIL")
+    warned = [
+        n for n, line in enumerate(lines) if line.startswith("STANDUP-CHECK WARN")
+    ]
+    assert warned == list(range(warned[0], len(lines) - 1))
+    assert lines[warned[0]] == MILESTONE_WARNING
 
 
 @pytest.mark.parametrize(
@@ -775,9 +809,9 @@ def test_standup_delegation_section_reference_carries_the_sentence_inside_the_li
     None
 ):
     """The reference draft carries the plain-language sentence and stays inside the limit."""
-    assert check(REFERENCE).words <= 170
+    assert check(REFERENCE).words <= 200
     assert m4_delegation_warnings(REFERENCE) == []
-    assert "build tasks are done" in REFERENCE
+    assert "build tasks" not in REFERENCE
     assert "carrier" not in REFERENCE
 
 
@@ -788,6 +822,444 @@ def test_handler_reference_result() -> None:
     )
     assert isinstance(result, ModelStandupDraftCheckResult)
     assert result.ok is True
-    assert (result.words, result.themes, result.links, result.refs) == (139, 3, 1, 1)
+    assert (result.words, result.themes, result.links, result.refs) == (170, 3, 1, 1)
     assert result.findings == ()
     assert result.warnings == ()
+
+
+# --- OMN-26999: every report leads with the milestone, read from a declared setting ----------------------
+
+
+TODAY = date(2026, 12, 6)
+
+
+def rules_today(text: str, facts: object = None) -> list[str]:
+    """The rule ids for a draft judged on 2026-12-06."""
+    assert facts is None or isinstance(facts, dict)
+    return [f.rule for f in check(text, facts, TODAY).findings]
+
+
+def with_facts(**sections: object) -> dict[str, object]:
+    """A fact sheet that reads the milestone and its work, with any section replaced."""
+    base: dict[str, object] = {
+        "current_milestone": CURRENT_MILESTONE,
+        "milestone_work": MILESTONE_WORK,
+    }
+    return base | sections
+
+
+def test_milestone_line_is_required_and_first() -> None:
+    """milestone_line: a report with no Milestone paragraph, or one that is not first, fails."""
+    assert "milestone-line" in rules_today(
+        draft(headline="Staging deploys work again.")
+    )
+    late = f"Staging deploys work again.\n\n{MILESTONE_LINE}\n\n{M4_LINE}\n\nStill blocked: nothing.\n"
+    assert "milestone-first" in rules_today(late)
+    assert rules_today(draft()) == []
+
+
+@pytest.mark.parametrize(
+    "lead",
+    [
+        "Milestone: Cloud dev working. It does not work yet: sign-in fails; the fix is in review.",
+        "Milestone: Cloud dev working. It does not work yet: sign-in fails. There is no date.",
+        "Milestone: Cloud dev working. It does not work yet: sign-in fails. No customer date is set.",
+        "Milestone: Cloud dev working. It does not work yet: sign-in fails. Estimate: soon.",
+        "Milestone: Cloud dev working. It works: every step passes.",
+    ],
+)
+def test_no_date_is_required(lead: str) -> None:
+    """RULING 2026-12-06T21:01:36Z, amended: no date, no estimate and no basis is needed; a report with none passes."""
+    assert rules_today(draft(milestone=lead)) == []
+
+
+@pytest.mark.parametrize(
+    "when", ["Ready by Dec 10.", "It will work on 12 Dec.", "Target date 2026-12-11."]
+)
+def test_a_stated_future_date_passes_without_facts(when: str) -> None:
+    """A date that is not past is not judged when no facts say what is recorded."""
+    lead = f"Milestone: Cloud dev working. It does not work yet: sign-in fails. {when}"
+    assert rules_today(draft(milestone=lead)) == []
+
+
+def test_a_past_date_cannot_be_when_it_will_work() -> None:
+    """milestone-past-date: still refused; a date that has passed is wrong."""
+    lead = "Milestone: Cloud dev working. It does not work yet: sign-in fails. Ready by Dec 4."
+    assert "milestone-past-date" in rules_today(draft(milestone=lead))
+    with_year = lead.replace("Dec 4", "2026-12-04")
+    assert "milestone-past-date" in rules_today(draft(milestone=with_year))
+
+
+def test_a_stated_date_must_be_the_recorded_one() -> None:
+    """milestone-date: a date, when stated, is the recorded one and never a guess; stating none is always fine."""
+    recorded = {
+        **CURRENT_MILESTONE,
+        "date": {"source": "ledger_ruling", "ref": "k", "value": "2026-12-10"},
+    }
+    lead = "Milestone: Cloud dev working. It does not work yet: sign-in fails; a fix is in review. Ready by Dec 10."
+    assert (
+        rules_today(draft(milestone=lead), with_facts(current_milestone=recorded)) == []
+    )
+    other = lead.replace("Dec 10", "Dec 12")
+    assert "milestone-date" in rules_today(
+        draft(milestone=other), with_facts(current_milestone=recorded)
+    )
+    assert "milestone-date" in rules_today(draft(milestone=lead), with_facts())
+    assert rules_today(draft(), with_facts(current_milestone=recorded)) == []
+
+
+def test_estimate_wording_has_no_special_meaning() -> None:
+    """The estimate machinery is gone: an estimate is plain words, and a labelled estimate date is judged as any date."""
+    lead = "Milestone: Cloud dev working. It does not work yet: sign-in fails. Estimate: ready by Dec 13, based on 4 items left."
+    assert "milestone-date" in rules_today(draft(milestone=lead), with_facts())
+    assert rules_today(draft(milestone=lead)) == []
+
+
+def test_state_and_name_must_match_the_facts() -> None:
+    """milestone_line: with the facts, the paragraph names the milestone and says what the facts read."""
+    works = {**CURRENT_MILESTONE, "overall": "works"}
+    assert "milestone-state" in rules_today(
+        draft(), with_facts(current_milestone=works)
+    )
+    ok = draft(milestone="Milestone: Cloud dev working. It works: every step passes.")
+    assert rules_today(ok, with_facts(current_milestone=works)) == []
+    renamed = MILESTONE_LINE.replace("Cloud dev working", "Something else")
+    assert "milestone-name" in rules_today(draft(milestone=renamed), with_facts())
+    unread = {**CURRENT_MILESTONE, "overall": "unread"}
+    assert "milestone-state" in rules_today(
+        draft(), with_facts(current_milestone=unread)
+    )
+    cannot = draft(
+        milestone="Milestone: Cloud dev working. It cannot be read tonight: the gateway check did not answer."
+    )
+    assert rules_today(cannot, with_facts(current_milestone=unread)) == []
+
+
+def test_swapping_the_milestone_swaps_what_the_checker_demands() -> None:
+    """Nothing here names cloud dev: the facts' milestone is the only thing a draft is held to."""
+    other = {
+        **CURRENT_MILESTONE,
+        "name": "Customers can invite a teammate",
+        "overall": "works",
+    }
+    lead = "Milestone: Customers can invite a teammate. It works: an invitation arrives and can be accepted."
+    assert rules_today(draft(milestone=lead), with_facts(current_milestone=other)) == []
+    assert "milestone-name" in rules_today(draft(), with_facts(current_milestone=other))
+    assert "milestone-name" in rules_today(draft(milestone=lead), with_facts())
+
+
+def test_a_missing_setting_fails_every_draft() -> None:
+    """milestone_line: the facts sheet says the setting is missing, so the checker fails the draft."""
+    missing = {
+        "configured": False,
+        "problem": "no overlay found",
+        "overall": "unconfigured",
+        "steps": [],
+    }
+    assert "milestone-setting" in rules_today(
+        draft(), with_facts(current_milestone=missing)
+    )
+    assert "milestone-setting" in rules_today(draft(), {"merged": []})
+
+
+def test_sprint_names_fail() -> None:
+    """sprint: a sprint name or planning label means nothing to this reader."""
+    for text in (
+        "The Customer Ready week runs 7 to 13 December.",
+        "This is the Zero to Cloud sprint.",
+        "Sprint work is behind.",
+    ):
+        assert "sprint" in rules_today(draft(milestone=MILESTONE_LINE + " " + text)), (
+            text
+        )
+
+
+def test_a_missed_goal_or_a_past_goal_date_fails() -> None:
+    """past_goal: everybody knows the goal was missed; the report says what works and what is being done."""
+    for text in (
+        "The 4 December goal was not met.",
+        "We missed the goal.",
+        "The goal of Dec 4 slipped.",
+        "A deadline was missed.",
+    ):
+        assert "past-goal" in rules_today(
+            draft(milestone=MILESTONE_LINE + " " + text)
+        ), text
+    assert "past-goal" not in rules_today(draft())
+
+
+def test_a_future_goal_date_is_not_a_past_goal_date() -> None:
+    assert "past-goal" not in rules_today(
+        draft(milestone=MILESTONE_LINE + " The goal is Dec 20.")
+    )
+
+
+@pytest.mark.parametrize(
+    "term",
+    [
+        "tool server",
+        "tool servers",
+        "delegation tools",
+        "protocol",
+        "protocols",
+        "MCP",
+        "dependency",
+        "overlay",
+        "manifest",
+        "kubernetes",
+        "docker",
+        "container",
+    ],
+)
+def test_jargon_component_names_fail(term: str) -> None:
+    """jargon_component: a component name a non-engineer cannot place is refused."""
+    themes = f"*Reliability:* The {term} got fixes. (about 3 changes)"
+    assert "jargon" in rules_today(draft(themes=themes))
+
+
+def test_the_operators_delegation_tools_group_is_refused() -> None:
+    themes = "*Delegation tools:* The tool server got its protocol and dependency fixes. (about 3 changes)"
+    message = next(
+        f.message
+        for f in check(draft(themes=themes), None, TODAY).findings
+        if f.rule == "jargon"
+    )
+    for word in ("tool server", "delegation tools", "protocol", "dependency"):
+        assert word in message
+
+
+def test_m4_scheduled_only_refuses_board_counts_and_needs_a_time() -> None:
+    """m4_scheduled_only: the sentence quotes the scheduled runs' count with its time and nothing from the board."""
+    board = draft().replace(
+        M4_LINE,
+        "M4 delegation: 8 of 9 checks pass as of 14:00 UTC, and 12 of 20 build tasks are done.",
+    )
+    assert "m4-board" in rules_today(board)
+    untimed = draft().replace(
+        M4_LINE, "M4 delegation: 8 of 9 checks pass; one check has failed since Oct 8."
+    )
+    assert "m4-time" in rules_today(untimed)
+    assert rules_today(draft()) == []
+    unread = draft().replace(
+        M4_LINE, "M4 delegation: unread tonight (the scheduled runs file is missing)."
+    )
+    assert rules_today(unread) == []
+
+
+def test_m4_scheduled_only_count_must_equal_the_scheduled_runs() -> None:
+    facts = with_facts(m4_delegation={"proofs_green": 9, "proofs_total": 10})
+    assert "m4-count" in rules_today(draft(), facts)
+    exact = draft().replace(
+        M4_LINE, "M4 delegation: 9 of 10 checks pass as of the 14:00 UTC scheduled run."
+    )
+    assert rules_today(exact, facts) == []
+
+
+BLOCKER_OPEN = {
+    "repo": "omnimarket",
+    "number": 7,
+    "blocking": True,
+    "state": "OPEN",
+    "reason": "a review is requested of reviewer-one",
+    "named_people": ["reviewer-one"],
+}
+BLOCKERS = with_facts(
+    blockers=[
+        {
+            "repo": "alpha_service",
+            "number": 2281,
+            "blocking": False,
+            "state": "MERGED",
+            "reason": "already merged; nothing waits on it",
+            "named_people": [],
+        },
+        {
+            "repo": "omnimarket",
+            "number": 7,
+            "blocking": True,
+            "state": "OPEN",
+            "reason": "a review is requested of reviewer-one",
+            "named_people": ["reviewer-one"],
+        },
+    ]
+)
+
+
+def test_still_blocked_live_refuses_a_merged_or_unread_change() -> None:
+    """still_blocked_live: Still blocked names only what a live reading says blocks."""
+    merged = draft(
+        blocked="Still blocked: the gateway update needs <https://github.com/OmniNode-ai/alpha_service/pull/2281|one approval>."
+    )
+    assert "blocked-not-blocking" in rules_today(merged, BLOCKERS)
+    unread = draft(
+        blocked="Still blocked: the fix needs <https://github.com/OmniNode-ai/omnimarket/pull/99|a review>."
+    )
+    assert "blocked-unread" in rules_today(unread, BLOCKERS)
+    live = draft(
+        blocked="Still blocked: the fix needs <https://github.com/OmniNode-ai/omnimarket/pull/7|a review> from reviewer-one."
+    )
+    assert rules_today(live, BLOCKERS) == []
+
+
+def test_still_blocked_live_names_a_person_only_when_a_reading_does() -> None:
+    guess = draft(
+        blocked="Still blocked: the cloud gateway update needs one approval; Zed can give it."
+    )
+    assert "blocked-person" in rules_today(guess, BLOCKERS)
+    assert "blocked-person" in rules_today(guess)
+    asked = draft(
+        blocked="Still blocked: the cloud gateway update needs approval from Zed."
+    )
+    assert "blocked-person" in rules_today(asked, BLOCKERS)
+    named = with_facts(blockers=[{**BLOCKER_OPEN, "named_people": ["Zed"]}])
+    assert "blocked-person" not in rules_today(asked, named)
+    assert "blocked-person" not in rules_today(
+        draft(
+            blocked="Still blocked: the Claude Code plugin cannot connect to cloud dev yet."
+        )
+    )
+
+
+# --- correction 2: groups of work only from the milestone's own work -----------------------------------
+
+
+def test_a_group_may_not_count_more_changes_than_are_linked_to_the_milestone() -> None:
+    """group_linked: each group's count is at most the merged changes under the milestone's blocking work."""
+    themes = "*Reliability:* Sign-in survives a restart. (about 9 changes)"
+    assert (
+        rules_today(
+            draft(themes=themes),
+            with_facts(milestone_work={**MILESTONE_WORK, "linked_changes": 9}),
+        )
+        == []
+    )
+    found = rules_today(
+        draft(themes=themes),
+        with_facts(milestone_work={**MILESTONE_WORK, "linked_changes": 8}),
+    )
+    assert found == ["group-linked"]
+    message = next(
+        f.message
+        for f in check(
+            draft(themes=themes),
+            with_facts(milestone_work={**MILESTONE_WORK, "linked_changes": 8}),
+            TODAY,
+        ).findings
+    )
+    assert "counts 9 changes but only 8" in message
+
+
+def test_groups_with_no_linked_change_fail_and_no_groups_pass() -> None:
+    """group_linked: no merged change sits under the milestone, so a group (factory work) is refused; none is fine."""
+    none_linked = with_facts(milestone_work={**MILESTONE_WORK, "linked_changes": 0})
+    assert "group-linked" in rules_today(draft(), none_linked)
+    assert rules_today(draft(themes=""), none_linked) == []
+
+
+def test_groups_need_the_linked_count_to_have_been_read() -> None:
+    """group_linked: an unread count (no Linear key, Linear down) is not a licence to write groups."""
+    unread = with_facts(
+        milestone_work={"read": False, "error": "LINEAR_API_KEY is not set"}
+    )
+    found = [
+        f for f in check(draft(), unread, TODAY).findings if f.rule == "group-linked"
+    ]
+    assert found
+    assert "LINEAR_API_KEY is not set" in found[0].message
+    assert "group-linked" in rules_today(
+        draft(), {"current_milestone": CURRENT_MILESTONE}
+    )
+    assert rules_today(draft(themes=""), unread) == []
+
+
+def test_without_facts_groups_are_not_judged_against_the_milestone() -> None:
+    """group_linked is given facts only; the plain checker keeps its contract."""
+    assert "group-linked" not in rules_today(draft())
+
+
+def test_the_operators_factory_groups_fail_when_only_beta_work_is_linked() -> None:
+    """The 2026-12-06 draft: factory groups ('the automatic system holds a red change', 'alarms and disk paging')."""
+    themes = (
+        "*Reliability:* The automatic system now holds a red change. (about 12 changes)\n"
+        "*Speed of shipping:* Lab machines get alarms and disk paging. (about 10 changes)"
+    )
+    facts = with_facts(
+        milestone_work={**MILESTONE_WORK, "linked_changes": 3, "merged_total": 60}
+    )
+    assert rules_today(draft(themes=themes), facts).count("group-linked") == 2
+
+
+def test_zero_groups_warns_only_when_the_facts_link_merges(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    quiet = draft(themes="")
+    code, output, _ = facts_cli(
+        monkeypatch,
+        capsys,
+        with_facts(milestone_work={**MILESTONE_WORK, "linked_changes": 0}),
+        text=quiet,
+    )
+    assert code == 0
+    assert "no groups of work" not in output
+    code, output, _ = facts_cli(monkeypatch, capsys, with_facts(), text=quiet)
+    assert code == 0
+    assert "STANDUP-CHECK WARN no groups of work" in output
+
+
+def test_a_failing_milestone_with_nothing_being_done_warns() -> None:
+    bare = draft(
+        milestone="Milestone: Cloud dev working. It does not work yet: sign-in fails."
+    )
+    result = HandlerStandupDraftCheck().handle(
+        ModelStandupDraftCheckRequest(text=bare, facts=with_facts(), today="2026-12-06")
+    )
+    assert result.ok
+    assert any("nothing about what is being done" in w for w in result.warnings)
+    assert not any(
+        "nothing about what is being done" in w
+        for w in HandlerStandupDraftCheck()
+        .handle(
+            ModelStandupDraftCheckRequest(
+                text=draft(), facts=with_facts(), today="2026-12-06"
+            )
+        )
+        .warnings
+    )
+
+
+def test_cli_takes_today_and_judges_dates_against_it() -> None:
+    text = draft(
+        milestone="Milestone: Cloud dev working. It does not work yet: sign-in fails. Ready by Dec 4."
+    )
+    assert cli("--today", "2026-12-06", text=text).returncode == 1
+    assert cli("--today", "2026-12-01", text=text).returncode == 0
+    bad = cli("--today", "nonsense", text=text)
+    assert bad.returncode == 2
+    assert "--today must be YYYY-MM-DD" in bad.stderr
+
+
+def test_cli_reads_a_request_with_the_facts_on_stdin() -> None:
+    request = json.dumps(
+        {"text": draft(), "facts": with_facts(), "today": "2026-12-06"}
+    )
+    ok = cli("--request", "--json", text=request)
+    assert ok.returncode == 0, ok.stderr
+    data = json.loads(ok.stdout)
+    assert data["ok"] is True
+    assert data["warnings"] == []
+    renamed = json.dumps(
+        {
+            "text": draft(
+                milestone=MILESTONE_LINE.replace("Cloud dev working", "Other")
+            ),
+            "facts": with_facts(),
+        }
+    )
+    failed = cli("--request", "--json", "--today", "2026-12-06", text=renamed)
+    assert failed.returncode == 1
+    assert "milestone-name" in failed.stdout
+    for bad in ("not json", '{"facts": {}}', '{"text": "x", "today": "nonsense"}'):
+        broken = cli("--request", text=bad)
+        assert broken.returncode == 2, bad
+        assert "cannot read facts" in broken.stderr
+        assert "Traceback" not in broken.stderr

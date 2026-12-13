@@ -41,6 +41,13 @@ handler_routing:
       event_model:
         name: ModelRetentionReferencesRequest
         module: omnimarket.nodes.node_retention_cleanup.models.model_retention_references
+    - operation: retention_cleanup.ledger_rows
+      handler:
+        name: HandlerRetentionLedgerRows
+        module: omnimarket.nodes.node_retention_cleanup.handlers.handler_retention_ledger_rows
+      event_model:
+        name: ModelRetentionLedgerRowsRequest
+        module: omnimarket.nodes.node_retention_cleanup.models.model_retention_ledger_rows
     # Whole-tree cache removal (OMN-19998), called by NodeRetentionCleanup on each run.
     - operation: retention_cleanup.cache_trees
       handler:
@@ -143,10 +150,10 @@ retention_policy:
         keep_days: 7
         action: archive
         readers: [onex-ledger verb output, live ledger, reports, lane outputs, session transcripts]
+        # The rows that cite a detail come from the bus rows loader, over the span the aged
+        # units cover (rolled history included); an unanswered read removes nothing.
+        ledger_rows_reader: retention-cleanup
         reference_paths:
-          - $OMNI_HOME/docs/tracking/ROLLING_WORK_LEDGER.md
-          # The ledger rolls; a row that cites a detail may now sit in a rolled archive of it.
-          - $OMNI_HOME/docs/tracking/archive/ROLLING_WORK_LEDGER_*.md
           - $OMNI_HOME/.claude_scratch/reports/*
           - ~/.local/state/omni/remote-lanes/*/*.out
           - ~/.claude/projects/*/*.jsonl
@@ -253,6 +260,12 @@ retention_policy:
         pattern: "*"
         keep_days: 7
         readers: [node_dod_verify hermetic environments, rebuilt from uv.lock on the next check]
+      # Landing virtual environments left under ~/.cache by landing lanes. Rebuildable, removed whole, never archived.
+      - name: landing-venvs
+        path: ~/.cache
+        pattern: "landing-*"
+        keep_days: 14
+        readers: [landing lanes, rebuilt on the next landing run]
 
 metadata:
   transport_type: kafka

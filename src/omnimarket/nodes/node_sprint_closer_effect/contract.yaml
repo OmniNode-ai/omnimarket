@@ -52,6 +52,9 @@ runtime_dispatch:
     python -m omnimarket.nodes.node_sprint_closer_effect worker runs the worker on the task queue below against the
     shared Temporal server; schedule creates the every-2-hours schedule; seen-running --change <repo>#<n> starts one
     run for a change the integration reader marked SEEN RUNNING; run-once runs the same activities in process.
+  on_demand:
+    command: uv run python -m omnimarket.nodes.node_sprint_closer_effect schedule
+    owner: OmniNode Platform Team
 descriptor:
   node_archetype: effect
   purity: effectful
@@ -77,3 +80,21 @@ sprint_closer:
   actor: "sprint-closer-workflow (no model)"
   activity_timeout_seconds: 1200
   activity_max_attempts: 3
+# The closer reads SEEN RUNNING from the floor_integration_rows snapshot topic on the bus (no ledger file, no host-declared reader).
+env_dependencies:
+  ONEX_SPRINT_CLOSER_INTEGRATION_ROWS_TOPIC:
+    required: false
+    default: onex.snapshot.projection.floor-integration-rows.v1  # onex-topic-allow: the projection's snapshot topic
+    description: "Snapshot topic of the floor_integration_rows projection the eligibility step reads."
+  ONEX_SPRINT_CLOSER_BUS_LANE:
+    required: false
+    default: dev
+    description: "Bus lane the projection topic is read from."
+  ONEX_SPRINT_CLOSER_KAFKA_BOOTSTRAP:
+    required: false
+    default: ""
+    description: "Explicit broker bootstrap; empty means the lane's broker."
+  ONEX_SPRINT_CLOSER_INTEGRATION_ROWS_WINDOW_S:
+    required: false
+    default: "5"
+    description: "Seconds one read of the projection topic listens from the earliest retained offset."

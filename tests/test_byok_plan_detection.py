@@ -141,7 +141,10 @@ class TestDetection:
             "anthropic", KEY, post=refuse_network, get=refuse_network
         )
         assert result.outcome == "single_plan"
-        assert result.plan == "api"
+        # Amended 2026-12-07 (OMN-26620, Amendment 23 item 13, AC125): a new Anthropic
+        # key uses the native Messages API, so naming no plan resolves the native row;
+        # the OpenAI-compatible row is still served when the plan 'api' is named.
+        assert result.plan == "api_native"
         assert result.probes == ()
 
     async def test_a_general_api_key_is_detected_and_routes_general(self) -> None:

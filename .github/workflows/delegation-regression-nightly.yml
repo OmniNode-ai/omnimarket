@@ -172,9 +172,36 @@ permissions:
 
 concurrency:
   group: delegation-regression-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: true
+
+env:
+  UV_VERSION: "0.8.3"
 
 jobs:
+  # OMN-25384: a queued job holds its concurrency group until a runner takes it.
+  # With no online arch-amd64 runner the run sat queued for 24 hours and every
+  # later night waited behind it. This first job fails the run at once when no
+  # online self-hosted runner carries the arch-amd64 label, and
+  # cancel-in-progress lets the next night replace a stale queued run.
+  runner-available:
+    name: An online arch-amd64 runner exists
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Fail when no arch-amd64 runner is online
+        env:
+          GH_TOKEN: ${{ secrets.RUNNER_READ_TOKEN || github.token }}
+          RUNNER_ORG: ${{ github.repository_owner }}
+        run: |
+          set -euo pipefail
+          runners="$(gh api --paginate "/orgs/${RUNNER_ORG}/actions/runners?per_page=100" --jq '.runners[]' | jq -s '.')"
+          online="$(printf '%s' "${runners}" | jq '[.[] | select(.status == "online") | select(any(.labels[]; .name == "arch-amd64")) | select(any(.labels[]; .name == "omnibase-ci"))] | length')"
+          echo "online arch-amd64 omnibase-ci runners: ${online}"
+          if [ "${online}" -lt 1 ]; then
+            echo "::error::No online self-hosted runner carries omnibase-ci and arch-amd64; a job needing them would queue and hold the concurrency group."
+            exit 1
+          fi
+
   golden-tasks:
     name: Layer-2 golden tasks (live)
     # PINNED LITERAL, deliberately — see "(1) THE RUNNER" in the header above.
@@ -185,6 +212,7 @@ jobs:
     # 40288891742 on h203-light-1 could not reach the lab. arch-amd64 keeps this
     # on the LAN amd64 pools. If an off-LAN runner ever gains arch-amd64, this
     # pin needs a dedicated LAN label instead.
+    needs: runner-available
     runs-on: [self-hosted, omnibase-ci, arch-amd64]
     # One job, two legs. `gating` is the dev leg the Delegation Health Check
     # reads. `alarm_only` is the stability leg: continue-on-error keeps its red
@@ -260,7 +288,7 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78  # v7
         with:
-          version: "latest"
+          version: ${{ env.UV_VERSION }}
 
       - name: Set up Python 3.12
         run: uv python install 3.12
@@ -287,6 +315,17 @@ jobs:
             exit 1
           fi
           uv run python scripts/ci/preflight_delegation_lane.py
+
+      # OMN-26043: the wave does not start into a dev build that is still
+      # rolling. Run 46375081318 started six minutes after the deploy agent
+      # accepted a full build; the build replaced the runtime mid-wave and
+      # case I8 ended timeout. The node reads the agent's /health only.
+      - name: Hold the wave while the dev deploy agent rolls a build (OMN-26043)
+        run: |
+          # The host is the runner's own single resolution of the lane's address.
+          host="$(uv run python -c 'from tests.delegation_golden.runner import PG_HOST; print(PG_HOST)')"
+          uv run python -m omnimarket.nodes.node_delegation_deploy_wait_effect \
+            --lane "${ONEX_E2E_LANE}" --host "${host}"
 
       # OMN-19446 AC2: the xfail baseline can only shrink, and every run
       # prints the live count so a red night's reader (and this job's own

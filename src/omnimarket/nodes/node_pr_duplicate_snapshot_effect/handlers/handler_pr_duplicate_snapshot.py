@@ -86,6 +86,10 @@ _GIT_LOCATION_ENV: Final[frozenset[str]] = frozenset(
 )
 _FILE_HEADER = re.compile(r"^diff --git a/(.+) b/\1$")
 _HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+\d+(?:,\d+)? @@")
+#: The package version line the release-identity hook makes every change write, in the two files that carry it. It is
+#: left out of the comparison whether added or removed: two changes that bump the version share no intent.
+_RELEASE_VERSION_FILES: Final[frozenset[str]] = frozenset({"pyproject.toml", "uv.lock"})
+_RELEASE_VERSION_LINE = re.compile(r'^version\s*=\s*"[^"]*"$')
 _HUNK_RANGES = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 _BLAME_LINE = re.compile(r"^([0-9a-f]{40}) \d+ \d+")
 _SHA_PREFIX: Final[int] = 12
@@ -150,6 +154,9 @@ def parse_diff(
     digests: dict[str, set[str]] = {}
     catalog_removed: dict[str, set[str]] = {}
     added: set[str] = set()
+    #: Spans of a file that hold a changed line other than the release version line.
+    real_spans: dict[str, set[int]] = {}
+    span_at: int | None = None
     current: str | None = None
     in_hunk = False
     for line in diff.splitlines():
@@ -160,6 +167,8 @@ def parse_diff(
             digests[current] = set()
             catalog_removed[current] = set()
             in_hunk = False
+            real_spans[current] = set()
+            span_at = None
         elif current is None:
             continue
         elif line.startswith("new file mode"):
@@ -171,8 +180,15 @@ def parse_diff(
                 count = 1 if hunk[2] is None else int(hunk[2])
                 if count > 0:
                     spans[current].append((int(hunk[1]), int(hunk[1]) + count - 1))
+                    span_at = len(spans[current]) - 1
+                else:
+                    span_at = None
             elif in_hunk and line.startswith(("-", "+")):
                 text = line[1:].strip()
+                if _is_release_version_line(current, text):
+                    continue
+                if span_at is not None:
+                    real_spans[current].add(span_at)
                 if text and len(text) >= config.min_line_chars:
                     digest = sha1(
                         (line[0] + text).encode(), usedforsecurity=False
@@ -188,12 +204,21 @@ def parse_diff(
             ModelFileTouch(
                 path=path,
                 added=path in added,
-                spans=tuple(found),
+                spans=tuple(
+                    span
+                    for at, span in enumerate(found)
+                    if path not in _RELEASE_VERSION_FILES or at in real_spans[path]
+                ),
                 digest=tuple(sorted(digests[path] or catalog_removed[path])),
             )
             for path, found in sorted(spans.items())
         )
     )
+
+
+def _is_release_version_line(path: str, text: str) -> bool:
+    """True for the package ``version = "..."`` line of a top-level ``pyproject.toml`` or ``uv.lock``."""
+    return path in _RELEASE_VERSION_FILES and bool(_RELEASE_VERSION_LINE.match(text))
 
 
 def _resolves(repo_dir: Path, ref: str) -> bool:

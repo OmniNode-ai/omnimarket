@@ -1,0 +1,76 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-27019"
+title: "A routing change set in the settings store holds: the store wins over the loader and the routing reloads it"
+summary: >-
+  The delegation routing overlay's local endpoints become a declared settable setting, so a routing change is a
+  settings-store write. The store keeps the operator-set value at every path it marks over every overlay loader pass,
+  with one warning line when the load disagrees, and the routing reducer reloads its ladder and endpoints when the
+  routing document changes, with no runtime restart.
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn27019-store-wins"
+    statement: >-
+      A load never overwrites a value an operator set in the store: at each operator path the held value is kept,
+      every other setting takes the load's value, and one warning line names each path the load disagreed on.
+    acceptance:
+      - id: "AC1"
+        statement: >-
+          AC1: a routing value written to the store by the operator is still the value after a loader pass reloads the
+          overlay documents -- falsifier: uv run pytest on the store loader test that writes an operator value, runs a loader
+          pass and reads it back, failing on the merge base and passing on the fix
+  - id: "req-omn27019-routing-reload"
+    statement: >-
+      The routing reducer reads a changed routing document without a restart.
+    acceptance:
+      - id: "AC2"
+        statement: >-
+          AC2: delegation routing picks up a changed store value without a restart -- falsifier: uv run pytest on the
+          routing reload test that changes the store value and asserts the next routing decision uses it
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn27019-local-endpoints-settable"
+    description: >-
+      Supporting: the setting-set node stores a valid local endpoints value as operator-set and refuses an invalid one.
+    source: "manual"
+    binds_ac: []
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_overlay_setting_set/test_setting_set_delegation_routing_local_endpoints.py -q --no-cov"
+        cwd: "."
+  - id: "dod-omn27019-ac1-store-wins"
+    description: >-
+      AC1: a loader pass after a recorded revision 3 keeps the operator value in both stores; the test fails at the
+      merge base.
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_overlay_store/test_store_keeps_operator_value_over_load.py -q --no-cov"
+        cwd: "."
+  - id: "dod-omn27019-ac2-routing-reload"
+    description: >-
+      AC2: a changed routing document routes on the next decision with no restart; the test fails at the merge base.
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/routing/test_routing_reloads_store_local_endpoints_omn27019.py -q --no-cov"
+        cwd: "."
+  - id: "dod-omn27019-integration-proof"
+    description: >-
+      The pushed head ran the overlay store, setting-set and routing reload tests on a lab host through the lab work
+      runner and exited 0. Hosted CI cannot reach the lab, so only the local Done gate runs this check.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27019 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_overlay_store tests/unit/nodes/node_overlay_setting_set tests/unit/routing/test_routing_reloads_store_local_endpoints_omn27019.py -q --no-cov -m "not kafka"'
+        cwd: "."

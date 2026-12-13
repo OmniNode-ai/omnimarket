@@ -18,6 +18,10 @@ from typing import Any
 
 import yaml
 
+from omnimarket.handlers.node_overlay_reader import NodeOverlayNotFoundError
+from omnimarket.nodes.node_gateway_batch_ingest_effect.claims_issuer_jwks import (
+    IssuerJwksClaims,
+)
 from omnimarket.nodes.node_gateway_batch_ingest_effect.claims_jwks import LabJwksClaims
 from omnimarket.nodes.node_gateway_batch_ingest_effect.handlers.handler_gateway_batch_ingest import (
     HandlerGatewayBatchIngest,
@@ -42,6 +46,8 @@ from omnimarket.nodes.node_gateway_batch_ingest_effect.models.model_batch_ingest
 )
 from omnimarket.nodes.node_gateway_batch_ingest_effect.overlay import (
     ModelBatchIngestOverlay,
+    ModelClaimsOverlay,
+    ModelIssuerClaimsOverlay,
     load_overlay,
 )
 from omnimarket.nodes.node_gateway_batch_ingest_effect.protocols.protocol_record_publisher import (
@@ -74,9 +80,13 @@ class OverlayBindings:
 
     def __init__(self, overlay: ModelBatchIngestOverlay) -> None:
         self._by_id = {t.tenant_id: t for t in overlay.tenants}
+        self._by_slug = {t.tenant_slug: t for t in overlay.tenants}
 
     def binding_for(self, tenant_id: str) -> ModelTenantBinding | None:
         return self._by_id.get(tenant_id)
+
+    def holder_of_slug(self, tenant_slug: str) -> ModelTenantBinding | None:
+        return self._by_slug.get(tenant_slug)
 
 
 class BatchIngestApp:
@@ -155,7 +165,7 @@ class BatchIngestApp:
                 return
 
     @staticmethod
-    async def _respond(
+    async def respond(
         send: _Send, status: int, body: dict[str, object], *, close: bool = False
     ) -> None:
         payload = json.dumps(body, separators=(",", ":")).encode("utf-8")
@@ -172,13 +182,13 @@ class BatchIngestApp:
 
     async def _http(self, scope: _Scope, receive: _Receive, send: _Send) -> None:
         if scope["path"] != self._path_prefix:
-            await self._respond(send, 404, {"error": "not-found"})
+            await self.respond(send, 404, {"error": "not-found"})
             return
         if scope["method"] != "POST":
-            await self._respond(send, 405, {"error": "method-not-allowed"})
+            await self.respond(send, 405, {"error": "method-not-allowed"})
             return
         if self._handler is None:
-            await self._respond(send, 503, {"error": "starting", "retryable": True})
+            await self.respond(send, 503, {"error": "starting", "retryable": True})
             return
         reserved = 0
         try:
@@ -187,7 +197,7 @@ class BatchIngestApp:
             reserved = reservation_bytes(declared, self._overlay)
             if not self._gate.try_reserve(reserved):
                 reserved = 0
-                await self._respond(
+                await self.respond(
                     send, 503, {"error": "inflight-exceeded", "retryable": True}
                 )
                 return
@@ -195,7 +205,7 @@ class BatchIngestApp:
             try:
                 verified = self._claims.verify(token)
             except ClaimsRefusedError as exc:
-                await self._respond(send, 401, {"error": exc.reason})
+                await self.respond(send, 401, {"error": exc.reason})
                 return
             body = await self._read_body(receive, declared)
             try:
@@ -203,7 +213,7 @@ class BatchIngestApp:
                     body, max_depth=self._overlay.limits.max_json_depth
                 )
             except JsonRefusedError as exc:
-                await self._respond(
+                await self.respond(
                     send,
                     422 if exc.reason == "json-too-deep" else 400,
                     {"error": exc.reason},
@@ -212,9 +222,9 @@ class BatchIngestApp:
             response = await self._handler.handle(
                 ModelBatchIngestRequest(claims=verified, document=document)
             )
-            await self._respond(send, response.status_code, response.body)
+            await self.respond(send, response.status_code, response.body)
         except IngressRefusedError as exc:
-            await self._respond(
+            await self.respond(
                 send, exc.status, {"error": exc.reason}, close=exc.status in (408, 413)
             )
         finally:
@@ -255,6 +265,33 @@ class BatchIngestApp:
                 return bytes(body)
 
 
+class UnconfiguredApp:
+    """Mounted when no overlay is configured: the runtime boots, and the door answers 503 until one is."""
+
+    async def __call__(self, scope: _Scope, receive: _Receive, send: _Send) -> None:
+        if scope["type"] == "lifespan":
+            while True:
+                message = await receive()
+                if message["type"] == "lifespan.startup":
+                    await send({"type": "lifespan.startup.complete"})
+                elif message["type"] == "lifespan.shutdown":
+                    await send({"type": "lifespan.shutdown.complete"})
+                    return
+        elif scope["type"] == "http":
+            await BatchIngestApp.respond(
+                send, 503, {"error": "not-configured", "retryable": True}
+            )
+
+
+def claims_for(
+    config: ModelClaimsOverlay | ModelIssuerClaimsOverlay,
+) -> ProtocolTenantClaims:
+    """The verifier the overlay names: the lab key set, or the sign-in issuer's own."""
+    if isinstance(config, ModelIssuerClaimsOverlay):
+        return IssuerJwksClaims(config)
+    return LabJwksClaims(config)
+
+
 def create_app(
     *,
     overlay: ModelBatchIngestOverlay | None = None,
@@ -262,13 +299,20 @@ def create_app(
     bindings: ProtocolTenantBindings | None = None,
     publisher: ProtocolRecordPublisher | None = None,
     environ: dict[str, str] | None = None,
-) -> BatchIngestApp:
-    """The factory the contract's `http_mount` names; with no arguments everything comes from the overlay."""
-    loaded = overlay or load_overlay(environ)
+) -> BatchIngestApp | UnconfiguredApp:
+    """The factory the contract's `http_mount` names; with no arguments everything comes from the overlay.
+
+    A runtime with no overlay for this node (a sandbox that does not serve the door) still boots: the mount answers 503
+    not-configured instead of failing the runtime's startup. A broken overlay still refuses.
+    """
+    try:
+        loaded = overlay or load_overlay(environ)
+    except NodeOverlayNotFoundError:
+        return UnconfiguredApp()
     prefix, ceiling = mount_ceiling()
     return BatchIngestApp(
         overlay=loaded,
-        claims=claims or LabJwksClaims(loaded.claims),
+        claims=claims or claims_for(loaded.claims),
         bindings=bindings or OverlayBindings(loaded),
         publisher=publisher,
         path_prefix=prefix,
@@ -276,4 +320,10 @@ def create_app(
     )
 
 
-__all__ = ["BatchIngestApp", "OverlayBindings", "create_app", "mount_ceiling"]
+__all__ = [
+    "BatchIngestApp",
+    "OverlayBindings",
+    "UnconfiguredApp",
+    "create_app",
+    "mount_ceiling",
+]

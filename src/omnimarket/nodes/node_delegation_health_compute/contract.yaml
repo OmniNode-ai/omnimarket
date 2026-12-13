@@ -47,6 +47,7 @@ inputs:
   pin_only_rungs: {type: list, required: false, description: Rungs the routing marks explicit pin only.}
   unresolved_tiers: {type: list, required: false, description: Expected tiers with no model on a live endpoint.}
   outcomes: {type: object, required: false, description: Real runs and the failed ones by terminal_failure_cause; absent when the table has no such column, which is not judged.}
+  required_local_model: {type: str, required: false, description: The ruled local model name read from the settings store; the first ordinary rung of the required tier must name it. Empty is not judged.}
   lanes_running: {type: int, required: false, description: Lanes with an open CLAIM that wrote a row inside the window.}
 outputs:
   correlation_id: {type: str}
@@ -83,6 +84,11 @@ verdict_rules:
   # backend_row_then_model: an expected rung whose own backend row was read is judged by that row,
   # not by the model count (two backends can serve one model). model_count: the model count alone.
   expected_rung_rule: backend_row_then_model
+  # RULING 2026-12-04T17:21:31Z and RULING 2026-12-06T16:41:41Z: ordinary local delegation is answered by the model
+  # the settings store names as the ruled local model. The caller reads that name and passes it as the request's
+  # required_local_model (a model name is a setting, never a contract literal); the rendered routing's first
+  # ordinary rung of this tier must name it, or the check is DEGRADED.
+  required_local_tier: local
   exit_codes: {OK: 0, DEGRADED: 1, UNREADABLE: 2, UNTRUSTED: 3}
   smoke_command: >-
     "$OMNI_HOME/omnibase_infra/scripts/onex" delegate "Reply with exactly the word: pong"
@@ -103,3 +109,6 @@ verdict_rules:
       read the dead-letter topic for failure_class=no_dispatcher
     expected_rung_silent: >-
       smoke the rung: {smoke}{pin}; then brief text steps through onex delegate (lane-brief 3a.9)
+    local_rung_wrong_model: >-
+      the routing names the wrong model for ordinary local work: write the delegation routing's local_endpoints
+      setting for {backend_id} to {model} through the settings store (never a file), then smoke the rung: {smoke}

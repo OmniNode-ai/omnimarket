@@ -34,7 +34,9 @@ from omnimarket.models.model_host_pool_reading import ModelHostPoolReading
 from .models import (
     MEM_PRESSURE_CRITICAL,
     MEM_PSI_BOUND,
+    MEM_PSI_PRESSURE_FLOOR,
     SWAP_IN_BOUND_KB_S,
+    SWAP_USED_PRESSURE_FLOOR,
     ModelHostPoolAlarm,
     ModelHostPoolAlarmRequest,
 )
@@ -99,10 +101,28 @@ def write_streaks(path: Path, hosts: dict[str, dict[str, Any]]) -> str | None:
     return None
 
 
-def swap_reasons(reading: ModelHostPoolReading) -> list[str]:
+def has_memory_pressure(reading: ModelHostPoolReading) -> bool:
+    """Swap-in alone is not paging: a host reads pages back in when memory is short, so the swap in use or the memory
+    PSI must show it. A figure that is CPU pressure carries neither and does not classify (OMN-27075)."""
+    return (
+        reading.swap_used_frac is not None
+        and reading.swap_used_frac >= SWAP_USED_PRESSURE_FLOOR
+    ) or (
+        reading.mem_psi_avg60 is not None
+        and reading.mem_psi_avg60 >= MEM_PSI_PRESSURE_FLOOR
+    )
+
+
+def swap_reasons(
+    reading: ModelHostPoolReading, require_pressure: bool = True
+) -> list[str]:
     """What in the probe's own readings says the host is paging or short of memory (the fields the pool line prints)."""
     reasons = []
-    if reading.swap_in_kb_s is not None and reading.swap_in_kb_s > SWAP_IN_BOUND_KB_S:
+    if (
+        reading.swap_in_kb_s is not None
+        and reading.swap_in_kb_s > SWAP_IN_BOUND_KB_S
+        and (not require_pressure or has_memory_pressure(reading))
+    ):
         reasons.append(
             f"swap-in {reading.swap_in_kb_s / 1000:.0f} MB/s over {SWAP_IN_BOUND_KB_S / 1000:.0f} MB/s"
         )
@@ -201,13 +221,22 @@ class HandlerHostPoolAlarm:
                 silenced.add(host)
                 attention.append((CLASS_UNREADABLE, reading, why, FIX_UNREADABLE, host))
             elif reading.error is None and reasons:
+                if CLASS_SWAPPING not in open_classes:
+                    open_classes.append(CLASS_SWAPPING)
                 why = (
                     f"{host} (lane cap {reading.lane_cap}) answers the probe but is paging: {'; '.join(reasons)} "
                     f"({probe_cells(reading)})"
                 )
                 found.append(("missing", f"{CLASS_SWAPPING}:{host}", why, FIX_SWAPPING))
                 silenced.add(host)
-                attention.append((CLASS_SWAPPING, reading, why, FIX_SWAPPING, host))
+                # no decision row: holding the slots until two clean reads is the whole resolution (OMN-27075)
+            elif CLASS_SWAPPING in open_classes and clean < CONSECUTIVE:
+                why = (
+                    f"{host} (lane cap {reading.lane_cap}) read clean {clean} of {CONSECUTIVE} after paging; "
+                    "its slots stay taken until two clean reads"
+                )
+                found.append(("missing", f"{CLASS_SWAPPING}:{host}", why, FIX_SWAPPING))
+                silenced.add(host)
             if clean >= CONSECUTIVE and open_classes:
                 resolve.append((host, open_classes))
                 open_classes = []

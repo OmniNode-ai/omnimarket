@@ -1,0 +1,50 @@
+schema_version: 1.0.0
+ticket_id: OMN-26950
+title: The controller-merges alarm reads the landing controller's own merge decisions
+summary: 'The silent-failure alarm reads the landing controller''s own decisions.jsonl: a kind=merge outcome=merged row is a merge the controller made and is counted and shown in the alarm summary as controller_merged, a merge by a person has no such row and is not counted, and a decisions.jsonl that exists but cannot be read raises ControllerDecisionsUnreadableError and never reads as zero merges.'
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+- id: req-omn26950-controller-merges-alarm
+  statement: The alarm reports what the landing controller itself merged, from its own recorded decisions.
+  acceptance:
+  - id: AC1
+    statement: 'AC1: a test builds a landing controller decision record for one merge and the alarm reports that merge as controller-made; a record for a merge by a person is not reported -- falsifier: uv run pytest tests -k controller_merges_alarm -q'
+  - id: AC2
+    statement: 'AC2: a test where the controller decision source is unreadable makes the alarm raise a typed error and not report zero merges -- falsifier: uv run pytest tests -k controller_merges_alarm_unreadable -q'
+evidence_requirements:
+- kind: tests
+  description: The controller-merges alarm tests pass at the pushed head.
+  command: uv run --frozen pytest tests/nodes/node_silent_failure_alarm_effect/test_controller_merges_alarm_omn26950.py -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+- id: dod-omn26950-ac1-controller-made-merge
+  description: 'AC1: the alarm summary reports controller_merged=1 for one kind=merge outcome=merged decision record and controller_merged=0 when only a person''s merges are in the PR watcher state.'
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_silent_failure_alarm_effect/test_controller_merges_alarm_omn26950.py -k controller_merges_alarm -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26950-ac2-unreadable-source-raises
+  description: 'AC2: a decisions.jsonl that cannot be read makes the alarm tick raise ControllerDecisionsUnreadableError; the tick does not report zero merges.'
+  source: manual
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_silent_failure_alarm_effect/test_controller_merges_alarm_omn26950.py -k controller_merges_alarm_unreadable -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26950-integration-proof
+  description: 'The controller-merges alarm tests run on a lab host at the pushed head: a controller merge decision is counted as controller-made, a person''s merge is not, and an unreadable decisions.jsonl raises the typed error; hosted CI cannot reach the lab, so the local Done gate runs this unbound check.'
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26950 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_silent_failure_alarm_effect/test_controller_merges_alarm_omn26950.py -q --no-cov -n 0
+    cwd: .

@@ -31,8 +31,6 @@ HOW THIS COMMAND REACHES THE CLI
 from __future__ import annotations
 
 import asyncio
-import contextlib
-import inspect
 import json
 import os
 import socket
@@ -50,8 +48,16 @@ from pydantic import SecretStr, ValidationError
 
 import omnimarket.nodes.node_claude_review_gateway_effect.handlers.handler_lab_host_bus_lane as lane_reader
 import omnimarket.nodes.node_review_key_credit_probe_effect.handlers.handler_review_key_credit_probe as key_probe
+from omnimarket.handlers import cli_failure
 from omnimarket.handlers import handler_model_keys as model_keys
 from omnimarket.handlers import model_provider_labels as provider_labels
+from omnimarket.handlers.declared_bus_lane import register_on_lane
+from omnimarket.handlers.model_default_listing import key_models, listed_default_model
+from omnimarket.handlers.models_add_flow import (
+    add_hosted_key,
+    add_local_model,
+    say_failed_test,
+)
 from omnimarket.handlers.models_group import MODELS_HELP, ModelsGroup
 from omnimarket.handlers.models_list_edit_commands import (
     LIST_EDIT_COMMANDS,
@@ -59,11 +65,11 @@ from omnimarket.handlers.models_list_edit_commands import (
 )
 from omnimarket.handlers.models_list_ladder import ladder_option, model_json
 from omnimarket.handlers.models_only_command import MODEL_COMMANDS, listed, models_text
-from omnimarket.handlers.routing.byok_model_discovery import (
-    describe_discovery_refusal,
-    discover_byok_model_sync,
-    model_not_chosen_message,
+from omnimarket.handlers.models_test_output import (
+    NOT_ROUTED,
+    show_model_test,
 )
+from omnimarket.handlers.review_gateway_dry_run import DRY_RUN_PAYLOAD
 from omnimarket.handlers.routing.byok_provider_backends import (
     resolve_byok_provider_backend,
 )
@@ -84,6 +90,13 @@ from omnimarket.handlers.routing.gateway_tenant_key_client import (
 )
 from omnimarket.handlers.routing.lab_host_rows import lab_host_rows
 from omnimarket.handlers.routing.local_byok_route import house_provider_slug
+from omnimarket.handlers.secret_environment_option import (
+    check_secret_environment,
+    secret_environment_option,
+)
+from omnimarket.handlers.secret_group_options import SecretGroup, model_verbose
+from omnimarket.handlers.secret_key_prefixes import KNOWN_KEY_PREFIXES
+from omnimarket.handlers.secret_store_failures import CAPTURED_STORE_WORDS, store_read
 from omnimarket.inference.local_byok_credential_adapter import (
     LocalByokCredentialStore,
     local_credential_registered_at,
@@ -109,7 +122,6 @@ from omnimarket.nodes.node_model_setup_effect.credential_output import (
     registered_credential_view,
 )
 from omnimarket.nodes.node_model_setup_effect.handlers.handler_model_setup import (
-    LOCAL_URL_PROVIDER,
     OVERLAY_DEFAULT_PROVIDERS,
     HandlerModelSetup,
     ModelSetupRefusedError,
@@ -117,10 +129,6 @@ from omnimarket.nodes.node_model_setup_effect.handlers.handler_model_setup impor
 )
 from omnimarket.nodes.node_model_setup_effect.models.model_model_setup_request import (
     ModelModelSetupRequest,
-    ModelProvider,
-)
-from omnimarket.nodes.node_model_setup_effect.models.model_model_setup_result import (
-    ModelModelTestResult,
 )
 from omnimarket.nodes.node_onex_setup_effect.models.model_setup_provider_traits import (
     setup_provider_traits,
@@ -141,15 +149,6 @@ from omnimarket.projection.sqlite_database import SqliteDatabaseAdapter
 
 __all__ = ["delete_secret_value", "models_group", "secret_group", "store_secret_value"]
 
-#: The leading characters a key for a known provider starts with. Checked only
-#: on the terminal prompt, where a mistyped or mis-pasted value is the failure;
-#: a piped value is a script's choice and is stored as given. A provider absent
-#: here has no documented fixed prefix, so nothing is checked for it.
-_KNOWN_KEY_PREFIXES: dict[str, str] = {
-    "openrouter": "sk-or-v1-",
-    "anthropic": "sk-ant-",
-}
-
 
 def _refused(error: model_keys.ModelKeyRefusedError) -> click.ClickException:
     """The shared path's refusal as this command's error. Its text is unchanged."""
@@ -163,9 +162,7 @@ def _ask_model(provider: str) -> str:
     the model and when no ``--model`` was given. Nothing is picked for them.
     """
     if not _stdin_is_tty():
-        raise click.ClickException(
-            f"{model_not_chosen_message(provider)} Nothing was stored."
-        )
+        raise click.ClickException(model_keys.model_not_chosen_line(provider))
     label = _MODEL_LABELS.get(provider, provider)
     answer = str(
         click.prompt(
@@ -175,9 +172,7 @@ def _ask_model(provider: str) -> str:
         )
     ).strip()
     if not answer:
-        raise click.ClickException(
-            f"{model_not_chosen_message(provider)} Nothing was stored."
-        )
+        raise click.ClickException(model_keys.model_not_chosen_line(provider))
     return answer
 
 
@@ -197,7 +192,7 @@ def _prompt_value(secret_ref: str) -> str:
             f"no value was entered for {secret_ref}; nothing was stored."
         )
     slug = house_provider_slug(secret_ref)
-    prefix = _KNOWN_KEY_PREFIXES.get(slug) if slug is not None else None
+    prefix = KNOWN_KEY_PREFIXES.get(slug) if slug is not None else None
     if prefix is not None and not value.startswith(prefix):
         raise click.ClickException(
             f"that does not look like a {slug} key: a {slug} key starts with "
@@ -218,9 +213,9 @@ def _read_value(secret_ref: str) -> str:
     return sys.stdin.read().strip()
 
 
-@click.group("secret")
+@click.group("secret", cls=SecretGroup)
 def secret_group() -> None:  # stub-ok: a click group's body IS its subcommands
-    """Manage the provider credentials this machine resolves references to.
+    """Manage the provider credentials this computer resolves references to.
 
     Values are held in this machine's local store with owner-only file
     permissions. They are NOT encrypted at rest: anyone who can read the file
@@ -233,9 +228,13 @@ def _tenant_key_store() -> LocalByokCredentialStore:
     return LocalByokCredentialStore()
 
 
-def _central_secret_handler() -> HandlerSecretStore:
-    """The secret store node's handler, store and identity from this machine's overlay."""
-    return HandlerSecretStore()
+def _central_secret_handler(environment: str | None = None) -> HandlerSecretStore:
+    """The secret store node's handler, store and identity from this machine's overlay.
+
+    ``environment`` names the store environment of the write (OMN-26566); with
+    none, the overlay's own.
+    """
+    return HandlerSecretStore(environment=environment)
 
 
 _signed_in_gateway = signed_in_gateway
@@ -296,30 +295,8 @@ async def _register_on_declared_bus[T](
     injected = _tenant_key_event_bus()
     if injected is not None or lane is None or _environment_names_broker():
         return await register(injected)
-    from omnimarket.delegated_test_loop.lab_run_bus import ProtocolLabRunBus
-    from omnimarket.delegated_test_loop.lane_bus import LabRunBusError, open_lab_run_bus
-
     workspace = os.environ.get("OMNIBASE_PATH") or os.environ.get("OMNI_HOME")
-    # The opener's fourth keyword (the workspace root) carries the private
-    # registry clone's name, which the public-repo hygiene gate refuses; its
-    # parameters are bound from its signature in declared order, as
-    # ``onex scm`` binds them.
-    names = tuple(inspect.signature(open_lab_run_bus).parameters)
-    if names[:3] != ("bus", "lane", "kafka_bootstrap") or len(names) != 4:
-        raise click.ClickException(f"unexpected bus opener parameters: {names}")
-    opener = cast(
-        Callable[..., contextlib.AbstractAsyncContextManager[ProtocolLabRunBus]],
-        open_lab_run_bus,
-    )
-    values = ("kafka", lane, None, Path(workspace) if workspace else None)
-    try:
-        async with opener(**dict(zip(names, values, strict=True))) as bus:
-            return await register(cast(ProtocolCredentialEventBus, bus))
-    except LabRunBusError as exc:
-        raise click.ClickException(
-            f"the declared bus lane {lane!r} could not be opened ({exc}); set "
-            "KAFKA_BOOTSTRAP_SERVERS or fix the host's ledger_bus_lane."
-        ) from exc
+    return await register_on_lane(register, lane, workspace)
 
 
 #: OMN-21012. The lab host table is a deployment fact kept outside this
@@ -438,6 +415,7 @@ def _resolve_bound_host(declared: str | None) -> str | None:
         "lab host resolves it; this machine's store is left untouched."
     ),
 )
+@secret_environment_option("written to")
 def register_tenant_key(
     provider: str,
     tenant: str | None,
@@ -449,6 +427,7 @@ def register_tenant_key(
     host: str | None,
     workspace_id: str | None,
     store_choice: str,
+    secret_environment: str | None,
     base_url: str | None,
     connection_id: str | None,
 ) -> None:
@@ -460,6 +439,7 @@ def register_tenant_key(
     """
     if tenant is not None and not tenant.strip():
         raise click.ClickException("--tenant must not be empty; nothing was stored.")
+    check_secret_environment(secret_environment, store_choice, "stored")
     expires_at = parse_expires(expires)
     signed_in = (
         _signed_in_gateway() if host is None and store_choice == "local" else None
@@ -482,7 +462,7 @@ def register_tenant_key(
                     value,
                     provider=provider,
                     name=name,
-                    model_option=model_option,
+                    model_option=key_models(provider, plan, model_option, _ask_model),
                     tenant=tenant,
                     plan=plan,
                     expected_version=expected_version,
@@ -501,7 +481,7 @@ def register_tenant_key(
             provider=provider,
             key_value=SecretStr(value),
             plan=plan,
-            models=list(model_option) if model_option else None,
+            models=list(key_models(provider, plan, model_option, _ask_model)) or None,
             base_url=base_url,
             connection_id=connection_id,
             expected_version=expected_version,
@@ -510,7 +490,7 @@ def register_tenant_key(
             workspace_id=workspace_id,
         )
         secret_store = (
-            CentralTenantKeyStore(_central_secret_handler())
+            CentralTenantKeyStore(_central_secret_handler(secret_environment))
             if central
             else _tenant_key_store()
         )
@@ -548,15 +528,21 @@ def register_tenant_key(
     show_default=True,
     help="Where the value is held: this machine's store, or the shared tenant folder.",
 )
+@secret_environment_option("deleted from")
 def revoke_tenant_key(
-    api_key_ref: str, tenant: str, host: str | None, store_choice: str
+    api_key_ref: str,
+    tenant: str,
+    host: str | None,
+    store_choice: str,
+    secret_environment: str | None,
 ) -> None:
     """Revoke a tenant's provider key: publish credential-revoked, then delete it."""
     if not tenant.strip():
         raise click.ClickException("--tenant must not be empty; nothing was revoked.")
+    check_secret_environment(secret_environment, store_choice, "revoked")
     lane_host = _resolve_bound_host(host)
     secret_store = (
-        CentralTenantKeyStore(_central_secret_handler())
+        CentralTenantKeyStore(_central_secret_handler(secret_environment))
         if store_choice == "central"
         else _tenant_key_store()
     )
@@ -572,7 +558,11 @@ def revoke_tenant_key(
             )
         )
     except CredentialStoreError as exc:
-        raise click.ClickException(str(exc)) from exc
+        cli_failure.fail(
+            "cli_failed_try_doctor",
+            command="onex secret revoke-tenant-key",
+            detail=str(exc),
+        )
     click.echo(shown)
 
 
@@ -632,7 +622,10 @@ def set_secret(
     """
     store = LocalByokCredentialStore()
     _drain_pending_credential_events(store.db_path)
-    if not force and asyncio.run(store.get_secret(secret_ref)) is not None:
+    if (
+        not force
+        and store_read(lambda: asyncio.run(store.get_secret(secret_ref))) is not None
+    ):
         raise click.ClickException(
             f"{secret_ref} already has a stored value. Pass --force to "
             "replace it. Refusing by default so a re-run of a setup script "
@@ -689,7 +682,7 @@ def list_secrets() -> None:
     """List the references this machine holds. Never prints a value."""
     store = LocalByokCredentialStore()
     _drain_pending_credential_events(store.db_path)
-    refs = asyncio.run(store.list_keys())
+    refs = store_read(lambda: asyncio.run(store.list_keys()))
     if not refs:
         click.echo(
             "This machine holds no provider credentials. Register one with: "
@@ -746,12 +739,14 @@ def store_captured(session: str) -> None:
             value=SecretStr(value), session_id=session, captured_at=datetime.now(UTC)
         )
     )
-    click.echo(
-        f"{result.outcome.value}: {result.reference or '-'}"
-        + (f" ({result.detail})" if result.detail else "")
-    )
     if result.reference is None:
-        raise SystemExit(1)
+        cli_failure.fail(
+            CAPTURED_STORE_WORDS.get(result.outcome, "secret_captured_write_failed"),
+            command="onex secret store-captured",
+            detail=f"{result.outcome.value}: {result.detail or ''}",
+        )
+    cli_failure.log_detail("onex secret store-captured", result.detail or "")
+    click.echo(f"{result.outcome.value}: {result.reference}")
 
 
 @secret_group.command("check-captured")
@@ -775,15 +770,27 @@ def check_captured(reference: str, accessor: str) -> None:
             reference=reference, accessor=accessor
         )
         reader = reader_for_this_machine(Path.home() / ".onex")
-    except (CapturedSecretReaderNotConfiguredError, ValidationError) as exc:
-        raise click.ClickException(str(exc)) from None
-    except ModelOnexError as exc:  # a credentials.json refusal: names keys only
-        raise click.ClickException(exc.message) from None
+    except CapturedSecretReaderNotConfiguredError as exc:
+        cli_failure.fail(
+            "secret_reader_not_configured",
+            command="onex secret check-captured",
+            detail=str(exc),
+        )
+    except ValidationError as exc:
+        cli_failure.fail(
+            "secret_captured_request_invalid",
+            command="onex secret check-captured",
+            detail=str(exc),
+        )
+    except ModelOnexError as exc:  # a credentials.json refusal
+        cli_failure.fail(
+            "secret_credentials_file_refused",
+            command="onex secret check-captured",
+            detail=exc.message,
+        )
     result = HandlerCapturedSecretResolve(store=reader).handle(request)
-    click.echo(
-        f"{result.outcome.value}: {result.store_key or '-'}"
-        + (f" ({result.detail})" if result.detail else "")
-    )
+    cli_failure.log_detail("onex secret check-captured", result.detail or "")
+    click.echo(f"{result.outcome.value}: {result.store_key or '-'}")
     if result.outcome is not EnumCapturedSecretResolveOutcome.RESOLVED:
         raise SystemExit(1)
 
@@ -797,42 +804,12 @@ def check_captured(reference: str, accessor: str) -> None:
 _MODEL_LABELS = provider_labels.MODEL_LABELS
 _LABEL_WIDTH = provider_labels.LABEL_WIDTH
 _LOCAL_HOW = model_keys.LOCAL_HOW
-_NOT_ROUTED = "Delegation does not use this key until its test passes."
+_NOT_ROUTED = NOT_ROUTED
+_show_model_test = show_model_test
 
 
 def _model_handler() -> HandlerModelSetup:
     return model_keys.model_handler()
-
-
-def _show_model_test(result: ModelModelTestResult, as_json: bool) -> None:
-    if as_json:
-        click.echo(result.model_dump_json())
-        return
-    label = f"{_MODEL_LABELS[result.provider]:<{_LABEL_WIDTH}}"
-    if result.status == "passed":
-        click.echo(f"{label} ✓ answered ({result.model or result.backend_id})")
-    elif result.status == "throttled":
-        # OMN-21464: the provider answered 429. The key was not judged.
-        throttled_on = f"{result.model}: " if result.model else ""
-        click.echo(f"{label} ~ {throttled_on}{result.reason}")
-        click.echo(
-            "  The provider is throttling this model; that is not a verdict on "
-            "your key. Delegation still uses it."
-        )
-        click.echo(f"  Try again shortly: onex models test {result.provider}")
-    elif result.status == "failed":
-        failed_on = f"{result.model}: " if result.model else ""
-        click.echo(f"{label} ✗ {failed_on}{result.reason}")
-        if result.provider != LOCAL_URL_PROVIDER:
-            # OMN-21259: a key that failed its test is kept but not routed.
-            click.echo(f"  {_NOT_ROUTED}")
-            click.echo(f"  Fix it, then run: onex models test {result.provider}")
-    elif result.provider == LOCAL_URL_PROVIDER:
-        click.echo(f"{label} not set up. {_LOCAL_HOW}")
-    else:
-        click.echo(
-            f"{label} not set up. Add it with: onex models add {result.provider}"
-        )
 
 
 def _read_model_key(provider: str) -> str:
@@ -899,18 +876,26 @@ models_group = ModelsGroup(
     help=(
         "local only: the server needs a key. It is read from stdin when piped, or "
         "asked for at a hidden prompt, and stored as onex setup stores a Local "
-        "Model's key (OMN-23413)."
+        "Model's key."
     ),
 )
 @model_json
+@model_verbose
 def add_model(
     provider: str,
     model_options: tuple[str, ...],
     url: str | None,
     needs_key: bool,
     as_json: bool,
+    verbose: bool,
 ) -> None:
     """Store PROVIDER's key, then test it with one delegation pinned to it.
+
+    Nothing is saved when the test fails.
+
+    PROVIDER is gemini, openai, openrouter, reflection, anthropic, zai, local,
+    openai_compatible or the id of an OpenAI-API provider on the models.dev
+    list, such as deepseek, added with its own key, sent only to onex's base URL for it.
 
     The key is read from stdin when piped, or asked for at a hidden prompt. A key
     already stored for PROVIDER is replaced, with the models named here as its ordered
@@ -943,51 +928,46 @@ def add_model(
     if name == "local":
         if url is None or not model_options:
             raise click.ClickException(_LOCAL_HOW)
-        try:
-            added = handler.handle(
-                ModelModelSetupRequest(
-                    operation="add_local", url=url, models=model_options
-                )
-            )
-        except ModelSetupRefusedError as refusal:
-            raise click.ClickException(str(refusal)) from None
-        # The add ran one pinned test delegation per named model already.
-        for result in added.tests:
-            _show_model_test(result, as_json)
-        if any(result.status != "passed" for result in added.tests):
-            sys.exit(1)
+        add_local_model(handler, model_options, url, as_json, verbose)
         return
     if len(set(model_options)) != len(model_options):
         raise click.ClickException("a model is named twice. Nothing was stored.")
     key = _read_model_key(name)
-    # OMN-20816: the shared path; the dashboard's GET /models lists what it stores.
-    try:
-        result = model_keys.add_key(
-            name, key, model_options, url=url, ask_model=_ask_model, echo=click.echo
-        )
-    except model_keys.ModelKeyRefusedError as refusal:
-        raise _refused(refusal) from None
-    _show_model_test(result, as_json)
-    if result.status != "passed":
-        sys.exit(1)
+    add_hosted_key(name, key, model_options, url, _ask_model, as_json, verbose)
 
 
 @models_group.command("test")
 @click.argument("provider", required=False, type=_model_choice)
+@click.option(
+    "--each-model", is_flag=True, hidden=True, help="Test every model, one each."
+)
+@click.option("--model", default=None, help="Test this saved hosted model.")
 @model_json
-def test_models(provider: str | None, as_json: bool) -> None:
+@model_verbose
+def test_models(
+    provider: str | None,
+    each_model: bool,
+    as_json: bool,
+    model: str | None,
+    verbose: bool,
+) -> None:
     """Test PROVIDER, or every set-up provider, with one pinned delegation each."""
     request = ModelModelSetupRequest(
         operation="test",
         provider=provider.lower() if provider else None,
+        each_model=each_model,
+        models=(model,) if model else (),
     )
-    tests = _model_handler().handle(request).tests
+    try:
+        tests = _model_handler().handle(request).tests
+    except ModelSetupRefusedError as refusal:
+        raise click.ClickException(str(refusal)) from None
     if not tests:
         raise click.ClickException(
             "no model is set up. Add one with: onex models add <provider>"
         )
     for result in tests:
-        _show_model_test(result, as_json)
+        _show_model_test(result, as_json, verbose=verbose)
     if any(result.status != "passed" for result in tests):
         sys.exit(1)
 
@@ -995,7 +975,8 @@ def test_models(provider: str | None, as_json: bool) -> None:
 @models_group.command("list")
 @ladder_option
 @model_json
-def list_models(as_json: bool) -> None:
+@model_verbose
+def list_models(as_json: bool, verbose: bool) -> None:
     """Each provider: set up or not, and its last test result."""
     rows = listed(as_json)  # OMN-21267: the rule in force first
     if not as_json:
@@ -1019,14 +1000,7 @@ def list_models(as_json: bool) -> None:
                 f"({last.model}){models}"
             )
         else:
-            failed_on = f" on {last.model}" if last.model else ""
-            click.echo(
-                f"{label} set up, last test FAILED {last.tested_at}{failed_on}: "
-                f"{last.reason}{models}"
-            )
-            # A keyed provider; a keyless Local Model has none.
-            if resolve_byok_provider_backend(row.provider) is not None:
-                click.echo(f"  {_NOT_ROUTED} Run: onex models test {row.provider}")
+            say_failed_test(row, label, models, verbose)
 
 
 @models_group.command("default-model")
@@ -1035,7 +1009,7 @@ def default_model(provider: str) -> None:
     """Print the model onboarding registers for PROVIDER. Nothing is stored.
 
     OpenRouter's comes from the deployment overlay, and no key is read. Every
-    other provider's key runs only models its owner chose (OMN-21059), so its
+    other provider's key runs only models its owner chose, so its
     default is read from the provider: the key (stdin when piped, else a hidden
     prompt) asks the provider which models it can use, and the best match among
     the catalogue's preferred families is printed. A model counts as chosen
@@ -1045,37 +1019,19 @@ def default_model(provider: str) -> None:
     """
     name = provider.lower()
     if name not in OVERLAY_DEFAULT_PROVIDERS:
-        click.echo(_listed_default_model(name))
+        # A23 fixer f17, item 1: one plain line and no "Error:" prefix, as models add.
+        try:
+            click.echo(listed_default_model(name, lambda: _read_model_key(name)))
+        except model_keys.ModelKeyRefusedError as refusal:
+            click.echo(str(refusal), err=True)
+            sys.exit(1)
         return
-    request = ModelModelSetupRequest(
-        operation="default_model", provider=cast(ModelProvider, name)
-    )
+    request = ModelModelSetupRequest(operation="default_model", provider=name)
     try:
         result = _model_handler().handle(request)
     except ModelSetupRefusedError as refusal:
         raise click.ClickException(str(refusal)) from None
     click.echo(result.models[0])
-
-
-def _listed_default_model(provider: str) -> str:
-    """The best match on the key's own model list, or a refusal naming the way out."""
-    choose = f"Name one with onex models add {provider} --model <model id>"
-    backend = resolve_byok_provider_backend(provider)
-    if backend is None or backend.endpoint_from_registration:
-        raise click.ClickException(
-            f"{_MODEL_LABELS.get(provider, provider)} has no model list to read a "
-            f"default from. {choose}"
-        )
-    discovery = discover_byok_model_sync(backend, _read_model_key(provider))
-    refusal = describe_discovery_refusal(discovery)
-    if refusal is not None:
-        raise click.ClickException(refusal)
-    if discovery.model is None:
-        raise click.ClickException(
-            f"could not read {_MODEL_LABELS[provider]}'s model list just now, so "
-            f"no default can be named. {choose}"
-        )
-    return discovery.model
 
 
 @models_group.command("remove")
@@ -1092,8 +1048,20 @@ def _listed_default_model(provider: str) -> str:
     help="Local only: the server to remove from (with --model, only that "
     "server's copy); needed when two servers run the model.",
 )
+@click.option(
+    "--allow-last",
+    is_flag=True,
+    hidden=True,
+    help="The terminal app's remove, after its own confirmation: skips the "
+    "last-usable refusal (OMN-26620 amendment 15).",
+)
+@click.option("--expect-model", "expected_models", multiple=True, hidden=True)
 def remove_model(
-    provider: str, model_options: tuple[str, ...], url: str | None
+    provider: str,
+    model_options: tuple[str, ...],
+    url: str | None,
+    allow_last: bool,
+    expected_models: tuple[str, ...] = (),
 ) -> None:
     """Delete PROVIDER's stored key, or with --model just those models from its list."""
     name = provider.lower()
@@ -1107,7 +1075,7 @@ def remove_model(
             handler,
             ModelModelSetupRequest(
                 operation="remove_model",
-                provider=cast(ModelProvider, name),
+                provider=name,
                 models=model_options,
                 url=url,
             ),
@@ -1124,19 +1092,14 @@ def remove_model(
     # OMN-20816: the shared remove, which refuses the last usable provider here
     # as it does on the local dashboard.
     try:
-        model_keys.remove_key(name, click.echo)
+        if expected_models:
+            model_keys.remove_key(
+                name, click.echo, allow_last=allow_last, expected_models=expected_models
+            )
+        else:
+            model_keys.remove_key(name, click.echo, allow_last=allow_last)
     except model_keys.ModelKeyRefusedError as refusal:
         raise _refused(refusal) from None
-
-
-#: OMN-21014: the review a dry run plans. It carries no sampling fields: the
-#: plan shows the gateway's own temperature and default max_tokens.
-_REVIEW_GATEWAY_DRY_RUN_PAYLOAD: dict[str, object] = {
-    "messages": [
-        {"role": "system", "content": "You are a hostile code reviewer."},
-        {"role": "user", "content": "Dry run: no diff is sent."},
-    ],
-}
 
 
 key_probe.attach_review_key_probe_command(
@@ -1212,7 +1175,7 @@ def review_gateway(
     repository: str | None,
     dry_run: bool,
 ) -> None:
-    """Serve a Hostile Review voter endpoint on this host's Claude keys (OMN-21014)."""
+    """Serve a Hostile Review voter endpoint on this host's Claude keys."""
     from omnimarket.models.model_claude_review_gateway_request import (
         ModelClaudeReviewGatewayRequest,
     )
@@ -1271,9 +1234,11 @@ def review_gateway(
             dry_run=dry_run,
         )
     except (ValidationError, ValueError) as exc:
-        raise click.ClickException(
-            f"review-gateway refused its options: {exc}"
-        ) from None
+        cli_failure.fail(
+            "secret_review_gateway_options",
+            command="onex models review-gateway",
+            detail=str(exc),
+        )
     from omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_llm_delegation_call import (
         HandlerLlmDelegationCall,
     )
@@ -1288,7 +1253,7 @@ def review_gateway(
         endpoint_url=backend.endpoint_url,
     )
     if dry_run:
-        payload = _REVIEW_GATEWAY_DRY_RUN_PAYLOAD.copy()
+        payload = DRY_RUN_PAYLOAD.copy()
         if repository is not None:
             payload["metadata"] = {"repository": repository}
         plan = run_dry(handler, request, payload)

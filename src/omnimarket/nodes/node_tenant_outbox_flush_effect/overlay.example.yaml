@@ -10,3 +10,4 @@ database:
 event_bus:
   type: kafka
   lane: example-lane
+workspace_config_root: /etc/example/workspace-config

@@ -30,7 +30,11 @@ from typing import Any
 import yaml
 from omnibase_spi.protocols.storage import ProtocolOverlayStore
 
-from omnimarket.handlers.node_overlay_reader import OVERLAY_ROOTS_ENV, find_node_overlay
+from omnimarket.handlers.node_overlay_reader import (
+    OVERLAY_ROOTS_ENV,
+    find_declared_overlay,
+    find_node_overlay,
+)
 from omnimarket.models.goal_scope_admission import (
     ModelGoalTicketRule,
     ModelTicketScope,
@@ -109,11 +113,18 @@ def find_goal_overlay(
 ) -> tuple[Path, str] | None:
     """``(path, key)`` of the overlay document, store first, or ``None`` when neither source holds it.
 
+    The goal's ticket rule is read from the declared roots only: a copy under a root the resolver adds (the store root, a
+    canonical overlay-store clone) is refused with one line naming it (OMN-27098).
+
     ``key`` is ``ONEX_SKILL_OVERLAY_ROOTS`` for a store document and ``PLUGIN_OVERLAY_SOURCE`` for one
     found on the plugin path, which is looked at only when the store holds none.
     """
     env = os.environ if environ is None else environ
-    store = find_node_overlay(overlay_id, env)
+    store = (
+        find_declared_overlay(overlay_id, env)
+        if overlay_id == GOAL_RULE_OVERLAY_ID
+        else find_node_overlay(overlay_id, env)
+    )
     if store is not None:
         return store, OVERLAY_ROOTS_ENV
     for root in installed_plugin_overlay_roots(env):
@@ -162,10 +173,15 @@ def _read_store_document(
 
     A record that holds no document refuses; it is never read as an absent overlay.
     """
-    record = asyncio.run(store.read_current(overlay_id))
+    where = f"{SETTINGS_STORE_SOURCE}: overlay {overlay_id}"
+    try:
+        record = asyncio.run(store.read_current(overlay_id))
+    except Exception as exc:
+        raise GoalScopeOverlayError(
+            f"{where} is unreadable ({type(exc).__name__})"
+        ) from None
     if record is None:
         return None
-    where = f"{SETTINGS_STORE_SOURCE}: overlay {overlay_id}"
     return _checked_keys(record.get("document"), where, keys), where
 
 
@@ -196,7 +212,7 @@ def load_goal_ticket_rule(
 ) -> ModelGoalTicketRule | None:
     """The goal's ticket rule, the settings store first; ``None`` when no ``goal_scope_ticket_rule`` document is held anywhere.
 
-    The order is the injected ``store``, then the overlay file root, then the plugin path. Raises :class:`GoalScopeOverlayError`
+    With an injected ``store`` the store alone answers and a store with no record or one that cannot be read refuses by name; with none, the overlay file root then the plugin path. Raises :class:`GoalScopeOverlayError`
     naming the key and the path or overlay id when a document is present and wrong, whichever source holds it.
     """
     read = (
@@ -204,6 +220,12 @@ def load_goal_ticket_rule(
         if store is None
         else _read_store_document(store, GOAL_RULE_OVERLAY_ID, _RULE_KEYS)
     )
+    if read is None and store is not None:
+        # A host given the store answers from it alone: no file root and no plugin clone copy is an input (OMN-26316).
+        raise GoalScopeOverlayError(
+            f"{SETTINGS_STORE_SOURCE}: overlay {GOAL_RULE_OVERLAY_ID} holds no record; "
+            "seed it through node_overlay_setting_set_effect"
+        )
     if read is None:
         found = find_goal_overlay(GOAL_RULE_OVERLAY_ID, environ)
         if found is None:

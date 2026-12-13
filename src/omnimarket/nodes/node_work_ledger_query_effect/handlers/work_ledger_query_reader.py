@@ -67,6 +67,15 @@ class WorkLedgerReadError(RuntimeError):
     """A failed database read, its message already redacted and type-prefixed."""
 
 
+class WorkLedgerRowBoundError(RuntimeError):
+    """A rows read whose store count is over the declared row bound (OMN-27462)."""
+
+    def __init__(self, *, bound: int, store_rows: int) -> None:
+        super().__init__(f"{store_rows} rows over the bound of {bound}")
+        self.bound = bound
+        self.store_rows = store_rows
+
+
 class ProtocolWorkLedgerQueryReader(Protocol):
     """Read rows, daily parity receipts and projection freshness."""
 
@@ -106,6 +115,73 @@ class ProtocolWorkLedgerFilteredRowReader(Protocol):
         contains: str | None,
         term: str | None = None,
     ) -> tuple[ModelWorkLedgerRowRecord, ...]: ...
+
+
+@runtime_checkable
+class ProtocolWorkLedgerAppendedRowReader(Protocol):
+    """Read only the rows of a window projected at or after a held read's watermark (OMN-26152).
+
+    The same narrowing as ``read_rows_matching`` (an empty ``kinds`` and a ``None`` ``contains``
+    and ``term`` narrow nothing), in the same row order. Rows projected exactly at ``after`` are
+    returned again, so the caller drops the ones it holds by id.
+    """
+
+    def read_rows_projected_since(
+        self,
+        *,
+        after: datetime,
+        since: datetime | None,
+        until: datetime,
+        kinds: tuple[str, ...],
+        contains: str | None,
+        term: str | None = None,
+    ) -> tuple[ModelWorkLedgerRowRecord, ...]: ...
+
+
+@runtime_checkable
+class ProtocolWorkLedgerNewestRowReader(Protocol):
+    """Read only the newest ``limit`` rows of a window, in the window's row order (OMN-27234).
+
+    A rows query that names a limit and narrows by nothing else needs no more than those rows;
+    reading the whole window to cut its tail held the one partition behind every other read.
+    """
+
+    def read_newest_rows(
+        self, *, since: datetime | None, until: datetime, limit: int
+    ) -> tuple[ModelWorkLedgerRowRecord, ...]: ...
+
+
+@runtime_checkable
+class ProtocolWorkLedgerNarrowedNewestRowReader(Protocol):
+    """Read the newest ``limit`` rows of a window that match a narrowing, and count them up to a bound (OMN-27462).
+
+    ``kinds`` keeps those row types; every string of ``contains`` must appear in the row's text;
+    ``term`` keeps rows whose text holds it ignoring case. The narrowing is a superset of what the
+    handler keeps, so the handler still applies its own filters. ``count_rows_up_to`` counts the
+    narrowed window but stops at ``stop`` rows, so a count is never more than ``stop``.
+    """
+
+    def read_newest_rows_matching(
+        self,
+        *,
+        since: datetime | None,
+        until: datetime,
+        limit: int,
+        kinds: tuple[str, ...],
+        contains: tuple[str, ...],
+        term: str | None = None,
+    ) -> tuple[ModelWorkLedgerRowRecord, ...]: ...
+
+    def count_rows_up_to(
+        self,
+        *,
+        since: datetime | None,
+        until: datetime,
+        kinds: tuple[str, ...],
+        contains: tuple[str, ...],
+        term: str | None,
+        stop: int,
+    ) -> int: ...
 
 
 @runtime_checkable
@@ -396,8 +472,10 @@ class PostgresWorkLedgerQueryReader:
 
     @staticmethod
     def _records(rows: list[tuple[Any, ...]]) -> tuple[ModelWorkLedgerRowRecord, ...]:
+        # model_construct: the rows were validated when they were written, and a validated model
+        # per row of a whole window held the runtime's GIL (OMN-26152).
         return tuple(
-            ModelWorkLedgerRowRecord(
+            ModelWorkLedgerRowRecord.model_construct(
                 row_id=row_id,
                 row_ts=row_ts,
                 row_type=row_type,
@@ -413,17 +491,117 @@ class PostgresWorkLedgerQueryReader:
     def read_rows(
         self, *, since: datetime | None, until: datetime
     ) -> tuple[ModelWorkLedgerRowRecord, ...]:
+        """The window's rows. The SQL order is only a stable base; the handler puts them
+        in the ordering contract's order (``ledger_seq`` and ``legacy_ordinal`` ride along)."""
+        columns = "row_id, row_ts, row_type, row_lane, raw_row, source, projected_at, ledger_seq, legacy_ordinal"
         if since is None:
             rows = self._query(
-                "SELECT row_id, row_ts, row_type, row_lane, raw_row, source, projected_at FROM {relation} WHERE row_ts <= %s ORDER BY row_ts, projected_at, row_id",
+                f"SELECT {columns} FROM {{relation}} WHERE row_ts <= %s ORDER BY row_ts, projected_at, row_id",
                 (until,),
             )
         else:
             rows = self._query(
-                "SELECT row_id, row_ts, row_type, row_lane, raw_row, source, projected_at FROM {relation} WHERE row_ts >= %s AND row_ts <= %s ORDER BY row_ts, projected_at, row_id",
+                f"SELECT {columns} FROM {{relation}} WHERE row_ts >= %s AND row_ts <= %s ORDER BY row_ts, projected_at, row_id",
                 (since, until),
             )
+        return tuple(
+            record.model_copy(update={"ledger_seq": seq, "legacy_ordinal": ordinal})
+            for record, (seq, ordinal) in zip(
+                self._records([row[:7] for row in rows]),
+                [(row[7], row[8]) for row in rows],
+                strict=True,
+            )
+        )
+
+    def read_newest_rows(
+        self, *, since: datetime | None, until: datetime, limit: int
+    ) -> tuple[ModelWorkLedgerRowRecord, ...]:
+        """The newest ``limit`` rows of the window, oldest first: the store cuts the tail, not the handler."""
+        columns = "row_id, row_ts, row_type, row_lane, raw_row, source, projected_at, ledger_seq, legacy_ordinal"
+        clauses = ["row_ts <= %s"]
+        params: list[object] = [until]
+        if since is not None:
+            clauses.insert(0, "row_ts >= %s")
+            params.insert(0, since)
+        params.append(limit)
+        rows = self._query(
+            f"SELECT * FROM (SELECT {columns} FROM {{relation}} WHERE "
+            + " AND ".join(clauses)
+            + " ORDER BY row_ts DESC, projected_at DESC, row_id DESC LIMIT %s) newest "
+            "ORDER BY row_ts, projected_at, row_id",
+            tuple(params),
+        )
+        return tuple(
+            record.model_copy(update={"ledger_seq": seq, "legacy_ordinal": ordinal})
+            for record, (seq, ordinal) in zip(
+                self._records([row[:7] for row in rows]),
+                [(row[7], row[8]) for row in rows],
+                strict=True,
+            )
+        )
+
+    @staticmethod
+    def _narrow_clauses(
+        since: datetime | None,
+        until: datetime,
+        kinds: tuple[str, ...],
+        contains: tuple[str, ...],
+        term: str | None,
+    ) -> tuple[str, list[object]]:
+        clauses = ["row_ts <= %s"]
+        params: list[object] = [until]
+        if since is not None:
+            clauses.insert(0, "row_ts >= %s")
+            params.insert(0, since)
+        if kinds:
+            clauses.append("row_type = ANY(%s)")
+            params.append(list(kinds))
+        for text in contains:
+            clauses.append("strpos(raw_row, %s) > 0")
+            params.append(text)
+        if term:
+            clauses.append("position(lower(%s) in lower(raw_row)) > 0")
+            params.append(term)
+        return " AND ".join(clauses), params
+
+    def read_newest_rows_matching(
+        self,
+        *,
+        since: datetime | None,
+        until: datetime,
+        limit: int,
+        kinds: tuple[str, ...],
+        contains: tuple[str, ...],
+        term: str | None = None,
+    ) -> tuple[ModelWorkLedgerRowRecord, ...]:
+        """The newest ``limit`` narrowed rows of the window, oldest first: the store cuts the tail (OMN-27462)."""
+        where, params = self._narrow_clauses(since, until, kinds, contains, term)
+        rows = self._query(
+            "SELECT * FROM (SELECT row_id, row_ts, row_type, row_lane, raw_row, source, projected_at "
+            f"FROM {{relation}} WHERE {where} "
+            "ORDER BY row_ts DESC, projected_at DESC, row_id DESC LIMIT %s) newest "
+            "ORDER BY row_ts, projected_at, row_id",
+            (*params, limit),
+        )
         return self._records(rows)
+
+    def count_rows_up_to(
+        self,
+        *,
+        since: datetime | None,
+        until: datetime,
+        kinds: tuple[str, ...],
+        contains: tuple[str, ...],
+        term: str | None,
+        stop: int,
+    ) -> int:
+        """The narrowed window's row count, read no further than ``stop`` rows."""
+        where, params = self._narrow_clauses(since, until, kinds, contains, term)
+        rows = self._query(
+            f"SELECT count(*) FROM (SELECT 1 FROM {{relation}} WHERE {where} LIMIT %s) bounded",
+            (*params, stop),
+        )
+        return int(rows[0][0])
 
     def read_rows_matching(
         self,
@@ -435,11 +613,53 @@ class PostgresWorkLedgerQueryReader:
         term: str | None = None,
     ) -> tuple[ModelWorkLedgerRowRecord, ...]:
         """The window's rows narrowed by row type and a text match, in the store."""
+        return self._read_narrowed(
+            after=None,
+            since=since,
+            until=until,
+            kinds=kinds,
+            contains=contains,
+            term=term,
+        )
+
+    def read_rows_projected_since(
+        self,
+        *,
+        after: datetime,
+        since: datetime | None,
+        until: datetime,
+        kinds: tuple[str, ...],
+        contains: str | None,
+        term: str | None = None,
+    ) -> tuple[ModelWorkLedgerRowRecord, ...]:
+        """The narrowed window's rows projected at or after ``after``: the rows a held read lacks."""
+        return self._read_narrowed(
+            after=after,
+            since=since,
+            until=until,
+            kinds=kinds,
+            contains=contains,
+            term=term,
+        )
+
+    def _read_narrowed(
+        self,
+        *,
+        after: datetime | None,
+        since: datetime | None,
+        until: datetime,
+        kinds: tuple[str, ...],
+        contains: str | None,
+        term: str | None,
+    ) -> tuple[ModelWorkLedgerRowRecord, ...]:
         clauses = ["row_ts <= %s"]
         params: list[object] = [until]
         if since is not None:
             clauses.insert(0, "row_ts >= %s")
             params.insert(0, since)
+        if after is not None:
+            clauses.append("projected_at >= %s")
+            params.append(after)
         if kinds:
             clauses.append("row_type = ANY(%s)")
             params.append(list(kinds))
@@ -473,17 +693,22 @@ class PostgresWorkLedgerQueryReader:
 
         Unsequenced/untimed legacy rows remain visible so the caller cannot
         mistake a partial historical backfill for complete retained history.
+        A projection-assigned (provisional) sequence is not the judge's: such a
+        row is returned unsequenced, whatever number it holds (OMN-24634).
         """
         rows = self._query(
-            "SELECT row_id, row_ts, row_type, row_lane, raw_row, source, projected_at, ledger_seq, ingested_at "
+            "SELECT row_id, row_ts, row_type, row_lane, raw_row, source, projected_at, ledger_seq, ingested_at, "
+            "ledger_seq_provisional "
             "FROM {relation} WHERE ledger_id = %s "
-            "AND (ledger_seq BETWEEN %s AND %s OR ledger_seq IS NULL) "
+            "AND (ledger_seq BETWEEN %s AND %s OR ledger_seq IS NULL OR ledger_seq_provisional) "
             "AND (ingested_at < %s OR ingested_at IS NULL) "
-            "ORDER BY ledger_seq NULLS LAST, row_id",
+            "ORDER BY ledger_seq_provisional, ledger_seq NULLS LAST, row_id",
             (ledger_id, first_seq, last_seq, until),
         )
+        # model_construct: the rows were validated when they were written, and a validated model
+        # per row of a whole window held the runtime's GIL (OMN-26152).
         return tuple(
-            ModelWorkLedgerRowRecord(
+            ModelWorkLedgerRowRecord.model_construct(
                 row_id=row_id,
                 row_ts=row_ts,
                 row_type=row_type,
@@ -492,10 +717,21 @@ class PostgresWorkLedgerQueryReader:
                 raw_row=raw_row,
                 source=source,
                 projected_at=projected_at,
-                ledger_seq=ledger_seq,
+                ledger_seq=None if provisional else ledger_seq,
                 ingested_at=ingested_at,
             )
-            for row_id, row_ts, row_type, row_lane, raw_row, source, projected_at, ledger_seq, ingested_at in rows
+            for (
+                row_id,
+                row_ts,
+                row_type,
+                row_lane,
+                raw_row,
+                source,
+                projected_at,
+                ledger_seq,
+                ingested_at,
+                provisional,
+            ) in rows
         )
 
     def read_parity_receipts(
@@ -590,6 +826,30 @@ class PostgresWorkLedgerQueryReader:
             watermark=watermark,
             has_more=len(entries) > query.limit,
         )
+
+    def read_rulings_since(self, *, lane: str, since: datetime | None) -> Any:
+        """The direct ruling lookup of a lane (OMN-18645): indexed reads, never a window parse."""
+        from omnimarket.nodes.node_work_ledger_query_effect.handlers import (
+            work_ledger_ruling_lookup as rulings,
+        )
+
+        names = rulings.required_names(
+            self._source.relation, self._source.latest_relation
+        )
+        return rulings.postgres_rulings_since(
+            self._query, names, lane=lane, since=since
+        )
+
+    def read_ruling_at(self, *, at: datetime, lane: str | None) -> Any:
+        """The RULING rows at one key (OMN-18645), by the rows table's row_ts index."""
+        from omnimarket.nodes.node_work_ledger_query_effect.handlers import (
+            work_ledger_ruling_lookup as rulings,
+        )
+
+        names = rulings.required_names(
+            self._source.relation, self._source.latest_relation
+        )
+        return rulings.postgres_ruling_at(self._query, names, at=at, lane=lane)
 
     @staticmethod
     def _entity(row: dict[str, Any]) -> ModelWorkLedgerStateEntity:

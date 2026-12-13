@@ -653,6 +653,18 @@ quality_rules:
       Reject-only grounding. A state the input does not hold is fabricated
       content that no score can make usable; it can fail a response and never
       promote one.
+  # OMN-26777: a cause the input does not hold is an invented explanation, so it
+  # vetoes like claims_grounded does. Declared in the gate node's contract.yaml
+  # (cause_grounding); reject-only, never promoting.
+  causes_grounded:
+    enforcement: blocking
+    model_directive: >-
+      State only a cause the input gives. If the input does not say why, say the
+      cause is unknown; if you offer a guess, write (unverified) right after it.
+    rationale: >-
+      Reject-only grounding. A cause the input does not hold is a fabricated
+      explanation that no score can make usable; it can fail a response and
+      never promote one.
   # OMN-19529: a number the input does not hold is an invented fact, not a
   # weaker answer, so it vetoes like identifiers_grounded does. The directive
   # states the rule to the model; the capability matrix of 2026-09-25 recorded
@@ -1738,6 +1750,10 @@ task_classes:
         # promote one. Armed on the prose classes only -- a code artifact
         # legitimately contains hex-shaped tokens its prompt never mentioned.
         - identifiers_grounded
+        # OMN-26777: a cause the input does not hold is an invented
+        # explanation (the 29 Nov yellow-text answer). Declared in the gate
+        # node's contract.yaml (cause_grounding); reject-only, never promoting.
+        - causes_grounded
     quality_gate:
       score_source: quality_gate_graded_score
       required_bar: 0.8
@@ -2110,6 +2126,10 @@ task_classes:
         # OMN-13963: LOCAL acceptance authority (see `reasoning` above). Without a
         # non-reject-only check `complex_reasoning` had no adequacy authority and
         # force-escalated valid local output to the throttled cloud judge.
+        # OMN-23413 AC46: reject-only refusal pre-filter. This class declared none, so a
+        # prose refusal ("I cannot verify the URLs", run 9687abf1) scored 1.0 and was shown
+        # to the user instead of falling to Claude. Every other prose class declares it.
+        - no_refusal
         - step_by_step_explanation
         - methodical_analysis
         - semantic_adequacy
@@ -2163,6 +2183,10 @@ task_classes:
       deterministic:
         - response_non_empty
       heuristic:
+        # OMN-23413 AC46 (review round 1, I5): reject-only refusal pre-filter. Like
+        # review before it, this prose class declared none, so a refusal ("I cannot
+        # verify the URLs", run 9687abf1) scored 1.0 here.
+        - no_refusal
         - structured_output
         - covers_dependencies
         # OMN-14220: local acceptance authority. structured_output/covers_dependencies
@@ -2234,6 +2258,10 @@ task_classes:
         - required_input_content
         - response_non_empty
       heuristic:
+        # OMN-23413 AC46: reject-only refusal pre-filter. This class declared none, so a
+        # prose refusal ("I cannot verify the URLs", run 9687abf1) scored 1.0 and was shown
+        # to the user instead of falling to Claude. Every other prose class declares it.
+        - no_refusal
         - cites_specific_lines
         # OMN-14220: `explains_tradeoffs` removed — it was a reject-only catch-22
         # (identical to the OMN-13354 research fix): a valid bug-focused review cites
@@ -2357,6 +2385,10 @@ task_classes:
         - required_input_content
         - response_non_empty
       heuristic:
+        # OMN-23413 AC46: reject-only refusal pre-filter. This class declared none, so a
+        # prose refusal ("I cannot verify the URLs", run 9687abf1) scored 1.0 and was shown
+        # to the user instead of falling to Claude. Every other prose class declares it.
+        - no_refusal
         - cites_specific_lines
         # OMN-14220: `no_obvious_regressions` removed — same reject-only catch-22 as
         # `review` above: a valid code review that finds bugs need not use

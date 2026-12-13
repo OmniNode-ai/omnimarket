@@ -1,0 +1,60 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-27027"
+title: "omnimarket workflows pin uv through one UV_VERSION env, and a test refuses a setup-uv step that resolves latest"
+summary: >-
+  Every setup-uv step in the omnimarket workflows names ${{ env.UV_VERSION }}, with UV_VERSION a literal x.y.z in the
+  workflow's top-level env, so no job resolves uv through the GitHub API. A test in tests/ci refuses a workflow that
+  adds a setup-uv step with version latest or no version.
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn27027-setup-uv-pinned"
+    statement: >-
+      No omnimarket workflow step resolves uv as latest; a test refuses one that does.
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: no omnimarket workflow step resolves uv as latest; each setup-uv step names a pinned version -- falsifier: uv run pytest tests/ci/test_setup_uv_pinned_omn27027.py -q --no-cov -k setup_uv_pinned_in_every_workflow, which fails on the merge base and passes on the head"
+      - id: "AC2"
+        statement: "AC2: a test in omnimarket refuses a workflow that adds a setup-uv step with version latest or no version -- falsifier: uv run pytest tests/ci -q -k setup_uv_pinned"
+      - id: "AC3"
+        statement: "AC3: dev CI Summary on omnimarket reads success on the first dev commit after the change lands -- falsifier: the dev CI Summary run of that commit, conclusion success, with no rate-limit line in its job logs"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn27027-every-step-pinned"
+    description: >-
+      AC1: all 116 setup-uv steps under .github name ${{ env.UV_VERSION }} with a pinned top-level env; the repo-wide
+      test fails at the merge base (49 latest and 49 no-version steps) and passes on the head.
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/ci/test_setup_uv_pinned_omn27027.py -q --no-cov -k setup_uv_pinned_in_every_workflow"
+        cwd: "."
+  - id: "dod-omn27027-refuses-latest-or-missing"
+    description: >-
+      AC2: the refusal cases (latest, none, empty, partial version, env reference with no env pin) are refused and the
+      env-pin and literal cases pass.
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/ci -q --no-cov -k setup_uv_pinned"
+        cwd: "."
+  - id: "dod-omn27027-ac3-pin"
+    description: >-
+      Pin for AC3, which this change does not deliver now. AC3 is delivered by the dev CI Summary run of the first dev
+      commit after this change merges, which no check can read before the merge. The check here proves the behaviour
+      AC3 depends on: every setup-uv step names the pinned UV_VERSION, so no job resolves uv through the GitHub API.
+    source: "manual"
+    binds_ac: ["AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/ci/test_setup_uv_pinned_omn27027.py -q --no-cov -k setup_uv_pinned_in_every_workflow"
+        cwd: "."

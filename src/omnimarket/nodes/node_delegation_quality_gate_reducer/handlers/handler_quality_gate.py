@@ -75,7 +75,6 @@ from io import BytesIO
 import yaml
 
 from omnimarket.delegation.content_grounding import (
-    evaluate_claim_grounding,
     evaluate_criteria_covered,
     evaluate_entry_cites_evidence,
     evaluate_name_resolution,
@@ -156,6 +155,18 @@ from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.empty_after_
     EMPTY_AFTER_SPENT_OUTPUT_CHECK_NAME,
     empty_after_spent_output_gate_failure_reason,
     is_empty_answer_after_spent_output,
+)
+from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.grounding_checks import (
+    UNGROUNDED_PREFIX as _UNGROUNDED_PREFIX,
+)
+from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.grounding_checks import (
+    cause_grounding_check_name as _cause_grounding_check_name,
+)
+from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.grounding_checks import (
+    check_causes_grounded as _check_causes_grounded,
+)
+from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.grounding_checks import (
+    check_claims_grounded as _check_claims_grounded,
 )
 from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.operator_voice_check import (
     check_operator_voice,
@@ -2192,7 +2203,6 @@ _REJECT_ONLY_HEURISTIC_CHECKS: frozenset[str] = frozenset(
 # the input it was derived from. Distinct from TASK_MISMATCH (a missing expected
 # marker) because the defect is the opposite shape - the response contains MORE
 # than its source supports.
-_UNGROUNDED_PREFIX = "UNGROUNDED"
 
 
 def _identifier_grounding_check_name() -> str:
@@ -2267,43 +2277,6 @@ def _numeric_grounding_check_name() -> str:
 def _claim_grounding_check_name() -> str:
     """The contract-declared DoD name that arms the claim-grounding check."""
     return resolve_claim_grounding_policy().check_name
-
-
-def _check_claims_grounded(
-    content: str,
-    grounding_source: str | None,
-) -> tuple[str | None, bool, tuple[ModelUngroundedIdentifier, ...]]:
-    """Run the contract-declared claim-grounding check (OMN-19199).
-
-    Returns ``(failure_reason_or_None, evaluated, ungrounded)``. Each state the
-    source does not support is carried as a ``ModelUngroundedIdentifier`` row of
-    class ``claim``, rendered ``claim:deprioritized (OMN-19174)``.
-    """
-    verdict = evaluate_claim_grounding(
-        content=content,
-        grounding_source=grounding_source,
-        policy=resolve_claim_grounding_policy(),
-    )
-    if not verdict.evaluated:
-        return None, False, ()
-    rows = tuple(
-        ModelUngroundedIdentifier(
-            class_name="claim",
-            identifier=item.rendered(),
-            looked_up_as=item.term,
-        )
-        for item in verdict.ungrounded
-    )
-    if not rows:
-        return None, True, ()
-    rendered = ", ".join(
-        f'{item.rendered()} in "{item.clause[:80]}"' for item in verdict.ungrounded
-    )
-    reason = (
-        f"{_UNGROUNDED_PREFIX}: {len(rows)} state(s) asserted by the response "
-        f"occur nowhere in the source rows of the thing they are about: {rendered}"
-    )
-    return reason, True, rows
 
 
 def _check_numbers_grounded(
@@ -2430,6 +2403,7 @@ def _evaluate_heuristic_checks(
     grounding_check = _identifier_grounding_check_name()
     numbers_check = _numeric_grounding_check_name()
     claims_check = _claim_grounding_check_name()
+    causes_check = _cause_grounding_check_name()
     operator_voice_check = operator_voice_check_name()
     evidence_policy = resolve_evidence_comment_policy()
     evidence_checks = {
@@ -2485,6 +2459,17 @@ def _evaluate_heuristic_checks(
                 skipped_heuristic.append(check)
                 continue
             ungrounded = ungrounded + claim_rows
+            _record_failure(check, reason)
+            evaluations.append(_rule_evaluation(check, reason))
+            continue
+        if check == causes_check:
+            reason, evaluated, cause_rows = _check_causes_grounded(
+                content, grounding_source
+            )
+            if not evaluated:
+                skipped_heuristic.append(check)
+                continue
+            ungrounded = ungrounded + cause_rows
             _record_failure(check, reason)
             evaluations.append(_rule_evaluation(check, reason))
             continue
@@ -3089,6 +3074,7 @@ def _is_reject_only_heuristic_check(check: str) -> bool:
         or check == _identifier_grounding_check_name()
         or check == _numeric_grounding_check_name()
         or check == _claim_grounding_check_name()
+        or check == _cause_grounding_check_name()
         or check == operator_voice_check_name()
         or bool(_MIN_LENGTH_CHECK_RE.match(check))
     )

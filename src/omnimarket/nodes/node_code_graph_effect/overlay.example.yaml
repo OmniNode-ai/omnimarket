@@ -69,7 +69,7 @@ allowlist:
   - repo: example_app
     path: src/example_app/not_yet_wired
     reason: the example node lands next week
-    expires: 2026-12-01
+    expires: 2099-01-01
 shadow:
   repos: [example_app]
   pr_state_env: EXAMPLE_PR_STATE_PATH

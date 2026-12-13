@@ -34,6 +34,9 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  UV_VERSION: "0.8.3"
+
 jobs:
   routing-tier-bindability:
     name: Routing Tier Bindability
@@ -44,6 +47,8 @@ jobs:
 
       - name: Set up uv
         uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78  # v7
+        with:
+          version: ${{ env.UV_VERSION }}
 
       - name: Assert every tier-referenced backend is bindable by some lane
         run: uv run python -m omnimarket.validators.routing_tier_backend_bindability

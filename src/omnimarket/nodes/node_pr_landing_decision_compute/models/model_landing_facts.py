@@ -57,8 +57,14 @@ from omnimarket.nodes.node_pr_landing_decision_compute.models.model_landing_exha
 from omnimarket.nodes.node_pr_landing_decision_compute.models.model_landing_lab_check import (
     ModelLandingLabCheckFacts,
 )
+from omnimarket.nodes.node_pr_landing_decision_compute.models.model_landing_lab_line import (
+    ModelLandingLabLineFact,
+)
 from omnimarket.nodes.node_pr_landing_decision_compute.models.model_landing_liveness import (
     ModelLandingLivenessFacts,
+)
+from omnimarket.nodes.node_pr_landing_decision_compute.models.model_landing_merged_tree import (
+    ModelLandingMergedTreeFact,
 )
 from omnimarket.nodes.node_pr_landing_decision_compute.models.model_landing_state import (
     CAUSE_KEY_PATTERN,
@@ -231,6 +237,15 @@ class ModelLandingPrFacts(BaseModel):
     process_fix: bool = Field(
         default=False, description="Carries the process-fix tag (R4)."
     )
+    shared_red_cause: bool = Field(
+        default=False,
+        description=(
+            "The PR is flagged as the cause fix of a shared red (its ticket is marked "
+            "shared-red, or it carries a Fix-Cause line): it is decided before every "
+            "other PR of its repository on the tick, and a head that stays CONFLICTING "
+            "past ``policy.cause_pr_dirty_msg_seconds`` raises one operator MSG per head."
+        ),
+    )
     priority_class: str | None = Field(
         default=None,
         description=(
@@ -296,6 +311,23 @@ class ModelLandingPrFacts(BaseModel):
             "Only a run on this exact head carrying the current attempt's identity "
             "counts; a pass lets the head merge, a failing, running, missing or "
             "superseded one holds it with its own reason. Absent: decided as before."
+        ),
+    )
+    merged_tree: ModelLandingMergedTreeFact | None = Field(
+        default=None,
+        description=(
+            "What the PR changes against what merged into its base since its merge-base (OMN-21877). A shared "
+            "affected area holds the head until a passing merged-tree check names this head and the current base "
+            "head. Absent: decided as before, unless policy.merged_tree_read_expected, which holds it as "
+            "merged_tree_unread."
+        ),
+    )
+    lab_line: ModelLandingLabLineFact | None = Field(
+        default=None,
+        description=(
+            "The head this PR's newest Lab line names (OMN-26736). A PR merges only when it names the exact head; "
+            "another head or none holds it as lab_line_needs_proof. Absent: decided as before, unless "
+            "policy.lab_line_read_expected, which holds it as lab_line_needs_proof."
         ),
     )
     liveness: ModelLandingLivenessFacts | None = Field(
@@ -452,6 +484,22 @@ class ModelLandingCauseOwner(BaseModel):
         return self
 
 
+class ModelLandingBusOwner(BaseModel):
+    """A member PR of a red the bus path owns (OMN-20730, plan slice S5).
+
+    node_pr_lifecycle_orchestrator writes one durable owner claim per member PR
+    when it acts on a red class. The controller reads those claims as facts and
+    dispatches no worker for the PR or for the cause named by ``owner_key``, so
+    one owner works a red fleet-wide.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    repo: str = Field(..., pattern=REPO_PATTERN)
+    pr_number: int = Field(..., gt=0)
+    owner_key: str = Field(..., min_length=1)
+
+
 class ModelLandingCrossRepoCause(BaseModel):
     """A red check the controller has named as caused by a change in another repository.
 
@@ -578,6 +626,14 @@ class ModelLandingPolicy(BaseModel):
         ge=1,
         description="Update-branch refreshes per PR for stale cancelled copies.",
     )
+    cause_pr_dirty_msg_seconds: int = Field(
+        default=1800,
+        ge=1,
+        description=(
+            "A shared-red cause PR whose head reads DIRTY (CONFLICTING) for longer than "
+            "this raises one operator MSG for that head."
+        ),
+    )
     update_retry_seconds: int = Field(
         default=600,
         ge=1,
@@ -606,6 +662,19 @@ class ModelLandingPolicy(BaseModel):
             "False only for a facts source that is known to read none."
         ),
     )
+    whole_repo_invariant_tests: tuple[str, ...] = Field(
+        default=("tests/test_handler_routing_boot_resolvable.py",),
+        description=(
+            "OMN-21877: whole-repo invariant tests the merged-tree check always runs, whatever either side selects."
+        ),
+    )
+    merged_tree_read_expected: bool = Field(
+        default=False,
+        description=(
+            "OMN-21877: the snapshot step reads the merged-tree fact of every PR, so a PR with none is held as "
+            "merged_tree_unread. False until the snapshot reads the fact."
+        ),
+    )
     downstream_gate_repos: tuple[str, ...] = Field(
         default=("omnibase_core", "omnibase_spi"),
         description=(
@@ -619,6 +688,14 @@ class ModelLandingPolicy(BaseModel):
             "OMN-26513: the snapshot step runs the downstream check for every PR into a downstream_gate_repos "
             "repository, so such a PR with no downstream fact is held as downstream_unread. False until the "
             "snapshot reads the fact, so no core or spi PR is held for a read nobody makes."
+        ),
+    )
+    lab_line_read_expected: bool = Field(
+        default=False,
+        description=(
+            "OMN-26736: the snapshot step reads the newest Lab line of every PR, so a PR with no lab_line fact is "
+            "held as lab_line_needs_proof. False until the snapshot reads the fact, so no PR is held for a read "
+            "nobody makes."
         ),
     )
     lab_check_wait_seconds: int = Field(
@@ -773,6 +850,13 @@ class ModelLandingFacts(BaseModel):
         default=(), description="Repos under their landing floor (the floor alarm)."
     )
     cause_owners: tuple[ModelLandingCauseOwner, ...] = ()
+    bus_owners: tuple[ModelLandingBusOwner, ...] = Field(
+        default=(),
+        description=(
+            "Live owner claims of the red-CI bus path, one per member PR: no worker "
+            "is dispatched to such a PR, nor to the cause its owner key names."
+        ),
+    )
     cross_repo_causes: tuple[ModelLandingCrossRepoCause, ...] = Field(
         default=(),
         description=(
@@ -790,6 +874,16 @@ class ModelLandingFacts(BaseModel):
     )
     base_red_checks: tuple[ModelLandingRepoChecks, ...] = Field(
         default=(), description="Checks red on each repo's base head."
+    )
+    base_required_checks: tuple[ModelLandingRepoChecks, ...] = Field(
+        default=(),
+        description=(
+            "The required status contexts of each repo's base branch (RULING "
+            "2026-11-20T14:09:54Z: the controller decides on required contexts only). "
+            "When a repo is listed, a red head counts only its required reds and the "
+            "reds the base head also fails; a repo not listed counts every red, as "
+            "before."
+        ),
     )
     base_green_checks: tuple[ModelLandingRepoChecks, ...] = Field(
         default=(),
@@ -841,6 +935,7 @@ def _is_repo(value: str) -> bool:
 __all__: list[str] = [
     "FIXER_HOLD_ALL",
     "ModelLandingBlockerRef",
+    "ModelLandingBusOwner",
     "ModelLandingCauseOwner",
     "ModelLandingCauseRelease",
     "ModelLandingCompanionFacts",

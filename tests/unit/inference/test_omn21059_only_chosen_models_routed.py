@@ -57,7 +57,9 @@ pytestmark = pytest.mark.unit
 #: never chosen.
 _CASES: dict[str, tuple[str, str, str]] = {
     "byok-gemini": ("gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-3.5-pro"),
-    "byok-openai": ("gpt-4.1-nano", "gpt-4.1-mini", "gpt-5.5"),
+    # Amended 2026-12-06 (OMN-26620 Amendment 23, item 12): OpenAI's catalogue
+    # preference is now the gpt-N-luna / gpt-N-terra family; gpt-4.1-* is shut down.
+    "byok-openai": ("gpt-6-luna", "gpt-6.1-terra", "gpt-5.5"),
     "byok-anthropic": ("claude-haiku-4-5", "claude-sonnet-4-5", "claude-opus-4-1"),
     "byok-glm-general": ("glm-5.3-flash", "glm-5.3", "glm-5.3-air"),
     "byok-openrouter": (

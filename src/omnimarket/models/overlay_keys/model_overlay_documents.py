@@ -188,7 +188,9 @@ class ModelLabHostRow(_ModelOverlayBase):
     # ``false`` marks a machine the lab does not own: its login and keys are its owner's, so no lab host is refused for lacking a route to it.
     lab_ssh_peer: bool = True
     # 0 places no lane or landing worker on the host (OMN-22015); a lab-run unit is judged by slots, not this cap.
-    cap: int | None = Field(default=None, ge=0)
+    cap: int | None = Field(default=None, ge=0, strict=True)
+    # The cores of the host (OMN-24489): when declared, a ``cap`` above it is refused, so a cap set through the store stays within the hardware.
+    cores: int | None = Field(default=None, ge=1, strict=True)
     # The units the host's lab-work serve process runs at once (``serve --max-units``); omitted: the serve default.
     unit_slots: int | None = Field(default=None, ge=1, le=64)
     reserve: int | None = Field(default=None, ge=0)
@@ -196,6 +198,9 @@ class ModelLabHostRow(_ModelOverlayBase):
     penalty: float = Field(default=0.0, ge=0)
     max_cpu_c: float | None = Field(default=None, gt=0)
     model_port: int | None = Field(default=None, ge=1, le=65535)
+    # Further ports of the same host's model servers, beside ``model_port`` (a host serving :8111 and :8112): each a valid port,
+    # none equal to ``model_port``, none repeated. Needs ``model_port``; omitted: the host serves the one model.
+    extra_model_ports: tuple[Annotated[int, Field(ge=1, le=65535)], ...] = ()
     cloud_consent: str | None = None
     tenant_id: str | None = None
     ledger_bus_lane: str | None = None
@@ -230,6 +235,11 @@ class ModelLabHostRow(_ModelOverlayBase):
         Annotated[str, StringConstraints(pattern=r"^/[A-Za-z0-9_./+-]+$")] | None
     ) = None
     report_retention_days: int | None = Field(default=None, ge=1)
+    # Variables set in the environment of a lane that runs on this host (OMN-19998), by environment variable name; the lane
+    # launcher reads them from the host row, so a value is declared once per host and never in the lane's own command.
+    lane_env: dict[
+        Annotated[str, StringConstraints(pattern=r"^[A-Z_][A-Z0-9_]*$")], str
+    ] = Field(default_factory=dict)
     clones: tuple[ModelLabHostClone, ...] = ()
     # What the host can take, read by lab work placement (OMN-17232) next to ``available``. Flat
     # columns, because the plugin's table reader is a flat ``key: value`` parser. An omitted column
@@ -266,12 +276,35 @@ class ModelLabHostRow(_ModelOverlayBase):
         return self
 
     @model_validator(mode="after")
+    def _cap_is_within_cores(self) -> "ModelLabHostRow":
+        """A cap is at most the cores the row declares."""
+        if self.cap is not None and self.cores is not None and self.cap > self.cores:
+            raise ValueError(
+                f"lab host {self.name!r}: cap {self.cap} is above its {self.cores} cores"
+            )
+        return self
+
+    @model_validator(mode="after")
     def _fallback_targets_are_distinct_from_target(self) -> "ModelLabHostRow":
         """No fallback name is the row's ``target`` or repeats another."""
         names = self.fallback_targets
         if self.target in names or len(set(names)) != len(names):
             raise ValueError(
                 f"lab host {self.name!r}: fallback_targets repeats target or itself: {list(names)}"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _extra_model_ports_are_distinct(self) -> "ModelLabHostRow":
+        """Extra serving ports need ``model_port`` and neither repeat it nor each other."""
+        ports = self.extra_model_ports
+        if ports and self.model_port is None:
+            raise ValueError(
+                f"lab host {self.name!r}: extra_model_ports needs model_port"
+            )
+        if self.model_port in ports or len(set(ports)) != len(ports):
+            raise ValueError(
+                f"lab host {self.name!r}: extra_model_ports repeats model_port or itself: {list(ports)}"
             )
         return self
 

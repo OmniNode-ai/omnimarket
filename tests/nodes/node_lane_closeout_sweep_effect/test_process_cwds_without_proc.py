@@ -15,6 +15,7 @@ from omnimarket.nodes.node_lane_closeout_sweep_effect.handlers import (
 )
 from omnimarket.nodes.node_lane_closeout_sweep_effect.handlers.handler_lane_closeout_sweep import (
     HandlerLaneCloseoutSweep,
+    _inside,
 )
 from tests.nodes.node_lane_closeout_sweep_effect.test_golden_chain_lane_closeout_sweep import (
     FILL_LANE,
@@ -85,3 +86,34 @@ def test_the_sweep_skips_a_lane_an_lsof_read_shows_in_use_and_closes_the_rest(
     )
     assert not tree.exists()
     assert [r.lane for r in freed.closed] == [FILL_LANE]
+
+
+# OMN-23404: on h051 and h053 ~/lab-run is a symlink to /data/lab-run and /proc/<pid>/cwd names the resolved
+# path, so the liveness check never matched and the sweep removed running landing workers' run directories.
+def _symlinked_root(tmp_path: Path) -> tuple[Path, Path]:
+    real = tmp_path / "data" / "lab-run"
+    (real / "runs" / "landing-L1-abc123.ctx" / "landing-L1-abc123").mkdir(parents=True)
+    (real / "runs" / "landing-L10-abc123.ctx").mkdir(parents=True)
+    link = tmp_path / "home" / "lab-run"
+    link.parent.mkdir()
+    link.symlink_to(real)
+    return real, link
+
+
+def test_a_cwd_under_the_resolved_target_of_a_symlinked_root_is_inside(
+    tmp_path: Path,
+) -> None:
+    real, link = _symlinked_root(tmp_path)
+    context = link / "runs" / "landing-L1-abc123.ctx"
+    live_cwd = str(real / "runs" / "landing-L1-abc123.ctx" / "landing-L1-abc123")
+    assert _inside([live_cwd], context)
+
+
+def test_an_unrelated_cwd_is_not_inside(tmp_path: Path) -> None:
+    real, link = _symlinked_root(tmp_path)
+    context = link / "runs" / "landing-L1-abc123.ctx"
+    assert not _inside([str(real / "runs" / "landing-L10-abc123.ctx")], context)
+
+
+def test_a_missing_path_still_matches_by_its_own_spelling() -> None:
+    assert _inside(["/nowhere/runs/x.ctx/x"], Path("/nowhere/runs/x.ctx"))

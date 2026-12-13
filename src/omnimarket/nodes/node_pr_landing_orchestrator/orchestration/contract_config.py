@@ -42,6 +42,7 @@ from omnimarket.events.pr_landing_github.enum_pr_landing_github_mode import (
 from omnimarket.events.pr_landing_github.enum_pr_landing_github_operation import (
     EnumPrLandingGithubOperation,
 )
+from omnimarket.handlers.libyaml_loader import YAML_LOADER
 from omnimarket.nodes.node_pr_landing_orchestrator.orchestration.core import (
     GATE_ENV_RE,
     GATE_RELATION_RE,
@@ -216,7 +217,7 @@ def gate_facts_from_block(block: object) -> PrLandingGateFactsConfig:
 def load_contract_config(path: Path = CONTRACT_PATH) -> PrLandingOrchestratorConfig:
     """The config node_pr_landing_orchestrator's contract.yaml declares."""
     with path.open(encoding="utf-8") as stream:
-        contract = yaml.safe_load(stream)
+        contract = yaml.load(stream, Loader=YAML_LOADER)
     if not isinstance(contract, Mapping):
         msg = f"{path} is not a contract mapping"
         raise PrLandingContractConfigError(msg)

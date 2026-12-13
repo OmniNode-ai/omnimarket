@@ -346,3 +346,36 @@ def test_prepare_reports_a_corrupt_existing_manifest(
         installer.HookInstallError, match="cannot read prepared cache manifest"
     ):
         installer.prepare(cwd=repo, local_sha=sha)
+
+
+_STALE_ADAPTER = (
+    Path(__file__).parent / "fixtures" / "prepush_snapshot_adapter_e1f1769136.txt"
+)
+
+
+def test_stale_adapter_is_replaced_by_the_current_one(tmp_path: Path) -> None:
+    """The adapter text e1f1769136 installed (recorded) is replaced, not refused."""
+    repo = _write_fixture_repo(tmp_path)
+    hooks = repo / ".git" / "hooks"
+    hooks.mkdir(exist_ok=True)
+    adapter = hooks / installer.ADAPTER_NAME
+    adapter.write_text(_STALE_ADAPTER.read_text(encoding="utf-8"), encoding="utf-8")
+    assert adapter.read_bytes() != installer.ADAPTER_SOURCE.read_bytes()
+
+    _install(repo)
+
+    assert adapter.read_bytes() == installer.ADAPTER_SOURCE.read_bytes()
+    assert installer.check_installation(cwd=repo)[0]
+
+
+def test_unknown_adapter_is_still_refused(tmp_path: Path) -> None:
+    repo = _write_fixture_repo(tmp_path)
+    hooks = repo / ".git" / "hooks"
+    hooks.mkdir(exist_ok=True)
+    adapter = hooks / installer.ADAPTER_NAME
+    adapter.write_text("#!/bin/sh\necho someone else's hook\n", encoding="utf-8")
+
+    with pytest.raises(installer.HookInstallError, match="unknown snapshot adapter"):
+        _install(repo)
+
+    assert "someone else" in adapter.read_text(encoding="utf-8")

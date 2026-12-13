@@ -18,6 +18,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.onex_cli import ONEX_ARGV
+
 pytestmark = pytest.mark.e2e
 
 MODEL = "stub-model"
@@ -71,8 +73,6 @@ def test_setup_exits_zero_and_writes_its_configuration_on_a_clean_machine(
     home.mkdir()
     workspace.mkdir()
     venv_bin = Path(sys.executable).parent
-    onex = venv_bin / "onex"
-    assert onex.is_file(), f"the onex command is not installed beside {sys.executable}"
     server = HTTPServer(("127.0.0.1", 0), _StubModelServer)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -84,7 +84,9 @@ def test_setup_exits_zero_and_writes_its_configuration_on_a_clean_machine(
                 "-i",
                 f"HOME={home}",
                 f"PATH={venv_bin}:/usr/bin:/bin",
-                str(onex),
+                # the operator command groups are INTERNAL (omnibase_core#2362): the closed env names the switch
+                "ONEX_CLI_SHOW_ALL_COMMANDS=1",
+                *ONEX_ARGV,
                 "setup",
                 "--workspace",
                 str(workspace),

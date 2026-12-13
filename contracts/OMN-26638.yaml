@@ -2,6 +2,8 @@ schema_version: 1.0.0
 ticket_id: OMN-26638
 title: The floor fill tick on h051 reads settings through an injected store wired to the central Valkey, and a changed value reaches it with no release
 summary: An injected overlay-store protocol with a wiring function per process kind, a Valkey implementation registered as its own kind, a bootstrap seed and the floor fill tick reading the central store.
+delivers:
+- AC1
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -117,13 +119,22 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/settings_store -q --no-cov -n 0 -p no:randomly -k tick_from_store
     cwd: .
+- id: dod-omn26638-floor-fill-runtime-from-store
+  description: 'The floor fill tick entry takes --overlay-from-store: both overlay documents come from the injected store, a changed value is the next reading, a closed store prints the degraded reading and exits 75, and an undeclared store refuses with no file fallback.'
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/settings_store/test_floor_fill_runtime_from_store.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
 - id: dod-omn26638-live-valkey-acl
   description: 'On the lab, against the dev Valkey: the cache login cannot read a populated settings key, the reader and cache logins cannot write the store prefix. Hosted CI holds no lab Valkey, so only the local Done gate runs this unbound check; AC4 stays bound to the access-list rules item above, which the hosted check runs.'
   source: manual
   execution_scope: local_done_gate
   checks:
   - check_type: command
-    check_value: onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-valkey-acl-26638 --kind test -- env ONEX_VALKEY_ACL_PROBE=1 uv run --frozen pytest tests/settings_store/live -q --no-cov -n 0 -p no:randomly -k valkey_acl_refusals
+    check_value: uv run --frozen onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-valkey-acl-26638 --kind test -- env ONEX_VALKEY_ACL_PROBE=1 uv run --frozen pytest tests/settings_store/live -q --no-cov -n 0 -p no:randomly -k valkey_acl_refusals
     cwd: .
 - id: dod-omn26638-integration-proof-h051
   description: 'On h051: the tick reads both overlay documents from Valkey with no host copy, a set of floor_fill.sent_window_minutes on dev is the value the next tick reports with the unit digest unchanged, a closed store port exits 75. Hosted CI holds no lab host, so only the local Done gate runs this unbound check; AC9 stays bound to the in-process tick item above, which the hosted check runs.'
@@ -131,7 +142,7 @@ dod_evidence:
   execution_scope: local_done_gate
   checks:
   - check_type: command
-    check_value: onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-h051-tick-26638 --kind test -- uv run --frozen pytest tests/settings_store -q --no-cov -n 0 -p no:randomly -k tick_from_store
+    check_value: uv run --frozen onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-lab-tick-26638 --kind test -- uv run --frozen pytest tests/settings_store -q --no-cov -n 0 -p no:randomly -k tick_from_store
     cwd: .
 - id: dod-omn26638-hosted-deploy-check
   description: 'Deploy check the hosted runner can run: the three store kinds are registered under onex.backends. This binds no criterion by itself.'
@@ -139,4 +150,11 @@ dod_evidence:
   checks:
   - check_type: command
     check_value: grep -q 'store_valkey = ' pyproject.toml
+    cwd: .
+- id: dod-omn26638-deploy-check-tick-entry
+  description: 'Deploy check the hosted runner can run: the pushed head of the floor fill tick entry carries the store mode this change adds. This binds no criterion by itself.'
+  source: manual
+  checks:
+  - check_type: command
+    check_value: bash -c 'gh api "repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_floor_fill_orchestrator/runtime_floor_fill_orchestrator.py?ref=$(git rev-parse HEAD)" --jq .content | base64 -d | grep -q overlay_from_store'
     cwd: .

@@ -58,6 +58,7 @@ def request(tmp_path: Path, unit: str, **kw: object) -> ModelRegistryUnitsReques
         "ledger_host_name": "h-example",
         "ledger_path": "/example/ledger/rows.md",
         "appender_root": "/example/internal",
+        "workspace_config_root": str(tmp_path / "workspace-config"),
         "path_overrides": {k: v for k, v in offered.items() if k in allowed},
     }
     fields.update(kw)

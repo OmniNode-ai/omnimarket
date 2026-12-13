@@ -61,6 +61,15 @@ class ProtocolDashboardMachine(Protocol):
     ) -> ModelDashboardObservation: ...
 
 
+@runtime_checkable
+class ProtocolFallThroughMachine(Protocol):
+    """A customer machine that can send one task down the chain with the local rung made unusable (C13 and C14)."""
+
+    def run_fall_through(
+        self, check_id: CheckId, resolution: ModelChainResolution
+    ) -> ModelDelegateObservation: ...
+
+
 class ProtocolCheckResultPublisher(Protocol):
     def publish(
         self,
@@ -83,6 +92,8 @@ class ProtocolGatewayClient(Protocol):
 
     gateway_url: str
     tenant_slug: str
+    # The provider the tenant's own key reaches, when the row names one; own-key checks read the receipt against it.
+    chosen_provider: str | None
 
     def call(
         self,

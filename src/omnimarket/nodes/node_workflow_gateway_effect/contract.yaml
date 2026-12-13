@@ -63,30 +63,35 @@ http_routes:
   - operation: submit
     method: POST
     path: "/v1/workflows"
+    authorization: tenant
     handler:
       name: HandlerWorkflowSubmit
       module: omnimarket.nodes.node_workflow_gateway_effect.handlers.handler_workflow_submit
   - operation: contracts
     method: GET
     path: "/v1/workflows/contracts"
+    authorization: tenant
     handler:
       name: HandlerWorkflowContractsRead
       module: omnimarket.nodes.node_workflow_gateway_effect.handlers.handler_workflow_contracts_read
   - operation: status
     method: GET
     path: "/v1/workflows/{workflow_id}/status"
+    authorization: tenant
     handler:
       name: HandlerWorkflowStatusRead
       module: omnimarket.nodes.node_workflow_gateway_effect.handlers.handler_workflow_status_read
   - operation: tenant_key_register
     method: POST
     path: "/v1/workflows/tenant-keys"
+    authorization: tenant
     handler:
       name: HandlerTenantKeyRegister
       module: omnimarket.nodes.node_workflow_gateway_effect.handlers.handler_tenant_key_register
   - operation: receipt
     method: GET
     path: "/v1/workflows/{workflow_id}/receipt"
+    authorization: tenant
     handler:
       name: HandlerWorkflowReceiptRead
       module: omnimarket.nodes.node_workflow_gateway_effect.handlers.handler_workflow_receipt_read

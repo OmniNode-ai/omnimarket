@@ -35,6 +35,9 @@ from omnimarket.nodes.node_gateway_workflow_terminal_effect.models.model_termina
 from omnimarket.nodes.node_workflow_gateway_effect.handlers.adapters_memory import (
     InMemoryWorkflowStore,
 )
+from omnimarket.nodes.node_workflow_gateway_effect.handlers.handler_workflow_submit import (
+    _tenant_scoped_correlation_id,
+)
 from omnimarket.nodes.node_workflow_gateway_effect.handlers.http_app import create_app
 from omnimarket.nodes.node_workflow_gateway_effect.handlers.store_postgres import (
     PostgresWorkflowStore,
@@ -169,14 +172,18 @@ async def _post(client: httpx.AsyncClient, key: str, body: dict[str, Any]) -> An
     return await client.post("/v1/workflows", json=body, headers={API_KEY_HEADER: key})
 
 
-async def _rows(dsn: str, corr: UUID) -> list[Any]:
+async def _rows(
+    dsn: str, corr: UUID, tenants: tuple[UUID, ...] = (TENANT_A,)
+) -> list[Any]:
+    """Rows for the caller's number; the row carries the tenant-scoped number (OMN-26680)."""
+    scoped = [_tenant_scoped_correlation_id(t, corr) for t in tenants]
     conn = await asyncpg.connect(dsn)
     try:
         return list(
             await conn.fetch(
                 "SELECT workflow_id, tenant_id, status FROM public.gateway_workflows "
-                "WHERE correlation_id = $1",
-                corr,
+                "WHERE correlation_id = ANY($1::uuid[])",
+                scoped,
             )
         )
     finally:
@@ -235,7 +242,7 @@ async def test_a_replay_reads_the_current_status_and_the_job_reaches_a_final_sta
         first = await _post(client, KEY_A, _body(corr))
         await _post(client, KEY_A, _body(corr))
         outcome = await _terminal_store(database).apply_terminal(
-            _terminal(TENANT_A, corr)
+            _terminal(TENANT_A, _tenant_scoped_correlation_id(TENANT_A, corr))
         )
         assert outcome == (Store.APPLIED, UUID(first.json()["workflow_id"]))
         replay = await _post(client, KEY_A, _body(corr))
@@ -267,7 +274,12 @@ async def test_another_tenant_with_the_same_number_is_independent(
         b = await _post(client, KEY_B, _body(corr, other))
     assert b.status_code == 202
     assert b.json()["workflow_id"] != a.json()["workflow_id"]
-    assert {r["tenant_id"] for r in await _rows(database, corr)} == {TENANT_A, TENANT_B}
+    assert {
+        r["tenant_id"] for r in await _rows(database, corr, (TENANT_A, TENANT_B))
+    } == {
+        TENANT_A,
+        TENANT_B,
+    }
 
 
 async def test_ten_concurrent_repeats_make_one_job(database: str) -> None:

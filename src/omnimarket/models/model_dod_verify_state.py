@@ -152,6 +152,12 @@ class EnumEvidenceUnverifiableCause(StrEnum):
     # this process sets inside its own ``TimeoutExpired`` handler. Remedy:
     # raise the named ceiling for the host, or make the check cheaper.
     CHECK_BUDGET_EXCEEDED = "check_budget_exceeded"
+    # OMN-25856. A phase of the local Done gate (ticket read, product-clone
+    # freshness, one item) ran past its own bound and ended the gate. The
+    # message names the phase and the elapsed seconds; items the ended gate
+    # never started carry the same cause. Set ONLY from this process's own
+    # ``GatePhaseBoundExceeded``; blocks like every member here.
+    GATE_PHASE_BOUND_EXCEEDED = "gate_phase_bound_exceeded"
     # OMN-20032 (GC.9). The check passed at the head, and the must-fail control
     # that says whether it would have failed before the change could not run:
     # the PR's diff was unreadable, the earlier commit was not in the clone, the
@@ -702,6 +708,11 @@ class ModelDodVerifyState(BaseModel):
     # hosted verifier reads to count a skipped local_done_gate item verified.
     local_done_gate_receipt: ModelLocalDoneGateReceipt | None = Field(
         default=None, exclude_if=lambda value: value is None
+    )
+    # OMN-26725: a local_done_gate run over a ticket with several governing
+    # contracts has no single revision, so it carries one receipt per contract.
+    local_done_gate_receipts: tuple[ModelLocalDoneGateReceipt, ...] = Field(
+        default=(), exclude_if=lambda value: not value
     )
     # OMN-21676: True when the contract records criteria and this hosted run left
     # their comparison with the live ticket to the trusted pre-merge check

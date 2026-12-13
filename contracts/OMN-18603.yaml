@@ -1,0 +1,120 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-18603"
+title: "The silent-failure alarm writes a lane-brief-checked job-exit brief, states a refusal in its row, and caps its dispatch"
+summary: >-
+  A change under OMN-18603 to the silent-failure alarm in omnimarket: the job-exit brief goes through the lane-brief
+  assembly and check, a refused check is typed into the FRICTION row, dispatch is capped at three lanes a run and one
+  lane per job label, and an unset dispatch_command writes one alarm row a day. It delivers none of the ticket's
+  hook-drainer criteria; the ticket stays open.
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn18603-alarm-brief-checked"
+    statement: >-
+      The job-exit alarm's brief passes lane_brief.py check, a refusal is typed in the row, dispatch is capped, and an
+      unset dispatch command is one alarm row a day.
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: the health check reports SUPERVISOR ABSENT as a distinct condition from a silent or dead drainer -- falsifier: a red test constructs a state in which the status file is fresh and the journal shallow but launchd does not hold `ai.omninode.hook-emit-drainer`, and asserts a non-zero exit naming the supervisor; it fails against today's `hook_emit_health.py`, which reads only the status file and journal depth"
+      - id: "AC2"
+        statement: "AC2: the supervisor's presence is checked somewhere that runs while a session is already in flight, not only at SessionStart -- falsifier: with the drainer killed and launchd booted out mid-session, a signal is produced within the declared interval with no new session started; today two sessions had to start before anything could have looked, and neither produced a logged alert"
+      - id: "AC3"
+        statement: "AC3: `hook_edge_freshness.py` either acquires a caller that collects its samples, or is removed -- falsifier: `grep -rn \"hook_edge_freshness\" --include=*.sh --include=*.py --include=*.yml omniclaude/ | grep -v tests/ | grep -v \"lib/hook_edge_freshness.py\"` returns at least one call site, or the module and its tests are gone; today that grep returns only a prose mention in `hook_emit_drainer.py:91`"
+      - id: "AC4"
+        statement: "AC4: the 15-minute silence threshold is stated as a deliberate choice against the cost of the gap it admits, or reduced -- falsifier: `DEFAULT_MAX_SILENCE_SECONDS` carries a comment naming the worst-case undetected loss at its value, computed from the measured journal fill rate (603 records in \\~40 minutes on 2026-09-17), or the constant is lowered and the test pinning it updated"
+      - id: "AC5"
+        statement: "AC5 (labelled criterion — the repair must be reachable without this ticket's author): a machine whose supervisor is absent is repaired by a sanctioned command that a reader finds from the alert text itself, not by knowing `install-hook-emit-drainer.sh` exists -- falsifier: the alert message names the exact command to run; a reader given only the alert string can repair the machine, and a test asserts the command string appears in the message"
+      - id: "AC6"
+        statement: "AC6: gh pr checks green on the PR before merge, or any red context named and attributed -- falsifier: the squash sha and check summary cited on this ticket"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+context:
+  ac_binding_provenance:
+    dod-omn18603-live-criteria-pinned:
+      - label: AC1
+        criterion_hash: dca9859d64246ff5e8553e7a8f40a229c447ff209331cc6d5443df8ddd5115b6
+        proposed_by: q-drift7453-2345cx
+        accepted_by: q-drift7453-2345cx
+        accepted_at: "2026-12-07T01:10:00Z"
+      - label: AC2
+        criterion_hash: 3d5ed156df9cfac50ffe3ac3449b46e69e7ea6706180a576abba9e3ac350c503
+        proposed_by: q-drift7453-2345cx
+        accepted_by: q-drift7453-2345cx
+        accepted_at: "2026-12-07T01:10:00Z"
+      - label: AC3
+        criterion_hash: 50b79970a94dc80a1d7c72f1e516b80b76882fc89e77e407f136655b685d6630
+        proposed_by: q-drift7453-2345cx
+        accepted_by: q-drift7453-2345cx
+        accepted_at: "2026-12-07T01:10:00Z"
+      - label: AC4
+        criterion_hash: 12b642c3a5cfb628921ffd1ff72adf32b75c42c4384fcd772beec6da3f1948e1
+        proposed_by: q-drift7453-2345cx
+        accepted_by: q-drift7453-2345cx
+        accepted_at: "2026-12-07T01:10:00Z"
+      - label: AC5
+        criterion_hash: 8f497512baf9a0e3e00d2aa8d29cf52e4c6965d27c62614a37b8ec8cca01fc3e
+        proposed_by: q-drift7453-2345cx
+        accepted_by: q-drift7453-2345cx
+        accepted_at: "2026-12-07T01:10:00Z"
+      - label: AC6
+        criterion_hash: a298e51d3c3ff6e2f130100ca2d3fbd50e9d9b255e6e93bad4cd88903af01d73
+        proposed_by: q-drift7453-2345cx
+        accepted_by: q-drift7453-2345cx
+        accepted_at: "2026-12-07T01:10:00Z"
+dod_evidence:
+  - id: "dod-omn18603-alarm-brief-checked"
+    description: >-
+      AC7: the job-exit brief, refusal, cap and daily-row tests pass; they fail at the merge base, where the alarm
+      writes a plain-text brief.
+    source: "manual"
+    binds_ac: ["AC7"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_silent_failure_alarm_effect/test_job_exit_brief_checked_omn18603.py -q --no-cov"
+        cwd: "."
+  - id: "dod-omn18603-live-criteria-pinned"
+    description: >-
+      The contract pins the live criteria AC1 to AC6 by hash and retires its claim of AC7, which the ticket no longer
+      carries; no criterion line is edited. This is a pin, not delivery: the hook-drainer criteria stay open on the
+      ticket. The bound test reads no drift between the contract and the live criteria and fails when the retirement
+      is dropped or a pinned criterion is edited.
+    source: "manual"
+    binds_ac: ["AC1", "AC2", "AC3", "AC4", "AC5", "AC6"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/ci/test_omn18603_contract_matches_ticket_criteria.py -q --no-cov"
+        cwd: "."
+    supersedes_ac_binding:
+      - item: "dod-omn18603-alarm-brief-checked"
+        label: "AC7"
+        reason_kind: no_longer_applicable
+        reason: "The live ticket OMN-18603 no longer carries AC7; the item still runs its own checks."
+        retired_by: "q-drift7453-2345cx"
+        retired_at: "2026-12-07T01:10:00Z"
+  - id: "dod-omn18603-integration-proof"
+    description: >-
+      The pushed head ran the silent-failure alarm's job-exit tests on a lab host through the lab work runner and exited 0.
+      Hosted CI cannot reach the lab, so only the local Done gate runs this check.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-18603 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_silent_failure_alarm_effect/test_job_exit_brief_checked_omn18603.py -q --no-cov'
+        cwd: "."
+  - id: "dod-omn18603-mcp-dispatch-boot-resolvable"
+    description: >-
+      The MCP tool-call dispatch handler builds with no argument, as the boot resolver requires, and refuses by name when
+      called without a bus client. The boot-resolvable guard and the dispatch tests pass; the guard fails at the merge
+      base, where the handler's constructor requires admission and bus. This clears the Tests (Split 2/20) red the
+      branch inherited from dev; it proves none of the ticket's criteria.
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/test_handler_routing_boot_resolvable.py tests/nodes/node_mcp_server_effect/test_handler_mcp_tool_call_dispatch_omn26844.py -q --no-cov"
+        cwd: "."

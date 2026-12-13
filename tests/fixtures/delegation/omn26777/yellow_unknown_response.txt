@@ -1,0 +1,1 @@
+The cause is unknown: the input does not say why the answer text is yellow, so there is no evidence for any cause and I would not guess. The program that displays the answer would have to be inspected.

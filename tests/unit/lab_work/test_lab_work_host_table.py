@@ -783,7 +783,9 @@ def test_the_run_command_refuses_an_unavailable_host_that_advertises_and_places_
             LabWorkHost(
                 bus,
                 HandlerLabWorkUnitEffect(name, _NeverRuns()),
-                HandlerHostCapacityAdvertiseEffect(_Reader(load, cores, free)),
+                HandlerHostCapacityAdvertiseEffect(
+                    _Reader(load, cores, free), registry_root=lambda: None
+                ),
                 max_units=4,
             )
             for name, load, cores, free in pool
@@ -835,7 +837,9 @@ def test_the_run_command_reads_the_weight_from_the_environment(
         host = LabWorkHost(
             bus,
             HandlerLabWorkUnitEffect("h106", _NeverRuns()),
-            HandlerHostCapacityAdvertiseEffect(_Reader(0.5, 8, 5.2)),
+            HandlerHostCapacityAdvertiseEffect(
+                _Reader(0.5, 8, 5.2), registry_root=lambda: None
+            ),
             max_units=1,
         )
 

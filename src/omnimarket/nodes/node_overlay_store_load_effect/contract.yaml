@@ -20,7 +20,7 @@ descriptor:
   node_archetype: effect
   purity: impure
   idempotent: true
-  side_effects: [bus-publish]
+  side_effects: [bus-publish, git-fetch, file-write]
   timeout_ms: 60000
   runtime_profiles: [effects]
 runtime_dispatch:

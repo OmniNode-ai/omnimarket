@@ -2,12 +2,14 @@
 # SPDX-License-Identifier: MIT
 # Settings overlay of scenario R2 (OMN-23602): where each run variable is found. Every secret and template part is a name that
 # already exists, looked up in the process environment, then the host environment file, then the store folder below. No key is
-# here, and no one sets a variable by hand. The one onboarding key is the house GLM key, an openai_compatible endpoint.
+# here, and no one sets a variable by hand. The one onboarding key is the house GLM key, onboarded as the product's own `glm`
+# provider (OMN-23172): `onex models add` now saves nothing when its test delegation fails, and the product addresses an
+# openai_compatible endpoint at `<base>/v1/chat/completions`, which the house key's coding endpoint (`/api/coding/paas/v4`) does
+# not serve (HTTP 404). The `glm` provider knows its own endpoints and found this key's plan, so no URL is declared.
 folder: /shared/env
 host_env_file: .omnibase/.env
 settings:
-  - {env: ONEX_SCENARIO_R2_PROVIDER, value: openai_compatible}
-  - {env: ONEX_SCENARIO_R2_PROVIDER_URL, secret: LLM_GLM_URL}
+  - {env: ONEX_SCENARIO_R2_PROVIDER, value: glm}
   - {env: ONEX_SCENARIO_R2_KEY, secret: LLM_GLM_API_KEY}
   - {env: ONEX_SCENARIO_R2_PROVIDER_MODEL, secret: LLM_GLM_MODEL_NAME}
   # The two local chat servers the scenario adds, first tried first: `<base url>|<model id>`, the model id the server itself lists

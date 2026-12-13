@@ -17,6 +17,10 @@ from omnimarket.models.model_host_pool_reading import ModelHostPoolReading
 SWAP_IN_BOUND_KB_S = 20000.0
 MEM_PSI_BOUND = 20.0
 MEM_PRESSURE_CRITICAL = 4
+# Swap-in counts as paging only with memory pressure behind it: swap in use, or memory PSI over a low floor. The five
+# recorded rows of 2026-11-20 read swap 29 to 31 percent and mempsi 0.31 to 5.68 (OMN-27075).
+SWAP_USED_PRESSURE_FLOOR = 0.10
+MEM_PSI_PRESSURE_FLOOR = 0.25
 
 
 @dataclass(frozen=True)

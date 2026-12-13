@@ -22,6 +22,7 @@ prints no JSON, or reaches no verdict is a refusal.
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 from typing import Protocol, runtime_checkable
@@ -109,6 +110,9 @@ class DodVerifySubprocessProbe:
         try:
             proc = subprocess.run(
                 argv,
+                # The hosted verifier refuses without the overlay's start budget
+                # (DOD_VERIFY_START_BUDGET_S, no default): hand it on by name.
+                env=dict(os.environ),
                 capture_output=True,
                 text=True,
                 timeout=self._timeout_seconds,

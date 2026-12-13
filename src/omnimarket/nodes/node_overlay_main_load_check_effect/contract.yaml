@@ -27,6 +27,16 @@ standalone_handlers:
     handler:
       name: HandlerOverlayRequiredCheck
       module: omnimarket.nodes.node_overlay_main_load_check_effect.handlers.handler_overlay_required_check
+  - operation: http_mounts_check
+    handler:
+      name: HandlerHttpMountOverlayCheck
+      module: omnimarket.nodes.node_overlay_main_load_check_effect.handlers.handler_http_mount_overlay_check
+
+env_dependencies:
+  OVERLAYS_PAIR_PR:
+    required: false
+    default: ""
+    description: "Number of the overlay-repo pull request that pairs with this push (read by the pre-push subcommand); empty names none"
 
 descriptor:
   node_archetype: effect
@@ -49,6 +59,10 @@ terminal_event: onex.evt.omnimarket.overlay-main-load-check-completed.v1
 
 runtime_dispatch:
   external_trigger: true
+  # CI runs it from the overlay load steps of ci.yml; nothing on the bus starts this node.
+  on_demand:
+    command: uv run python -m omnimarket.nodes.node_overlay_main_load_check_effect added-nodes --base-ref HEAD^1 --overlays-root <overlays-dir>
+    owner: OmniNode Platform Team
 
 topics:
   overlay_main_load_check_requested: onex.cmd.omnimarket.overlay-main-load-check-requested.v1

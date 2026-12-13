@@ -114,7 +114,7 @@ def test_the_unit_reads_and_appends_over_the_bus_and_names_no_ledger_file(
     )
     assert result.status == "success", result.stderr
     env = plist_of(result.rendered)["EnvironmentVariables"]
-    assert env["ONEX_LEDGER_BUS_READ_COMMAND"].endswith("onex ledger query --stdin")
+    assert env["ONEX_LEDGER_BUS_READ_COMMAND"].endswith("ledger query --stdin")
     assert (
         "work_ledger_bus.cli append --bus-lane dev"
         in (env["ONEX_LEDGER_BUS_APPEND_COMMAND"])

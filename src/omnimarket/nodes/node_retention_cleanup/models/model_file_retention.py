@@ -26,6 +26,13 @@ class FileRetentionEntry(BaseModel):
         default_factory=tuple,
         description="Reader file globs: keep units whose file names they still cite",
     )
+    ledger_rows_reader: str = Field(
+        default="",
+        description=(
+            "Rows reader identity: keep units whose file names a work-ledger row cites, "
+            "read from the bus rows loader over the span the units cover"
+        ),
+    )
     enabled: bool = True
     consent_ref: str = ""
 

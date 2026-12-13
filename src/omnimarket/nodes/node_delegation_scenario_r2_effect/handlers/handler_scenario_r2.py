@@ -65,7 +65,9 @@ class ModelOnboarding(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     provider_env: str = Field(min_length=1)
-    provider_url_env: str = Field(min_length=1)
+    #: The variable naming the provider's own endpoint, for a provider the product cannot address by itself; none for a
+    #: first-class provider, whose endpoints the product knows.
+    provider_url_env: str | None = None
     key_env: str = Field(min_length=1)
     model_env: str = Field(min_length=1)
 
@@ -123,12 +125,60 @@ class ProtocolScenarioCommandRunner(Protocol):
     ) -> ModelCommandOutcome: ...
 
 
+CLI_MODULE = "omnibase_core.cli.cli_commands"
+DISPATCH_VENV_ENV = "ONEX_DISPATCH_VENV"
+DISPATCH_VENV_DIRNAME = ".onex-dispatch-venv"
+
+
+def _dispatch_interpreter(source: Mapping[str, str]) -> Path | None:
+    """The registry's dispatch interpreter, the one the registry launcher execs, or ``None`` when this host has none."""
+    declared = source.get(DISPATCH_VENV_ENV, "").strip()
+    registry = source.get("OMNI_HOME", "").strip()
+    venv = (
+        Path(declared)
+        if declared
+        else (Path(registry) / DISPATCH_VENV_DIRNAME if registry else None)
+    )
+    if venv is None:
+        return None
+    interpreter = venv / "bin" / "python"
+    return interpreter if interpreter.is_file() else None
+
+
+def _holds_onex_launcher(directory: str) -> bool:
+    return bool(directory) and (Path(directory) / "onex").is_file()
+
+
 class HandlerSubprocessCommand:
-    """The real backend: the command in an environment that holds only the scenario's home and the search path."""
+    """The real backend: the command in an environment that holds only the scenario's home and the search path.
+
+    ``onex`` runs as a customer machine runs it, with no registry workspace bound (OMN-23172). The registry launcher
+    exports the registry workspace root, and with it a model add's own test delegation takes that workspace's shared-bus
+    transport, which the scenario's fresh home (no lane identity) is refused before dispatch; since OMN-26620 a failed
+    test saves nothing, so every add of the run was lost. The command therefore runs as the dispatch interpreter's CLI
+    module, and the child's search path holds no ``onex`` launcher, so the add's inner delegation resolves the module
+    launcher as well.
+    """
 
     def __init__(self, environment: Mapping[str, str] | None = None) -> None:
         source = os.environ if environment is None else environment  # ONEX_FLAG_EXEMPT
-        self._path = source.get("PATH", "")
+        # ``uv run`` puts the project environment's bin first; the ``onex`` there lacks the ``models`` command the
+        # scenario drives, so the child resolves the registry launcher instead (OMN-23172).
+        project_bin = source.get("VIRTUAL_ENV", "").rstrip("/") + "/bin"
+        entries = [
+            entry
+            for entry in source.get("PATH", "").split(":")
+            if not (source.get("VIRTUAL_ENV") and entry.rstrip("/") == project_bin)
+        ]
+        interpreter = _dispatch_interpreter(source)
+        self._launcher: tuple[str, ...] = (
+            (str(interpreter), "-m", CLI_MODULE) if interpreter is not None else ()
+        )
+        if self._launcher:
+            entries = [entry for entry in entries if not _holds_onex_launcher(entry)]
+        self._path = ":".join(entries)
+        # The ladder the child loads is read from these roots; with none, its local tier has no rungs (OMN-23172).
+        self._overlay_roots = source.get("ONEX_SKILL_OVERLAY_ROOTS", "")
 
     def run(
         self,
@@ -138,9 +188,14 @@ class HandlerSubprocessCommand:
         home: Path,
         timeout_seconds: int,
     ) -> ModelCommandOutcome:
+        command = (
+            [*self._launcher, *argv[1:]]
+            if self._launcher and argv and argv[0] == "onex"
+            else list(argv)
+        )
         try:
             done = subprocess.run(
-                list(argv),
+                command,
                 input=stdin,
                 capture_output=True,
                 text=True,
@@ -151,6 +206,11 @@ class HandlerSubprocessCommand:
                     "PATH": self._path,
                     # Receipts of the scenario's own delegations stay in its fresh home.
                     "ONEX_STATE_DIR": str(home / ".onex_state"),
+                    **(
+                        {"ONEX_SKILL_OVERLAY_ROOTS": self._overlay_roots}
+                        if self._overlay_roots
+                        else {}
+                    ),
                 },
             )
         except FileNotFoundError as exc:
@@ -277,6 +337,10 @@ def _origin(url: str) -> str:
     return url.strip().rstrip("/")
 
 
+#: The model ids the server at a base URL lists, or ``None`` when it does not answer a model list.
+ModelLister = Callable[[str], Sequence[str] | None]
+
+
 class HandlerScenarioR2:
     """Run scenario R2 once, write its STATUS row and emit its result on the bus."""
 
@@ -293,8 +357,10 @@ class HandlerScenarioR2:
         trigger: EnumScenarioTrigger = EnumScenarioTrigger.SCHEDULE,
         clock: Clock = lambda: datetime.now(UTC),
         pool: ProtocolLocalServerPool | None = None,
+        lister: ModelLister | None = None,
     ) -> None:
         self._pool = pool
+        self._lister = lister
         self._runtime = runtime
         self._home = home
         self._environment = environment
@@ -359,9 +425,11 @@ class HandlerScenarioR2:
         values = {
             key: self._environment.get(name, "").strip() for key, name in names.items()
         }
-        values["provider_url"] = self._environment.get(
-            onboarding.provider_url_env, ""
-        ).strip()
+        values["provider_url"] = (
+            self._environment.get(onboarding.provider_url_env, "").strip()
+            if onboarding.provider_url_env
+            else ""
+        )
         missing = [name for key, name in names.items() if not values[key]]
         return values, missing
 
@@ -373,20 +441,39 @@ class HandlerScenarioR2:
         The product reaches a local model through its local tier: the lab servers that answer, least busy first. So the
         run adds the two least busy servers that answer now. A slot the pool cannot fill (fewer than two answer) keeps
         a pinned setting, so a lab with one live server still fails ``both_listed_in_order`` honestly. With no pool
-        wired, or a pool that lists none, both settings stand as they are.
+        wired, or a pool that lists none, both settings stand, each with the model id its own server lists (:meth:`_served`).
         """
         if self._pool is None:
-            return pinned, "pinned settings"
+            return self._served_pins(pinned), "pinned settings"
         live = [(s.base_url, s.model_id) for s in self._pool.live_servers()]
         if not live:
-            return pinned, "pinned settings"
+            return self._served_pins(pinned), "pinned settings"
         taken = {_origin(live[0][0])}
         if len(live) >= 2:
             return (live[0], live[1]), "lab pool"
         spare = next(
             (pair for pair in pinned if _origin(pair[0]) not in taken), pinned[1]
         )
-        return (live[0], spare), "lab pool (one server answers)"
+        return (live[0], self._served(spare)), "lab pool (one server answers)"
+
+    def _served(self, pair: tuple[str, str]) -> tuple[str, str]:
+        """``pair`` with the model id its server lists, when it lists one other than the pinned id.
+
+        A pinned id is a hint, not the check: a server that now serves another model still answers, and the add's
+        test delegation is pinned to a listed id (the product refuses a model the server does not serve). With no
+        lister, or a server that lists nothing, the pair stands and the add reports the refusal.
+        """
+        if self._lister is None:
+            return pair
+        listed = self._lister(_origin(pair[0]))
+        if not listed or pair[1] in listed:
+            return pair
+        return pair[0], listed[0]
+
+    def _served_pins(
+        self, pinned: tuple[tuple[str, str], tuple[str, str]]
+    ) -> tuple[tuple[str, str], tuple[str, str]]:
+        return self._served(pinned[0]), self._served(pinned[1])
 
     def _scenario(self, assertions: list[str]) -> str:
         runtime = self._runtime
@@ -541,6 +628,14 @@ def _lab_pool() -> ProtocolLocalServerPool:
     return LabLocalPool()
 
 
+def _lab_lister() -> ModelLister:
+    from omnimarket.nodes.node_delegation_scenario_r2_effect.lab_local_pool import (
+        list_models,
+    )
+
+    return list_models
+
+
 def build_runner(
     env: Mapping[str, str] | None = None,
     *,
@@ -575,4 +670,5 @@ def build_runner(
         ),
         trigger=trigger,
         pool=_lab_pool(),
+        lister=_lab_lister(),
     )

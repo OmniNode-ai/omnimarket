@@ -5,6 +5,20 @@ summary: The table-backed store of the floor fill opens its own database connect
 is_seam_ticket: true
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn24266-ac1-boundary:
+    - label: AC1
+      criterion_hash: 40b4725304b0907d98e260c54e4ea7906af6e5359c5823b2f452cae070392995
+      proposed_by: lane=dod-closeout-bind-2026-12-03T1945Z-c1
+      accepted_by: lane=dod-closeout-accept-2026-12-03T1945Z-c1
+      accepted_at: '2026-12-03T20:18:50Z'
+    dod-omn24266-ac2-control:
+    - label: AC2
+      criterion_hash: 8c9122a31e9197708c6a1c2092be851435a975489dfba603568a1057da7ad46b
+      proposed_by: lane=dod-closeout-bind-2026-12-03T1945Z-c1
+      accepted_by: lane=dod-closeout-accept-2026-12-03T1945Z-c1
+      accepted_at: '2026-12-03T20:18:50Z'
 requirements:
 - id: req-omn24266-store-boundary
   statement: The store's connection is a declared boundary the guard accepts, an unmarked connection is still an active finding, and a fill tick on the dev runtime leaves a row in floor_fill_state.
@@ -31,7 +45,7 @@ dod_evidence:
   - AC1
   checks:
   - check_type: test_passes
-    check_value: uv run --frozen pytest src/omnimarket/nodes/node_floor_fill_orchestrator/tests/test_floor_fill_store_guard_boundary.py -q --no-cov -n 0 -p no:randomly -k declared_boundary
+    check_value: uv run pytest src/omnimarket/nodes/node_floor_fill_orchestrator/tests/test_floor_fill_store_guard_boundary.py -q --no-cov -n 0 -p no:randomly -k declared_boundary
     cwd: .
 - id: dod-omn24266-ac2-control
   description: With the mark removed the same scan reports an active finding, so the scan still flags the connection.
@@ -40,7 +54,7 @@ dod_evidence:
   - AC2
   checks:
   - check_type: test_passes
-    check_value: uv run --frozen pytest src/omnimarket/nodes/node_floor_fill_orchestrator/tests/test_floor_fill_store_guard_boundary.py -q --no-cov -n 0 -p no:randomly -k control_unmarked
+    check_value: uv run pytest src/omnimarket/nodes/node_floor_fill_orchestrator/tests/test_floor_fill_store_guard_boundary.py -q --no-cov -n 0 -p no:randomly -k control_unmarked
     cwd: .
 - id: dod-omn24266-ac3-row-read
   description: A fill tick against a real Postgres leaves a row in floor_fill_state and the guard accepts the store source that wrote it; the test fails at a base whose store has no boundary mark.
@@ -49,7 +63,7 @@ dod_evidence:
   - AC3
   checks:
   - check_type: test_passes
-    check_value: uv run --frozen pytest src/omnimarket/nodes/node_floor_fill_orchestrator/tests/test_floor_fill_postgres_store.py -q --no-cov -n 0 -p no:randomly -k tick_row_lands
+    check_value: uv run pytest src/omnimarket/nodes/node_floor_fill_orchestrator/tests/test_floor_fill_postgres_store.py -q --no-cov -n 0 -p no:randomly -k tick_row_lands
     cwd: .
 - id: dod-omn24266-dev-row-read
   description: After a floor fill tick on the dev runtime the table holds at least one row. Hosted CI cannot reach dev, so only the local Done gate runs this unbound check.

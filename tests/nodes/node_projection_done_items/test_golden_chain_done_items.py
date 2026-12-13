@@ -39,8 +39,7 @@ CONTRACT_PATH = (
     / "src/omnimarket/nodes/node_projection_done_items/contract.yaml"
 )
 
-TERMINAL_V1 = "onex.evt.omnimarket.work-ledger-terminal.v1"  # onex-topic-allow: declared subscribe topic
-TERMINAL_V2 = "onex.evt.omnimarket.work-ledger-terminal.v2"  # onex-topic-allow: declared subscribe topic
+ACCEPTED_ROW = "onex.evt.omnimarket.work-ledger-row-accepted.v1"  # onex-topic-allow: declared subscribe topic
 SNAPSHOT_TOPIC = (
     "onex.snapshot.projection.done-items.v1"  # onex-topic-allow: declared publish topic
 )
@@ -60,7 +59,7 @@ def test_golden_chain_hops_are_the_declared_topics() -> None:
     contract = yaml.safe_load(CONTRACT_PATH.read_text())
     event_bus = contract["event_bus"]
 
-    assert event_bus["subscribe_topics"] == [TERMINAL_V1, TERMINAL_V2]
+    assert event_bus["subscribe_topics"] == [ACCEPTED_ROW]
     assert event_bus["publish_topics"] == [SNAPSHOT_TOPIC]
     assert event_bus["dlq_topics"] == [MALFORMED_DLQ]
 
@@ -82,8 +81,7 @@ def test_golden_chain_hops_are_the_declared_topics() -> None:
         return operations
 
     assert "WRITE" in operations_for(SNAPSHOT_TOPIC)
-    for terminal_topic in (TERMINAL_V1, TERMINAL_V2):
-        assert "READ" in operations_for(terminal_topic)
+    assert "READ" in operations_for(ACCEPTED_ROW)
 
 
 def test_golden_chain_done_row_reaches_the_table(tmp_path: Path) -> None:
@@ -94,7 +92,7 @@ def test_golden_chain_done_row_reaches_the_table(tmp_path: Path) -> None:
     raw_row = "2026-11-17T10:00:00Z | TERMINAL | lane=alpha | ticket=OMN-1 | outcome=done | running_path=onex x | finished"
     payload = _producer_payload(raw_row)
     result = writer.handle(
-        {**payload, "_topic": TERMINAL_V1, "_partition": 0, "_offset": 1}
+        {**payload, "_topic": ACCEPTED_ROW, "_partition": 0, "_offset": 1}
     )
 
     assert result["rows_upserted"] == 1
@@ -121,10 +119,12 @@ def test_golden_chain_error_leg_malformed_payload_writes_nothing(
     # The producer's own payload with its ledger row garbled in transit.
     garbled = valid_payload | {"raw_row": "not a ledger row"}
     with pytest.raises((ValueError, ValidationError, LedgerRowRefusalError)):
-        writer.handle({**garbled, "_topic": TERMINAL_V1, "_partition": 0, "_offset": 1})
+        writer.handle(
+            {**garbled, "_topic": ACCEPTED_ROW, "_partition": 0, "_offset": 1}
+        )
 
     result = writer.handle(
-        {**valid_payload, "_topic": TERMINAL_V1, "_partition": 0, "_offset": 2}
+        {**valid_payload, "_topic": ACCEPTED_ROW, "_partition": 0, "_offset": 2}
     )
 
     assert result["rows_upserted"] == 1

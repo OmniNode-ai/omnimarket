@@ -9,22 +9,7 @@ summary: >-
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
-requirements:
-- id: clean-walk-runtime
-  statement: The existing clean VM effect starts through its declared runtime contract and reports its measured outcome.
-  acceptance:
-  - id: DoD1
-    statement: The canonical runtime invokes the walk handler and retains its receipt and VM cleanup result.
-- id: clean-walk-failed-status
-  statement: A walk whose outcome is failed ends the run as failed.
-  acceptance:
-  - id: DoD2
-    statement: The canonical runtime classifies a failed walk receipt as a failed run and the receipt serializes status failed.
-- id: req-omn19915-c30-c31-overlay-models
-  statement: The C30 and C31 probe nodes' overlay documents have typed models in omnimarket that their overlay files can be pinned to ahead of the nodes.
-  acceptance:
-  - id: AC4
-    statement: 'AC4: ModelC30ProbeOverlay and ModelC31ProbeOverlay validate the overlay documents of the C30 and C31 probe nodes and refuse malformed ones -- falsifier: tests/unit/models/test_c30_c31_probe_overlay_documents_omn19915.py fails collection or any of its tests fails'
+requirements: []
 evidence_requirements:
 - kind: tests
   description: Real local runtime and bus adapter, with the existing stub Tart transport and a successful receipt control.
@@ -54,6 +39,24 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_onboarding_clean_vm_walk/test_clean_vm_walk.py -q --no-cov -k test_failed_walk_is_a_failed_run_through_canonical_runtime
+    cwd: .
+- id: c30-c31-unit-bus-env
+  description: The focused tests of the two ticks' declared-broker delivery and of the two unit declarations and their rendered services; each fails on the branch base, where the units carry no bus environment and the ticks default to the emit-effect publisher.
+  source: manual
+  binds_ac:
+  - DoD3
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_c30_claude_code_plugin_probe_effect/test_probe_delivery_declared_broker.py tests/nodes/node_c31_local_dashboard_parity_probe_effect/test_probe_delivery_declared_broker.py tests/nodes/node_host_installer_registry_units/test_c30_c31_probe_bus_env.py -q --no-cov -p no:randomly
+    cwd: .
+- id: c30-c31-checks-green-at-source
+  description: Runs the relation-inventory test (it failed 3 of its tests while the inventory lacked the C30 node as a reader of delegation_events) together with the C30 and C31 node tests, including the two probe tests restored under names the canonical-file-shape ratchet accepts.
+  source: manual
+  binds_ac:
+  - DoD3
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/unit/scripts/test_application_relation_inventory.py tests/nodes/node_c30_claude_code_plugin_probe_effect tests/nodes/node_c31_local_dashboard_parity_probe_effect -q --no-cov -p no:randomly
     cwd: .
 - id: deploy-probe
   description: Hosted-runner source-artifact readback requires the published walk contract at the evaluated commit to match this checkout, bind ModelWalkReceipt to one published topic and keep both terminal topics in runtime_dispatch. This checks the source artifact; it does not claim the fix is installed on a host.
@@ -91,4 +94,43 @@ dod_evidence:
   - check_type: command
     check_value: |-
       uv run onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane ob-walk-1150 -- uv run --frozen pytest tests/nodes/node_onboarding_clean_vm_walk/test_clean_vm_walk.py -q --no-cov -k test_walk_runs_through_canonical_runtime
+    cwd: .
+- id: dod-omn19915-c30-c31-retired-labels
+  description: The contract retires DoD1, DoD2, AC4 and DoD3, which the live OMN-19915 ticket no longer carries, through supersedes_ac_binding; the retired items keep running their checks and this item binds no criterion the ticket carries.
+  source: manual
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_host_installer_registry_units/test_c30_c31_probe_bus_env.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+  supersedes_ac_binding:
+  - item: runtime-entry
+    label: DoD1
+    reason_kind: no_longer_applicable
+    reason: 'DoD1 was deleted from the live OMN-19915 ticket (read 2026-12-04T08:26:18Z), which now carries AC1 to AC3; its check keeps running under its own item'
+    retired_by: q-auto6954-0826
+    retired_at: '2026-12-04T09:10:00Z'
+  - item: failed-walk-status
+    label: DoD2
+    reason_kind: no_longer_applicable
+    reason: 'DoD2 was deleted from the live OMN-19915 ticket (read 2026-12-04T08:26:18Z), which now carries AC1 to AC3; its check keeps running under its own item'
+    retired_by: q-auto6954-0826
+    retired_at: '2026-12-04T09:10:00Z'
+  - item: dod-omn19915-c30-c31-overlay-models-tests
+    label: AC4
+    reason_kind: no_longer_applicable
+    reason: 'AC4 was deleted from the live OMN-19915 ticket (read 2026-12-04T08:26:18Z), which now carries AC1 to AC3; its check keeps running under its own item'
+    retired_by: q-auto6954-0826
+    retired_at: '2026-12-04T09:10:00Z'
+  - item: c30-c31-unit-bus-env
+    label: DoD3
+    reason_kind: no_longer_applicable
+    reason: 'DoD3 was deleted from the live OMN-19915 ticket (read 2026-12-04T08:26:18Z), which now carries AC1 to AC3; its check keeps running under its own item'
+    retired_by: q-auto6954-0826
+    retired_at: '2026-12-04T09:10:00Z'
+- id: dod-omn19915-c30-c31-rebased-head-tests
+  description: The C30 and C31 declared-broker delivery tests and the unit bus-environment test pass on the branch rebased onto the current dev head, where the prior head failed one hosted test shard on a base 41 commits behind.
+  source: manual
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_c30_claude_code_plugin_probe_effect/test_probe_delivery_declared_broker.py tests/nodes/node_c31_local_dashboard_parity_probe_effect/test_probe_delivery_declared_broker.py tests/nodes/node_host_installer_registry_units/test_c30_c31_probe_bus_env.py -q --no-cov -n 0 -p no:randomly
     cwd: .

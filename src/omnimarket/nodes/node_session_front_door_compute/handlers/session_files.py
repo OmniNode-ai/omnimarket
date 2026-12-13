@@ -20,6 +20,7 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from omnimarket.handlers.adapter_local_session_files import LocalSessionFiles
+from omnimarket.handlers.session_record_reader import SessionRecordReader
 from omnimarket.models.session_scope import ModelSessionScope
 from omnimarket.protocols.protocol_session_files import ProtocolSessionFiles
 
@@ -235,9 +236,19 @@ def init(
     return [f"wrote {folder / 'lanes.txt'}", f"SESSION_ENV={resolved}"], resolved
 
 
-def show(root: Path, lane: str, *, fs: ProtocolSessionFiles | None = None) -> list[str]:
+def show(
+    root: Path,
+    lane: str,
+    *,
+    fs: ProtocolSessionFiles | None = None,
+    record: SessionRecordReader | None = None,
+) -> list[str]:
     path = root / token("lane", lane) / "session.env"
     if not path.is_file():
+        if record is not None:
+            from_store = record.session_env(token("lane", lane))
+            if from_store is not None:
+                return from_store
         raise RefusedError(f"{path} is missing; run the session start first")
     return (fs or LocalSessionFiles()).read_text(path, encoding="utf-8").splitlines()
 
@@ -263,12 +274,19 @@ def read_lanes(
     return rows
 
 
-def lanes(root: Path, lane: str, state: str | None) -> list[str]:
-    return [
-        name
-        for name, st in read_lanes(root / token("lane", lane))
-        if state is None or state == st
-    ]
+def lanes(
+    root: Path,
+    lane: str,
+    state: str | None,
+    *,
+    record: SessionRecordReader | None = None,
+) -> list[str]:
+    folder = root / token("lane", lane)
+    if record is not None and not (folder / "lanes.txt").is_file():
+        rows = record.lanes(token("lane", lane))
+    else:
+        rows = read_lanes(folder)
+    return [name for name, st in rows if state is None or state == st]
 
 
 def boundary(root: Path, lane: str, digest: str) -> list[str]:

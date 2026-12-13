@@ -220,6 +220,37 @@ async def test_a_goal_free_session_takes_the_narrow_path_and_a_binding_re_attach
 
 
 @pytest.mark.integration
+async def test_a_runtime_failure_notice_writes_no_row() -> None:
+    """The notice the runtime posts on dod-verify-completed is declined, not retried."""
+    conn = await _connect_or_skip()
+    try:
+        await _setup(conn)
+        writer = GoalTraceProjectionWriter()
+        cast("Any", writer)._db = _ScopedConnectionAdapter(conn)
+        notice = {
+            "correlation_id": str(uuid4()),
+            "status": "failed",
+            "failure_class": "handler_error",
+            "failure_code": None,
+            "retryable": False,
+            "failure_reason": "node_dod_verify handler failed",
+            "origin_topic": "onex.cmd.omnimarket.dod-verify-start.v1",
+            "terminalized_at": T0.isoformat(),
+            "_event_type": "dod-verify-completed",
+            "_topic": "onex.evt.omnimarket.dod-verify-completed.v1",
+            "_partition": 0,
+            "_offset": 41,
+        }
+        result = await writer._project(writer.db, "topic", notice)
+        assert result["skipped"] == "runtime failure notice"
+        assert result["rows_upserted"] == 0
+        assert await _count(conn) == 0
+    finally:
+        await conn.execute(f"DROP SCHEMA IF EXISTS {_SCHEMA} CASCADE")
+        await conn.close()
+
+
+@pytest.mark.integration
 def test_the_adapter_reads_the_shared_dod_verdict_wire() -> None:
     from omnimarket.models.model_dod_verdict_wire import ModelDodVerdictWire
     from omnimarket.nodes.node_projection_dod_verdict.models import (

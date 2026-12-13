@@ -89,8 +89,8 @@ def fill(**changes) -> models.ModelIdleSlotFillResult:
 def test_free_slots_are_filled_from_the_tick_lines_in_pillar_order():
     result = fill()
     assert [(s["kind"], s["key"], s["model"]) for s in result.sends] == [
-        ("process-fix", "repo-private-data#812", "codex"),
-        ("cause-red", "repo-status:omnimarket", "codex"),
+        ("process-fix", "repo-private-data#812", "sonnet"),
+        ("cause-red", "repo-status:omnimarket", "sonnet"),
     ]
     first, second = result.sends
     assert first["lane"] == "fill-pf-drive-repo-private-data-812-20261018T2130Z"
@@ -169,8 +169,7 @@ def test_a_host_tick_repair_waits_for_a_free_launching_host_slot(slots, free, er
         "repo-private-data#812",
         "repo-status:omnimarket",
     ]
-    expected_model = "codex" if slots == 0 and free and error is None else "sonnet"
-    assert all("host" not in s and s["model"] == expected_model for s in result.sends)
+    assert all("host" not in s and s["model"] == "sonnet" for s in result.sends)
     assert result.skipped == [
         {
             "key": "repair:host-tick:minutes-watch",
@@ -209,11 +208,8 @@ def test_host_tick_repairs_take_no_more_than_the_launching_host_s_and_the_pool_s
     repairs = [s for s in result.sends if s["kind"] == "lab-repair"]
     assert len(repairs) == (1 if sweep == 0 else 0)
     assert all(s["host"] == "host-b" and s["model"] == "sonnet" for s in repairs)
-    assert [s["model"] for s in result.sends if s["kind"] != "lab-repair"] == [
-        "codex",
-        "codex",
-    ]
-    assert result.idle_after == 0
+    # no brief carries codexOk, so the two Codex slots of host-c take nothing and the lanes wait for Claude
+    assert [s["model"] for s in result.sends if s["kind"] != "lab-repair"] == []
 
 
 def test_the_sweep_s_planned_lanes_take_their_slots_first():
@@ -223,26 +219,31 @@ def test_the_sweep_s_planned_lanes_take_their_slots_first():
 
 
 def test_codex_lanes_go_to_codex_only_hosts_after_claude_slots():
-    """Historical case: the current policy spends Codex capacity first."""
-    result = fill(
-        hosts=[host("host-a", 1, 1), host("host-d", 0, 2)],
-        lines=[*headroom("host-a", "host-d"), PF_LINE, RED_LINE],
-        backlog=[
-            {
-                "kind": "experiment-design",
-                "key": "exp:cache-warm",
-                "title": "cache warm",
-                "repo": "omnimarket",
-            }
-        ],
+    """Codex capacity is spent only on an item whose brief carries codexOk, under a RULING that allows Codex (OMN-26214)."""
+    hosts = [host("host-a", 1, 1), host("host-d", 0, 2)]
+    experiment = {
+        "kind": "experiment-design",
+        "key": "exp:cache-warm",
+        "title": "cache warm",
+        "repo": "omnimarket",
+    }
+    lines = [*headroom("host-a", "host-d"), PF_LINE, RED_LINE]
+    refused = fill(hosts=hosts, lines=lines, backlog=[experiment])
+    assert {s["model"] for s in refused.sends} == {"sonnet"}
+    assert refused.codex_only_free == 2
+    admitted = fill(
+        hosts=hosts,
+        lines=lines,
+        backlog=[{**experiment, "codex_ok": True}],
+        codex_ruling_allows=True,
     )
-    assert [(s["key"], s["model"]) for s in result.sends] == [
-        ("repo-private-data#812", "codex"),
-        ("repo-status:omnimarket", "codex"),
-        ("exp:cache-warm", "codex"),
-    ]
-    assert result.codex_only_free == 2
-    assert result.idle_after == 0
+    assert [
+        (s["key"], s["model"]) for s in admitted.sends if s["key"].startswith("exp")
+    ] == [("exp:cache-warm", "codex")]
+    without_ruling = fill(
+        hosts=hosts, lines=lines, backlog=[{**experiment, "codex_ok": True}]
+    )
+    assert {s["model"] for s in without_ruling.sends} == {"sonnet"}
 
 
 def test_only_hosts_the_node_reported_free_and_read_count():
@@ -1007,10 +1008,9 @@ def _session_env(tmp_path: Path, ledger: Path | None = None) -> dict[str, str]:
 def test_default_sources_read_the_session_s_files_and_can_be_turned_off(tmp_path: Path):
     env = _session_env(tmp_path)
     src = handler.default_sources(FILL_NOW, env)
-    assert (
-        src.linear_snapshot
-        == tmp_path / ".claude_scratch" / "plans-today" / "linear-2026-10-19.json"
-    )
+    # OMN-26762: open launch work comes from the ticket service the overlay names, never a snapshot file.
+    assert src.linear_snapshot is None
+    assert src.tickets is not None
     assert (
         src.m4_carriers
         == tmp_path / ".local" / "state" / "omni" / "landing" / "m4-carriers.json"
@@ -1798,7 +1798,7 @@ def test_no_opus_quoted_requirement_is_not_a_pin(fence):
         ],
     )
     assert len(result.sends) == 1
-    assert result.sends[0]["model"] == "codex"
+    assert result.sends[0]["model"] == "sonnet"
     assert result.skipped == []
 
 
@@ -1845,10 +1845,8 @@ def test_retired_plugin_registry_environment_keeps_snapshot_sources(tmp_path):
     }
     source = handler.default_sources(FILL_NOW, env)
     assert source is not None
-    assert (
-        source.linear_snapshot
-        == root / ".claude_scratch/plans-today" / f"linear-{FILL_NOW[:10]}.json"
-    )
+    assert source.linear_snapshot is None
+    assert source.tickets is not None
     canonical = handler.default_sources(
         FILL_NOW, {**env, "ONEX_REGISTRY_ROOT": str(root)}
     )
@@ -1882,3 +1880,66 @@ def test_glm_queue_entries_preserve_the_existing_claude_reservation_accounting()
         pin_of=lambda _entry: None,
     )
     assert reserved == {"claude": 1, "codex": 0}
+
+
+def _claimed_fill(tmp: Path, claim):
+    (tmp / "backlog.json").write_text(json.dumps({"standing_tickets": STANDING}))
+    src = sources(
+        tmp,
+        [issue("OMN-102", "route GLM first for text", labels=("delegation",))],
+    )
+    found = (
+        handler.HandlerLabFill()
+        .handle(
+            models.ModelLabFillRequest(
+                FILL_NOW,
+                POOL3,
+                [FREE3],
+                None,
+                tmp / "state",
+                str(tmp / "backlog.json"),
+                stub_runner(tmp),
+                "orch-1",
+                sources=src,
+                claim=claim,
+            )
+        )
+        .found
+    )
+    path = tmp / "calls.jsonl"
+    return found, path.read_text().splitlines() if path.is_file() else []
+
+
+def test_lab_fill_coordination_a_refused_claim_sends_nothing_and_says_so(
+    tmp_path: Path,
+):
+    asked: list[str] = []
+
+    def refuse(key: str, holder: str, now: str) -> bool:
+        asked.append(key)
+        return False
+
+    found, calls = _claimed_fill(tmp_path, refuse)
+    assert asked
+    assert calls == []
+    assert any(f[1] == "lab-fill-claim" for f in found)
+
+
+def test_lab_fill_coordination_a_granted_claim_sends(tmp_path: Path):
+    _found, calls = _claimed_fill(tmp_path, lambda *_args: True)
+    assert calls
+
+
+def test_lab_fill_coordination_a_ticket_with_an_open_blocker_is_not_sent(
+    tmp_path: Path,
+):
+    free = issue("OMN-102", "route GLM first for text", labels=("delegation",))
+    held = {
+        **issue("OMN-103", "route GLM second for text", labels=("delegation",)),
+        "blocked_by": ["OMN-9"],
+    }
+    src = sources(tmp_path, [free, held])
+    found, lanes, _ = lab_fill(tmp_path, src)
+    assert any("OMN-102" in lane for lane in lanes)
+    assert not any("OMN-103" in lane for lane in lanes)
+    assert any("blocked-by-open-dependency" in f[2] for f in found), found
