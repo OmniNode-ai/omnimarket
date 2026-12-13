@@ -234,15 +234,15 @@ requirements:
       four prompts (two self-contained, two must-stay) through the handler. It finds four rows with the
       expected route and reason. A search of the store for each prompt''s text finds nothing.'
 - id: req-omn23413-ac62
-  statement: 'All eight AC6 rollback cases omnimarket#7681 added are bound to the hook-migration-rollback
+  statement: 'The nine rollback cases among the 17 tests omnimarket#7681 added are bound to the hook-migration-rollback
     contract item and run with the plugin bundle and the Claude CLI present, failing rather than skipping
     when either is missing (amendment 27).'
   acceptance:
   - id: AC62
-    statement: 'All eight AC6 rollback cases omnimarket#7681 added are bound to the hook-migration-rollback
+    statement: 'The nine rollback cases among the 17 tests omnimarket#7681 added are bound to the hook-migration-rollback
       contract item and run with the plugin bundle and the Claude CLI present, failing rather than skipping
       when either is missing. Evidence: tests/contracts/test_omn23413_rollback_cases_bound.py fails if the
-      item names fewer than the eight test ids; a recorded NUC run with ONEX_E2E_REQUIRE_COMPLETE=1 passes
+      item names fewer than the nine test ids; a recorded NUC run with ONEX_E2E_REQUIRE_COMPLETE=1 passes
       them, and fails without the bundle and without the Claude CLI.'
 - id: req-omn23413-ac63
   statement: 'omnimarket reads the default hook mask through its own constant, never an underscore name
@@ -786,10 +786,11 @@ dod_evidence:
       tests/e2e/test_setup_claude_hook_component.py::test_a_migration_whose_replacement_fails_its_recheck_keeps_the_earlier_plugin
       tests/e2e/test_setup_claude_hook_component.py::test_customer_repair_keeps_an_earlier_delegation_the_onex_plugin_cannot_replace
       tests/e2e/test_setup_claude_hook_component.py::test_customer_hook_component_retires_an_earlier_delegation
+      tests/e2e/test_setup_claude_hook_component.py::test_hook_repair_changes_nothing_when_the_delegation_bit_cannot_turn_on
       -q --no-cov -n 0 -p no:randomly
     cwd: .
 - id: dod-omn23413-ac62-rollback-cases-bound
-  description: The hook-migration-rollback item names all eight AC6 rollback cases omnimarket#7681 added.
+  description: The hook-migration-rollback item names the nine rollback cases among the tests omnimarket#7681 added.
   source: manual
   binds_ac:
   - AC62

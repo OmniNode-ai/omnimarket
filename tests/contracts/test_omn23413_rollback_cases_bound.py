@@ -1,7 +1,8 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""OMN-23413 AC62: the hook-migration-rollback item names all eight AC6 rollback
-cases omnimarket#7681 added, so none can drop out of the local Done gate."""
+"""OMN-23413 AC62: the hook-migration-rollback item names the nine rollback cases
+among the 17 tests omnimarket#7681 added, so none can drop out of the local Done
+gate."""
 
 from __future__ import annotations
 
@@ -20,6 +21,7 @@ _CASES = (
     "test_a_migration_whose_replacement_fails_its_recheck_keeps_the_earlier_plugin",
     "test_customer_repair_keeps_an_earlier_delegation_the_onex_plugin_cannot_replace",
     "test_customer_hook_component_retires_an_earlier_delegation",
+    "test_hook_repair_changes_nothing_when_the_delegation_bit_cannot_turn_on",
 )
 
 
@@ -43,7 +45,8 @@ def test_every_rollback_case_is_bound() -> None:
 
 
 def test_the_rollback_cases_fail_rather_than_skip() -> None:
-    assert "ONEX_E2E_REQUIRE_COMPLETE=1" in _rollback_check()
+    """The flag is the command's environment prefix, so pytest sees it."""
+    assert _rollback_check().split()[:2] == ["env", "ONEX_E2E_REQUIRE_COMPLETE=1"]
 
 
 def test_every_bound_case_exists() -> None:
