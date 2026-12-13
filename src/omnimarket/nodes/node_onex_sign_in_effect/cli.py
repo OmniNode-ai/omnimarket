@@ -97,6 +97,9 @@ _REPLACED_BY_LOGIN: Final = frozenset(
 )
 _RUN_LOGIN: Final[str] = "Not signed in. Run onex login first."
 _NEXT_SIGN_IN: Final[str] = "Run onex login to sign in."
+_NO_KEY_ON_STDIN: Final[str] = (
+    "no API key on stdin. Pipe it, e.g.: printf '%s' \"$ONXK\" | onex login --api-key-stdin"
+)
 
 
 #: `onex login` with no connection: the onex TUI's sentence, with the command;
@@ -467,10 +470,7 @@ def _key_sign_in(environment: ModelSignInEnvironment, *, api_key_stdin: bool) ->
     key = key_from_stdin(sys.stdin) if api_key_stdin else key_from_environment()
     if key is None:
         if api_key_stdin:
-            raise click.ClickException(
-                "no API key on stdin. Pipe it, e.g.: "
-                "printf '%s' \"$ONXK\" | onex login --api-key-stdin"
-            )
+            raise click.ClickException(_NO_KEY_ON_STDIN)
         return False
     try:
         tenant = sign_in_with_api_key(
