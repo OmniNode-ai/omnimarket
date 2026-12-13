@@ -118,7 +118,9 @@ class ScriptPreprSlot:
         )  # fmt: skip
 
     def read_ready(self, slot: int) -> bool:
-        status = self._http_status(f"http://127.0.0.1:{self._ready_ports[slot]}/ready")
+        status = self._http_status(
+            f"http://127.0.0.1:{self._ready_ports[slot]}/ready"  # url-authority-ok: loopback readiness probe of the slot on this host, port from the per-slot table; not a deployed endpoint
+        )
         return 200 <= status < 300
 
     def read_descriptor(self, slot: int) -> tuple[str, str]:
