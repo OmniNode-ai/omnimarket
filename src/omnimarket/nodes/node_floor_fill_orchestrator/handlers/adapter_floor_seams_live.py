@@ -33,6 +33,10 @@ from omnibase_spi.contracts.services import ModelLaneHostPoolRequest
 from omnibase_spi.protocols.lane import ProtocolFloorTicketStore, ProtocolLaneHostPool
 from pydantic import ValidationError
 
+from omnimarket.handlers.adapter_work_ledger_rows_reader import (
+    INTERPRETER_ENV,
+    SubprocessLedgerRowsReader,
+)
 from omnimarket.models.floor_fill import (
     ModelFloorEntryTicketVerdict,
     ModelFloorTaskPayloadVerdict,
@@ -80,6 +84,9 @@ _START_WHEN = re.compile(
     r"^[ \t]*(?:[-*][ \t]+)?\**Start when:\**[ \t]*(?P<rest>.*?)[ \t]*$",
     re.IGNORECASE,
 )
+
+
+LEDGER_COMMAND_ENV = INTERPRETER_ENV
 
 
 def _cause(error: BaseException) -> str:
@@ -395,10 +402,14 @@ def default_stop_facts(
     state_dir: Path,
     now: Callable[[], datetime],
     policy: ModelStopPolicy | None = None,
+    *,
+    ledger_environment: Mapping[str, str],
 ) -> Callable[[], LiveStopFacts]:
     """The open stops of the exception queue under ``state_dir`` (ledger HOLDs reconciled), the policy, the machine.
 
     ``policy`` is the stop policy the live settings supply; left ``None`` it is the ``andon_stop`` overlay's.
+    ``ledger_environment`` is the environment the ledger HOLD reader runs under (the process environment the binding site
+    passes, which the schedule's unit environment fills); without the ledger append command the read is unread naming that variable.
     """
 
     def read() -> LiveStopFacts:
@@ -409,10 +420,13 @@ def default_stop_facts(
             create_handler_open_stops,
         )
 
+        environment = ledger_environment
+        if not environment.get(LEDGER_COMMAND_ENV, "").strip():
+            raise FloorFillUnreadableError(f"unconfigured:{LEDGER_COMMAND_ENV}")
         moment = now()
-        opened = create_handler_open_stops().handle(
-            ModelOpenStopsRequest(state_dir=state_dir, now=moment)
-        )
+        opened = create_handler_open_stops(
+            SubprocessLedgerRowsReader(environment)
+        ).handle(ModelOpenStopsRequest(state_dir=state_dir, now=moment))
         return LiveStopFacts(
             stops=opened.stops,
             policy=policy if policy is not None else load_stop_policy(),

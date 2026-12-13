@@ -2,6 +2,8 @@ schema_version: 1.0.0
 ticket_id: OMN-26521
 title: The floor fill binds its live pool, brake, stop and ticket seams so it places lanes into free slots
 summary: 'The live profile of node_floor_fill_orchestrator binds its pool (the lane host pool snapshot), tickets (the floor-task ticket nodes over the Linear ticket store), brake and stop signal (the andon stop gate over the stop queue) to their live readers in build_live_handler_factory, where they were left None and answered unbound. A source that cannot be read answers UNKNOWN <source>-unread:<cause> and starts nothing, never an empty pool or an open brake. The live entry takes --check-live-binding, and the schedule installer refuses a live overlay that lacks a binding key.'
+delivers:
+- AC3
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -108,6 +110,15 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest src/omnimarket/nodes/node_floor_fill_orchestrator/tests/test_floor_fill_schedule_unit_environment.py -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn26521-stop-reader-names-ledger-command
+  description: 'The default stop and brake read of the live tick names ONEX_LEDGER_BUS_APPEND_COMMAND as the unread source when the unit environment lacks it, instead of the bare error type LedgerReadError the live tick printed (failing control: on the merge base default_stop_facts takes no ledger environment and the test fails).'
+  source: manual
+  binds_ac:
+  - AC3
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest src/omnimarket/nodes/node_floor_fill_orchestrator/tests/test_floor_fill_live_seam_binding.py -q -n 0 --no-cov -p no:cacheprovider -k default_stop_reader_without_ledger_command_names_it
     cwd: .
 - id: dod-omn26521-integration-proof
   description: the live seam tests run on a lab host at the pushed head; hosted CI cannot reach the lab, so only the local Done gate runs this unbound check

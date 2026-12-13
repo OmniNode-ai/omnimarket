@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 """The live profile binds all four seams to their live sources, so a tick over a recorded snapshot places lanes.
 
-The h051 tick printed ``UNKNOWN pool-unread:unbound:pool, brake-unread:unbound:brake, stop-signal-unread:unbound:stop-signal``
+The live tick on the fill host printed ``UNKNOWN pool-unread:unbound:pool, brake-unread:unbound:brake, stop-signal-unread:unbound:stop-signal``
 and exited 3 because ``build_live_handler_factory`` left the pool, tickets, brake and stop seams ``None`` and the entry
 never bound them. Each seam had a reader on its own side (``SnapshotFloorPool`` was proved over a fill tick by its own
 tests), and no test ran the live-bound fill.
@@ -534,3 +534,39 @@ def test_live_start_when_line_of_a_task_section_is_read_from_the_plan() -> None:
     assert _start_when(plan, "T1") == "Start when: piece 1 reads WORKING"
     assert _start_when(plan, "T2") is None
     assert _start_when(plan, "T9") is None
+
+
+def test_live_seam_read_failure_default_stop_reader_without_ledger_command_names_it(
+    tmp_path: Path,
+) -> None:
+    """The default stop read of a unit that carries no ledger append command names the variable, not a bare error type.
+
+    The live tick on the fill host printed ``brake-unread:andon-stops:LedgerReadError``: the unit environment lacked the command, and the
+    error type alone named no source. The refusal names ``ONEX_LEDGER_BUS_APPEND_COMMAND`` and holds the fill.
+    """
+    from omnimarket.nodes.node_floor_fill_orchestrator.handlers.adapter_floor_seams_live import (
+        LiveSeamSources,
+        default_stop_facts,
+    )
+    from omnimarket.nodes.node_floor_task_ticket_effect.adapters.adapter_inmemory_floor_ticket_store import (
+        InMemoryFloorTicketStore,
+    )
+
+    state_dir = tmp_path / "exception-queue"
+    state_dir.mkdir()
+    out, code, starter = _live_tick(
+        tmp_path,
+        sources=LiveSeamSources(
+            ticket_store=lambda: InMemoryFloorTicketStore(),
+            stop_facts=default_stop_facts(
+                state_dir, lambda: PINNED, ledger_environment={}
+            ),
+        ),
+    )
+    assert "brake-unread:andon-stops:unconfigured:ONEX_LEDGER_BUS_APPEND_COMMAND" in out
+    assert (
+        "stop-signal-unread:andon-stops:unconfigured:ONEX_LEDGER_BUS_APPEND_COMMAND"
+        in out
+    )
+    assert code == DEGRADED
+    assert starter.starts == []

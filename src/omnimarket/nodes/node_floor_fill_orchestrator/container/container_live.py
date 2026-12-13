@@ -13,6 +13,7 @@ hosts than ``brake_min_admitting_hosts`` admit a lane, read from the pool snapsh
 
 from __future__ import annotations
 
+import os
 from collections.abc import Callable, Sequence
 from datetime import datetime
 from pathlib import Path
@@ -215,7 +216,10 @@ def build_live_handler_factory(
                 )
             else:
                 stop_facts = default_stop_facts(
-                    Path(settings.andon_state_dir), now_utc, settings.stop_policy()
+                    Path(settings.andon_state_dir),
+                    now_utc,
+                    settings.stop_policy(),
+                    ledger_environment=os.environ,
                 )
         signals = LiveFloorStopSignals(stop_facts)
         lane_pool = _snapshot_lane_pool(settings, now_utc)
