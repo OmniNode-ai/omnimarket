@@ -148,6 +148,14 @@ dod_evidence:
         check_value: "uv run pytest tests/unit/nodes/node_pr_landing_decision_compute/test_landing_decision_bus_owner.py tests/unit/models/test_ci_red_bus_owner_of_row.py -q -p no:randomly --no-cov"
         cwd: "${OMNI_HOME}/omnimarket"
     binds_ac: ["AC3"]
+  - id: "dod-omn20730-s5b-snapshot-fills-bus-owners"
+    description: "AC3: the landing snapshot step fills bus_owners from the live owner claims of the claim projection, so decide_landing sends no worker to a pull request or cause the bus path owns; an unreadable projection fails the tick instead of reading as no owner."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_pr_landing_snapshot_effect/test_bus_owner_fill.py -q -p no:randomly --no-cov"
+        cwd: "${OMNI_HOME}/omnimarket"
+    binds_ac: ["AC3"]
   - id: "dod-omn20730-s5-integration-proof"
     description: >-
       On a lab host, at the pushed sha, the bus-owner deference tests run (hosted CI holds no lab bus, so only the local Done

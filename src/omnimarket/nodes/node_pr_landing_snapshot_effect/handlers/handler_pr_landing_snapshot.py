@@ -63,6 +63,7 @@ from omnimarket.nodes.node_pr_landing_snapshot_effect.models.model_snapshot_over
     ModelSnapshotOverlay,
 )
 from omnimarket.nodes.node_pr_landing_snapshot_effect.protocols.protocol_landing_snapshot import (
+    ProtocolLandingBusOwnerSource,
     ProtocolLandingControllerSource,
     ProtocolLandingFactsSource,
     ProtocolLandingSnapshotPublisher,
@@ -236,6 +237,7 @@ class HandlerPrLandingSnapshot:
         recorder: ProtocolLandingTickRecorder | None = None,
         publisher: ProtocolLandingSnapshotPublisher | None = None,
         controller_source: ProtocolLandingControllerSource | None = None,
+        bus_owner_source: ProtocolLandingBusOwnerSource | None = None,
         liveness_read: Callable[[UUID, str, str], ModelLandingLivenessFacts]
         | None = None,
     ) -> None:
@@ -253,6 +255,7 @@ class HandlerPrLandingSnapshot:
             InMemoryLandingSnapshotPublisher() if publisher is None else publisher
         )
         self._controller_source = controller_source
+        self._bus_owner_source = bus_owner_source
         self._liveness_read = liveness_read
 
     def _fill_liveness(
@@ -308,6 +311,30 @@ class HandlerPrLandingSnapshot:
                 request, EnumSnapshotFailureReason.WRITE_FACTS_UNREAD, str(exc)
             )
         filled, node_ids, run_ids = fill_write_facts(facts, write)
+        bus_source = self._bus_owner_source
+        if bus_source is not None:
+            try:
+                read_owners = bus_source.read_bus_owners(
+                    tuple(
+                        (repo, int(number))
+                        for repo, _, number in (p.pr.partition("#") for p in facts.prs)
+                    )
+                )
+            except SnapshotSourceError as exc:
+                return self._fail(
+                    request, EnumSnapshotFailureReason.BUS_OWNERS_UNREAD, str(exc)
+                )
+            held = {(o.repo, o.pr_number, o.owner_key) for o in filled.bus_owners}
+            filled = filled.model_copy(
+                update={
+                    "bus_owners": filled.bus_owners
+                    + tuple(
+                        o
+                        for o in read_owners
+                        if (o.repo, o.pr_number, o.owner_key) not in held
+                    )
+                }
+            )
         carry: ModelLandingControllerCarry | None = None
         if self._controller_source is not None:
             try:
@@ -334,6 +361,8 @@ class HandlerPrLandingSnapshot:
                 f"liveness read: {type(exc).__name__}: {str(exc)[:200]}",
             )
         provenance = f"{self._facts_source.name}+{self._write_source.name}"
+        if bus_source is not None:
+            provenance += f"+{bus_source.name}"
         if carry is not None and self._controller_source is not None:
             provenance += f"+{self._controller_source.name}"
         record = ModelLandingTickRecord(

@@ -50,6 +50,7 @@ from omnimarket.nodes.node_pr_landing_snapshot_effect.handlers.snapshot_errors i
     SnapshotSourceError,
 )
 from omnimarket.nodes.node_pr_landing_snapshot_effect.handlers.snapshot_sources import (
+    build_bus_owner_source,
     build_controller_source,
     build_snapshot_ports,
     resolve_path,
@@ -130,6 +131,7 @@ def run_once(
         recorder=recorder,
         publisher=publisher_,
         controller_source=controller,
+        bus_owner_source=build_bus_owner_source(overlay, now=now),
         liveness_read=liveness_read,
     ).handle(request)
     line: dict[str, object] = {

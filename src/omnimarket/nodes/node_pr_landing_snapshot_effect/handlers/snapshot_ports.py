@@ -8,6 +8,9 @@ from pydantic import BaseModel
 
 from omnimarket.models.landing_controller_carry import ModelLandingControllerCarry
 from omnimarket.models.landing_decision import ModelLandingFacts
+from omnimarket.nodes.node_pr_landing_decision_compute.models.model_landing_facts import (
+    ModelLandingBusOwner,
+)
 from omnimarket.nodes.node_pr_landing_snapshot_effect.handlers.snapshot_errors import (
     SnapshotSourceError,
 )
@@ -45,6 +48,20 @@ class InMemoryLandingWriteFactsSource:
             for pr, head in heads.items()
             if (pr, head) in self._facts
         }
+
+
+class InMemoryLandingBusOwnerSource:
+    """Bus owners as given, whatever PRs are asked for."""
+
+    name = "inmemory-bus-owners"
+
+    def __init__(self, owners: tuple[ModelLandingBusOwner, ...] = ()) -> None:
+        self._owners = owners
+
+    def read_bus_owners(
+        self, prs: tuple[tuple[str, int], ...]
+    ) -> tuple[ModelLandingBusOwner, ...]:
+        return self._owners
 
 
 class InMemoryLandingCarrySource:
@@ -85,6 +102,7 @@ class InMemoryLandingSnapshotPublisher:
 
 
 __all__: list[str] = [
+    "InMemoryLandingBusOwnerSource",
     "InMemoryLandingCarrySource",
     "InMemoryLandingFactsSource",
     "InMemoryLandingSnapshotPublisher",
