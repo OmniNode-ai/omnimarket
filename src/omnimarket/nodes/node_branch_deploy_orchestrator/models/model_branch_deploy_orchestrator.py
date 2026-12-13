@@ -10,6 +10,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from omnimarket.models.branch_deploy_slot import ModelBranchDeploySlotResult
 from omnimarket.models.host_install_state import (
     EnumHostInstallState,
     ModelHostInstallRecord,
@@ -27,6 +28,8 @@ class EnumBranchDeployPhase(StrEnum):
     ROLLBACK_COMMAND = "rollback_command"
     ROLLBACK_JOB = "rollback_job"
     ROLLBACK_PROBE = "rollback_probe"
+    # An omnimarket pull request head on a pre-PR slot: waiting for the slot effect's reading (OMN-24027).
+    SLOT = "slot"
     # A finished deploy's row: it stays stored and ignores every later result.
     DONE = "done"
 
@@ -99,6 +102,8 @@ class ModelBranchDeployCompleted(BaseModel):
     observed_sha: str = ""
     rollback_failures: int = 0
     detail: str = ""
+    #: What the pre-PR slot reported; set only when the head was routed to a slot, never for the dev lane.
+    slot: ModelBranchDeploySlotResult | None = None
 
 
 class ModelBranchDeployContext(BaseModel):

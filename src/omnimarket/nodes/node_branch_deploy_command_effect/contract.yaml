@@ -24,7 +24,7 @@ description: >
   today's command built around a pull request number, while the explicit tag_departure form carries sibling_tags, the
   sibling repos' dev tags the departure pins, instead of a pull request number. The
   detail is cut to the overlay bound. A pr-form deploy of a repository other than the deploy agent's build repository is refused
-  before anything is published, because the agent holds only that repository's clone and would reject the ref (OMN-26781).
+  before anything is published, because the agent holds only that repository's clone and would reject the ref (OMN-26781). A pr-form omnimarket head is the one exception: with the overlay's prepr_slot block it is brought up on a pre-PR slot through prepr_verify_lane.sh (--composed-omnimarket) and answered as status slotted with the slot descriptor; nothing is published and no dev tag is minted (OMN-26637).
 
 handler_routing:
   routing_strategy: payload_type_match
@@ -40,6 +40,13 @@ handler:
   module: omnimarket.nodes.node_branch_deploy_command_effect.handlers.handler_branch_deploy_command
   class: HandlerBranchDeployCommand
   input_model: omnimarket.nodes.node_branch_deploy_command_effect.models.model_branch_deploy_command.ModelBranchDeployCommandRequest
+
+# The slot handler is bound here so the canonical file shape check finds its module; this routes nothing.
+bound_handlers:
+  - operation: prepr_slot_bring_up
+    handler:
+      module: "omnimarket.nodes.node_branch_deploy_command_effect.handlers.handler_prepr_slot_script"
+      class: "HandlerPreprSlotScript"
 
 input_model:
   name: ModelBranchDeployCommandRequest

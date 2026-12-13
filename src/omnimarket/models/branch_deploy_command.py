@@ -151,8 +151,10 @@ class ModelBranchDeployCommandResult(BaseModel):
 
     correlation_id: UUID
     mode: Literal["deploy", "rollback"]
-    status: Literal["published", "refused", "failed"]
+    status: Literal["published", "refused", "failed", "slotted"]
     detail: str = ""
+    # Set only on status ``slotted`` (OMN-26637): the pre-PR slot descriptor JSON a pr-form omnimarket head came up on.
+    slot_descriptor: str = ""
     # Set only on a key mismatch refusal (OMN-24396): the one-way check values of both keys, never a key.
     signer_key_check: str = ""
     agent_key_check: str = ""

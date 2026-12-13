@@ -66,3 +66,12 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/test_omn23331_gateway_caller_lane.py -q -n 0 --no-cov
     cwd: .
+- id: dod-omn23331-ssh-read-failure-typed
+  description: A failed ssh read of the defect scan names its cause. Exit 255 (ssh itself failed) reads as auth-denied, host-key, refused, unresolvable or unreachable from stderr, else failed-255; any other exit stays rows-read-exit-N; a good read carries no error and a bad one carries the typed reason with no rows.
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_delegation_events_defect_scan_effect/test_events_source.py -q -n 0 --no-cov
+    cwd: .
