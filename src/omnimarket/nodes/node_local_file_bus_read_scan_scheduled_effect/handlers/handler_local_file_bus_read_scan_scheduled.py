@@ -39,6 +39,9 @@ _PACKAGED_BASELINE = (
     / "ratchet.txt"
 )
 
+# The checkout root: handlers/ -> node -> nodes -> omnimarket -> src -> root.
+_DEFAULT_ROOT = Path(__file__).resolve().parents[5]
+
 
 class HandlerLocalFileBusReadScanScheduled:
     """Gate on the schedule, run one scan, return the run event."""
@@ -46,7 +49,7 @@ class HandlerLocalFileBusReadScanScheduled:
     def __init__(
         self,
         *,
-        root: Path,
+        root: Path = _DEFAULT_ROOT,
         baseline: Path = _PACKAGED_BASELINE,
         gate: ScheduleGate | None = None,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
