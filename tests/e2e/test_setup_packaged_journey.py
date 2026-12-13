@@ -1562,12 +1562,15 @@ def test_one_package_uv_and_pipx(tmp_path: Path) -> None:
     assert ran.returncode == 0, ran.stdout + ran.stderr
     assert ran.stdout.startswith("onex version "), ran.stdout
 
-    # Both tools take Python 3.11 as their default here.
+    # Both tools take Python 3.11 as their default here. uv is read through the
+    # interpreter a new venv gets with no --python: uv python find with no
+    # request ignores UV_PYTHON and names the newest managed Python, which is
+    # 3.12 once the uv line above has installed one beside 3.11.
     default_env, default_home = home_env("defaults")
-    uv_default = _run([uv, "python", "find"], default_env, default_home)
-    assert Path(uv_default.stdout.strip()).resolve() == Path(python311).resolve(), (
-        uv_default.stdout + uv_default.stderr
-    )
+    uv_venv = tmp_path / "uv-default-venv"
+    uv_default = _run([uv, "venv", "-q", str(uv_venv)], default_env, default_home)
+    assert uv_default.returncode == 0, uv_default.stdout + uv_default.stderr
+    assert _ac3_python(uv_venv).startswith("3.11"), _ac3_python(uv_venv)
 
     # pipx, the line as written with the candidate's links added to its pip
     # arguments, once through each backend: pip writes the pip launcher, uv the
