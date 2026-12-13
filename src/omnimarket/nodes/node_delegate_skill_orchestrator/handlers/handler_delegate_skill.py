@@ -1121,11 +1121,37 @@ def _request_ticket_id(request: ModelDelegateSkillRequest) -> str | None:
     return value
 
 
+#: The delivery tag the workflow gateway stamps with the principal it authenticated for a command.
+GATEWAY_PRINCIPAL_TAG = "source_tenant_principal_id"
+
+
+def _delivery_principal_lane() -> str | None:
+    """The authenticated principal the gateway stamped on the bound delivery, as a lane; None when absent or not a lane token.
+
+    A gateway caller cannot name a lane (the delegate-skill payload schema allows four keys), so the principal the gateway
+    verified is the only attribution its runs have (OMN-23331).
+    """
+    delivery = current_dispatch_envelope()
+    if delivery is None:
+        return None
+    principal = delivery.metadata.tags.get(GATEWAY_PRINCIPAL_TAG)
+    if principal is None:
+        return None
+    lane = f"principal:{principal}"
+    if caller_lane_refusal(lane) is not None:
+        logger.warning(
+            "delegate-skill delivery principal is not a lane token: %s",
+            caller_lane_refusal(lane),
+        )
+        return None
+    return lane
+
+
 def _request_caller_lane(request: ModelDelegateSkillRequest) -> str | None:
-    """The lane the caller named in metadata, or None; never guess a lane."""
+    """The lane the caller named in metadata, else the delivery's authenticated principal, else None; never guess a lane."""
     value = request.metadata.get(DELEGATION_CALLER_LANE_METADATA_KEY)
     if value is None:
-        return None
+        return _delivery_principal_lane()
     refusal = caller_lane_refusal(value)
     if refusal is not None:
         logger.warning(
