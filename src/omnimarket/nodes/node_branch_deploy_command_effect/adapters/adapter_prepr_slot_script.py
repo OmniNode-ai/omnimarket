@@ -26,7 +26,7 @@ from omnimarket.nodes.node_branch_deploy_command_effect.overlay import (
 EXIT_SLOT_LOCK_CONTENDED = 8
 
 
-class AdapterPreprSlotScript:
+class HandlerPreprSlotScript:
     """Implements ProtocolPreprSlot by running the slot script the overlay names."""
 
     def __init__(self, overlay: ModelPreprSlotOverlay) -> None:

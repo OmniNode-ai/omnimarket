@@ -52,7 +52,7 @@ from omnimarket.nodes.node_branch_deploy_command_effect.adapters.adapter_agent_k
     AgentKeyCheckNodeReader,
 )
 from omnimarket.nodes.node_branch_deploy_command_effect.adapters.adapter_prepr_slot_script import (
-    AdapterPreprSlotScript,
+    HandlerPreprSlotScript,
 )
 from omnimarket.nodes.node_branch_deploy_command_effect.models.model_branch_deploy_command import (
     ModelBranchDeployCommandRequest,
@@ -154,7 +154,7 @@ class HandlerBranchDeployCommand:
     def _prepr_slot(self) -> ProtocolPreprSlot | None:
         """The injected slot port, else the one the overlay's ``prepr_slot`` block names, else None."""
         if self._configured_prepr_slot is None and self._overlay.prepr_slot is not None:
-            self._configured_prepr_slot = AdapterPreprSlotScript(
+            self._configured_prepr_slot = HandlerPreprSlotScript(
                 self._overlay.prepr_slot
             )
         return self._configured_prepr_slot

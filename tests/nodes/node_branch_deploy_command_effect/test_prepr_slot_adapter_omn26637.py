@@ -13,7 +13,7 @@ import pytest
 from omnibase_core.validators.no_unguarded_git_subprocess import scrub_git_location_env
 
 from omnimarket.nodes.node_branch_deploy_command_effect.adapters.adapter_prepr_slot_script import (
-    AdapterPreprSlotScript,
+    HandlerPreprSlotScript,
 )
 from omnimarket.nodes.node_branch_deploy_command_effect.overlay import (
     ModelPreprSlotOverlay,
@@ -89,7 +89,7 @@ async def test_first_slot_held_second_slot_answers_its_descriptor(
         'echo "{\\"slot\\": $2, \\"composed\\": \\"$6\\"}"\n',
     )
     overlay = _overlay(tmp_path, script, (1, 2))
-    reading = await AdapterPreprSlotScript(overlay).bring_up(
+    reading = await HandlerPreprSlotScript(overlay).bring_up(
         pr_number=7, head=_head(tmp_path), reason="r"
     )
     assert reading.status == "read"
@@ -99,7 +99,7 @@ async def test_first_slot_held_second_slot_answers_its_descriptor(
 
 async def test_every_slot_held_is_refused(tmp_path: Path) -> None:
     overlay = _overlay(tmp_path, _script(tmp_path, "exit 8\n"), (1, 2))
-    reading = await AdapterPreprSlotScript(overlay).bring_up(
+    reading = await HandlerPreprSlotScript(overlay).bring_up(
         pr_number=7, head=_head(tmp_path), reason="r"
     )
     assert reading.status == "refused"
@@ -108,7 +108,7 @@ async def test_every_slot_held_is_refused(tmp_path: Path) -> None:
 
 async def test_script_failure_is_refused_with_its_exit_code(tmp_path: Path) -> None:
     overlay = _overlay(tmp_path, _script(tmp_path, "echo boom >&2; exit 10\n"), (1,))
-    reading = await AdapterPreprSlotScript(overlay).bring_up(
+    reading = await HandlerPreprSlotScript(overlay).bring_up(
         pr_number=7, head=_head(tmp_path), reason="r"
     )
     assert reading.status == "refused"
@@ -118,7 +118,7 @@ async def test_script_failure_is_refused_with_its_exit_code(tmp_path: Path) -> N
 
 async def test_unknown_head_is_refused_before_the_script_runs(tmp_path: Path) -> None:
     overlay = _overlay(tmp_path, _script(tmp_path, "echo '{}'\n"), (1,))
-    reading = await AdapterPreprSlotScript(overlay).bring_up(
+    reading = await HandlerPreprSlotScript(overlay).bring_up(
         pr_number=7, head=HEAD_BEHIND, reason="r"
     )
     assert reading.status == "refused"
