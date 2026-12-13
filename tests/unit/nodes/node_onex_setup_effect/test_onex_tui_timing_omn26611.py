@@ -160,7 +160,9 @@ _TABS = ("config", "model", "delegation", "dashboard")
 
 
 class _Counting(HandlerOnexCommand):
-    """The real runner, counting the commands in flight."""
+    """The real runner, counting the commands in flight. The Docker status read
+    (stack status) is a separate onex run that fills the Docker line when it
+    lands (amendment 2), so it is not counted as the tab's own data."""
 
     def __init__(self) -> None:
         super().__init__()
@@ -181,6 +183,8 @@ class _Counting(HandlerOnexCommand):
     async def capture(
         self, argv: tuple[str, ...], stdin: str | None = None
     ) -> tuple[int, str, str]:
+        if argv[:2] == ("stack", "status"):
+            return await super().capture(argv, stdin)
         self.active += 1
         try:
             return await super().capture(argv, stdin)
@@ -224,8 +228,9 @@ async def _open_after_start_up(name: str) -> tuple[float, float]:
 @pytest.mark.usefixtures("_clean_install")
 @pytest.mark.parametrize("name", _TABS)
 async def test_a_tab_opens_in_under_one_second_after_start_up(name: str) -> None:
-    """AC1: shown and filled within 1 s of Enter. These times are also what AC5
-    records on a Mac (run with -s to print them)."""
+    """AC1 (amendment 2): shown, and filled with the tab's own reads, within 1 s
+    of Enter; the Docker status line fills when its separate read lands. These
+    times are also what AC5 records on a Mac (run with -s to print them)."""
     shown, settled = await _open_after_start_up(name)
     print(f"/{name:<10} shown {shown:5.2f}s  settled {settled:5.2f}s")
     assert shown < 1.0, f"/{name} showed after {shown:.2f}s"
