@@ -2252,6 +2252,10 @@ messages:
 # and code, and the test checks onex has them. Older entries name commands onex no
 # longer has in plain words, never as markers.
 changelog:
+  - version: "0.0.6"
+    summary: onex now installs the latest omnibase-infra release.
+    changes:
+      - "onex now installs omnibase-infra 0.38.102, the latest release."
   - version: "0.0.5"
     summary: Fixes for onex uninstall, on the latest OmniNode releases.
     changes:

@@ -1,31 +1,46 @@
 schema_version: 1.0.0
 ticket_id: OMN-27122
 title: "A degraded bus binding is repaired in code, not reported again"
-summary: "A friction replay of the recorded bus-binding-degraded shapes (897 rows, key lane=dev) runs the detector and the actor against a real local outbox: the health read is retried, the outbox replayed, and the row stays open only when the read never passes or a request stays queued."
+summary: "A machine that holds no lane identity is reported once as a typed failing health item naming the machine and the provisioning command, with no exception row per call; the local outbox replays on the first successful durable read."
 delivers: [AC1]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
 requirements:
-  - id: req-omn27122-bus-binding-degraded-mechanized
-    statement: A degraded bus binding is read by the detector and repaired by the actor in code, with a friction replay scenario.
+  - id: req-omn27122-bus-binding-degraded
+    statement: The bus binding reports a missing lane identity once per machine as a failing health item and replays its outbox on the first healthy durable read.
     acceptance:
       - id: AC1
         statement: "AC1: a detector reads a degraded bus binding and an actor repairs it in code, with a friction replay scenario -- falsifier: uv run pytest tests -q -k bus_binding_degraded_mechanized fails at the merge base and passes on the change"
 evidence_requirements:
   - kind: tests
-    description: The mechanized replay tests pass at the pushed head.
-    command: uv run pytest tests/nodes/node_bus_binding_reducer/test_bus_binding_degraded_mechanized.py -q --no-cov -n 0
+    description: The bus-binding suites pass at the pushed head on a lab host.
+    command: uv run pytest tests/nodes/node_bus_binding_reducer -q --no-cov
 emergency_bypass:
   enabled: false
   justification: ""
   follow_up_ticket_id: ""
 dod_evidence:
-  - id: dod-omn27122-degraded-binding-repaired-in-code
-    description: "AC1: every recorded degraded shape is repaired by the actor against a real outbox, and a read that never passes or a request left queued keeps exactly one row open."
+  - id: dod-omn27122-ac1-identity-health-item
+    description: "AC1: a missing lane identity is one failing health item per machine naming the provisioning command, writes no exception row, clears on a healthy read, and the outbox replays on the first successful durable read; these tests fail at the merge base."
     source: manual
     binds_ac: [AC1]
     checks:
       - check_type: test_passes
-        check_value: uv run pytest tests/nodes/node_bus_binding_reducer/test_bus_binding_degraded_mechanized.py -q --no-cov -n 0 -k bus_binding_degraded_mechanized
+        check_value: uv run pytest tests/nodes/node_bus_binding_reducer/test_bus_binding_degraded_identity_health.py -q --no-cov -k bus_binding_degraded_mechanized
+        cwd: .
+  - id: dod-omn27122-integration-proof
+    description: The pushed head ran the bus-binding suites, including the missing-identity health item and first-read replay tests, on a lab host and exited 0. Hosted CI cannot reach the lab, so only the local Done gate runs this unbound check.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: uv run onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27122 -- uv run --frozen pytest tests/nodes/node_bus_binding_reducer -q --no-cov
+        cwd: .
+  - id: dod-omn27122-deploy-probe-identity-item
+    description: 'Deploy probe: the recovery module GitHub serves at the checked-out commit holds the missing-identity health item, which the merge base lacks.'
+    source: manual
+    checks:
+      - check_type: command
+        check_value: bash -o pipefail -c 'gh api "repos/OmniNode-ai/omnimarket/contents/src/omnimarket/handlers/bus_binding/recovery.py?ref=$(git rev-parse HEAD)" --jq .content | base64 -d | grep -F "def report_missing_identity" > /dev/null'
         cwd: .

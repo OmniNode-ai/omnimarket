@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "onex_version": "0.0.5",
+  "onex_version": "0.0.6",
   "commands": [
     {
       "name": "/config",
@@ -391,6 +391,13 @@
     }
   ],
   "changelog": [
+    {
+      "version": "0.0.6",
+      "summary": "onex now installs the latest omnibase-infra release.",
+      "changes": [
+        "onex now installs omnibase-infra 0.38.102, the latest release."
+      ]
+    },
     {
       "version": "0.0.5",
       "summary": "Fixes for onex uninstall, on the latest OmniNode releases.",

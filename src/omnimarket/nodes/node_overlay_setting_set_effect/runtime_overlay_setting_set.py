@@ -163,6 +163,8 @@ async def _run(
         topic=contract["snapshot_read"]["topic"],
         group_prefix=contract["config"]["group_prefix"],
         window_s=read_window_s or float(contract["config"]["read_window_s"]),
+        idle_stop_s=float(contract["config"]["read_idle_stop_s"]),
+        max_window_s=float(contract["config"]["read_max_window_s"]),
     )
     config = contract["config"]
     replies = _Replies()
