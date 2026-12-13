@@ -82,7 +82,6 @@ RECENT_DELEGATIONS_SQL = """
       (d.tokens_input + d.tokens_output) AS tokens,
       s.savings_method AS savings_method,
       d.data_source    AS data_source,
-      s.savings_method AS savings_method,
       d.timestamp      AS occurred_at
     FROM delegation_events d
     LEFT JOIN LATERAL (
@@ -193,9 +192,6 @@ class AnalyticsTenantProjectionReader:
                 tokens=int(r.get("tokens") or 0),
                 savings_method=str(r.get("savings_method") or "unrecorded"),
                 data_source=str(r.get("data_source") or "real"),
-                savings_method=(
-                    str(r["savings_method"]) if r.get("savings_method") else None
-                ),
                 occurred_at=_when(r.get("occurred_at")),
             )
             for r in rows
