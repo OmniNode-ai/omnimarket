@@ -2531,8 +2531,8 @@ units:
     interpreter_candidates:
       - /opt/homebrew/bin/python3.13
       - /usr/local/bin/python3.13
-    module: omnimarket.nodes.node_session_round_effect
-    entry_file: src/omnimarket/nodes/node_session_round_effect/__main__.py
+    module: omnimarket.nodes.node_session_round_effect.runtime_session_round
+    entry_file: src/omnimarket/nodes/node_session_round_effect/runtime_session_round.py
     probe_argv: ["--probe"]
     project_path_override:
       request_field: project_path
@@ -2560,8 +2560,8 @@ units:
     interpreter_candidates:
       - /opt/homebrew/bin/python3.13
       - /usr/local/bin/python3.13
-    module: omnimarket.nodes.node_session_round_effect
-    entry_file: src/omnimarket/nodes/node_session_round_effect/__main__.py
+    module: omnimarket.nodes.node_session_round_effect.runtime_session_round
+    entry_file: src/omnimarket/nodes/node_session_round_effect/runtime_session_round.py
     probe_argv: ["--probe"]
     project_path_override:
       request_field: project_path
@@ -2589,8 +2589,8 @@ units:
     interpreter_candidates:
       - /opt/homebrew/bin/python3.13
       - /usr/local/bin/python3.13
-    module: omnimarket.nodes.node_session_round_effect
-    entry_file: src/omnimarket/nodes/node_session_round_effect/__main__.py
+    module: omnimarket.nodes.node_session_round_effect.runtime_session_round
+    entry_file: src/omnimarket/nodes/node_session_round_effect/runtime_session_round.py
     probe_argv: ["--probe"]
     project_path_override:
       request_field: project_path
@@ -2618,8 +2618,8 @@ units:
     interpreter_candidates:
       - /opt/homebrew/bin/python3.13
       - /usr/local/bin/python3.13
-    module: omnimarket.nodes.node_session_round_effect
-    entry_file: src/omnimarket/nodes/node_session_round_effect/__main__.py
+    module: omnimarket.nodes.node_session_round_effect.runtime_session_round
+    entry_file: src/omnimarket/nodes/node_session_round_effect/runtime_session_round.py
     probe_argv: ["--probe"]
     project_path_override:
       request_field: project_path

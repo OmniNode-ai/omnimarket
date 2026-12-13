@@ -159,7 +159,7 @@ def test_the_agent_command_exits_75_under_a_live_holder_and_runs_without_one(
     command = [
         sys.executable,
         "-m",
-        "omnimarket.nodes.node_session_round_effect",
+        "omnimarket.nodes.node_session_round_effect.runtime_session_round",
         "--omni-home",
         str(tmp_path),
         "--state-dir",
@@ -194,7 +194,7 @@ def test_the_probe_checks_inputs_and_runs_nothing(tmp_path: Path) -> None:
     command = [
         sys.executable,
         "-m",
-        "omnimarket.nodes.node_session_round_effect",
+        "omnimarket.nodes.node_session_round_effect.runtime_session_round",
         "--state-dir",
         str(tmp_path / "state"),
         "--probe",

@@ -23,8 +23,8 @@ from tests.nodes.node_host_installer_registry_units.test_log_directory import (
 
 pytestmark = pytest.mark.unit
 
-ENTRY = "src/omnimarket/nodes/node_session_round_effect/__main__.py"
-MODULE = "omnimarket.nodes.node_session_round_effect"
+ENTRY = "src/omnimarket/nodes/node_session_round_effect/runtime_session_round.py"
+MODULE = "omnimarket.nodes.node_session_round_effect.runtime_session_round"
 # unit -> (cadence in seconds, the workflow script the round's prompt runs)
 ROUNDS = {
     "round-fill": (900, "fill-tick.js"),

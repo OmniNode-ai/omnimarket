@@ -83,6 +83,9 @@ descriptor:
 
 runtime_dispatch:
   external_trigger: "Claude Code hooks and the onex-access-mode CLI invoke the detector locally with session facts."
+  on_demand:
+    command: "the Claude Code hook entry runtime_operator_hook_cli, run by the hook with session facts"
+    owner: OmniNode Platform Team
 
 event_bus:
   subscribe_topics: []

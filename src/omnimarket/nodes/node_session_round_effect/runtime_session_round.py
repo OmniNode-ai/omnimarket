@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""Start one orchestrator round: ``python -m omnimarket.nodes.node_session_round_effect``.
+"""Start one orchestrator round: ``python -m omnimarket.nodes.node_session_round_effect.runtime_session_round``.
 
 Run by a round's launchd agent (node_host_installer_registry_units renders it with
 ``--omni-home <registry root> --state-dir <heartbeat directory>``). The unit's environment names

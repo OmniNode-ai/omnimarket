@@ -53,5 +53,8 @@ event_bus:
   publish_topics: []
 runtime_dispatch:
   external_trigger: Direct Python invocation with the parsed records of one finished lane run.
+  on_demand:
+    command: "a direct call of the converter handler with the parsed records of one finished lane run"
+    owner: OmniNode Platform Team
 metadata:
   transport_type: local

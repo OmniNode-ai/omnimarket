@@ -43,6 +43,9 @@ output_model:
 
 runtime_dispatch:
   external_trigger: true
+  on_demand:
+    command: "python -m omnimarket.nodes.node_session_round_effect.runtime_session_round, run by the round's host timer unit"
+    owner: OmniNode Platform Team
 
 event_bus:
   subscribe_topics: []
