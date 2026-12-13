@@ -17,7 +17,6 @@ from urllib.parse import parse_qs
 
 import yaml
 
-from omnimarket.handlers.node_overlay_reader import NodeOverlayNotFoundError
 from omnimarket.models.model_gateway_tenant import (
     ModelTenantBinding,
 )
@@ -36,6 +35,7 @@ from omnimarket.nodes.node_gateway_command_door_effect.models.model_command_door
     ModelDoorResponse,
 )
 from omnimarket.nodes.node_gateway_command_door_effect.overlay import (
+    ModelCommandDoorDefaults,
     ModelCommandDoorOverlay,
     load_overlay,
 )
@@ -202,6 +202,11 @@ class CommandDoorApp:
 
 
 class UnconfiguredApp:
+    """Answers 503 until the settings store holds claims and tenants; carries the contract defaults it would run on."""
+
+    def __init__(self, defaults: ModelCommandDoorDefaults) -> None:
+        self.defaults = defaults
+
     async def __call__(self, scope: _Scope, receive: _Receive, send: _Send) -> None:
         if scope["type"] == "lifespan":
             while True:
@@ -222,11 +227,11 @@ def create_app(
     bindings: ProtocolTenantBindings | None = None,
     environ: dict[str, str] | None = None,
 ) -> CommandDoorApp | UnconfiguredApp:
-    """The factory the contract's `http_mount` names; with no arguments everything comes from the overlay."""
-    try:
-        loaded = overlay or load_overlay(environ)
-    except NodeOverlayNotFoundError:
-        return UnconfiguredApp()
+    """The factory the contract's `http_mount` names; with no arguments the settings store, then a pinned file, then the contract's defaults answer."""
+    defaults = ModelCommandDoorDefaults.from_contract()
+    loaded = overlay or load_overlay(environ, default=defaults)
+    if isinstance(loaded, ModelCommandDoorDefaults):
+        return UnconfiguredApp(loaded)
     prefix, ceiling = mount_ceiling()
     resolved_bindings: ProtocolTenantBindings = (
         bindings if bindings is not None else OverlayBindings(loaded)

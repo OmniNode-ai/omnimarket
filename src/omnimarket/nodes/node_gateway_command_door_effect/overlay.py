@@ -11,12 +11,16 @@ from __future__ import annotations
 import os
 from collections.abc import Mapping
 from pathlib import Path
+from typing import overload
 
 import yaml
 from omnibase_spi.protocols.storage import ProtocolOverlayStore
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from omnimarket.handlers.node_overlay_reader import load_structured_overlay
+from omnimarket.handlers.node_overlay_reader import (
+    NodeOverlayNotFoundError,
+    load_structured_overlay,
+)
 from omnimarket.handlers.overlay_store.store_wiring import (
     KIND_INPUT,
     build_overlay_store,
@@ -51,6 +55,18 @@ class ModelCommandLimits(BaseModel):
     allowed_kinds: tuple[str, ...] = Field(min_length=1)
 
 
+class ModelCommandDoorDefaults(BaseModel):
+    """What the door runs on when no overlay document exists: the contract's own default limits, no tenants, no claims."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    limits: ModelCommandLimits
+
+    @classmethod
+    def from_contract(cls) -> ModelCommandDoorDefaults:
+        return cls(limits=ModelCommandLimits.model_validate(contract_limits()))
+
+
 class ModelCommandDoorOverlay(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -76,28 +92,56 @@ class ModelCommandDoorOverlay(BaseModel):
         return self
 
 
+@overload
 def load_overlay(
     environ: Mapping[str, str] | None = None,
     *,
     explicit: object | None = None,
     store: ProtocolOverlayStore | None = None,
-) -> ModelCommandDoorOverlay:
+    default: None = None,
+) -> ModelCommandDoorOverlay: ...
+
+
+@overload
+def load_overlay(
+    environ: Mapping[str, str] | None = None,
+    *,
+    explicit: object | None = None,
+    store: ProtocolOverlayStore | None = None,
+    default: ModelCommandDoorDefaults,
+) -> ModelCommandDoorOverlay | ModelCommandDoorDefaults: ...
+
+
+def load_overlay(
+    environ: Mapping[str, str] | None = None,
+    *,
+    explicit: object | None = None,
+    store: ProtocolOverlayStore | None = None,
+    default: ModelCommandDoorDefaults | None = None,
+) -> ModelCommandDoorOverlay | ModelCommandDoorDefaults:
+    """The overlay document when one exists; ``default`` when none does (a document that exists but is invalid still refuses)."""
     env = os.environ if environ is None else environ
     if store is None and env.get(KIND_INPUT, "").strip():
         store = build_overlay_store(env)
-    return load_structured_overlay(
-        NODE_NAME,
-        ModelCommandDoorOverlay,
-        environ,
-        explicit=explicit,
-        file_env=OVERLAY_FILE_ENV,
-        store=store,
-    )
+    try:
+        return load_structured_overlay(
+            NODE_NAME,
+            ModelCommandDoorOverlay,
+            environ,
+            explicit=explicit,
+            file_env=OVERLAY_FILE_ENV,
+            store=store,
+        )
+    except NodeOverlayNotFoundError:
+        if default is None:
+            raise
+        return default
 
 
 __all__ = [
     "NODE_NAME",
     "OVERLAY_FILE_ENV",
+    "ModelCommandDoorDefaults",
     "ModelCommandDoorOverlay",
     "ModelCommandLimits",
     "contract_limits",

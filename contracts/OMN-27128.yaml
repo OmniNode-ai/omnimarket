@@ -56,3 +56,11 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/nodes/node_gateway_command_door_effect/test_settings_contract_defaults.py -q --no-cov"
         cwd: "."
+  - id: "dod-omn27128-factory-runs-on-contract-defaults"
+    description: "With no overlay document the app factory takes its limits from the contract's declared defaults and answers 503 without a tenant registry; the http-mount overlay check needs no overlay file for the node."
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_gateway_command_door_effect/test_settings_contract_defaults.py -k 'contract_defaults or http_mount_check' -q --no-cov"
+        cwd: "."
