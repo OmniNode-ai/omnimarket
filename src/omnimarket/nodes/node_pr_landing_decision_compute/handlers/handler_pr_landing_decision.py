@@ -788,6 +788,8 @@ def _try_dispatch(
     repo = repo_of(subject)
     if repo in t.draining or t.held(repo, subject) or subject in t.leases:
         return False
+    if _bus_owned(t, subject):
+        return False
     if t.facts.load1 > policy.load_pause_threshold:
         return False
     if len(t.leases) >= policy.max_workers:
@@ -1203,6 +1205,13 @@ def _blocks(t: _Tick, rec: ModelLandingCauseRecord) -> bool:
         if p.head_sha != m.head_sha:
             return False
     return True
+
+
+def _bus_owned(t: _Tick, subject: str) -> bool:
+    """Owned by the red-CI bus path: a member PR it claimed, or the cause its owner key names."""
+    return any(
+        subject in (f"{o.repo}#{o.pr_number}", o.owner_key) for o in t.facts.bus_owners
+    )
 
 
 def _owned(t: _Tick, rec: ModelLandingCauseRecord) -> bool:
@@ -1643,6 +1652,8 @@ def _try_dispatch_cause(t: _Tick, rec: ModelLandingCauseRecord) -> bool:
     policy = t.facts.policy
     key = rec.key
     if key in t.leases or _parked(t, rec) or _active(t, rec) or _owned(t, rec):
+        return False
+    if _bus_owned(t, key):
         return False
     if rec.repo in t.draining or t.held(rec.repo):
         return False
