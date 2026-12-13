@@ -1,0 +1,66 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# ONEX Node Contract - Queue Backfill Effect
+#
+# Effect half of the queue backfill: runs the compute over the facts the fill read and
+# appends its lines to the session queue file when the file holds no queued line.
+name: "node_queue_backfill_effect"
+contract_name: "node_queue_backfill_effect"
+node_name: "node_queue_backfill_effect"
+contract_version:
+  major: 0
+  minor: 1
+  patch: 0
+node_version: "0.1.0"
+node_type: "EFFECT_GENERIC"
+lifecycle: experimental
+runtime_profiles: []
+description: >-
+  When the session queue file holds no queued line, runs the queue backfill compute over the
+  facts of the fill and appends each derived line; a non-empty queue is left untouched. Returns
+  the lines the fill prints in place of QUEUE-EMPTY (typed unread lines when a source was unread).
+input_model:
+  name: "ModelQueueBackfillAppendRequest"
+  module: "omnimarket.nodes.node_queue_backfill_effect.models.model_queue_backfill_append"
+  description: "The queue file path and the facts the fill read from each source."
+output_model:
+  name: "ModelQueueBackfillAppendResult"
+  module: "omnimarket.nodes.node_queue_backfill_effect.models.model_queue_backfill_append"
+  description: "The count appended and the lines to print."
+handler:
+  module: "omnimarket.nodes.node_queue_backfill_effect.handlers.handler_queue_backfill_append"
+  class: "HandlerQueueBackfillAppend"
+  input_model: "omnimarket.nodes.node_queue_backfill_effect.models.model_queue_backfill_append.ModelQueueBackfillAppendRequest"
+  output_model: "omnimarket.nodes.node_queue_backfill_effect.models.model_queue_backfill_append.ModelQueueBackfillAppendResult"
+handler_routing:
+  routing_strategy: "operation_match"
+  default_handler: "omnimarket.nodes.node_queue_backfill_effect.handlers.handler_queue_backfill_append:HandlerQueueBackfillAppendAppend"
+  handlers:
+    - operation: "derive_queue_backfill_lines"
+      handler:
+        name: "HandlerQueueBackfillAppend"
+        module: "omnimarket.nodes.node_queue_backfill_effect.handlers.handler_queue_backfill_append"
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+runtime_dispatch:
+  external_trigger: "Direct Python invocation by the queue backfill effect from the fill's empty-queue branch."
+descriptor:
+  node_archetype: effect
+  purity: effectful
+  side_effects:
+    - appends typed lines to the session queue file the caller names, only when it holds no queued line
+  runtime_profiles: []
+  idempotent: true
+  timeout_ms: 2000
+replay:
+  requires_validator_version: true
+  timestamp_authority: ingest_sequence
+  deterministic: true
+metadata:
+  transport_type: local
+  description: "Appends derived queue lines to the session queue file."
+  author: "OmniNode Team"
+  license: "MIT"
+  created: "2026-12-13"
+  tags: ['effect', 'queue-backfill']
