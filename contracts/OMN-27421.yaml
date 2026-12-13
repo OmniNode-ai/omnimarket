@@ -7,7 +7,7 @@ summary: >-
   The set command's live read listened for one fixed window on a topic a fresh consumer group replays from the earliest
   offset, and ended before the newest record, so it read a host table record days old and refused the set as stale. The
   read now stays open until the topic goes quiet, bounded by a maximum, both declared in the node contract.
-delivers: []
+delivers: [AC27421002]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -18,6 +18,12 @@ requirements:
     acceptance:
       - id: "AC27421001"
         statement: "AC27421001: the set command's live read reaches a fresh record delivered after the fixed window -- falsifier: uv run pytest on test_setting_set_live_read_reaches_the_newest_record fails at the merge base and passes on the fix"
+  - id: "req-omn27421-seed-write-ceiling-declared"
+    statement: >-
+      The seed's wait for the store to show a written record is bounded by a ceiling and a poll interval the node contract declares.
+    acceptance:
+      - id: "AC27421002"
+        statement: "AC27421002: the seed write waits for the store's record inside the contract's write_agree_wait_s and refuses naming the overlay at the ceiling -- falsifier: uv run pytest tests/unit/handlers/settings/test_seed_write_wait_declared.py fails at the merge base and passes on the change"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -43,4 +49,15 @@ dod_evidence:
     checks:
       - check_type: "command"
         check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-27421 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_overlay_setting_set -q --no-cov"
+        cwd: "."
+  - id: "dod-omn27421-seed-write-wait-declared"
+    description: >-
+      The seed's write waits for the store to show its record inside write_agree_wait_s and polls at write_agree_poll_s, both
+      declared in the node contract; a store that never agrees ends the wait at the ceiling with a refusal naming the overlay.
+    source: "manual"
+    execution_scope: "hosted_and_local"
+    binds_ac: ["AC27421002"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/handlers/settings/test_seed_write_wait_declared.py -q --no-cov -n 0"
         cwd: "."

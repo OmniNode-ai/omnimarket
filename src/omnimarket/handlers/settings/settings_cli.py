@@ -63,6 +63,9 @@ from omnimarket.nodes.node_overlay_setting_set_effect.models.model_settable_sett
     ModelSettableSetting,
 )
 from omnimarket.nodes.node_overlay_setting_set_effect.runtime_overlay_setting_set import (
+    _contract,
+)
+from omnimarket.nodes.node_overlay_setting_set_effect.runtime_overlay_setting_set import (
     main as _set_main,
 )
 
@@ -74,7 +77,6 @@ _SET_NODE = "node_overlay_setting_set_effect"
 PROVISION_NODE = "node_settings_store_provision_effect"
 PROVISION_BOOTSTRAP_KEY = "bootstrap_file"
 SEED_ACTOR = "onex-settings-seed"
-SEED_AGREE_WAIT_S = 30.0
 
 
 def _declared() -> tuple[ModelSettableSetting, ...]:
@@ -408,6 +410,10 @@ def _live_seed_write(
     if injected is not None:
         return injected
     open_bus, loaded_topic = wiring
+    # The ceiling and the poll are the node contract's own settings, never a constant here.
+    config = _contract()["config"]
+    agree_wait_s = float(config["write_agree_wait_s"])
+    agree_poll_s = float(config["write_agree_poll_s"])
 
     async def write(record: Mapping[str, JsonValue]) -> None:
         async with open_bus() as bus:
@@ -417,13 +423,18 @@ def _live_seed_write(
                 json.dumps(record).encode("utf-8"),
             )
         loop = asyncio.get_running_loop()
-        deadline = loop.time() + SEED_AGREE_WAIT_S
-        while loop.time() < deadline:
+        deadline = loop.time() + agree_wait_s
+        while True:
             await _refresh(table)
             current = await table.read_current(str(record["overlay_id"]))
             if current is not None and current.get("digest") == record["digest"]:
                 return
-            await asyncio.sleep(1.0)
+            if loop.time() >= deadline:
+                raise click.ClickException(
+                    f"{record['overlay_id']}: the store did not show the written record within "
+                    f"{agree_wait_s:.0f}s; the write was published and the store may still apply it"
+                )
+            await asyncio.sleep(agree_poll_s)
 
     return write
 
