@@ -117,6 +117,8 @@ class ModelLinearSnapshotRequest(BaseModel):
     backoff_budget_s: float = Field(default=1500.0, ge=0)
     #: A refused read keeps the last good snapshot and exits 0 while it is younger than this; older is a failure.
     max_stale_s: int = Field(default=21600, ge=0)
+    #: A read with a page that failed keeps the last good file this long (two days, so yesterday's file serves today).
+    max_stale_page_s: int = Field(default=172800, ge=0)
     #: The open list is rebuilt by a full read once this old, so a deleted or archived issue cannot linger.
     full_read_every_s: int = Field(default=86400, ge=1)
     #: Each incremental read starts this far before the last good read, so an update racing it is read twice, never missed.
