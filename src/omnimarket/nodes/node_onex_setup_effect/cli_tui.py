@@ -238,6 +238,7 @@ from omnimarket.nodes.node_onex_setup_effect.doctor_page import (
     render_doctor_page,
 )
 from omnimarket.nodes.node_onex_setup_effect.handlers.handler_onex_command import (
+    SEPARATE_RUNS,
     HandlerOnexCommand,
     stop_and_reap_running,
     stop_running,
@@ -10770,18 +10771,25 @@ class OnexTui(ToastApp):
         self.sync_gate()
         # A sign-out in another window, or a deleted sign-in, is noticed here too.
         self.set_interval(_GATE_SECONDS, self._watch_gate)
-        self.run_worker(self._refresh_status(), exclusive=True, group="status")
-        # The model catalogue loads in a thread now the screen is up (see _lazy).
-        self.run_worker(_preload, thread=True, group="preload")
-        self._warming = asyncio.create_task(self.load_selection())
-        # A failed start-up read is read again by the first tab; never unretrieved.
-        self._warming.add_done_callback(lambda t: t.cancelled() or t.exception())
-        if self._own_runner:
-            # Only the real CLI is slow to start; a given runner is read on demand.
-            self._dashboard_warm = asyncio.create_task(self._read_dashboard())
-            self._dashboard_warm.add_done_callback(
-                lambda t: t.cancelled() or t.exception()
-            )
+        # The start-up reads are separate onex runs (SEPARATE_RUNS, OMN-26611): each
+        # task copies this context when it is created, so only these reads, and
+        # whatever they start, stay out of the TUI; a quit can end every one.
+        separate = SEPARATE_RUNS.set(True)
+        try:
+            self.run_worker(self._refresh_status(), exclusive=True, group="status")
+            # The model catalogue loads in a thread now the screen is up (see _lazy).
+            self.run_worker(_preload, thread=True, group="preload")
+            self._warming = asyncio.create_task(self.load_selection())
+            # A failed start-up read is read again by the first tab; never unretrieved.
+            self._warming.add_done_callback(lambda t: t.cancelled() or t.exception())
+            if self._own_runner:
+                # Only the real CLI is slow to start; a given runner is read on demand.
+                self._dashboard_warm = asyncio.create_task(self._read_dashboard())
+                self._dashboard_warm.add_done_callback(
+                    lambda t: t.cancelled() or t.exception()
+                )
+        finally:
+            SEPARATE_RUNS.reset(separate)
         if self._check_updates:
             self.run_worker(self._daily_update_check(), group="update-check")
 

@@ -27,12 +27,19 @@ import sys
 import threading
 import traceback
 from collections.abc import Callable, Iterable
+from contextvars import ContextVar
 from typing import Any, TextIO, cast
 
 import click
 
 from omnimarket.handlers.onex_launcher import onex_argv
 from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import tui_design
+
+# OMN-26611 (2026-12-13, option A): the reads the TUI starts while it starts
+# up stay separate onex runs, so a quit during start-up ends them (OMN-26620);
+# a read the user starts afterwards runs inside the TUI. A thread cannot be
+# stopped, so a start-up read held open would otherwise hold the quit.
+SEPARATE_RUNS: ContextVar[bool] = ContextVar("onex_separate_runs", default=False)
 
 #: The onex runs in flight. A hangup or terminate ends them with the TUI
 #: (OMN-26620 AC121): each run is its own session, so nothing else would.
@@ -195,6 +202,8 @@ class HandlerOnexCommand:
 
     def _runs_here(self, argv: tuple[str, ...], stdin: str | None) -> bool:
         """Whether this command runs inside the TUI (see the module note)."""
+        if SEPARATE_RUNS.get():
+            return False
         return stdin is None and any(
             argv[: len(path)] == path for path in tui_design().in_process
         )
