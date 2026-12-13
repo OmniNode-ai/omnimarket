@@ -897,12 +897,12 @@ repos:
 
       # OMN-26316 (RULING 2026-12-09T22:06:48Z): work moves onto the bus. A source file under src/ that reads or writes a
       # local file where a bus read exists (work ledger file, exception queue file, lane receipts, dispatch queue file) and is
-      # not on src/omnimarket/nodes/node_local_file_bus_read_scan_effect/baseline.txt is refused; a listed file that no longer
+      # not on src/omnimarket/nodes/node_local_file_bus_read_scan_effect/ratchet.txt is refused; a listed file that no longer
       # does must leave the list. Shrink-only. CI twin: ci.yml job 'local-file-bus-read-scan', which also holds the merge base's copy.
       - id: local-file-bus-read-scan
         name: No new source file reads a local file where a bus read exists (OMN-26316)
         language: system
-        entry: env -u PYTHONPATH uv run --frozen python -m omnimarket.nodes.node_local_file_bus_read_scan_effect.runtime_local_file_bus_read_scan check --root . --baseline src/omnimarket/nodes/node_local_file_bus_read_scan_effect/baseline.txt
+        entry: env -u PYTHONPATH uv run --frozen python -m omnimarket.nodes.node_local_file_bus_read_scan_effect.runtime_local_file_bus_read_scan check --root . --baseline src/omnimarket/nodes/node_local_file_bus_read_scan_effect/ratchet.txt
         files: ^(src/.*\.py|src/omnimarket/nodes/node_local_file_bus_read_scan_effect/baseline\.txt)$
         pass_filenames: false
         stages: [pre-commit]

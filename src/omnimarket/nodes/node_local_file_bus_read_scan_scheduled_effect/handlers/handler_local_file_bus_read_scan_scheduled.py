@@ -36,7 +36,7 @@ _DEFAULT = ModelScheduleDeclaration(
 _PACKAGED_BASELINE = (
     Path(__file__).resolve().parents[2]
     / "node_local_file_bus_read_scan_effect"
-    / "baseline.txt"
+    / "ratchet.txt"
 )
 
 

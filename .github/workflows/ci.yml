@@ -2844,12 +2844,12 @@ jobs:
           PUSH_BEFORE: ${{ github.event.before }}
         run: |
           set -euo pipefail
-          args=(check --root . --baseline src/omnimarket/nodes/node_local_file_bus_read_scan_effect/baseline.txt)
+          args=(check --root . --baseline src/omnimarket/nodes/node_local_file_bus_read_scan_effect/ratchet.txt)
           base="${PR_BASE:-${MQ_BASE:-${PUSH_BEFORE:-}}}"
           if [ -n "$base" ] && git cat-file -e "${base}^{commit}" 2>/dev/null; then
             base="$(git merge-base "$base" HEAD)"
-            if git cat-file -e "${base}:src/omnimarket/nodes/node_local_file_bus_read_scan_effect/baseline.txt" 2>/dev/null; then
-              git show "${base}:src/omnimarket/nodes/node_local_file_bus_read_scan_effect/baseline.txt" > "$RUNNER_TEMP/local_file_bus_read_base.txt"
+            if git cat-file -e "${base}:src/omnimarket/nodes/node_local_file_bus_read_scan_effect/ratchet.txt" 2>/dev/null; then
+              git show "${base}:src/omnimarket/nodes/node_local_file_bus_read_scan_effect/ratchet.txt" > "$RUNNER_TEMP/local_file_bus_read_base.txt"
               args+=(--base-baseline "$RUNNER_TEMP/local_file_bus_read_base.txt")
             else
               echo "the merge base carries no baseline file; checking the tree against the baseline only"
