@@ -77,6 +77,7 @@ class HandlerDelegationHealth:
             *self._harness(by_backend),
             *self._timeouts(request, not_judged),
             *self._local_model(request),
+            *self._agent_calls(request, not_judged),
             *self._expected(request, by_backend, not_judged),
         ]
         evidence = [
@@ -253,6 +254,31 @@ class HandlerDelegationHealth:
             for rung in request.expected_rungs
             if rung.tier == tier and rung.model != ruled
         ]
+
+    def _agent_calls(
+        self, request: ModelDelegationHealthRequest, not_judged: list[str]
+    ) -> list[ModelDelegationHealthFinding]:
+        """A model the hooks saw more often than delegation did has calls that went around delegation."""
+        if request.hook_model_calls is None:
+            not_judged.append("agent calls: the caller read no hook events")
+            return []
+        delegated = {m.model: m.counts.window for m in request.models}
+        out = []
+        for hook in request.hook_model_calls:
+            seen = delegated.get(hook.model, 0)
+            outside = hook.counts.window - seen
+            if outside <= self._rules.agent_call_outside_delegation_max:
+                continue
+            out.append(
+                self._finding(
+                    EnumDelegationHealthFindingKind.AGENT_CALL_OUTSIDE_DELEGATION,
+                    f"{outside} agent model calls to {hook.model} in "
+                    f"{request.quiet_minutes}m did not go through delegation "
+                    f"({hook.counts.window} hook events, {seen} delegation events)",
+                    model=hook.model,
+                )
+            )
+        return out
 
     def _expected(
         self,
