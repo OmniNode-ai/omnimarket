@@ -233,6 +233,15 @@ requirements:
       `onex delegation log --json` prints the counts by route, reason and outcome. Evidence: a test sends
       four prompts (two self-contained, two must-stay) through the handler. It finds four rows with the
       expected route and reason. A search of the store for each prompt''s text finds nothing.'
+- id: req-omn23413-ac63
+  statement: 'omnimarket reads the default hook mask through its own constant, never an underscore name
+    from omnibase_core, and that constant equals core''s (amendment 27).'
+  acceptance:
+  - id: AC63
+    statement: 'omnimarket reads the default hook mask through its own constant, never an underscore name
+      from omnibase_core, and that constant equals core''s. Evidence: tests/unit/handlers/test_delegation_hook_switch_omn23413.py
+      fails if omnimarket imports an underscore name from omnibase_core.enums.enum_hook_bit, or if the
+      constant differs from core''s default mask.'
 evidence_requirements:
 - kind: tests
   description: Run fixture controls plus required installed-wheel and actual model/Claude evidence; preserve
@@ -763,4 +772,14 @@ dod_evidence:
       tests/e2e/test_setup_claude_hook_component.py::test_failed_migration_restores_saved_switch_under_shell_override
       tests/e2e/test_setup_claude_hook_component.py::test_a_rollback_that_cannot_reinstall_the_earlier_plugin_restores_the_rest
       -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn23413-ac63-own-default-mask
+  description: omnimarket imports no underscore name from omnibase_core's hook bits, and its own default
+    mask equals core's.
+  source: manual
+  binds_ac:
+  - AC63
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest -q tests/unit/handlers/test_delegation_hook_switch_omn23413.py
     cwd: .
