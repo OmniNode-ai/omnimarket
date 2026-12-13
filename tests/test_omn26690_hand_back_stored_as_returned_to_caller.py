@@ -24,6 +24,10 @@ from uuid import uuid4
 
 import pytest
 
+from omnimarket.models.delegation.wire.model_delegate_skill_response import (
+    ModelDelegateSkillAttemptRecord,
+    ladder_is_handed_back,
+)
 from omnimarket.nodes.node_delegate_skill_orchestrator.ports.port_local_delegation_dispatch import (
     LocalDelegationDispatchPort,
 )
@@ -151,3 +155,22 @@ def test_ac2_control_a_rung_that_passed_its_gate_is_not_a_hand_back(
 def test_ac2_control_a_run_with_no_ladder_is_not_a_hand_back(tmp_path: Path) -> None:
     row = _store_row(tmp_path, [])
     assert row["terminal_failure_cause"] == "quality_gate_refused"
+
+
+def _record(*, passed: bool) -> ModelDelegateSkillAttemptRecord:
+    return ModelDelegateSkillAttemptRecord(
+        tier="local",
+        backend_id="backend-local",
+        model_id="model-local",
+        quality_gate_passed=passed,
+    )
+
+
+def test_ac2_rule_only_an_exhausted_failed_ladder_is_a_hand_back() -> None:
+    """The shared rule names a hand-back only when no rung passed and the run failed."""
+    assert ladder_is_handed_back([_record(passed=False)], failed=True)
+    assert not ladder_is_handed_back(
+        [_record(passed=False), _record(passed=True)], failed=True
+    )
+    assert not ladder_is_handed_back([], failed=True)
+    assert not ladder_is_handed_back([_record(passed=False)], failed=False)

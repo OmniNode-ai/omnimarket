@@ -32,12 +32,12 @@ dod_evidence:
         check_value: uv run --frozen pytest tests/test_omn26690_hand_back_stored_as_returned_to_caller.py -q --no-cov -n 0 -p no:randomly -k ac1
         cwd: .
   - id: dod-omn26690-ac2-control-keeps-refusal
-    description: "A ladder with a passing rung and a run with no ladder still store quality_gate_refused."
+    description: "The shared hand-back rule names a hand-back only for a failed run whose rungs all failed the gate; a ladder with a passing rung, no ladder, or a passed run is not one, so those refusals keep quality_gate_refused. The rule is new in this change, so at the merge base the test cannot run. The stored-row controls (ac2_control tests) pass before and after."
     binds_ac: [AC2]
     source: manual
     checks:
       - check_type: test_passes
-        check_value: uv run --frozen pytest tests/test_omn26690_hand_back_stored_as_returned_to_caller.py -q --no-cov -n 0 -p no:randomly -k ac2
+        check_value: uv run --frozen pytest tests/test_omn26690_hand_back_stored_as_returned_to_caller.py -q --no-cov -n 0 -p no:randomly -k ac2_rule
         cwd: .
   - id: dod-omn26690-integration-proof
     description: On a lab host, at the pushed sha, the hand-back storage tests pass outside the lane's own tree. It binds no acceptance criterion.
