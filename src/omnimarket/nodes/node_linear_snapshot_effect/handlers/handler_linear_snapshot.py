@@ -162,6 +162,15 @@ class SnapshotPageLimitError(SnapshotReadError):
     """The incremental read still had a next page at its page limit; the handler reads in full instead."""
 
 
+class SnapshotPageError(SnapshotReadError):
+    """One page of the full read failed; ``page`` is its 1-based number, so the refusal names it."""
+
+    def __init__(self, page: int, cause: Exception) -> None:
+        detail = " ".join(f"{type(cause).__name__}: {cause}".split())
+        super().__init__(f"page {page} failed: {detail}")
+        self.page = page
+
+
 class SnapshotRateLimitedError(SnapshotReadError):
     """Linear refused the read for rate (HTTP 429 or a RATELIMITED error); ``retry_after_s`` is its Retry-After."""
 
@@ -349,7 +358,12 @@ def read_snapshot_pages(
     pages = 0
     complete = False
     while pages < max_pages:
-        data = post(query, {"first": page_size, "after": cursor})
+        try:
+            data = post(query, {"first": page_size, "after": cursor})
+        except SnapshotRateLimitedError:
+            raise
+        except Exception as exc:  # the transport's own types (httpx)
+            raise SnapshotPageError(pages + 1, exc) from exc
         pages += 1
         viewer = str((data.get("viewer") or {}).get("id") or "")
         if not viewer:
@@ -660,6 +674,14 @@ class HandlerLinearSnapshot:
                     request.max_pages,
                     request.ancestor_depth,
                 )
+                if not complete and base is not None:
+                    # A partial page set never replaces an earlier file: keep it and name the page not read.
+                    raise SnapshotPageError(
+                        pages_read + 1,
+                        SnapshotPageLimitError(
+                            f"the read still had a next page after {request.max_pages} pages of {request.page_size}"
+                        ),
+                    )
                 if not complete:
                     partial_reason = (
                         f"the read still had a next page after {request.max_pages} "
@@ -667,7 +689,7 @@ class HandlerLinearSnapshot:
                         "read are written as a partial snapshot"
                     )
             _write_atomic(path, render(snapshot))
-        except SnapshotRateLimitedError as refused:
+        except (SnapshotRateLimitedError, SnapshotPageError) as refused:
             return self._keep_last_good(
                 request, path, base, state, started, unrecorded, refused
             )
@@ -733,11 +755,11 @@ class HandlerLinearSnapshot:
         state: ModelLinearSnapshotState | None,
         started: datetime,
         unrecorded: datetime,
-        refused: SnapshotRateLimitedError,
+        refused: SnapshotRateLimitedError | SnapshotPageError,
     ) -> ModelLinearSnapshotResult:
         """Linear's limit outlasted the budget: serve the last good snapshot, with its age, or fail when there is none or it is too old."""
         out_dir = Path(request.out_dir)
-        reason = " ".join(f"SnapshotRateLimitedError: {refused}".split())[:300]
+        reason = " ".join(f"{type(refused).__name__}: {refused}".split())[:300]
         if base is None:
             self._record(out_dir, state, started, unrecorded, "failed", reason)
             return ModelLinearSnapshotResult(
@@ -749,7 +771,12 @@ class HandlerLinearSnapshot:
             )
         good = _parse_iso(state.last_good_read_at) if state else unrecorded
         age = max(0, int((started - good).total_seconds()))
-        if age > request.max_stale_s:
+        limit = (
+            request.max_stale_page_s
+            if isinstance(refused, SnapshotPageError)
+            else request.max_stale_s
+        )
+        if age > limit:
             self._record(
                 out_dir, state, started, unrecorded, "failed", reason, good_at=good
             )
@@ -758,7 +785,7 @@ class HandlerLinearSnapshot:
                 path=str(path),
                 issue_count=len(base[1].issues),
                 with_description=sum(bool(i.description) for i in base[1].issues),
-                reason=f"{reason}; the kept snapshot is {age}s old, over the {request.max_stale_s}s limit"[
+                reason=f"{reason}; the kept snapshot is {age}s old, over the {limit}s limit"[
                     :300
                 ],
                 age_s=age,
