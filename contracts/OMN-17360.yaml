@@ -8,9 +8,6 @@ interfaces_touched: []
 requirements:
   - id: "req-registry-resolved-write-tenant"
     statement: "The delegation projection attributes each outcome row to the registry-resolved tenant, for any registered tenant."
-    acceptance:
-      - id: "AC1"
-        statement: "AC1: a tenant provisioned only in the registry mirror projects a delegation row under its own identity -- falsifier: uv run pytest tests/test_omn16804_registry_resolved_write_tenant.py -k test_chain_fresh_tenant_delegation_projects_under_the_registry_tenant -q fails"
 evidence_requirements:
   - kind: "tests"
     description: "Registry-resolved tenant attribution, no collapse of two tenants, and no row for an unprovisioned tenant."
@@ -28,3 +25,18 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/ci/test_omn17360_ac_bindings.py tests/test_omn16804_registry_resolved_write_tenant.py -q -n 0 --no-cov -p no:cacheprovider"
         cwd: "."
+  - id: dod-omn17360-criteria-reaccept
+    description: "Retires the bindings of criteria the live ticket no longer carries; the check is the one of dod-omn17360-registry-resolved-attribution"
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/ci/test_omn17360_ac_bindings.py tests/test_omn16804_registry_resolved_write_tenant.py -q -n 0 --no-cov -p no:cacheprovider"
+        cwd: "."
+    supersedes_ac_binding:
+      - item: "dod-omn17360-registry-resolved-attribution"
+        label: "AC1"
+        reason_kind: "no_longer_applicable"
+        reason: "The live ticket no longer carries AC1 and nothing on it replaces it; the item stays and still runs."
+        retired_by: "q-redomnima7684-1731c"
+        retired_at: "2026-12-13T18:32:54Z"
