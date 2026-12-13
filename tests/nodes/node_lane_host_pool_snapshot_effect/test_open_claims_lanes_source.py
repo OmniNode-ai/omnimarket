@@ -335,7 +335,11 @@ def test_golden_one_timeout_on_the_open_claims_read_still_writes_the_record_from
     assert by_host["h2"].running_lanes == 1
     assert "last-good-open-claims" in result.record.provenance
     assert store.record is result.record
-    assert [t for t, _ in publisher.published] == [overlay().snapshot_topic]
+    # The record is published, then one failure record names the slow step (OMN-23664).
+    assert [t for t, _ in publisher.published] == [
+        overlay().snapshot_topic,
+        overlay().failed_topic,
+    ]
 
 
 def test_error_a_timeout_with_no_last_good_record_writes_the_snapshot_with_the_open_claims_unread() -> (
