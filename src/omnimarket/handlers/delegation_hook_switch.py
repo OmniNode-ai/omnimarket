@@ -6,7 +6,13 @@ import os
 import stat
 from pathlib import Path
 
-from omnibase_core.enums.enum_hook_bit import _DEFAULT_MASK, EnumHookBit, hook_enabled
+from omnibase_core.enums.enum_hook_bit import EnumHookBit, hook_enabled
+
+# omnibase_core exports its default mask only under the underscore name
+# _DEFAULT_MASK, which can change without notice (OMN-23413 AC63). This is
+# omnimarket's own copy; tests/unit/handlers/test_delegation_hook_switch_omn23413.py
+# fails when it differs from core's.
+DEFAULT_HOOK_MASK: int = 0xFFFFFFFFFFFFFFF
 
 __all__ = ["delegation_switch_enabled", "saved_delegation_switch_enabled"]
 
@@ -31,7 +37,7 @@ def saved_delegation_switch_enabled() -> bool:
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     except FileNotFoundError:
-        return hook_enabled(bit, mask=_DEFAULT_MASK)
+        return hook_enabled(bit, mask=DEFAULT_HOOK_MASK)
     with os.fdopen(fd, "rb") as source:
         info = os.fstat(source.fileno())
         if not stat.S_ISREG(info.st_mode) or info.st_size > 1024 * 1024:
@@ -42,6 +48,6 @@ def saved_delegation_switch_enabled() -> bool:
             try:
                 mask = int(line.strip().split("=", 1)[1], 0)
             except ValueError:
-                return hook_enabled(bit, mask=_DEFAULT_MASK)
+                return hook_enabled(bit, mask=DEFAULT_HOOK_MASK)
             return hook_enabled(bit, mask=mask)
-    return hook_enabled(bit, mask=_DEFAULT_MASK)
+    return hook_enabled(bit, mask=DEFAULT_HOOK_MASK)

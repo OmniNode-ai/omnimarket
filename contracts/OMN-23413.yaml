@@ -233,6 +233,26 @@ requirements:
       `onex delegation log --json` prints the counts by route, reason and outcome. Evidence: a test sends
       four prompts (two self-contained, two must-stay) through the handler. It finds four rows with the
       expected route and reason. A search of the store for each prompt''s text finds nothing.'
+- id: req-omn23413-ac62
+  statement: 'All eight AC6 rollback cases omnimarket#7681 added are bound to the hook-migration-rollback
+    contract item and run with the plugin bundle and the Claude CLI present, failing rather than skipping
+    when either is missing (amendment 27).'
+  acceptance:
+  - id: AC62
+    statement: 'All eight AC6 rollback cases omnimarket#7681 added are bound to the hook-migration-rollback
+      contract item and run with the plugin bundle and the Claude CLI present, failing rather than skipping
+      when either is missing. Evidence: tests/contracts/test_omn23413_rollback_cases_bound.py fails if the
+      item names fewer than the eight test ids; a recorded NUC run with ONEX_E2E_REQUIRE_COMPLETE=1 passes
+      them, and fails without the bundle and without the Claude CLI.'
+- id: req-omn23413-ac63
+  statement: 'omnimarket reads the default hook mask through its own constant, never an underscore name
+    from omnibase_core, and that constant equals core''s (amendment 27).'
+  acceptance:
+  - id: AC63
+    statement: 'omnimarket reads the default hook mask through its own constant, never an underscore name
+      from omnibase_core, and that constant equals core''s. Evidence: tests/unit/handlers/test_delegation_hook_switch_omn23413.py
+      fails if omnimarket imports an underscore name from omnibase_core.enums.enum_hook_bit, or if the
+      constant differs from core''s default mask.'
 evidence_requirements:
 - kind: tests
   description: Run fixture controls plus required installed-wheel and actual model/Claude evidence; preserve
@@ -762,5 +782,28 @@ dod_evidence:
       tests/e2e/test_setup_claude_hook_component.py::test_delegation_on_keeps_the_earlier_setup_when_the_onex_plugin_fails_its_recheck
       tests/e2e/test_setup_claude_hook_component.py::test_failed_migration_restores_saved_switch_under_shell_override
       tests/e2e/test_setup_claude_hook_component.py::test_a_rollback_that_cannot_reinstall_the_earlier_plugin_restores_the_rest
+      tests/e2e/test_setup_claude_hook_component.py::test_a_failed_uninstall_keeps_one_copy_of_each_earlier_row
+      tests/e2e/test_setup_claude_hook_component.py::test_a_migration_whose_replacement_fails_its_recheck_keeps_the_earlier_plugin
+      tests/e2e/test_setup_claude_hook_component.py::test_customer_repair_keeps_an_earlier_delegation_the_onex_plugin_cannot_replace
+      tests/e2e/test_setup_claude_hook_component.py::test_customer_hook_component_retires_an_earlier_delegation
       -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn23413-ac62-rollback-cases-bound
+  description: The hook-migration-rollback item names all eight AC6 rollback cases omnimarket#7681 added.
+  source: manual
+  binds_ac:
+  - AC62
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest -q tests/contracts/test_omn23413_rollback_cases_bound.py
+    cwd: .
+- id: dod-omn23413-ac63-own-default-mask
+  description: omnimarket imports no underscore name from omnibase_core's hook bits, and its own default
+    mask equals core's.
+  source: manual
+  binds_ac:
+  - AC63
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest -q tests/unit/handlers/test_delegation_hook_switch_omn23413.py
     cwd: .
