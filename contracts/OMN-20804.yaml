@@ -2,6 +2,7 @@ schema_version: "1.0.0"
 ticket_id: OMN-20804
 title: "The automation-liveness installer scan reads only what installs an automatic process"
 summary: A pure node scans a repository's files for units, templates, cron files and installer code so a completeness gate can refuse any the overlay does not cover. This repository is the published destination of node_automation_liveness_overlay_check_compute, so the scan's reading rules are maintained here. The overlay declaration and the completeness run itself are not in this repository, so this contract carries only the scan's own criterion.
+delivers: ["AC1"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
