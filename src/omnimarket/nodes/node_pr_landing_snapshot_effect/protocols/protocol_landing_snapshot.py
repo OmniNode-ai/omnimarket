@@ -10,6 +10,9 @@ from pydantic import BaseModel
 
 from omnimarket.models.landing_controller_carry import ModelLandingControllerCarry
 from omnimarket.models.landing_decision import ModelLandingFacts
+from omnimarket.nodes.node_pr_landing_decision_compute.models.model_landing_facts import (
+    ModelLandingBusOwner,
+)
 from omnimarket.nodes.node_pr_landing_snapshot_effect.models.model_landing_snapshot import (
     ModelLandingTickRecord,
     ModelPrWriteFacts,
@@ -31,6 +34,18 @@ class ProtocolLandingWriteFactsSource(Protocol):
 
     def read_write_facts(self, heads: dict[str, str]) -> dict[str, ModelPrWriteFacts]:
         """PR key to head sha in; PR key to its write facts out; a PR it cannot read is absent."""
+        ...
+
+
+class ProtocolLandingBusOwnerSource(Protocol):
+    """The live owner claims of the red-CI bus path for the tick's PRs (OMN-20730, plan slice S5b)."""
+
+    name: str
+
+    def read_bus_owners(
+        self, prs: tuple[tuple[str, int], ...]
+    ) -> tuple[ModelLandingBusOwner, ...]:
+        """(repo, PR number) pairs in; one owner per live claim row out; raises SnapshotSourceError when unread."""
         ...
 
 
@@ -57,6 +72,7 @@ class ProtocolLandingSnapshotPublisher(Protocol):
 
 
 __all__: list[str] = [
+    "ProtocolLandingBusOwnerSource",
     "ProtocolLandingControllerSource",
     "ProtocolLandingFactsSource",
     "ProtocolLandingSnapshotPublisher",

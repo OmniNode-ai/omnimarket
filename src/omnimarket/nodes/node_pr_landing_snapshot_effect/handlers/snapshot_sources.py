@@ -30,6 +30,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
+from omnimarket.models.ci_red_triage import ci_red_bus_owner_of_row
 from omnimarket.models.landing_controller_carry import (
     REASON_MAX_LENGTH,
     ModelLandingControllerCarry,
@@ -40,6 +41,9 @@ from omnimarket.models.landing_decision import (
     EnumLandingActionKind,
     ModelLandingExternalJudged,
     ModelLandingFacts,
+)
+from omnimarket.nodes.node_pr_landing_decision_compute.models.model_landing_facts import (
+    ModelLandingBusOwner,
 )
 from omnimarket.nodes.node_pr_landing_snapshot_effect.handlers.adapter_publisher import (
     KafkaSnapshotPublisher,
@@ -63,7 +67,12 @@ from omnimarket.nodes.node_pr_landing_snapshot_effect.models.model_snapshot_over
     ModelSnapshotOverlay,
 )
 from omnimarket.nodes.node_pr_landing_snapshot_effect.protocols.protocol_landing_snapshot import (
+    ProtocolLandingBusOwnerSource,
     ProtocolLandingSnapshotPublisher,
+)
+from omnimarket.projection.pr_ledger_projection import PR_LEDGER_PROJECTION_TABLE
+from omnimarket.protocols.protocol_projection_database_sync import (
+    ProtocolProjectionDatabaseSync,
 )
 
 
@@ -439,6 +448,83 @@ class JsonlLandingTickRecorder:
         )
 
 
+class ProjectionLandingBusOwnerSource:
+    """Live owner claims of the red-CI bus path, read from the pr_lifecycle_ledger_entries projection (OMN-20730, S5b).
+
+    One query per PR of the tick; a row is an owner only inside its lease. Any read
+    failure or unreadable lease raises SnapshotSourceError: the tick fails rather than
+    record facts that read as "no owner".
+    """
+
+    name = "projection-bus-owners"
+
+    def __init__(
+        self,
+        database: ProtocolProjectionDatabaseSync,
+        *,
+        now: Callable[[], datetime] = lambda: datetime.now(UTC),
+    ) -> None:
+        self._database = database
+        self._now = now
+
+    def read_bus_owners(
+        self, prs: tuple[tuple[str, int], ...]
+    ) -> tuple[ModelLandingBusOwner, ...]:
+        now = self._now()
+        owners: dict[tuple[str, int, str], ModelLandingBusOwner] = {}
+        for repo, number in prs:
+            try:
+                rows = self._database.query(
+                    PR_LEDGER_PROJECTION_TABLE, {"repo": repo, "pr_number": number}
+                )
+                for row in rows:
+                    held = ci_red_bus_owner_of_row(row, now)
+                    if held is not None:
+                        owners.setdefault(
+                            held,
+                            ModelLandingBusOwner(
+                                repo=held[0], pr_number=held[1], owner_key=held[2]
+                            ),
+                        )
+            except Exception as exc:
+                raise SnapshotSourceError(
+                    f"bus owner claims of {repo}#{number} unread: {type(exc).__name__}: {str(exc)[:200]}"
+                ) from None
+        return tuple(owners.values())
+
+
+class UnboundLandingBusOwnerSource:
+    """The overlay names a claim store whose DSN variable is unset: every read is unread."""
+
+    name = "unbound-bus-owners"
+
+    def __init__(self, reason: str) -> None:
+        self._reason = reason
+
+    def read_bus_owners(
+        self, prs: tuple[tuple[str, int], ...]
+    ) -> tuple[ModelLandingBusOwner, ...]:
+        raise SnapshotSourceError(self._reason)
+
+
+def build_bus_owner_source(
+    overlay: ModelSnapshotOverlay,
+    *,
+    now: Callable[[], datetime] = lambda: datetime.now(UTC),
+) -> ProtocolLandingBusOwnerSource | None:
+    """The claim projection reader when the overlay names its DSN variable, else None (no deference)."""
+    if not overlay.bus_owner_dsn_env:
+        return None
+    dsn = os.environ.get(overlay.bus_owner_dsn_env, "").strip()
+    if not dsn:
+        return UnboundLandingBusOwnerSource(f"{overlay.bus_owner_dsn_env} unset")
+    from omnimarket.projection.postgres_read_database import (
+        PostgresReadDatabaseAdapter,
+    )
+
+    return ProjectionLandingBusOwnerSource(PostgresReadDatabaseAdapter(dsn), now=now)
+
+
 def resolve_path(value: str) -> Path:
     return Path(os.path.expanduser(os.path.expandvars(value)))
 
@@ -520,8 +606,11 @@ __all__: list[str] = [
     "JsonlLandingTickRecorder",
     "LandingCarryStateDirSource",
     "LandingFactsFileSource",
+    "ProjectionLandingBusOwnerSource",
     "SnapshotSourceError",
+    "UnboundLandingBusOwnerSource",
     "WatcherStateWriteFactsSource",
+    "build_bus_owner_source",
     "build_controller_source",
     "build_snapshot_ports",
     "resolve_path",
