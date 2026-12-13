@@ -276,6 +276,19 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/ci/test_omninode_onex_package_omn25070.py -q --no-cov
         cwd: ${OMNI_HOME}/omnimarket
+  - id: dod-omn25070-prrp-snapshot-store
+    description: >-
+      The runner-placement variables snapshot reaches the settings store and back (the ticket's customer criteria
+      carry no line for it, so this item binds none): the publisher's tick writes the trimmed schema-1 record (runner
+      label variables only) under the declared overlay prrp_variables_snapshot, and the fetch step replaces a stale or
+      missing local file with a fresh store record and refuses a stale one. Fails on dev, where the overlay, the
+      model and the fetch step do not exist.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_prrp_snapshot_publish_effect -q --no-cov
+        cwd: ${OMNI_HOME}/omnimarket
   - id: dod-omn25070-onex-only-launcher
     description: The customer package declares only onex, and a re-added omni-agent launcher is refused. Both
       bound tests fail on dev, where the package still declares omni-agent.
