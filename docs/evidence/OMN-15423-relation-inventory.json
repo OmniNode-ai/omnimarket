@@ -9190,6 +9190,7 @@
       "partitioning": [],
       "producer": "node_projection_overlay_store",
       "readers": [
+        "node_automation_liveness_overlay_check_effect",
         "node_branch_deploy_command_effect",
         "node_claude_token_pool_effect",
         "node_delegation_check_probe_effect",

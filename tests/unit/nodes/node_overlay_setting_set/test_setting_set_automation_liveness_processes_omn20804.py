@@ -38,7 +38,8 @@ def entries(*names: str) -> list[dict[str, Any]]:
     document: dict[str, Any] = yaml.safe_load(
         overlay_yaml(*(entry_yaml(name) for name in names))
     )
-    return json.loads(json.dumps(document["processes"]))  # type: ignore[no-any-return]
+    processes: list[dict[str, Any]] = json.loads(json.dumps(document["processes"]))
+    return processes
 
 
 def req(value: object) -> ModelOverlaySettingSetRequest:
