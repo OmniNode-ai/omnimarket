@@ -40,6 +40,8 @@ class ModelDefectEventsSource(ModelDelegationEventsSource):
     """
 
     ssh_host: str | None = Field(default=None, min_length=1)
+    #: When set, the rows are read through the projection reader (the newest this many rows) and ssh is not used.
+    projection_row_limit: int | None = Field(default=None, ge=1)
 
 
 class ModelDefectScanPublish(BaseModel):
