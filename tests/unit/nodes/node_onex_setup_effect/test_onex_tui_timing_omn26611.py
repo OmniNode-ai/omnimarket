@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -154,7 +155,43 @@ async def test_without_the_start_up_read_the_table_waits_for_the_provider(
 # AC1 ------------------------------------------------------------------------
 # Ported from the replaced draft #7098 (test_a_tab_opens_in_under_one_second),
 # measured after start-up as amendment 1 says: the start-up reads stay separate
-# onex runs, so a tab opened while they run waits for them.
+# onex runs, so a tab opened while they run waits for them. Amendment 3: the
+# in-TUI reads run the real runner on a stand-in onex command tree that answers
+# at once, so this times the TUI's own path; the real CLI's times are AC5's
+# Mac measurement (0.31 to 0.52 s on the NUC, recorded in the pull request).
+
+
+def _stand_in_onex() -> click.Group:
+    """An onex command tree that answers each read a tab makes at once."""
+    replies = {
+        ("models", "list"): _rows(),
+        ("models", "connections"): json.dumps({"connections": []}),
+        ("delegation", "status"): json.dumps({"claude_code": "ready"}),
+        ("dashboard", "status"): sup.DASHBOARD_RUNNING,
+        ("metering",): json.dumps({}),
+    }
+    root = click.Group("onex")
+    groups: dict[str, click.Group] = {}
+    for path, text in replies.items():
+        parent = root
+        for word in path[:-1]:
+            if word not in groups:
+                groups[word] = click.Group(word)
+                parent.add_command(groups[word])
+            parent = groups[word]
+
+        def leaf(said: str = text) -> None:
+            click.echo(said)
+
+        parent.add_command(
+            click.Command(
+                path[-1],
+                callback=leaf,
+                params=[click.Option(["--json"], is_flag=True)],
+            )
+        )
+    return root
+
 
 _TABS = ("config", "model", "delegation", "dashboard")
 
@@ -165,7 +202,7 @@ class _Counting(HandlerOnexCommand):
     lands (amendment 2), so it is not counted as the tab's own data."""
 
     def __init__(self) -> None:
-        super().__init__()
+        super().__init__(root=_stand_in_onex())
         self.active = 0
 
     async def stream(
