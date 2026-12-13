@@ -7,7 +7,7 @@ summary: >-
   First slice of the customer-path migration: the shared structured overlay loader gains a customer-path read that takes
   the injected settings store and the caller's contract default and opens no overlay root, and the delegation budget,
   sampling, output budget, input ceiling and step order readers, with their call sites on the delegation request path, use it.
-delivers: ["AC1", "AC2"]
+delivers: ["AC1", "AC2", "AC4"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -21,6 +21,13 @@ requirements:
         statement: "AC1: every customer-path node named above resolves its settings from the injected settings store adapter first and its contract default second, and never opens the overlay clone or an overlay root -- falsifier: uv run pytest tests -q -k customer_path_reads_store_not_clone fails at the merge base and passes on the fix"
       - id: "AC2"
         statement: "AC2: on a machine with no overlay clone and no overlay root, the runtime boots and a delegation request is routed and answered from contract defaults and the store -- falsifier: uv run pytest tests -q -k customer_path_runs_without_overlays_clone"
+  - id: "req-omn27465-provisioning-ratchet"
+    statement: >-
+      A change contract may declare store keys with a read command that never prints a value, and a change declaring
+      keys is refused when the read answers NOT_FOUND.
+    acceptance:
+      - id: "AC4"
+        statement: "AC4: a change contract declaring provisioning store keys is refused when the read on the target answers not-found, and one whose keys all read found passes -- falsifier: uv run pytest tests/handlers/test_provisioning_probe_omn27465.py -q"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -39,6 +46,18 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/unit/handlers/test_customer_path_settings_store_omn27465.py -q --no-cov"
+        cwd: "."
+  - id: "dod-omn27465-provisioning-ratchet"
+    description: >-
+      The change contract carries a provisioning cell (store keys and a read command that answers one word and never
+      prints the value), and a ratchet refuses a change declaring keys when the read answers NOT_FOUND or anything but
+      FOUND. Each refusal is paired with a control that passes.
+    source: "manual"
+    execution_scope: "hosted_and_local"
+    binds_ac: ["AC4"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/handlers/test_provisioning_probe_omn27465.py -q --no-cov"
         cwd: "."
   - id: "dod-omn27465-integration-proof"
     description: >-
