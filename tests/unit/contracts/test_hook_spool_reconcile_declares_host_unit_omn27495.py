@@ -88,6 +88,11 @@ def test_the_host_unit_timer_runs_the_node() -> None:
         f"Unit declares credential-named environment keys: {credential_keys}"
     )
     assert declared.get("probe_argv") is None
+    assert declared["environment"]["OMNIBASE_PATH"] == "{registry_root}"
+    assert (
+        declared["environment"]["ONEX_WORKSPACE_CONFIG_ROOT"]
+        == "{workspace_config_root}"
+    )
 
 
 def test_the_trigger_declaration_check_finds_no_missing_trigger() -> None:
