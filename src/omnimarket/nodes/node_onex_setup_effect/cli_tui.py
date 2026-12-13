@@ -1475,6 +1475,10 @@ def _server_entry(
 _ResultT = TypeVar("_ResultT")
 
 
+#: How often the Docker tab reads the daemon and the stack again by itself.
+_DOCKER_POLL_S = 5.0
+
+
 def _now() -> float:
     """The clock of the undo window, its own so a test can move it alone."""
     return time.monotonic()
@@ -7552,6 +7556,12 @@ class DockerScreen(_TabbedScreen[None]):
         self.query_one("#xnote").display = False
         self.query_one("#docker-steps").display = False
         self.action_refresh_stack()
+        # The screen follows Docker by itself: no leaving and re-entering (OMN-27473 AC3).
+        self.set_interval(_DOCKER_POLL_S, self._follow_docker)
+
+    def _follow_docker(self) -> None:
+        if not self._busy and self.is_current:
+            self.run_worker(self._read_state(), group="docker-state", exclusive=True)
 
     def action_refresh_stack(self) -> None:
         if not self._busy:
@@ -7674,6 +7684,7 @@ class DockerScreen(_TabbedScreen[None]):
                 "exited": ("docker_stopped", "muted"),
                 "unhealthy": ("docker_unhealthy", "warning"),
                 "paused": ("docker_paused", "warning"),
+                DOCKER_STARTING: ("docker_starting", "warning"),
             }.get(state, ("docker_not_tested", "warning"))
             name = names.get(raw, raw[:1].upper() + raw[1:])
             rows.append((name, _say(key), colour, words.get(f"docker_use_{raw}", "")))
