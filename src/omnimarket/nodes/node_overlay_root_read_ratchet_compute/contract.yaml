@@ -13,30 +13,30 @@ contract_version:
 node_version: "1.0.0"
 description: >-
   Refuse a change that adds a source file reading an overlay root or its resolver, with a committed
-  baseline of the files that still do that may only shrink. The pre-commit hook and the required lint
+  count ceiling of the files that still do that may only fall. The pre-commit hook and the required lint
   job run the command.
 input_model:
   name: "ModelOverlayRootReadRatchetRequest"
   module: "omnimarket.nodes.node_overlay_root_read_ratchet_compute.models.model_overlay_root_read_ratchet"
-  description: "The reader paths now, the committed baseline and the merge base's baseline."
+  description: "The reader paths now, the committed ceiling and the merge base's ceiling."
 output_model:
   name: "ModelOverlayRootReadRatchetVerdict"
   module: "omnimarket.nodes.node_overlay_root_read_ratchet_compute.models.model_overlay_root_read_ratchet"
-  description: "ok, and the added, stale and grown paths."
+  description: "ok, and the count, and how far the readers are above, the ceiling is above, and the ceiling is past the base."
 handler:
   module: "omnimarket.nodes.node_overlay_root_read_ratchet_compute.handlers.handler_overlay_root_read_ratchet"
   class: "HandlerOverlayRootReadRatchet"
   input_model: "omnimarket.nodes.node_overlay_root_read_ratchet_compute.models.model_overlay_root_read_ratchet.ModelOverlayRootReadRatchetRequest"
   output_model: "omnimarket.nodes.node_overlay_root_read_ratchet_compute.models.model_overlay_root_read_ratchet.ModelOverlayRootReadRatchetVerdict"
 dependency_ownership:
-  reader_paths: "Owned by the command entry point, which scans src/ and reads the baseline files."
+  reader_paths: "Owned by the command entry point, which scans src/ and reads the ceiling files."
 event_bus:
   subscribe_topics: []
   publish_topics: []
 runtime_dispatch:
-  external_trigger: "The command python -m omnimarket.nodes.node_overlay_root_read_ratchet_compute check --root . --baseline BASELINE, or direct invocation of the handler."
+  external_trigger: "The command python -m omnimarket.nodes.node_overlay_root_read_ratchet_compute check --root . --ceiling CEILING, or direct invocation of the handler."
   on_demand:
-    command: uv run python -m omnimarket.nodes.node_overlay_root_read_ratchet_compute check --root . --baseline .onex_ratchets/overlay_root_read_baseline.txt
+    command: uv run python -m omnimarket.nodes.node_overlay_root_read_ratchet_compute check --root . --ceiling .onex_ratchets/overlay_root_read_ceiling.txt
     owner: OmniNode Platform Team
 descriptor:
   node_archetype: compute

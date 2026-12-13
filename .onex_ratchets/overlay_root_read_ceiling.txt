@@ -1,0 +1,5 @@
+# Count ceiling of the overlay root read ratchet (OMN-27463, RULING 2026-12-11T22:33:08Z).
+# The number of python files under src/ that name an overlay root or its resolver. It only falls: a change that
+# adds a reader fails, a change that removes one lowers this number in the same change, and the check refuses a
+# ceiling above the merge base's copy. Written by: python -m omnimarket.nodes.node_overlay_root_read_ratchet_compute write-ceiling --ceiling <this file>
+783

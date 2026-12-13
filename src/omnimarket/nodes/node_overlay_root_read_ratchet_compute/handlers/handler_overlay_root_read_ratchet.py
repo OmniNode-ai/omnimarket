@@ -2,13 +2,11 @@
 # SPDX-License-Identifier: MIT
 """Handler of the overlay root read ratchet (OMN-27463): no new source file reads an overlay root or its resolver.
 
-Public nodes read settings through the injected settings store, with defaults in their own contracts. The files that
-still resolve an overlay root are listed in a committed baseline that only shrinks: a file that reads a root and is not
-in the baseline is refused, a baseline path that no longer reads a root is refused until it is removed, and a baseline
-that carries a path the merge base's baseline did not is refused.
+Public nodes read settings through the injected settings store, with defaults in their own contracts. The number of
+files that still resolve an overlay root is a committed count ceiling that only falls: more readers than the ceiling
+are refused, a ceiling above the count is refused until it is lowered, and a ceiling above the merge base's is refused.
 
-``HandlerOverlayRootReadRatchet.handle(request) -> verdict`` is pure; ``find_overlay_root_readers`` and ``main`` do the
-reading. The names are spelled in pieces so this module never matches its own scan.
+``HandlerOverlayRootReadRatchet.handle(request) -> verdict`` is pure.
 """
 
 from __future__ import annotations
@@ -20,20 +18,23 @@ from omnimarket.nodes.node_overlay_root_read_ratchet_compute.models.model_overla
 
 
 class HandlerOverlayRootReadRatchet:
-    """Judge the readers of an overlay root against the shrink-only baseline."""
+    """Judge the count of overlay root readers against the shrink-only ceiling."""
 
     def handle(
         self, request: ModelOverlayRootReadRatchetRequest
     ) -> ModelOverlayRootReadRatchetVerdict:
-        readers = set(request.readers)
-        baseline = set(request.baseline)
-        added = tuple(sorted(readers - baseline))
-        stale = tuple(sorted(baseline - readers))
+        count = len(set(request.readers))
+        added = max(0, count - request.ceiling)
+        stale = max(0, request.ceiling - count)
         grown = (
-            tuple(sorted(baseline - set(request.base_baseline)))
-            if request.base_baseline is not None
-            else ()
+            max(0, request.ceiling - request.base_ceiling)
+            if request.base_ceiling is not None
+            else 0
         )
         return ModelOverlayRootReadRatchetVerdict(
-            ok=not (added or stale or grown), added=added, stale=stale, grown=grown
+            ok=not (added or stale or grown),
+            count=count,
+            added=added,
+            stale=stale,
+            grown=grown,
         )

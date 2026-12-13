@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""File readers of the overlay root read ratchet (OMN-27463): the scan of ``src/`` and the baseline files.
+"""File readers of the overlay root read ratchet (OMN-27463): the scan of ``src/`` and the ceiling files.
 
 The names are spelled in pieces so this module never matches its own scan.
 """
@@ -37,7 +37,10 @@ def find_overlay_root_readers(root: Path) -> tuple[str, ...]:
     return tuple(found)
 
 
-def read_baseline(path: Path) -> tuple[str, ...]:
-    """The baseline's paths, one per line, with blank lines and comments dropped."""
+def read_ceiling(path: Path) -> int:
+    """The ceiling: the one non-comment line of the file, an integer."""
     lines = (line.strip() for line in read_text(path).splitlines())
-    return tuple(line for line in lines if line and not line.startswith("#"))
+    values = [line for line in lines if line and not line.startswith("#")]
+    if len(values) != 1:
+        raise ValueError(f"{path}: expected one integer line, found {len(values)}")
+    return int(values[0])

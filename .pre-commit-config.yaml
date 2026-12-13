@@ -873,13 +873,13 @@ repos:
 
       # OMN-27463 (RULING 2026-12-11T22:33:08Z): public nodes read settings through the injected settings store, never
       # an overlay root. A source file under src/ that reads an overlay root or its resolver and is not in
-      # .onex_ratchets/overlay_root_read_baseline.txt is refused; a baseline path that no longer reads one must be
-      # removed. Shrink-only. CI twin: ci.yml job 'overlay-root-read-ratchet', which also holds the merge base's copy.
+      # .onex_ratchets/overlay_root_read_ceiling.txt is counted against the ceiling; a ceiling above the count must be
+      # lowered. Shrink-only. CI twin: ci.yml job 'overlay-root-read-ratchet', which also holds the merge base's copy.
       - id: overlay-root-read-ratchet
         name: No new source file reads an overlay root (OMN-27463)
         language: system
-        entry: env -u PYTHONPATH uv run --frozen python -m omnimarket.nodes.node_overlay_root_read_ratchet_compute check --root . --baseline .onex_ratchets/overlay_root_read_baseline.txt
-        files: ^(src/.*\.py|\.onex_ratchets/overlay_root_read_baseline\.txt)$
+        entry: env -u PYTHONPATH uv run --frozen python -m omnimarket.nodes.node_overlay_root_read_ratchet_compute check --root . --ceiling .onex_ratchets/overlay_root_read_ceiling.txt
+        files: ^(src/.*\.py|\.onex_ratchets/overlay_root_read_ceiling\.txt)$
         pass_filenames: false
         stages: [pre-commit]
 

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 """OMN-27463: omnimarket refuses a new source file that reads an overlay root.
 
-The ratchet is a pre-commit hook and a CI job the CI Summary requires, with a committed baseline that only shrinks.
+The ratchet is a pre-commit hook and a CI job the CI Summary requires, with a committed count ceiling that only falls.
 Follows tests/ci/test_omn24432_effect_bypass_ratchet_wiring.py.
 """
 
@@ -35,7 +35,7 @@ OVERLAY_JOB_ID = "overlay-root-read-ratchet"
 OVERLAY_JOB_NAME = "Overlay Root Read Ratchet (OMN-27463)"
 OVERLAY_HOOK_ID = "overlay-root-read-ratchet"
 OVERLAY_MODULE = "omnimarket.nodes.node_overlay_root_read_ratchet_compute"
-OVERLAY_BASELINE = ".onex_ratchets/overlay_root_read_baseline.txt"
+OVERLAY_CEILING = ".onex_ratchets/overlay_root_read_ceiling.txt"
 # The reader names are spelled in pieces so this file's own text never matches the scan it tests.
 READER_NAME = "overlay" + "_roots"
 
@@ -75,12 +75,10 @@ def _write(root: Path, rel: str, text: str) -> None:
 
 
 def _request(
-    root: Path, baseline: tuple[str, ...], base: tuple[str, ...] | None = None
+    root: Path, ceiling: int, base: int | None = None
 ) -> ModelOverlayRootReadRatchetRequest:
     return ModelOverlayRootReadRatchetRequest(
-        readers=find_overlay_root_readers(root),
-        baseline=baseline,
-        base_baseline=base,
+        readers=find_overlay_root_readers(root), ceiling=ceiling, base_ceiling=base
     )
 
 
@@ -96,48 +94,38 @@ def test_overlay_root_read_ratchet_finds_only_source_files_that_read_a_root(
 def test_overlay_root_read_ratchet_refuses_an_added_file(tmp_path: Path) -> None:
     _write(tmp_path, "src/pkg/old.py", f"{READER_NAME} = ()\n")
     _write(tmp_path, "src/pkg/new.py", f"{READER_NAME} = ()\n")
-    verdict = HandlerOverlayRootReadRatchet().handle(
-        _request(tmp_path, baseline=("src/pkg/old.py",))
-    )
+    verdict = HandlerOverlayRootReadRatchet().handle(_request(tmp_path, ceiling=1))
     assert not verdict.ok
-    assert verdict.added == ("src/pkg/new.py",)
+    assert verdict.added == 1
 
 
-def test_overlay_root_read_ratchet_passes_at_the_baseline(tmp_path: Path) -> None:
+def test_overlay_root_read_ratchet_passes_at_the_ceiling(tmp_path: Path) -> None:
     _write(tmp_path, "src/pkg/old.py", f"{READER_NAME} = ()\n")
-    verdict = HandlerOverlayRootReadRatchet().handle(
-        _request(tmp_path, baseline=("src/pkg/old.py",))
-    )
+    verdict = HandlerOverlayRootReadRatchet().handle(_request(tmp_path, ceiling=1))
     assert verdict.ok
-    assert verdict.added == ()
-    assert verdict.stale == ()
+    assert verdict.added == 0
+    assert verdict.stale == 0
 
 
-def test_overlay_root_read_ratchet_a_removal_must_shrink_the_baseline(
+def test_overlay_root_read_ratchet_a_removal_must_lower_the_ceiling(
     tmp_path: Path,
 ) -> None:
     _write(tmp_path, "src/pkg/old.py", "x = 1\n")
-    verdict = HandlerOverlayRootReadRatchet().handle(
-        _request(tmp_path, baseline=("src/pkg/old.py",))
-    )
+    verdict = HandlerOverlayRootReadRatchet().handle(_request(tmp_path, ceiling=1))
     assert not verdict.ok
-    assert verdict.stale == ("src/pkg/old.py",)
+    assert verdict.stale == 1
 
 
-def test_overlay_root_read_ratchet_refuses_a_baseline_that_grew_past_the_base(
+def test_overlay_root_read_ratchet_refuses_a_ceiling_raised_past_the_base(
     tmp_path: Path,
 ) -> None:
     _write(tmp_path, "src/pkg/a.py", f"{READER_NAME} = ()\n")
     _write(tmp_path, "src/pkg/b.py", f"{READER_NAME} = ()\n")
     verdict = HandlerOverlayRootReadRatchet().handle(
-        _request(
-            tmp_path,
-            baseline=("src/pkg/a.py", "src/pkg/b.py"),
-            base=("src/pkg/a.py",),
-        )
+        _request(tmp_path, ceiling=2, base=1)
     )
     assert not verdict.ok
-    assert verdict.grown == ("src/pkg/b.py",)
+    assert verdict.grown == 1
 
 
 def test_overlay_root_read_ratchet_reads_the_resolver_helpers_and_env_names(
@@ -160,31 +148,31 @@ def test_overlay_root_read_ratchet_cli_refuses_an_added_file(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     _write(tmp_path, "src/pkg/new.py", f"{READER_NAME} = ()\n")
-    _write(tmp_path, "baseline.txt", "")
+    _write(tmp_path, "ceiling.txt", "0\n")
     code = main(
-        ["check", "--root", str(tmp_path), "--baseline", str(tmp_path / "baseline.txt")]
+        ["check", "--root", str(tmp_path), "--ceiling", str(tmp_path / "ceiling.txt")]
     )
     assert code == 1
-    assert "src/pkg/new.py" in capsys.readouterr().out
+    assert "above the ceiling" in capsys.readouterr().out
 
 
-def test_overlay_root_read_ratchet_real_tree_equals_its_committed_baseline(
+def test_overlay_root_read_ratchet_real_tree_equals_its_committed_ceiling(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    baseline = REPO_ROOT / OVERLAY_BASELINE
-    assert baseline.is_file()
-    code = main(["check", "--root", str(REPO_ROOT), "--baseline", str(baseline)])
+    ceiling = REPO_ROOT / OVERLAY_CEILING
+    assert ceiling.is_file()
+    code = main(["check", "--root", str(REPO_ROOT), "--ceiling", str(ceiling)])
     assert code == 0, capsys.readouterr().out
 
 
 # --- wiring -----------------------------------------------------------------------------------------------
 
 
-def test_overlay_root_ratchet_wired_hook_runs_the_module_on_the_baseline() -> None:
+def test_overlay_root_ratchet_wired_hook_runs_the_module_on_the_ceiling() -> None:
     hook = _hook(OVERLAY_HOOK_ID)
     entry = str(hook["entry"])
     assert OVERLAY_MODULE in entry
-    assert OVERLAY_BASELINE in entry
+    assert OVERLAY_CEILING in entry
     assert hook["pass_filenames"] is False
     assert hook["stages"] == ["pre-commit"]
 
@@ -201,10 +189,10 @@ def test_overlay_root_ratchet_wired_job_is_unconditional_and_a_strict_summary_ga
     assert OVERLAY_JOB_NAME in STRICT_GATE_JOBS
 
 
-def test_overlay_root_ratchet_wired_job_and_hook_share_module_and_baseline() -> None:
+def test_overlay_root_ratchet_wired_job_and_hook_share_module_and_ceiling() -> None:
     text = _job_text(OVERLAY_JOB_ID)
     assert OVERLAY_MODULE in text
-    assert OVERLAY_BASELINE in text
-    assert "--base-baseline" in text
+    assert OVERLAY_CEILING in text
+    assert "--base-ceiling" in text
     assert "git merge-base" in text
     assert "|| true" not in text
