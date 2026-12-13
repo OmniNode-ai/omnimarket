@@ -101,3 +101,17 @@ class ModelBusBindingSettlementPolicy(BaseModel):
     alarm_scope: str = Field(pattern="^(episode|command)$")
     settle_on_healthy_read: tuple[str, ...] = ()
     provisioning_command: str = ""
+
+
+class ModelBusBindingRecoveryEvent(BaseModel):
+    """A binding that healed on its own: the reads it took and what the outbox replay did (OMN-27122)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    lane: str
+    observed_at: datetime
+    attempts: int = Field(ge=1)
+    replayed: int = Field(ge=0)
+    duplicates: int = Field(ge=0)
+    refused: int = Field(ge=0)
+    remaining: int = Field(ge=0)
