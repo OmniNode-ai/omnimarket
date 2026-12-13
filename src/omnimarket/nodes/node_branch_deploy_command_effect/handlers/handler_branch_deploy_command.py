@@ -219,6 +219,8 @@ class HandlerBranchDeployCommand:
             envelope["image_ref"] = request.image_ref
         if request.overlay_ref:
             envelope["overlay_ref"] = request.overlay_ref
+        if request.member:
+            envelope["member"] = request.member
         # A tag-departure command carries the sibling repos' dev tags instead of a pull request number; the key
         # stays out of every command that has no sibling_tags, so existing commands publish byte-identically.
         if request.sibling_tags:
