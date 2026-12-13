@@ -94,6 +94,8 @@ def _request(
         request["lines_only"] = True
     if query.claims_since is not None:
         request["claims_since"] = _stamp(query.claims_since)
+    if query.reader:
+        request["reader"] = query.reader
     return request
 
 

@@ -111,7 +111,12 @@ def test_golden_chain_moved_inbox_answers_from_the_query_node() -> None:
     assert result.lines[0].startswith("inbox lane-x: 2 open, 2 need action")
     assert result.lines[2].startswith("  MSG id=msg-a from=orch-1 db:row-msg-a")
     assert read.requests == [
-        ModelPointQuery(query="inbox", lanes=("lane-x",), page_size=overlay().page_size)
+        ModelPointQuery(
+            query="inbox",
+            lanes=("lane-x",),
+            page_size=overlay().page_size,
+            reader="inbox",
+        )
     ]
     [event] = sink.events
     assert event.kind is EnumReaderEventKind.ANSWERED

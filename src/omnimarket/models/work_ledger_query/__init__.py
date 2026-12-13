@@ -35,6 +35,7 @@ from omnimarket.models.work_ledger_query.model_work_ledger_query import (
 )
 from omnimarket.models.work_ledger_query.model_work_ledger_refusal import (
     ModelWorkLedgerFullReadRefusal,
+    ModelWorkLedgerReaderBusyRefusal,
     ModelWorkLedgerRefusal,
     ModelWorkLedgerRowBoundRefusal,
     ModelWorkLedgerStateRefusal,
@@ -74,6 +75,7 @@ __all__ = [
     "ModelWorkLedgerParityDay",
     "ModelWorkLedgerQueryRequest",
     "ModelWorkLedgerQueryResult",
+    "ModelWorkLedgerReaderBusyRefusal",
     "ModelWorkLedgerRefusal",
     "ModelWorkLedgerRowBoundRefusal",
     "ModelWorkLedgerRowRecord",

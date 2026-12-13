@@ -37,3 +37,5 @@ class ModelPointQuery(BaseModel):
     lines_only: bool = False
     #: An ``open-claims`` read lists only the claims stamped at or after this time (the node's own claims_since); the open set before it is not sent.
     claims_since: datetime | None = None
+    #: The declared name of the reader sending the query; the node allows one window read in flight per name (OMN-27273).
+    reader: str | None = Field(default=None, min_length=1, max_length=128)

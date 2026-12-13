@@ -77,8 +77,27 @@ class ModelWorkLedgerRowBoundRefusal(BaseModel):
     suggestion: str = Field(min_length=1)
 
 
+class ModelWorkLedgerReaderBusyRefusal(BaseModel):
+    """A window read from a reader that already has one in flight is refused, never queued (OMN-27273).
+
+    The node answers every window read on one topic, so a caller that sends the same read again
+    while its first is still being read stacks work in front of the point queries. The refusal
+    names the caller by its declared reader name and the age of the read in flight; it is
+    retryable, because the same request answers once the read in flight has finished.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    code: Literal["reader_busy"] = "reader_busy"
+    retryable: Literal[True] = True
+    reader: str = Field(min_length=1)
+    in_flight_age_seconds: float = Field(ge=0)
+    suggestion: str = Field(min_length=1)
+
+
 __all__ = [
     "ModelWorkLedgerFullReadRefusal",
+    "ModelWorkLedgerReaderBusyRefusal",
     "ModelWorkLedgerRefusal",
     "ModelWorkLedgerRowBoundRefusal",
     "ModelWorkLedgerStateRefusal",

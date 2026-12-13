@@ -24,6 +24,7 @@ from omnimarket.models.work_ledger_query.model_work_ledger_latest import (
 )
 from omnimarket.models.work_ledger_query.model_work_ledger_refusal import (
     ModelWorkLedgerFullReadRefusal,
+    ModelWorkLedgerReaderBusyRefusal,
     ModelWorkLedgerRefusal,
     ModelWorkLedgerRowBoundRefusal,
     ModelWorkLedgerStateRefusal,
@@ -159,6 +160,10 @@ class ModelWorkLedgerQueryRequest(BaseModel):
     # request with no send time cannot be aged and is answered as before.
     requested_at: AwareDatetime | None = None
     max_age_seconds: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    # The caller's declared reader name (OMN-27273). A window read from a reader that already has a
+    # window read in flight is refused as ``reader_busy`` and never queued behind it. Absent means
+    # an unnamed caller, which has no cap.
+    reader: str | None = Field(default=None, min_length=1, max_length=128)
 
     @model_validator(mode="after")
     def _history_boundary(self) -> ModelWorkLedgerQueryRequest:
@@ -357,6 +362,7 @@ class ModelWorkLedgerQueryResult(BaseModel):
             ModelWorkLedgerRefusal
             | ModelWorkLedgerStateRefusal
             | ModelWorkLedgerFullReadRefusal
+            | ModelWorkLedgerReaderBusyRefusal
             | ModelWorkLedgerRowBoundRefusal,
             Field(discriminator="code"),
         ]

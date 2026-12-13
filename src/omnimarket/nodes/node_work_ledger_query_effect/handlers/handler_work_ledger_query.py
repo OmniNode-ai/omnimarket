@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import threading
+import time
 from collections.abc import Callable, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -26,6 +28,7 @@ from omnimarket.models.work_ledger_query import (
     ModelWorkLedgerParity,
     ModelWorkLedgerQueryRequest,
     ModelWorkLedgerQueryResult,
+    ModelWorkLedgerReaderBusyRefusal,
     ModelWorkLedgerRowBoundRefusal,
     ModelWorkLedgerRowRecord,
     ModelWorkLedgerStateQuery,
@@ -141,7 +144,12 @@ class HandlerWorkLedgerQuery:
         now: Callable[[], datetime] | None = None,
         reader: ProtocolWorkLedgerQueryReader | None = None,
         rows_window_cache: RowsWindowCache | None = None,
+        monotonic: Callable[[], float] | None = None,
     ) -> None:
+        # One window read in flight per declared reader name (OMN-27273): name -> monotonic start.
+        self._monotonic = monotonic if monotonic is not None else time.monotonic
+        self._in_flight: dict[str, float] = {}
+        self._in_flight_lock = threading.Lock()
         self._contract_path = contract_path or _CONTRACT_PATH
         self.terminal_event = contract_publish_topics(self._contract_path)[0]
         self._answer_bound = load_work_ledger_answer_bound(self._contract_path)
@@ -275,6 +283,12 @@ class HandlerWorkLedgerQuery:
             if key is not None and after is not None
             else None
         )
+        slot = request.reader if held is None else None
+        started = self._monotonic()
+        if slot is not None:
+            busy_age = self._claim_slot(slot)
+            if busy_age is not None:
+                return self._refuse_busy(base, slot, busy_age)
         try:
             read = (
                 None
@@ -289,6 +303,16 @@ class HandlerWorkLedgerQuery:
                 if close is not None:
                     close()
             return self._fail(base, self._message(exc))
+        finally:
+            if slot is not None:
+                self._release_slot(slot)
+        if read is not None:
+            _LOG.info(
+                "work ledger reader window answered reader=%s query=%s duration_ms=%.0f",
+                request.reader,
+                request.query.value,
+                (self._monotonic() - started) * 1000,
+            )
         freshness: _WindowRead | WindowSnapshot
         if page_request:
             assert request.page_size is not None
@@ -358,6 +382,44 @@ class HandlerWorkLedgerQuery:
                     rows_read=freshness.rows_read,
                 ),
                 "parity": freshness.parity,
+            }
+        )
+
+    def _claim_slot(self, reader: str) -> float | None:
+        """Take the reader's one in-flight slot; the age of the read holding it when it is taken."""
+        with self._in_flight_lock:
+            started = self._in_flight.get(reader)
+            if started is None:
+                self._in_flight[reader] = self._monotonic()
+                return None
+            return max(0.0, self._monotonic() - started)
+
+    def _release_slot(self, reader: str) -> None:
+        with self._in_flight_lock:
+            self._in_flight.pop(reader, None)
+
+    @staticmethod
+    def _refuse_busy(
+        base: ModelWorkLedgerQueryResult, reader: str, age: float
+    ) -> ModelWorkLedgerQueryResult:
+        """The typed refusal of a window read from a reader that has one in flight (OMN-27273)."""
+        _LOG.warning(
+            "work ledger reader window refused reader_busy reader=%s in_flight_age_seconds=%.3f",
+            reader,
+            age,
+            extra={"reader": reader, "in_flight_age_seconds": age},
+        )
+        return base.model_copy(
+            update={
+                "status": "refused",
+                "refusal": ModelWorkLedgerReaderBusyRefusal(
+                    reader=reader,
+                    in_flight_age_seconds=age,
+                    suggestion=(
+                        f"reader {reader} already has a window read in flight, {age:.1f}s old; it was "
+                        "not queued behind it. Ask again once that read has answered."
+                    ),
+                ),
             }
         )
 

@@ -78,3 +78,15 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/unit/nodes/node_work_ledger_query_effect/test_rows_read_cost_bound_omn27273.py -q --no-cov -n 0 -p no:randomly"
         cwd: "."
+  - id: "dod-omn27273-reader-in-flight-cap"
+    description: >-
+      The work ledger query node allows one window read in flight per declared reader name: a second identical read from
+      the same reader is a typed reader_busy refusal naming the reader and the age of the read in flight (logged with
+      both), never a second queued read, and a different reader is not blocked. It binds no acceptance criterion; the
+      local Done gate runs it.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "uv run --frozen pytest tests/unit/nodes/node_work_ledger_query_effect/test_reader_in_flight_cap_omn27273.py -q --no-cov -n 0 -p no:randomly"
+        cwd: "."

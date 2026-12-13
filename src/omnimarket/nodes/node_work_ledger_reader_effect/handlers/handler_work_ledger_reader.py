@@ -271,6 +271,7 @@ class HandlerWorkLedgerReader:
                     page_size=page_size,
                     cursor=cursor,
                     lines_only=self._overlay.rows_lines_only and is_rows,
+                    reader=request.reader,
                 )
             )
             if page.error is not None:
