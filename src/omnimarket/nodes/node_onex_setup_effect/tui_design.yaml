@@ -1696,6 +1696,8 @@ words:
   claude_state_unread: "Not ready. Delegation's state could not be read. Reopen this tab to try again."
   claude_installed: "Ready to connect. Turning it on adds the onex plugin."
   claude_signed_out: "Claude Code is not signed in. Open Claude Code and sign in, then turn this on."
+  claude_sign_in_needed: "Claude Code needs you to sign in again. Open Claude Code, sign in again, then turn this on."
+  claude_keychain_locked: "Claude Code cannot save its login because the keychain is locked. Unlock your keychain, sign in again in Claude Code, then turn this on."
   claude_missing: "Not ready. Claude Code is not installed. Install it yourself from claude.com/claude-code, then turn this on."
   claude_unknown: "Not ready. Claude Code could not be reached. Open Claude Code and try again."
   # The card under an answer (operator's design, 2026-12-01).
@@ -2252,6 +2254,8 @@ messages:
   # D8 (PR 7450): each Claude Code setup problem names an onex command to run.
   claude_not_installed: "Claude Code is not installed. Install it yourself (claude.com/claude-code), then run onex delegation on again."
   claude_signed_out: "Sign in to Claude Code yourself, then run onex delegation on again. Your login settings were not changed."
+  claude_sign_in_needed: "Sign in to Claude Code again yourself, then run onex delegation on again. Your login settings were not changed."
+  claude_keychain_locked: "Claude Code cannot save its login because the keychain is locked. Unlock your keychain, sign in to Claude Code again, then run onex delegation on again. Your saved passwords were not changed."
   claude_plugins_both: "Both onex plugins are set up in Claude Code. Remove the one you do not use with /plugin in Claude Code, then run onex delegation on again. Your other plugins are not changed."
   claude_plugin_twice: "Claude Code lists the onex plugin more than once. Remove the extra copy with /plugin in Claude Code, then run onex delegation on again."
   claude_plugin_stale: "The onex plugin in Claude Code is out of date. Run onex update, then run onex delegation on again."

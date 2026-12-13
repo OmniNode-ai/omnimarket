@@ -146,6 +146,13 @@ def _say(key: str) -> str:
 
 
 _LEGACY_PLUGIN = "onex-delegation@onex-delegation-local"
+
+
+def _keychain_locked(output: str) -> bool:
+    """Claude Code could not save a login: it names the locked keychain (OMN-27475)."""
+    return "keychain" in output.lower()
+
+
 #: Ways Claude Code is signed in without an account file.
 _SIGN_IN_VARIABLES = (
     "ANTHROPIC_API_KEY",
@@ -809,14 +816,15 @@ class HandlerSetupClaude:
                         environment=self._environment,
                     )
                 )
+                if _keychain_locked(f"{auth.stdout}\n{auth.stderr}"):
+                    return self._sign_in_observation("keychain_locked")
                 status = json.loads(auth.stdout)
                 signed_in = isinstance(status, dict) and status.get("loggedIn") is True
             if not signed_in:
-                return ModelSetupObservation(
-                    step=self.name,
-                    status="action_required",
-                    evidence={"claude_code": "signed_out"},
-                    fix=_say("claude_signed_out"),
+                # A sign-in that was recorded and no longer holds is redone;
+                # none recorded is a first sign-in (OMN-27475).
+                return self._sign_in_observation(
+                    "sign_in_needed" if self._recorded_sign_in() else "signed_out"
                 )
             found = self._registered_plugin(plan, delegation=delegation)
             if isinstance(found, ModelSetupObservation):
@@ -839,6 +847,20 @@ class HandlerSetupClaude:
                 status="failure",
                 fix=_say("claude_plugins_unreadable"),
             )
+
+    def _sign_in_observation(self, state: str) -> ModelSetupObservation:
+        return ModelSetupObservation(
+            step=self.name,
+            status="action_required",
+            evidence={"claude_code": state},
+            fix=_say(
+                {
+                    "signed_out": "claude_signed_out",
+                    "sign_in_needed": "claude_sign_in_needed",
+                    "keychain_locked": "claude_keychain_locked",
+                }[state]
+            ),
+        )
 
     def _known_developer_marketplace(self) -> bool:
         """Claude Code already knows the developer marketplace, at a folder that exists."""
