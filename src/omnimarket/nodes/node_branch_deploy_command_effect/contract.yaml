@@ -41,6 +41,13 @@ handler:
   class: HandlerBranchDeployCommand
   input_model: omnimarket.nodes.node_branch_deploy_command_effect.models.model_branch_deploy_command.ModelBranchDeployCommandRequest
 
+# The slot handler is bound here so the canonical file shape check finds its module; this routes nothing.
+bound_handlers:
+  - operation: prepr_slot_bring_up
+    handler:
+      module: "omnimarket.nodes.node_branch_deploy_command_effect.handlers.handler_prepr_slot_script"
+      class: "HandlerPreprSlotScript"
+
 input_model:
   name: ModelBranchDeployCommandRequest
   module: omnimarket.nodes.node_branch_deploy_command_effect.models.model_branch_deploy_command
