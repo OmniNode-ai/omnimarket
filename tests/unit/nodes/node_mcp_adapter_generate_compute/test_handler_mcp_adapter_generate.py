@@ -172,3 +172,14 @@ def test_generator_contract_declares_the_adapter_block() -> None:
     contract = yaml.safe_load(path.read_text())
     assert contract["node_type"] == "compute"
     assert set(contract["mcp_adapter"]) == {"service", "transport", "tools"}
+
+
+def test_generator_contract_publishes_the_completed_terminal_event() -> None:
+    contract = yaml.safe_load(
+        Path(
+            "src/omnimarket/nodes/node_mcp_adapter_generate_compute/contract.yaml"
+        ).read_text()
+    )
+    completed = "onex.evt.omnimarket.mcp-adapter-generate-completed.v1"
+    assert contract["terminal_event"] == completed
+    assert contract["event_bus"]["publish_topics"] == [completed]
