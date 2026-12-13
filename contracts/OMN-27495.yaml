@@ -1,0 +1,38 @@
+schema_version: 1.0.0
+ticket_id: OMN-27495
+title: "The hook spool reconcile node declares the host timer unit that runs it"
+summary: "node_hook_spool_reconcile_effect subscribed to no topic and its contract named no trigger, so nothing ran it. Its contract now names a host timer unit in the host installer registry, whose tick module is the node's own main. It proves AC2 for the one trigger this change declares, not AC1 and not AC3, which cover seven changes."
+delivers: [AC2]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn27495-declared-trigger-runs
+    statement: Each trigger this change declares has one run line read on the host that runs it.
+    acceptance:
+      - id: AC2
+        statement: "AC2: integrated: each declared trigger has one run line read on the host that runs it -- falsifier: journalctl or runtime log read on that host showing the node name after the trigger fires"
+evidence_requirements:
+  - kind: tests
+    description: The trigger declaration and tick tests pass at the pushed head.
+    command: uv run --frozen pytest tests/unit/contracts/test_hook_spool_reconcile_declares_host_unit_omn27495.py -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn27495-hook-spool-trigger
+    description: 'The test reads the real node contract and the host unit registry: the unit resolves to a scheduled systemd unit that runs a module of the node, the trigger declaration check reports no finding for the contract (at the merge base it reports no-trigger-declared), and the node main run as the unit renders it writes last-run.json while the probe verb writes none.'
+    source: manual
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/contracts/test_hook_spool_reconcile_declares_host_unit_omn27495.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn27495-integration-proof
+    description: On a lab host, at the pushed sha, the trigger test runs through the lab work unit. It binds no acceptance criterion; the Lab line of the PR carries the reading of the installed unit's run on its host.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27495 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/contracts/test_hook_spool_reconcile_declares_host_unit_omn27495.py -q --no-cov -n 0 -p no:randomly

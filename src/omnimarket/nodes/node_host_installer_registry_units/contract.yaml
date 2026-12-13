@@ -1553,6 +1553,42 @@ units:
       ONEX_WORKSPACE_CONFIG_ROOT: "{workspace_config_root}"
     evidence_file: .local/state/omni/overlay-store-load/last-run.json
     state_directory: .onex_state/overlay-store-load
+  # The hook spool reconcile (node_hook_spool_reconcile_effect, OMN-27495) on a Linux pool host: the spool it replays is the
+  # hook-emit drainer's own journal and dead-letter directories under this host's registry root, so the node is host-local and
+  # a host unit is its runner. Every 900 s one pass replays the dead letters whose event class the drainer no longer refuses
+  # (a record younger than the overlay's min_age_seconds is held) and alarms each loss no alarm has covered; a pass with nothing
+  # owed moves no record. The node's own timeout_ms is 120000 (its contract), so the unit ends a hung run at 150 s. The paths,
+  # the batch bound and the age are the node's overlay, found under ONEX_SKILL_OVERLAY_ROOTS; this unit holds none of them.
+  hook-spool-reconcile-systemd:
+    platform: systemd
+    kind: registry_module_tick
+    label: onex-hook-spool-reconcile
+    template: templates/onex-registry-module-tick.service.tmpl
+    timer_template: templates/onex-registry-module-tick.timer.tmpl
+    schedule:
+      start_interval: 900
+      run_timeout_s: 150
+      run_at_load: true
+      description: every 900 s and at load
+    registry_project: omnimarket
+    tick_no_sync: true
+    interpreter_candidates:
+      - /usr/bin/python3.12
+      - /usr/bin/python3.13
+      - /usr/local/bin/python3.13
+    module: omnimarket.nodes.node_hook_spool_reconcile_effect.runtime_hook_spool_reconcile
+    entry_file: src/omnimarket/nodes/node_hook_spool_reconcile_effect/runtime_hook_spool_reconcile.py
+    project_path_override:
+      request_field: project_path
+      requires: clean git checkout that carries entry_file
+    environment_path_overrides:
+      - ONEX_SKILL_OVERLAY_ROOTS
+    # OMN-23323: an overlay root is never a worktree; the installer refuses one, in a default or an override.
+    environment_refuse_worktree_paths: [ONEX_SKILL_OVERLAY_ROOTS]
+    environment:
+      ONEX_SKILL_OVERLAY_ROOTS: "{overlays_root}"
+    evidence_file: .local/state/omni/hook-spool-reconcile/last-run.json
+    state_directory: .onex_state/hook-spool-reconcile
   # The daily memory pilot run (node_memory_pilot_effect, OMN-23619): once a day one pass runs the pilot and writes
   # the result file the pilot measurement node reads. The pilot's overlay (run settings, lab endpoints, frozen hash)
   # is found under ONEX_SKILL_OVERLAY_ROOTS; this unit holds none of it.
