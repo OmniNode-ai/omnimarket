@@ -4,9 +4,9 @@ schema_version: "1.0.0"
 ticket_id: "OMN-17680"
 title: "customer path 5/6: see the result and savings on the dashboard"
 summary: >-
-  The recent-runs answer the dashboard reads over the bus carried the run's task type and token count but not how its
-  savings figure was derived. It now carries savings_method per run, read from the savings projection's own column, and
-  null when the projection holds no row for the run. This is one slice of the ticket; the writer that lands the run
+  The recent-runs answer the dashboard reads over the bus already carries savings_method per run, read from the savings
+  projection's own column, on the base branch. This change adds the regression test that holds it (served runs and the
+  recent-runs queries) and makes no product change. This is one slice of the ticket; the writer that lands the run
   durably on the cloud dev lane is not part of this change.
 delivers: ["AC1"]
 is_seam_ticket: false
@@ -19,7 +19,7 @@ requirements:
       absent, beside its task_type and total_tokens.
     acceptance:
       - id: "AC1"
-        statement: "AC1: a run served in the tenant recent-delegations bus answer carries savings_method as the savings projection stores it, and null when the projection holds no row for the run -- falsifier: uv run pytest tests/nodes/node_tenant_delegations_read_effect/test_run_savings_method.py with savings_method dropped from the served extras turns the served-run test red"
+        statement: "AC1: a run served in the tenant recent-delegations bus answer carries savings_method as the savings projection stores it, and null when the projection holds no row for the run -- falsifier: uv run pytest tests/nodes/node_tenant_delegations_read_effect/test_run_savings_method.py with savings_method dropped from the served run model turns the served-run test red"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
