@@ -2,7 +2,7 @@ schema_version: 1.0.0
 ticket_id: OMN-27099
 title: "Delegation routes Fable, Opus and Sonnet through our Claude API keys with ordered-key failover"
 summary: "A request pinned to a Claude API backend tries its ordered store key names inside one request: a credit, billing or auth refusal moves to the next key, a 429 retries the same key once, each slot tried is named on the result, and all refused ends credentials_exhausted."
-delivers: [AC1, AC2]
+delivers: [AC1, AC2, AC4]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -14,6 +14,11 @@ requirements:
         statement: "AC1: a request pinned to backend claude-api-fable with three ordered keys where key 1 returns a credit refusal is answered by key 2 and the receipt names slot 2, the model and the cost -- falsifier: uv run pytest tests -q -k claude_api_key_failover fails at the merge base and passes on the change"
       - id: AC2
         statement: "AC2: when every key is refused the request ends credentials_exhausted with no retry loop, and a 429 retries the same key once before moving on -- falsifier: uv run pytest tests -q -k claude_api_credentials_exhausted fails at the merge base and passes on the change"
+  - id: req-omn27099-agent-call-detector
+    statement: The delegation health verdict flags model calls the hook events record that no delegation event matches.
+    acceptance:
+      - id: AC4
+        statement: "AC4: delegation health is DEGRADED with a typed agent_call_outside_delegation finding when hook model calls exceed delegation events for a model in the window, and OK when every hook call is matched -- falsifier: uv run pytest tests/nodes/node_delegation_health_compute/test_agent_call_outside_delegation_omn27099.py fails at the merge base (the file is absent) and passes on the change"
 evidence_requirements:
   - kind: tests
     description: The ordered-key failover tests pass at the pushed head.
@@ -66,10 +71,10 @@ dod_evidence:
   - id: dod-omn27099-agent-call-detector
     description: "RULING 2026-12-12T18:29:52Z: the delegation-health verdict is DEGRADED with a typed agent_call_outside_delegation finding when the hook events record more model calls for a model than the delegation events do in the window, and OK when every hook call is matched."
     source: manual
-    execution_scope: local_done_gate
+    binds_ac: [AC4]
     checks:
       - check_type: test_passes
-        check_value: uv run pytest tests/nodes/node_delegation_health_compute -q --no-cov -n 0
+        check_value: uv run pytest tests/nodes/node_delegation_health_compute/test_agent_call_outside_delegation_omn27099.py -q --no-cov -n 0
         cwd: .
   - id: dod-omn27099-recorded-refusals
     description: "The ordered-key failover answers from key 2 on a recorded credit refusal, retries a recorded 429 on the same key once, and ends credentials_exhausted on recorded refusals of every key."
