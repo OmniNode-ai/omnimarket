@@ -18,7 +18,7 @@ import contextlib
 import time
 from collections.abc import Callable
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
 
 import click
 import pytest
@@ -250,9 +250,9 @@ async def test_start_up_reads_start_programs_and_a_later_read_does_not(
     started: list[tuple[str, ...]] = []
     real_spawn = asyncio.create_subprocess_exec
 
-    async def spy(*args: str, **kwargs: object) -> asyncio.subprocess.Process:
+    async def spy(*args: str, **kwargs: Any) -> asyncio.subprocess.Process:
         started.append(tuple(args))
-        return await real_spawn(*args, **kwargs)  # type: ignore[arg-type]
+        return await real_spawn(*args, **kwargs)
 
     monkeypatch.setattr(asyncio, "create_subprocess_exec", spy)
     runner = _Counting()
