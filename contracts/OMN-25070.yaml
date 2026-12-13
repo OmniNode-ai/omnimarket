@@ -168,8 +168,10 @@ requirements:
           AC34: onex uninstall asks once and keeps ~/.onex; --all also removes ~/.onex and signs out; --dry-run
           lists everything it would remove and removes nothing; it switches Claude Code delegation off first, then
           stops the dashboard onex started, then removes onex and the uv the installer added, then removes the PATH
-          line the installer wrote; it never removes an onex, uv, Python or PATH line it did not install -- falsifier:
-          uv run --frozen pytest -q --no-cov tests/nodes/node_onex_uninstall_effect
+          line the installer wrote; it never removes an onex, uv, Python or PATH line it did not install; curl -fsSL
+          https://dev.omninode.ai/install.sh | bash -s -- --uninstall does the same when onex is broken -- falsifier:
+          uv run --frozen pytest -q --no-cov tests/nodes/node_onex_uninstall_effect, and the installer's --uninstall
+          tests in tests/e2e/test_setup_packaged_journey.py
 evidence_requirements:
   - kind: tests
     description: The package tests; the opt-in install check runs with ONEX_TEST_ONEX_WHEEL set.
@@ -487,13 +489,17 @@ dod_evidence:
     description: 'AC34, onex uninstall (amendment 6), delivered in omnimarket#7536 and bound here once merged, as
       the installer item said it would be. The first check runs the uninstall node''s tests (asks once, keeps or
       removes ~/.onex as asked, --dry-run removes nothing, the order of steps, and never removing an onex, uv,
-      Python or PATH line it did not install); the second reads no drift between this pin and the live criterion.
+      Python or PATH line it did not install); the second runs the installer''s --uninstall, used when onex is
+      broken; the third reads no drift between this pin and the live criterion.
       This is a contract-only change binding tests that already pass on dev.'
     source: manual
     binds_ac: [AC34]
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest -q --no-cov tests/nodes/node_onex_uninstall_effect
+        cwd: ${OMNI_HOME}/omnimarket
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/e2e/test_setup_packaged_journey.py -q --no-cov -k onex_uninstall_from_the_install_line
         cwd: ${OMNI_HOME}/omnimarket
       - check_type: test_passes
         check_value: uv run --frozen pytest -q --no-cov tests/ci/test_omn25070_contract_matches_ticket_criteria.py
