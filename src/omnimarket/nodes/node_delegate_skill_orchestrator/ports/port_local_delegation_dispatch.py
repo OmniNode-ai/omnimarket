@@ -299,6 +299,10 @@ from omnimarket.models.delegation.wire.model_attempt_configuration import (
 from omnimarket.models.delegation.wire.model_attempt_rubric_verdict import (
     ModelAttemptRubricVerdict,
 )
+from omnimarket.models.delegation.wire.model_delegate_skill_response import (
+    ladder_is_handed_back,
+    resolve_end_of_ladder_reason,
+)
 from omnimarket.models.delegation.wire.model_named_test_run import ModelNamedTestRun
 from omnimarket.models.delegation.wire.model_named_test_run_request import (
     ModelNamedTestRunRequest,
@@ -6632,6 +6636,21 @@ class LocalDelegationDispatchPort:
             )
 
             terminal = ModelDelegateSkillTerminalProjection.from_payload(payload)
+            # OMN-26690: a run no rung passed goes back to its caller, and the
+            # receipt says so. The row must say the same: with no declared
+            # cause the projection reads the ladder as quality_gate_refused.
+            if ladder_is_handed_back(
+                terminal.attempts,
+                failed=not quality_passed,
+                error_message=failure_message,
+            ):
+                payload["terminal_failure_cause"] = (
+                    EnumDelegationTerminalFailureCause.RETURNED_TO_CALLER.value
+                )
+                payload["terminal_failure_reason"] = resolve_end_of_ladder_reason(
+                    terminal.attempts
+                ).value
+                terminal = ModelDelegateSkillTerminalProjection.from_payload(payload)
             projected = self._projection_handler.project_delegate_skill_terminal(
                 terminal, self._evidence_db
             )
