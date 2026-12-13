@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 from omnibase_core.validators.no_unguarded_git_subprocess import scrub_git_location_env
 
-from omnimarket.nodes.node_branch_deploy_command_effect.adapters.adapter_prepr_slot_script import (
+from omnimarket.nodes.node_branch_deploy_command_effect.handlers.handler_prepr_slot_script import (
     HandlerPreprSlotScript,
 )
 from omnimarket.nodes.node_branch_deploy_command_effect.overlay import (

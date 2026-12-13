@@ -51,7 +51,7 @@ from omnimarket.models.model_deploy_agent_key_check import (
 from omnimarket.nodes.node_branch_deploy_command_effect.adapters.adapter_agent_key_check_node import (
     AgentKeyCheckNodeReader,
 )
-from omnimarket.nodes.node_branch_deploy_command_effect.adapters.adapter_prepr_slot_script import (
+from omnimarket.nodes.node_branch_deploy_command_effect.handlers.handler_prepr_slot_script import (
     HandlerPreprSlotScript,
 )
 from omnimarket.nodes.node_branch_deploy_command_effect.models.model_branch_deploy_command import (
