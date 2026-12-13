@@ -91,11 +91,14 @@ async def test_a_slow_action_shows_the_busy_chip_by_the_threshold(
 class _SlowProvider(_Runner):
     """The provider's model list takes 3 seconds, as a slow hosted API does."""
 
+    finished = 0
+
     async def capture(
         self, argv: tuple[str, ...], stdin: str | None = None
     ) -> tuple[int, str, str]:
         if argv[:2] == ("models", "list"):
             await asyncio.sleep(_PROVIDER_SECONDS)
+            self.finished += 1
         return await super().capture(argv, stdin)
 
 
@@ -108,8 +111,14 @@ async def _table_after_open(*, start_up_reads: bool = True) -> float:
         while start_up_reads and runner.calls.count(("models", "list", "--json")) < 1:
             assert time.monotonic() - started < 5.0, "start-up never read the setup"
             await pilot.pause(0.05)
-        # The start-up read is under way; let it land before the user opens the tab.
-        await pilot.pause(_PROVIDER_SECONDS + 0.5)
+        # Let the start-up read land before the user opens the tab: on a loaded
+        # runner a fixed pause can end before it does.
+        while start_up_reads and runner.finished < 1:
+            assert time.monotonic() - started < 30.0, "the start-up read never landed"
+            await pilot.pause(0.05)
+        if not start_up_reads:
+            await pilot.pause(_PROVIDER_SECONDS + 0.5)
+        await pilot.pause(0.2)
         await _type(pilot, "/model")
         opened = time.monotonic()
         await pilot.press("enter")
