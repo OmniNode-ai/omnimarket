@@ -40,6 +40,8 @@ description: >
   updated, asked about and put on hold, never the rows. It narrows by subject_kind, lanes or tickets, kinds (row
   types) and since (newest-at start), carries the point queries' status, page_size, watermark and next_cursor, and a
   reader with no latest table answers status=error, never an empty page.
+  A pull request is a third subject kind (OMN-27462): a request naming pr reads that PR's newest rows by the table's
+  primary key, so a handoff or the freeze gate answers a single-PR question without scanning a ledger window.
   An open-rulings query naming a lane instead of a ticket is a direct lookup (OMN-18645): the
   lane's newest CLAIM from work_ledger_latest by its key, then the RULING rows and the lane's own
   ACK rows stamped at or after that CLAIM (or an earlier since) from work_ledger_rows by its row_ts
