@@ -158,4 +158,5 @@ def test_receipt_records_stop_reason(
         failure_class=failure,
     )
     assert attempt.stop_reason is expected
-    assert json.loads(attempt.model_dump_json())["stop_reason"] == expected.value
+    # not a wire key until a pinned consumer accepts it (consumer-first)
+    assert "stop_reason" not in json.loads(attempt.model_dump_json())
