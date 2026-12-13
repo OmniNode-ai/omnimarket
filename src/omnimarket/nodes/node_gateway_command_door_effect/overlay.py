@@ -81,6 +81,7 @@ def load_overlay(
     *,
     explicit: object | None = None,
     store: ProtocolOverlayStore | None = None,
+    default: ModelCommandDoorOverlay | None = None,
 ) -> ModelCommandDoorOverlay:
     env = os.environ if environ is None else environ
     if store is None and env.get(KIND_INPUT, "").strip():
@@ -92,6 +93,23 @@ def load_overlay(
         explicit=explicit,
         file_env=OVERLAY_FILE_ENV,
         store=store,
+        default=default,
+    )
+
+
+def unconfigured_overlay() -> ModelCommandDoorOverlay:
+    """The contract default when the settings store holds no record: no verifier and no tenant, so the mount answers 503 not-configured."""
+    return ModelCommandDoorOverlay.model_construct(
+        claims=ModelClaimsOverlay.model_construct(
+            verifier="lab-jwks",
+            issuer="unconfigured",
+            audience="gateway-attach",
+            algorithms=(),
+            jwks_keys=(),
+            max_lifetime_seconds=1,
+        ),
+        tenants=(),
+        limits=ModelCommandLimits(**contract_limits()),
     )
 
 
@@ -102,4 +120,5 @@ __all__ = [
     "ModelCommandLimits",
     "contract_limits",
     "load_overlay",
+    "unconfigured_overlay",
 ]
