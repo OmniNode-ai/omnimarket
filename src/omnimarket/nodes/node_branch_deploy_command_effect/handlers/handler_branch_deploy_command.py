@@ -51,6 +51,9 @@ from omnimarket.models.model_deploy_agent_key_check import (
 from omnimarket.nodes.node_branch_deploy_command_effect.adapters.adapter_agent_key_check_node import (
     AgentKeyCheckNodeReader,
 )
+from omnimarket.nodes.node_branch_deploy_command_effect.adapters.adapter_prepr_slot_script import (
+    AdapterPreprSlotScript,
+)
 from omnimarket.nodes.node_branch_deploy_command_effect.models.model_branch_deploy_command import (
     ModelBranchDeployCommandRequest,
     ModelBranchDeployCommandResult,
@@ -63,6 +66,9 @@ from omnimarket.nodes.node_branch_deploy_command_effect.overlay import (
 )
 from omnimarket.nodes.node_branch_deploy_command_effect.protocols.protocol_agent_key_check import (
     ProtocolAgentKeyCheck,
+)
+from omnimarket.nodes.node_branch_deploy_command_effect.protocols.protocol_prepr_slot import (
+    ProtocolPreprSlot,
 )
 from omnimarket.nodes.node_branch_deploy_command_effect.protocols.protocol_signing_key import (
     ProtocolSigningKey,
@@ -77,6 +83,10 @@ _CONTRACT = Path(__file__).resolve().parent.parent / "contract.yaml"
 # siblings stage from their own dev heads, or from a dev tag in ``sibling_tags``), and rejects any other ref as
 # ``not_a_merged_ref`` on the rejection topic, after the command has waited for the lane's load gate (OMN-26781).
 BUILD_REPOSITORY = "omnibase_infra"
+
+# The one sibling whose pr-form head runs on a pre-PR slot instead of being refused (OMN-26637): the slot script
+# composes its head over the slot's runtime image, while the dev lane's merged-ref fence stays as it is.
+SLOT_REPOSITORY = "omnimarket"
 
 
 def _load_contract() -> dict[str, Any]:
@@ -116,7 +126,9 @@ class HandlerBranchDeployCommand:
         signing_key_reader: ProtocolSigningKey | None = None,
         settings_store: ProtocolSettingStore | None = None,
         overlay_store: ProtocolOverlayStore | None = None,
+        prepr_slot: ProtocolPreprSlot | None = None,
     ) -> None:
+        self._configured_prepr_slot = prepr_slot
         self._settings_store = settings_store
         # The central settings store (OMN-24052). When given, every command reads this node's overlay from it first; the
         # overlay file given above is what the node reads only while the store holds no record of the overlay.
@@ -138,6 +150,38 @@ class HandlerBranchDeployCommand:
         if self._configured_overlay is None:
             self._configured_overlay = load_overlay()
         return self._configured_overlay
+
+    def _prepr_slot(self) -> ProtocolPreprSlot | None:
+        """The injected slot port, else the one the overlay's ``prepr_slot`` block names, else None."""
+        if self._configured_prepr_slot is None and self._overlay.prepr_slot is not None:
+            self._configured_prepr_slot = AdapterPreprSlotScript(
+                self._overlay.prepr_slot
+            )
+        return self._configured_prepr_slot
+
+    async def _slot_result(
+        self, request: ModelBranchDeployCommandRequest, slot: ProtocolPreprSlot
+    ) -> ModelBranchDeployCommandResult:
+        """Bring the omnimarket pull request head up on a pre-PR slot; nothing is published and no tag is minted."""
+        assert request.pr_number is not None
+        reading = await slot.bring_up(
+            pr_number=request.pr_number,
+            head=request.git_ref,
+            reason=request.rollback_reason,
+        )
+        if reading.status == "refused":
+            return self._refuse(
+                request,
+                f"the pre-PR slot for {request.repo}#{request.pr_number} did not come up ({reading.detail}); "
+                "nothing was published",
+            )
+        return ModelBranchDeployCommandResult(
+            correlation_id=request.correlation_id,
+            mode=request.mode,
+            status="slotted",
+            detail=f"{request.repo}#{request.pr_number}@{request.git_ref[:12]} runs on a pre-PR slot; the dev lane was not touched",
+            slot_descriptor=reading.slot_descriptor,
+        )
 
     def _key_check_enabled(self) -> bool:
         """True when the overlay asks for the key check or a reader was injected."""
@@ -347,6 +391,15 @@ class HandlerBranchDeployCommand:
         if store_refusal is not None:
             return store_refusal
         overlay = self._overlay
+        if (
+            request.form == "pr"
+            and request.mode == "deploy"
+            and not request.image_ref
+            and request.repo == SLOT_REPOSITORY
+        ):
+            slot = self._prepr_slot()
+            if slot is not None:
+                return await self._slot_result(request, slot)
         if overlay.hmac_secret_env is None:
             return ModelBranchDeployCommandResult(
                 correlation_id=request.correlation_id,
