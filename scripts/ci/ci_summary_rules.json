@@ -276,6 +276,13 @@
           ]
         },
         {
+          "name": "Local File Bus Read Scan (OMN-26316)",
+          "note": [
+            "OMN-26316: no new source file reads a local file where a bus read exists; the list only shrinks.",
+            "Unconditional in ci.yml, so skipped/cancelled conclusions fail closed here."
+          ]
+        },
+        {
           "name": "Wire Compatibility Gate",
           "note": [
             "OMN-18868: the wire-compatibility gate — replays every changed wire",
