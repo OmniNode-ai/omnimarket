@@ -15,4 +15,4 @@ ticket: OMN-27463
 repositories:
   omnimarket:
     counts:
-      overlay_root_readers: 787
+      overlay_root_readers: 786
