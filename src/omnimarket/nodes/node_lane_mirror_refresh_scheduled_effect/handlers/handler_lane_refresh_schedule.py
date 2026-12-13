@@ -146,18 +146,27 @@ class HandlerLaneRefreshSchedule:
         )
 
 
+DEFAULT_LANE_ID = "shared"
+
+
+def _unbound_receipts(lane_id: str) -> tuple[ModelLaneReceipt, ...]:
+    raise RuntimeError(
+        f"lane {lane_id}: no projection-route receipt reader is bound to the lane refresh tick"
+    )
+
+
 class HandlerLaneRefreshTick:
     """The tick entry point: read the receipts through the projection route, decide, return the command."""
 
     def __init__(
         self,
         *,
-        lane_id: str,
-        read_receipts: Callable[[str], tuple[ModelLaneReceipt, ...]],
+        lane_id: str = DEFAULT_LANE_ID,
+        read_receipts: Callable[[str], tuple[ModelLaneReceipt, ...]] | None = None,
         schedule: ModelRefreshSchedule | None = None,
     ) -> None:
         self._lane_id = lane_id
-        self._read = read_receipts
+        self._read = read_receipts or _unbound_receipts
         self._decider = HandlerLaneRefreshSchedule(schedule)
 
     def handle(self, request: ModelRuntimeTick) -> ModelLaneRefreshCommand | None:
@@ -172,6 +181,7 @@ class HandlerLaneRefreshTick:
 
 
 __all__: list[str] = [
+    "DEFAULT_LANE_ID",
     "HandlerLaneRefreshSchedule",
     "HandlerLaneRefreshTick",
     "load_schedule",

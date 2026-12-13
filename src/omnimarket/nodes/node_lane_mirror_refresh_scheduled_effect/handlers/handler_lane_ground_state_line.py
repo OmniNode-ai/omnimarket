@@ -8,12 +8,14 @@ its own line. It touches no other line of the report.
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import timedelta
 
 from omnimarket.nodes.node_lane_mirror_refresh_scheduled_effect.models.model_lane_refresh import (
     EnumReceiptState,
     ModelLaneLine,
-    ModelLaneReceipt,
+)
+from omnimarket.nodes.node_lane_mirror_refresh_scheduled_effect.models.model_lane_refresh_tick_request import (
+    ModelLaneGroundStateRequest,
 )
 
 STALE_AFTER = timedelta(hours=26)
@@ -21,14 +23,11 @@ _OK = (EnumReceiptState.GATED_OK, EnumReceiptState.NO_MOVE)
 
 
 class HandlerLaneGroundStateLine:
-    def handle(
-        self,
-        *,
-        lane_id: str,
-        receipts: tuple[ModelLaneReceipt, ...],
-        fresh_identity_hash: str,
-        now: datetime,
-    ) -> ModelLaneLine:
+    def handle(self, request: ModelLaneGroundStateRequest) -> ModelLaneLine:
+        lane_id = request.lane_id
+        receipts = request.receipts
+        fresh_identity_hash = request.fresh_identity_hash
+        now = request.now
         latest = max(
             (r for r in receipts if r.lane_id == lane_id and r.ended_at is not None),
             key=lambda r: r.ended_at or now,

@@ -27,6 +27,7 @@ from omnimarket.nodes.node_lane_mirror_refresh_scheduled_effect.models.model_lan
     ModelLaneReceipt,
 )
 from omnimarket.nodes.node_lane_mirror_refresh_scheduled_effect.models.model_lane_refresh_tick_request import (
+    ModelLaneGroundStateRequest,
     ModelLaneRefreshDecisionRequest,
 )
 
@@ -276,19 +277,22 @@ FRESH = "f" * 40
 def line(*receipts: ModelLaneReceipt, fresh: str = FRESH) -> tuple[str, ...]:
     return (
         HandlerLaneGroundStateLine()
-        .handle(lane_id=LANE, receipts=receipts, fresh_identity_hash=fresh, now=NOW)
+        .handle(
+            ModelLaneGroundStateRequest(
+                lane_id=LANE, receipts=receipts, fresh_identity_hash=fresh, now=NOW
+            )
+        )
         .alarms
     )
 
 
-def good(**over: object) -> ModelLaneReceipt:
-    base: dict[str, object] = {
-        "state": EnumReceiptState.GATED_OK,
-        "ended_at": NOW - timedelta(hours=2),
-        "identity": FRESH,
-    }
-    base.update(over)
-    return receipt(**base)  # type: ignore[arg-type]
+def good(
+    *,
+    state: EnumReceiptState = EnumReceiptState.GATED_OK,
+    ended_at: datetime = NOW - timedelta(hours=2),
+    identity: str = FRESH,
+) -> ModelLaneReceipt:
+    return receipt(state, ended_at=ended_at, identity=identity)
 
 
 def test_line_is_quiet_for_a_fresh_golden_receipt() -> None:

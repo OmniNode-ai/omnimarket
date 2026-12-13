@@ -19,3 +19,14 @@ class ModelLaneRefreshDecisionRequest(BaseModel):
     lane_id: str
     now: datetime
     receipts: tuple[ModelLaneReceipt, ...]
+
+
+class ModelLaneGroundStateRequest(BaseModel):
+    """The ground-state line request: the lane, its receipts and the freshly computed identity."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    lane_id: str
+    receipts: tuple[ModelLaneReceipt, ...]
+    fresh_identity_hash: str
+    now: datetime

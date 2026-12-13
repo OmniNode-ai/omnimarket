@@ -46,6 +46,15 @@ handler_routing:
       event_type: platform.runtime-tick
       description: >
         Read the lane's receipts from the projection route, decide, and return the refresh command when one is due.
+    - operation: lane_refresh.ground_state_line
+      handler:
+        name: HandlerLaneGroundStateLine
+        module: omnimarket.nodes.node_lane_mirror_refresh_scheduled_effect.handlers.handler_lane_ground_state_line
+      handler_module: omnimarket.nodes.node_lane_mirror_refresh_scheduled_effect.handlers.handler_lane_ground_state_line
+      event_model: omnimarket.nodes.node_lane_mirror_refresh_scheduled_effect.models.model_lane_refresh_tick_request.ModelLaneGroundStateRequest
+      event_type: lane_refresh.ground_state_line
+      description: >
+        Build the per-lane ground-state line and its three alarm conditions from the latest receipt.
 
 input_model:
   name: ModelRuntimeTick
