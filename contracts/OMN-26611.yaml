@@ -74,20 +74,39 @@ dod_evidence:
     check_value: uv run pytest -q tests/unit/nodes/node_onex_setup_effect/test_onex_tui_timing_omn26611.py -k 'model_table or without_the_start_up_read'
     cwd: .
 - id: dod-omn26611-ac4
-  description: 'AC4 is OMN-25070 AC27, proved on dev by the onex installer workflow; this ticket changes no installer code, so the run is read at the local Done gate.'
+  description: 'AC4 is OMN-25070 AC27: the installer''s bar moves at least every 5 seconds through every
+    silent step. This ticket changes no installer code; the binding is the same test OMN-25070 binds.'
   source: manual
   binds_ac:
   - AC4
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/e2e/test_setup_packaged_journey.py -q --no-cov -k installer_bar_keeps_moving
+    cwd: .
+- id: dod-omn26611-ac4-dev-run
+  description: 'AC4 readback: the onex installer workflow on dev at 1211624a9e60dc1962b3f2b1ebd1137024639239
+    (run 49066441889) concluded success with that test run, not skipped.'
+  source: manual
   execution_scope: local_done_gate
   checks:
   - check_type: command
     check_value: test "$(gh run view 49066441889 -R OmniNode-ai/omnimarket --json conclusion --jq .conclusion)" = success
     cwd: .
 - id: dod-omn26611-ac5
-  description: 'AC5 readback: contracts/evidence/OMN-26611/clean-mac-timings.json records before (1 s or more) and after (under 1 s) shown times for four tabs on a Mac. Absent until that run is recorded after the merge.'
+  description: 'AC5: the AC1 timing test measures the shown and filled time of each tab, the after times
+    AC5 records; the Mac measurement and its readback are checked at the local Done gate.'
   source: manual
   binds_ac:
   - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest -q tests/unit/nodes/node_onex_setup_effect/test_onex_tui_timing_omn26611.py -k after_start_up
+    cwd: .
+- id: dod-omn26611-ac5-mac-readback
+  description: 'AC5 readback: contracts/evidence/OMN-26611/clean-mac-timings.json records before (1 s or
+    more) and after (under 1 s) shown times for four tabs on a Mac. Absent until that run is recorded after
+    the merge.'
+  source: manual
   execution_scope: local_done_gate
   checks:
   - check_type: command
