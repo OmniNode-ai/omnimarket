@@ -1,0 +1,33 @@
+schema_version: 1.0.0
+ticket_id: OMN-25507
+title: "Shared red Tests (Split 7/20) (omnimarket): one cause on omnimarket PRs 6001, 6094, 6306 and 6334 is fixed at its source through one pull request"
+summary: "The Textual pilot tests of node_onex_setup_effect are marked tui_pilot by the folder's conftest, deselected from the 20 Tests shards and run in one required job with two xdist workers. It proves AC2 and AC3; AC1 and AC4 are not bound here."
+delivers: [AC2, AC3]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn25507-pilot-job
+    statement: The pilot tests leave the 20 Tests shards and run in their own job, and a pilot test file without the marker is refused.
+    acceptance:
+      - id: AC2
+        statement: "AC2: one pull request on the default branch of the repository that owns the cause fixes it at the source, with a test that fails on the unfixed code and passes on the fix -- falsifier: `uv run pytest <the new test path> -q` run at the unfixed base commit passes, or `onex scm pr-view` shows no such pull request"
+      - id: AC3
+        statement: "AC3: the fix widens or bypasses no check, so the diff removes no assertion and adds no skip, xfail, loosened threshold or changed required-check list -- falsifier: `git diff <base> <head> -- tests/ .github/` shows a removed assert, a new skip or xfail marker or a changed required-check list"
+evidence_requirements:
+  - kind: tests
+    description: The marker check and the workflow check pass at the pushed head.
+    command: uv run --frozen pytest tests/unit/nodes/node_onex_setup_effect/test_tui_pilot_marker.py tests/unit/workflows/test_tui_pilot_job.py -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn25507-pilot-marker-and-job
+    description: 'Every test of a Pilot-driving file in node_onex_setup_effect is marked tui_pilot, the Tests shards deselect it, and the TUI Pilot Tests job selects it with two workers; the marker check fails at the merge base (no conftest hook) and passes with the change.'
+    binds_ac: [AC2, AC3]
+    source: manual
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_onex_setup_effect/test_tui_pilot_marker.py tests/unit/workflows/test_tui_pilot_job.py -q --no-cov -n 0 -p no:randomly
+        cwd: .

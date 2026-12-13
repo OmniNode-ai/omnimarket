@@ -7,7 +7,7 @@
     {
       "pr": 5375,
       "sha": "0b0c45e11276ab22ac5d8c90a83d50783d73e2c6",
-      "verdicts": {"pull_request:": {"exit": 0, "layers": [0, 0, 0], "report_sha256": "da1abbb62a2128c627ed9dbe553d8c21e9604450d40863b50a9b7b327e45a7ef"}, "merge_group:": {"exit": 0, "layers": [0, 0, 0], "report_sha256": "286ccd644874c15cced1cc041690addfda340bb089023edb1fd8ff5549e9371f"}, "push:dev": {"exit": 1, "layers": [1, 0, 0], "report_sha256": "12bbd5b948b501b5fdd556c224499a0d78f3e3c65969bbcb7bb90446e1d97539"}},
+      "verdicts": {"pull_request:": {"exit": 0, "layers": [0, 0, 0], "report_sha256": "989ded7b3394823f23862431783c221211bb132477ac16681e11821d8dd6c5a0"}, "merge_group:": {"exit": 0, "layers": [0, 0, 0], "report_sha256": "8765529dc12876a96ada906ed0796f2d50006aeadbe5ccc02ee22b4cde7b58d6"}, "push:dev": {"exit": 1, "layers": [1, 0, 0], "report_sha256": "2814b35fe4d8725a04211853de9931a55eafa07512cb73767eccd45e802e64fd"}},
       "check_runs": [
         {"name": "Latest Core Smoke", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T02:21:18Z", "started_at": "2026-11-08T02:21:18Z", "id": 128699999001},
         {"name": "Installed Wheel Imports", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T02:21:18Z", "started_at": "2026-11-08T02:21:18Z", "id": 128699999100},
@@ -46,6 +46,7 @@
         {"name": "Ecosystem Integration Validation", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T02:21:30Z", "started_at": "2026-11-08T02:21:30Z", "id": 128601451841},
         {"name": "Effect Bypass Ratchet (OMN-24432)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T02:24:17Z", "started_at": "2026-11-08T02:24:17Z", "id": 128607209154},
         {"name": "Overlay Root Read Ratchet (OMN-27463)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T02:24:17Z", "started_at": "2026-11-08T02:24:17Z", "id": 1286072091541},
+        {"name": "TUI Pilot Tests", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T02:24:17Z", "started_at": "2026-11-08T02:24:17Z", "id": 1286072091543},
         {"name": "Enforce validator-requirements.yaml (OMN-13291)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T02:21:41Z", "started_at": "2026-11-08T02:21:41Z", "id": 128601451294},
         {"name": "Event Chain Gate", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T02:23:47Z", "started_at": "2026-11-08T02:23:47Z", "id": 128601455629},
         {"name": "Event Registry Drift", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T02:24:15Z", "started_at": "2026-11-08T02:24:15Z", "id": 128601996481},
@@ -174,7 +175,7 @@
     {
       "pr": 5382,
       "sha": "808536f285661b93bf3604681e0a282d550aa160",
-      "verdicts": {"pull_request:": {"exit": 2, "layers": [2, 2, 0], "report_sha256": "8ec3f859a30d70554019b4732b2c9fc86891ba05af5dae03f9affa102d55f83d"}, "merge_group:": {"exit": 2, "layers": [2, 2, 0], "report_sha256": "3c26debd25f0d2a6c1cf56918e4bee901a75a10ed2283b8c3a217f06bf032053"}, "push:dev": {"exit": 1, "layers": [1, 2, 0], "report_sha256": "71194f0654afd4c2f480b1801a9f42d15af474c1b5fd00d1a4416572bbebfc1b"}},
+      "verdicts": {"pull_request:": {"exit": 2, "layers": [2, 2, 0], "report_sha256": "f9287f57ddfc90662ce5dd1d54f37a0c01c189e4c02cc2a57494558ecd2f2ae3"}, "merge_group:": {"exit": 2, "layers": [2, 2, 0], "report_sha256": "f28ad64424397f6d99793aa8c27714d6aaa39d301a156793498b1a702a726621"}, "push:dev": {"exit": 1, "layers": [1, 2, 0], "report_sha256": "e0ba69530180591f775308678818bcf6b3e0a9c386dacee70d29cd18bc91e1aa"}},
       "check_runs": [
         {"name": "Latest Core Smoke", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:51:48Z", "started_at": "2026-11-08T04:51:48Z", "id": 128699999002},
         {"name": "Installed Wheel Imports", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:51:48Z", "started_at": "2026-11-08T04:51:48Z", "id": 128699999101},
@@ -201,6 +202,7 @@
         {"name": "Ecosystem Integration Validation", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:52:00Z", "started_at": "2026-11-08T04:52:00Z", "id": 128632428019},
         {"name": "Effect Bypass Ratchet (OMN-24432)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:52:17Z", "started_at": "2026-11-08T04:52:17Z", "id": 128632690990},
         {"name": "Overlay Root Read Ratchet (OMN-27463)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:52:17Z", "started_at": "2026-11-08T04:52:17Z", "id": 1286326909901},
+        {"name": "TUI Pilot Tests", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:52:17Z", "started_at": "2026-11-08T04:52:17Z", "id": 1286326909903},
         {"name": "Enforce validator-requirements.yaml (OMN-13291)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:52:13Z", "started_at": "2026-11-08T04:52:13Z", "id": 128632427795},
         {"name": "Event Chain Gate", "status": "in_progress", "conclusion": null, "completed_at": "2026-11-08T04:52:43Z", "started_at": "2026-11-08T04:52:43Z", "id": 128632596067},
         {"name": "Git env scrub gate", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:52:23Z", "started_at": "2026-11-08T04:52:23Z", "id": 128632428212},
@@ -286,7 +288,7 @@
     {
       "pr": 5383,
       "sha": "f0ff9238311b32bdc791e7b50cc4ae601507f927",
-      "verdicts": {"pull_request:": {"exit": 2, "layers": [2, 2, 0], "report_sha256": "bcac2c129d97227daa436e60fd360de6b2a98e09536ee24d4e20e94633aa1a89"}, "merge_group:": {"exit": 2, "layers": [2, 2, 0], "report_sha256": "02144241e49e13343dd52387ac336e56400aea87fad9143ccea153cc1942338a"}, "push:dev": {"exit": 1, "layers": [1, 0, 0], "report_sha256": "606ff372d6caed368e1272bae787cfa1ba09e7299e20d82280cbb69b8ab9cfa7"}},
+      "verdicts": {"pull_request:": {"exit": 2, "layers": [2, 2, 0], "report_sha256": "2b974cd50cffe5b70727106dcddc7a734f9d1f581175c16937741e91e726c889"}, "merge_group:": {"exit": 2, "layers": [2, 2, 0], "report_sha256": "ffb834fac15444fcbcd60c75ad2764ae4010bb964191b964a66fcf5a50244bb9"}, "push:dev": {"exit": 1, "layers": [1, 0, 0], "report_sha256": "36fe0a18894b988da40ea48f5f563add408e00d2d5d2bb8675d1659af9198370"}},
       "check_runs": [
         {"name": "Latest Core Smoke", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:45:43Z", "started_at": "2026-11-08T04:45:43Z", "id": 128699999003},
         {"name": "Installed Wheel Imports", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:45:43Z", "started_at": "2026-11-08T04:45:43Z", "id": 128699999102},
@@ -323,6 +325,7 @@
         {"name": "Ecosystem Integration Validation", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:45:55Z", "started_at": "2026-11-08T04:45:55Z", "id": 128631227159},
         {"name": "Effect Bypass Ratchet (OMN-24432)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:47:54Z", "started_at": "2026-11-08T04:47:54Z", "id": 128631672678},
         {"name": "Overlay Root Read Ratchet (OMN-27463)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:47:54Z", "started_at": "2026-11-08T04:47:54Z", "id": 1286316726781},
+        {"name": "TUI Pilot Tests", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:47:54Z", "started_at": "2026-11-08T04:47:54Z", "id": 1286316726783},
         {"name": "Enforce validator-requirements.yaml (OMN-13291)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:46:08Z", "started_at": "2026-11-08T04:46:08Z", "id": 128631227200},
         {"name": "Event Chain Gate", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:48:19Z", "started_at": "2026-11-08T04:48:19Z", "id": 128631229201},
         {"name": "Event Registry Drift", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:47:53Z", "started_at": "2026-11-08T04:47:53Z", "id": 128631545716},
@@ -428,7 +431,7 @@
     {
       "pr": 5384,
       "sha": "6a0dde94e04bedeeec651f9a2f152b51e58f2cb7",
-      "verdicts": {"pull_request:": {"exit": 2, "layers": [2, 2, 0], "report_sha256": "ca92ec78419591d5876fdd3272d60d536be59fefce5f017b22161b19fe677ac8"}, "merge_group:": {"exit": 2, "layers": [2, 2, 0], "report_sha256": "dda06021ff599d4ae98370d779261b5f780f14775cecb867d91128117ce07b6a"}, "push:dev": {"exit": 2, "layers": [2, 2, 0], "report_sha256": "c7eeacf7f400ef977d1aa9eab14d4ff14120cc37472c18375af880ddd291b96e"}},
+      "verdicts": {"pull_request:": {"exit": 2, "layers": [2, 2, 0], "report_sha256": "02c0077264b14be808a1c8785babe1568fd9f4b9d9c62601797bc07926f3db3b"}, "merge_group:": {"exit": 2, "layers": [2, 2, 0], "report_sha256": "8b248a98d378378d8cc3d229424623e22a941f8e5bc836efadc34cbda0f57205"}, "push:dev": {"exit": 2, "layers": [2, 2, 0], "report_sha256": "ae252a9aedab57761ae8c987185d0949c4af5406a90983a126975369f3ee4626"}},
       "check_runs": [
         {"name": "Latest Core Smoke", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:53:03Z", "started_at": "2026-11-08T04:53:03Z", "id": 128699999004},
         {"name": "Installed Wheel Imports", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:53:03Z", "started_at": "2026-11-08T04:53:03Z", "id": 128699999103},
@@ -446,6 +449,7 @@
         {"name": "Ecosystem Integration Validation", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:53:15Z", "started_at": "2026-11-08T04:53:15Z", "id": 128632667154},
         {"name": "Effect Bypass Ratchet (OMN-24432)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:53:26Z", "started_at": "2026-11-08T04:53:26Z", "id": 128632745571},
         {"name": "Overlay Root Read Ratchet (OMN-27463)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:53:26Z", "started_at": "2026-11-08T04:53:26Z", "id": 1286327455711},
+        {"name": "TUI Pilot Tests", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:53:26Z", "started_at": "2026-11-08T04:53:26Z", "id": 1286327455713},
         {"name": "Enforce validator-requirements.yaml (OMN-13291)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:53:25Z", "started_at": "2026-11-08T04:53:25Z", "id": 128632667700},
         {"name": "Git env scrub gate", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:53:29Z", "started_at": "2026-11-08T04:53:29Z", "id": 128632667535},
         {"name": "Leaked Literals Gate", "status": "in_progress", "conclusion": null, "completed_at": "2026-11-08T04:53:07Z", "started_at": "2026-11-08T04:53:07Z", "id": 128632667251},
@@ -516,7 +520,7 @@
     {
       "pr": 5385,
       "sha": "bb637ecedd986e136442d0112323b1bce505432a",
-      "verdicts": {"pull_request:": {"exit": 2, "layers": [2, 2, 0], "report_sha256": "1f93ce18da3f2221798c1a53b5c8f6c1c9f0a18846473965819a80c03194c2ba"}, "merge_group:": {"exit": 2, "layers": [2, 2, 0], "report_sha256": "57e6a26c0804c43fa13598df871fedbd844a3b65dab1bc88b7f8bede69dc8f99"}, "push:dev": {"exit": 1, "layers": [1, 0, 0], "report_sha256": "f78ff427594132959cf26d58142929241b19ce2dbcf566bf67669e7051ad3d89"}},
+      "verdicts": {"pull_request:": {"exit": 2, "layers": [2, 2, 0], "report_sha256": "0742cd1991d04e79760c776ed6bf2ff860cc5359617410d83a68cba344d4d07b"}, "merge_group:": {"exit": 2, "layers": [2, 2, 0], "report_sha256": "f044541e5f13695ecc47d3c907c458c47cd91123daa2cbbcb1b88f8151c3318e"}, "push:dev": {"exit": 1, "layers": [1, 0, 0], "report_sha256": "eaea099dd9eca19388dd867be14dea7bd6f01d2c64a58525c6980b288b23de94"}},
       "check_runs": [
         {"name": "Latest Core Smoke", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:47:16Z", "started_at": "2026-11-08T04:47:16Z", "id": 128699999005},
         {"name": "Installed Wheel Imports", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:47:16Z", "started_at": "2026-11-08T04:47:16Z", "id": 128699999104},
@@ -553,6 +557,7 @@
         {"name": "Ecosystem Integration Validation", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:47:29Z", "started_at": "2026-11-08T04:47:29Z", "id": 128631539945},
         {"name": "Effect Bypass Ratchet (OMN-24432)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:50:24Z", "started_at": "2026-11-08T04:50:24Z", "id": 128632148785},
         {"name": "Overlay Root Read Ratchet (OMN-27463)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:50:24Z", "started_at": "2026-11-08T04:50:24Z", "id": 1286321487851},
+        {"name": "TUI Pilot Tests", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:50:24Z", "started_at": "2026-11-08T04:50:24Z", "id": 1286321487853},
         {"name": "Enforce validator-requirements.yaml (OMN-13291)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:47:38Z", "started_at": "2026-11-08T04:47:38Z", "id": 128631539668},
         {"name": "Event Chain Gate", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:50:47Z", "started_at": "2026-11-08T04:50:47Z", "id": 128631702579},
         {"name": "Event Registry Drift", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:50:19Z", "started_at": "2026-11-08T04:50:19Z", "id": 128632031773},
@@ -677,7 +682,7 @@
     {
       "pr": 5386,
       "sha": "afcf58c713b910e950c14d4669b80d46011eeace",
-      "verdicts": {"pull_request:": {"exit": 1, "layers": [1, 0, 0], "report_sha256": "47a3af5fa2e312ce25697b4166eb0e872e83f617c8e093a197b7be139dced019"}, "merge_group:": {"exit": 1, "layers": [1, 0, 0], "report_sha256": "35609ef30cf804ea9568e6b1ccee56c3ff686503bd3c3c2cf23d4273254ee8dc"}, "push:dev": {"exit": 1, "layers": [1, 0, 0], "report_sha256": "7a07c9166f9525ba5205ce5d01a15b93b41519304448b4f46067ef2596ac89d5"}},
+      "verdicts": {"pull_request:": {"exit": 1, "layers": [1, 0, 0], "report_sha256": "d64608d80dfaeb796ddd054fe0fdbaa12e98ca3ebfe07bb260da6714d53fb563"}, "merge_group:": {"exit": 1, "layers": [1, 0, 0], "report_sha256": "c4c4c6c1c1e6600426729af8f92b3e828af918644899dcc6ef732bca80739234"}, "push:dev": {"exit": 1, "layers": [1, 0, 0], "report_sha256": "75f6c83371dd67747896a6640cd362900e16d6f56177ae67e867fb8bd56e1af5"}},
       "check_runs": [
         {"name": "Latest Core Smoke", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T03:46:22Z", "started_at": "2026-11-08T03:46:22Z", "id": 128699999006},
         {"name": "Installed Wheel Imports", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T03:46:22Z", "started_at": "2026-11-08T03:46:22Z", "id": 128699999105},
@@ -716,6 +721,7 @@
         {"name": "Ecosystem Integration Validation", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T03:46:35Z", "started_at": "2026-11-08T03:46:35Z", "id": 128619272184},
         {"name": "Effect Bypass Ratchet (OMN-24432)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T03:48:51Z", "started_at": "2026-11-08T03:48:51Z", "id": 128623711358},
         {"name": "Overlay Root Read Ratchet (OMN-27463)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T03:48:51Z", "started_at": "2026-11-08T03:48:51Z", "id": 1286237113581},
+        {"name": "TUI Pilot Tests", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T03:48:51Z", "started_at": "2026-11-08T03:48:51Z", "id": 1286237113583},
         {"name": "Enable Auto-Merge", "status": "completed", "conclusion": "failure", "completed_at": "2026-11-08T03:48:30Z", "started_at": "2026-11-08T03:48:30Z", "id": 128619651448},
         {"name": "Enforce validator-requirements.yaml (OMN-13291)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T03:46:51Z", "started_at": "2026-11-08T03:46:51Z", "id": 128619271916},
         {"name": "Event Chain Gate", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T03:48:46Z", "started_at": "2026-11-08T03:48:46Z", "id": 128619274085},
@@ -843,7 +849,7 @@
     {
       "pr": 5387,
       "sha": "3089a0191b93e6e73129090a539051d3f1893382",
-      "verdicts": {"pull_request:": {"exit": 1, "layers": [1, 1, 0], "report_sha256": "2fbda25a52522b1cc095218adde48b729b31515c54393923ed0d8a0120253b84"}, "merge_group:": {"exit": 1, "layers": [1, 1, 0], "report_sha256": "00aa8ac8c0541837daf83f3e31af497f8ea8d47338ac9b9c3bd7a4b5a3983bc3"}, "push:dev": {"exit": 1, "layers": [1, 0, 0], "report_sha256": "6a3482663f65a37b5b6d9e2d2217daa6f5f6c87ddb7338aadf770d2e389ac02c"}},
+      "verdicts": {"pull_request:": {"exit": 1, "layers": [1, 1, 0], "report_sha256": "481dc8ee31eed2d9e568ce436ca1904e59051d50b6a922ec2088dc6c671f0578"}, "merge_group:": {"exit": 1, "layers": [1, 1, 0], "report_sha256": "717fa9f097729d5b84f8842a60db99536f33fe8f86ab346c6469701f7d72dd0c"}, "push:dev": {"exit": 1, "layers": [1, 0, 0], "report_sha256": "48c1a3ac2f4131afc5a92fcb5b09eec0cbc11c547174d7f436a05de10966b65b"}},
       "check_runs": [
         {"name": "Latest Core Smoke", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T03:53:39Z", "started_at": "2026-11-08T03:53:39Z", "id": 128699999007},
         {"name": "Installed Wheel Imports", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T03:53:39Z", "started_at": "2026-11-08T03:53:39Z", "id": 128699999106},
@@ -882,6 +888,7 @@
         {"name": "Ecosystem Integration Validation", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T03:53:50Z", "started_at": "2026-11-08T03:53:50Z", "id": 128620698714},
         {"name": "Effect Bypass Ratchet (OMN-24432)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T03:57:18Z", "started_at": "2026-11-08T03:57:18Z", "id": 128625468170},
         {"name": "Overlay Root Read Ratchet (OMN-27463)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T03:57:18Z", "started_at": "2026-11-08T03:57:18Z", "id": 1286254681701},
+        {"name": "TUI Pilot Tests", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T03:57:18Z", "started_at": "2026-11-08T03:57:18Z", "id": 1286254681703},
         {"name": "Enable Auto-Merge", "status": "completed", "conclusion": "failure", "completed_at": "2026-11-08T03:57:02Z", "started_at": "2026-11-08T03:57:02Z", "id": 128621317444},
         {"name": "Enforce validator-requirements.yaml (OMN-13291)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T03:54:04Z", "started_at": "2026-11-08T03:54:04Z", "id": 128620698349},
         {"name": "Event Chain Gate", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T03:56:11Z", "started_at": "2026-11-08T03:56:11Z", "id": 128620700987},
@@ -1010,7 +1017,7 @@
     {
       "pr": 5388,
       "sha": "96516f0fb24f479eb24e1e72da4913afdc0b7c3d",
-      "verdicts": {"pull_request:": {"exit": 2, "layers": [2, 0, 0], "report_sha256": "05467208d50df998c040ed662dff5eb46df03703b3d20ddfdd255a1b55e5e072"}, "merge_group:": {"exit": 2, "layers": [2, 0, 0], "report_sha256": "2eb3bea593fae0127c4ca1f4ecba950a52158eb37fd261a0617bf4dd6ce26e8f"}, "push:dev": {"exit": 1, "layers": [1, 0, 0], "report_sha256": "25629c6ec66e5d6c9092a054dc075ae584ac8d5cbcf1e7260705764767db9858"}},
+      "verdicts": {"pull_request:": {"exit": 2, "layers": [2, 0, 0], "report_sha256": "186a9812ce4f4ea3269d84e4d1b1cac67d885adf5d6f16e8bdf1075edbb08490"}, "merge_group:": {"exit": 2, "layers": [2, 0, 0], "report_sha256": "c5882ac0b9d6f814260cd9dad6acc0c462e6720d42e19594f27889bb821cbcbd"}, "push:dev": {"exit": 1, "layers": [1, 0, 0], "report_sha256": "42d48b0694fe0ac8143c7f84942896513c6ca23b5b76b7a2a905397aa4bb6058"}},
       "check_runs": [
         {"name": "Latest Core Smoke", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:11:26Z", "started_at": "2026-11-08T04:11:26Z", "id": 128699999008},
         {"name": "Installed Wheel Imports", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:11:26Z", "started_at": "2026-11-08T04:11:26Z", "id": 128699999107},
@@ -1048,6 +1055,7 @@
         {"name": "Ecosystem Integration Validation", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:11:38Z", "started_at": "2026-11-08T04:11:38Z", "id": 128624301698},
         {"name": "Effect Bypass Ratchet (OMN-24432)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:14:15Z", "started_at": "2026-11-08T04:14:15Z", "id": 128628499897},
         {"name": "Overlay Root Read Ratchet (OMN-27463)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:14:15Z", "started_at": "2026-11-08T04:14:15Z", "id": 1286284998971},
+        {"name": "TUI Pilot Tests", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:14:15Z", "started_at": "2026-11-08T04:14:15Z", "id": 1286284998973},
         {"name": "Enable Auto-Merge", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:13:58Z", "started_at": "2026-11-08T04:13:58Z", "id": 128624775082},
         {"name": "Enforce validator-requirements.yaml (OMN-13291)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:11:51Z", "started_at": "2026-11-08T04:11:51Z", "id": 128624301659},
         {"name": "Event Chain Gate", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:13:57Z", "started_at": "2026-11-08T04:13:57Z", "id": 128624303897},
@@ -1157,7 +1165,7 @@
     {
       "pr": 5389,
       "sha": "331d81e5857a04e9cc89d3c497649bf0847070b7",
-      "verdicts": {"pull_request:": {"exit": 2, "layers": [2, 2, 0], "report_sha256": "4f9451ed350ac4171fa9fb0f20d7ed8ae1eb2199409b416a29e1c46b053ee443"}, "merge_group:": {"exit": 2, "layers": [2, 2, 0], "report_sha256": "4fa003a7677671db77f28f1fded67e62c743dd5c5e30b1acab7569e6a1b63a58"}, "push:dev": {"exit": 1, "layers": [1, 2, 0], "report_sha256": "a6b997cabbb934faf3e62f3a2dc6b4bee27553bdc6d3561468a69bfa76632bf7"}},
+      "verdicts": {"pull_request:": {"exit": 2, "layers": [2, 2, 0], "report_sha256": "3fef0f784c9f7b5a30911f858e910bcf2b4f578831779ae9e8b5f38fb45fe4b1"}, "merge_group:": {"exit": 2, "layers": [2, 2, 0], "report_sha256": "a73b30f7e620bf04542361055989412dc07b2f4d9b80ad42454c8449197f1676"}, "push:dev": {"exit": 1, "layers": [1, 2, 0], "report_sha256": "50cd1ca243b2336529f7299586186852616642984e0dedf8301224a9ffd19bbe"}},
       "check_runs": [
         {"name": "Latest Core Smoke", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:53:45Z", "started_at": "2026-11-08T04:53:45Z", "id": 128699999009},
         {"name": "Installed Wheel Imports", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:53:45Z", "started_at": "2026-11-08T04:53:45Z", "id": 128699999108},
@@ -1184,6 +1192,7 @@
         {"name": "Ecosystem Integration Validation", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:53:57Z", "started_at": "2026-11-08T04:53:57Z", "id": 128632802614},
         {"name": "Effect Bypass Ratchet (OMN-24432)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:54:10Z", "started_at": "2026-11-08T04:54:10Z", "id": 128632882920},
         {"name": "Overlay Root Read Ratchet (OMN-27463)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:54:10Z", "started_at": "2026-11-08T04:54:10Z", "id": 1286328829201},
+        {"name": "TUI Pilot Tests", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:54:10Z", "started_at": "2026-11-08T04:54:10Z", "id": 1286328829203},
         {"name": "Enforce validator-requirements.yaml (OMN-13291)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:54:11Z", "started_at": "2026-11-08T04:54:11Z", "id": 128632803848},
         {"name": "Event Chain Gate", "status": "in_progress", "conclusion": null, "completed_at": "2026-11-08T04:53:48Z", "started_at": "2026-11-08T04:53:48Z", "id": 128632804751},
         {"name": "Git env scrub gate", "status": "in_progress", "conclusion": null, "completed_at": "2026-11-08T04:53:50Z", "started_at": "2026-11-08T04:53:50Z", "id": 128632803575},
@@ -1268,7 +1277,7 @@
     {
       "pr": 5390,
       "sha": "bee0521217f19edf949d2199c84d76cd21689d90",
-      "verdicts": {"pull_request:": {"exit": 1, "layers": [1, 1, 0], "report_sha256": "ec83bbd47eebb868a0063b42e5fc0c66a18039b2449ddd44bc6fb6f0171d2324"}, "merge_group:": {"exit": 1, "layers": [1, 1, 0], "report_sha256": "4ca2bd5d035423fc139dea11f8464925f5e2465f6cd9e15968ffb4adcb7b6d42"}, "push:dev": {"exit": 1, "layers": [1, 0, 0], "report_sha256": "cf942aa38a1957156f8791cbbe655559060fb9c7d40913bb0b51bbd70f368657"}},
+      "verdicts": {"pull_request:": {"exit": 1, "layers": [1, 1, 0], "report_sha256": "424623aaefb9341147654430a688a65e4c669d67ef909ebd9f1f49442cac087b"}, "merge_group:": {"exit": 1, "layers": [1, 1, 0], "report_sha256": "c3a35dcae52b47b6a99a260ef553d58c83b1e1c95489fc15263b597ab3af7a27"}, "push:dev": {"exit": 1, "layers": [1, 0, 0], "report_sha256": "834a67a10532853539281418b9c4d5399d3dd9319f669a515c3f3c112efb7a6f"}},
       "check_runs": [
         {"name": "Latest Core Smoke", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:20:55Z", "started_at": "2026-11-08T04:20:55Z", "id": 128699999010},
         {"name": "Installed Wheel Imports", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:20:55Z", "started_at": "2026-11-08T04:20:55Z", "id": 128699999109},
@@ -1306,6 +1315,7 @@
         {"name": "Ecosystem Integration Validation", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:23:11Z", "started_at": "2026-11-08T04:23:11Z", "id": 128626260424},
         {"name": "Effect Bypass Ratchet (OMN-24432)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:25:30Z", "started_at": "2026-11-08T04:25:30Z", "id": 128629438510},
         {"name": "Overlay Root Read Ratchet (OMN-27463)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:25:30Z", "started_at": "2026-11-08T04:25:30Z", "id": 1286294385101},
+        {"name": "TUI Pilot Tests", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:25:30Z", "started_at": "2026-11-08T04:25:30Z", "id": 1286294385103},
         {"name": "Enable Auto-Merge", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:25:17Z", "started_at": "2026-11-08T04:25:17Z", "id": 128627094285},
         {"name": "Enforce validator-requirements.yaml (OMN-13291)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:23:22Z", "started_at": "2026-11-08T04:23:22Z", "id": 128626260478},
         {"name": "Event Chain Gate", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:25:10Z", "started_at": "2026-11-08T04:25:10Z", "id": 128626262149},
@@ -1431,7 +1441,7 @@
     {
       "pr": 5391,
       "sha": "7101e23cf733189b1ff5e1d20a85192a3cff366e",
-      "verdicts": {"pull_request:": {"exit": 1, "layers": [1, 2, 0], "report_sha256": "ee1d6411d6d9da24c1fd7ceb6c6ff2f0fcc0433ad55e274fd65ae602cea39eaf"}, "merge_group:": {"exit": 1, "layers": [1, 2, 0], "report_sha256": "0f57787ae91013e2696a6eb4d9ef1aa3c941163596c6627435903986a72322f2"}, "push:dev": {"exit": 1, "layers": [1, 2, 0], "report_sha256": "e183f7540f0b187e4d3f2759624435d4992147e2ef230ed7fab4919ef99ec082"}},
+      "verdicts": {"pull_request:": {"exit": 1, "layers": [1, 2, 0], "report_sha256": "3c048d05409f8f31eb8363dac7761b54f66a3e52ba89995babf68110452f7286"}, "merge_group:": {"exit": 1, "layers": [1, 2, 0], "report_sha256": "b13d63efcc417ffe7f11bbad9d444f499eb86aa678e3f6112aab1418c9eaa60b"}, "push:dev": {"exit": 1, "layers": [1, 2, 0], "report_sha256": "5b1240fb69b4d7dd472a479de926091fa98ec3d058e16887ae3a91971cea44b5"}},
       "check_runs": [
         {"name": "Latest Core Smoke", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:39:44Z", "started_at": "2026-11-08T04:39:44Z", "id": 128699999011},
         {"name": "Installed Wheel Imports", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:39:44Z", "started_at": "2026-11-08T04:39:44Z", "id": 128699999110},
@@ -1469,6 +1479,7 @@
         {"name": "Ecosystem Integration Validation", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:39:55Z", "started_at": "2026-11-08T04:39:55Z", "id": 128630055483},
         {"name": "Effect Bypass Ratchet (OMN-24432)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:41:22Z", "started_at": "2026-11-08T04:41:22Z", "id": 128630366547},
         {"name": "Overlay Root Read Ratchet (OMN-27463)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:41:22Z", "started_at": "2026-11-08T04:41:22Z", "id": 1286303665471},
+        {"name": "TUI Pilot Tests", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:41:22Z", "started_at": "2026-11-08T04:41:22Z", "id": 1286303665473},
         {"name": "Enable Auto-Merge", "status": "completed", "conclusion": "skipped", "completed_at": "2026-11-08T04:40:59Z", "started_at": "2026-11-08T04:40:59Z", "id": 128630299003},
         {"name": "Enforce validator-requirements.yaml (OMN-13291)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:40:10Z", "started_at": "2026-11-08T04:40:10Z", "id": 128630055621},
         {"name": "Event Chain Gate", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:41:59Z", "started_at": "2026-11-08T04:41:59Z", "id": 128630057166},
@@ -1577,7 +1588,7 @@
     {
       "pr": 5392,
       "sha": "36ef6b9dd813cfdfd272f87ad177c8dee69e3ae3",
-      "verdicts": {"pull_request:": {"exit": 1, "layers": [1, 2, 0], "report_sha256": "31a53922ca890db87c768f578323cc25c2ad1b4b6ea4c1be653eb3d696e65395"}, "merge_group:": {"exit": 1, "layers": [1, 2, 0], "report_sha256": "627326de356356cb89a127c02e3af011ae4a26048e31b8a5c7bfe817c16d0864"}, "push:dev": {"exit": 1, "layers": [1, 2, 0], "report_sha256": "3e7178d9cdf5a81918ce4a8fa21321632652f74d074c87f59fa1fb2a67296a73"}},
+      "verdicts": {"pull_request:": {"exit": 1, "layers": [1, 2, 0], "report_sha256": "7e5474b4740821f7c2fc65b95a2a8f590ed53c3530d5c8e4431bb049e1d94cff"}, "merge_group:": {"exit": 1, "layers": [1, 2, 0], "report_sha256": "f0f989db941f68bb33b5cf6c4f2790ce5707c6fc17bef657654ba50ae510d81d"}, "push:dev": {"exit": 1, "layers": [1, 2, 0], "report_sha256": "86fd90e76df745e98e70402453af231dbc9b1f7c3f903f43db03445cff185f1d"}},
       "check_runs": [
         {"name": "Latest Core Smoke", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:44:30Z", "started_at": "2026-11-08T04:44:30Z", "id": 128699999012},
         {"name": "Installed Wheel Imports", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:44:30Z", "started_at": "2026-11-08T04:44:30Z", "id": 128699999111},
@@ -1615,6 +1626,7 @@
         {"name": "Ecosystem Integration Validation", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:44:50Z", "started_at": "2026-11-08T04:44:50Z", "id": 128630984631},
         {"name": "Effect Bypass Ratchet (OMN-24432)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:47:00Z", "started_at": "2026-11-08T04:47:00Z", "id": 128631411123},
         {"name": "Overlay Root Read Ratchet (OMN-27463)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:47:00Z", "started_at": "2026-11-08T04:47:00Z", "id": 1286314111231},
+        {"name": "TUI Pilot Tests", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:47:00Z", "started_at": "2026-11-08T04:47:00Z", "id": 1286314111233},
         {"name": "Enable Auto-Merge", "status": "completed", "conclusion": "skipped", "completed_at": "2026-11-08T04:46:20Z", "started_at": "2026-11-08T04:46:20Z", "id": 128631353883},
         {"name": "Enforce validator-requirements.yaml (OMN-13291)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:44:56Z", "started_at": "2026-11-08T04:44:56Z", "id": 128630984051},
         {"name": "Event Chain Gate", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:46:59Z", "started_at": "2026-11-08T04:46:59Z", "id": 128630986256},

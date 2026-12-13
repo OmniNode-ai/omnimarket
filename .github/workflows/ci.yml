@@ -1848,7 +1848,7 @@ jobs:
             --splits ${{ needs.detect-changes.outputs.split_count }} \
             --group ${{ matrix.split }} \
             --cov=src --cov-report= \
-            -v --tb=short -m "not kafka and not release_proof" \
+            -v --tb=short -m "not kafka and not release_proof and not tui_pilot" \
             --timeout=300 --timeout-method=thread \
             --junitxml=junit-${{ matrix.split }}.xml 2>&1 \
             | tee "$RUNNER_TEMP/pytest-${{ matrix.split }}.log" || rc=$?
@@ -1892,7 +1892,7 @@ jobs:
             --clean-durations \
             --durations-path .test_durations.${{ matrix.split }} \
             --cov=src --cov-report= \
-            -v --tb=short -m "not kafka and not release_proof" \
+            -v --tb=short -m "not kafka and not release_proof and not tui_pilot" \
             --timeout=300 --timeout-method=thread \
             --junitxml=junit-${{ matrix.split }}.xml 2>&1 \
             | tee "$RUNNER_TEMP/pytest-${{ matrix.split }}.log" || rc=$?
@@ -5381,6 +5381,52 @@ jobs:
             echo 'Check the Dev Merge Tag workflow (.github/workflows/dev-merge-tag.yml); for an outside user, dispatch the Release Cut workflow (.github/workflows/release-cut.yml).'
           fi
           if [ "$status" -ne 0 ]; then exit 1; fi
+
+  # The Textual pilot tests of node_onex_setup_effect wait on the wall clock and read the
+  # screen after a pause, so on a loaded shared shard one of them failed in nearly every
+  # run. The folder's conftest marks every test that drives a Pilot `tui_pilot`, the 20
+  # Tests shards deselect it, and this job runs them together with few xdist workers so
+  # the event loop is not starved. No threshold is widened and no test is retried.
+  # tests/unit/nodes/node_onex_setup_effect/test_tui_pilot_marker.py refuses a pilot test
+  # file that lacks the marker.
+  tui-pilot-tests:
+    name: TUI Pilot Tests
+    needs: [repo-evidence-preflight, zone-filter]
+    if: needs.repo-evidence-preflight.result == 'success' && (github.event_name == 'merge_group' || needs.zone-filter.outputs.docs_only != 'true') && !(github.event_name == 'push' && github.ref == 'refs/heads/dev')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+      - name: Clone omnibase_core
+        run: git clone --depth=1 --branch "$(awk -v p=omnibase-core '$0=="name = \""p"\""{f=1;next} f&&/^version = /{v=$3;gsub(/"/,"",v);next} f&&/^source = /{t="";if(match($0,/[?&]tag=[^&#"]+/))t=substr($0,RSTART+5,RLENGTH-5);if(t=="")t="v" v;print t;exit}' uv.lock)" https://github.com/OmniNode-ai/omnibase_core.git ../omnibase_core
+      - name: Clone omnimemory
+        run: git clone --depth=1 --branch "$(awk -v p=omninode-memory '$0=="name = \""p"\""{f=1;next} f&&/^version = /{v=$3;gsub(/"/,"",v);next} f&&/^source = /{t="";if(match($0,/[?&]tag=[^&#"]+/))t=substr($0,RSTART+5,RLENGTH-5);if(t=="")t="v" v;print t;exit}' uv.lock)" https://github.com/OmniNode-ai/omnimemory.git ../omnimemory
+      - name: Install uv
+        uses: astral-sh/setup-uv@38f3f104447c67c051c4a08e39b64a148898af3a  # v4
+        with:
+          version: ${{ env.UV_VERSION }}
+      - name: Set up Python 3.12
+        run: uv python install 3.12
+      - name: Install dependencies
+        run: uv sync --locked
+      - name: Run tui_pilot-marked tests
+        env:
+          PYTHONFAULTHANDLER: "1"
+          PYTHONUNBUFFERED: "1"
+        run: |
+          uv run pytest tests/unit/nodes/node_onex_setup_effect \
+            -m "tui_pilot and not kafka and not release_proof" \
+            -n 2 --dist loadfile \
+            -v --tb=short --no-cov -p no:randomly \
+            --timeout=300 --timeout-method=thread \
+            --junitxml=tui-pilot.xml
+      - name: Upload TUI pilot results
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: tui-pilot-results
+          path: tui-pilot.xml
+          retention-days: 7
 
   ci-summary:
     name: CI Summary

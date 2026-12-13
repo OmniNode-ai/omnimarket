@@ -8,6 +8,8 @@ other ``onex setup`` test modules in this folder request them by name.
 
 from __future__ import annotations
 
+import ast
+from functools import cache
 from pathlib import Path
 
 import pytest
@@ -19,7 +21,63 @@ from tests.unit.nodes.node_onex_setup_effect.test_onex_setup_model_step import (
     server,
 )
 
-__all__ = ["home", "recorder", "server"]
+__all__ = ["home", "pilot_test_files", "recorder", "server", "uses_pilot"]
+
+_HERE = Path(__file__).resolve().parent
+_PACKAGE = "tests.unit.nodes.node_onex_setup_effect"
+_PILOT_NAMES = frozenset({"run_test", "Pilot"})
+
+
+def uses_pilot(path: Path, _seen: frozenset[Path] = frozenset()) -> bool:
+    """True when the module drives a Textual Pilot, itself or through a helper here.
+
+    It reads the syntax tree, so prose that names ``run_test`` does not count; a
+    helper module of this folder that drives the Pilot marks every test that
+    imports it.
+    """
+    path = path.resolve()
+    if path in _seen:
+        return False
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name) and node.id in _PILOT_NAMES:
+            return True
+        if isinstance(node, ast.Attribute) and node.attr in _PILOT_NAMES:
+            return True
+        if isinstance(node, ast.ImportFrom) and (node.module or "").startswith(
+            _PACKAGE + "."
+        ):
+            helper = _HERE / (node.module or "").rsplit(".", 1)[-1]
+            helper = helper.with_suffix(".py")
+            if (
+                helper.parent == _HERE
+                and helper.exists()
+                and helper != path
+                and uses_pilot(helper, _seen | {path})
+            ):
+                return True
+    return False
+
+
+@cache
+def pilot_test_files() -> tuple[Path, ...]:
+    """Every ``test_*.py`` file in this folder that drives a Pilot."""
+    return tuple(path for path in sorted(_HERE.glob("test_*.py")) if uses_pilot(path))
+
+
+def pytest_collection_modifyitems(
+    config: pytest.Config, items: list[pytest.Item]
+) -> None:
+    """Mark every test of a Pilot-driving file ``tui_pilot``.
+
+    Those tests wait on the wall clock, so the Tests shards deselect them and the
+    ``TUI Pilot Tests`` job runs them with few workers.
+    """
+    del config
+    pilot_files = {path.resolve() for path in pilot_test_files()}
+    for item in items:
+        if Path(str(item.fspath)).resolve() in pilot_files:
+            item.add_marker(pytest.mark.tui_pilot)
 
 
 def _delivery_not_required(node_id: str, state_root: Path) -> None:
