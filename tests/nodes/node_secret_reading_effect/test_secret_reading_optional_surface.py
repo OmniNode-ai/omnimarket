@@ -59,3 +59,27 @@ def test_an_optional_surface_that_matches_is_scanned() -> None:
 def test_the_shipped_default_declares_no_optional_surface() -> None:
     assert overlay().exposure.optional_surfaces == ()
     assert HOST
+
+
+def _row(exposure: dict[str, object]) -> str:
+    ledger = InMemoryLedger()
+    h = handler(store(), ledger, surfaces(), overlay(exposure=exposure))
+    h.handle(ModelSecretReadingCommand(correlation_id="c-row", write=True))
+    return ledger.lines[0]
+
+
+def test_the_status_row_names_the_pattern_that_matched_nothing() -> None:
+    row = _row(_exposure(required=["ledger.md", GONE], optional=[]))
+    assert f"| unreadable={GONE} |" in row
+
+
+def test_the_status_row_names_at_most_five_unreadable_surfaces() -> None:
+    gone = [f"runs/{n}/gone.md" for n in range(7)]
+    row = _row(_exposure(required=["ledger.md", *gone], optional=[]))
+    assert f"| unreadable={','.join(gone[:5])} |" in row
+    assert gone[5] not in row
+
+
+def test_the_status_row_reads_unreadable_none_when_every_surface_reads() -> None:
+    row = _row(_exposure(required=["ledger.md", "lane.log"], optional=[]))
+    assert "| unreadable=none |" in row
