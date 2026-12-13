@@ -53,3 +53,11 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run pytest tests/unit/nodes/test_content_full_length_end_to_end_omn24302.py tests/unit/nodes/test_content_length_parity_omn24302.py tests/unit/nodes/node_event_emit_effect/test_content_capture_omn19550.py -q --no-cov
         cwd: .
+  - id: dod-omn24302-standing-parity-check
+    description: "A scheduled workflow runs the published-versus-stored length comparison for a synthetic content.captured body every night, with the parity verdict node as its judge."
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: command
+        check_value: grep -q "node_content_length_parity_compute" .github/workflows/content-length-parity-nightly.yml
+        cwd: .

@@ -1,0 +1,55 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+#
+# content-length-parity-nightly.yml -- the standing published-versus-stored
+# length check for captured session content (OMN-24302).
+#
+# RULING 2026-12-06T22:19:23Z: the full payload is captured, with no redaction
+# step and no per-item cap. Each night this publishes one synthetic body (a
+# planted credential-shaped span inside a 300,000 character body, and one body
+# past the old 2 MiB cap) through the producer chunk plan, the routed transform
+# and the projection fold, then compares stored length, digest, truncation flag
+# and redaction state with what was published. The verdict node is
+# node_content_length_parity_compute. Synthetic events only.
+#
+# Hermetic, so it runs on a hosted runner. Never a required context: no
+# pull_request trigger. A red run is the current verdict.
+
+name: Content Length Parity (nightly)
+
+on:
+  schedule:
+    - cron: '15 7 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: content-length-parity-nightly
+  cancel-in-progress: false
+
+jobs:
+  parity:
+    name: Published and stored content length agree
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
+        with:
+          ref: dev
+      - name: Clone omnibase_core
+        run: git clone --depth=1 --branch "$(awk -v p=omnibase-core '$0=="name = \""p"\""{f=1;next} f&&/^version = /{v=$3;gsub(/"/,"",v);next} f&&/^source = /{t="";if(match($0,/[?&]tag=[^&#"]+/))t=substr($0,RSTART+5,RLENGTH-5);if(t=="")t="v" v;print t;exit}' uv.lock)" https://github.com/OmniNode-ai/omnibase_core.git ../omnibase_core
+      - name: Install uv
+        uses: astral-sh/setup-uv@38f3f104447c67c051c4a08e39b64a148898af3a # v4
+        with:
+          version: "0.8.3"
+      - name: Set up Python 3.12
+        run: uv python install 3.12
+      - name: Install dependencies
+        run: uv sync --locked
+      - name: Compare published and stored length
+        run: |
+          uv run pytest tests/unit/nodes/test_content_full_length_end_to_end_omn24302.py \
+            tests/unit/nodes/test_content_length_parity_omn24302.py \
+            -q --tb=short --no-cov --timeout=300 --timeout-method=thread
