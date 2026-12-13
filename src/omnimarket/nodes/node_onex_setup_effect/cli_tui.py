@@ -1173,6 +1173,15 @@ def _delegation_absent(fix: str | None) -> bool:
     return fix == DELEGATION_NOT_IN_THIS_VERSION
 
 
+#: Claude Code is installed but not usable until the user acts (OMN-27475): never
+#: signed in, a sign-in that has to be redone, a keychain that cannot save one.
+_SIGN_IN_STATES = ("signed_out", "sign_in_needed", "keychain_locked")
+
+#: While one of them shows, the line re-reads Claude Code this often, so a
+#: sign-in finished elsewhere shows here without leaving the tab (OMN-27475).
+_CLAUDE_RECHECK_S = 3.0
+
+
 def claude_code_state(document: dict[str, object] | None) -> tuple[str, str]:
     """(state, fix) from `onex delegation status --json`: not_installed,
     signed_out, ready, installed, or unknown (OMN-23413). The CLI's top-level
@@ -1181,7 +1190,7 @@ def claude_code_state(document: dict[str, object] | None) -> tuple[str, str]:
     if document is None:
         return ("unknown", "")
     named = document.get("claude_code")
-    if named in ("not_installed", "signed_out", "ready", "installed"):
+    if named in ("not_installed", *_SIGN_IN_STATES, "ready", "installed"):
         return (str(named), str(document.get("fix") or ""))
     steps = document.get("observations")
     step = next(
@@ -1196,7 +1205,7 @@ def claude_code_state(document: dict[str, object] | None) -> tuple[str, str]:
         return ("unknown", "")
     fix = str(step.get("fix") or "")
     marked = (step.get("evidence") or {}).get("claude_code")
-    if marked in ("not_installed", "signed_out"):
+    if marked in ("not_installed", *_SIGN_IN_STATES):
         return (str(marked), fix)
     if step.get("status") == "success":
         return ("ready", "")
@@ -5305,6 +5314,7 @@ class DelegationScreen(_TabbedScreen[None]):
         self._show_turn()
         self._show_tasks()
         self.run_worker(self._check_claude(), group="claude", exclusive=True)
+        self.set_interval(_CLAUDE_RECHECK_S, self._recheck_claude)
         _HistoryWatch(self, self._history_changed)
         # What is out of sight is known only once it is laid out, which can be
         # after the focus and the reads that drew the key line.
@@ -5393,7 +5403,7 @@ class DelegationScreen(_TabbedScreen[None]):
         self.add_class("-fitted")
         # An instruction to install Claude Code or sign it in is read whole,
         # not scrolled to (2026-12-05).
-        missing = self._claude_state in ("not_installed", "signed_out")
+        missing = self._claude_state in ("not_installed", *_SIGN_IN_STATES)
         # A running switch's steps too, or the running one scrolls away
         # (R2-2); once it ends they scroll like any words here.
         whole = missing or self._switching
@@ -5735,6 +5745,11 @@ class DelegationScreen(_TabbedScreen[None]):
             text.append(_say("agent_in_progress_mark"), style=_style("info"))
         return text
 
+    def _recheck_claude(self) -> None:
+        """While Claude Code waits on the user's sign-in, read it again (OMN-27475)."""
+        if self._claude_state in _SIGN_IN_STATES and not self._switching:
+            self.run_worker(self._check_claude(), group="claude", exclusive=True)
+
     async def _check_claude(self) -> None:
         """Fill the Claude Code line: shown only when Claude Code is not ready."""
         state, fix = await cast("OnexTui", self.app).claude_code()
@@ -5744,6 +5759,8 @@ class DelegationScreen(_TabbedScreen[None]):
             "ready": (_say("claude_ready"), "success"),
             "installed": (_say("claude_installed"), "info"),
             "signed_out": (_say("claude_signed_out"), "warning"),
+            "sign_in_needed": (_say("claude_sign_in_needed"), "warning"),
+            "keychain_locked": (_say("claude_keychain_locked"), "warning"),
             "not_installed": (_say("claude_missing"), "warning"),
         }.get(state, (_say("claude_unknown"), "warning"))
         # While Claude Code is only installed, Save adds the plugin (the line says so);
@@ -5756,7 +5773,11 @@ class DelegationScreen(_TabbedScreen[None]):
         # hint below is blanked: a fresh install reads "installed" here.
         absent = _delegation_absent(fix)
         # Not installed: the line says how to install it; so does the CLI's.
-        if fix and state in ("not_installed", "installed", "signed_out") and not absent:
+        if (
+            fix
+            and state in ("not_installed", "installed", *_SIGN_IN_STATES)
+            and not absent
+        ):
             _LOG.info("claude code hint hidden: %s", fix)
             fix = ""
         if absent:
