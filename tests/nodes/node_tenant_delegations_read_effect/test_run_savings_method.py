@@ -75,8 +75,8 @@ async def test_served_run_carries_its_savings_method_and_never_invents_one() -> 
     assert served["a"]["total_tokens"] == 640
 
 
-@pytest.mark.parametrize(
-    "sql", [RECENT_DELEGATIONS_SQL, RECENT_DELEGATIONS_FALLBACK_SQL]
-)
-def test_recent_runs_sql_selects_savings_method(sql: str) -> None:
-    assert "AS savings_method" in sql
+def test_recent_runs_sql_selects_savings_method() -> None:
+    # The fallback has no savings projection to read; the reader labels its rows
+    # "unrecorded" rather than the query inventing a column.
+    assert "AS savings_method" in RECENT_DELEGATIONS_SQL
+    assert "savings_method" not in RECENT_DELEGATIONS_FALLBACK_SQL
