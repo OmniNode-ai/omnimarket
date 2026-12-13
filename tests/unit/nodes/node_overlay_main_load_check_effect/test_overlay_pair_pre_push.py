@@ -40,7 +40,9 @@ def _git(cwd: Path, *args: str) -> str:
     return done.stdout.strip()
 
 
-def _repo(tmp_path: Path, *, adds_node: bool = True) -> Path:
+def _repo(
+    tmp_path: Path, *, adds_node: bool = True, reads_overlay: bool = True
+) -> Path:
     repo = tmp_path / "repo"
     nodes = repo / "src/omnimarket/nodes"
     (nodes / "node_base_compute").mkdir(parents=True)
@@ -53,7 +55,10 @@ def _repo(tmp_path: Path, *, adds_node: bool = True) -> Path:
     if adds_node:
         (nodes / NODE).mkdir()
         (nodes / NODE / "contract.yaml").write_text("name: n\n", encoding="utf-8")
-        (nodes / NODE / "overlay.example.yaml").write_text("k: v\n", encoding="utf-8")
+        if reads_overlay:
+            (nodes / NODE / "overlay.example.yaml").write_text(
+                "k: v\n", encoding="utf-8"
+            )
     else:
         (nodes / "node_base_compute/notes.txt").write_text("x\n", encoding="utf-8")
     _git(repo, "add", "-A")
@@ -243,3 +248,15 @@ def test_unset_clone_with_no_url_anywhere_exits_3(
     code = main(_unset_args(_repo(tmp_path)))
     assert code == 3
     assert "OVERLAYS_REPO_URL" in capsys.readouterr().err
+
+
+def test_an_added_node_that_reads_no_overlay_needs_no_overlay_repo(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A hosted runner holds no overlay repo and no URL for one: a node with no overlay requirement is judged without a fetch (OMN-27463)."""
+    _unset_env(monkeypatch)
+    code = main(_unset_args(_repo(tmp_path, reads_overlay=False)))
+    out = capsys.readouterr()
+    assert code == 0, out.err
+    assert "added=1 refused=0" in out.out
+    assert "none fetched" in out.out

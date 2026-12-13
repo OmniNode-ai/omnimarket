@@ -1,0 +1,18 @@
+# Ceiling for the overlay root read ratchet (OMN-27463, RULING 2026-12-11T22:33:08Z).
+# Public nodes read settings through the injected settings store, with defaults in their own contracts; a source file under
+# src/ that names an overlay root or its resolver helpers is a reader, and this is how many readers may remain.
+#
+# RULE: this is a count ceiling, not an exception list: the number only falls. A count above it fails the check, a count
+# below it fails until this number is lowered to it, and the check refuses a ceiling above the merge base's copy.
+# A change that moves a reader onto the settings store lowers the number in the same change.
+# src/omnimarket/nodes/node_onex_sign_in_effect/handlers/sign_in_settings.py is counted here: it still resolves its flag
+# through the overlay reader; OMN-27463 owns the burn-down that removes it.
+#
+# Read it:  python -m omnimarket.nodes.node_overlay_root_read_ratchet_effect.runtime_overlay_root_read_ratchet check --root . \
+#             --baseline .onex_ratchets/overlay_root_read_ceiling.yaml
+schema_version: 1
+ticket: OMN-27463
+repositories:
+  omnimarket:
+    counts:
+      overlay_root_readers: 787
