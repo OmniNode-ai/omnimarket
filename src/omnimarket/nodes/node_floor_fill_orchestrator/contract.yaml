@@ -98,6 +98,16 @@ schedule:
     ledger_append_command: ONEX_LEDGER_BUS_APPEND_COMMAND
     workspace_config_root: ONEX_WORKSPACE_CONFIG_ROOT
     overlay_roots: ONEX_SKILL_OVERLAY_ROOTS
+  # The live profile's six seam keys the overlay may leave out: the install fills each absent one from here, so a unit
+  # installed from an overlay root that carries none of them still binds its pool, brake, stop and ticket seams. A path
+  # is relative to the registry root the install runs against; a key the overlay sets wins.
+  live_seam_defaults:
+    pool_snapshot_path: .onex_state/lane-host-pool-snapshot/pool.json
+    pool_record_suffix: .read-at.json
+    pool_snapshot_max_age_seconds: 180
+    pool_engine: claude_sonnet
+    mint_timeout_seconds: 30.0
+    andon_state_dir: .onex_state/exception-queue
 
 overlay:
   example: "overlay.example.yaml"
