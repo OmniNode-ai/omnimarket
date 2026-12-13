@@ -320,10 +320,12 @@ class HandlerBranchDeployOrchestrator:
             git_ref = request.head_sha
             image_ref = ""
             overlay_ref = request.overlay_ref
+            member = request.member
         else:
             git_ref = request.rollback_head_sha
             image_ref = request.rollback_image
             overlay_ref = ""
+            member = request.member
         return ModelBranchDeployOutput(
             topic=TOPIC_COMMAND_REQUESTED,
             payload=ModelBranchDeployCommandRequest(
@@ -335,6 +337,7 @@ class HandlerBranchDeployOrchestrator:
                 git_ref=git_ref,
                 image_ref=image_ref,
                 overlay_ref=overlay_ref,
+                member=member,
                 rollback_actor=request.actor,
                 rollback_reason=request.rollback_reason,
                 requested_by=request.actor,

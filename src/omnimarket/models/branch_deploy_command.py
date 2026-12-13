@@ -39,6 +39,8 @@ class ModelBranchDeployCommandRequest(BaseModel):
     git_ref: str = Field(default="", pattern=r"^([0-9a-f]{40})?$")
     image_ref: str = ""
     overlay_ref: str = Field(default="", pattern=r"^([0-9a-f]{40})?$")
+    # OMN-27498: a dev runtime member host key; the deploy agent redeploys that member from the dev build.
+    member: str = Field(default="", pattern=r"^(([a-z]+:)?[a-z0-9]+)?$")
     sibling_tags: dict[str, str] = Field(default_factory=dict)
     rollback_actor: str = ""
     rollback_reason: str = ""
@@ -62,6 +64,12 @@ class ModelBranchDeployCommandRequest(BaseModel):
                     f"sibling_tags value {tag!r} for repo {repo!r} is not a dev tag"
                 )
         return value
+
+    @model_validator(mode="after")
+    def _member_is_a_dev_lane_pr_form_cell(self) -> ModelBranchDeployCommandRequest:
+        if self.member and (self.runtime_lane != "dev" or self.form != "pr"):
+            raise ValueError("member is carried by the pr form on the dev lane only")
+        return self
 
     @model_validator(mode="after")
     def _form_agrees_with_the_rest(self) -> ModelBranchDeployCommandRequest:

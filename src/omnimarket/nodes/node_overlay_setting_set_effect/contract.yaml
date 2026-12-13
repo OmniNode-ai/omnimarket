@@ -196,6 +196,15 @@ settable_settings:
     path: serve/bus_lane
     document_model: "omnimarket.models.overlay_documents.model_stability_lane_refresh_overlay:ModelStabilityLaneRefreshSettingsOverlay"
     first_document: {schema_version: 1, serve: {}}
+  # OMN-27500: the units the unit tree installer installs (host, clone, ref, install path, record path, sync and smoke commands). The
+  # installer reads this list from the store; a row added here (the central test harness unit) is the next install's unit. A first
+  # set creates the record with the root variable name the installer's overlay carries. A declared setting holds no secret.
+  - overlay_id: node_unit_tree_install_effect
+    loader_asserted: false
+    key: units
+    path: units
+    document_model: "omnimarket.nodes.node_unit_tree_install_effect.overlay:ModelUnitTreeInstallOverlay"
+    first_document: {omni_root_env: OMNIBASE_PATH, units: []}
   # OMN-26484: the age past which a held dev deploy command raises its alarm. The dev roll window gate reads its policy from this
   # overlay on every tick, so a value set here moves the alarm on the next tick; an unset value (null) switches the alarm off.
   - overlay_id: node_dev_roll_window_gate_effect
