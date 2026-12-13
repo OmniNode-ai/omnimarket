@@ -82,7 +82,6 @@ dod_evidence:
           print(f"OMN27498-DEPLOY-ARTIFACT-OK in_flight=16 pools=1 pool_size={kept._max_size}")
           PROBE
         cwd: "${OMNI_HOME}/omnimarket"
-    binds_ac: ["AC2"]
   - id: "dod-omn27498-ac3-hosted-real-postgres"
     description: "AC3: run the batch writer's real-Postgres tests on the hosted runner's Postgres, at every batch size in either order, with the actor column stored and a legacy null actor repaired; the test file is absent at the merge base, so the control fails there."
     source: "manual"
