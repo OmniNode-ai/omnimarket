@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import sys
 
-from omnimarket.nodes.node_queue_backfill_compute.models.model_queue_backfill import (
+from omnimarket.events.queue_backfill import (
     ModelQueueBackfillRequest,
 )
 from omnimarket.nodes.node_queue_backfill_effect.handlers.handler_queue_backfill_append import (

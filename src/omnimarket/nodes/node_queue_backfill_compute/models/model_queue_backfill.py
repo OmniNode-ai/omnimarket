@@ -1,94 +1,33 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""Request and result models for the queue backfill compute (OMN-27478)."""
+"""Request and result models for the queue backfill compute (OMN-27478).
+
+The models live in ``omnimarket.events.queue_backfill`` so the effect node can
+share them without reaching into this node's package.
+"""
 
 from __future__ import annotations
 
-from typing import Literal
+from omnimarket.events.queue_backfill import (
+    ModelExceptionClass,
+    ModelQueueBackfillRequest,
+    ModelQueueBackfillResult,
+    ModelQueueLine,
+    ModelReadinessRed,
+    ModelRulingFact,
+    ModelSkipped,
+    ModelTicketFact,
+    ModelUnreadSource,
+)
 
-from pydantic import BaseModel, ConfigDict, Field
-
-
-class ModelTicketFact(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    id: str
-    title: str = ""
-    state: str = "Backlog"
-    collaborator: bool = False
-    umbrella: bool = False
-
-
-class ModelUnreadSource(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    source: str
-    reason: str
-
-
-class ModelReadinessRed(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    criterion: str
-    environment: str
-    # 0 cloud dev work of the teammates, 1 delegation, 2 process (RULING 2026-12-12T16:14:17Z).
-    goal_rank: int = 2
-    ticket: ModelTicketFact | None = None
-
-
-class ModelRulingFact(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    ts: str
-    pending_ticket: ModelTicketFact | None = None
-    mechanisms: list[str] = Field(default_factory=list)
-    merged_pr: str | None = None
-
-
-class ModelExceptionClass(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    name: str
-    seen: int
-    has_mechanize_lane: bool = False
-
-
-class ModelQueueBackfillRequest(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    unread_sources: list[ModelUnreadSource] = Field(default_factory=list)
-    readiness_reds: list[ModelReadinessRed] = Field(default_factory=list)
-    sprint_tickets: list[ModelTicketFact] = Field(default_factory=list)
-    rulings: list[ModelRulingFact] = Field(default_factory=list)
-    exception_classes: list[ModelExceptionClass] = Field(default_factory=list)
-    live_claim_tickets: list[str] = Field(default_factory=list)
-    queued_tickets: list[str] = Field(default_factory=list)
-
-
-class ModelQueueLine(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    lane: str
-    source: Literal["readiness", "sprint", "ruling", "exception"]
-    ticket: str
-    text: str
-
-    @property
-    def tsv(self) -> str:
-        return "\t".join((self.lane, self.source, self.ticket, self.text))
-
-
-class ModelSkipped(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    ticket: str
-    reason: str
-
-
-class ModelQueueBackfillResult(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    lines: list[ModelQueueLine]
-    skipped: list[ModelSkipped]
-    unread_lines: list[str]
-    queue_empty_line: str | None
+__all__ = [
+    "ModelExceptionClass",
+    "ModelQueueBackfillRequest",
+    "ModelQueueBackfillResult",
+    "ModelQueueLine",
+    "ModelReadinessRed",
+    "ModelRulingFact",
+    "ModelSkipped",
+    "ModelTicketFact",
+    "ModelUnreadSource",
+]
