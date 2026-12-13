@@ -21,6 +21,8 @@ class EnumUnreadableAction(StrEnum):
 
     RECORD_PATH = "record_path"
     RETRY_READ = "retry_read"
+    RETRY_OTHER_PATHS = "retry_other_paths"
+    MARK_OUT_OF_PLACEMENT = "mark_out_of_placement"
     QUEUE_FOR_OPERATOR = "queue_for_operator"
 
 
@@ -55,6 +57,9 @@ class ModelHostUnreadableDetection(BaseModel):
     cause: EnumUnreadableCause
     target: str | None = None
     answered_path: str | None = None
+    declared_paths: tuple[str, ...] = ()
+    owner: str | None = None
+    answered_none: bool = False
 
 
 class ModelHostUnreadableResolution(BaseModel):

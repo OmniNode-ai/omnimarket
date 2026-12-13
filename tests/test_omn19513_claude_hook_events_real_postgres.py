@@ -38,6 +38,9 @@ from omnimarket.nodes.node_projection_claude_hook_events.handlers.handler_claude
 from omnimarket.nodes.node_projection_claude_hook_events.handlers.handler_projection_claude_hook_events import (
     SOURCE_TOPIC,
 )
+from omnimarket.nodes.node_projection_claude_hook_events.models import (
+    ModelClaudeHookEventWire,
+)
 
 _NODE_DIR = (
     Path(__file__).resolve().parents[1]
@@ -261,6 +264,75 @@ async def test_scenarios_read_back_from_real_postgres() -> None:
                 "WHERE event_id = $1::uuid",
                 event["event_id"],
             )
+    finally:
+        await conn.execute(f"DROP SCHEMA IF EXISTS {_SCHEMA} CASCADE")
+        await conn.close()
+
+
+async def _project_in_batches(
+    writer: ClaudeHookEventsProjectionWriter, events: list[dict[str, Any]], size: int
+) -> list[dict[str, Any]]:
+    outcomes: list[dict[str, Any]] = []
+    for start in range(0, len(events), size):
+        items = [
+            (SOURCE_TOPIC, ModelClaudeHookEventWire.model_validate(event))
+            for event in events[start : start + size]
+        ]
+        outcomes.extend(await writer._project_batch(writer.db, items))
+    return outcomes
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("size", [1, 3, 1000])
+@pytest.mark.parametrize("reverse", [False, True])
+async def test_batches_read_back_the_rows_the_contract_expects(
+    size: int, reverse: bool
+) -> None:
+    """OMN-19513: any batch size, either order, lands the contract's rows."""
+    conn = await _connect_or_skip()
+    try:
+        await _setup(conn)
+        writer = _scoped_writer(conn)
+        events = [
+            event
+            for name in _SCENARIOS
+            for event in _jsonl(_FIXTURES / "scenarios" / f"{name}.events.jsonl")
+        ]
+        if reverse:
+            events.reverse()
+
+        first = await _project_in_batches(writer, events, size)
+        expected_events, expected_spans = _expected()
+        assert await _event_rows(conn) == expected_events
+        assert await _span_rows(conn) == expected_spans
+        assert all(o["rows_upserted"] >= 1 for o in first)
+
+        # A replay converges, and a replayed event with nothing to add says so.
+        again = await _project_in_batches(writer, events, size)
+        assert await _event_rows(conn) == expected_events
+        assert await _span_rows(conn) == expected_spans
+        assert all(o["event_inserted"] is False for o in again)
+        for outcome in again:
+            if outcome["rows_upserted"] == 0:
+                assert outcome["projection_noop_reason"] == "skipped"
+    finally:
+        await conn.execute(f"DROP SCHEMA IF EXISTS {_SCHEMA} CASCADE")
+        await conn.close()
+
+
+@pytest.mark.integration
+async def test_an_event_twice_in_one_batch_is_written_once() -> None:
+    conn = await _connect_or_skip()
+    try:
+        await _setup(conn)
+        writer = _scoped_writer(conn)
+        event = _jsonl(_FIXTURES / "scenarios" / "subagent_tree.events.jsonl")[0]
+        outcomes = await _project_in_batches(writer, [event, event], 2)
+        assert [o["event_inserted"] for o in outcomes] == [True, False]
+        count = await conn.fetchval(
+            f"SELECT count(*) FROM {_SCHEMA}.claude_hook_events"
+        )
+        assert count == 1
     finally:
         await conn.execute(f"DROP SCHEMA IF EXISTS {_SCHEMA} CASCADE")
         await conn.close()
@@ -494,6 +566,38 @@ async def test_a_refused_call_joins_its_guard_and_a_session_total_is_readable() 
                 ).read_text("utf-8")
             )
         )
+    finally:
+        await conn.execute(f"DROP SCHEMA IF EXISTS {_SCHEMA} CASCADE")
+        await conn.close()
+
+
+@pytest.mark.integration
+async def test_a_batch_stores_the_actor_and_repairs_a_legacy_null_actor() -> None:
+    """OMN-19513: the batch insert writes ``actor`` as the one-message insert does."""
+    conn = await _connect_or_skip()
+    try:
+        await _setup(conn)
+        writer = _scoped_writer(conn)
+        event = json.loads((_FIXTURES / "events" / "SessionStart.json").read_text())
+        event.update(actor="codex", host="host-a", event_id=str(uuid4()))
+        await _project_in_batches(writer, [event], 1)
+        stored = await conn.fetchrow(
+            f"SELECT actor FROM {_SCHEMA}.claude_hook_events WHERE event_id = $1::uuid",
+            event["event_id"],
+        )
+        assert stored["actor"] == "codex"
+
+        await conn.execute(
+            f"UPDATE {_SCHEMA}.claude_hook_events SET actor = NULL "
+            "WHERE event_id = $1::uuid",
+            event["event_id"],
+        )
+        await _project_in_batches(writer, [event], 1)
+        stored = await conn.fetchrow(
+            f"SELECT actor FROM {_SCHEMA}.claude_hook_events WHERE event_id = $1::uuid",
+            event["event_id"],
+        )
+        assert stored["actor"] == "codex"
     finally:
         await conn.execute(f"DROP SCHEMA IF EXISTS {_SCHEMA} CASCADE")
         await conn.close()

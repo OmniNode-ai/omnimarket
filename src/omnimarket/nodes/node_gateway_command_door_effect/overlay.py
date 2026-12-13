@@ -20,6 +20,7 @@ from omnimarket.handlers.node_overlay_reader import load_structured_overlay
 from omnimarket.handlers.overlay_store.store_wiring import (
     KIND_INPUT,
     build_overlay_store,
+    environ_secrets,
 )
 from omnimarket.models.model_gateway_tenant import (
     ModelTenantBinding,
@@ -106,7 +107,7 @@ def load_overlay(
 ) -> ModelCommandDoorOverlay:
     env = os.environ if environ is None else environ
     if store is None and env.get(KIND_INPUT, "").strip():
-        store = build_overlay_store(env)
+        store = build_overlay_store(env, fetch_secrets=environ_secrets(env))
     return load_structured_overlay(
         NODE_NAME,
         ModelCommandDoorOverlay,

@@ -25,6 +25,7 @@ from omnimarket.handlers.overlay_store.store_backend_registry import (
 from omnimarket.handlers.overlay_store.store_wiring import (
     KIND_INPUT,
     build_overlay_store,
+    environ_secrets,
 )
 
 PROVISION_NODE = "node_settings_store_provision_effect"
@@ -64,7 +65,7 @@ def resolve_declared_overlay_store(
     return build_overlay_store(
         inputs,
         backends=backends,
-        fetch_secrets=lambda names: {name: environ.get(name, "") for name in names},
+        fetch_secrets=environ_secrets(environ),
     )
 
 
