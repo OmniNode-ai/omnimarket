@@ -66,7 +66,7 @@ def _history(path: Path) -> Path:
                     at,
                     f"{first}\n{second}",
                     answer,
-                    "Qwen3.8-27B",
+                    "Local-8-27B",
                     "local",
                     None,
                     "real",
@@ -154,7 +154,7 @@ async def test_resume_lists_newest_first(size: tuple[int, int], history: Path) -
         assert "16:38" in newest, newest
         assert "and its check" not in newest, newest
         if size[0] >= 100:
-            assert "Qwen3.8-27B" in newest, newest
+            assert "Local-8-27B" in newest, newest
             assert "$0.08" in newest, newest
 
 

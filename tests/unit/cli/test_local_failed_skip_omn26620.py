@@ -62,9 +62,9 @@ pytestmark = pytest.mark.unit
 __all__ = ["server"]
 
 _HANDLER = "omnimarket.nodes.node_model_setup_effect.handlers.handler_model_setup"
-_A = "qwen3-coder-30b"
-_B = "llama-3.3-8b"
-_KEY_MODEL = "openai/gpt-5-nano"
+_A = "local-coder-30b"
+_B = "other-3.3-8b"
+_KEY_MODEL = "hosted/chat-5-nano"
 _ENDS = "/v1/chat/completions"
 _ANSWER = (
     "### ANSWER\nAccording to Smith (2020) and the theorem in section 3, the "

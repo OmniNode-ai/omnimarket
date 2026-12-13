@@ -87,7 +87,7 @@ def _everything() -> dict[str, Any]:
 def _set_up(server: str, monkeypatch: pytest.MonkeyPatch) -> None:
     added = _models("add", "openrouter", "--model", _KEY_A, "--model", _KEY_B, key=_KEY)
     assert added.exit_code == 0, added.output
-    local = _add_local(server, "qwen3-coder-30b", "llama-3.3-8b")
+    local = _add_local(server, "local-coder-30b", "other-3.3-8b")
     assert local.exit_code == 0, local.output
     first = _models("first", "openrouter", _KEY_B)
     assert first.exit_code == 0, first.output
@@ -133,7 +133,7 @@ _REMOVALS: dict[str, tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...]]] =
         ("openrouter",),
         (),
     ),
-    "one_local_model": (("remove", "local", "--model", "llama-3.3-8b"), (), ()),
+    "one_local_model": (("remove", "local", "--model", "other-3.3-8b"), (), ()),
     "every_local_model": (("remove", "local"), (), ()),
     "a_connection": (
         ("remove-connection", "workbench", "--yes", "--json"),
@@ -175,7 +175,7 @@ def test_undo_does_not_overwrite_a_later_change(
     assert _models("remove", "openrouter", "--model", _KEY_B).exit_code == 0
     model_removal_undo.seal(snapshot)
     # Another session changes the setup before u is pressed.
-    assert _models("remove", "local", "--model", "llama-3.3-8b").exit_code == 0
+    assert _models("remove", "local", "--model", "other-3.3-8b").exit_code == 0
     after = _everything()
 
     assert not model_removal_undo.put_back(snapshot)

@@ -71,7 +71,7 @@ def _app(outcome: str, refusal: str | None):
     backend = Backend()
     made = app(
         backend,
-        chosen=lambda: ModelTuiSelection(entries=(model_entry("qwen/qwen3.8-27b"),)),
+        chosen=lambda: ModelTuiSelection(entries=(model_entry("labs/local-8-27b"),)),
     )
     made._stored_key = lambda _: SecretStr("sk-or-v1-" + "x" * 20 + "da63")
     made._list_models = _listing(outcome, refusal)

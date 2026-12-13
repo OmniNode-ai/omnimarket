@@ -50,7 +50,7 @@ async def test_delegation_names_first_model(size: tuple[int, int]) -> None:
         await start(pilot)
         await command(pilot, "delegation")
         panel = text_in(the_app, panels(the_app)["Claude Code"])
-        assert "Tasks try gemini-3-flash first." in panel, panel
+        assert "Tasks try swift-3-flash first." in panel, panel
         assert "Models ▸" in panel
         none_ready = selection().model_copy(
             update={"entries": (model_entry(GEMINI, status="failed"),)}

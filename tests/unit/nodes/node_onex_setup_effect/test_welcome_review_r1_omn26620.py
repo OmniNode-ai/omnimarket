@@ -66,7 +66,7 @@ __all__ = ["offline"]
 pytestmark = [pytest.mark.unit, pytest.mark.timeout(180)]
 
 THEMES = ("onex-dark", "onex-light")
-QWEN = "Qwen3.8-27B"
+QWEN = "Local-8-27B"
 FOLDER = "omnimarket-onex003"
 #: The five states the next-step line follows, and the words it says.
 NEXT = {

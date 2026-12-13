@@ -225,7 +225,7 @@ async def test_model_details_window_is_titled_with_a_clean_margin(theme: str) ->
         await settle(pilot, 10)
         assert type(the_app.screen).__name__ == "ModelDetailsScreen"
         box = the_app.screen.query_one("#md")
-        assert "Qwen3.8-27B" in str(box.border_title), box.border_title
+        assert "Local-8-27B" in str(box.border_title), box.border_title
         window = box.region
         assert window.x >= 2, window
         assert the_app.size.width - window.right >= 2, window

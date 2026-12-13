@@ -119,13 +119,13 @@ async def test_no_model_reachable_says_so_with_a_fix() -> None:
 
 
 async def test_an_empty_answer_with_exit_0_says_the_model_gave_none() -> None:
-    empty = json.dumps({"result": {"response": "", "model_name": "Qwen3.8-27B"}})
+    empty = json.dumps({"result": {"response": "", "model_name": "Local-8-27B"}})
     text, toasts = await _shown(_Runner([], code=0, captured=empty))
     _no_internals(text + "\n".join(toasts))
     assert (
         # Amended 2026-12-06 (OMN-26620 Amendment 23, item 6): name the command.
         # Amended 2026-12-06 (OMN-26620, operator ruling: /config and /model only): the command is /config or /model; /providers and /models are no longer commands.
-        "✗ Qwen3.8-27B gave no answer. Press t on Models (/model) to test it, "
+        "✗ Local-8-27B gave no answer. Press t on Models (/model) to test it, "
         "or try again."
     ) in text
 

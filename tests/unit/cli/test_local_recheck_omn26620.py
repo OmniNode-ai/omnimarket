@@ -62,8 +62,8 @@ pytestmark = [pytest.mark.unit, pytest.mark.timeout(120)]
 
 __all__ = ["offline"]
 
-_A = "qwen3-coder-30b"
-_B = "llama-3.3-8b"
+_A = "local-coder-30b"
+_B = "other-3.3-8b"
 _NOW = datetime(2026, 12, 4, 12, 0, tzinfo=UTC)
 
 

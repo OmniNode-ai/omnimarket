@@ -50,7 +50,7 @@ async def _text(size: tuple[int, int]) -> str:
 async def test_the_row_tried_first_says_so(size: tuple[int, int]) -> None:
     """C1. AC73: the row tried first is number 1."""
     text = await _text(size)
-    assert _line(text, "qwen3-27b").split()[1:3] == ["1", "qwen3-27b"], text
+    assert _line(text, "local-27b").split()[1:3] == ["1", "local-27b"], text
     assert "Choose the model" not in text
     assert "Now:" not in text
 
@@ -70,7 +70,7 @@ async def test_tried_first_line_says_auto_when_no_model_is_chosen(
         text = sup.screen_text(app)
     # AC73: no pick is claimed, and no row is numbered 1 for one.
     assert "your pick" not in text, text
-    assert _line(text, "qwen3-27b").split()[1] == "qwen3-27b", text
+    assert _line(text, "local-27b").split()[1] == "local-27b", text
 
 
 @pytest.mark.parametrize("size", sup.SIZES)
@@ -80,7 +80,7 @@ async def test_rows_hold_name_provider_dot_and_price(size: tuple[int, int]) -> N
     text = await _text(size)
     for old in ("In $/1M", "Out $/1M", "Search models", "sorted by", "Ctx"):
         assert old not in text, (old, text)
-    row = _line(text, "glm-5")
+    row = _line(text, "zeta-5")
     for part in ("OpenRouter", "$0.20 / $0.60"):
         assert part in row, (part, row)
 
@@ -91,7 +91,7 @@ async def test_rows_follow_the_delegation_order_with_the_first_marked(
 ) -> None:
     """C3, C4."""
     text = await _text(size)
-    rows = [_line(text, name) for name in ("qwen3-27b", "gemini-flash", "glm-5")]
+    rows = [_line(text, name) for name in ("local-27b", "gemini-flash", "zeta-5")]
     # AC25 amended 2026-12-05: the rows are read without the selected row's bar.
     positions = [text.replace("\u258c", " ").index(r) for r in rows]
     assert positions == sorted(positions), rows  # the order they are tried in
@@ -118,7 +118,7 @@ async def test_a_paint_during_a_redraw_leaves_no_column_cut(
         sup.screen_text(app)  # the paint, with nothing awaited since the redraw
         await sup.settle(pilot)
         text = sup.screen_text(app)
-    row = _line(text, "qwen3-27b")
+    row = _line(text, "local-27b")
     for part in ("OpenRouter", "$0.10 / $0.30"):
         assert part in row, (part, row)
 
@@ -144,7 +144,7 @@ async def test_d_opens_the_details_of_the_row_under_the_cursor() -> None:
         await sup.settle(pilot)
         text = sup.screen_text(app)
     assert "Model details" in text, text
-    assert "qwen3-27b" in text
+    assert "local-27b" in text
 
 
 @pytest.mark.parametrize("size", sup.SIZES)

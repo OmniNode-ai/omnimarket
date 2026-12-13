@@ -326,7 +326,7 @@ async def test_details_as_the_picture(page_clock: Mock) -> None:
             "Sent to OpenRouter, only for tests",
             "Models",
             # Amended 2026-12-06 (OMN-26620 Amendment 22, AC110): full ids, never cut.
-            "● google/gemini-3-flash Ready",
+            "● google/swift-3-flash Ready",
             "● aion-labs/aion-3.0 Not tested",
             "● aion-labs/aion-2.0 Not working",
         ):
@@ -361,7 +361,7 @@ async def test_nothing_cut_and_a_line_per_model(size: tuple[int, int]) -> None:
         assert not cut, cut
         # Amended 2026-12-06 (OMN-26620 Amendment 22, AC110): full ids, never cut.
         for name in (
-            "google/gemini-3-flash",
+            "google/swift-3-flash",
             "aion-labs/aion-3.0",
             "aion-labs/aion-2.0",
         ):

@@ -70,7 +70,7 @@ def _first_run(models: int, delegation: str) -> OnexTui:
     async def status() -> ModelTuiStatus:
         return ModelTuiStatus.model_validate(
             {
-                "model": "Qwen3.8-27B" if models else None,
+                "model": "Local-8-27B" if models else None,
                 "models": models,
                 "delegation": delegation,
                 "hooks": {"prompt_hook": "installed"} if delegation == "hook" else {},

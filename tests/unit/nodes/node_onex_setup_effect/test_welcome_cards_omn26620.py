@@ -61,7 +61,7 @@ __all__ = ["offline"]
 
 pytestmark = [pytest.mark.unit, pytest.mark.timeout(120)]
 
-QWEN = "Qwen3.8-27B"
+QWEN = "Local-8-27B"
 CARD_ROLES = ("primary", "secondary", "success", "violet")
 THEMES = ("onex-dark", "onex-light")
 CARDS = (

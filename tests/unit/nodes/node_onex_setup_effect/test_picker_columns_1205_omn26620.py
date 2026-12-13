@@ -44,7 +44,7 @@ __all__ = ["offline"]
 pytestmark = [pytest.mark.unit, pytest.mark.timeout(120)]
 
 _SIZE = (150, 44)  # the operator's window
-_LONG = "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free"
+_LONG = "nvidia/nemo-3-nano-omni-30b-a3b-reasoning:free"
 _FAILED = "openrouter/free"
 _FLINT = "recursive/flint-v1.1:free"
 _NOVA = "amazon/nova-2-lite-v1"
