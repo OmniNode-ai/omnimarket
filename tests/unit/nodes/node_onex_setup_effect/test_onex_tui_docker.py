@@ -51,10 +51,10 @@ async def test_docker_is_in_the_palette_and_the_tab_bar_from_the_design(
 @pytest.mark.parametrize(
     ("stderr", "cause"),
     [
-        ("docker: command not found", "Docker isn't running."),
+        ("docker: command not found", "Docker isn't running,"),
         (
             "Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?",
-            "Docker isn't running.",
+            "Docker isn't running,",
         ),
     ],
 )
@@ -150,7 +150,7 @@ async def test_tab_shows_each_services_state_and_refreshes_after_start_and_stop(
         shown = str(app.screen.query_one("#docker-services").render())
         for row in (
             "Database  ● Ready",
-            "Event bus  ○ Not tested",
+            "Event bus  ○ Starting",
             "Worker  ○ Stopped",
         ):
             name, state = row.split("  ", 1)
