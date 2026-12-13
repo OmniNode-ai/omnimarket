@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import importlib
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -22,6 +23,8 @@ import yaml
 from omnimarket.handlers.overlay_store.store_in_memory import InMemoryOverlayStore
 
 pytestmark = pytest.mark.unit
+
+Install = Callable[[InMemoryOverlayStore], None]
 
 LAUNCHER = "omnimarket.nodes.node_onex_sign_in_effect.launcher"
 SETTINGS = "omnimarket.nodes.node_onex_sign_in_effect.handlers.sign_in_settings"
@@ -49,7 +52,7 @@ def _store_holding(value: bool | None) -> InMemoryOverlayStore:
 
 
 @pytest.fixture
-def declared(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):  # type: ignore[no-untyped-def]
+def declared(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Install:
     """Install ``store`` as the process's declared settings store; the real reader then reads it."""
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.delenv("ONEX_ENVIRONMENTS_FILE", raising=False)
@@ -106,8 +109,11 @@ def no_network(monkeypatch: pytest.MonkeyPatch) -> list[str]:
 
 @pytest.mark.usefixtures("gate_on")
 def test_real_store_flag_on_runs_local_delegation_with_no_sign_in(
-    declared, no_network, monkeypatch, capsys
-) -> None:  # type: ignore[no-untyped-def]
+    declared: Install,
+    no_network: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     declared(_store_holding(True))
     code, shown, handed = _delegate(monkeypatch, capsys)
     assert code == 0, shown
@@ -119,8 +125,12 @@ def test_real_store_flag_on_runs_local_delegation_with_no_sign_in(
 @pytest.mark.usefixtures("gate_on")
 @pytest.mark.parametrize("stored", [False, None])
 def test_real_store_flag_off_or_unset_keeps_the_refusal(
-    stored, declared, no_network, monkeypatch, capsys
-) -> None:  # type: ignore[no-untyped-def]
+    stored: bool | None,
+    declared: Install,
+    no_network: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     declared(_store_holding(stored))
     code, shown, handed = _delegate(monkeypatch, capsys)
     assert code != 0
@@ -128,7 +138,9 @@ def test_real_store_flag_off_or_unset_keeps_the_refusal(
     assert handed == []
 
 
-def test_real_store_first_run_gate_follows_the_flag(declared, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+def test_real_store_first_run_gate_follows_the_flag(
+    declared: Install, monkeypatch: pytest.MonkeyPatch
+) -> None:
     cli = importlib.import_module(CLI)
     monkeypatch.setattr(cli.metadata, "version", lambda _name: "0.0.2")
     declared(_store_holding(True))
