@@ -34,8 +34,8 @@ from omnimarket.models.delegation.wire import (
 from omnimarket.nodes.node_delegate_skill_orchestrator.ports.port_selection import (
     select_delegation_dispatch_port,
 )
-from omnimarket.nodes.node_delegation_routing_reducer.handlers import (
-    handler_delegation_routing as routing,
+from omnimarket.nodes.node_delegation_routing_reducer.models import (
+    model_delegation_config as routing,
 )
 from tests.node_overlay_support import isolate_from_host_overlay_store
 

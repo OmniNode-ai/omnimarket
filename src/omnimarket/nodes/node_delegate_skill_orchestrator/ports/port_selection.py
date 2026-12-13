@@ -68,7 +68,7 @@ def select_delegation_dispatch_port(
         from omnimarket.nodes.node_delegate_skill_orchestrator.ports.port_local_delegation_dispatch import (
             LocalDelegationDispatchPort,
         )
-        from omnimarket.nodes.node_delegation_routing_reducer.handlers.handler_delegation_routing import (
+        from omnimarket.nodes.node_delegation_routing_reducer.models.model_delegation_config import (
             allow_lane_overlay_files,
         )
         from omnimarket.routing import dod_overlay
