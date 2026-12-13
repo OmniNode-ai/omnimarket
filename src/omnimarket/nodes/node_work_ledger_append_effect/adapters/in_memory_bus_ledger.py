@@ -66,4 +66,16 @@ class InMemoryBusLedgerStore:
             return tuple(pairs)
 
 
-__all__: list[str] = ["InMemoryBusLedgerStore"]
+class InMemoryBusLedgerJudge:
+    """In-process judge of the post-flip port: accepts every row, or refuses every row with ``refuse``."""
+
+    def __init__(self, refuse: str | None = None) -> None:
+        self._refuse = refuse
+        self.judged: list[str] = []
+
+    def refusal(self, rows: str) -> str | None:
+        self.judged.append(rows)
+        return self._refuse
+
+
+__all__: list[str] = ["InMemoryBusLedgerJudge", "InMemoryBusLedgerStore"]

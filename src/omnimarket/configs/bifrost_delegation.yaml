@@ -1059,6 +1059,28 @@ provider_quota_policy:
     - provider_id: google-gemini
       match_endpoint_host: "generativelanguage.googleapis.com"
       codes:
+        # OMN-26620 Amendment 23, item 5 (aistudio.google.com/docs/api-errors,
+        # read 2026-12-06): error.code is a snake_case string. rate_limit_exceeded
+        # is a per-minute or per-second limit and too_many_requests a short burst:
+        # wait a minute, do not disable the model for an hour. quota_exceeded is
+        # the DAILY quota: it blocks until the provider's reset (the stated retry
+        # delay, else a day). The two older rules below keep the numeric-code body.
+        - code: "rate_limit_exceeded"
+          disposition: cooldown
+          scope: model
+          fallback_cooldown_seconds: 60
+          alert: false
+        - code: "too_many_requests"
+          disposition: cooldown
+          scope: model
+          fallback_cooldown_seconds: 60
+          alert: false
+        - code: "quota_exceeded"
+          disposition: disable_until_reset
+          scope: model
+          reset_from: message_retry_delay
+          fallback_cooldown_seconds: 86400
+          alert: false
         # OMN-20154: Google names the class in error.status. Matched before the
         # bare "429" below, and scoped per model: the free-tier counter is per
         # model ("limit: 20, model: gemini-2.5-flash").

@@ -29,6 +29,7 @@ from typing import Any, Literal, NoReturn
 import click
 import yaml
 
+from omnimarket.handlers import metering_task_words as words
 from omnimarket.local_deployment.tenant_identity import (
     LocalTenantIdentityError,
     require_local_tenant_identity,
@@ -66,6 +67,7 @@ from omnimarket.projection.sqlite_metering_summary import (
 )
 
 WINDOWS = ("all", "today")
+_runs = words.runs_text
 
 
 def _usd(value: Decimal | None, places: str = "0.0001") -> str:
@@ -120,22 +122,12 @@ def render_text(summary: ModelMeteringSummary, db_path: Path) -> str:
             "in the pricing manifest, so no savings figure is computed"
         )
     lines.append(
-        f"  measured over      {summary.runs_measured:,} of {summary.runs_total:,} runs"
+        f"  measured over      {summary.runs_measured:,} of {_runs(summary.runs_total)}"
     )
     lines.append("")
 
     recon = summary.reconciliation
-    lines.append(
-        f"Recorded savings column  {_usd(recon.recorded_savings_usd)} "
-        f"over {recon.recorded_savings_runs:,} runs"
-    )
-    lines.append(
-        "  The writer's own cost_savings_usd column. Its counterfactual baseline is not"
-    )
-    lines.append(
-        "  persisted on the local row, so it is reported for reconciliation only and is"
-    )
-    lines.append("  not the figure above.")
+    lines.extend(words.recorded_savings_lines(recon, _usd))
 
     if summary.by_model:
         lines.append("")
@@ -377,6 +369,8 @@ def metering_command(
 ) -> None:
     """Read this install's own delegation metering and savings.
 
+    The same figures are on /dashboard in the onex app, in its Usage panel.
+
     Every figure is the stored metering row the end of each `onex delegate`
     refreshes. A run that recorded no measurement is counted as unknown, never
     as a zero, and a savings figure is never printed without the counterfactual
@@ -408,6 +402,10 @@ def metering_command(
         # OMN-17427: the summary row is keyed on this install's own minted
         # tenant identity (`onex local init`), never a literal.
         tenant_id = str(require_local_tenant_identity(db_path=resolved_db))
+        if words.said_no_tasks(
+            as_json, kind, lambda: read_tenant_records(tenant_id, resolved_db)
+        ):
+            return
         baseline_model = served_baseline(baseline, resolved_db, tenant_id, kind, start)
         row = read_served_row(resolved_db, tenant_id, kind, start, baseline_model)
         refusal = check_row_current(

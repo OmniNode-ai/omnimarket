@@ -3,7 +3,7 @@
 """A scratch Postgres holding the cloud identity tables, for tests that exercise real SQL (OMN-26474).
 
 The server is the CI-provisioned INTEGRATION_POSTGRES_* one when it answers, else a private cluster started from the
-``initdb`` and ``pg_ctl`` binaries on the host (PATH, or a distribution's versioned directory), on a unix socket in a
+``initdb`` and ``pg_ctl`` binaries on the host (PATH, a distribution's versioned directory, or the ``pixeltable-pgserver`` wheel in the dev group), on a unix socket in a
 temporary directory. With neither the test run fails: it never skips, so a green run always means the SQL ran. Each test
 gets its own database, created from the DDL below and dropped afterwards. The DDL carries the columns of the cloud owner's
 migrations that the key paths read or write (read only reference; nothing here is applied anywhere else).
@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import atexit
 import glob
+import importlib.util
 import os
 import shutil
 import socket
@@ -80,7 +81,18 @@ def _binary(name: str) -> str | None:
         return found
     candidates = sorted(glob.glob(f"/usr/lib/postgresql/*/bin/{name}"), reverse=True)
     candidates += sorted(glob.glob(f"/opt/homebrew/opt/postgresql@*/bin/{name}"))
-    return candidates[0] if candidates else None
+    if candidates:
+        return candidates[0]
+    return _packaged_binary(name)
+
+
+def _packaged_binary(name: str) -> str | None:
+    """The binary bundled in the ``pixeltable-pgserver`` wheel (dev dependency group), for a host with no system Postgres."""
+    spec = importlib.util.find_spec("pixeltable_pgserver")
+    if spec is None or spec.origin is None:
+        return None
+    path = os.path.join(os.path.dirname(spec.origin), "pginstall", "bin", name)
+    return path if os.access(path, os.X_OK) else None
 
 
 def _free_port() -> int:

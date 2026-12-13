@@ -234,6 +234,26 @@ async def test_concurrent_cas(
     assert problems_concurrent_cas(store) == []
 
 
+@pytest.mark.parametrize("incoming_as_of", [50, 25], ids=["duplicate", "superseded"])
+async def test_unchanged_row_keeps_database_version(
+    monkeypatch: pytest.MonkeyPatch, incoming_as_of: int
+) -> None:
+    store = VersionedStore()
+    callback = build(monkeypatch, store)
+    await callback(envelope(50))
+    payload, version = store.rows["file_sources"]
+    # Simulate a database JSON round trip that changes serialization order.
+    stored_payload = json.dumps(json.loads(payload), sort_keys=True)
+    assert stored_payload != payload
+    store.rows["file_sources"] = (stored_payload, version)
+    store.save_log.clear()
+
+    await callback(envelope(incoming_as_of))
+
+    assert store.rows["file_sources"] == (stored_payload, version)
+    assert store.save_log == []
+
+
 async def test_control_persist_without_version_check(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

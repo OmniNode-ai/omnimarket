@@ -548,13 +548,16 @@ class PostgresWorkLedgerQueryReader:
 
         Unsequenced/untimed legacy rows remain visible so the caller cannot
         mistake a partial historical backfill for complete retained history.
+        A projection-assigned (provisional) sequence is not the judge's: such a
+        row is returned unsequenced, whatever number it holds (OMN-24634).
         """
         rows = self._query(
-            "SELECT row_id, row_ts, row_type, row_lane, raw_row, source, projected_at, ledger_seq, ingested_at "
+            "SELECT row_id, row_ts, row_type, row_lane, raw_row, source, projected_at, ledger_seq, ingested_at, "
+            "ledger_seq_provisional "
             "FROM {relation} WHERE ledger_id = %s "
-            "AND (ledger_seq BETWEEN %s AND %s OR ledger_seq IS NULL) "
+            "AND (ledger_seq BETWEEN %s AND %s OR ledger_seq IS NULL OR ledger_seq_provisional) "
             "AND (ingested_at < %s OR ingested_at IS NULL) "
-            "ORDER BY ledger_seq NULLS LAST, row_id",
+            "ORDER BY ledger_seq_provisional, ledger_seq NULLS LAST, row_id",
             (ledger_id, first_seq, last_seq, until),
         )
         # model_construct: the rows were validated when they were written, and a validated model
@@ -569,10 +572,21 @@ class PostgresWorkLedgerQueryReader:
                 raw_row=raw_row,
                 source=source,
                 projected_at=projected_at,
-                ledger_seq=ledger_seq,
+                ledger_seq=None if provisional else ledger_seq,
                 ingested_at=ingested_at,
             )
-            for row_id, row_ts, row_type, row_lane, raw_row, source, projected_at, ledger_seq, ingested_at in rows
+            for (
+                row_id,
+                row_ts,
+                row_type,
+                row_lane,
+                raw_row,
+                source,
+                projected_at,
+                ledger_seq,
+                ingested_at,
+                provisional,
+            ) in rows
         )
 
     def read_parity_receipts(
@@ -667,6 +681,30 @@ class PostgresWorkLedgerQueryReader:
             watermark=watermark,
             has_more=len(entries) > query.limit,
         )
+
+    def read_rulings_since(self, *, lane: str, since: datetime | None) -> Any:
+        """The direct ruling lookup of a lane (OMN-18645): indexed reads, never a window parse."""
+        from omnimarket.nodes.node_work_ledger_query_effect.handlers import (
+            work_ledger_ruling_lookup as rulings,
+        )
+
+        names = rulings.required_names(
+            self._source.relation, self._source.latest_relation
+        )
+        return rulings.postgres_rulings_since(
+            self._query, names, lane=lane, since=since
+        )
+
+    def read_ruling_at(self, *, at: datetime, lane: str | None) -> Any:
+        """The RULING rows at one key (OMN-18645), by the rows table's row_ts index."""
+        from omnimarket.nodes.node_work_ledger_query_effect.handlers import (
+            work_ledger_ruling_lookup as rulings,
+        )
+
+        names = rulings.required_names(
+            self._source.relation, self._source.latest_relation
+        )
+        return rulings.postgres_ruling_at(self._query, names, at=at, lane=lane)
 
     @staticmethod
     def _entity(row: dict[str, Any]) -> ModelWorkLedgerStateEntity:

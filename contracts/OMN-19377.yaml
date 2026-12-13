@@ -1,0 +1,31 @@
+schema_version: 1.0.0
+ticket_id: OMN-19377
+title: The deploy effect skips a repeat of a correlation it already published, and its backlog tests count bus operations instead of reading a clock
+summary: The repeat-skip tests assert that a backlog of repeats touches the bus not at all and produces no rebuild command, so the property holds under any CI load; a regression that publishes or subscribes for a repeat fails them.
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+- id: req-omn19377-repeat-skip-deterministic
+  statement: The deploy effect's repeat-skip tests measure the skip by bus operations and published commands, never by wall time.
+  acceptance:
+  - id: AC2
+    statement: 'AC2: a backlog of 1000 repeats ahead of a new command costs the bus no publish and no subscription, and the new command is published next -- falsifier: uv run pytest tests/test_omn19377_deploy_effect_skips_repeats.py -k ac2 -q --no-cov'
+evidence_requirements:
+- kind: tests
+  description: The deploy effect repeat-skip tests.
+  command: uv run --frozen pytest tests/test_omn19377_deploy_effect_skips_repeats.py -q --no-cov
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+- id: dod-omn19377-skip-tests-count-bus-operations
+  description: The AC1 and AC2 repeat-skip tests assert zero bus operations for a repeat or a backlog of repeats and no extra rebuild command, with no wall-clock bound; with the repeat skip disabled both fail on the command count.
+  source: manual
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/test_omn19377_deploy_effect_skips_repeats.py -q --no-cov -n 0 -p no:randomly
+    cwd: .

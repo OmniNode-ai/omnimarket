@@ -87,13 +87,14 @@ class _PluginCommands(click.Group):
 
 plugins_group = click.Group(
     "plugins",
-    help="Manage ONEX capability plugins; Claude bundles keep their host's format.",
+    help="Manage onex capability plugins; Claude bundles keep their host's format.",
 )
 
 
 @plugins_group.command("list")
 @click.option("--json", "json_output", is_flag=True)
 def list_plugins(json_output: bool) -> None:
+    """List the installed plugins and whether each is on."""
     registry = _registry()
     rows = [
         {
@@ -117,6 +118,7 @@ def list_plugins(json_output: bool) -> None:
 @plugins_group.command("info")
 @click.argument("name")
 def plugin_info(name: str) -> None:
+    """Show one plugin's version and what it contains."""
     registry = _registry()
     try:
         plugin = registry.plugin(name)
@@ -129,6 +131,7 @@ def plugin_info(name: str) -> None:
 @click.argument("name")
 @click.option("--json", "json_output", is_flag=True)
 def enable_plugin(name: str, json_output: bool) -> None:
+    """Turn an installed plugin on."""
     _transition(name, "enable", json_output)
 
 
@@ -136,6 +139,7 @@ def enable_plugin(name: str, json_output: bool) -> None:
 @click.argument("name")
 @click.option("--json", "json_output", is_flag=True)
 def disable_plugin(name: str, json_output: bool) -> None:
+    """Turn a plugin off and keep it installed."""
     _transition(name, "disable", json_output)
 
 
@@ -174,7 +178,7 @@ def _install(
         ]
         if not owned:
             raise click.ClickException(
-                "The installed package declares no onex.setup capability. It was installed, but no ONEX plugin was enabled; inspect or remove it with onex uninstall."
+                "The installed package declares no onex.setup capability. It was installed, but no onex plugin was enabled; inspect or remove it with onex uninstall."
             )
         click.echo(
             "Plugin registry validated. Review onex plugins list and enable the desired capability."

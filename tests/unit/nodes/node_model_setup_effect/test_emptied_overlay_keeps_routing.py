@@ -98,6 +98,10 @@ def overlay(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
         "default_evidence_db_path",
         lambda: tmp_path / "delegation.sqlite",
     )
+    # OMN-26867: delegation reads the overlay only when BIFROST_OVERLAY_PATH is bound
+    # next to BIFROST_CONTRACT_PATH (bound for every test in tests/conftest.py), so
+    # setup must write the overlay that binding names.
+    monkeypatch.setenv("BIFROST_OVERLAY_PATH", str(tmp_path / "bifrost_overrides.yaml"))
     return tmp_path / "bifrost_overrides.yaml"
 
 

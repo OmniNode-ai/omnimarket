@@ -27,6 +27,7 @@ from omnimarket.models.work_ledger_query import (
     ModelWorkLedgerQueryResult,
     ModelWorkLedgerRowRecord,
     ModelWorkLedgerStateQuery,
+    ModelWorkLedgerStateRefusal,
 )
 from omnimarket.nodes.contract_topics import contract_publish_topics
 from omnimarket.nodes.node_work_ledger_query_effect.handlers import (
@@ -76,6 +77,15 @@ from omnimarket.nodes.node_work_ledger_query_effect.handlers.work_ledger_rows_wi
     RowsWindowCache,
     WindowSnapshot,
     load_rows_window_cache_settings,
+)
+from omnimarket.nodes.node_work_ledger_query_effect.handlers.work_ledger_ruling_lookup import (
+    ProtocolWorkLedgerRulingReader,
+    WorkLedgerMissingStateError,
+    is_ruling_lookup,
+    lookup_answer,
+)
+from omnimarket.nodes.node_work_ledger_query_effect.handlers.work_ledger_ruling_lookup import (
+    lookup as ruling_lookup,
 )
 from omnimarket.nodes.node_work_ledger_query_effect.handlers.work_ledger_state_answer import (
     decode_cursor,
@@ -228,6 +238,10 @@ class HandlerWorkLedgerQuery:
                 )
         if request.query is EnumWorkLedgerQueryKind.LATEST_STATE:
             return self._latest_query(request, base)
+        if request.query is EnumWorkLedgerQueryKind.OPEN_RULINGS and is_ruling_lookup(
+            request
+        ):
+            return self._ruling_lookup(request, base)
         if request.query in POINT_QUERY_KINDS:
             if isinstance(self._reader, ProtocolWorkLedgerStateReader):
                 return self._point_query(request, base, now)
@@ -358,11 +372,17 @@ class HandlerWorkLedgerQuery:
         key = self._read_key(request)
         held = self._held_reads.get(key)
         records: tuple[ModelWorkLedgerRowRecord, ...] | None = None
+        mark_ts, mark_projected = newest_ts, newest_projected
+        if held is not None and until < held.until:
+            # an older until is cut from the hold: the watermark is read where the hold ends
+            mark_ts, mark_projected = self._reader.freshness(until=held.until)
         if held is not None and held.covers(
-            effective_since, until, newest_ts, newest_projected
+            effective_since, until, mark_ts, mark_projected
         ):
-            parsed, rows_read = held.cut(effective_since)
+            parsed, rows_read = held.cut(effective_since, until)
             oldest_held = held.oldest_ts
+            if oldest_held is not None and oldest_held > until:
+                oldest_held = until
             path = "held"
         else:
             extended = (
@@ -620,6 +640,51 @@ class HandlerWorkLedgerQuery:
                 "next_cursor": encode_latest_cursor(page.entries[-1])
                 if page.has_more and page.entries
                 else None,
+            }
+        )
+
+    def _ruling_lookup(
+        self,
+        request: ModelWorkLedgerQueryRequest,
+        base: ModelWorkLedgerQueryResult,
+    ) -> ModelWorkLedgerQueryResult:
+        """open-rulings by lane or by key (OMN-18645): a direct lookup, never a window read.
+
+        A missing table or index is a typed ``missing_state`` refusal and a database fault an error
+        answer; neither is an empty page."""
+        reader = self._reader
+        if not isinstance(reader, ProtocolWorkLedgerRulingReader):
+            return self._refuse_missing(
+                base, ("a reader backed by work_ledger_latest and work_ledger_rows",)
+            )
+        try:
+            found = ruling_lookup(reader, request)
+        except WorkLedgerMissingStateError as exc:
+            return self._refuse_missing(base, exc.missing)
+        except Exception as exc:  # the reader already redacts connection details
+            with contextlib.suppress(Exception):
+                close = getattr(reader, "close", None)
+                if close is not None:
+                    close()
+            return self._fail(base, self._message(exc), page_size=0)
+        return base.model_copy(
+            update={**lookup_answer(request, found), "watermark": found.watermark}
+        )
+
+    @staticmethod
+    def _refuse_missing(
+        base: ModelWorkLedgerQueryResult, missing: tuple[str, ...]
+    ) -> ModelWorkLedgerQueryResult:
+        """The typed refusal of a lookup whose table or index is not there."""
+        return base.model_copy(
+            update={
+                "status": "refused",
+                "refusal": ModelWorkLedgerStateRefusal(
+                    missing=missing,
+                    suggestion="missing_state: "
+                    + ", ".join(missing)
+                    + " not found; the direct ruling lookup answers nothing until it exists",
+                ),
             }
         )
 

@@ -15,6 +15,7 @@ lazily at first call. A key mismatch writes nothing.
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from functools import lru_cache
@@ -24,6 +25,9 @@ from typing import Any, Literal
 import yaml
 
 from omnimarket.handlers.node_overlay_reader import load_structured_overlay
+from omnimarket.models.work_state_panel.model_work_state_panel_entry import (
+    ModelWorkStatePanelEntry,
+)
 from omnimarket.models.work_state_panel.model_work_state_panel_overlay import (
     ModelWorkStatePanelOverlay,
 )
@@ -116,16 +120,7 @@ class HandlerWorkStatePanelReducer:
             file_env="ONEX_WORK_STATE_PANEL_OVERLAY",
         )
 
-    def handle(self, request: ModelWorkStateProjectedEvent) -> dict[str, Any]:
-        """Fold ONE projected event into the panel row.
-
-        The signature is load-bearing: a def-B handler is recognised only when
-        ``handle`` exposes exactly ONE positional parameter annotated with a
-        concrete ``BaseModel``. The runtime builds this handler with no arguments.
-
-        A key mismatch (the event's projector disagrees with the bound entry's)
-        writes nothing to the proxy.
-        """
+    def _resolve_entry(self) -> ModelWorkStatePanelEntry:
         overlay = self._resolve_overlay()
         topic = _contract_subscribe_topic()
         matches = [entry for entry in overlay.panels if entry.topic == topic]
@@ -134,20 +129,21 @@ class HandlerWorkStatePanelReducer:
                 f"node_work_state_panel_reducer: the overlay must bind exactly one "
                 f"panel to {topic!r}; found {len(matches)}"
             )
-        entry = matches[0]
+        return matches[0]
 
+    async def handle(self, request: ModelWorkStateProjectedEvent) -> dict[str, Any]:
+        """Fold one event and stage its change in the runtime's dispatch task."""
+        entry = await asyncio.to_thread(self._resolve_entry)
         proxy = get_default_proxy()
         key = request.projector.value
         held = proxy.get(key)
         decision = self._service.decide_publication(held, request, self._clock(), entry)
+        row = decision.row
+        if row is None:
+            return {"projections": []}
 
-        if decision.row is not None:
-            proxy[key] = decision.row
-
-        return {
-            "projections": (
-                [decision.row.model_dump(mode="json")]
-                if decision.row is not None
-                else []
-            ),
-        }
+        projection = row.model_dump(mode="json")
+        # Duplicate and superseded decisions return the held row.
+        if row is not held:
+            proxy[key] = row
+        return {"projections": [projection]}

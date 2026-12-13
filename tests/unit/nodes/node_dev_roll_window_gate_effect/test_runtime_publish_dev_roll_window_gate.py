@@ -17,6 +17,7 @@ function the runtime applies to every handler return.
 from __future__ import annotations
 
 import importlib
+import logging
 from datetime import datetime
 from pathlib import Path
 from uuid import uuid4
@@ -244,3 +245,73 @@ def test_an_abandoned_roll_with_nothing_held_is_published_as_the_record_it_is(
 
     (recorded,) = [m for m in published if isinstance(m, ModelDevRollGateRollRecorded)]
     assert recorded.outcome == "abandoned"
+
+
+DECISION_LOGGER = (
+    "omnimarket.nodes.node_dev_roll_window_gate_effect.handlers."
+    "handler_dev_roll_window_tick_publish"
+)
+
+
+def decision_lines(caplog: pytest.LogCaptureFixture) -> list[str]:
+    return [
+        r.getMessage()
+        for r in caplog.records
+        if r.name == DECISION_LOGGER
+        and r.levelno == logging.INFO
+        and r.getMessage().startswith("dev-roll-window-decision")
+    ]
+
+
+def test_every_tick_logs_one_info_decision_line_with_its_outcome(
+    gate: Gate, caplog: pytest.LogCaptureFixture
+) -> None:
+    """OMN-26953: a dev runtime log shows each tick's decision, idle ticks included."""
+    caplog.set_level(logging.INFO, logger=DECISION_LOGGER)
+    handler = declared_tick_handler(gate)
+
+    published_by_the_runtime(handler.handle(a_tick(gate)))
+    idle = decision_lines(caplog)
+    assert len(idle) == 1
+    assert "outcome=idle" in idle[0]
+    assert "published=None" in idle[0]
+
+    caplog.clear()
+    gate.hold.handle(command(number=1, age_seconds=0))
+    published_by_the_runtime(handler.handle(a_tick(gate)))
+    held = decision_lines(caplog)
+    assert len(held) == 1
+    assert "outcome=decision" in held[0]
+    assert "action=hold" in held[0]
+    assert "held_count=1" in held[0]
+    assert "released_count=0" in held[0]
+
+
+def test_a_release_tick_logs_roll_now_and_each_outbox_tick_logs_its_own_line(
+    gate: Gate, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.INFO, logger=DECISION_LOGGER)
+    for n in (1, 2, 3):
+        gate.hold.handle(command(number=n, age_seconds=WINDOW - 60 * n))
+    gate.clock.advance(WINDOW)
+    handler = declared_tick_handler(gate)
+
+    published_over_ticks(handler, gate, ticks=4)
+
+    lines = decision_lines(caplog)
+    assert len(lines) == 4
+    assert "outcome=decision" in lines[0]
+    assert "action=roll_now" in lines[0]
+    assert "released_count=3" in lines[0]
+    assert "queued_after=" in lines[0]
+    assert all("outcome=outbox" in line for line in lines[1:3])
+    assert "outcome=" in lines[3]
+
+
+def test_control_a_tick_without_the_decision_logger_at_info_logs_no_line(
+    gate: Gate, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Positive control: the helper reads the log, so a silenced logger reads empty."""
+    caplog.set_level(logging.WARNING, logger=DECISION_LOGGER)
+    published_by_the_runtime(declared_tick_handler(gate).handle(a_tick(gate)))
+    assert decision_lines(caplog) == []

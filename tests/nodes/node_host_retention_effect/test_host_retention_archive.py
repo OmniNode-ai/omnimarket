@@ -181,6 +181,23 @@ def test_an_unavailable_archive_root_keeps_the_entry_and_a_dry_run_reports_once(
     assert beta.exists()
 
 
+def test_a_real_run_with_an_unavailable_archive_root_fails_loudly(
+    tmp_path: Path,
+) -> None:
+    _root, old, closure, fields = archive_scene(tmp_path)
+    archive = FakeArchive(None)
+
+    result = run(tmp_path, fields, ports=make_ports(closure=closure, archive=archive))
+
+    assert result.errors == (
+        "receipts-a: archive root unavailable: a real run would remove nothing",
+    )
+    assert kept_reasons(result) == {"lane-omega": "archive_unavailable"}
+    assert old.exists()
+    assert archive.archived == []
+    assert result.totals[0].removed_count == 0
+
+
 # --------------------------------------------------------------------- the copy is not good
 
 
@@ -191,7 +208,8 @@ def test_a_failed_verify_leaves_the_entry_in_place(tmp_path: Path) -> None:
     result = run(tmp_path, fields, ports=make_ports(closure=closure, archive=archive))
 
     assert old.exists()
-    assert result.errors == (f"{old}: archive OSError",)
+    assert len(result.errors) == 1
+    assert result.errors[0].startswith(f"{old}: archive OSError"), result.errors
     assert result.totals[0].removed_count == 0
 
 
@@ -373,6 +391,7 @@ def test_error_chain_a_colliding_archive_that_does_not_verify_keeps_the_entry(
     result = run(tmp_path, fields, ports=real_ports())
 
     assert old.exists()
-    assert result.errors == (f"{old}: archive OSError",)
+    assert len(result.errors) == 1
+    assert result.errors[0].startswith(f"{old}: archive OSError"), result.errors
     assert result.totals[0].removed_count == 0
     assert result.totals[0].archived_count == 0

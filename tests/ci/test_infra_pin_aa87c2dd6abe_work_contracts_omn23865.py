@@ -14,18 +14,19 @@ lock still names the old build.
 
 from __future__ import annotations
 
-import hashlib
 from pathlib import Path
 
 import pytest
+
+from omnimarket.handlers.work_contracts.loader import pin_digest
 
 pytestmark = pytest.mark.unit
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 LOCK_PATH = REPO_ROOT / "uv.lock"
 INFRA_LOCK_URL = (
-    "omnibase_infra.git?tag=dev-20261128050503-277c1f2fe0b2"
-    "#277c1f2fe0b29bb9d716507c23f87fd6e39540c4"
+    "omnibase_infra.git?tag=dev-20261130193341-306a044050b5"
+    "#306a044050b567f7d464861330a037dd80677156"
 )
 CONTRACTS_GLOB = "src/omnimarket/configs/work_contracts/contracts/*.yaml"
 LOCK_PIN_MARKER = "path: uv.lock"
@@ -34,14 +35,14 @@ MIN_CONTRACT_FILES = 70
 
 
 def test_the_lock_names_the_pinned_infra_build() -> None:
-    """The relocked uv.lock names the dev merge tag and commit of the pinned infra build (moved to a679b44e2cfe by OMN-25505, then to b6f27747506c by OMN-26115, then to e1c7b1f075d2 by OMN-26286, then to 0f7f2b730399 by OMN-25103, then to 0ecba67c8fee by OMN-26495, then to c2bc2ccf8f10 by OMN-26635)."""
+    """The relocked uv.lock names the dev merge tag and commit of the pinned infra build (moved to a679b44e2cfe by OMN-25505, then to b6f27747506c by OMN-26115, then to e1c7b1f075d2 by OMN-26286, then to 0f7f2b730399 by OMN-25103, then to 0ecba67c8fee by OMN-26495, then to c2bc2ccf8f10 by OMN-26635, then to 277c1f2fe0b2 by OMN-26706, then to 306a044050b5 by OMN-26781)."""
     lock_text = LOCK_PATH.read_text(encoding="utf-8")
     assert INFRA_LOCK_URL in lock_text
 
 
 def test_every_work_contract_records_the_hash_of_the_lock() -> None:
-    """Every work contract that pins the lock records the hash of the relocked uv.lock."""
-    digest = hashlib.sha256(LOCK_PATH.read_bytes()).hexdigest()
+    """Every work contract that pins the lock records the pin digest of the relocked uv.lock."""
+    digest = pin_digest(LOCK_PATH)
     expected = SHA256_PREFIX + digest
     contracts = sorted(REPO_ROOT.glob(CONTRACTS_GLOB))
     assert len(contracts) >= MIN_CONTRACT_FILES

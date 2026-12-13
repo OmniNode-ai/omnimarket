@@ -4,8 +4,10 @@
 
 import hashlib
 import json
+import re
 import shlex
 import shutil
+import stat
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
@@ -28,7 +30,7 @@ def read_claude_settings(claude_home: Path) -> dict[str, Any]:
     an absent file is no settings."""
     path = claude_home / "settings.json"
     try:
-        text = path.read_text()
+        text = path.read_text(encoding="utf-8")
     except FileNotFoundError:
         return {}
     except OSError as error:
@@ -79,6 +81,99 @@ def hook_rows(
                 )
         rows[event] = groups
     return rows
+
+
+def remove_legacy_hook_rows(claude_home: Path) -> bool:
+    """Remove the old installer's commands, preserving sibling hooks and settings."""
+    from .setup_shell_profiles import _atomic
+
+    root = _root()
+    settings = read_claude_settings(claude_home)
+    changed = False
+    for event, groups in hook_rows(settings).items():
+        keep = []
+        for group in groups:
+            hooks = group.get("hooks") or []
+            kept_hooks = [
+                hook
+                for hook in hooks
+                if hook.get("type") != "command"
+                or not _legacy_command(event, hook.get("command"), root)
+            ]
+            if len(kept_hooks) == len(hooks):
+                keep.append(group)
+            elif kept_hooks:
+                keep.append({**group, "hooks": kept_hooks})
+        if keep != groups:
+            changed = True
+            if keep:
+                settings["hooks"][event] = keep
+            else:
+                del settings["hooks"][event]
+    if changed:
+        if not settings["hooks"]:
+            del settings["hooks"]
+        path = (claude_home / "settings.json").resolve(strict=True)
+        content = json.dumps(settings, indent=2, ensure_ascii=False) + "\n"
+        _atomic(path, content.encode("utf-8"), stat.S_IMODE(path.stat().st_mode))
+    return changed
+
+
+# Event and script names from the classic hook manifests, including the flat install.
+_CLASSIC_SCRIPTS = {
+    "UserPromptSubmit": (
+        "scripts/pre_tool_use_delegation.sh",
+        "scripts/user_prompt_delegation_classifier.sh",
+        "lib/delegation_hook_runner.py",
+    ),
+    "PreToolUse": ("scripts/pre_tool_use_delegation.sh",),
+    "PostToolUse": ("scripts/post_tool_use_cost_accounting.sh",),
+    "SessionStart": ("scripts/session-start.sh",),
+    "SessionEnd": ("scripts/session-end.sh",),
+}
+
+
+def _legacy_command(event: str, command: object, root: Path) -> bool:
+    if not isinstance(command, str) or str(root) not in command:
+        return False
+    try:
+        argv = shlex.split(command)
+    except ValueError:
+        return False
+    if argv[:1] == ["env"]:
+        argv = argv[1:]
+    if argv and argv[0].startswith("PLUGIN_PYTHON_BIN="):
+        argv = argv[1:]
+    label = {"UserPromptSubmit": "prompts", "PreToolUse": "subagents"}.get(event)
+    labelled = bool(label and argv[:1] == [f"ONEX_DELEGATION_HOOK={label}"])
+    if labelled:
+        argv = argv[1:]
+    if not argv:
+        return False
+    interpreter = Path(argv[0]).name
+    shell = interpreter in {"bash", "sh"}
+    python = (
+        interpreter in {"${ONEX_DELEGATION_PYTHON}", "$ONEX_DELEGATION_PYTHON"}
+        or re.fullmatch(r"python(?:[0-9.]+)?", interpreter) is not None
+    )
+    if python or shell:
+        argv = argv[1:]
+    for script in _CLASSIC_SCRIPTS.get(event, ()):
+        paths = (
+            root / "plugin/plugins/onex/hooks" / script,
+            root / "hook-scripts" / Path(script).name,
+        )
+        if not argv or argv[0] not in {str(path) for path in paths}:
+            continue
+        if labelled and script != "scripts/pre_tool_use_delegation.sh":
+            return False
+        if script == "lib/delegation_hook_runner.py":
+            return not shell and argv[1:] in (
+                ["--history-only"],
+                ["--history-only", "2>/dev/null", "||", "true"],
+            )
+        return not python and len(argv) == 1
+    return False
 
 
 def _files(root: Path) -> dict[Path, Path]:
@@ -146,7 +241,7 @@ def record_installed_hooks(claude_home: Path) -> None:
 
 def _unchanged_since_recorded(claude_home: Path) -> bool:
     try:
-        recorded = json.loads(_record().read_text())
+        recorded = json.loads(_record().read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return False
     return bool(recorded == json.loads(json.dumps(_installed(claude_home))))
@@ -228,7 +323,11 @@ def _observe_native_hooks(source: Path, claude_home: Path) -> ModelSetupObservat
 
     settings = read_claude_settings(claude_home)
     registry_path = claude_home / "plugins/installed_plugins.json"
-    registry = json.loads(registry_path.read_text()) if registry_path.is_file() else {}
+    registry = (
+        json.loads(registry_path.read_text(encoding="utf-8"))
+        if registry_path.is_file()
+        else {}
+    )
     rows = [
         row
         for row in registry.get("plugins", {}).get(plugin_id, [])
@@ -298,7 +397,10 @@ def _observe_native_hooks(source: Path, claude_home: Path) -> ModelSetupObservat
     }
     for folder in (target, cache):
         path = folder / ".claude-plugin/plugin.json"
-        if not path.is_file() or json.loads(path.read_text()) != metadata:
+        if (
+            not path.is_file()
+            or json.loads(path.read_text(encoding="utf-8")) != metadata
+        ):
             return result(
                 "action_required",
                 "The native delegation plugin revision cannot be verified; repair the installation.",
@@ -312,7 +414,7 @@ def _observe_native_hooks(source: Path, claude_home: Path) -> ModelSetupObservat
     config = root / "hooks-delegation.json"
     if (
         not config.is_file()
-        or json.loads(config.read_text()).get("entrypoint") != "native"
+        or json.loads(config.read_text(encoding="utf-8")).get("entrypoint") != "native"
     ):
         return result(
             "action_required",
@@ -348,12 +450,14 @@ def observe_legacy_hooks(
     # contract; a newer source bundle must not prevent switching an old one off.
     installed_native = (
         config.is_file()
-        and json.loads(config.read_text()).get("entrypoint") == "native"
+        and json.loads(config.read_text(encoding="utf-8")).get("entrypoint") == "native"
     )
     if native and (require_both or installed_native):
         return _observe_native_hooks(source, claude_home)
     target = root / "plugin" / "plugins" / "onex"
-    manifest = json.loads((source / "hooks" / "hooks-delegation.v1.json").read_text())
+    manifest = json.loads(
+        (source / "hooks" / "hooks-delegation.v1.json").read_text(encoding="utf-8")
+    )
 
     def rewrite(value: Any, key: str = "") -> Any:
         if isinstance(value, str):
@@ -401,7 +505,7 @@ def observe_legacy_hooks(
         ):
             changed.add(name)
     config = root / "hooks-delegation.json"
-    if config.exists() and json.loads(config.read_text()) != expected:
+    if config.exists() and json.loads(config.read_text(encoding="utf-8")) != expected:
         changed.add(Path("hooks-delegation.json"))
     wanted_commands = {
         hook["command"]

@@ -191,19 +191,24 @@ class HandlerAlarmDigest:
             receipt = self._channel.send(
                 category=self._table.routing.digest_category, text=text
             )
-            if receipt.delivered:
-                sent[day] = receipt.message_ref or "sent"
+            if receipt.delivered and receipt.message_ref:
+                sent[day] = receipt.message_ref
                 del pending[day]
                 results.append(
                     ModelAlarmDigestDay(
                         day=day,
                         episodes=episodes,
                         sources=sources,
-                        message_ref=receipt.message_ref or "",
+                        message_ref=receipt.message_ref,
                     )
                 )
             else:
-                failure = f"{day}: digest channel: {(receipt.failure or 'refused')[:_FAILURE_LIMIT]}"
+                reason = receipt.failure or (
+                    "delivered but returned no Slack timestamp"
+                    if receipt.delivered
+                    else "refused"
+                )
+                failure = f"{day}: digest channel: {reason[:_FAILURE_LIMIT]}"
                 failures.append(failure)
                 results.append(
                     ModelAlarmDigestDay(

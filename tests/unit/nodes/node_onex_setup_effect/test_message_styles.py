@@ -32,7 +32,8 @@ def test_the_working_line_colours_the_spinner_the_verb_and_the_hint_differently(
     plain = text.plain
     spinner = _style_at(text, 0)
     verb = _style_at(text, plain.index("Thinking"))
-    hint = _style_at(text, plain.index("esc to cancel"))
+    # Amended 2026-12-06 (key audit 2, review): esc cancel, as everywhere.
+    hint = _style_at(text, plain.index("esc cancel"))
     assert theme.primary.lower() in spinner
     assert theme.foreground.lower() in verb
     assert theme.muted.lower() in hint

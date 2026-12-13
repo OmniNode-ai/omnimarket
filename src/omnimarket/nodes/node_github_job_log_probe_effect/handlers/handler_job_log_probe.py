@@ -234,12 +234,17 @@ def _ledger_request(
         f" | req={request.correlation_id} | Scheduled job-log read.\n"
     )
     if raise_alarm:
+        alarm_type, cost = (
+            ("STATUS", "")
+            if settings.drill
+            else ("FRICTION", " | cost=~0 lane-minutes at raise")
+        )
         rows += (
-            f"{stamp} | STATUS | {actor} | src=alarm | alarm=job-log-reader-failed"
+            f"{stamp} | {alarm_type} | {actor} | src=alarm | alarm=job-log-reader-failed"
             f" | ticket={_TICKET} | host={settings.consumer_host}"
             f" | owner={settings.owner_lane} | {target}"
             f" | correlation_id={request.correlation_id} | verdict={reading.verdict}"
-            f" | reason={reading.reason}{drill} | req={request.correlation_id}"
+            f" | reason={reading.reason}{drill}{cost} | req={request.correlation_id}"
             " | Two consecutive scheduled job-log reads did not return a log body.\n"
         )
     return ModelWorkLedgerAppendRequest(

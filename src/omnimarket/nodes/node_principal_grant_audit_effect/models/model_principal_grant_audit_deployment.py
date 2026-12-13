@@ -25,7 +25,7 @@ class ModelPrincipalGrantAuditDeployment:
     script: str
     grants_file: str
     issuer_container: str
-    overlay_mount_target: str
+    overlay_source: str
     ledger_file: str
     role: str
     timeout_seconds: int
@@ -36,7 +36,7 @@ class ModelPrincipalGrantAuditDeployment:
             "script",
             "grants_file",
             "issuer_container",
-            "overlay_mount_target",
+            "overlay_source",
             "ledger_file",
             "role",
         ):

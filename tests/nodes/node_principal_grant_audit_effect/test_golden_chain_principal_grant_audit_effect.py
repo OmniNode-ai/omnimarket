@@ -28,7 +28,7 @@ def test_golden_chain_principal_grant_audit_effect(tmp_path: Path) -> None:
     assert contract["name"] == name
     assert contract["node_type"] == "effect"
     assert contract["lifecycle"] == "experimental"
-    assert "event_bus" not in contract
+    assert contract["event_bus"] == {"subscribe_topics": [], "publish_topics": []}
     assert "terminal_event" not in contract
     routing = contract["handler_routing"]
     assert routing["routing_strategy"] == "operation_match"
@@ -40,7 +40,7 @@ def test_golden_chain_principal_grant_audit_effect(tmp_path: Path) -> None:
         script="scripts/audit.py",
         grants_file="grants.yaml",
         issuer_container="container-a",
-        overlay_mount_target="/overlay/doc.yaml",
+        overlay_source="issuer-overlay.yaml",
         ledger_file="ledger.jsonl",
         role="machine",
         timeout_seconds=300,
@@ -63,4 +63,4 @@ def test_golden_chain_principal_grant_audit_effect(tmp_path: Path) -> None:
         assert result.status == "ok"
         assert result.exit_code == 0
         assert [p.principal for p in result.principals] == ["m1"]
-        assert [step.step for step in result.steps] == ["inspect", "audit"]
+        assert [step.step for step in result.steps] == ["audit"]

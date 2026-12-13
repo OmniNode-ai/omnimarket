@@ -1,0 +1,32 @@
+{
+  "ticket": "OMN-26152",
+  "source": "rolling work ledger rows, read through the lane-brief ledger reader",
+  "ac1_holders": {
+    "profile_source": "py-spy of the omninode-runtime process on h201",
+    "ledger_row": "2026-11-29T00:11:11Z STATUS lane=q-close26152-2356 status=evidence-ac1-ac4",
+    "holders": [
+      {"name": "node_work_ledger_query_effect", "percent": 50.3, "basis": "of GIL"},
+      {"name": "goal-trace writer", "percent": 41.0, "basis": "of GIL"},
+      {"name": "durable gate yaml.safe_load", "percent": 37.0, "basis": "of samples"},
+      {"name": "merge override alarm sweep", "percent": 20.5, "basis": "of active samples"},
+      {"name": "DoD overlay read_dod_outcomes", "percent": 16.0, "basis": "of GIL"},
+      {"name": "retention contract_schedule parse", "percent": 10.6, "basis": "of CPU samples"}
+    ]
+  },
+  "ac3_needs_dev_window_rows": [
+    {"pr": "omnimarket#7020", "head": "ec923b40482e8ffb805c1cf545c7d624c5df7423", "installed": "h201:b565e235c3e6", "row": "2026-11-28T14:31:15Z lane=q-tkt26152-1426", "observed": "omninode-runtime image revision b565e235c3e6 holds _schedule_cache in handler_retention_cleanup; py-spy 30 s: contract_schedule 12 of 8967 busy samples (0.13 percent) vs 10.6 percent before"},
+    {"pr": "omnimarket#7031", "head": "46e4bc01ff1c2faa6b96e9633069a3f1bf48af91", "installed": "h201:46e4bc01ff1c", "row": "2026-11-28T12:55:42Z lane=q-auto7031-1243", "observed": "branch-install record omn-26152-ledger-sliding-since restart false holds 4 files identical to head; py-spy 30 s shows _extend_held running, work_ledger frames 2.1 percent vs 53.1 before"},
+    {"pr": "omnimarket#7091", "head": "aa537539b777eab29b1dab961446200ebdb27c0e", "installed": "h201:aa537539b777", "row": "2026-11-28T15:05:28Z lane=q-ledgerterm-211500n", "observed": "branch-install record omn-26152-ledger-term-key restart false, 4 files readback sha256-match; process not yet recreated so after reading pending"},
+    {"pr": "omnimarket#7115", "head": "4e3b85b3f5baddc3b70fb8b06a02220432254017", "installed": "h201:4e3b85b3f5ba", "row": "2026-11-28T22:35:28Z lane=q-tkt26152-2225", "observed": "omninode-runtime StartedAt 2026-11-28T21:10:33Z; last 1h log shows path=extended 434, held 445, rebuilt 180 window-read lines"}
+  ],
+  "ac4_gap_readings": {
+    "command": "awk gap detector over the timestamps of docker logs --since 1h omninode-runtime on h201, gaps of 4 s or more",
+    "before": [
+      {"count": 144, "at": "2026-11-28T14:31Z", "row": "lane=q-tkt26152-1426"}
+    ],
+    "after": [
+      {"count": 5, "at": "2026-11-28T22:35Z", "row": "lane=q-tkt26152-2225, after omnimarket#7115"},
+      {"count": 7, "at": "2026-11-29T00:11Z", "row": "lane=q-close26152-2356"}
+    ]
+  }
+}

@@ -1,0 +1,2 @@
+Why is the answer text yellow in the Claude Code session when I run a delegated question?
+The delegated answer was returned by the onex hook. The hook returns a delegated answer as a blocked-prompt warning, and Claude Code shows a hook warning in yellow.

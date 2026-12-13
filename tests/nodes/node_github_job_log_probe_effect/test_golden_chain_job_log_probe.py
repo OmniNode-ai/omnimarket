@@ -192,7 +192,7 @@ async def test_two_failed_reads_raise_one_owned_alarm_and_reset_on_reply(
     alarms = [row for row in ledger.rows if " | src=alarm | " in row]
     assert len(alarms) == 2
     for alarm in alarms:
-        assert " | STATUS | " in alarm
+        assert " | FRICTION | " in alarm
         assert " | alarm=job-log-reader-failed | " in alarm
         assert " | host=h201 | " in alarm
         assert " | owner=probe-owner | " in alarm
@@ -236,7 +236,49 @@ async def test_drill_on_a_missing_job_writes_two_readings_and_one_alarm_marked_d
         assert " | drill=yes" in row
         assert " | verdict=gateway_failed" in row
         assert refusal_for_payload(row, _GOVERNED) is None
+    assert " | STATUS | " in alarms[0]
     assert " | owner=probe-owner | " in alarms[0]
+
+
+@pytest.mark.asyncio
+async def test_two_no_terminal_readings_raise_one_friction_alarm(
+    tmp_path: Path,
+) -> None:
+    """Only the second consecutive unanswered read raises a FRICTION alarm."""
+    ledger = Ledger()
+
+    async def read(request: ModelGithubGatewayRequest) -> ModelJobLogProbeReading:
+        return ModelJobLogProbeReading(verdict="no_terminal", reason="test_reply")
+
+    for index in range(3):
+        now = tick(index)
+        handler = HandlerJobLogProbe(
+            settings=_SETTINGS,
+            runtime_lane="test-dev",
+            state_path=tmp_path / "probe.json",
+            read=read,
+            append=ledger,
+            clock=_clock_at(now.now),
+        )
+        await handler.handle(now)
+
+    assert [len(request.rows.splitlines()) for request in ledger.requests] == [1, 2, 1]
+    readings = [row for row in ledger.rows if " | src=job-log-probe | " in row]
+    alarms = [row for row in ledger.rows if " | src=alarm | " in row]
+    assert len(readings) == 3
+    for reading in readings:
+        assert " | STATUS | " in reading
+        assert " | verdict=no_terminal | " in reading
+    assert len(alarms) == 1
+    alarm = alarms[0]
+    assert " | FRICTION | " in alarm
+    assert " | alarm=job-log-reader-failed | " in alarm
+    assert f" | host={_SETTINGS.consumer_host} | " in alarm
+    assert f" | owner={_SETTINGS.owner_lane} | " in alarm
+    assert " | cost=" in alarm
+    assert " | drill=yes" not in alarm
+    for row in ledger.rows:
+        assert refusal_for_payload(row, _GOVERNED) is None
 
 
 @pytest.mark.asyncio
@@ -303,6 +345,7 @@ async def test_probe_records_a_timed_job_log_return_after_an_owned_alarm(
     assert " | verdict=no_terminal | " in first
     assert " | verdict=no_terminal | " in second
     assert " | src=alarm | " in alarm
+    assert " | FRICTION | " in alarm
     assert f" | owner={settings.owner_lane} | " in alarm
     assert " | STATUS | " in recovery
     assert " | verdict=WORKING | " in recovery

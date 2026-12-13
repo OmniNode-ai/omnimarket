@@ -7,6 +7,13 @@ summary: 'The registry installer''s uninstall of a systemd unit disabled the tim
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn23961-ac1-accepted-20261201t2345z:
+    - label: AC1
+      criterion_hash: bec86e3ab9b62c60e7909d57bcec8be32bb522312e6cbbb54466d8bb0386ce38
+      proposed_by: lane=dod-closeout-bind-2026-12-01T2345Z-c3
+      accepted_by: lane=dod-closeout-accept-2026-12-01T2345Z-c3
 requirements:
 - id: req-omn23961-reset-failed
   statement: The registry installer's uninstall of a systemd unit clears the failed state of its service and timer, and succeeds when the host refuses.
@@ -34,7 +41,7 @@ dod_evidence:
   - AC1
   checks:
   - check_type: test_passes
-    check_value: uv run --frozen pytest tests/nodes/node_host_installer_registry_units/test_systemd_uninstall_reset_failed.py -q --no-cov -n 0 -p no:randomly
+    check_value: uv run pytest tests/nodes/node_host_installer_registry_units/test_systemd_uninstall_reset_failed.py -q --no-cov -n 0 -p no:randomly
     cwd: .
 - id: dod-omn23961-ac2
   description: 'hosted proxy for AC2: the uninstall tests pass at the pull request head; the read on h053 of systemctl --user --failed after the branch uninstalls the two landing units is named in the pull
@@ -44,7 +51,7 @@ dod_evidence:
   - AC2
   checks:
   - check_type: test_passes
-    check_value: uv run --frozen pytest tests/nodes/node_host_installer_registry_units/test_systemd_uninstall_reset_failed.py -q --no-cov -n 0 -p no:randomly
+    check_value: uv run pytest tests/nodes/node_host_installer_registry_units/test_systemd_uninstall_reset_failed.py -q --no-cov -n 0 -p no:randomly
     cwd: .
 - id: dod-omn23961-integration-proof
   description: the uninstall tests run on a lab host at the pushed head; hosted CI cannot reach the lab, so only the local Done gate runs this unbound check
@@ -54,4 +61,13 @@ dod_evidence:
   - check_type: command
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-23961 --kind test -- env PYTHONDONTWRITEBYTECODE=1
       uv run --frozen pytest tests/nodes/node_host_installer_registry_units/test_systemd_uninstall_reset_failed.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn23961-ac1-accepted-20261201t2345z
+  description: 'AC1: the uninstall of a systemd unit calls systemctl --user reset-failed on the service and the timer after the daemon-reload, and returns success when that call is refused. Both tests fail with the handler change of the merged fix reverted.'
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_host_installer_registry_units/test_systemd_uninstall_reset_failed.py -q --no-cov -n 0 -p no:randomly
     cwd: .

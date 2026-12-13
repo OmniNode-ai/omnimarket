@@ -392,3 +392,65 @@ def test_node_exposes_the_declared_destination_operation(
     assert bool(result.refusals) is refused
     if refused:
         assert result.refusals[0][0] == "frozen-destination-refused"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("reading", "refused"), [("pass", False), ("fail", True), (None, True)]
+)
+async def test_required_gate_readings_reach_the_handler_on_its_declared_bus_route(
+    readers, tmp_path, reading, refused
+):
+    from uuid import uuid4
+
+    from omnimarket.adapters.codex.local_runtime_dispatch import LocalRuntimeDispatch
+    from omnimarket.adapters.codex.runtime_client import (
+        ModelDispatchBusCommand,
+        default_command_topic,
+        default_response_topic,
+    )
+
+    runtime = LocalRuntimeDispatch(
+        adapter_command_topic=default_command_topic(), state_root=tmp_path / "runtime"
+    )
+    terminal, evidence = await runtime.dispatch(
+        ModelDispatchBusCommand(
+            command_name="node_dispatch_brief_shape_compute",
+            requester="dispatch-gate-test",
+            correlation_id=uuid4(),
+            payload={
+                "brief": "Report the open PRs.",
+                "lane": "lane-a",
+                "prs": [],
+                "lane_brief_path": "unused.py",
+                "required_gates": ["G0"],
+                "gate_readings": [["G0", reading]] if reading is not None else [],
+            },
+            response_topic=default_response_topic(),
+            timeout_seconds=30,
+        )
+    )
+    assert terminal.status == "completed", terminal.error_message
+    assert evidence.runtime_observation.status == "OBSERVED"
+    assert evidence.adapter_dispatch_binding.node_contract.status == "RESOLVED"
+    refusals = terminal.payload["refusals"]
+    assert bool(refusals) is refused
+    if refused:
+        assert refusals[0][0] == "gate-failed"
+        assert f"G0={reading or 'unread'}" in refusals[0][1]
+
+
+def test_a_refusal_includes_the_passing_required_gate_reading_too(readers):
+    result = NodeDispatchBriefShapeCompute().handle(
+        ModelDispatchBriefShapeRequest(
+            "Report the open PRs.",
+            "lane-a",
+            (),
+            "unused.py",
+            required_gates=("G0", "G1"),
+            gate_readings=(("G0", "pass"), ("G1", "fail")),
+        )
+    )
+    assert result.refusals[0][0] == "gate-failed"
+    assert "G0=pass" in result.refusals[0][1]
+    assert "G1=fail" in result.refusals[0][1]

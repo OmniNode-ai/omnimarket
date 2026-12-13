@@ -28,6 +28,7 @@ class ModelWorkflowHttpRoute(BaseModel):
     ]
     method: Literal["GET", "POST"]
     path: str = Field(..., min_length=1)
+    authorization: Literal["tenant"]
     handler: ModelWorkflowHandlerBinding
 
 

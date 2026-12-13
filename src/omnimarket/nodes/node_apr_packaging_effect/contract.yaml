@@ -1,0 +1,54 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_apr_packaging_effect
+contract_name: node_apr_packaging_effect
+node_name: node_apr_packaging_effect
+contract_version: {major: 0, minor: 1, patch: 0}
+node_version: {major: 0, minor: 1, patch: 0}
+node_type: effect
+lifecycle: experimental
+runtime_profiles: []
+description: Build, verify and render an installer for a matched APR release from local wheels.
+handler:
+  module: omnimarket.nodes.node_apr_packaging_effect.handlers.handler_build_light
+  class: HandlerBuildAprWheel
+  input_model: omnimarket.nodes.node_apr_packaging_effect.models.model_apr_packaging.ModelBuildRequest
+  output_model: omnimarket.nodes.node_apr_packaging_effect.models.model_apr_packaging.ModelBuildResult
+
+handler_routing:
+  routing_strategy: operation_match
+  handlers:
+    - operation: build_light
+      handler:
+        name: HandlerBuildAprWheel
+        module: omnimarket.nodes.node_apr_packaging_effect.handlers.handler_build_light
+      input_model: omnimarket.nodes.node_apr_packaging_effect.models.model_apr_packaging.ModelBuildRequest
+      output_model: omnimarket.nodes.node_apr_packaging_effect.models.model_apr_packaging.ModelBuildResult
+    - operation: check_wheels
+      handler:
+        name: HandlerCheckAprWheels
+        module: omnimarket.nodes.node_apr_packaging_effect.handlers.handler_check_wheels
+      input_model: omnimarket.nodes.node_apr_packaging_effect.models.model_apr_packaging.ModelCheckRequest
+      output_model: omnimarket.nodes.node_apr_packaging_effect.models.model_apr_packaging.ModelCheckResult
+    - operation: render_installer
+      handler:
+        name: HandlerRenderAprInstaller
+        module: omnimarket.nodes.node_apr_packaging_effect.handlers.handler_render_installer
+      input_model: omnimarket.nodes.node_apr_packaging_effect.models.model_apr_packaging.ModelRenderRequest
+      output_model: omnimarket.nodes.node_apr_packaging_effect.models.model_apr_packaging.ModelRenderResult
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+runtime_dispatch:
+  external_trigger: An operator invokes the packaging runtime modules from the release checkout.
+  on_demand:
+    command: uv run python -m omnimarket.nodes.node_apr_packaging_effect.runtime_build_light --help
+    owner: OmniNode Platform Team
+descriptor:
+  node_archetype: effect
+  purity: impure
+  idempotent: false
+  runtime_profiles: []
+metadata:
+  transport_type: local
+  related_tickets: [OMN-25636]

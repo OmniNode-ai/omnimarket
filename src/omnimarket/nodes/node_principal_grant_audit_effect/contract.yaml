@@ -15,6 +15,11 @@ description: >
   from a registry-module tick, parses its output into a typed result and returns the
   script's exit code. No logic of the script is reimplemented; every path, name,
   timeout and role comes from the deployment overlay.
+handler:
+  module: omnimarket.nodes.node_principal_grant_audit_effect.handlers.handler_principal_grant_audit
+  class: HandlerPrincipalGrantAudit
+  input_model: omnimarket.nodes.node_principal_grant_audit_effect.models.model_principal_grant_audit_request.ModelPrincipalGrantAuditRequest
+  output_model: omnimarket.nodes.node_principal_grant_audit_effect.models.model_principal_grant_audit_result.ModelPrincipalGrantAuditResult
 handler_routing:
   routing_strategy: operation_match
   handlers:
@@ -26,13 +31,22 @@ handler_routing:
     output_model: omnimarket.nodes.node_principal_grant_audit_effect.models.model_principal_grant_audit_result.ModelPrincipalGrantAuditResult
 descriptor:
   node_archetype: effect
+  runtime_profiles: []
   purity: effectful
   idempotent: true
   side_effects: []
   # Reads broker ACLs through the issuer container read-only; creates or deletes no ACL.
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+runtime_dispatch:
+  # Every 15 minutes one host timer tick runs the node's tick module on a lab host (the unit is declared in the host installer's contract).
+  external_trigger: One host timer tick runs the principal grant audit on a lab host.
+  host_unit:
+    unit: principal-grant-audit-systemd
 metadata:
   ticket: OMN-19998
   origin_tickets:
   - OMN-21622
-  transport_type: in_process
+  transport_type: local
 lifecycle: experimental

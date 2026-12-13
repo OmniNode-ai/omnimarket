@@ -1,8 +1,8 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""The lookup from a lab host whose overlays clone is not under the lane's overlay root (OMN-24916).
+"""The lookup from a lab host whose overlay clone is not under the lane's overlay root (OMN-24916).
 
-A lane's ``ONEX_SKILL_OVERLAY_ROOTS`` named ``$OMNI_HOME/overlays/overlays`` on a host whose overlays
+A lane's ``ONEX_SKILL_OVERLAY_ROOTS`` named the clone directory under ``$OMNI_HOME`` on a host whose overlay
 clone the lab host table declares beside the registry root, so the lookup found no overlay (exit 3).
 ``--host`` reads the overlay from the clone the table declares; the LOOKUP line carries the answered
 commit's time and the read time; ``--retention-versions`` is the caller's lookup block where the
@@ -18,11 +18,12 @@ from pathlib import Path
 import pytest
 import yaml
 
+from omnimarket.handlers.rules_overlay_root_declared import OVERLAYS_REPO
 from omnimarket.nodes.node_code_graph_effect import runtime_code_graph
 from omnimarket.nodes.node_code_graph_effect.adapters.version_stores import (
     InMemoryVersionStore,
 )
-from omnimarket.nodes.node_code_graph_effect.runtime_code_graph import main
+from omnimarket.nodes.node_code_graph_effect.runtime_code_graph import CLONE_DIR, main
 from tests.nodes.node_code_graph_effect.code_graph_support import (
     APP,
     CORE,
@@ -42,9 +43,9 @@ HOST_TABLE = {
             "name": "h9",
             "clones": [
                 {
-                    "repo": "OmniNode-ai/overlays",
+                    "repo": OVERLAYS_REPO,
                     "ref": "main",
-                    "path": "$OMNI_HOME/../overlays",
+                    "path": f"$OMNI_HOME/../{CLONE_DIR}",
                 }
             ],
         }
@@ -61,9 +62,9 @@ def _install(
     table_under_roots: bool = False,
     node_overlay: bool = True,
 ) -> Path:
-    """A registry root whose overlays clone sits beside it, declared for host h9 only.
+    """A registry root whose overlay clone sits beside it, declared for host h9 only.
 
-    ``table`` is the lab host table's text (``None`` writes no table). It sits in the overlays clone
+    ``table`` is the lab host table's text (``None`` writes no table). It sits in the overlay clone
     beside the registry root, or, with ``table_under_roots``, only under a root named in
     ``ONEX_SKILL_OVERLAY_ROOTS``. ``node_overlay=False`` leaves the declared clone without the node's
     overlay.
@@ -77,16 +78,16 @@ def _install(
     document["graph_backend"] = "git"
     if not lookup:
         del document["lookup"]
-    overlays = tmp_path / "overlays" / "overlays"
-    overlays.mkdir(parents=True)
+    clone = tmp_path / CLONE_DIR / CLONE_DIR
+    clone.mkdir(parents=True)
     if node_overlay:
-        target = overlays / NODE_OVERLAY
+        target = clone / NODE_OVERLAY
         target.parent.mkdir(parents=True)
         target.write_text(yaml.safe_dump(document), encoding="utf-8")
     skill_roots = tmp_path / "skill_roots"
-    lane_root = omni_root / "overlays" / "overlays"
+    lane_root = omni_root / CLONE_DIR / CLONE_DIR
     if table is not None:
-        table_root = skill_roots if table_under_roots else overlays
+        table_root = skill_roots if table_under_roots else clone
         (table_root / "lab_hosts").mkdir(parents=True)
         path = table_root / "lab_hosts" / "overlay.yaml"
         if isinstance(table, bytes):
@@ -157,7 +158,7 @@ def _commit_at(
 def test_without_host_the_overlays_clone_beside_the_registry_root_answers(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """No ``--host``: the roots resolver finds the overlays clone beside the registry root, as on dev."""
+    """No ``--host``: the roots resolver finds the overlay clone beside the registry root, as on dev."""
     _install(tmp_path, monkeypatch)
     code, out, err = _lookup(capsys)
     assert code == 0, (out, err)
@@ -346,8 +347,8 @@ def test_no_table_is_refused_with_exit_3_naming_where_it_looked(
     code, out, err = _on_host(capsys, omni_root)
     assert code == 3, out
     assert "h9: no lab_hosts/overlay.yaml under" in err
-    assert str(omni_root / "overlays" / "overlays") in err
-    assert str(tmp_path / "overlays" / "overlays") in err
+    assert str(omni_root / CLONE_DIR / CLONE_DIR) in err
+    assert str(tmp_path / CLONE_DIR / CLONE_DIR) in err
 
 
 def test_a_table_that_is_not_a_mapping_is_refused_with_exit_3(
@@ -372,8 +373,8 @@ def test_the_table_is_found_through_the_skill_overlay_roots(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     omni_root = _install(tmp_path, monkeypatch, table_under_roots=True)
-    assert not (tmp_path / "overlays" / "overlays" / "lab_hosts").exists()
-    assert not (omni_root / "overlays").exists()
+    assert not (tmp_path / CLONE_DIR / CLONE_DIR / "lab_hosts").exists()
+    assert not (omni_root / CLONE_DIR).exists()
     code, out, err = _on_host(capsys, omni_root)
     assert code == 0, out + err
     assert "status=found" in out.splitlines()[-1]

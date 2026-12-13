@@ -111,7 +111,8 @@ def test_a_read_timeout_over_the_total_is_refused() -> None:
         route(timeout_seconds=10, total_timeout_seconds=5)
 
 
-def test_a_route_without_the_total_key_is_refused() -> None:
+def test_a_route_without_the_total_key_reads_under_the_ceiling() -> None:
+    """A settings document written before the total key existed must still load, bounded at the ceiling."""
     fields: dict[str, object] = {
         "kind": "inmemory",
         "timeout_seconds": 10,
@@ -120,8 +121,9 @@ def test_a_route_without_the_total_key_is_refused() -> None:
         "host_targets": {},
         "journal_env": "ONEX_RULING_REGISTER_JOURNAL",
     }
-    with pytest.raises(ValidationError, match="total_timeout_seconds"):
-        ModelRulingRoute.model_validate(fields)
+    loaded = ModelRulingRoute.model_validate(fields)
+    assert loaded.total_timeout_seconds == MAX_TOTAL_TIMEOUT_SECONDS
+    assert loaded.timeout_seconds <= loaded.total_timeout_seconds
 
 
 # ---- the handler's whole-read budget --------------------------------------------------------------

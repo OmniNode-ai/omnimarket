@@ -1457,6 +1457,11 @@ _TERMINAL_CAUSE_BY_FAILURE_CLASS: Mapping[str, EnumDelegationTerminalFailureCaus
     EnumDelegationFailureClass.PROVIDER_MODEL_NOT_FOUND.value: (
         EnumDelegationTerminalFailureCause.PROVIDER_ERROR
     ),
+    # OMN-26620 Amendment 23, item 5: the provider accepted the key and refused
+    # the account (moderation, subscription, suspension).
+    EnumDelegationFailureClass.PROVIDER_ACCOUNT_REFUSED.value: (
+        EnumDelegationTerminalFailureCause.PROVIDER_ERROR
+    ),
 }
 
 

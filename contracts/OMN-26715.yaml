@@ -14,6 +14,10 @@ requirements:
     acceptance:
       - id: AC1
         statement: "AC1: an integration branch exists in each of the three repositories off current dev, holding every in-scope pull request head that merges cleanly or with a recorded conflict resolution; each pull request left out is named with its reason -- falsifier: a listing of the branch's merge commits matches the in-scope list minus the named exclusions"
+      - id: AC2
+        statement: "AC2: one runtime image is built from those branches (infra with the marketplace layer, core pinned to the core integration branch) and answers /health within 5 minutes in an isolated run on a lab host -- falsifier: the isolated run's /health reading with its time from start"
+      - id: AC3
+        statement: "AC3: the image runs on the stability lane through its declared deploy path with the previous stability image recorded as the rollback target, and one delegation end to end through the stability gateway returns a receipt naming the answering model -- falsifier: the stability runtime's image digest equals the built one and the receipt reading; a failed health check rolls back to the recorded image"
 evidence_requirements:
   - kind: manual
     description: "Every COPY source in Dockerfile.runtime exists in the checkout."
@@ -35,7 +39,6 @@ dod_evidence:
   - id: dod-omn26715-branch-carries-dev-head
     description: "The integration branch holds origin/dev at the head this merge was cut from (dev 6517487519 is an ancestor of the branch head)."
     source: manual
-    binds_ac: [AC1]
     checks:
       - check_type: command
         check_value: >-
@@ -44,7 +47,6 @@ dod_evidence:
   - id: dod-omn26715-branch-carries-dev-10ab3395e7
     description: "The integration branch holds origin/dev at the head the second merge was cut from (dev 10ab3395e7 is an ancestor of the branch head)."
     source: manual
-    binds_ac: [AC1]
     checks:
       - check_type: command
         check_value: >-
@@ -53,11 +55,35 @@ dod_evidence:
   - id: dod-omn26715-branch-carries-dev-c61f0e0cac
     description: "The integration branch holds origin/dev at the head the third merge was cut from (dev c61f0e0cac is an ancestor of the branch head); conflicts with the squashed lane work reducer, gateway key-store and tenant overlay changes resolved to dev's versions."
     source: manual
-    binds_ac: [AC1]
     checks:
       - check_type: command
         check_value: >-
           git merge-base --is-ancestor c61f0e0cac HEAD
+        cwd: .
+  - id: dod-omn26715-branch-carries-dev-f2a5f4124a
+    description: "The integration branch holds origin/dev at the head the fourth merge was cut from (dev f2a5f4124a is an ancestor of the branch head); the add/add and content conflicts with squashed C30/C31 probe, gateway rung chain and host installer changes resolved to dev's versions."
+    source: manual
+    checks:
+      - check_type: command
+        check_value: >-
+          git merge-base --is-ancestor f2a5f4124a HEAD
+        cwd: .
+  - id: dod-omn26715-branch-carries-dev-586d9e4831
+    description: "The integration branch holds origin/dev at the head the fifth merge was cut from (dev 586d9e4831 is an ancestor of the branch head); the add/add and content conflicts with squashed delegation, host retention, principal grant audit and ruling register changes resolved to dev's versions, and the landing decision golden fixture re-captured for the branch's new record fields."
+    source: manual
+    checks:
+      - check_type: command
+        check_value: >-
+          git merge-base --is-ancestor 586d9e4831 HEAD
+        cwd: .
+  - id: dod-omn26715-preflight-skips-non-dev-main-base
+    description: "The Repo Evidence Dependency preflights in auto-merge.yml and dep-health-gate.yml exit at once for a pull request whose base is not dev or main (the verifier never runs there), and still wait and fail closed for dev and main."
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: command
+        check_value: >-
+          uv run pytest tests/ci/test_repo_evidence_preflight_base_branch_omn26715.py -q
         cwd: .
   - id: dod-omn26715-integration-proof
     description: "Local Done gate only, so it binds no criterion here: the merged branch's delegation check probe tests run on a lab host at the pushed head."
@@ -67,4 +93,46 @@ dod_evidence:
       - check_type: command
         check_value: >-
           onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26715 --kind test -- uv run --frozen pytest tests/nodes/node_delegation_check_probe_effect -q --no-cov
+        cwd: .
+  - id: dod-omn26715-ac2-composed-image-builds-and-boots
+    description: "AC2 composed image: the omnimarket Dockerfile.runtime layer copies only paths the checkout holds and the composed-runtime-boot CI check boots omnimarket on infra at the PR head; the isolated /health reading on a lab host is read after merge."
+    source: manual
+    binds_ac: [AC2]
+    checks:
+      - check_type: command
+        check_value: >-
+          uv run pytest tests/unit/docker/test_composed_runtime_image_omn21279.py -q -k copy_sources
+        cwd: .
+  - id: dod-omn26715-ac3-stability-lane-delegation-probe
+    description: "AC3 stability lane: the merged branch's delegation check probe tests pass on a lab host at the pushed head; the stability image digest and the receipt naming the answering model are read from the stability runtime after the deploy."
+    source: manual
+    binds_ac: [AC3]
+    checks:
+      - check_type: command
+        check_value: >-
+          uv run pytest tests/nodes/node_delegation_check_probe_effect -q --no-cov
+        cwd: .
+  - id: dod-omn26715-ac1-bound-items-default-scope
+    description: "AC1 merged integration branch: no contract on the branch binds a dod_evidence item scoped local_done_gate, which the hosted dod-verify run refuses. The test fails on the merged head before the five contracts are unbound (OMN-20893, OMN-24941, OMN-25630, OMN-26213, OMN-26715) and passes after."
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/ci/test_bound_item_not_local_done_gate_omn26882.py -q --no-cov -n 0 -p no:cacheprovider
+        cwd: .
+  - id: dod-omn26715-probe-swap-tests-pass-on-merged-head
+    description: "The merged branch carries the delegation probe handler that records the chosen responder's capabilities and price, and the model swap tests declare one local backend in the ladder, so the swap tests collect and pass at the merged head."
+    source: manual
+    checks:
+      - check_type: command
+        check_value: >-
+          uv run pytest tests/handlers/routing/test_delegation_probe_model_swap.py -q --no-cov -n 0 -p no:cacheprovider
+        cwd: .
+  - id: dod-omn26715-every-contract-binds-every-criterion
+    description: "AC1 merged integration branch: every contract on the branch binds each criterion it declares to a uv run pytest check of an existing repo test file; the merge-base ancestry checks of the dev merges carry no binds_ac because they name no test file, and the criteria only a local read can prove sit under context.open_criteria. The test fails on the merged head before this change (ten bound items or criteria across OMN-20893, OMN-24941, OMN-25630, OMN-26213, OMN-26660 and OMN-26715) and passes after."
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/ci/test_repo_evidence_caller_workflow.py -q --no-cov -n 0 -p no:cacheprovider -k every_repo_contract_binds
         cwd: .

@@ -25,6 +25,7 @@ from omnimarket.models.model_omnidash_host import (
     ModelOmnidashHostStatus,
     ModelOmnidashHostUpdateCommand,
     ModelOmnidashHostUpdateResult,
+    contract_digest,
 )
 
 Clock = Callable[[], datetime]
@@ -156,7 +157,11 @@ class HandlerOmnidashHostEffect:
         seen = base.model_copy(
             update={"newest_branch": target.branch, "newest_sha": target.sha}
         )
-        if target.sha == previous.served_sha:
+        digest = contract_digest(host)
+        if (
+            target.sha == previous.served_sha
+            and previous.served_contract_digest == digest
+        ):
             status = seen.model_copy(
                 update={
                     "last_result": "unchanged",
@@ -203,6 +208,7 @@ class HandlerOmnidashHostEffect:
             update={
                 "served_branch": target.branch,
                 "served_sha": target.sha,
+                "served_contract_digest": digest,
                 "served_committed_at": target.committed_at,
                 "switched_at": _stamp(self._clock()),
                 "last_result": "switched",

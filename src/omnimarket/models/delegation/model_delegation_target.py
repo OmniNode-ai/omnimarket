@@ -64,14 +64,17 @@ class ModelDelegationTargetRequest(BaseModel):
     @model_validator(mode="after")
     def _session_checkout(self) -> Self:
         checkout = bool(self.repo and self.commit_sha)
-        if self.target != "model-call" and self.workspace_path is not None:
-            if self.repo or self.commit_sha:
-                raise ValueError(
-                    "workspace_path excludes repo and commit_sha: name one or the other"
-                )
-        elif self.target != "model-call" and not checkout:
+        model_lane = self.target in ("model-call", "lab-agent")
+        if model_lane and self.workspace_path is not None:
+            raise ValueError("workspace_path requires a subprocess agent session")
+        if self.workspace_path is not None and (self.repo or self.commit_sha):
             raise ValueError(
-                "agent sessions require repo and an exact commit_sha, or a workspace_path"
+                "workspace_path excludes repo and commit_sha: name one or the other"
+            )
+        if self.workspace_path is None and self.target != "model-call" and not checkout:
+            workspace_alternative = "" if model_lane else ", or a workspace_path"
+            raise ValueError(
+                f"agent sessions require repo and an exact commit_sha{workspace_alternative}"
             )
         if self.target != "model-call" and self.generation.model_dump(
             exclude_none=True

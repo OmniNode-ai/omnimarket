@@ -72,7 +72,11 @@ async def test_a_bare_question_mark_shows_help() -> None:
         await _settle(pilot)
         await pilot.press("question_mark")
         await _settle(pilot)
-        assert " ".join(tui_design().help.split())[:40] in _log(app)
+        # Amended 2026-12-06 (OMN-26620 Amendment 23, item 35): ? opens the one
+        # keys window, as on every page; /help still writes the help.
+        assert type(app.screen).__name__ == "KeysScreen", app.screen
+        assert str(app.screen.query_one("#keys-panel").border_title) == "Keys · Start"
+        assert " ".join(tui_design().help.split())[:40] not in _log(app)
         assert app.query_one("#prompt", Input).value == ""
 
 
@@ -90,5 +94,6 @@ async def test_a_question_mark_inside_a_task_is_typed_not_taken() -> None:
 def test_the_footer_lists_the_help_key_in_the_mockup_order() -> None:
     """R3: / commands · ↑↓ history · ctrl+p palette · ? help · ctrl+c quit."""
     line = KeyFooter().render("main", 200).plain
-    order = ["/ commands", "↑↓ history", "ctrl+p palette", "? help", "ctrl+c quit"]
+    # Amended 2026-12-06 (OMN-26620 Amendment 23, item 29): one name each thing: the window ? opens is "keys" on every page.
+    order = ["/ commands", "↑↓ history", "ctrl+p palette", "? keys", "ctrl+c quit"]
     assert [line.index(x) for x in order] == sorted(line.index(x) for x in order)

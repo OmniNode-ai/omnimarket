@@ -6,17 +6,22 @@
 from __future__ import annotations
 
 import argparse
-import importlib
 import json
 import tomllib
 from collections import Counter
 from pathlib import Path
-from typing import Any, get_type_hints
+from typing import Any
 
 import yaml
-from pydantic import BaseModel
 
 from omnimarket.adapters.codex.local_runtime_dispatch import _resolve_node_route
+from omnimarket.handlers.runtime_invocation_checks import (
+    http_mount_check as _http_mount_check,
+)
+from omnimarket.handlers.runtime_invocation_checks import (
+    local_invocation_check as _local_invocation_check,
+)
+from omnimarket.handlers.runtime_invocation_checks import topic_values as _topic_values
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _NODES_DIR = _REPO_ROOT / "src/omnimarket/nodes"
@@ -74,18 +79,6 @@ def _runtime_addressable(contract: dict[str, Any]) -> bool:
     return runtime_dispatch.get("addressable") is not False
 
 
-def _topic_values(raw_topics: object) -> list[str]:
-    if isinstance(raw_topics, list):
-        values: list[str] = []
-        for item in raw_topics:
-            if isinstance(item, str):
-                values.append(item)
-            elif isinstance(item, dict) and isinstance(item.get("name"), str):
-                values.append(item["name"])
-        return values
-    return []
-
-
 def _native_non_addressable_check(contract: dict[str, Any]) -> tuple[bool, str]:
     node_type = str(contract.get("node_type") or "").lower()
     runtime_dispatch = contract.get("runtime_dispatch") or {}
@@ -120,45 +113,6 @@ def _native_non_addressable_check(contract: dict[str, Any]) -> tuple[bool, str]:
     return False, f"{node_type or 'unknown'} nodes must be command-addressable"
 
 
-def _local_invocation_check(contract: dict[str, Any]) -> tuple[bool, str]:
-    """Validate the typed local invocation declared outside bus dispatch."""
-    metadata = contract.get("metadata")
-    if not isinstance(metadata, dict) or metadata.get("transport_type") != "local":
-        return False, ""
-    try:
-        trigger = contract["runtime_dispatch"]["external_trigger"]
-        if not isinstance(trigger, str) or not trigger.strip():
-            raise ValueError("local invocation lacks an external trigger")
-        event_bus = contract["event_bus"]
-        if event_bus != {"subscribe_topics": [], "publish_topics": []}:
-            raise ValueError("local invocation must declare empty bus topics")
-        if contract["descriptor"]["runtime_profiles"] != []:
-            raise ValueError("local invocation cannot claim a deployed runtime profile")
-        handler = contract["handler"]
-        handler_type = getattr(
-            importlib.import_module(handler["module"]), handler["class"]
-        )
-        models = []
-        for key in ("input_model", "output_model"):
-            module, _, name = handler[key].rpartition(".")
-            model = getattr(importlib.import_module(module), name)
-            if not isinstance(model, type) or not issubclass(model, BaseModel):
-                raise ValueError(f"local {key} is not a typed model")
-            models.append(model)
-        method = handler_type.handle
-        hints = get_type_hints(method)
-        if (
-            hints.get("request") is not models[0]
-            or hints.get("return") is not models[1]
-        ):
-            raise ValueError(
-                "local handler does not implement its declared request/result"
-            )
-    except Exception as exc:
-        return True, str(exc)
-    return True, ""
-
-
 def build_report() -> dict[str, Any]:
     nodes = _node_dirs()
     entries = _load_entry_points()
@@ -168,6 +122,7 @@ def build_report() -> dict[str, Any]:
     routable: list[dict[str, str]] = []
     skipped: list[dict[str, str]] = []
     local: list[dict[str, str]] = []
+    mounted: list[dict[str, str]] = []
     failures: list[dict[str, str]] = []
     buckets: Counter[str] = Counter()
 
@@ -192,6 +147,21 @@ def build_report() -> dict[str, Any]:
                 )
             else:
                 local.append({"command_name": command_name, "node_name": node_name})
+            continue
+        is_mounted, mount_error = _http_mount_check(contract)
+        if is_mounted:
+            if mount_error:
+                buckets["invalid_http_mount"] += 1
+                failures.append(
+                    {
+                        "command_name": command_name,
+                        "node_name": node_name,
+                        "bucket": "invalid_http_mount",
+                        "error": mount_error,
+                    }
+                )
+            else:
+                mounted.append({"command_name": command_name, "node_name": node_name})
             continue
         if contract and not _runtime_addressable(contract):
             runtime_dispatch = contract.get("runtime_dispatch") or {}
@@ -269,11 +239,13 @@ def build_report() -> dict[str, Any]:
             "routable": len(routable),
             "skipped": len(skipped),
             "local_invokable": len(local),
+            "http_mounted": len(mounted),
             "failed": len(failures),
             "failure_buckets": dict(sorted(buckets.items())),
         },
         "routable": routable,
         "local_invokable": local,
+        "http_mounted": mounted,
         "skipped": skipped,
         "failures": failures,
     }

@@ -107,6 +107,26 @@ def _token(text: str) -> str:
     return "-".join(part for part in out.split("-") if part)[:80] or "unknown"
 
 
+_RULING_LOOKUPS = frozenset({EnumReaderQuery.RULING_SINCE, EnumReaderQuery.RULING_ON})
+# A refusal the node names, carried through the bus client's message (OMN-18645).
+_REFUSED = re.compile(r"refused the request: (?P<why>.+)$", re.S)
+
+
+def failure_reason(error: str) -> str:
+    """The reason cell of a failed read; a timeout and a node refusal keep their cause in the cell.
+
+    ``node-read-failed-timeout-...`` when the node did not answer within the route's bound,
+    ``node-read-failed-refused-<the node's reason>`` when it refused (for example a missing table or
+    index), and ``node-read-failed-<error>`` otherwise; the cause stays inside the bounded cell.
+    """
+    refused = _REFUSED.search(error)
+    if refused:
+        return f"node-read-failed-refused-{_token(refused['why'])}"
+    if "TimeoutError" in error or "timed out" in error.lower():
+        return f"node-read-failed-timeout-{_token(error)}"
+    return f"node-read-failed-{_token(error)}"
+
+
 class HandlerWorkLedgerReader:
     """``handle(ModelReaderRequest) -> ModelReaderResult``."""
 
@@ -153,12 +173,16 @@ class HandlerWorkLedgerReader:
         if request.query is EnumReaderQuery.OPEN_RULINGS and not request.ticket:
             raise ValueError("an open-rulings read names its ticket")
         now = self._clock().astimezone(UTC)
-        answer = self._read_open_set(request, now)
+        answer = (
+            self._read_ruling_lookup(request)
+            if request.query in _RULING_LOOKUPS
+            else self._read_open_set(request, now)
+        )
         if answer.error is not None:
             return self._finish(
                 request,
                 EnumReaderStatus.UNREADABLE,
-                f"node-read-failed-{_token(answer.error)}",
+                failure_reason(answer.error),
                 answer=None,
                 age=None,
                 parity=EnumReaderParity.UNREAD,
@@ -245,6 +269,26 @@ class HandlerWorkLedgerReader:
             if cursor is None:
                 return merge_pages(request.query, pages)
         return ModelPointAnswer(error=f"open-set-longer-than-{max_pages}-pages")
+
+    def _read_ruling_lookup(self, request: ModelReaderRequest) -> ModelPointAnswer:
+        """A direct ruling lookup (OMN-18645): one open-rulings request by lane or by key, one page."""
+        row_ref = None
+        if request.query is EnumReaderQuery.RULING_ON:
+            assert request.at is not None
+            row_ref = request.at.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ") + (
+                f":{request.lane}" if request.lane else ""
+            )
+        page = self._read.read(
+            ModelPointQuery(
+                query="open-rulings",
+                lane=request.lane if row_ref is None else None,
+                row_ref=row_ref,
+                since=request.since,
+            )
+        )
+        if page.error is None and page.next_cursor is not None:
+            return ModelPointAnswer(error="ruling-lookup-answered-more-than-one-page")
+        return page
 
     @staticmethod
     def _range(

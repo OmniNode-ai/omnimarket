@@ -25,6 +25,7 @@ from tests.nodes.node_code_graph_effect.code_graph_support import (
     CORE,
     EXAMPLE,
     commit,
+    keep_allowlist_unexpired,
     make_clone,
     overlay,
     source,
@@ -43,6 +44,7 @@ def clone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     make_clone(clones, "example_app", APP)
     document = yaml.safe_load(EXAMPLE.read_text(encoding="utf-8"))
     document["graph_backend"] = "git"
+    keep_allowlist_unexpired(document)
     target = tmp_path / "overlays" / "node_code_graph_effect" / "overlay.yaml"
     target.parent.mkdir(parents=True)
     target.write_text(yaml.safe_dump(document), encoding="utf-8")

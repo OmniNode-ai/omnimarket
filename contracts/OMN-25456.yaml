@@ -13,6 +13,8 @@ requirements:
     statement: 'AC1: the packaged contract declares the command topic as its subscribe topic and runtime command topic, and the terminal event as its publish topic -- falsifier: pytest tests/nodes/node_lab_ssh_probe_compute -q fails when either topic is removed from the contract'
   - id: AC2
     statement: 'AC2: the contract grants the runtime principal read and describe on the command topic and write and describe on the terminal event -- falsifier: pytest tests/nodes/node_lab_ssh_probe_compute/test_bus_route_lab_ssh_probe.py -q fails when a grant is removed'
+  - id: AC3
+    statement: 'AC3: no host file, unit or plist was edited by hand: every change went through the declared installer, read from the installer own receipt -- falsifier: the STATUS row cites no installer receipt, or the installed unit differs from the revision the receipt names'
 evidence_requirements:
 - kind: tests
   description: The lab ssh probe node tests pass.
@@ -47,4 +49,22 @@ dod_evidence:
   checks:
   - check_type: command
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-25456 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lab_ssh_probe_compute -q --no-cov
+    cwd: .
+- id: dod-omn25456-runtime-terminal
+  description: The production runtime auto-wires the packaged probe contract, dispatches a demand and publishes the typed result on the terminal topic with the request correlation ID. The returned script reports an answering peer with the fixture SSH executable.
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_lab_ssh_probe_compute/test_bus_route_lab_ssh_probe.py -k runtime_command_publishes_correlated_terminal -q --no-cov
+    cwd: .
+- id: dod-omn25456-ac3
+  description: The node's packaged contract declares no side effects, so the node edits no host file, unit or plist, and it names the one command topic a demand reaches it by; at the merge base the contract declares no command topic and the test fails. The installed revision is read after merge through the declared installer and its receipt, which the post-merge STATUS row cites.
+  source: manual
+  binds_ac:
+  - AC3
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_lab_ssh_probe_compute/test_bus_route_lab_ssh_probe.py -k node_stays_pure -q --no-cov
     cwd: .

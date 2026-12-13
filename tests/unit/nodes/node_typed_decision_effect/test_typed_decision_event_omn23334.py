@@ -49,6 +49,7 @@ from tests.unit.nodes.node_typed_decision_effect.test_handler_typed_decision imp
     _choice,
     _choice_answer,
     _digest,
+    _empty_overlay_root,
     _Recorder,
     _Store,
 )
@@ -67,9 +68,8 @@ def _handler(
         bifrost_config_path=_BIFROST,
         bifrost_overlay_path=tmp / "no-overlay.yaml",
         refused_repositories=(_digest(_REFUSED_NAME),),
-        # OMN-26715: no overlay root of this host decides the engine; the contract's backend does.
-        overlay_environ={},
         event_publisher=publisher,
+        overlay_environ={"ONEX_SKILL_OVERLAY_ROOTS": str(_empty_overlay_root(tmp))},
     )
 
 

@@ -1,11 +1,6 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""The lab-work item of contracts/OMN-26594.yaml names nothing a lab host refuses.
-
-The item once opened with an ``env`` prefix on both sides of ``--`` and named no bus lane, so the local
-Done gate ran ``env`` against an ``onex`` it could not find (exit 127) and the lab host refuses ``env``
-as an inner executable (exit 70). It now names the wrapper by path behind one ``env`` and declares its wait.
-"""
+"""The Done gate can launch the lab proof and wait for its receipt."""
 
 from __future__ import annotations
 
@@ -77,19 +72,31 @@ def test_check_rejects_the_env_prefixed_command() -> None:
     ]
 
 
-def test_every_lab_work_item_names_the_wrapper_by_path() -> None:
-    """The Done gate resolves a command's first word on its own PATH; a bare ``onex`` is not on it."""
-    commands = _commands(_document())
-    assert commands
-    for item_id, command in commands:
-        words = shlex.split(command)
-        assert words[0] == "env", item_id
-        wrapper = next(w for w in words[1:] if "=" not in w)
-        assert wrapper == "${OMNI_HOME:?}/omnibase_infra/scripts/onex", item_id
+def test_check_rejects_a_bare_onex_launcher() -> None:
+    bad = "onex lab-work run --bus-lane dev -- uv run pytest x"
+    assert _problems(bad) == ["bare onex"]
 
 
-def test_known_bad_uv_run_prefix_declares_no_budget() -> None:
-    bad = "uv run --frozen onex lab-work run --bus-lane dev --timeout 600 -- uv run pytest x"
+def test_the_proof_item_launches_through_uv_run_onex() -> None:
+    command = dict(_commands(_document()))[PROOF_ID]
+    assert shlex.split(command)[:6] == [
+        "uv",
+        "run",
+        "--frozen",
+        "onex",
+        "lab-work",
+        "run",
+    ]
+
+
+@pytest.mark.parametrize("launcher", ["uv run onex", "uv run --frozen onex"])
+def test_uv_launcher_preserves_the_declared_timeout(launcher: str) -> None:
+    command = f"{launcher} lab-work run --timeout 600 -- uv run pytest x"
+    assert integration_proof_ceiling_s(command) == 630.0
+
+
+def test_uv_command_that_mentions_lab_work_declares_no_budget() -> None:
+    bad = "uv run --frozen python -c 'print(\"onex lab-work run --timeout 600\")'"
     assert integration_proof_ceiling_s(bad) is None
 
 
@@ -97,7 +104,5 @@ def test_every_lab_work_item_declares_its_wait_above_the_plain_ceiling() -> None
     commands = _commands(_document())
     assert commands
     for item_id, command in commands:
-        ceiling = integration_proof_ceiling_s(command)
-        assert ceiling is not None, item_id
-        assert ceiling > 30.0, item_id
         assert "--timeout 600" in command, item_id
+        assert integration_proof_ceiling_s(command) == 630.0, item_id

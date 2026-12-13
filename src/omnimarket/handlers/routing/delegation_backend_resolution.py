@@ -961,12 +961,12 @@ def refuse_undeclared_local_model(
     # Worded for the consume boundary: sanitize_error_message collapses any
     # message carrying a credential-shaped word, so this names none.
     msg = (
-        "No local model is declared on this machine: no local rung "
+        "No local model is declared on this computer: no local rung "
         f"({', '.join(local_ids[:2]) or _LOCAL_TIER}) has an endpoint. Declare "
         f"yours in {target}, e.g. 'backends: [{{backend_id: local-coder, "
         "endpoint_url: http://127.0.0.1:8000/v1/chat/completions, "  # url-authority-ok: documentation example of a customer loopback model
         "model_name: <served model id>}]', or register your own provider key "
-        "on this machine, then retry (OMN-16200). "
+        "on this computer, then retry (OMN-16200). "
         # OMN-17373: also say the second half plainly, so a customer with no
         # model and no key is told the key is what is missing. Worded for the
         # consume boundary: no command here, it carries a collapsing token.

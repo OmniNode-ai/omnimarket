@@ -35,6 +35,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
         run: |
           set -uo pipefail
 
@@ -42,6 +43,16 @@ jobs:
             echo "Repo evidence dependency is enforced by the pull_request gate; continuing for ${GITHUB_EVENT_NAME}."
             exit 0
           fi
+
+          # OMN-26715: the repo-evidence verifier runs only for dev and main bases, so a
+          # pull request on any other base never gets a dod-verify check to wait for.
+          case "${BASE_REF:-dev}" in
+            dev|main) ;;
+            *)
+              echo "Base '${BASE_REF}' is not dev or main; repo evidence is not produced for it, nothing to wait for."
+              exit 0
+              ;;
+          esac
 
           # OMN-14343: desynchronize the ~33 same-PR pollers (one per workflow file
           # -- GH Actions `needs:` can't cross workflow-file boundaries) so they

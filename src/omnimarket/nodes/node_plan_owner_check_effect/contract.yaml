@@ -52,7 +52,10 @@ output_model:
   description: OWNED, MISSING or UNKNOWN, the owning lanes, the rule's why and fix and the event.
 
 runtime_dispatch:
-  external_trigger: true
+  external_trigger: The hourly throughput tick runs python -m omnimarket.nodes.node_plan_owner_check_effect on the tick host; nothing on the bus starts this node.
+  on_demand:
+    command: python -m omnimarket.nodes.node_plan_owner_check_effect, which builds the handler in process and prints each finding's verdict line
+    owner: OmniNode Platform Team
 
 # The topics by role; the handler reads these and holds no topic string.
 topics:

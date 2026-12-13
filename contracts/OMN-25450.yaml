@@ -1,7 +1,7 @@
 schema_version: 1.0.0
 ticket_id: OMN-25450
 title: node_unit_probe_effect declares a command topic and a result topic so a demand on the dev runtime reaches it and is handled
-summary: 'node_unit_probe_effect (merged in omnimarket#6207) declared event_bus.subscribe_topics as an empty list, so onex run-node refused it ("does not declare event_bus.subscribe_topics") and no demand or tick could reach it on the dev runtime. This change gives its contract one command topic, one terminal topic, the effects runtime profile and the broker grants for the runtime principal, with a golden-chain test of the demand on the in-memory bus. Not in this change: the merged-change runner line in the overlays repository and the broker grants for the lab login that sends the demand.'
+summary: 'node_unit_probe_effect (merged in omnimarket#6207) declared event_bus.subscribe_topics as an empty list, so onex run-node refused it ("does not declare event_bus.subscribe_topics") and no demand or tick could reach it on the dev runtime. This change gives its contract one command topic, one terminal topic, the effects runtime profile and the broker grants for the runtime principal, with a golden-chain test of the demand on the in-memory bus. Not in this change: the runner line that fires the demand on a merge and the broker grants for the lab login that sends the demand.'
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []

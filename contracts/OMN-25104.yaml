@@ -23,6 +23,16 @@ requirements:
     acceptance:
       - id: AC5
         statement: 'AC5: the integration-proof item''s command, and the command it sends to the lab after --, each start with a program a lab host runs, so the lab does not refuse it -- falsifier: uv run pytest -q tests/contracts/test_omn25104_lab_item_allowed_program.py fails on omnimarket dev, where the item starts with env'
+  - id: req-omn25104-omnimarket-pin-1118
+    statement: omnimarket pins the OmniDash v1.1.18 bundle that carries the Overview cards without overlap and the OMN-25104 page work.
+    acceptance:
+      - id: AC9
+        statement: 'AC9: omnimarket dev pins OmniDash v1.1.18, with the packaged parts matching the pinned sha256 -- falsifier: the omnimarket dashboard bundle pin test fails on the v1.1.17 pin and passes on the v1.1.18 pin'
+  - id: req-omn25104-onex-carries-1118
+    statement: The customer onex package installs the omnimarket release that serves OmniDash v1.1.18.
+    acceptance:
+      - id: AC16
+        statement: 'AC16: omninode-onex 0.0.1.post2 pins omnimarket 0.4.333 or later, the first release carrying the OmniDash v1.1.18 pin, and its installer names the same version -- falsifier: the onex dashboard pin test fails on the 0.0.1.post1 package that pins omnimarket 0.4.324'
 evidence_requirements:
   - kind: tests
     description: The done-items compute and projection writer cases.
@@ -119,4 +129,103 @@ dod_evidence:
       - check_type: command
         check_value: |-
           bash -c 'gh api "repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_omnidash_host_effect/handlers/adapter_omnidash_host_system.py?ref=$(git rev-parse HEAD)" --jq .content | base64 -d | grep -c "def serve_candidate"'
+        cwd: .
+  - id: dod-omn25104-dashboard-declared-env
+    description: AC3 reads the dashboard's Done figure through the dev dashboard, whose projection proxy reads from the host row's declared env, which the host node writes as the unit's last env file, and whose Keycloak client secret is a store reference the node writes to the build's contract. The declared-env and secret-ref cases fail on the merge base, where a serve row has no env field, so a hand-made env file on the host picks the data-source mode and a stale env copy holds the client secret.
+    source: manual
+    binds_ac:
+      - AC3
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest -q tests/test_omnidash_host_effect.py --no-cov -k 'declared_env or contract_local or secret_ref'
+        cwd: .
+  - id: dod-omn25104-declared-env-store-path
+    description: AC3 signs in to the dev dashboard, whose host row declares OMNIDASH_SECRET_STORE_PATH so the dashboard resolves its Keycloak client secret from the settings store. The declared-env validator accepts that name only with an absolute store path and still refuses a literal value for it and every other secret-named variable. The store-path cases fail on the merge base, where the name is refused as a secret.
+    source: manual
+    binds_ac:
+      - AC3
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest -q tests/test_omnidash_host_effect.py --no-cov -k 'store_path or declared_env'
+        cwd: .
+  - id: dod-omn25104-serve-reads-projection-same-origin
+    description: AC3 shows the Done figure in the signed-in dev dashboard, whose browser reads the projection through the dashboard's own same-origin routes, because the projection API sends no CORS headers and the browser blocks an absolute URL baked into the page. A serve row that declares the server's upstream (OMNIDASH_BRIDGE_URL) writes an empty data-source URL to the build's contract; a serve row without it keeps the declared URL. The same-origin case fails on the merge base, where every row writes the absolute URL.
+    source: manual
+    binds_ac:
+      - AC3
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest -q tests/test_omnidash_host_effect.py --no-cov -k 'same_origin or keeps_the_url_without_a_declared_bridge'
+        cwd: .
+  - id: dod-omn25104-updater-contract-digest
+    description: AC3 shows the Done figure in the dev dashboard, whose page keeps the old absolute projection URL when the updater answers unchanged because the source sha equals the served sha. The updater's key is the sha and the digest of the rendered contract.local.yaml, a changed rendering builds a new folder and switches to it, and a status with no recorded digest rebuilds once. The rendered-contract cases fail on the merge base, where the sha alone decides unchanged.
+    source: manual
+    binds_ac:
+      - AC3
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest -q tests/test_omnidash_host_effect.py --no-cov -k 'rendered_contract or contract_digest or follows_the_rendered'
+        cwd: .
+  - id: dod-omn25104-empty-url-double-quoted
+    description: AC3 shows the Done figure in the dev dashboard, whose build reads contract.local.yaml line by line and strips only double quotes, so a single-quoted empty data_source.url was baked as the two characters '' and the page fetched ''/projections and answered "Dashboard is unavailable" (read on h201, 2026-11-30). The rendered contract writes the empty same-origin URL double-quoted. The case fails on the merge base, where the empty string is dumped single-quoted.
+    source: manual
+    binds_ac:
+      - AC3
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest -q tests/test_omnidash_host_effect.py --no-cov -k 'empty_url_is_a_double_quoted'
+        cwd: .
+  - id: dod-omn25104-ac9-bundle-pin-1118
+    description: AC9 the pin test reads v1.1.18, its sha256 and asset from the pin and verifies the packaged parts; it fails on the v1.1.17 pin.
+    source: manual
+    binds_ac:
+      - AC9
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/projection/test_dashboard_bundle_pin_omn23212.py -q -p no:randomly
+        cwd: .
+  - id: dod-omn25104-ac16-onex-carries-1118
+    description: AC16 the onex package pins omnimarket 0.4.333 or later under a new version that its installer names; it fails on the 0.0.1.post1 package.
+    source: manual
+    binds_ac:
+      - AC16
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/ci/test_onex_pins_dashboard_1118_omn25104.py -q -p no:randomly
+        cwd: .
+  - id: dod-omn25104-ac8-release-1118-pinned
+    description: AC8 the pin names OmniDash v1.1.18, its published asset and sha256, which exist only once the signed tag and release assets do. The pin test fails on the v1.1.17 pin. omnidash's own release-version test runs in omnidash's contract.
+    source: manual
+    binds_ac:
+      - AC8
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/projection/test_dashboard_bundle_pin_omn23212.py -q -n 0 -p no:randomly --no-cov -k names_v1_1_18
+        cwd: .
+  - id: dod-omn25104-ac6-ac10-status-chips-in-bundle
+    description: AC6 and AC10 the pinned bundle carries the Overview status chips with their Not measured state and no Work summary row; the rendered layout is proven by omnidash's Playwright specs in omnidash's contract.
+    source: manual
+    binds_ac:
+      - AC6
+      - AC10
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/contracts/test_omn25104_pinned_bundle_carries_overview_work.py -q -n 0 -p no:randomly --no-cov -k 'status_chips or work_summary'
+        cwd: .
+  - id: dod-omn25104-ac15-divider-in-bundle
+    description: AC15 the pinned bundle carries the divider that parts the Done and Running figures from the run facts.
+    source: manual
+    binds_ac:
+      - AC15
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/contracts/test_omn25104_pinned_bundle_carries_overview_work.py -q -n 0 -p no:randomly --no-cov -k divider
+        cwd: .
+  - id: dod-omn25104-lab-read-bundle-pin
+    description: The pinned-bundle and onex pin tests run on a lab host at the pushed head; hosted CI cannot reach the lab, so only the local Done gate runs this unbound check.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: uv run onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-25104-bundle --kind test -- uv run --frozen pytest tests/contracts/test_omn25104_pinned_bundle_carries_overview_work.py tests/contracts/test_omn25104_deleted_criteria_retired.py -q --no-cov
         cwd: .

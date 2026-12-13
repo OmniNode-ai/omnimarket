@@ -42,6 +42,9 @@ from omnibase_core.models.projection.model_upsert_plan import (
 from omnimarket.handlers.handler_projection_derived_write import (
     HandlerProjectionDerivedWrite,
 )
+from omnimarket.handlers.sqlite_automation_alarm_ddl import (
+    AUTOMATION_ALARM_EPISODES_DDL as _AUTOMATION_ALARM_EPISODES_DDL,
+)
 from omnimarket.models.model_local_install_delegation_savings import (
     DELEGATION_SAVINGS_VIEW_STEPS,
     create_delegation_savings_view,
@@ -420,36 +423,6 @@ CREATE TABLE IF NOT EXISTS automation_run_history (
     PRIMARY KEY (run_key)
 )
 """
-_AUTOMATION_ALARM_EPISODES_DDL = """
-CREATE TABLE IF NOT EXISTS automation_alarm_episodes (
-    episode_id TEXT NOT NULL,
-    process_id TEXT,
-    host TEXT,
-    verdict TEXT,
-    state TEXT,
-    reason TEXT,
-    severity TEXT,
-    opened_at TEXT,
-    delivery_due_at TEXT,
-    evidence_ref TEXT,
-    action TEXT,
-    cleared_at TEXT,
-    last_attempt_at TEXT,
-    last_attempt_route TEXT,
-    last_attempt_delivered INTEGER,
-    last_attempt_failure TEXT,
-    delivered_at TEXT,
-    delivery_route TEXT,
-    delivery_ref TEXT,
-    recorded_at TEXT,
-    ledger_line TEXT,
-    recorded_by TEXT,
-    last_recorded_at TEXT,
-    last_ledger_line TEXT,
-    projected_at TEXT NOT NULL,
-    PRIMARY KEY (episode_id)
-)
-"""
 
 
 # OMN-19968: the local half of llm_call_metrics, declared beside the Postgres
@@ -604,8 +577,12 @@ class SqliteDatabaseAdapter(CredentialSqliteStore):
     conflict column(s).
     """
 
-    def __init__(self, db_path: Path) -> None:
+    def __init__(
+        self, db_path: Path, *, on_upgrade: Callable[[], None] | None = None
+    ) -> None:
         self._db_path = db_path
+        #: Told before one-time store steps run, which can take a while.
+        self._on_upgrade = on_upgrade
 
     @property
     def db_path(self) -> Path:
@@ -613,7 +590,10 @@ class SqliteDatabaseAdapter(CredentialSqliteStore):
         return self._db_path
 
     def _connect(self) -> sqlite3.Connection:
-        self._db_path.parent.mkdir(parents=True, exist_ok=True)
+        # OMN-26620 Amendment 23 fixer f10, item 5: a folder made here is 0700.
+        from omnimarket.handlers.private_files import make_private_dirs
+
+        make_private_dirs(self._db_path.parent)
         # This IS the ProtocolProjectionDatabaseSync I/O boundary adapter (the SQLite
         # analog of the deployed Postgres projection adapter that owns its own
         # connection); the connection is the adapter's purpose, not a contract-bypassing
@@ -654,7 +634,10 @@ class SqliteDatabaseAdapter(CredentialSqliteStore):
                 _TENANT_INFERENCE_CREDENTIALS_ADDED_COLUMNS,
             )
             self._ensure_credential_route_columns(conn)
-            self._apply_store_steps(conn, self._db_path)
+            if self._on_upgrade is None:
+                self._apply_store_steps(conn, self._db_path)
+            else:
+                self._apply_store_steps(conn, self._db_path, self._on_upgrade)
         except BaseException:
             conn.close()
             raise
@@ -732,7 +715,12 @@ class SqliteDatabaseAdapter(CredentialSqliteStore):
         )
 
     @classmethod
-    def _apply_store_steps(cls, conn: sqlite3.Connection, db_path: Path) -> None:
+    def _apply_store_steps(
+        cls,
+        conn: sqlite3.Connection,
+        db_path: Path,
+        on_upgrade: Callable[[], None] | None = None,
+    ) -> None:
         """Run each one-time store step this store has not recorded, in order.
 
         Every connection goes through here, reads included, and a step's write
@@ -846,6 +834,8 @@ class SqliteDatabaseAdapter(CredentialSqliteStore):
         pending.extend(cls._credential_store_steps(conn))
         if not pending:
             return
+        if on_upgrade is not None:
+            on_upgrade()
         try:
             conn.execute("BEGIN IMMEDIATE")
             conn.execute(_STORE_STEPS_DDL)
@@ -854,7 +844,7 @@ class SqliteDatabaseAdapter(CredentialSqliteStore):
                 # was read; a step such as ADD COLUMN is not safe to run twice.
                 if cls._store_step_recorded(conn, step):
                     continue
-                apply(conn)
+                cls._run_bounded_step(conn, step, apply)
                 conn.execute(
                     f"INSERT OR IGNORE INTO {_STORE_STEPS_TABLE} (step, applied_at) "
                     "VALUES (?, ?)",
@@ -1342,7 +1332,9 @@ class SqliteWriteTransaction:
         return True
 
 
-def reconcile_existing_store(db_path: Path) -> None:
+def reconcile_existing_store(
+    db_path: Path, *, on_upgrade: Callable[[], None] | None = None
+) -> None:
     """Upgrade an existing local store before something only reads it (OMN-20226).
 
     Readers open the store read-only and never run the one-time store steps, so
@@ -1354,7 +1346,7 @@ def reconcile_existing_store(db_path: Path) -> None:
     if not db_path.exists():
         return
     try:
-        SqliteDatabaseAdapter(db_path).reconcile()
+        SqliteDatabaseAdapter(db_path, on_upgrade=on_upgrade).reconcile()
     except sqlite3.OperationalError as exc:
         if (exc.sqlite_errorcode & 0xFF) != sqlite3.SQLITE_READONLY:
             raise

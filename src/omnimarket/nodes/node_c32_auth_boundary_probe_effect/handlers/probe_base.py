@@ -43,9 +43,11 @@ from __future__ import annotations
 import json
 import os
 import re
+import secrets
 import select
 import shutil
 import subprocess
+import tempfile
 import time
 import urllib.error
 import urllib.parse
@@ -628,6 +630,40 @@ class DashboardStart:
 
 _PRINTED_URL = re.compile(r"(https?://127\.0\.0\.1:\d+)(\S*)")
 
+# The dashboard never announces its token (OMN-26226). The setup lifecycle names a one-start owner-only file
+# in this variable; the server reads it once and deletes it. A probe start hands over its own token that way
+# and reads with it as the query parameter the server checks, as the developer's browser does.
+_TOKEN_FILE_ENV = "ONEX_DASHBOARD_TOKEN_FILE"
+_TOKEN_PARAM = "token"
+
+
+def _write_start_token(token: str) -> tuple[Path, Path]:
+    """The token in a fresh 0o600 file inside a fresh 0o700 directory: (directory, file)."""
+    directory = Path(tempfile.mkdtemp(prefix="onex-dashboard-token-"))
+    path = directory / "dashboard.token"
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "w") as handle:
+        handle.write(token)
+    return directory, path
+
+
+def _start_url_with_token(base_url: str, printed: str, token: str) -> str:
+    """The start URL a developer would open: the printed one, with this start's token on its query."""
+    parts = urllib.parse.urlsplit(printed if printed else base_url + "/")
+    query = [
+        (k, v) for k, v in urllib.parse.parse_qsl(parts.query) if k != _TOKEN_PARAM
+    ]
+    query.append((_TOKEN_PARAM, token))
+    return urllib.parse.urlunsplit(
+        (
+            parts.scheme,
+            parts.netloc,
+            parts.path or "/",
+            urllib.parse.urlencode(query),
+            "",
+        )
+    )
+
 
 def _status_200(status: int | None) -> bool:
     return status == 200
@@ -656,14 +692,17 @@ def started_dashboard(
     and never records its contents); without one stderr goes nowhere, since it
     can carry request lines and environment detail the record never needs.
     """
+    token = secrets.token_urlsafe(32)
+    token_dir, token_path = _write_start_token(token)
     try:
         process = _popen(
             list(argv),
-            env=env,
+            env={**env, _TOKEN_FILE_ENV: str(token_path)},
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT if log_path is not None else subprocess.DEVNULL,
         )
     except OSError as exc:
+        shutil.rmtree(token_dir, ignore_errors=True)
         yield DashboardStart(
             None, None, f"dashboard start failed ({type(exc).__name__})"
         )
@@ -700,7 +739,8 @@ def started_dashboard(
                 ),
             )
             return
-        base_url, printed_url = match.group(1), match.group(0)
+        base_url = match.group(1)
+        printed_url = _start_url_with_token(base_url, match.group(0), token)
         while True:
             status, _body = get(dashboard_url(printed_url, "/projections"), 2)
             if ready(status):
@@ -708,7 +748,7 @@ def started_dashboard(
             if process.poll() is not None or time.monotonic() >= deadline:
                 yield DashboardStart(
                     None,
-                    printed_url,
+                    None,
                     (
                         f"dashboard at {base_url} never answered /projections as ready (last: {status})"
                     ),
@@ -717,6 +757,7 @@ def started_dashboard(
             time.sleep(0.2)
         yield DashboardStart(base_url, printed_url, f"dashboard served at {base_url}")
     finally:
+        shutil.rmtree(token_dir, ignore_errors=True)
         if process.poll() is None:
             process.terminate()
             try:

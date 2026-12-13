@@ -35,19 +35,18 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from uuid import UUID
 
-from omnimarket.events.fable_review_gate import (
-    EnumFableReviewRefusal,
-    ModelFableReviewGateOverlay,
-    ModelFableReviewGateRequest,
-    ModelFableReviewGateVerdict,
-)
-from omnimarket.handlers.node_overlay_reader import NodeOverlayNotFoundError
 from omnimarket.inference.adapter_inference_bridge import (
     AdapterInferenceBridge,
     ModelInferenceAdapter,
     ModelInferenceBridgeConfig,
 )
 from omnimarket.models.model_aggregated_finding import ModelAggregatedFinding
+from omnimarket.models.model_fable_review_gate import (
+    EnumFableReviewRefusal,
+    ModelFableReviewGateOverlay,
+    ModelFableReviewGateRequest,
+    ModelFableReviewGateVerdict,
+)
 from omnimarket.models.model_inference_provenance import (
     ModelInferenceProvenance,
     ModelServedInferenceResult,
@@ -200,9 +199,9 @@ class HandlerHostileReviewerOrchestrator:
             Injectable for deterministic tests.
         fable_overlay: Optional Fable review gate overlay (OMN-24533). When
             omitted it is read from the node overlay of
-            ``node_fable_review_gate_compute`` at ``handle()`` time; with no
-            overlay installed the gate is not armed and the completed event's
-            ``fable_gate`` is None.
+            ``node_fable_review_gate_compute`` at ``handle()`` time, else the
+            packaged contract default; with no overlay installed the gate is
+            not armed and the completed event's ``fable_gate`` is None.
         host_environ: Optional environment the gate reads this host's identity
             from (the variable the overlay names); defaults to the process
             environment.
@@ -365,9 +364,10 @@ class HandlerHostileReviewerOrchestrator:
         """The Fable review gate's verdict for this command, or None when no overlay arms it."""
         overlay = self._fable_overlay
         if overlay is None:
-            try:
-                overlay = load_fable_gate_overlay()
-            except NodeOverlayNotFoundError:
+            overlay = load_fable_gate_overlay()
+            if overlay is None:
+                # The packaged contract config ships the gate unarmed (gate: null);
+                # no overlay is installed, so the ruling does not apply here.
                 _log.warning(
                     "fable review gate not armed: no node_fable_review_gate_compute overlay "
                     "installed (correlation_id=%s)",

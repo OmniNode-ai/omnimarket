@@ -515,7 +515,10 @@ class SshLaneHostTransport:
         run = shlex.quote(self.run_dir(request.run_id))
         script = (
             f"if [ -f {run}/exit ]; then echo EXIT=$(cat {run}/exit); "
-            f"elif pid=$(cat {run}/pid) && {_ALIVE}; then echo RUNNING; else echo GONE; fi"
+            f"elif pid=$(cat {run}/pid) && {_ALIVE}; then echo RUNNING; "
+            # An engine that ends between the two checks has written its exit file by now: only a
+            # process gone with no exit file is signalled.
+            f"elif [ -f {run}/exit ]; then echo EXIT=$(cat {run}/exit); else echo GONE; fi"
         )
         out = self._sh(request.host, script).stdout.strip()
         if out.startswith("EXIT=") and out[5:].lstrip("-").isdigit():

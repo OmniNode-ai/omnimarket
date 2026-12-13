@@ -31,6 +31,7 @@ from omnimarket.nodes.node_delegation_check_probe_effect.handlers import (
 from omnimarket.nodes.node_delegation_check_probe_effect.handlers.adapter_clean_install_machine import (
     CleanInstallCustomerMachine,
     CommandResult,
+    FallThroughKey,
 )
 from omnimarket.nodes.node_delegation_check_probe_effect.handlers.adapter_delegation_check import (
     InMemoryCheckPublisher,
@@ -163,7 +164,14 @@ def _write_run(root: Path, **over: Any) -> Path:
         "receipt": {
             "correlation_id": "corr-1",
             "result": {
-                "attempts": [{"tier": "local", "acceptance_decision": "accept"}],
+                "attempts": [
+                    {
+                        "tier": "local",
+                        "backend_ref": "local-omnipc2-chat",
+                        "model_used": MODEL,
+                        "acceptance_decision": "accept",
+                    }
+                ],
                 "escalation_count": 0,
                 "metrics": {"cost_usd": 0.0},
             },
@@ -192,10 +200,42 @@ def test_a_run_directory_with_three_agreeing_files_reads_local_and_free(
     assert read["receipt_tier"] == "local"
     assert read["receipt_model"] == MODEL
     assert read["attempt_tiers"] == ["local"]
+    assert read["attempt_hops"] == [
+        {
+            "tier": "local",
+            "backend": "local-omnipc2-chat",
+            "model": MODEL,
+            "outcome": "accept",
+        }
+    ]
     assert read["accepted_last"] is True
     assert read["escalated"] is False
     assert read["cost_usd"] == 0.0
     assert read["no_checkout"] is True
+
+
+def test_an_attempt_answered_by_the_openrouter_provider_reads_as_the_openrouter_rung(
+    tmp_path: Path,
+) -> None:
+    """The routing ladder names OpenRouter's tier cheap_frontier; the chain overlay and the grader name the rung openrouter."""
+    attempt = {
+        "tier": "cheap_frontier",
+        "provider_id": "openrouter",
+        "acceptance_decision": "accept",
+    }
+    run_dir = _write_run(
+        tmp_path,
+        routing_tier="cheap_frontier",
+        receipt={
+            "correlation_id": "corr-1",
+            "result": {"attempts": [attempt], "escalation_count": 0},
+            "runtime_identity": {"packages": {}},
+        },
+    )
+    read = driver.read_run(run_dir)
+    assert read["receipt_tier"] == "openrouter"
+    assert read["attempt_tiers"] == ["openrouter"]
+    assert read["accepted_last"] is True
 
 
 def test_a_checkout_package_or_a_disagreeing_run_id_reads_red(tmp_path: Path) -> None:
@@ -272,6 +312,14 @@ def _record(**over: Any) -> dict[str, Any]:
         "receipt_model": MODEL,
         "receipt_endpoint": f"{BASE}/v1/chat/completions",
         "attempt_tiers": ["local"],
+        "attempt_hops": [
+            {
+                "tier": "local",
+                "backend": "local-omnipc2-chat",
+                "model": MODEL,
+                "outcome": "accept",
+            }
+        ],
         "accepted_last": True,
         "escalated": False,
         "cost_usd": 0.0,
@@ -456,3 +504,207 @@ def test_a_driver_that_prints_no_record_is_a_collector_absent_not_a_pass(
 
     with pytest.raises(CollectorAbsentError):
         _machine(tmp_path, _Mute(_record())).run_delegation("C13", RESPONDER)
+
+
+# ----- the fall-through leg of the clean machine (OMN-26043) ---------------------------------------------------------
+
+SECRET = "sk-or-v1-synthetic-not-a-key"
+KEY_ENV = "ONEX_CHECK_FALLTHROUGH_KEY"
+FALL_RECORD = {
+    "rc": 0,
+    "receipt_tier": "openrouter",
+    "receipt_model": "m",
+    "attempt_tiers": ["local", "openrouter"],
+    "accepted_last": True,
+}
+
+
+def _fall_machine(
+    tmp_path: Path, runner: _Runner, value: str | None = SECRET
+) -> CleanInstallCustomerMachine:
+    return CleanInstallCustomerMachine(
+        sources=_Sources(),
+        runner=runner,
+        uv=_uv(tmp_path),
+        host_env={},
+        fall_through_key=FallThroughKey(
+            env_name=KEY_ENV,
+            secret_ref="llm.openrouter.api_key",
+            model="vendor/chosen-model",
+            resolve=lambda: value,
+        ),
+    )
+
+
+def test_the_fall_through_run_hands_the_key_by_env_name_only_and_reads_the_receipt(
+    tmp_path: Path,
+) -> None:
+    runner = _Runner(FALL_RECORD)
+    observation = _fall_machine(tmp_path, runner).run_fall_through("C13", RESPONDER)
+    driver_call = next(c for c in runner.calls if c[0][0] != "uv")
+    argv, env, _stdin = driver_call
+    assert "--fall-through" in argv
+    assert argv[argv.index("--secret-ref") + 1] == "llm.openrouter.api_key"
+    assert argv[argv.index("--model") + 1] == "vendor/chosen-model"
+    assert env[KEY_ENV] == SECRET
+    assert not any(SECRET in a for a in argv)
+    assert not any(SECRET in a for _, _, a in runner.calls if a)
+    assert observation.receipt_tier == "openrouter"
+    assert observation.attempt_tiers == ("local", "openrouter")
+
+
+def test_a_key_that_resolves_to_nothing_is_a_collector_absent_and_launches_nothing(
+    tmp_path: Path,
+) -> None:
+    runner = _Runner(FALL_RECORD)
+    with pytest.raises(CollectorAbsentError) as raised:
+        _fall_machine(tmp_path, runner, value=None).run_fall_through("C13", RESPONDER)
+    assert raised.value.name == "openrouter_credential"
+    assert runner.calls == []
+
+
+def test_a_machine_with_no_declared_setting_is_a_collector_absent(
+    tmp_path: Path,
+) -> None:
+    with pytest.raises(CollectorAbsentError) as raised:
+        _machine(tmp_path, _Runner(FALL_RECORD)).run_fall_through("C13", RESPONDER)
+    assert raised.value.name == "fall_through_setting"
+
+
+def test_a_driver_failure_never_prints_the_key(tmp_path: Path) -> None:
+    class _Leaky(_Runner):
+        def run(
+            self,
+            argv: Sequence[str],
+            *,
+            env: Mapping[str, str],
+            cwd: Path,
+            timeout_s: float,
+            stdin: str | None = None,
+        ) -> CommandResult:
+            if argv[0] == "uv":
+                return CommandResult(0, "", "")
+            return CommandResult(1, "not json", f"boom {SECRET}")
+
+    with pytest.raises(CollectorAbsentError) as raised:
+        _fall_machine(tmp_path, _Leaky(FALL_RECORD)).run_fall_through("C13", RESPONDER)
+    assert SECRET not in raised.value.detail
+
+
+def test_the_driver_reads_its_fall_through_arguments() -> None:
+    args = driver.read_arguments(
+        [
+            "--onex",
+            "/x/onex",
+            "--fall-through",
+            "--key-env",
+            "K",
+            "--secret-ref",
+            "llm.a.b",
+            "--model",
+            "vendor/m",
+        ]
+    )
+    assert args["fall_through"] is True
+    assert (args["key_env"], args["secret_ref"], args["model"]) == (
+        "K",
+        "llm.a.b",
+        "vendor/m",
+    )
+    with pytest.raises(SystemExit):
+        driver.read_arguments(["--onex", "/x/onex", "--fall-through"])
+
+
+def test_the_key_is_stored_with_the_customers_chosen_model() -> None:
+    """`onex secret set` refuses a provider key with no chosen model (BYOK_MODEL_NOT_CHOSEN), so the driver names it."""
+    calls: list[list[str]] = []
+
+    def fake_run(argv: list[str], **kw: Any) -> dict[str, Any]:
+        calls.append(list(argv))
+        return {"rc": 0, "stdout": "", "stderr": ""}
+
+    args = {
+        "onex": "/x/onex",
+        "key_env": "K_ENV_FOR_TEST",
+        "secret_ref": "llm.a.b",
+        "model": "vendor/m",
+    }
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setenv("K_ENV_FOR_TEST", "v")
+        mp.setattr(driver, "run", fake_run)
+        mp.setattr(driver, "declare_model", lambda _url, _model: None)
+        driver.drive_fall_through(args)
+    stored = next(c for c in calls if c[1:3] == ["secret", "set"])
+    assert stored[stored.index("--model") + 1] == "vendor/m"
+
+
+def test_the_local_rung_is_declared_at_an_address_nothing_listens_on() -> None:
+    url = driver.closed_loopback_url()
+    host, port = url.removeprefix("http://").rsplit(":", 1)
+    assert driver.endpoint_state(host, int(port)) == "unreachable"
+
+
+def test_a_setting_with_no_model_is_a_collector_absent_and_launches_nothing(
+    tmp_path: Path,
+) -> None:
+    runner = _Runner(FALL_RECORD)
+    machine = CleanInstallCustomerMachine(
+        sources=_Sources(),
+        runner=runner,
+        uv=_uv(tmp_path),
+        host_env={},
+        fall_through_key=FallThroughKey(
+            env_name=KEY_ENV,
+            secret_ref="llm.openrouter.api_key",
+            model=None,
+            resolve=lambda: SECRET,
+        ),
+    )
+    with pytest.raises(CollectorAbsentError) as raised:
+        machine.run_fall_through("C13", RESPONDER)
+    assert raised.value.name == "fall_through_model"
+    assert runner.calls == []
+
+
+def test_attempts_in_the_wire_receipt_shape_name_backend_model_and_outcome_per_hop(
+    tmp_path: Path,
+) -> None:
+    """The receipt's attempt record names its backend and model as ``backend_id`` and ``model_id``; every hop must carry them."""
+    attempts = [
+        {
+            "tier": "local",
+            "backend_id": "local-omnipc2-chat",
+            "model_id": MODEL,
+            "acceptance_decision": "reject",
+        },
+        {
+            "tier": "cheap_frontier",
+            "provider_id": "openrouter",
+            "backend_id": "openrouter-chain",
+            "model_id": "vendor/frontier-model",
+            "acceptance_decision": "accept",
+        },
+    ]
+    run_dir = _write_run(
+        tmp_path,
+        receipt={
+            "correlation_id": "corr-1",
+            "result": {"attempts": attempts, "escalation_count": 1},
+            "runtime_identity": {"packages": {}},
+        },
+    )
+    hops = driver.read_run(run_dir)["attempt_hops"]
+    assert hops == [
+        {
+            "tier": "local",
+            "backend": "local-omnipc2-chat",
+            "model": MODEL,
+            "outcome": "reject",
+        },
+        {
+            "tier": "openrouter",
+            "backend": "openrouter-chain",
+            "model": "vendor/frontier-model",
+            "outcome": "accept",
+        },
+    ]

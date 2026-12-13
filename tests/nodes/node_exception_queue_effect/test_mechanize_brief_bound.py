@@ -8,6 +8,7 @@ was pasted verbatim. The rows below are invented fixtures of that shape.
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -61,3 +62,81 @@ def test_a_small_class_is_still_pasted_verbatim(tmp_path: Path) -> None:
     for row in rows:
         assert f"evidence: {row['evidence']}" in text
     assert "rows left out" not in text
+
+
+def test_a_small_class_keeps_evidence_above_the_field_limit_verbatim(
+    tmp_path: Path,
+) -> None:
+    rows = _rows(2, 3_000)
+    rows[0]["evidence"] += "\nnewest detail: " + "証拠" * 200
+    text = _brief(tmp_path, rows)
+    assert len(text.encode("utf-8")) <= exception_queue.BRIEF_MAX_BYTES
+    for row in rows:
+        assert f"evidence: {row['evidence']}" in text
+    assert "[cut:" not in text
+    assert "rows left out" not in text
+
+
+def test_oversized_unicode_fields_keep_the_newest_row_within_the_byte_bound(
+    tmp_path: Path,
+) -> None:
+    rows = _rows(20, 40)
+    for row in rows:
+        for field in ("key", "source", "evidence", "tried", "proposed_fix"):
+            row[field] = "證" * 20_000
+    text = _brief(tmp_path, rows)
+    assert len(text.encode("utf-8")) <= exception_queue.BRIEF_MAX_BYTES
+    assert "id: i19" in text
+    assert "rows left out" in text
+    assert str(tmp_path / exception_queue.QUEUE_FILE) in text
+
+
+def test_a_single_compacted_row_names_its_full_source(tmp_path: Path) -> None:
+    rows = _rows(1, 70_000)
+    text = _brief(tmp_path, rows)
+    assert len(text.encode("utf-8")) <= exception_queue.BRIEF_MAX_BYTES
+    assert "id: i0" in text
+    assert str(tmp_path / exception_queue.QUEUE_FILE) in text
+
+
+def test_the_emit_handler_bounds_the_history_it_passes_to_mechanize(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from omnimarket.nodes.node_exception_queue_effect.container.container_exception_queue_effect import (
+        create_handler_exception_emit,
+    )
+    from omnimarket.nodes.node_exception_queue_effect.models import (
+        ModelExceptionEmitRequest,
+        ModelExceptionRow,
+    )
+
+    rows = [{**row, "cls": "class-a"} for row in _rows(150, 3_000)]
+    (tmp_path / exception_queue.QUEUE_FILE).write_text(
+        "".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8"
+    )
+    monkeypatch.setattr(
+        exception_queue, "require_lane_model", lambda **_facts: "sonnet"
+    )
+    result = create_handler_exception_emit().handle(
+        ModelExceptionEmitRequest(
+            state_dir=tmp_path,
+            row=ModelExceptionRow(
+                cls="class-a",
+                key="newest",
+                source="fixture",
+                evidence="newest evidence",
+                tried="fixture replay",
+                proposed_fix="bound the brief",
+                repo="repo-a",
+            ),
+            now="2026-12-03T19:00:00Z",
+        )
+    )
+    assert result.status == "appended"
+    assert result.mechanize == "unsent:no-runner"
+    text = (tmp_path / "briefs" / "mechanize-class-a.md").read_text(encoding="utf-8")
+    assert len(text.encode("utf-8")) <= exception_queue.BRIEF_MAX_BYTES
+    assert f"id: {result.id}" in text
+    assert "evidence: newest evidence" in text
+    assert "rows left out" in text
+    assert str(tmp_path / exception_queue.QUEUE_FILE) in text

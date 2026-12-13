@@ -87,6 +87,8 @@ published_events:
     description: "Declared before the node emits it; the emission lands with the step that builds this emitter (status declared in the graph)."
 runtime_dispatch:
   external_trigger: python -m omnimarket.nodes.node_factory_floor_publish_effect, from the registry module tick that the host installer contract declares.
+  host_unit:
+    unit: factory-floor-publish
 descriptor:
   node_archetype: effect
   purity: effectful

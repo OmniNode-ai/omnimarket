@@ -252,9 +252,9 @@ def test_ac3_read_passes_on_a_completed_daily_line_event_after_the_deploy(
 
 def test_ac3_read_passes_on_the_event_the_real_node_returns(tmp_path: Path) -> None:
     # The event is made by the node of this change, so the read is not proven against a hand-built stand-in alone.
-    overlays = tmp_path / "overlays" / "node_daily_line_scheduled_effect"
-    overlays.mkdir(parents=True)
-    (overlays / "overlay.yaml").write_text(
+    overlay_root = tmp_path / "overlay_root" / "node_daily_line_scheduled_effect"
+    overlay_root.mkdir(parents=True)
+    (overlay_root / "overlay.yaml").write_text(
         yaml.safe_dump(
             {"job_id": "daily_line", "run_interval_seconds": 300, "grace_seconds": 60}
         ),
@@ -276,7 +276,7 @@ def test_ac3_read_passes_on_the_event_the_real_node_returns(tmp_path: Path) -> N
             )
 
     handler = HandlerDailyLineScheduled(
-        environ={"ONEX_SKILL_OVERLAY_ROOTS": str(tmp_path / "overlays")},
+        environ={"ONEX_SKILL_OVERLAY_ROOTS": str(tmp_path / "overlay_root")},
         build_runner=lambda: cast(HandlerDailyLineRun, _Runner()),
         clock=lambda: fired,
     )
@@ -490,7 +490,7 @@ def test_contract_names_the_overlay_pull_request_order_in_the_ac3_text() -> None
     )["statement"]
     assert "onex.evt.omnimarket.schedule-run.v1" in ac3
     assert "daily_line" in ac3
-    assert "overlays" in ac3
+    assert "settings pull request" in ac3
     assert "after this pull request merges" in ac3
 
 

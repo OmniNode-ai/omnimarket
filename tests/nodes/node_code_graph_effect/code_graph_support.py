@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import subprocess
 from collections.abc import Mapping
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import yaml
@@ -67,6 +67,19 @@ APP: dict[str, str] = {
     "src/example_app/dyn.py": "LOADED = True\n",
     "scripts/run.py": 'import importlib\n\nimportlib.import_module("example_app.dyn")\n',
 }
+
+
+def keep_allowlist_unexpired(document: dict[str, object]) -> None:
+    """Date every allowlist entry 30 days after today, for a test that runs the CLI on the wall clock.
+
+    The example overlay's dates are fixed calendar days, so a CLI run after one of them reads the
+    entry as expired. The expiry itself is proven with a fixed day in test_allowlist_expiry.
+    """
+    entries = document.get("allowlist")
+    assert isinstance(entries, list)
+    assert entries
+    for entry in entries:
+        entry["expires"] = (datetime.now(UTC) + timedelta(days=30)).date().isoformat()
 
 
 def overlay(**changes: object) -> ModelCodeGraphOverlay:

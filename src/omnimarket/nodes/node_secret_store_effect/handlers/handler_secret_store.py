@@ -203,6 +203,9 @@ class HandlerSecretStore:
         contract_path: The node contract, for ``reference_namespaces``.
         unconfigured_overlay: The overlay a machine with no ``secret_store``
             block is read as. With none, such a machine is ``not_configured``.
+        environment: The store environment this handler reads and writes, in
+            place of the overlay's ``environment`` (OMN-26566). With none, the
+            overlay's.
     """
 
     def __init__(
@@ -214,7 +217,9 @@ class HandlerSecretStore:
         bootstrap_store: ProtocolSecretStore | None = None,
         contract_path: Path | None = None,
         unconfigured_overlay: ModelSecretStoreOverlay | None = None,
+        environment: str | None = None,
     ) -> None:
+        self._environment = environment
         self._store = store
         self._overlay = overlay
         self._onex_home = onex_home
@@ -336,6 +341,11 @@ class HandlerSecretStore:
                     detail=f"no secret_store block in {files.config_path}",
                 )
             self._overlay = overlay
+        if self._environment is not None and overlay.environment != self._environment:
+            # OMN-26566: the caller names the store environment of this write
+            # (a stability tenant key lands where stability reads), not the
+            # one the machine's overlay happens to carry.
+            overlay = overlay.model_copy(update={"environment": self._environment})
         try:
             root = _folder(overlay.root_folder)
         except _InvalidRequestError as exc:
@@ -485,6 +495,15 @@ class HandlerSecretStore:
                 )
                 return result(EnumSecretStoreOutcome.LISTED, folder=folder, keys=names)
             full_key = f"{folder.rstrip('/')}/{key}"
+            if request.operation is EnumSecretStoreOperation.DELETE:
+                removed = await store.delete_secret(full_key)
+                return result(
+                    EnumSecretStoreOutcome.DELETED
+                    if removed
+                    else EnumSecretStoreOutcome.NOT_FOUND,
+                    folder=folder,
+                    key=key,
+                )
             if request.operation is EnumSecretStoreOperation.RESOLVE:
                 value = await store.get_secret(full_key)
                 if value is None:

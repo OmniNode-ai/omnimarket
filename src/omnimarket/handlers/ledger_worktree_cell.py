@@ -134,6 +134,18 @@ class Disposition:
         self.reason = reason
 
 
+def claimed_path(value: str) -> str:
+    """The path a CLAIM's ``worktree=`` value names, whatever its spelling (OMN-22196).
+
+    A CLAIM carries a bare path, and nothing refuses one that carries a TERMINAL-shaped disposition
+    instead. Compared raw against the TERMINAL cell's parsed path, ``kept:<path>:<reason>`` never
+    matched ``<path>`` and no legal TERMINAL could close that CLAIM. A bare path parses as no
+    disposition and is returned unchanged.
+    """
+    disposition, _ = parse_disposition(value)
+    return value if disposition is None else disposition.path
+
+
 def parse_disposition(value: str) -> tuple[Disposition | None, str | None]:
     """The disposition, or (None, why it is malformed)."""
     text = value.strip()

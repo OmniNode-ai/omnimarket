@@ -60,6 +60,7 @@ def test_golden_the_unit_declares_the_same_tick_as_the_systemd_unit_on_launchd()
         "environment",
         "environment_inputs",
         "required_environment_inputs",
+        "directory_environment_inputs",
         "environment_path_overrides",
         "environment_refuse_worktree_paths",
         "evidence_file",
@@ -67,7 +68,10 @@ def test_golden_the_unit_declares_the_same_tick_as_the_systemd_unit_on_launchd()
     ):
         assert unit[field] == systemd[field], field
     assert unit["environment"]["ONEX_SKILL_OVERLAY_ROOTS"] == "{overlays_root}"
-    assert unit["environment_inputs"] == {"ONEX_HOST_NAME": "ledger_host_name"}
+    assert unit["environment_inputs"] == {
+        "ONEX_HOST_NAME": "ledger_host_name",
+        "ONEX_RETENTION_ARCHIVE_ROOT": "retention_archive_root",
+    }
     assert unit["run_timeout_s"] == systemd["schedule"]["run_timeout_s"] == 3600
     assert not CREDENTIAL_NAME.search("\n".join(unit["environment"]))
 

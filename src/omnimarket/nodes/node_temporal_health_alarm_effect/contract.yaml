@@ -121,3 +121,7 @@ worker:
       task_queue: onex-worktree-prune
       module: omnimarket.nodes.node_worktree_prune_temporal_effect
       args: [worker, --target-host, "{address}", --namespace, "{namespace}"]
+    - name: lab-fill
+      task_queue: onex-fill-tick
+      module: omnimarket.nodes.node_lab_fill_temporal_effect
+      args: [worker, --target-host, "{address}", --namespace, "{namespace}"]

@@ -105,12 +105,10 @@ files:
     src/omnimarket/nodes/node_host_installer_registry_units/contract.yaml: 5
     src/omnimarket/nodes/node_host_installer_registry_units/handlers/handler_registry_units.py: 2
     src/omnimarket/nodes/node_host_reading_effect/overlay.example.yaml: 4
-    src/omnimarket/nodes/node_process_health_effect/contract.yaml: 2
+    src/omnimarket/nodes/node_process_health_effect/contract.yaml: 1
     src/omnimarket/nodes/node_process_health_effect/tests/test_runtime_process_health.py: 4
     src/omnimarket/nodes/node_retention_cleanup/contract.yaml: 1
     src/omnimarket/nodes/node_retention_cleanup/handlers/handler_file_retention.py: 1
-    src/omnimarket/nodes/node_session_front_door_compute/handlers/entry.py: 1
-    src/omnimarket/nodes/node_session_front_door_compute/handlers/receipt.py: 4
     src/omnimarket/nodes/node_session_resume_compute/handlers/dangling.py: 1
     src/omnimarket/nodes/node_work_ledger_copy_effect/overlay.example.yaml: 2
     src/omnimarket/nodes/node_work_ledger_file_census_effect/overlay.example.yaml: 3
@@ -195,5 +193,5 @@ ratchet:
   omniclaude: 45
   omnidash: 0
   omniintelligence: 0
-  omnimarket: 99
+  omnimarket: 97
   omnimemory: 1

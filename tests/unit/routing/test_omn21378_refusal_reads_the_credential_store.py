@@ -123,5 +123,5 @@ def test_a_key_that_failed_its_last_test_is_named_as_skipped(
     message = _refusal()
 
     assert "failed its last test (gemini)" in message
-    assert "onex models test" in message
+    assert "test it again with onex models test, then retry" in message
     assert "bifrost_overrides.yaml" not in message

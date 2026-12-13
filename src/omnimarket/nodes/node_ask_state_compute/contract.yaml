@@ -31,6 +31,8 @@ contract_version:
   minor: 1
   patch: 0
 node_version: "0.1.0"
+# The runtime publishes the success terminal on the handler's behalf (publish-parity gate exemption).
+terminal_event: "onex.evt.omnimarket.ask-state-completed.v1"
 lifecycle: experimental
 # main, beside node_pr_landing_decision_compute: the runtime-profile validator requires a profile on a
 # contract that consumes a command (OMN-19998).
@@ -89,11 +91,15 @@ runtime_dispatch:
   external_trigger: "node_ask_state_effect (python -m omnimarket.nodes.node_ask_state_effect --since <UTC stamp>) reads the sources and calls HandlerAskState.handle in process."
   callers:
     - path: src/omnimarket/nodes/node_ask_state_effect/handlers/handler_ask_state_report.py
+  on_demand:
+    command: uv run python -m omnimarket.nodes.node_ask_state_effect --since <UTC stamp>
+    owner: OmniNode Platform Team
 descriptor:
   node_archetype: compute
   purity: pure
   idempotent: true
   timeout_ms: 5000
+  runtime_profiles: [main]
 dod_evidence:
   PYTEST:
     description: "ask states on fixtures: chat-only ask dropped, lane-spawning ask owned then done, parked queue order, grace window, inferred link"

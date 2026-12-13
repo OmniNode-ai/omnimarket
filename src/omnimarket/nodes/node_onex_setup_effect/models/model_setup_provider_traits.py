@@ -39,8 +39,11 @@ class ModelSetupProviderTraits(BaseModel):
         return provider in self.url_required
 
     def picker_providers(self) -> tuple[ModelSetupPickerProvider, ...]:
-        """The /config choices, in the order setup_provider_traits.yaml lists them."""
-        return self.picker
+        """The /config choices: setup_provider_traits.yaml's in its order, then each
+        provider on the shipped models.dev list (OMN-26688)."""
+        declared = {p.provider for p in self.picker}
+        listed = tuple(p for p in _listed_picker() if p.provider not in declared)
+        return (*self.picker, *listed)
 
     def registration(self, provider: str, *, keyed: bool) -> str:
         """The canonical endpoint owner a selection registers as."""
@@ -50,11 +53,33 @@ class ModelSetupProviderTraits(BaseModel):
 
 
 @cache
+def _listed_picker() -> tuple[ModelSetupPickerProvider, ...]:
+    from omnimarket.handlers.routing.byok_catalog_providers import (
+        load_byok_catalog_providers,
+    )
+
+    return tuple(
+        ModelSetupPickerProvider(
+            provider=listed.id,
+            label=listed.name,
+            hint=(
+                f"Create a key with {listed.name} at {listed.key_page}."
+                if listed.key_page
+                else f"Create a key with {listed.name}; its docs are at {listed.doc}."
+                if listed.doc
+                else f"Create a key with {listed.name}."
+            ),
+        )
+        for listed in load_byok_catalog_providers().values()
+    )
+
+
+@cache
 def setup_provider_traits() -> ModelSetupProviderTraits:
     return ModelSetupProviderTraits.model_validate(
         yaml.safe_load(
             (
                 Path(__file__).resolve().parents[1] / "setup_provider_traits.yaml"
-            ).read_text()
+            ).read_text(encoding="utf-8")
         )
     )

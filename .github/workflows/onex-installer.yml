@@ -25,6 +25,7 @@ on:
     paths:
       - packages/omninode-onex/**
       - src/omnimarket/nodes/node_onex_installer_render_compute/**
+      - src/omnimarket/nodes/node_onex_update_effect/**
       - tests/ci/test_omninode_onex_install_sh_omn25070.py
       - .github/workflows/onex-installer.yml
   workflow_dispatch:

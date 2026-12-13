@@ -23,13 +23,12 @@ pytestmark = pytest.mark.unit
 
 
 class FakeRunner:
-    """Record every argv and answer the inspect and audit calls with configurable results."""
+    """Record every argv and answer the audit call (any docker call fails the test) with configurable results."""
 
     def __init__(self, tmp: Path) -> None:
         self.tmp = tmp
         self.calls: list[list[str]] = []
-        self.inspect_exit = 0
-        self.inspect_stdout = f"{tmp}/issuer-overlay.yaml\n"
+        (tmp / "issuer-overlay.yaml").write_text("{}\n", encoding="utf-8")
         self.audit_exit = 0
         self.audit_stdout = "principal=m1 expected=3 live=3 missing=0 extra=0\n"
         self.audit_stderr = ""
@@ -39,10 +38,7 @@ class FakeRunner:
 
         argv = list(argv)
         self.calls.append(argv)
-        if argv[0] == "docker" and argv[1] == "inspect":
-            return subprocess.CompletedProcess(
-                argv, self.inspect_exit, self.inspect_stdout, ""
-            )
+        assert argv[0] != "docker", argv
         if "audit-grants" in argv:
             return subprocess.CompletedProcess(
                 argv, self.audit_exit, self.audit_stdout, self.audit_stderr
@@ -59,7 +55,7 @@ def _overlay(tmp: Path) -> Path:
                 "script": "scripts/audit.py",
                 "grants_file": "grants.yaml",
                 "issuer_container": "container-a",
-                "overlay_mount_target": "/overlay/doc.yaml",
+                "overlay_source": "issuer-overlay.yaml",
                 "ledger_file": "ledger.jsonl",
                 "role": "machine",
                 "timeout_seconds": 300,
@@ -106,22 +102,13 @@ def test_golden_drift(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     assert "MISSING m1 topic LITERAL some.topic read" in result.missing_lines
 
 
-def test_exact_audit_and_inspect_argv(
+def test_exact_audit_argv_and_no_docker_call(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv(OVERLAY_ENV, str(_overlay(tmp_path)))
     runner = FakeRunner(tmp_path)
     _handler(runner).handle(ModelPrincipalGrantAuditRequest(registry_root=tmp_path))
-    inspect_argv = next(
-        c for c in runner.calls if c[0] == "docker" and c[1] == "inspect"
-    )
-    assert inspect_argv == [
-        "docker",
-        "inspect",
-        "--format",
-        '{{range .Mounts}}{{if eq .Destination "/overlay/doc.yaml"}}{{.Source}}{{end}}{{end}}',
-        "container-a",
-    ]
+    assert not any(c[0] == "docker" for c in runner.calls)
     audit_argv = next(c for c in runner.calls if "audit-grants" in c)
     assert audit_argv == [
         "python",
@@ -140,28 +127,18 @@ def test_exact_audit_and_inspect_argv(
     ]
 
 
-def test_container_unreadable(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_overlay_source_missing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.setenv(OVERLAY_ENV, str(_overlay(tmp_path)))
     runner = FakeRunner(tmp_path)
-    runner.inspect_exit = 1
+    (tmp_path / "issuer-overlay.yaml").unlink()
     result = _handler(runner).handle(
         ModelPrincipalGrantAuditRequest(registry_root=tmp_path)
     )
-    assert result.status == "container_unreadable"
+    assert result.status == "overlay_unreadable"
     assert result.exit_code == 2
-    assert not any("audit-grants" in c for c in runner.calls)
-
-
-def test_blank_inspect_stdout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv(OVERLAY_ENV, str(_overlay(tmp_path)))
-    runner = FakeRunner(tmp_path)
-    runner.inspect_stdout = ""
-    result = _handler(runner).handle(
-        ModelPrincipalGrantAuditRequest(registry_root=tmp_path)
-    )
-    assert result.status == "container_unreadable"
-    assert result.exit_code == 2
-    assert not any("audit-grants" in c for c in runner.calls)
+    assert runner.calls == []
 
 
 def test_audit_error_carries_stderr(

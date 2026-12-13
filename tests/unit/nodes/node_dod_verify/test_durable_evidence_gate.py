@@ -252,6 +252,8 @@ class TestDurableEvidenceGate:
             "index_release_files",
             "read_repo_contract",
             "read_repo_check_runs",
+            # OMN-26934: optional reader for delivered_by changes; no OCC parameter.
+            "read_change_merged",
         }
 
     def test_enforce_threads_done_class_labels(self) -> None:

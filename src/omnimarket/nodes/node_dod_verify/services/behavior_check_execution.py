@@ -27,8 +27,29 @@ def scrub_database_environment(environment: Mapping[str, str]) -> dict[str, str]
         if not (
             key.upper().startswith(("POSTGRES_", "PG"))
             or "DSN" in key.upper()
-            or key.upper() in {"DATABASE_URL", "DB_URL"}
+            or key.upper()
+            in {"DATABASE_URL", "DB_URL", "ONEX_DATABASE_TOPOLOGY_PROFILE"}
             or key.upper().endswith(("_DATABASE_URL", "_DB_URL"))
+        )
+    }
+
+
+def scrub_broker_environment(environment: Mapping[str, str]) -> dict[str, str]:
+    """A behaviour check builds its own broker settings; it never borrows the verifier's.
+
+    The dev runtime carries its Kafka login (``KAFKA_*`` and the prefixed
+    ``*_KAFKA_*`` aliases) in its environment. A product test that reads the broker
+    config from the environment saw that login beside its own settings and refused
+    the mix, so a test that passes in CI read FAILED under the hosted verifier
+    (OMN-26725). Copy rather than mutating the verifier's own configuration.
+    """
+    return {
+        key: value
+        for key, value in environment.items()
+        if not (
+            key.upper().startswith("KAFKA_")
+            or "_KAFKA_" in key.upper()
+            or "SASL" in key.upper()
         )
     }
 

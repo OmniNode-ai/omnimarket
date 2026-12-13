@@ -1,0 +1,79 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-26983"
+title: "omnimarket memory imports resolve against the newest omninode-memory in the pinned range"
+summary: >-
+  The omnimarket half of the sibling release compatibility fix: four memory DTO shims in node_memory_retrieval_effect
+  import modules that omninode-memory 0.18.18 removed, so the node package fails to import. The shims and their
+  exports are deleted, and a test imports every omnimemory module omnimarket names.
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn26983-memory-imports-resolve:
+      - label: AC1
+        criterion_hash: 6c64aaf2a0cd6e2d2224ab26337686910bedb74ee51622383776068745df847c
+        proposed_by: lane=q-5wsiblingshim-1545cxm-reaccept
+        accepted_by: lane=orchestrator-31d9-swarm
+        accepted_at: "2026-12-06T18:00:00Z"
+      - label: AC2
+        criterion_hash: 01999527f68328bf63f1bb879098aa85197b59b53941ce632c420515dd7dba91
+        proposed_by: lane=q-5wsiblingshim-1545cxm-reaccept
+        accepted_by: lane=orchestrator-31d9-swarm
+        accepted_at: "2026-12-06T18:00:00Z"
+requirements:
+  - id: "req-omn26983-memory-imports-resolve"
+    statement: >-
+      Every omnimemory module that omnimarket imports exists in the newest omninode-memory release inside the pinned range.
+    acceptance:
+      - id: "AC1"
+        statement: >-
+          AC1: a test fails today because no source imports supabase while pyproject.toml declares it, and passes once the dependency is removed from pyproject.toml and uv.lock, with the lock naming no package that requires websockets<16 -- falsifier: cd omnimemory && uv run pytest tests -q -k no_supabase
+      - id: "AC2"
+        statement: >-
+          AC2: the omnimemory suite passes in lab shards after the removal -- falsifier: uv run pytest tests -q run through lab-run in shards at the change head
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn26983-memory-imports-resolve"
+    description: >-
+      Every omnimemory import under src/omnimarket resolves; the test fails at the merge base against omninode-memory
+      0.18.18, where the four removed shim targets are imported.
+    source: "manual"
+    binds_ac: ["AC1", "AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/test_memory_dto_omnimemory_imports.py -q --no-cov"
+        cwd: "."
+  - id: "dod-omn26983-integration-proof"
+    description: >-
+      The pushed head ran the memory DTO import tests on a lab host through the lab work runner and exited 0. Hosted CI
+      cannot reach the lab, so only the local Done gate runs this check.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26983 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/test_memory_dto_omnimemory_imports.py tests/test_golden_chain_wave2_storage_retrieval.py -q --no-cov -m "not kafka"'
+        cwd: "."
+  - id: "dod-omn26983-retire-ac3"
+    description: >-
+      The live ticket OMN-26983 carries AC1 and AC2 only; the AC3 binding of dod-omn26983-memory-imports-resolve is
+      retired by entry.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "git rev-parse HEAD"
+        cwd: "."
+    supersedes_ac_binding:
+      - item: "dod-omn26983-memory-imports-resolve"
+        label: "AC3"
+        reason_kind: no_longer_applicable
+        reason: "The live ticket OMN-26983 carries AC1 and AC2 only, so AC3 is no longer on it; the memory import test still runs under dod-omn26983-memory-imports-resolve."
+        retired_by: "q-5wsiblingshim-1545cxm-reaccept"
+        retired_at: "2026-12-06T18:00:00Z"

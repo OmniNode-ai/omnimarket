@@ -54,6 +54,8 @@ output_model:
 
 runtime_dispatch:
   external_trigger: true
+  callers:
+    - path: src/omnimarket/nodes/node_throughput_tick_facts_effect/handlers/tick_facts_ports.py
 
 # The topics by role; the handler reads these and holds no topic string.
 topics:

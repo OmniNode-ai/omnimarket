@@ -74,6 +74,8 @@ def _request(
         request["lane"] = query.lane
     if query.ticket:
         request["ticket"] = query.ticket
+    if query.row_ref:
+        request["row_ref"] = query.row_ref
     if query.since is not None:
         request["since"] = _stamp(query.since)
     if query.until is not None:
@@ -101,6 +103,15 @@ def answer_from_json(
     """The query node's typed answer, reduced to what a reader uses. Never raises."""
     if answer.get("correlation_id") != correlation_id:
         return ModelPointAnswer(error="answer-for-another-request")
+    refusal = answer.get("refusal")
+    if answer.get("status") == "refused" and isinstance(refusal, Mapping):
+        # The node's typed refusal keeps its reason (OMN-18645), as the bus client's message does.
+        return ModelPointAnswer(
+            error=(
+                "node-error:node refused the request: "
+                f"{str(refusal.get('suggestion'))[:200]}"
+            )
+        )
     if answer.get("error") or answer.get("status", "ok") != "ok":
         return ModelPointAnswer(error=f"node-error:{str(answer.get('error'))[:200]}")
     lines = answer.get("lines") or ()

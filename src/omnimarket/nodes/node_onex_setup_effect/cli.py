@@ -325,7 +325,7 @@ def linked_workspace_notice(workspace: Path) -> str | None:
 @click.option(
     "--url",
     default=None,
-    help="Base URL of an already running server; required for local and openai_compatible.",
+    help="Base URL of an already running server; required for Local Model and OpenAI-compatible.",
 )
 @click.option(
     "--endpoint-auth",
@@ -336,7 +336,7 @@ def linked_workspace_notice(workspace: Path) -> str | None:
 @click.option(
     "--preflight-only",
     is_flag=True,
-    help="Read this machine's requirements and exit without installing or changing files.",
+    help="Read this computer's requirements and exit without installing or changing files.",
 )
 @click.option(
     "--json", "json_output", is_flag=True, help="Emit only the typed result on stdout."
@@ -366,7 +366,7 @@ def linked_workspace_notice(workspace: Path) -> str | None:
 @click.option(
     "--developer",
     is_flag=True,
-    help="Use the developer ONEX plugin profile from the selected workspace.",
+    help="Use the developer onex plugin profile from the selected workspace.",
 )
 @click.option(
     "--yes",
@@ -403,7 +403,7 @@ def setup_command(
     completion_name: str | None,
     set_aside: bool,
 ) -> None:
-    """Set up this machine for ONEX: the first command for a new developer.
+    """Set up this computer for onex: the first command for a new developer.
 
     Choose components, provider models, and the workspace, then review the plan.
     Existing versioned choices are reused. --action verify observes the selected

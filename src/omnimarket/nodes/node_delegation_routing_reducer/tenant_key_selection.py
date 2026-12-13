@@ -167,12 +167,17 @@ def _select_pool_secret_ref(
         return None if exact_ref_only else overlay_secret_ref
     live = sorted(
         str(row["api_key_ref"])
-        for row in catalogued
-        if row.get("api_key_ref")
-        and row.get("revoked_at") is None
-        and _not_expired(row.get("expires_at"), now)
-        and not row.get("bound_host")
-        and (not exact_ref_only or row.get("api_key_ref") == overlay_secret_ref)
+        for row in _newest_per_name(
+            [
+                row
+                for row in catalogued
+                if row.get("api_key_ref")
+                and row.get("revoked_at") is None
+                and _not_expired(row.get("expires_at"), now)
+                and not row.get("bound_host")
+                and (not exact_ref_only or row.get("api_key_ref") == overlay_secret_ref)
+            ]
+        )
     )
     if not live:
         if raise_on_dead_pool:
@@ -216,6 +221,52 @@ def _select_pool_secret_ref(
         len(live),
     )
     return None
+
+
+def _created_at(value: object) -> datetime | None:
+    if isinstance(value, datetime):
+        stamp = value
+    else:
+        try:
+            stamp = datetime.fromisoformat(str(value))
+        except ValueError:
+            return None
+    return stamp if stamp.tzinfo is not None else stamp.replace(tzinfo=UTC)
+
+
+def _newest_per_name(rows: list[dict[str, object]]) -> list[dict[str, object]]:
+    """Keep only the newest live key of each name (OMN-26730).
+
+    Registering a key again under the same name replaces the earlier one: the
+    customer's latest registration is the one whose model they chose. Without
+    this the pool spread requests over every live registration and an older key
+    answered on its own, now unchosen, model. Keys of different names stay
+    pooled, and a row with no readable ``created_at`` is never superseded.
+    """
+    newest: dict[str, datetime] = {}
+    for row in rows:
+        stamp = _created_at(row.get("created_at"))
+        name = row.get("name")
+        if (
+            stamp is not None
+            and isinstance(name, str)
+            and name
+            and (name not in newest or stamp > newest[name])
+        ):
+            newest[name] = stamp
+    kept = []
+    for row in rows:
+        stamp = _created_at(row.get("created_at"))
+        name = row.get("name")
+        if (
+            stamp is not None
+            and isinstance(name, str)
+            and name
+            and stamp < newest[name]
+        ):
+            continue
+        kept.append(row)
+    return kept
 
 
 def _not_expired(value: object, now: datetime) -> bool:

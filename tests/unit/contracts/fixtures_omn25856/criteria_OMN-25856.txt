@@ -1,0 +1,8 @@
+## Acceptance criteria
+
+- [ ] AC1: onex scm job-log returns a log body for a failed CI job, a probe alarms to an owner after two failed reads, and omnimarket dev, @@OV@@ main and @@REPO@@ main pass their own required checks with a red-main alarm within one hour -- falsifier: onex scm job-log run on a known failed job id returns an empty body, or a red main stays unalarmed for over one hour in the alarm log
+- [ ] AC2: the Temporal prove-running workflow runs hourly on h051 from one declared revision and writes one result per NOT RUNNING change, with no Claude placement agents for proof and a fill tick under 1 million Claude tokens -- falsifier: the workflow history on h051 shows a missed hour or two revisions, or a fill tick token count read from its receipt is 1 million or more
+- [ ] AC3: layer-0 NOT RUNNING is under 25 by 2026-11-19 18:00Z and under 10 by 2026-11-20 18:00Z -- falsifier: the throughput tick NOT RUNNING count read at each of the two times is at or above its bound
+- [ ] AC4: one ticket moves to Done through the ticket node on dev, then the sprint closer clears merged tickets -- falsifier: onex ticket read on that ticket shows a state other than Done, or the sprint closer run leaves a merged ticket open
+- [ ] AC5: omnimarket 6335 has a clean review and the h053 alarm check runs from merged code -- falsifier: the review of omnimarket 6335 holds an open finding, or the h053 alarm check run reads a revision that is not the merged one
+- [ ] AC6: one customer event passes through the cloud gateway door end to end -- falsifier: the bus trace for one customer event id lacks the gateway door hop or the final delivery row

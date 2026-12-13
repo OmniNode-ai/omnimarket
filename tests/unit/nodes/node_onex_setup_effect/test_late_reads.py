@@ -17,12 +17,16 @@ import pytest
 from textual.pilot import Pilot
 from textual.widgets import Input, Static
 
+from omnimarket.nodes.node_onex_setup_effect import cli_tui
 from omnimarket.nodes.node_onex_setup_effect.cli_model_table import entry_key
 from omnimarket.nodes.node_onex_setup_effect.cli_tui import (
     ModelTuiStatus,
     OnexTui,
     SetupScreen,
     StatusStore,
+)
+from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import (
+    tui_design,
 )
 from tests.unit.nodes.node_onex_setup_effect.test_onex_tui import (
     _Runner,
@@ -48,6 +52,8 @@ async def _config_on_local(pilot: Pilot[int], app: OnexTui) -> SetupScreen:
     screen = app.screen
     assert isinstance(screen, SetupScreen)
     screen.query_one("#provider").value = "local"
+    await pilot.pause()
+    screen.query_one("#url").value = "http://vllm.test:8000"
     await pilot.pause()
     return screen
 
@@ -119,4 +125,44 @@ async def test_enter_in_the_url_field_replaces_the_pending_search() -> None:
         url.focus()
         await pilot.press("enter")
         await _wait_for_models(pilot)
+        assert _discovers(runner) == 1, runner.calls
+
+
+class _SlowDiscoverRunner(_Runner):
+    """A runner whose discovery stays in flight until the test lets it finish."""
+
+    def __init__(self, by_command: dict[tuple[str, ...], str]) -> None:
+        super().__init__([], by_command=by_command)
+        self.release = asyncio.Event()
+
+    async def capture(
+        self, argv: tuple[str, ...], stdin: str | None = None
+    ) -> tuple[int, str, str]:
+        if argv[:2] == ("models", "discover"):
+            self.calls.append(argv)
+            await self.release.wait()
+            return 0, _FOUND, ""
+        return await super().capture(argv, stdin)
+
+
+async def test_enter_while_the_same_search_is_in_flight_starts_no_second_one(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """LR4: the typing-scheduled search fired before Enter (a loaded runner)."""
+    design = tui_design().model_copy(update={"auto_find_seconds": 0.01})
+    monkeypatch.setattr(cli_tui, "tui_design", lambda: design)
+    runner = _SlowDiscoverRunner({("models", "list"): _rows()})
+    app = _app(runner)
+    async with app.run_test(size=(170, 46)) as pilot:
+        screen = await _config_on_local(pilot, app)
+        for _ in range(100):  # the scheduled search starts and stays in flight
+            if _discovers(runner):
+                break
+            await pilot.pause(0.05)
+        assert _discovers(runner) == 1, runner.calls
+        screen.query_one("#url", Input).focus()
+        await pilot.press("enter")
+        await pilot.pause(0.1)
+        runner.release.set()
+        await pilot.pause(0.3)
         assert _discovers(runner) == 1, runner.calls

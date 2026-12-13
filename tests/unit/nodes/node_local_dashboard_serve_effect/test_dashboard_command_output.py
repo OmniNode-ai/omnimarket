@@ -19,6 +19,7 @@ Failure modes covered:
 from __future__ import annotations
 
 import types
+from collections.abc import Callable
 from typing import Any
 from uuid import UUID
 
@@ -38,11 +39,15 @@ def served(monkeypatch: pytest.MonkeyPatch, tmp_path: object) -> list[Any]:
     captured: list[Any] = []
 
     class _StubHandler:
-        def __init__(self, pages: object) -> None:
+        def __init__(
+            self, pages: object, *, on_serving: Callable[[], None], **hooks: object
+        ) -> None:
             self.pages = pages
+            self.on_serving = on_serving
 
         async def handle(self, request: object) -> None:
             captured.append(request)
+            self.on_serving()  # now it answers
 
     monkeypatch.setattr(
         cli_local, "resolve_dashboard_bind", lambda _overlay: ("127.0.0.1", 18080)

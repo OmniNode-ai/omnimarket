@@ -125,6 +125,8 @@ class ModelAcceptanceState(BaseModel):
     label: str
     proposed: bool = False
     refused: str = ""
+    # The default branch of the refused check's repository, so the open comment names it.
+    refused_branch: str = ""
     accepted: bool = False
     reason: str = ""
     amendment: str = ""
@@ -651,6 +653,7 @@ class ModelDodCloseoutDecisionResult(BaseModel):
     # refuse_binding
     refused: bool | None = None
     refusal_class: str | None = None
+    refused_branch: str | None = None
     # check_identities
     same_actor: bool | None = None
     # select_candidates (chunks is shared with plan_scope)

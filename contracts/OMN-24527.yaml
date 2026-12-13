@@ -48,6 +48,18 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_work_state_panel_reducer/test_production_wrapper_cas.py -q --no-cov -n 0 -p no:randomly
     cwd: .
+- id: dod-omn24527-ac2-dispatch-isolation
+  description: Two dispatches loading the same projector flush their own writes. Duplicate and superseded events preserve the saved version even when the database serializes the same row differently.
+  source: manual
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_work_state_panel_reducer/test_codec_and_handler.py::test_same_projector_dispatches_flush_their_own_rows -q --no-cov -n 0 -p no:randomly
+    cwd: .
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_work_state_panel_reducer/test_production_wrapper_cas.py::test_unchanged_row_keeps_database_version -q --no-cov -n 0 -p no:randomly
+    cwd: .
 - id: dod-omn24527-ac3
   description: Panel states on an injected clock, the fixed request-invalid answer, the panel field never echoed, named refusals, isolation from the old route with coupling and blocking controls.
   source: manual

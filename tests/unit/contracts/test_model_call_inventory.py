@@ -146,7 +146,7 @@ def test_every_real_direct_call_names_scope_and_callers_that_exist() -> None:
     assert problems == []
 
 
-def test_scan_finds_the_forty_files_the_inventory_covers() -> None:
+def test_scan_finds_the_forty_seven_files_the_inventory_covers() -> None:
     assert len(_source_files_naming_the_route()) == _load(INVENTORY)["counts"]["files"]
 
 

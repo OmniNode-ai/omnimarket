@@ -56,6 +56,8 @@ output_model:
 
 runtime_dispatch:
   external_trigger: called in process by node_floor_cost_throughput_effect, a step of the factory floor publish; it has no bus surface of its own.
+  callers:
+    - path: src/omnimarket/nodes/node_floor_cost_throughput_effect/handlers/handler_floor_cost_throughput_effect.py
 
 event_bus:
   subscribe_topics: []
