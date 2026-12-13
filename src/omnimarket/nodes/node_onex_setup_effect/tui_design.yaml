@@ -125,6 +125,17 @@ shortcuts:
   - {path: [help], action: help, help: Show keys and how commands work.}
   - {path: [quit], action: quit, help: Leave the TUI.}
 
+# Commands the TUI runs inside itself instead of starting a new onex program
+# (OMN-26611; each start cost 2.3 to 3.2 s). Short reads and setup changes only:
+# a command that waits on a model or the network, serves, prompts or is fed text
+# on stdin stays a separate process, so Esc still ends it and everything it started.
+in_process:
+  - [models, list]
+  - [models, connections]
+  - [delegation, status]
+  - [dashboard, status]
+  - [metering]
+
 # The only commands the / palette lists and the TUI runs, in this order: the
 # shortcuts above and one CLI command (/doctor). /settings, /login and /logout
 # (OMN-25070) run the sign-in node's own code, as onex login and logout do. There is no switch that lists the rest.
@@ -1551,6 +1562,8 @@ words:
   logout_unconfirmed: You are signed out on this computer, but the sign-in server did not confirm it. Check your connection before you sign in again.
   logout_failed_again: The sign-out failed again. Type /quit, then run onex logout in your terminal to see why.
   signing_in: Signing in
+  # The step the busy sign names while a palette command runs (OMN-26611, AC2).
+  step_command: "Running {command}"
   name_cut: "{shown}…"
   signing_out: Signing out
   signing_out_line: "{frame} {verb}…"
