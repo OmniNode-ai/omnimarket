@@ -430,10 +430,12 @@ def _live_seed_write(
             if current is not None and current.get("digest") == record["digest"]:
                 return
             if loop.time() >= deadline:
-                raise click.ClickException(
-                    f"{record['overlay_id']}: the store did not show the written record within "
-                    f"{agree_wait_s:.0f}s; the write was published and the store may still apply it"
+                overlay = record["overlay_id"]
+                seconds = round(agree_wait_s)
+                unconfirmed = say(
+                    "settings_seed_write_unconfirmed", overlay=overlay, seconds=seconds
                 )
+                raise click.ClickException(unconfirmed)
             await asyncio.sleep(agree_poll_s)
 
     return write
