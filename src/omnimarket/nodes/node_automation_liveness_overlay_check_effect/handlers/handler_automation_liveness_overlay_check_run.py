@@ -9,15 +9,22 @@ names, collects each candidate file and hands all of it to the pure handler.
 
 from __future__ import annotations
 
+import asyncio
 import os
 import subprocess
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import yaml
 from omnibase_core.validators.no_unguarded_git_subprocess import (
     scrub_git_location_env,
 )
+from omnibase_spi.protocols.storage import ProtocolOverlayStore
 
+from omnimarket.handlers.overlay_store.reader_store import (
+    OverlayAbsentFromStoreError,
+    StoreOverlayReader,
+)
 from omnimarket.models.automation_liveness_overlay_check import (
     ModelAutomationLivenessOverlayCheckRequest,
     ModelAutomationLivenessScannedFile,
@@ -38,13 +45,23 @@ from ..models import (
 #: The overlay and its sources declaration live in the private repository, under
 #: ``src/<package>/overlays``; the package directory is found, never named here.
 OVERLAY_FILENAME = "automation_liveness_overlay.yaml"
+#: The settings store's overlay id of the declared entries; a setting of it is added by the setting-set node.
+OVERLAY_ID = "automation_liveness"
 SOURCES_FILENAME = "automation_liveness_sources.yaml"
 _MAX_FILE_BYTES = 1_000_000
 _COMMAND = "onex-automation-liveness-check"
 
 
 class HandlerAutomationLivenessOverlayCheckRun:
-    """Check the private overlay against the installers of the registry clones."""
+    """Check the private overlay against the installers of the registry clones.
+
+    The overlay file only bootstraps (RULING 2026-12-10T12:18:31Z): the entries the settings store holds under
+    ``OVERLAY_ID`` are declared entries too, and a store entry replaces the file's entry of the same process id. With no
+    store, or a store that holds no record of the overlay, the file alone is in force.
+    """
+
+    def __init__(self, store: ProtocolOverlayStore | None = None) -> None:
+        self._store = store
 
     def handle(
         self, request: ModelAutomationLivenessOverlayCheckRunRequest
@@ -90,7 +107,7 @@ class HandlerAutomationLivenessOverlayCheckRun:
 
         result = HandlerAutomationLivenessOverlayCheck().handle(
             ModelAutomationLivenessOverlayCheckRequest(
-                overlay_text=self._read_text(overlay_path),
+                overlay_text=self._with_store_entries(self._read_text(overlay_path)),
                 sources_text=sources_text,
                 scanned_repositories=tuple(scanned),
                 files=tuple(files),
@@ -106,6 +123,44 @@ class HandlerAutomationLivenessOverlayCheckRun:
         )
         return ModelAutomationLivenessOverlayCheckRunResult(
             exit_code=0 if result.passed else 1, stdout_lines=lines
+        )
+
+    def _with_store_entries(self, overlay_text: str) -> str:
+        """The overlay text with the store's declared entries merged in; the text itself when there are none."""
+        if self._store is None:
+            return overlay_text
+        store = self._store
+
+        async def read() -> object:
+            return await StoreOverlayReader(store).read_document(OVERLAY_ID)
+
+        try:
+            # A fresh loop on its own thread: the caller may already be inside a running loop.
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                document = pool.submit(asyncio.run, read()).result()
+        except OverlayAbsentFromStoreError:
+            return overlay_text
+        stored = document.get("processes") if isinstance(document, dict) else None
+        if not isinstance(stored, list) or not stored:
+            return overlay_text
+        try:
+            loaded = yaml.safe_load(overlay_text)
+        except yaml.YAMLError:
+            return overlay_text
+        if not isinstance(loaded, dict):
+            return overlay_text
+        replaced = {
+            str(entry.get("process_id")) for entry in stored if isinstance(entry, dict)
+        }
+        kept = [
+            entry
+            for entry in loaded.get("processes") or []
+            if not (
+                isinstance(entry, dict) and str(entry.get("process_id")) in replaced
+            )
+        ]
+        return yaml.safe_dump(
+            {**loaded, "processes": [*kept, *stored]}, sort_keys=False
         )
 
     @staticmethod
