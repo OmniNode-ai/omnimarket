@@ -77,12 +77,12 @@ dod_evidence:
         check_value: "uv run pytest tests/unit/nodes/node_overlay_setting_set/test_setting_set_code_budget.py -q -n 0 --no-cov"
         cwd: "${OMNI_HOME}/omnimarket"
   - id: dod-omn21344-criteria-reaccept
-    description: "Retires the bindings of criteria the live ticket no longer carries and keeps AC2 bound. The bound check runs the terminal budget-source tests, which fail with the merged budget_source fix reverted and pass with it. The AC3 retirements are asserted by tests/unit/delegation/test_contract_bindings_omn21344.py."
+    description: "Retires the bindings of criteria the live ticket no longer carries and keeps AC2 bound. The bound check runs the terminal budget-source tests without the head conftest, which imports a module the merged fix predates; they fail with the merged budget_source fix reverted and pass with it. The AC3 retirements are asserted by tests/unit/delegation/test_contract_bindings_omn21344.py."
     source: manual
     binds_ac: ["AC2"]
     checks:
       - check_type: "test_passes"
-        check_value: "uv run pytest tests/unit/delegation/test_terminal_budget_source_omn21344.py -q -n 0 --no-cov"
+        check_value: "uv run pytest tests/unit/delegation/test_terminal_budget_source_omn21344.py -q -n 0 --no-cov --noconftest"
         cwd: "${OMNI_HOME}/omnimarket"
     supersedes_ac_binding:
       - item: "dod-omn21344-short-summarization-fast-rung"
