@@ -10,7 +10,7 @@ acquire. It reports what the slot said; it does not judge the commit it read.
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from omnimarket.models.branch_deploy_slot import (
     ModelBranchDeploySlotReading,
@@ -23,6 +23,9 @@ from omnimarket.nodes.node_branch_deploy_slot_effect.protocols.protocol_prepr_sl
     SlotStepError,
 )
 
+if TYPE_CHECKING:
+    from omnibase_core.container import ModelONEXContainer
+
 #: The repositories whose pull request heads this node composes on a slot.
 SLOT_REPOSITORIES: frozenset[str] = frozenset({"omnimarket"})
 _DETAIL_MAX_CHARS = 2048
@@ -31,14 +34,47 @@ _DETAIL_MAX_CHARS = 2048
 class HandlerBranchDeploySlot:
     """Acquires a slot, composes one open pull request head, reads the slot, and releases it."""
 
-    def __init__(self, slot: ProtocolPreprSlot, open_heads: ProtocolOpenHeads) -> None:
-        self._slot = slot
-        self._open_heads = open_heads
+    def __init__(
+        self,
+        slot: ProtocolPreprSlot | None = None,
+        open_heads: ProtocolOpenHeads | None = None,
+        container: ModelONEXContainer | None = None,
+    ) -> None:
+        # The runtime boots this handler from the injectable ``container`` alone; the slot and the open-head listing
+        # are explicit for callers that hold them, and otherwise resolve from the container when a request runs.
+        self._container = container
+        self._slot_port = slot
+        self._open_heads_port = open_heads
+
+    @property
+    def _slot(self) -> ProtocolPreprSlot:
+        if self._slot_port is None:
+            self._slot_port = self._resolve(ProtocolPreprSlot)
+        return self._slot_port
+
+    @property
+    def _open_heads(self) -> ProtocolOpenHeads:
+        if self._open_heads_port is None:
+            self._open_heads_port = self._resolve(ProtocolOpenHeads)
+        return self._open_heads_port
+
+    def _resolve(self, protocol: Any) -> Any:
+        if self._container is None:
+            raise SlotStepError(f"no {protocol.__name__} provider is wired")
+        try:
+            return self._container.get_service(protocol)
+        except Exception as exc:
+            raise SlotStepError(
+                f"no {protocol.__name__} provider is registered: {exc}"
+            ) from exc
 
     def handle(
         self, request: ModelBranchDeploySlotRequest
     ) -> ModelBranchDeploySlotResult:
-        refusal = self._refusal(request)
+        try:
+            refusal = self._refusal(request)
+        except SlotStepError as exc:
+            return self._result(request, "failed", detail=str(exc))
         if refusal:
             return self._result(request, "refused", detail=refusal)
         try:
