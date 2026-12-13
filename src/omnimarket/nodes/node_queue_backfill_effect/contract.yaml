@@ -45,6 +45,9 @@ event_bus:
   publish_topics: []
 runtime_dispatch:
   external_trigger: "Direct Python invocation by the queue backfill effect from the fill's empty-queue branch."
+  on_demand:
+    command: uv run python -m omnimarket.nodes.node_queue_backfill_effect <queue-file> < facts.json
+    owner: OmniNode Platform Team
 descriptor:
   node_archetype: effect
   purity: effectful
