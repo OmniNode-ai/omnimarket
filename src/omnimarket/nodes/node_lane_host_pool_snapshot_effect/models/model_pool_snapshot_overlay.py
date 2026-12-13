@@ -131,6 +131,14 @@ class ModelPoolSnapshotOverlay(BaseModel):
             "slow, and the snapshot is written from the parts read."
         ),
     )
+    publish_grace_seconds: float = Field(
+        default=4,
+        gt=0,
+        description=(
+            "How long past the tick budget a bus publish of the pass (the record, the failed event) is waited on: a bus that stalls is "
+            "abandoned, so the pass ends and writes its heartbeat before the unit's run limit kills it."
+        ),
+    )
     cores_per_lane: int = Field(
         ge=1,
         description=(

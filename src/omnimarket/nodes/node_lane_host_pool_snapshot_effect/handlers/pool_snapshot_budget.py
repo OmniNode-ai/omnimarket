@@ -63,4 +63,19 @@ class StepRead[T]:
         return self._value  # type: ignore[return-value]
 
 
-__all__: list[str] = ["StepRead"]
+def run_bounded(step: str, run: Callable[[], object], *, wait_seconds: float) -> bool:
+    """Run ``run`` on a daemon thread and wait up to ``wait_seconds``: True when it finished, False when it was abandoned still running.
+
+    An error it raises is raised here. The bus publishes of a pass (the record, the failed event, the emission chain) can each stall
+    for the whole run limit; none may hold the pass's heartbeat and exit past it.
+    """
+    started = time.monotonic()
+    read = StepRead(step, run, budget_seconds=wait_seconds)
+    try:
+        read.result(started + wait_seconds)
+    except PoolSnapshotStepSlowError:
+        return False
+    return True
+
+
+__all__: list[str] = ["StepRead", "run_bounded"]

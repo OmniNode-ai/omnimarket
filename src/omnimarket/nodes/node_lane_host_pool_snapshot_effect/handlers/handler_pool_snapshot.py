@@ -280,12 +280,15 @@ class HandlerPoolSnapshot:
         # What the process spent before the handler started (the interpreter, the imports, the ports): the budget runs from the
         # process start, because the unit's run limit does (OMN-23664, measured 7 to 15 s on a loaded host).
         self._elapsed_before = elapsed_before_seconds
+        self._publish_deadline = self._monotonic() + 1e9
 
     def handle(self, request: ModelPoolSnapshotRequest) -> ModelPoolSnapshotResult:
         read_at = self._clock()
         started = self._monotonic() - self._elapsed_before
         budget = self._overlay.tick_budget_seconds
         deadline = started + budget
+        # The publishes after the reads wait until here and no longer: a bus that stalls must not hold the pass to the unit's kill.
+        self._publish_deadline = deadline + self._overlay.publish_grace_seconds
 
         # The advertisement, the lane count and the account reads are independent and each waits on a far command; read at once, a pass
         # takes the longest of them and not their sum (measured: 28 s, 26 s and 6.5 s against the unit's 50 s bound). Each runs
@@ -484,9 +487,17 @@ class HandlerPoolSnapshot:
         return previous.open_claims_read_at or previous.read_at
 
     def _publish(self, topic: str, event: BaseModel) -> str | None:
-        """Publish through the injected transport; the error text when it refuses, else None."""
+        """Publish through the injected transport; the error text when it refuses or does not answer in time, else None."""
+        read = StepRead(
+            "publish",
+            lambda: self._publisher.publish(topic, event),
+            budget_seconds=self._overlay.publish_grace_seconds,
+            monotonic=self._monotonic,
+        )
         try:
-            self._publisher.publish(topic, event)
+            read.result(max(self._publish_deadline, self._monotonic() + 0.5))
+        except PoolSnapshotStepSlowError as exc:
+            return str(exc)
         except Exception as exc:  # the transport's errors are its own types: any refusal is a typed failure here
             return f"{type(exc).__name__}: {exc}"
         return None

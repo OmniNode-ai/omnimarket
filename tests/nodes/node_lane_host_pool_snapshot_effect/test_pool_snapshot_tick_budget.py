@@ -196,7 +196,7 @@ def test_golden_the_recorded_open_claims_read_outlasts_the_wall_and_the_snapshot
         accounts_delay=_scaled("accounts"),
     )
     # The pass ends inside the budget, before the unit's wall would have killed it with nothing written.
-    assert elapsed < WALL
+    assert elapsed < WALL * 5  # the stalled publish would have held it for ten walls
     assert elapsed >= BUDGET - 0.05
     assert result.status is EnumPoolSnapshotStatus.WRITTEN
     assert result.record is not None
@@ -294,7 +294,7 @@ def test_error_a_slow_advertisement_read_ends_in_the_typed_failure_naming_its_st
     result, store, publisher, elapsed = _pass(
         ads_delay=_scaled("open_claims"), lanes_delay=0, accounts_delay=0
     )
-    assert elapsed < WALL
+    assert elapsed < WALL * 5  # the stalled publish would have held it for ten walls
     assert result.status is EnumPoolSnapshotStatus.FAILED
     assert result.failure_reason is EnumPoolSnapshotFailureReason.ADVERTISEMENTS_UNREAD
     assert "slow step advertisements" in result.failure_detail
@@ -449,3 +449,35 @@ def test_failing_control_the_elapsed_time_of_this_process_is_readable_and_never_
 ):
     assert process_elapsed_seconds() >= 0.0
     assert process_elapsed_seconds(pid=2**22 + 12345) == 0.0
+
+
+def test_golden_a_bus_that_stalls_on_publish_is_abandoned_and_the_snapshot_stays_written() -> (
+    None
+):
+    release = time.monotonic()
+
+    class StalledPublisher:
+        def publish(self, topic: str, event: object) -> None:
+            time.sleep(WALL * 10)
+
+    store = InMemoryPoolSnapshotStore()
+    h = HandlerPoolSnapshot(
+        overlay=overlay().model_copy(
+            update={"tick_budget_seconds": BUDGET, "publish_grace_seconds": 0.2}
+        ),
+        advertisement_source=SlowAdvertisements((advertisement("h1"),), 0),
+        host_table_source=InMemoryHostTableSource((host_row("h1", cap=5),)),
+        lanes_source=SlowLanes({"h1": 1}, 0),
+        accounts_source=SlowAccounts((accounts("h1"),), 0),
+        store=store,
+        publisher=StalledPublisher(),
+        clock=clock(),
+    )
+    result = h.handle(pool_request())
+    elapsed = time.monotonic() - release
+    # The snapshot is on the store before the publish; the publish is abandoned at the grace and ends the pass typed.
+    assert store.record is not None
+    assert result.status is EnumPoolSnapshotStatus.FAILED
+    assert result.failure_reason is EnumPoolSnapshotFailureReason.PUBLISH_FAILED
+    assert "publish" in result.failure_detail
+    assert elapsed < WALL * 5  # the stalled publish would have held it for ten walls

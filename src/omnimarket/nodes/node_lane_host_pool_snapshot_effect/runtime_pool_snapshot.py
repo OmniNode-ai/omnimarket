@@ -39,6 +39,9 @@ from omnimarket.nodes.node_friction_rollup_tick_effect.handlers.friction_rollup_
 from omnimarket.nodes.node_lane_host_pool_snapshot_effect.handlers.handler_pool_snapshot import (
     HandlerPoolSnapshot,
 )
+from omnimarket.nodes.node_lane_host_pool_snapshot_effect.handlers.pool_snapshot_budget import (
+    run_bounded,
+)
 from omnimarket.nodes.node_lane_host_pool_snapshot_effect.handlers.pool_snapshot_refusals import (
     OPEN_CLAIMS_UNREAD_PROVENANCE,
 )
@@ -106,6 +109,15 @@ def parse_etime(text: str) -> float:
     return float(days * 86400 + seconds)
 
 
+# How long one emission of the chain is waited on: its mirror publishes on the bus and can stall for the whole run limit.
+EMISSION_WAIT_SECONDS = 2.0
+
+
+def _emit(emission: Callable[[], object]) -> None:
+    """One chain emission, abandoned when its mirror does not answer in time: the pass's line and heartbeat follow it."""
+    run_bounded("emission", emission, wait_seconds=EMISSION_WAIT_SECONDS)
+
+
 def run_once(
     overlay: ModelPoolSnapshotOverlay,
     *,
@@ -147,7 +159,7 @@ def run_once(
     # The snapshot and its record are written by now; the chain's emissions publish on the bus (the emission mirror), which can stall
     # for the whole run limit. They follow the write, so a stalled mirror cannot hold the snapshot back past the fill's age bound.
     if chain is not None:
-        chain.start()
+        _emit(chain.start)
     line: dict[str, object] = {
         "status": result.status.value,
         "correlation_id": str(request.correlation_id),
@@ -165,11 +177,13 @@ def run_once(
         line["open_claims"] = "last-good"
     if result.status is EnumPoolSnapshotStatus.WRITTEN:
         if chain is not None:
-            chain.success(
-                {
-                    "hosts": int(str(line["hosts"])),
-                    "free_slots_total": int(str(line["free_slots_total"])),
-                }
+            _emit(
+                lambda: chain.success(
+                    {
+                        "hosts": int(str(line["hosts"])),
+                        "free_slots_total": int(str(line["free_slots_total"])),
+                    }
+                )
             )
         return 0, line
     if result.status is EnumPoolSnapshotStatus.OBSERVED:
@@ -181,7 +195,7 @@ def run_once(
         return 0, line
     reason = result.failure_reason.value if result.failure_reason else "failed"
     if chain is not None:
-        chain.failure(reason, result.failure_detail)
+        _emit(lambda: chain.failure(reason, result.failure_detail))
     line.update(failure_reason=reason, detail=result.failure_detail)
     return 1, line
 
