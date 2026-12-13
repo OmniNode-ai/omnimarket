@@ -31,6 +31,14 @@ dod_evidence:
         check_value: "uv run pytest tests/nodes/node_onex_sign_in_effect/test_account_optional_flag_omn27470.py -q -n 0 --no-cov"
         cwd: "${OMNI_HOME}/omnimarket"
     binds_ac: ["AC1"]
+  - id: "dod-omn27470-real-store-wiring-proof"
+    description: "tests/nodes/node_onex_sign_in_effect/test_account_optional_flag_real_store_omn27470.py: a real in-memory settings store holds the node_onex_sign_in_effect record and the real overlay reader reads it (nothing replaces the reader); flag on, the launcher hands a delegate command over with no sign-in line and no identity provider request and the first-run gate is off; flag off or no record, the refusal and the gate stand."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_onex_sign_in_effect/test_account_optional_flag_real_store_omn27470.py -q -n 0 --no-cov"
+        cwd: "${OMNI_HOME}/omnimarket"
+    binds_ac: ["AC1"]
   - id: "dod-omn27470-integration-proof-no-account"
     description: "Run the flag test at the PR head on a lab host through onex lab-work: the launcher, with the flag on, hands a delegate command over on a clean home with no sign-in line and no identity provider request. The identity provider is a request stub that fails the test when contacted; no inference is claimed. Hosted CI cannot reach the lab, so this unbound check runs only at the local Done gate."
     source: "manual"
