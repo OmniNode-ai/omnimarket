@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from pydantic import BaseModel, ConfigDict
 
-from omnimarket.events.queue_backfill import (
+from omnimarket.models.queue_backfill import (
     ModelQueueBackfillRequest,
 )
 
