@@ -33,6 +33,7 @@ import sys
 import tarfile
 import threading
 import time
+import tomllib
 import urllib.request
 import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -1380,6 +1381,53 @@ def test_ac3_judge_counts_an_unmanifested_entry_point() -> None:
         EnumReleaseCandidateFinding.ENTRY_POINT_REDIRECTED,
     ):
         assert _ac3_entry_problems([_ac3_finding(other, "onex.cli:onex", "")]) != []
+
+
+def _stale_clash_excuses(
+    excused: frozenset[str],
+    pyproject: Path,
+    distributions: list[importlib_metadata.Distribution],
+) -> list[str]:
+    """Excused `group:name` clashes that are no longer a clash, as sentences.
+
+    An excuse holds only while omnimarket's own pyproject declares the entry
+    point and at least one other installed distribution declares it too.
+    """
+    tables = tomllib.loads(pyproject.read_text())["project"]["entry-points"]
+    stale = []
+    for key in sorted(excused):
+        group, name = key.split(":", 1)
+        ours = name in tables.get(group, {})
+        others = sorted(
+            dist.metadata["Name"]
+            for dist in distributions
+            if dist.metadata["Name"].lower() != "omnimarket"
+            and any(ep.group == group and ep.name == name for ep in dist.entry_points)
+        )
+        if not (ours and others):
+            stale.append(
+                f"{key}: omnimarket declares it: {ours}; other installed"
+                f" distributions declaring it: {others or 'none'}. Remove it from"
+                " _KNOWN_CROSS_PACKAGE_CLASHES."
+            )
+    return stale
+
+
+def test_ac3_excused_clash_is_still_a_clash() -> None:
+    """AC48: the excuse in _KNOWN_CROSS_PACKAGE_CLASHES cannot outlive its clash.
+
+    Failure mode: the omnimarket node is renamed (OMN-27213) or omnibase-infra
+    drops its node, and the excuse stays, so a new clash under the same name
+    would pass AC3 unseen. Negative control: a name only omnimarket declares
+    is reported as stale.
+    """
+    pyproject = Path(__file__).resolve().parents[2] / "pyproject.toml"
+    installed = list(importlib_metadata.distributions())
+    assert (
+        _stale_clash_excuses(_KNOWN_CROSS_PACKAGE_CLASHES, pyproject, installed) == []
+    )
+    only_ours = frozenset({"onex.nodes:node_baseline_compare"})
+    assert _stale_clash_excuses(only_ours, pyproject, installed) != []
 
 
 @pytest.mark.release_proof
