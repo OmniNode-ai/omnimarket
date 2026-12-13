@@ -111,7 +111,8 @@ class ModelLinearSnapshotRequest(BaseModel):
         None
     )
     page_size: int = Field(default=100, ge=1, le=250)
-    max_pages: int = Field(default=60, ge=1)
+    #: A full read that reaches this limit with a next page still open is written as a ``partial`` snapshot, never lost.
+    max_pages: int = Field(default=400, ge=1)
     #: Longest total wait on Linear's rate limit in one run; a Retry-After past what is left ends the wait at once.
     backoff_budget_s: float = Field(default=1500.0, ge=0)
     #: A refused read keeps the last good snapshot and exits 0 while it is younger than this; older is a failure.
@@ -129,7 +130,7 @@ class ModelLinearSnapshotResult(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    status: Literal["written", "stale", "failed"]
+    status: Literal["written", "partial", "stale", "failed"]
     path: str
     issue_count: int = Field(ge=0)
     with_description: int = Field(ge=0)
@@ -138,6 +139,8 @@ class ModelLinearSnapshotResult(BaseModel):
     mode: str = ""
     #: Seconds since the last good read, set on ``stale`` (the kept snapshot's age) and 0 on ``written``.
     age_s: int | None = Field(default=None, ge=0)
+    #: Pages the read followed; on ``partial`` it equals the declared limit and the reason says why the read stopped.
+    pages_read: int = Field(default=0, ge=0)
 
 
 class ModelLinearSnapshotState(BaseModel):
@@ -151,6 +154,6 @@ class ModelLinearSnapshotState(BaseModel):
     last_good_read_at: NonEmpty
     last_full_read_at: NonEmpty
     last_attempt_at: NonEmpty
-    last_attempt_status: Literal["written", "stale", "failed"]
+    last_attempt_status: Literal["written", "partial", "stale", "failed"]
     last_attempt_reason: str = ""
     age_s: int = Field(default=0, ge=0)

@@ -141,7 +141,7 @@ class LinearTicketSource:
     environment there); a write is refused, as a read-only role would be.
     """
 
-    def __init__(self, page_size: int = 250, max_pages: int = 60) -> None:
+    def __init__(self, page_size: int = 250, max_pages: int = 400) -> None:
         self._page_size = page_size
         self._max_pages = max_pages
         self.operator = ""
@@ -149,10 +149,11 @@ class LinearTicketSource:
     def _read(self) -> list[dict[str, Any]]:
         from omnimarket.nodes.node_linear_snapshot_effect.handlers.handler_linear_snapshot import (
             http_post,
-            read_snapshot,
+            read_snapshot_pages,
         )
 
-        snap = read_snapshot(http_post, self._page_size, self._max_pages)
+        # a read at its page limit still feeds the fill the pages it read (the snapshot node marks that partial)
+        snap, _, _ = read_snapshot_pages(http_post, self._page_size, self._max_pages)
         self.operator = snap.operator
         return [i.model_dump(by_alias=True) for i in snap.issues]
 

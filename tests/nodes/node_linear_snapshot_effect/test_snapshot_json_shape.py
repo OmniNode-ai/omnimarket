@@ -16,6 +16,7 @@ from omnimarket.nodes.node_linear_snapshot_effect.handlers.handler_linear_snapsh
     HandlerLinearSnapshot,
     Post,
     SnapshotReadError,
+    read_snapshot,
 )
 from omnimarket.nodes.node_linear_snapshot_effect.models.model_linear_snapshot import (
     ModelLinearSnapshot,
@@ -150,11 +151,16 @@ def test_snapshot_json_shape_follows_every_page(tmp_path: Path) -> None:
     assert post.calls == [{"first": 2, "after": None}, {"first": 2, "after": "c0"}]
 
 
-def test_snapshot_json_shape_never_writes_a_cut_short_list(tmp_path: Path) -> None:
+def test_snapshot_json_shape_never_writes_a_cut_short_list_as_complete(
+    tmp_path: Path,
+) -> None:
     result = write(tmp_path, Pages([node(1)], [node(2)]), max_pages=1)
-    assert result.status == "failed"
+    assert result.status == "partial"  # typed, never a silent "written"
     assert "next page" in result.reason
-    assert not (tmp_path / "linear-2026-11-03.json").exists()
+    assert result.pages_read == 1
+    assert read_snapshot(Pages([node(1)], [node(2)]), 100, 2).issues[1].id == "OMN-2"
+    with pytest.raises(SnapshotReadError, match="next page"):
+        read_snapshot(Pages([node(1)], [node(2)]), 100, 1)
 
 
 def test_snapshot_json_shape_keeps_yesterdays_file_when_the_read_fails(
