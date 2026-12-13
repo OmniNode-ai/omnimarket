@@ -569,3 +569,35 @@ async def test_a_refused_call_joins_its_guard_and_a_session_total_is_readable() 
     finally:
         await conn.execute(f"DROP SCHEMA IF EXISTS {_SCHEMA} CASCADE")
         await conn.close()
+
+
+@pytest.mark.integration
+async def test_a_batch_stores_the_actor_and_repairs_a_legacy_null_actor() -> None:
+    """OMN-19513: the batch insert writes ``actor`` as the one-message insert does."""
+    conn = await _connect_or_skip()
+    try:
+        await _setup(conn)
+        writer = _scoped_writer(conn)
+        event = json.loads((_FIXTURES / "events" / "SessionStart.json").read_text())
+        event.update(actor="codex", host="host-a", event_id=str(uuid4()))
+        await _project_in_batches(writer, [event], 1)
+        stored = await conn.fetchrow(
+            f"SELECT actor FROM {_SCHEMA}.claude_hook_events WHERE event_id = $1::uuid",
+            event["event_id"],
+        )
+        assert stored["actor"] == "codex"
+
+        await conn.execute(
+            f"UPDATE {_SCHEMA}.claude_hook_events SET actor = NULL "
+            "WHERE event_id = $1::uuid",
+            event["event_id"],
+        )
+        await _project_in_batches(writer, [event], 1)
+        stored = await conn.fetchrow(
+            f"SELECT actor FROM {_SCHEMA}.claude_hook_events WHERE event_id = $1::uuid",
+            event["event_id"],
+        )
+        assert stored["actor"] == "codex"
+    finally:
+        await conn.execute(f"DROP SCHEMA IF EXISTS {_SCHEMA} CASCADE")
+        await conn.close()
