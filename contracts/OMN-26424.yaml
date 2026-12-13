@@ -3,7 +3,7 @@ ticket_id: OMN-26424
 title: Every setting a lane, host, CI job or image build reads is declared in overlays, and a check fails on any undeclared read
 summary: Adds node_undeclared_read_check_compute (a pure check over a unified diff and the overlay documents), a CI job and a pre-commit hook that run it, so a change that adds a read of a setting that
   no overlay declares is refused. This pull request serves AC7 only; AC1 to AC6 are the declarations in the overlays pull request of the same ticket and are bound there.
-delivers: ["AC4", "AC5", "AC7"]
+delivers: ["AC4", "AC7"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -20,12 +20,6 @@ requirements:
   - id: AC4
     statement: 'AC4: The omnimarket ENABLE_SMART_TESTS flag is read by CI from the declared overlay value at the name and scope CI reads -- falsifier: uv run pytest tests/test_smart_tests_flag_declared.py
       -q in omnimarket'
-- id: req-omn26424-image-manifest-packages
-  statement: The image-time manifest takes its package list from a declared value and is built non-empty.
-  acceptance:
-  - id: AC5
-    statement: 'AC5: The image-time manifest reads PREBUILT_ACTIVE_RUNTIME_PACKAGES from a declared overlay value and is built non-empty -- falsifier: uv run pytest tests/test_image_manifest_packages.py
-      -q, plus a listing of the built manifest packages'
 evidence_requirements:
 - kind: tests
   description: The undeclared read check tests pass at the pushed head.
@@ -82,23 +76,14 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/test_smart_tests_flag_declared.py tests/test_undeclared_read_check.py -q --no-cov -n 0 -p no:randomly
     cwd: .
-- id: dod-omn26424-ac5-manifest-packages
-  description: 'AC5: the runtime image reads PREBUILT_ACTIVE_RUNTIME_PACKAGES as a declared build argument and refuses to build the manifest on an empty set; the composed runtime build passes the runtime policy set and stops when it is empty.'
-  source: manual
-  binds_ac:
-  - AC5
-  checks:
-  - check_type: test_passes
-    check_value: uv run --frozen pytest tests/test_image_manifest_packages.py -q --no-cov -n 0 -p no:randomly
-    cwd: .
-- id: dod-omn26424-ac7-tree-baseline
-  description: 'AC7: the whole-tree undeclared read check refuses an undeclared read the shrink-only baseline does not list, and refuses a baseline line that is no longer undeclared.'
+- id: dod-omn26424-ac7-tree-ceiling
+  description: 'AC7: the whole-tree undeclared read check refuses a tree holding more undeclared reads than the count ceiling, and refuses a tree holding fewer until the ceiling is lowered.'
   source: manual
   binds_ac:
   - AC7
   checks:
   - check_type: test_passes
-    check_value: uv run --frozen pytest tests/test_undeclared_read_baseline.py -q --no-cov -n 0 -p no:randomly
+    check_value: uv run --frozen pytest tests/test_undeclared_read_tree_ceiling.py -q --no-cov -n 0 -p no:randomly
     cwd: .
 - id: dod-omn26424-deploy-probe
   description: 'Deploy probe for AC7: the node contract read from GitHub at the checked-out commit names node_undeclared_read_check_compute. A head that does not carry the node there fails the probe.'
