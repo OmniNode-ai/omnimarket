@@ -14,13 +14,20 @@ even when the provider takes 3 seconds, because the tab fills from that read.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import time
+from collections.abc import Callable
+from pathlib import Path
 from typing import cast
 
+import click
 import pytest
 from textual.widgets import DataTable
 
 from omnimarket.nodes.node_onex_setup_effect import cli_tui
+from omnimarket.nodes.node_onex_setup_effect.handlers.handler_onex_command import (
+    HandlerOnexCommand,
+)
 from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import tui_design
 from tests.unit.nodes.node_onex_setup_effect import dplus_support as sup
 from tests.unit.nodes.node_onex_setup_effect.test_action_feedback_omn26620 import (
@@ -29,7 +36,12 @@ from tests.unit.nodes.node_onex_setup_effect.test_action_feedback_omn26620 impor
 from tests.unit.nodes.node_onex_setup_effect.test_action_feedback_omn26620 import (
     _chip_in_place,
 )
-from tests.unit.nodes.node_onex_setup_effect.test_onex_tui import _Runner, _type
+from tests.unit.nodes.node_onex_setup_effect.test_onex_tui import (
+    _index,
+    _root,
+    _Runner,
+    _type,
+)
 from tests.unit.nodes.node_onex_setup_effect.test_onex_tui_local_servers import (
     _app as _servers_app,
 )
@@ -137,3 +149,158 @@ async def test_without_the_start_up_read_the_table_waits_for_the_provider(
     monkeypatch.setattr(cli_tui.OnexTui, "load_selection", start_up_read_fails)
     shown = await _table_after_open(start_up_reads=False)
     assert shown >= _TABLE_SECONDS, f"table after {shown:.2f}s with no start-up read"
+
+
+# AC1 ------------------------------------------------------------------------
+# Ported from the replaced draft #7098 (test_a_tab_opens_in_under_one_second),
+# measured after start-up as amendment 1 says: the start-up reads stay separate
+# onex runs, so a tab opened while they run waits for them.
+
+_TABS = ("config", "model", "delegation", "dashboard")
+
+
+class _Counting(HandlerOnexCommand):
+    """The real runner, counting the commands in flight."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.active = 0
+
+    async def stream(
+        self,
+        argv: tuple[str, ...],
+        emit: Callable[[str], None],
+        stdin: str | None = None,
+    ) -> int:
+        self.active += 1
+        try:
+            return await super().stream(argv, emit, stdin)
+        finally:
+            self.active -= 1
+
+    async def capture(
+        self, argv: tuple[str, ...], stdin: str | None = None
+    ) -> tuple[int, str, str]:
+        self.active += 1
+        try:
+            return await super().capture(argv, stdin)
+        finally:
+            self.active -= 1
+
+
+@pytest.fixture
+def _clean_install(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """A throwaway HOME, and no network for models.dev or a model server."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setattr(cli_tui, "_default_index", _index)
+    monkeypatch.setattr(cli_tui, "_default_read_server", lambda _base, _models: {})
+
+
+async def _open_after_start_up(name: str) -> tuple[float, float]:
+    """Seconds from Enter until the tab shows, and until it holds its data, once
+    the start-up reads have finished."""
+    runner = _Counting()
+    app = cli_tui.OnexTui(root=_root, runner=runner)
+    async with app.run_test(size=(140, 45)) as pilot:
+        begun = time.monotonic()
+        await pilot.pause(0.2)
+        while runner.active:
+            assert time.monotonic() - begun < 60, "start-up reads never finished"
+            await pilot.pause(0.05)
+        await _type(pilot, f"/{name}")
+        start = time.monotonic()
+        await pilot.press("enter")
+        shown = 0.0
+        while time.monotonic() - start < 30:
+            await pilot.pause(0.02)
+            now = time.monotonic() - start
+            if not shown and isinstance(app.screen, cli_tui._TabbedScreen):
+                shown = now
+            if shown and runner.active == 0:
+                return shown, now
+        return shown, 30.0
+
+
+@pytest.mark.usefixtures("_clean_install")
+@pytest.mark.parametrize("name", _TABS)
+async def test_a_tab_opens_in_under_one_second_after_start_up(name: str) -> None:
+    """AC1: shown and filled within 1 s of Enter. These times are also what AC5
+    records on a Mac (run with -s to print them)."""
+    shown, settled = await _open_after_start_up(name)
+    print(f"/{name:<10} shown {shown:5.2f}s  settled {settled:5.2f}s")
+    assert shown < 1.0, f"/{name} showed after {shown:.2f}s"
+    assert settled < 1.0, f"/{name} held its data after {settled:.2f}s"
+
+
+# Review findings M1 and M2 (2026-12-13) --------------------------------------
+
+
+@pytest.mark.usefixtures("_clean_install")
+async def test_start_up_reads_start_programs_and_a_later_read_does_not(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """M1: the start-up reads are separate onex runs (SEPARATE_RUNS); a /model
+    read after start-up runs inside the TUI. Without SEPARATE_RUNS the start-up
+    reads start no program and the first assertion fails."""
+    started: list[tuple[str, ...]] = []
+    real_spawn = asyncio.create_subprocess_exec
+
+    async def spy(*args: str, **kwargs: object) -> asyncio.subprocess.Process:
+        started.append(tuple(args))
+        return await real_spawn(*args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", spy)
+    runner = _Counting()
+    app = cli_tui.OnexTui(root=_root, runner=runner)
+    async with app.run_test(size=(140, 45)) as pilot:
+        begun = time.monotonic()
+        await pilot.pause(0.2)
+        while runner.active:
+            assert time.monotonic() - begun < 60, "start-up reads never finished"
+            await pilot.pause(0.05)
+        at_start = [a for a in started if "models" in a and "list" in a]
+        assert at_start, "the start-up reads started no onex program"
+        before = len(started)
+        await _type(pilot, "/model")
+        await pilot.press("enter")
+        opened = time.monotonic()
+        while time.monotonic() - opened < 10:
+            await pilot.pause(0.05)
+            if isinstance(app.screen, cli_tui._TabbedScreen) and not runner.active:
+                break
+        later = [a for a in started[before:] if "models" in a and "list" in a]
+        assert later == [], f"a read after start-up started a program: {later}"
+
+
+def test_a_hung_in_tui_read_never_holds_a_quit() -> None:
+    """M2: a listed read that hangs (a network call with a timeout) runs on a
+    daemon thread, so ending the loop does not wait for it. On the loop's
+    default executor (asyncio.to_thread) the loop's close joins the thread and
+    this takes the full 5 seconds."""
+
+    @click.group()
+    def root() -> None:
+        """A stand-in for onex."""
+
+    @root.group()
+    def models() -> None:
+        """models"""
+
+    @models.command("list")
+    @click.option("--json", "as_json", is_flag=True)
+    def listing(as_json: bool) -> None:
+        time.sleep(5)
+
+    runner = HandlerOnexCommand(root=root)
+
+    async def quit_while_it_hangs() -> None:
+        read = asyncio.create_task(runner.capture(("models", "list", "--json")))
+        await asyncio.sleep(0.2)
+        read.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await read
+
+    begun = time.monotonic()
+    asyncio.run(quit_while_it_hangs())
+    took = time.monotonic() - begun
+    assert took < 2.0, f"the quit waited {took:.2f}s for a hung in-TUI read"

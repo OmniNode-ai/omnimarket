@@ -189,6 +189,66 @@ async def stop_and_reap_running(owned: Iterable[asyncio.Task[Any]] = ()) -> None
 _CORE_SURFACE_SWITCH = "ONEX_CLI_SHOW_ALL_COMMANDS"
 
 
+# L1: the switch is on only while at least one in-TUI command runs, and the
+# value it replaced comes back after the last one, so child processes started
+# later inherit the environment as it was.
+_SURFACE_LOCK = threading.Lock()
+_SURFACE_USERS = 0
+_SURFACE_BEFORE: str | None = None
+
+
+def _surface_on() -> None:
+    global _SURFACE_USERS, _SURFACE_BEFORE
+    with _SURFACE_LOCK:
+        if _SURFACE_USERS == 0:
+            _SURFACE_BEFORE = os.environ.get(_CORE_SURFACE_SWITCH)
+            os.environ[_CORE_SURFACE_SWITCH] = "1"
+        _SURFACE_USERS += 1
+
+
+def _surface_off() -> None:
+    global _SURFACE_USERS
+    with _SURFACE_LOCK:
+        _SURFACE_USERS -= 1
+        if _SURFACE_USERS == 0:
+            if _SURFACE_BEFORE is None:
+                os.environ.pop(_CORE_SURFACE_SWITCH, None)
+            else:
+                os.environ[_CORE_SURFACE_SWITCH] = _SURFACE_BEFORE
+
+
+async def _on_daemon_thread(call: Callable[[], int]) -> int:
+    """Run an in-TUI command on a daemon thread and await its exit code.
+
+    asyncio.to_thread uses the loop's default executor, which is joined when
+    the loop closes, so a read that hangs (a network call with a timeout)
+    would hold a quit. A daemon thread is never joined: Esc ends the wait, and
+    a quit ends the program, whatever the thread is doing.
+    """
+    loop = asyncio.get_running_loop()
+    done: asyncio.Future[int] = loop.create_future()
+
+    def hand_back(settle: Callable[[], None]) -> None:
+        if not done.done():
+            settle()
+
+    def run() -> None:
+        try:
+            code = call()
+        except BaseException as error:  # handed to the awaiting task
+            failure = error
+            with contextlib.suppress(RuntimeError):  # the loop has closed
+                loop.call_soon_threadsafe(
+                    hand_back, lambda: done.set_exception(failure)
+                )
+            return
+        with contextlib.suppress(RuntimeError):  # the loop has closed
+            loop.call_soon_threadsafe(hand_back, lambda: done.set_result(code))
+
+    threading.Thread(target=run, name="onex-in-tui", daemon=True).start()
+    return await done
+
+
 def _env() -> dict[str, str]:
     return {**os.environ, _CORE_SURFACE_SWITCH: "1"}
 
@@ -214,7 +274,7 @@ class HandlerOnexCommand:
         _route_in()
         _ROUTE.out, _ROUTE.err = out, err
         try:
-            os.environ[_CORE_SURFACE_SWITCH] = "1"
+            _surface_on()
             root = self._root
             if root is None:
                 from omnibase_core.cli.cli_commands import cli
@@ -233,6 +293,9 @@ class HandlerOnexCommand:
                 err.write(f"Error: {error.format_message()}\n")
                 return error.exit_code
             except SystemExit as leave:
+                # L2: sys.exit("message") prints its message, as the CLI does.
+                if isinstance(leave.code, str):
+                    err.write(f"{leave.code}\n")
                 return _exit_code(leave.code)
             except Exception:
                 err.write(traceback.format_exc())
@@ -240,6 +303,7 @@ class HandlerOnexCommand:
         finally:
             _ROUTE.out = _ROUTE.err = None
             _route_out()
+            _surface_off()
 
     async def _launch(
         self, argv: tuple[str, ...], stdin: str | None, stderr: int
@@ -275,7 +339,7 @@ class HandlerOnexCommand:
     ) -> int:
         if self._runs_here(argv, stdin):
             merged = io.StringIO()  # one stream, as the subprocess merges stderr
-            code = await asyncio.to_thread(self._invoke, argv, merged, merged)
+            code = await _on_daemon_thread(lambda: self._invoke(argv, merged, merged))
             for line in merged.getvalue().splitlines():
                 emit(line)
             return code
@@ -302,7 +366,7 @@ class HandlerOnexCommand:
     ) -> tuple[int, str, str]:
         if self._runs_here(argv, stdin):
             said, complained = io.StringIO(), io.StringIO()
-            code = await asyncio.to_thread(self._invoke, argv, said, complained)
+            code = await _on_daemon_thread(lambda: self._invoke(argv, said, complained))
             return code, said.getvalue(), complained.getvalue()
         process = await self._launch(argv, stdin, asyncio.subprocess.PIPE)
         try:

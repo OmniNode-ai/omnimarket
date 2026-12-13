@@ -134,6 +134,7 @@ in_process:
   - [models, connections]
   - [delegation, status]
   - [dashboard, status]
+  - [stack, status]
   - [metering]
 
 # The only commands the / palette lists and the TUI runs, in this order: the
