@@ -128,7 +128,7 @@ jobs:
           [[ "$DRY_RUN" == "true" ]] && mode=()
           uv run python -m omnimarket.nodes.node_dev_tag_pin_mover_compute.runtime_dev_tag_pin_train \
             --repo-root "$PWD" --registry-root "$PWD/.clones" --green-from github \
-            --base "${GITHUB_REF_NAME}" --workflow-name "${GITHUB_WORKFLOW}" \
+            --base "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" --workflow-name "${GITHUB_WORKFLOW}" \
             --run-url "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" \
             --plan-out /tmp/sibling_pin_train_plan.json \
             --body-out /tmp/sibling_pin_train_body.md "${mode[@]}" | tee /tmp/sibling_pin_train.log

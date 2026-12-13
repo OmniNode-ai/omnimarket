@@ -17,6 +17,7 @@ readers are spelled here; omniclaude's copy can shrink onto them later.
 from __future__ import annotations
 
 import functools
+import json
 import os
 import re
 import shutil
@@ -33,6 +34,9 @@ from omnibase_core.validators.no_unguarded_git_subprocess import (
 from omnimarket.nodes.node_dev_tag_pin_mover_compute.handlers.handler_dev_tag_green_verdict import (
     HandlerDevTagGreenVerdict,
 )
+from omnimarket.nodes.node_dev_tag_pin_mover_compute.handlers.handler_dev_tag_pin_supersede import (
+    HandlerDevTagPinSupersede,
+)
 from omnimarket.nodes.node_dev_tag_pin_mover_compute.models.model_dev_tag_green_verdict import (
     EnumDevTagGreenVerdict,
     ModelDevTagCheckRun,
@@ -42,6 +46,10 @@ from omnimarket.nodes.node_dev_tag_pin_mover_compute.models.model_dev_tag_pin_se
     ModelPinSetCandidate,
     ModelPinSetRequest,
     ModelPinSetSibling,
+)
+from omnimarket.nodes.node_dev_tag_pin_mover_compute.models.model_dev_tag_pin_supersede import (
+    ModelOpenPinPr,
+    ModelPinSupersedeRequest,
 )
 from omnimarket.nodes.node_dev_tag_pin_mover_compute.models.model_dev_tag_pin_train import (
     ModelResolveOutcome,
@@ -315,6 +323,20 @@ def make_scratch_resolve(
     return resolve
 
 
+def _gh_write(
+    run: Callable[..., subprocess.CompletedProcess[str]], cwd: Path, *args: str
+) -> subprocess.CompletedProcess[str]:
+    """One gh call from ``cwd``; raises on a non-zero exit."""
+    return run(
+        ["gh", *args],
+        cwd=cwd,
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=120,
+    )
+
+
 def make_publish(
     repo_root: Path,
     *,
@@ -343,14 +365,7 @@ def make_publish(
         )
 
     def gh(*args: str) -> subprocess.CompletedProcess[str]:
-        return run(
-            ["gh", *args],
-            cwd=repo_root,
-            capture_output=True,
-            text=True,
-            check=True,
-            timeout=120,
-        )
+        return _gh_write(run, repo_root, *args)
 
     def publish(pyproject_text: str, lock_text: str, body: str) -> str:
         (repo_root / "pyproject.toml").write_text(pyproject_text, encoding="utf-8")
@@ -396,3 +411,76 @@ def make_publish(
         return "created"
 
     return publish
+
+
+def make_supersede(
+    repo_root: Path,
+    *,
+    repo: str,
+    settle_seconds: int = 900,
+    run: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
+) -> Callable[[str, str, int | None], list[int]]:
+    """Port: close the open pin updates the published successor supersedes (OMN-25728).
+
+    Reads every other open PR's pinned dev tags from its head, asks
+    ``HandlerDevTagPinSupersede`` which of them the successor covers, and closes
+    exactly those with the comment naming the successor. A PR whose pyproject
+    cannot be read or names no dev-tag pin is left open.
+    """
+
+    def gh(*args: str) -> str:
+        return _gh_write(run, repo_root, *args).stdout
+
+    def packages_of(pyproject_text: str) -> dict[str, str]:
+        return {
+            dist: stamp(tag)
+            for dist, (_repo, _url, tag) in dev_tag_sources(pyproject_text).items()
+        }
+
+    def supersede(
+        successor_branch: str, successor_pyproject: str, tag_age: int | None
+    ) -> list[int]:
+        listed = json.loads(
+            gh("pr", "list", "--state", "open", "--json", "number,headRefName")
+        )
+        open_prs: list[ModelOpenPinPr] = []
+        successor_number = 0
+        for item in listed:
+            number, ref = int(item["number"]), str(item["headRefName"])
+            if ref == successor_branch:
+                successor_number = number
+                continue
+            try:
+                text = gh(
+                    "api",
+                    f"repos/{repo}/contents/pyproject.toml?ref={ref}",
+                    "-H",
+                    "Accept: application/vnd.github.raw",
+                )
+                packages = packages_of(text)
+            except (subprocess.SubprocessError, OSError, tomllib.TOMLDecodeError):
+                continue
+            open_prs.append(
+                ModelOpenPinPr(number=number, head_ref=ref, packages=packages)
+            )
+        if not successor_number:
+            return []
+        successor = ModelOpenPinPr(
+            number=successor_number,
+            head_ref=successor_branch,
+            packages=packages_of(successor_pyproject),
+        )
+        result = HandlerDevTagPinSupersede().handle(
+            ModelPinSupersedeRequest(
+                consumer=repo.rsplit("/", 1)[-1],
+                successor=successor,
+                open_prs=(*open_prs, successor),
+                newest_producer_tag_age_seconds=tag_age,
+                settle_seconds=settle_seconds,
+            )
+        )
+        for close in result.closes:
+            gh("pr", "close", str(close.number), "--comment", close.comment)
+        return [close.number for close in result.closes]
+
+    return supersede

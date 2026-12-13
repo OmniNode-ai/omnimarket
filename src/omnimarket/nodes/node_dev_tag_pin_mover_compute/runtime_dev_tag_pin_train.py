@@ -35,6 +35,7 @@ from omnimarket.nodes.node_dev_tag_pin_mover_compute.train_sources import (
     make_gather,
     make_publish,
     make_scratch_resolve,
+    make_supersede,
 )
 
 BRANCH = "bot/omn-21895-sibling-pin-train"
@@ -65,6 +66,11 @@ def main(argv: list[str] | None = None) -> int:
         "--run-url", default="", help="the workflow run, for the commit trailer"
     )
     parser.add_argument("--base", default="dev")
+    parser.add_argument(
+        "--repo",
+        default="",
+        help="owner/name; when set with --publish, older open pin PRs it supersedes close",
+    )
     parser.add_argument("--workflow-name", default="sibling-pin-train")
     args = parser.parse_args(argv)
 
@@ -102,6 +108,9 @@ def main(argv: list[str] | None = None) -> int:
         sys.stderr.write(f"REFUSED: {exc}\n")
         return 1
     _echo(report)
+    if args.publish and args.repo and report.status is EnumTrainStatus.PUBLISHED:
+        closed = make_supersede(root, repo=args.repo)(args.branch, new_pyproject, None)
+        sys.stdout.write(f"[train] superseded pin PRs closed: {closed}\n")
     if args.plan_out:
         args.plan_out.write_text(
             report.model_dump_json(indent=2) + "\n", encoding="utf-8"

@@ -59,3 +59,10 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/unit/nodes/node_onex_setup_effect/test_fast_keys.py -q"
+  - id: "dod-supersede-close-effect"
+    description: "The train runs the supersede rule after it publishes: an older open pin update is closed with a comment naming the successor, one pinning a newer version stays open, and nothing closes inside the settle window"
+    source: "generated"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_dev_tag_pin_mover_compute/test_pin_supersede_effect_omn25728.py -q"
