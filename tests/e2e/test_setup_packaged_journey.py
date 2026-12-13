@@ -1299,11 +1299,12 @@ def test_files_differing_from_wheel_sees_a_same_version_substitute(
     Failure mode: an install of PyPI's release of the candidate's version
     passes because only the version string is compared.
     """
-    record_row = lambda name, data: (  # noqa: E731
-        f"{name},sha256="
-        + base64.urlsafe_b64encode(hashlib.sha256(data).digest()).rstrip(b"=").decode()
-        + f",{len(data)}"
-    )
+
+    def record_row(name: str, data: bytes) -> str:
+        encoded = base64.urlsafe_b64encode(hashlib.sha256(data).digest())
+        digest = encoded.rstrip(b"=").decode()
+        return f"{name},sha256={digest},{len(data)}"
+
     wheel = tmp_path / "demo-1.0-py3-none-any.whl"
     with zipfile.ZipFile(wheel, "w") as archive:
         archive.writestr("demo/__init__.py", "VALUE = 1\n")
@@ -1401,7 +1402,7 @@ def _stale_clash_excuses(
         others = sorted(
             dist.metadata["Name"]
             for dist in distributions
-            if dist.metadata["Name"].lower() != "omnimarket"
+            if (dist.metadata["Name"] or "").lower() != "omnimarket"
             and any(ep.group == group and ep.name == name for ep in dist.entry_points)
         )
         if not (ours and others):
