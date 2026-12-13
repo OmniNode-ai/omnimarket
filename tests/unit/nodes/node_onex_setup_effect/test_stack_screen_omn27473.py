@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from typing import Any
 
 import pytest
 from click.testing import CliRunner
@@ -79,7 +80,7 @@ def _fake(monkeypatch: pytest.MonkeyPatch, daemon: Daemon) -> None:
     )
 
 
-def _status() -> dict[str, object]:
+def _status() -> dict[str, Any]:
     result = CliRunner().invoke(cli_stack.stack_group, ["status", "--json"])
     assert result.exit_code == 0, result.output
     return json.loads(result.output)
@@ -94,7 +95,7 @@ def test_ac1_status_with_an_answering_daemon_names_each_state(
     _fake(monkeypatch, Daemon())
     report = _status()
     assert "problem" not in report
-    assert {(r["name"], r["state"]) for r in report["stack"]} == {  # type: ignore[attr-defined]
+    assert {(r["name"], r["state"]) for r in report["stack"]} == {
         ("postgres", "running"),
         ("redpanda", "starting"),
         ("extra", "exited"),
