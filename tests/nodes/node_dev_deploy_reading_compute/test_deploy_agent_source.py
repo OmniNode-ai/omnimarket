@@ -50,6 +50,8 @@ def facts(**edits: Any) -> dict[str, Any]:
         "last_job_id": JOB_LAST,
         "last_job_status": "success",
         "last_job_completed_at": "2026-11-08T11:05:00Z",
+        "last_job_applied_revision": None,
+        "last_job_proof": None,
     }
     return {**base, **edits}
 
@@ -243,6 +245,48 @@ def test_failed_job_does_not_fail_a_merge_the_agent_has_not_reached() -> None:
     reading = read(contained=False, deploy=queued_after_failure)
     assert reading.verdict is V.UNKNOWN
     assert reading.reasons == ("deploy-queued:aaaaaaaaaaaa:ahead-2",)
+
+
+# --- failed job whose ledger proof timed out ------------------------------------------------------------------
+
+
+def test_unproven_ledger_on_a_failed_job_that_applied_the_merge_reads_unread_not_failed() -> (
+    None
+):
+    reading = read(
+        deploy=source(
+            last_job_status="failed",
+            last_job_proof="ledger_unproven",
+            last_job_applied_revision=RUNNING,
+        )
+    )
+    assert reading.verdict is V.UNKNOWN
+    assert reading.reasons == (
+        f"deploy-applied-proof-unproven:aaaaaaaaaaaa:job-{JOB_LAST}",
+    )
+    assert reading.merges_receipted == 0
+
+
+def test_unproven_control_proof_failed_still_names_the_failed_roll() -> None:
+    reading = read(
+        deploy=source(
+            last_job_status="failed",
+            last_job_proof="failed",
+            last_job_applied_revision=RUNNING,
+        )
+    )
+    assert reading.verdict is V.NOT_WORKING
+    assert reading.reasons == (f"deploy-failed:aaaaaaaaaaaa:job-{JOB_LAST}",)
+
+
+def test_unproven_control_a_missing_applied_revision_still_names_the_failed_roll() -> (
+    None
+):
+    reading = read(
+        deploy=source(last_job_status="failed", last_job_proof="ledger_unproven")
+    )
+    assert reading.verdict is V.NOT_WORKING
+    assert reading.reasons == (f"deploy-failed:aaaaaaaaaaaa:job-{JOB_LAST}",)
 
 
 # --- error chain ----------------------------------------------------------------------------------------------

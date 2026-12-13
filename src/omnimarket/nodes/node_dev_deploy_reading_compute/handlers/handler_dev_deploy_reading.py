@@ -53,6 +53,7 @@ DEPLOY_NOT_STARTED = "deploy-not-started:"
 DEPLOY_QUEUE_UNREAD = "deploy-queue-unread:"
 DEPLOY_SOURCE_UNREAD = "deploy-source-unread:"
 DEPLOY_LINEAGE_UNREAD = "deploy-lineage-unread:"
+DEPLOY_APPLIED_PROOF_UNPROVEN = "deploy-applied-proof-unproven:"
 _UNREAD_PREFIXES = (
     RECEIPT_LINEAGE_UNREAD,
     PROBE_LINEAGE_UNREAD,
@@ -300,6 +301,15 @@ def judge_deploy_agent(
                 unread.append(f"{DEPLOY_SETTLING}{tag}:job-{facts.in_flight_job_id}")
                 continue
             if facts.last_job_status == "failed":
+                # The job applied the build and only its ledger proof timed out: the merge is in the running build.
+                if (
+                    facts.last_job_proof == "ledger_unproven"
+                    and facts.last_job_applied_revision is not None
+                ):
+                    unread.append(
+                        f"{DEPLOY_APPLIED_PROOF_UNPROVEN}{tag}:job-{facts.last_job_id}"
+                    )
+                    continue
                 failures.append(f"deploy-failed:{tag}:job-{facts.last_job_id}")
                 continue
             if facts.last_job_status == "success":
