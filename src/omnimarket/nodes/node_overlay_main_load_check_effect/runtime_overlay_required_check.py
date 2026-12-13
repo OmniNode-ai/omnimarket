@@ -58,6 +58,7 @@ from omnimarket.nodes.node_overlay_main_load_check_effect.handlers.handler_overl
     HandlerOverlayRequiredCheck,
     missing_overlays,
     named_overlay_prs,
+    nodes_requiring_overlay,
     owner_of,
 )
 from omnimarket.nodes.node_overlay_main_load_check_effect.models.model_overlay_required_check import (
@@ -212,6 +213,16 @@ def _pre_push(args: argparse.Namespace) -> int:
     nodes = added_node_names(repo, args.base_ref)
     if not nodes:
         sys.stdout.write("overlay-pair-pre-push: added=0 refused=0\n")
+        return 0
+    try:
+        needing = nodes_requiring_overlay(repo, nodes)
+    except (OSError, ValueError) as exc:
+        sys.stderr.write(f"INDETERMINATE: {type(exc).__name__}: {exc}\n")
+        return 3
+    if not needing:
+        sys.stdout.write(
+            f"overlay-pair-pre-push: added={len(nodes)} refused=0 (no added node requires an overlay, none fetched)\n"
+        )
         return 0
     named = Path(args.overlays_clone) if args.overlays_clone else None
     if named is not None and (named / ".git").exists():

@@ -163,6 +163,17 @@ def store_reading(store_snapshot_root: str | None) -> str:
     return f"the settings store snapshot at {store_snapshot_root} was read and does not hold it"
 
 
+def nodes_requiring_overlay(repo_root: Path, nodes: tuple[str, ...]) -> tuple[str, ...]:
+    """The ``nodes`` whose own directory shows a required overlay; a node that reads none needs no overlay repo to be judged."""
+    nodes_dir = repo_root / NODES_DIR
+    return tuple(
+        name
+        for name in nodes
+        if (requirement := overlay_requirement(nodes_dir / name)) is not None
+        and requirement.required
+    )
+
+
 def missing_overlays(
     repo_root: Path,
     overlays_root: Path,

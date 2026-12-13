@@ -63,8 +63,6 @@ event_bus:
     - "onex.cmd.omnimarket.overlay-root-read-ratchet-requested.v1"
   publish_topics:
     - "onex.evt.omnimarket.overlay-root-read-ratchet-completed.v1"
-runtime_profiles:
-  - main
 descriptor:
   node_archetype: effect
   purity: impure
