@@ -158,6 +158,18 @@ requirements:
           refuses onex delegate "task" signed out and runs it past the check after a test sign-in; the
           transcript is kept as the run's artifact -- falsifier: the Docker full-setup run of amendment 7,
           extended by these two commands
+  - id: req-omn25070-onex-uninstall
+    statement: >-
+      Amendment 6 (2026-12-08), onex uninstall: it removes what the installer added, in a safe order, and nothing
+      else; delivered in omnimarket#7536.
+    acceptance:
+      - id: AC34
+        statement: >-
+          AC34: onex uninstall asks once and keeps ~/.onex; --all also removes ~/.onex and signs out; --dry-run
+          lists everything it would remove and removes nothing; it switches Claude Code delegation off first, then
+          stops the dashboard onex started, then removes onex and the uv the installer added, then removes the PATH
+          line the installer wrote; it never removes an onex, uv, Python or PATH line it did not install -- falsifier:
+          uv run --frozen pytest -q --no-cov tests/nodes/node_onex_uninstall_effect
 evidence_requirements:
   - kind: tests
     description: The package tests; the opt-in install check runs with ONEX_TEST_ONEX_WHEEL set.
@@ -196,6 +208,10 @@ context:
       - label: AC33
         criterion_hash: e062668996b297e95da3c1e361d217e9893c88a79e52902ef9cbdb931dc54421
         proposed_by: claude-c986ee6c
+    dod-omn25070-ac34-onex-uninstall:
+      - label: AC34
+        criterion_hash: cc49a5b5f0580a25a06fc0c64b692baf57d8df21da9d44c90c5be1fcbfd91df3
+        proposed_by: claude-a96f41d7
     dod-omn25070-live-criteria-pinned:
       - label: AC1
         criterion_hash: ebc61c6d64c8a8685fee131645945206b67d20faeddf751ccabe22e21053feb9
@@ -463,6 +479,21 @@ dod_evidence:
         cwd: ${OMNI_HOME}/omnimarket
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/unit/nodes/node_onex_setup_effect/test_tui_update_command_omn25070.py -q --no-cov
+        cwd: ${OMNI_HOME}/omnimarket
+      - check_type: test_passes
+        check_value: uv run --frozen pytest -q --no-cov tests/ci/test_omn25070_contract_matches_ticket_criteria.py
+        cwd: ${OMNI_HOME}/omnimarket
+  - id: dod-omn25070-ac34-onex-uninstall
+    description: 'AC34, onex uninstall (amendment 6), delivered in omnimarket#7536 and bound here once merged, as
+      the installer item said it would be. The first check runs the uninstall node''s tests (asks once, keeps or
+      removes ~/.onex as asked, --dry-run removes nothing, the order of steps, and never removing an onex, uv,
+      Python or PATH line it did not install); the second reads no drift between this pin and the live criterion.
+      This is a contract-only change binding tests that already pass on dev.'
+    source: manual
+    binds_ac: [AC34]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest -q --no-cov tests/nodes/node_onex_uninstall_effect
         cwd: ${OMNI_HOME}/omnimarket
       - check_type: test_passes
         check_value: uv run --frozen pytest -q --no-cov tests/ci/test_omn25070_contract_matches_ticket_criteria.py
