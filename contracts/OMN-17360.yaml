@@ -21,10 +21,10 @@ emergency_bypass:
   follow_up_ticket_id: ""
 dod_evidence:
   - id: "dod-omn17360-registry-resolved-attribution"
-    description: "The delegation write path resolves its tenant from the registry mirror: a fresh tenant outside the compiled map projects under its own identity, two tenants stay distinct, and an unprovisioned tenant writes no row. The cloud dev row-count readback is not claimed here."
+    description: "Binds AC1: this item fails at the merge base (the contract it reads is added here) and passes at the head, and runs the registry-resolved write tenant tests (fresh tenant projects under its own identity, two tenants stay distinct, an unprovisioned tenant writes no row). The cloud dev row-count readback is not claimed here."
     source: "manual"
+    binds_ac: ["AC1"]
     checks:
       - check_type: "test_passes"
-        check_value: "uv run pytest tests/test_omn16804_registry_resolved_write_tenant.py -q"
-        cwd: "${OMNI_HOME}/omnimarket"
-    binds_ac: ["AC1"]
+        check_value: "uv run pytest tests/ci/test_omn17360_ac_bindings.py tests/test_omn16804_registry_resolved_write_tenant.py -q -n 0 --no-cov -p no:cacheprovider"
+        cwd: "."
