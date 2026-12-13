@@ -17,10 +17,17 @@ from omnimarket.models.overlay_documents.model_delegation_check_probe_overlay im
 from omnimarket.nodes.node_host_installer_registry_units.handlers.handler_registry_units import (
     load_units,
 )
+from omnimarket.nodes.node_trigger_declaration_check_effect.handlers.handler_trigger_declaration_check import (
+    HandlerTriggerDeclarationCheck,
+)
+from omnimarket.nodes.node_trigger_declaration_check_effect.models.model_trigger_declaration_check import (
+    ModelTriggerCheckRequest,
+)
 
 pytestmark = pytest.mark.unit
 
-NODES = Path(__file__).resolve().parents[3] / "src" / "omnimarket" / "nodes"
+ROOT = Path(__file__).resolve().parents[3]
+NODES = ROOT / "src" / "omnimarket" / "nodes"
 
 
 def _load(path: Path) -> dict[str, Any]:
@@ -63,3 +70,21 @@ def test_the_beta_board_runs_as_a_step_of_the_scheduled_factory_floor_publish() 
     unit = load_units()["factory-floor-publish"]
     assert unit["schedule"]["start_interval"] == 300
     assert unit["module"] == "omnimarket.nodes.node_factory_floor_publish_effect"
+
+
+@pytest.mark.parametrize(
+    "node", ["node_launch_validity_compute", "node_cause_ticket_unresolved_effect"]
+)
+def test_a_request_topic_node_with_no_bus_producer_declares_its_on_demand_command(
+    node: str,
+) -> None:
+    contract_path = f"src/omnimarket/nodes/{node}/contract.yaml"
+    dispatch = _load(ROOT / contract_path)["runtime_dispatch"]
+    on_demand = ModelRuntimeDispatchTriggers.model_validate(dispatch).on_demand
+    assert on_demand is not None, f"{node} declares no runtime_dispatch.on_demand"
+    assert node in on_demand.command
+    assert on_demand.owner.strip()
+    result = HandlerTriggerDeclarationCheck().handle(
+        ModelTriggerCheckRequest(root=str(ROOT), contracts=(contract_path,))
+    )
+    assert result.findings == ()

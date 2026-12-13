@@ -37,6 +37,10 @@ handler_routing:
 terminal_event: onex.evt.omnimarket.cause-ticket-unresolved-settled.v1
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.cause-ticket-unresolved-settle-requested.v1
+  # No node publishes this request topic yet, so a person or a lane sends one request from a file and reads the result line.
+  on_demand:
+    command: uv run onex node node_cause_ticket_unresolved_effect --input <request.json> --output receipt
+    owner: OmniNode Platform Team
 descriptor:
   node_archetype: effect
   purity: effectful
