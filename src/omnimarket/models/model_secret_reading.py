@@ -109,6 +109,8 @@ class ModelExposureScan(BaseModel):
 
     surfaces: int = 0
     unreadable: tuple[str, ...] = ()
+    #: Declared-optional surfaces whose glob matched no file; named, never a failure.
+    unmatched_optional: tuple[str, ...] = ()
     exposures: tuple[str, ...] = ()
     dummy_found: bool = False
 
