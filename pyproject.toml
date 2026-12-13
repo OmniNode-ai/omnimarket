@@ -438,6 +438,7 @@ node_branch_claim_check_effect = "omnimarket.nodes.node_branch_claim_check_effec
 node_branch_deploy_command_effect = "omnimarket.nodes.node_branch_deploy_command_effect"
 node_branch_deploy_orchestrator = "omnimarket.nodes.node_branch_deploy_orchestrator"
 node_branch_deploy_probe_effect = "omnimarket.nodes.node_branch_deploy_probe_effect"
+node_branch_deploy_slot_effect = "omnimarket.nodes.node_branch_deploy_slot_effect"
 node_branch_protection_audit_effect = "omnimarket.nodes.node_branch_protection_audit_effect"
 node_branch_prune_effect = "omnimarket.nodes.node_branch_prune_effect"
 node_brief_compact_compute = "omnimarket.nodes.node_brief_compact_compute"
