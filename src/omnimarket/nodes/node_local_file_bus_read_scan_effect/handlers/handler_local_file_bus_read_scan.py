@@ -4,7 +4,7 @@
 
 Work moves onto the bus so any machine can pick it up. A source file that still reads or writes a local file where a bus
 read exists is listed as ``<category> <path>``, for four categories: the work ledger file, the exception queue file, the
-lane receipts directory and the dispatch queue file. The committed list (``baseline.txt`` beside the contract) is
+lane receipts directory and the dispatch queue file. The committed list (``ratchet.txt`` beside the contract) is
 shrink-only: a file not on it is refused, a listed file that no longer reads one must leave it, and the list may not grow
 past the merge base's copy.
 

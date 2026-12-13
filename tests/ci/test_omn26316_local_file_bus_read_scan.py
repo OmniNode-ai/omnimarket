@@ -31,7 +31,7 @@ pytestmark = [pytest.mark.unit]
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SCAN = "node_local_file_bus_read_scan_effect"
-BASELINE = REPO_ROOT / f"src/omnimarket/nodes/{SCAN}/baseline.txt"
+BASELINE = REPO_ROOT / f"src/omnimarket/nodes/{SCAN}/ratchet.txt"
 COMPLETED = "onex.evt.omnimarket.local-file-bus-read-scan-completed.v1"
 # The marker names are spelled in pieces so this file never matches the scan it tests.
 LEDGER_NAME = "ROLLING_WORK_" + "LEDGER"
@@ -120,7 +120,7 @@ def test_committed_list_equals_the_tree() -> None:
 
 def test_entry_point_refuses_an_added_file(tmp_path: Path) -> None:
     root = _tree(tmp_path, {"src/omnimarket/a.py": f"'{LEDGER_NAME}'\n"})
-    baseline = tmp_path / "baseline.txt"
+    baseline = tmp_path / "ratchet.txt"
     baseline.write_text("", encoding="utf-8")
     assert main(["check", "--root", str(root), "--baseline", str(baseline)]) == 1
     assert (

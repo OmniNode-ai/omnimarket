@@ -5,7 +5,7 @@
 # Node: NodeLocalFileBusReadScanEffect
 #
 # The local-file bus-read scan (OMN-26316, RULING 2026-12-09T22:06:48Z): work moves onto the bus. This effect takes the entries found
-# (source files that read or write a local file where a bus read exists), the committed list (baseline.txt) and the merge base's list:
+# (source files that read or write a local file where a bus read exists), the committed list (ratchet.txt) and the merge base's list:
 #
 #   handle(ModelLocalFileBusReadScanRequest) -> ModelLocalFileBusReadScanVerdict
 #

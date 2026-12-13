@@ -9,6 +9,7 @@ from pathlib import Path
 from uuid import uuid4
 
 import pytest
+import yaml
 from omnibase_infra.runtime.models.model_runtime_tick import ModelRuntimeTick
 
 from omnimarket.nodes.node_local_file_bus_read_scan_scheduled_effect.handlers.handler_local_file_bus_read_scan_scheduled import (
@@ -19,7 +20,7 @@ pytestmark = [pytest.mark.unit]
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 BASELINE = (
-    REPO_ROOT / "src/omnimarket/nodes/node_local_file_bus_read_scan_effect/baseline.txt"
+    REPO_ROOT / "src/omnimarket/nodes/node_local_file_bus_read_scan_effect/ratchet.txt"
 )
 # The marker name is spelled in pieces so this file never matches the scan it tests.
 LEDGER_NAME = "ROLLING_WORK_" + "LEDGER"
@@ -58,3 +59,15 @@ def test_golden_chain_scheduled_run_completes_on_the_committed_tree_and_fails_on
     assert bad is not None
     assert bad.outcome == "failed"
     assert "src/omnimarket/a.py" in bad.detail
+
+
+def test_scheduled_contract_publishes_the_schedule_run_event() -> None:
+    contract = yaml.safe_load(
+        (
+            REPO_ROOT
+            / "src/omnimarket/nodes/node_local_file_bus_read_scan_scheduled_effect/contract.yaml"
+        ).read_text(encoding="utf-8")
+    )
+    run_topic = "onex.evt.omnimarket.schedule-run.v1"
+    assert contract["terminal_event"] == run_topic
+    assert run_topic in contract["event_bus"]["publish_topics"]
