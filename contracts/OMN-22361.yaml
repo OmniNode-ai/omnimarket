@@ -38,6 +38,15 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_linear_snapshot_effect/test_page_cap_partial.py -q --no-cov --tb=line
     cwd: ${OMNI_HOME}/omnimarket
+- id: dod-omn22361-page-failure-keeps-yesterday
+  description: A page of the full read that fails, or a read cut at its page limit when an earlier file exists, keeps the last good file under today's name (typed status stale, within two days) and names the page that was not read in the reason; with no earlier file the result is failed and still names the page.
+  source: manual
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_linear_snapshot_effect/test_page_failure_keeps_yesterday.py -q --no-cov --tb=line
+    cwd: ${OMNI_HOME}/omnimarket
 - id: dod-omn22361-deploy-linear-snapshot-node
   description: 'Hosted source readback and runtime smoke with no Linear key, broker or lab route: read the handler at the checked-out revision through the GitHub contents API and require its bytes to match the handler exercised locally, then resolve node_linear_snapshot_effect through its onex.nodes entry point and write a snapshot from a fake two-issue Linear answer, requiring a written result with two issues and a JSON whose operator is the viewer id and whose issues carry the named fields.'
   source: manual
