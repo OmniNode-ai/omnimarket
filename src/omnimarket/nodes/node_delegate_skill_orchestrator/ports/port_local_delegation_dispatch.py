@@ -441,6 +441,7 @@ from omnimarket.nodes.node_llm_delegation_call_effect import (
     ModelLlmDelegationCallResult,
     current_call_observer,
     current_local_model_entry,
+    slot_receipt_fields,
 )
 from omnimarket.nodes.node_projection_delegation.handlers.handler_projection_delegation import (
     HandlerProjectionDelegation,
@@ -1128,6 +1129,8 @@ def _local_rung_attempt(
         "acceptance_reason": EnumDelegationAcceptanceReason.PROVIDER_CALL_FAILED.value,
         # OMN-22474: the key this call ran on; the handler keeps a customer key only.
         "secret_ref": result.secret_ref,
+        # OMN-27099: the key slots tried, by name (never a value).
+        **slot_receipt_fields(backend.credential_refs, result),
     }
 
 
@@ -3620,6 +3623,10 @@ class LocalDelegationDispatchPort:
                         "cost_usd": float(transport_result.actual_cost_usd),
                         # OMN-22474: the key this call ran on (customer keys only survive).
                         "secret_ref": transport_result.secret_ref,
+                        # OMN-27099: the key slots tried, by name (never a value).
+                        **slot_receipt_fields(
+                            backend.credential_refs, transport_result
+                        ),
                         # OMN-22224: the call's measured time (a timeout carries
                         # the time spent before the bound ended it).
                         "duration_ms": transport_result.latency_ms,
@@ -4098,6 +4105,8 @@ class LocalDelegationDispatchPort:
                     "cost_usd": float(result.actual_cost_usd),
                     # OMN-22474: the key this call ran on (customer keys only survive).
                     "secret_ref": result.secret_ref,
+                    # OMN-27099: the key slot that answered, by name (never a value).
+                    **slot_receipt_fields(backend.credential_refs, result),
                     # OMN-22224: the call's measured time.
                     "duration_ms": result.latency_ms,
                     # OMN-20717: whether this rung's cost was measured.
@@ -5737,6 +5746,7 @@ class LocalDelegationDispatchPort:
             # OMN-27099: ordered store key names and the wire protocol the
             # declaration names; both default to the single-key chat path.
             credential_refs=backend.credential_refs,
+            credential_workspace_ids=backend.credential_workspace_ids,
             inference_protocol=backend.inference_protocol,
             provider_request_options=provider_request_options,
             # OMN-13861: carry the backend's logical secret reference so the effect
