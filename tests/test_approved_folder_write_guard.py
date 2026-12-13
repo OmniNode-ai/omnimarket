@@ -11,7 +11,7 @@ import pytest
 import yaml
 from pydantic import SecretStr
 
-from omnimarket.handlers.handler_approved_folder_settings import (
+from omnimarket.models.model_approved_folder_settings import (
     ApprovedFolderSettingsUnavailableError,
     SettingStoreFolderSettings,
 )
@@ -179,9 +179,55 @@ def test_contracts_declare_topics_and_handler(node: str) -> None:
         files(f"omnimarket.nodes.{node}").joinpath("contract.yaml").read_text()
     )
     assert contract["name"] == node
-    assert contract["handler"]["module"].startswith(
-        f"omnimarket.nodes.{node}.handlers."
-    )
     assert contract["event_bus"]["subscribe_topics"]
     assert contract["event_bus"]["publish_topics"]
     assert contract["settings"]["folder"] == "agent-write-guard"
+
+
+WRITE_CHECKED_TOPIC = "onex.evt.omnimarket.write-path-checked.v1"
+STRAYS_DETECTED_TOPIC = "onex.evt.omnimarket.stray-files-detected.v1"
+
+
+@pytest.mark.parametrize(
+    ("node", "topic"),
+    [
+        ("node_approved_folder_write_guard_compute", WRITE_CHECKED_TOPIC),
+        ("node_stray_file_detector_effect", STRAYS_DETECTED_TOPIC),
+    ],
+)
+def test_contract_publishes_the_terminal_topic(node: str, topic: str) -> None:
+    contract = yaml.safe_load(
+        files(f"omnimarket.nodes.{node}").joinpath("contract.yaml").read_text()
+    )
+    assert topic in contract["event_bus"]["publish_topics"]
+    assert contract["terminal_event"] == topic
+
+
+@pytest.mark.parametrize(
+    "node",
+    ["node_approved_folder_write_guard_compute", "node_stray_file_detector_effect"],
+)
+def test_contract_routes_by_handler_routing(node: str) -> None:
+    contract = yaml.safe_load(
+        files(f"omnimarket.nodes.{node}").joinpath("contract.yaml").read_text()
+    )
+    assert "handler" not in contract
+    routing = contract["handler_routing"]
+    assert routing["routing_strategy"] == "operation_match"
+    assert routing["handlers"][0]["handler"]["module"].startswith(
+        f"omnimarket.nodes.{node}.handlers."
+    )
+
+
+def test_detector_declares_the_effects_runtime_profile() -> None:
+    contract = yaml.safe_load(
+        files("omnimarket.nodes.node_stray_file_detector_effect")
+        .joinpath("contract.yaml")
+        .read_text()
+    )
+    assert "effects" in contract["descriptor"]["runtime_profiles"]
+
+
+def test_handlers_build_with_no_arguments_for_auto_wiring() -> None:
+    assert HandlerWritePathGuard() is not None
+    assert HandlerStrayFileDetector() is not None

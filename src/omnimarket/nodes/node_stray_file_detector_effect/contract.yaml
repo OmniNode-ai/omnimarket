@@ -14,13 +14,16 @@ description: >-
   unreadable setting is reported in settings_error, never answered with an empty list.
 input_model: omnimarket.models.model_approved_folder_write.ModelStrayFileDetectRequest
 output_model: omnimarket.models.model_approved_folder_write.ModelStrayFileDetectResult
-handler:
-  module: omnimarket.nodes.node_stray_file_detector_effect.handlers.handler_stray_file_detector
-  class: HandlerStrayFileDetector
-  input_model: omnimarket.models.model_approved_folder_write.ModelStrayFileDetectRequest
-  output_model: omnimarket.models.model_approved_folder_write.ModelStrayFileDetectResult
-# HandlerStrayFileDetector takes the folder settings as a constructor parameter, so it runs through the node's own CLI.
+handler_routing:
+  routing_strategy: operation_match
+  handlers:
+    - operation: detect_stray_files
+      handler:
+        name: HandlerStrayFileDetector
+        module: omnimarket.nodes.node_stray_file_detector_effect.handlers.handler_stray_file_detector
+# HandlerStrayFileDetector defaults its folder settings to the settings store; the plugin hook also runs it through the node's own CLI.
 descriptor:
+  runtime_profiles: [effects]
   node_archetype: effect
   purity: impure
   idempotent: true

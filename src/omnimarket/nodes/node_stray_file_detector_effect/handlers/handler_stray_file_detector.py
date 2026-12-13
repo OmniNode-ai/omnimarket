@@ -7,9 +7,11 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from omnimarket.handlers.handler_approved_folder_settings import (
+from omnimarket.handlers.delegation_scenario_settings import SecretStoreSettingsReader
+from omnimarket.models.model_approved_folder_settings import (
     ApprovedFolderSettingsUnavailableError,
     ProtocolFolderSettings,
+    SettingStoreFolderSettings,
 )
 from omnimarket.models.model_approved_folder_write import (
     ModelStrayFileDetectRequest,
@@ -20,8 +22,10 @@ from omnimarket.models.model_approved_folder_write import (
 class HandlerStrayFileDetector:
     """``handle(ModelStrayFileDetectRequest) -> ModelStrayFileDetectResult``; both lists come from the injected settings."""
 
-    def __init__(self, folders: ProtocolFolderSettings) -> None:
-        self._folders = folders
+    def __init__(self, folders: ProtocolFolderSettings | None = None) -> None:
+        self._folders = folders or SettingStoreFolderSettings(
+            SecretStoreSettingsReader()
+        )
 
     def handle(
         self, request: ModelStrayFileDetectRequest

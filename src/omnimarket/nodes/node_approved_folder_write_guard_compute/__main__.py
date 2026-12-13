@@ -12,7 +12,7 @@ import sys
 from typing import Any
 
 from omnimarket.handlers.delegation_scenario_settings import SecretStoreSettingsReader
-from omnimarket.handlers.handler_approved_folder_settings import (
+from omnimarket.models.model_approved_folder_settings import (
     SettingStoreFolderSettings,
 )
 from omnimarket.models.model_approved_folder_write import ModelWritePathGuardRequest

@@ -6,9 +6,11 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from omnimarket.handlers.handler_approved_folder_settings import (
+from omnimarket.handlers.delegation_scenario_settings import SecretStoreSettingsReader
+from omnimarket.models.model_approved_folder_settings import (
     ApprovedFolderSettingsUnavailableError,
     ProtocolFolderSettings,
+    SettingStoreFolderSettings,
 )
 from omnimarket.models.model_approved_folder_write import (
     ModelWritePathGuardRequest,
@@ -21,8 +23,10 @@ RULING = "operator ruling 2026-12-10T14:20:16Z: agents write only into approved 
 class HandlerWritePathGuard:
     """``handle(ModelWritePathGuardRequest) -> ModelWritePathGuardResult``; the approved list is injected from the settings store."""
 
-    def __init__(self, folders: ProtocolFolderSettings) -> None:
-        self._folders = folders
+    def __init__(self, folders: ProtocolFolderSettings | None = None) -> None:
+        self._folders = folders or SettingStoreFolderSettings(
+            SecretStoreSettingsReader()
+        )
 
     def handle(self, request: ModelWritePathGuardRequest) -> ModelWritePathGuardResult:
         target = Path(request.path)

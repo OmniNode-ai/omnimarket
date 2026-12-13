@@ -14,14 +14,16 @@ description: >-
   folders are the approved_folders setting of the agent-write-guard folder of the settings store; an unreadable setting refuses.
 input_model: omnimarket.models.model_approved_folder_write.ModelWritePathGuardRequest
 output_model: omnimarket.models.model_approved_folder_write.ModelWritePathGuardResult
-handler:
-  module: omnimarket.nodes.node_approved_folder_write_guard_compute.handlers.handler_write_path_guard
-  class: HandlerWritePathGuard
-  input_model: omnimarket.models.model_approved_folder_write.ModelWritePathGuardRequest
-  output_model: omnimarket.models.model_approved_folder_write.ModelWritePathGuardResult
-# HandlerWritePathGuard takes the folder settings as a constructor parameter, so the plugin hook runs it through the node's
-# own CLI (python -m), not handler_routing.
+handler_routing:
+  routing_strategy: operation_match
+  handlers:
+    - operation: check_write_path
+      handler:
+        name: HandlerWritePathGuard
+        module: omnimarket.nodes.node_approved_folder_write_guard_compute.handlers.handler_write_path_guard
+# HandlerWritePathGuard defaults its folder settings to the settings store; the plugin hook also runs it through the node's own CLI.
 descriptor:
+  runtime_profiles: [main]
   node_archetype: compute
   purity: pure
   idempotent: true
