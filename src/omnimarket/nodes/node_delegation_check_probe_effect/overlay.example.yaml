@@ -30,3 +30,11 @@ fall_through:
 # The cloud dev check target (python -m omnimarket.nodes.node_delegation_check_probe_effect.runtime_delegation_check_probe_tick ... --check-target cloud_dev)
 # reads its own two store rows and never the lab's: delegation_check_gateway_cloud_dev (same shape as the gateway row, plus the
 # tenant's chosen_provider and chosen_model; an https address may omit the port) and delegation_check_responders_cloud_dev (cloud tiers only).
+# Where a check that turns red after green files its one top-priority ticket (absent: a red check writes its STATUS evidence only).
+# parent is the ticket the regression ticket is filed under, lane is the lane id the ticket node's write command carries, and state_file
+# is the file under the tick's state directory holding each check's last reading and open ticket. Synthetic values.
+regression_ticket:
+  parent: OMN-0
+  lane: delegation-check-probe
+  repo: omnimarket
+  state_file: regression-ticket-state.json
