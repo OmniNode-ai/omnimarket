@@ -284,3 +284,144 @@ def test_failing_control_a_request_that_answers_success_fails_every_case(
     assert "+control_read_completed" in result.assertions
     for case in INPUTS.cases:
         assert f"-case_{case.id}_refused" in result.assertions
+
+
+# -- a case the redeploying runtime never answered (2026-12-13 00:52Z and 01:52Z) -----------------------------------
+
+
+def _silent() -> ModelCorpusAnswer:
+    return ModelCorpusAnswer(
+        answered=False,
+        failed=False,
+        payload={},
+        reason="no terminal: timed out after 60 s waiting for a terminal (TimeoutError)",
+    )
+
+
+def _redeploy_handler(
+    tmp_path: Path,
+    request: CorpusRequest,
+    *,
+    responders: list[bool],
+    naps: list[float],
+) -> HandlerScenarioR9:
+    """The real handler with a responder probe that reads ``responders`` in turn and a sleep that records its naps."""
+    queue = list(responders)
+    handler = HandlerScenarioR9(
+        RUNTIME,
+        home=tmp_path,
+        environment={},
+        appender=[].append,
+        sink=InMemoryScenarioEventSink(),
+        terminal_topic=TERMINAL,
+        request=request,
+        control=_zero_totals,
+        clock=lambda: NOW,
+        responders_present=lambda: queue.pop(0) if len(queue) > 1 else queue[0],
+        sleep=naps.append,
+    )
+    return handler
+
+
+def test_a_case_with_no_terminal_is_published_again_once_the_runtime_is_back(
+    tmp_path: Path,
+) -> None:
+    attempts: list[str] = []
+    naps: list[float] = []
+
+    def request(
+        payload: Mapping[str, JsonValue], timeout_s: float
+    ) -> ModelCorpusAnswer:
+        case = _case_of(payload)
+        attempts.append(case.id)
+        if case.id == "E3" and attempts.count("E3") == 1:
+            return _silent()
+        assert timeout_s == INPUTS.wait_timeout_seconds
+        return _refusal(case)
+
+    handler = _redeploy_handler(
+        tmp_path, request, responders=[False, False, True], naps=naps
+    )
+    result = handler.handle(ModelScenarioR9RunCommand())
+
+    assert _failed(result.assertions) == [], result.detail
+    assert result.conclusion is EnumScenarioConclusion.SUCCESS
+    assert attempts.count("E3") == 2
+    assert all(attempts.count(case.id) == 1 for case in INPUTS.cases if case.id != "E3")
+    assert naps == [float(RUNTIME.dev_readiness.poll_seconds)] * 2  # type: ignore[union-attr]
+
+
+def test_known_bad_control_a_case_silent_twice_stays_red(tmp_path: Path) -> None:
+    attempts: list[str] = []
+
+    def request(
+        payload: Mapping[str, JsonValue], timeout_s: float
+    ) -> ModelCorpusAnswer:
+        case = _case_of(payload)
+        attempts.append(case.id)
+        return _silent() if case.id == "E3" else _refusal(case)
+
+    handler = _redeploy_handler(tmp_path, request, responders=[True], naps=[])
+    result = handler.handle(ModelScenarioR9RunCommand())
+
+    assert result.conclusion is EnumScenarioConclusion.FAILURE
+    assert attempts.count("E3") == 2
+    assert "-case_E3_refused" in result.assertions
+    assert "-case_E3_not_retryable" in result.assertions
+    assert "-case_E3_names_field" in result.assertions
+
+
+def test_known_bad_control_a_wrong_terminal_is_never_published_again(
+    tmp_path: Path,
+) -> None:
+    attempts: list[str] = []
+
+    def request(
+        payload: Mapping[str, JsonValue], timeout_s: float
+    ) -> ModelCorpusAnswer:
+        case = _case_of(payload)
+        attempts.append(case.id)
+        return _success_terminal() if case.id == "E1" else _refusal(case)
+
+    handler = _redeploy_handler(tmp_path, request, responders=[True], naps=[])
+    result = handler.handle(ModelScenarioR9RunCommand())
+
+    assert result.conclusion is EnumScenarioConclusion.FAILURE
+    assert attempts.count("E1") == 1
+
+
+def test_the_wait_for_responders_spends_one_case_wait_limit_in_the_whole_run(
+    tmp_path: Path,
+) -> None:
+    clock = [0.0]
+    naps: list[float] = []
+
+    def nap(seconds: float) -> None:
+        naps.append(seconds)
+        clock[0] += seconds
+
+    def request(
+        payload: Mapping[str, JsonValue], timeout_s: float
+    ) -> ModelCorpusAnswer:
+        del timeout_s
+        case = _case_of(payload)
+        return _silent() if case.id == "E3" else _refusal(case)
+
+    handler = HandlerScenarioR9(
+        RUNTIME,
+        home=tmp_path,
+        environment={},
+        appender=[].append,
+        sink=InMemoryScenarioEventSink(),
+        terminal_topic=TERMINAL,
+        request=request,
+        control=_zero_totals,
+        clock=lambda: NOW,
+        responders_present=lambda: False,
+        sleep=nap,
+        monotonic=lambda: clock[0],
+    )
+    result = handler.handle(ModelScenarioR9RunCommand())
+
+    assert result.conclusion is EnumScenarioConclusion.FAILURE
+    assert sum(naps) == INPUTS.wait_timeout_seconds
