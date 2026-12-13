@@ -1,0 +1,30 @@
+schema_version: "1.0.0"
+ticket_id: "OMN-17360"
+title: "A delegation's outcome is attributed to the tenant the registry resolves, not to a compiled map"
+summary: "Binds the repository-side proof of the delegation write path: the delegation projection resolves the write tenant from the registry mirror, a tenant outside the three-entry legacy map projects under its own identity, two tenants never collapse onto one, and an unprovisioned tenant writes no row. The cloud dev readback of a landed row still waits on the cloud dev writer login patch, which is not part of this change."
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-registry-resolved-write-tenant"
+    statement: "The delegation projection attributes each outcome row to the registry-resolved tenant, for any registered tenant."
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: a tenant provisioned only in the registry mirror projects a delegation row under its own identity -- falsifier: uv run pytest tests/test_omn16804_registry_resolved_write_tenant.py -k test_chain_fresh_tenant_delegation_projects_under_the_registry_tenant -q fails"
+evidence_requirements:
+  - kind: "tests"
+    description: "Registry-resolved tenant attribution, no collapse of two tenants, and no row for an unprovisioned tenant."
+    command: "env -u PYTHONPATH uv run pytest tests/test_omn16804_registry_resolved_write_tenant.py -q"
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn17360-registry-resolved-attribution"
+    description: "The delegation write path resolves its tenant from the registry mirror: a fresh tenant outside the compiled map projects under its own identity, two tenants stay distinct, and an unprovisioned tenant writes no row. The cloud dev row-count readback is not claimed here."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/test_omn16804_registry_resolved_write_tenant.py -q"
+        cwd: "${OMNI_HOME}/omnimarket"
+    binds_ac: ["AC1"]
