@@ -77,9 +77,8 @@ dod_evidence:
         check_value: "uv run pytest tests/unit/nodes/node_overlay_setting_set/test_setting_set_code_budget.py -q -n 0 --no-cov"
         cwd: "${OMNI_HOME}/omnimarket"
   - id: dod-omn21344-criteria-reaccept
-    description: "Retires the bindings of criteria the live ticket no longer carries and binds AC2 to the merged fix that stamps budget_source on the delegate-skill terminal. The check reads the handler source with grep, so it needs no test collection: the repo evidence gate carries the head's tests/conftest.py into the fix checkout, and that file imports a package the fix does not have, which made every pytest check exit 4 there. At the fix's parent the handler names no budget_source and the check exits 1; at the fix and at the head it exits 0."
+    description: "Retires the bindings of criteria the live ticket no longer carries. AC2 stays bound by dod-omn21344-ac2-terminal-budget-source, whose pytest file the repo evidence test requires of every binding. The check reads the handler source with grep, so it needs no test collection: the repo evidence gate carries the head's tests/conftest.py into the fix checkout, and that file imports a package the fix does not have, which made every pytest check exit 4 there. At the fix's parent the handler names no budget_source and the check exits 1; at the fix and at the head it exits 0."
     source: manual
-    binds_ac: ["AC2"]
     checks:
       - check_type: "command"
         check_value: "grep -q 'budget_source' src/omnimarket/nodes/node_delegate_skill_orchestrator/handlers/handler_delegate_skill.py"
