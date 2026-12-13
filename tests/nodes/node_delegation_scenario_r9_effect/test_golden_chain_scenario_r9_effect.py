@@ -348,7 +348,9 @@ def test_a_case_with_no_terminal_is_published_again_once_the_runtime_is_back(
     assert result.conclusion is EnumScenarioConclusion.SUCCESS
     assert attempts.count("E3") == 2
     assert all(attempts.count(case.id) == 1 for case in INPUTS.cases if case.id != "E3")
-    assert naps == [float(RUNTIME.dev_readiness.poll_seconds)] * 2  # type: ignore[union-attr]
+    readiness = RUNTIME.dev_readiness
+    assert readiness is not None
+    assert naps == [float(readiness.poll_seconds)] * 2
 
 
 def test_known_bad_control_a_case_silent_twice_stays_red(tmp_path: Path) -> None:
