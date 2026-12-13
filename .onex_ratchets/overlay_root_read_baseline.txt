@@ -532,6 +532,7 @@ src/omnimarket/nodes/node_onboarding_clean_vm_walk_effect/handlers/handler_walk_
 src/omnimarket/nodes/node_onboarding_clean_vm_walk_effect/tests/test_walk_reading.py
 src/omnimarket/nodes/node_oneoff_register_compute/overlay.py
 src/omnimarket/nodes/node_oneoff_register_compute/runtime_oneoff_register.py
+src/omnimarket/nodes/node_onex_sign_in_effect/handlers/sign_in_settings.py
 src/omnimarket/nodes/node_order_advance_effect/overlay.py
 src/omnimarket/nodes/node_order_advance_effect/tests/test_order_advance.py
 src/omnimarket/nodes/node_overlay_drift_compute/overlay.py
