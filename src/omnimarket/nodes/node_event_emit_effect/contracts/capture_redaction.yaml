@@ -769,12 +769,9 @@ topics:
       # message cap is 1 MiB, and 65,536 characters stay under it even at
       # six bytes per JSON-escaped character).
       chunk_chars: 65536
-      # Per content item, enforced by the producer before chunking: content
-      # beyond this is not published. The record says so (`truncated_field`
-      # true, `original_field` the full length), and the full text remains in
-      # the local session transcript, which the archive lanes keep
-      # (RULING rows 2026-09-25T11:20:55Z and 2026-09-25T11:28:54Z). 32 chunks.
-      max_content_chars: 2097152
+      # No per-item cap (OMN-24302, RULING 2026-12-06T22:19:23Z): the full
+      # payload is captured, so an item of any length is published as chunks.
+      # `truncated_field` stays false and `original_field` is the full length.
       truncated_field: truncated
       original_field: original_chars
 

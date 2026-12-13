@@ -45,3 +45,11 @@ dod_evidence:
       - check_type: command
         check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-24302 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_event_emit_effect/test_content_redact_before_emit_omn24062.py tests/unit/nodes/test_golden_chain_session_content_omn19550.py -q --no-cov
         cwd: .
+  - id: dod-omn24302-full-length-end-to-end
+    description: "A synthetic body of 300,000 characters and one beyond the old 2 MiB per-item cap cross the chunk plan, the routed transform and the projection fold with stored length equal to published length, no truncation flag and no redaction_state; the standing parity node names each way a stored copy is cut."
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/unit/nodes/test_content_full_length_end_to_end_omn24302.py tests/unit/nodes/test_content_length_parity_omn24302.py tests/unit/nodes/node_event_emit_effect/test_content_capture_omn19550.py -q --no-cov
+        cwd: .

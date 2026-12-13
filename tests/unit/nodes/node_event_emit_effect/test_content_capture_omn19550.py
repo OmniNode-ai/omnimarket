@@ -313,8 +313,8 @@ def test_content_size_policy_is_declared_in_the_contract() -> None:
     policy = _policy()
     assert policy is not None
     assert 0 < policy.chunk_chars <= 65536
-    assert policy.max_content_chars >= policy.chunk_chars
-    assert policy.max_content_chars % policy.chunk_chars == 0
+    # OMN-24302: the full payload is captured, so the topic declares no cap.
+    assert policy.max_content_chars is None
 
 
 @pytest.mark.unit
@@ -332,17 +332,16 @@ def test_content_size_policy_splits_into_ordered_chunks_sharing_one_hash() -> No
 
 
 @pytest.mark.unit
-def test_content_size_policy_marks_content_over_the_cap_truncated() -> None:
+def test_content_size_policy_publishes_a_long_item_whole() -> None:
+    """OMN-24302: no per-item cap, so a long item is chunked and never cut."""
     policy = _policy()
-    text = "x" * (policy.max_content_chars + 5)
+    text = "x" * (policy.chunk_chars * 40 + 5)
     plan = plan_content_chunks(text, CONTENT_TOPIC)
 
-    assert plan.truncated is True
+    assert plan.truncated is False
     assert plan.original_chars == len(text)
-    kept = "".join(plan.chunks)
-    assert len(kept) == policy.max_content_chars
-    # The hash covers what was kept, so a reader can verify a reassembly.
-    assert plan.content_sha256 == hashlib.sha256(kept.encode("utf-8")).hexdigest()
+    assert "".join(plan.chunks) == text
+    assert plan.content_sha256 == hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
 @pytest.mark.unit

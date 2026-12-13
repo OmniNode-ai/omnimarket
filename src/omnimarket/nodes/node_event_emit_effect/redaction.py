@@ -136,7 +136,7 @@ class ContentPolicy:
     """
 
     chunk_chars: int
-    max_content_chars: int
+    max_content_chars: int | None
     truncated_field: str
     original_field: str
 
@@ -488,15 +488,14 @@ def _parse_content_policy(
     cap = raw.get("max_content_chars")
     if (
         not isinstance(chunk, int)
-        or not isinstance(cap, int)
         or chunk < 1
-        or cap < chunk
+        or (cap is not None and (not isinstance(cap, int) or cap < chunk))
     ):
         raise MalformedRedactionContractError(
             source=str(source),
             detail=(
                 f"topic {topic!r} content_policy needs integer chunk_chars >= 1 "
-                "and max_content_chars >= chunk_chars"
+                "and, when present, max_content_chars >= chunk_chars"
             ),
         )
     names: dict[str, str] = {}
@@ -753,8 +752,9 @@ def plan_content_chunks(
 ) -> ContentPlan:
     """Split one (already scrubbed) content item per ``topic``'s content_policy.
 
-    Content beyond ``max_content_chars`` is not published: the plan says it was
-    cut and how long it was. ``content_sha256`` covers the published chunks
+    Content beyond ``max_content_chars``, when a topic declares one, is not
+    published: the plan says it was cut and how long it was. A topic that
+    declares none publishes every item whole. ``content_sha256`` covers the published chunks
     concatenated, so a reader can verify a reassembly. Empty content is one
     empty chunk, so an empty tool result is still a record rather than an
     absence.
@@ -768,12 +768,20 @@ def plan_content_chunks(
         raise ValueError(f"topic {topic!r} declares no content_policy")
     bound = policy.content_policy
     spans = reference_spans(text, contract)
-    kept = text[: _cut_outside_references(bound.max_content_chars, spans)]
+    # OMN-24302 (RULING 2026-12-06T22:19:23Z): no max_content_chars means the
+    # whole item is published, however long.
+    kept = (
+        text
+        if bound.max_content_chars is None
+        else text[: _cut_outside_references(bound.max_content_chars, spans)]
+    )
     chunks = _chunks_keeping_references(kept, bound.chunk_chars, spans)
     return ContentPlan(
         chunks=chunks,
         original_chars=len(text),
-        truncated=len(text) > bound.max_content_chars,
+        truncated=(
+            bound.max_content_chars is not None and len(text) > bound.max_content_chars
+        ),
         content_sha256=hashlib.sha256(kept.encode("utf-8")).hexdigest(),
     )
 

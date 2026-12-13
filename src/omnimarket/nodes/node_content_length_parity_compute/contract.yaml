@@ -1,0 +1,55 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_content_length_parity_compute
+contract_version:
+  major: 1
+  minor: 0
+  patch: 0
+node_type: compute
+node_version:
+  major: 1
+  minor: 0
+  patch: 0
+description: >
+  The standing check behind the full-payload ruling for captured session content. A scheduled caller publishes one
+  synthetic event with a long body and reads its stored rows back; this node compares the two lengths, the digests,
+  the truncation flag and the redaction state, and names every way the stored copy is not the published one.
+handler_routing:
+  routing_strategy: operation_match
+  handlers:
+  - operation: judge_content_length_parity
+    handler:
+      name: HandlerContentLengthParity
+      module: omnimarket.nodes.node_content_length_parity_compute.handlers.handler_content_length_parity
+    input_model: omnimarket.nodes.node_content_length_parity_compute.models.model_content_length_parity.ModelContentLengthParityRequest
+    output_model: omnimarket.nodes.node_content_length_parity_compute.models.model_content_length_parity.ModelContentLengthParityResult
+descriptor:
+  node_archetype: compute
+  purity: pure
+  idempotent: true
+  side_effects: []
+  runtime_profiles: [main]
+event_bus:
+  subscribe_topics:
+  - onex.cmd.omnimarket.content-length-parity-requested.v1
+  publish_topics:
+  - onex.evt.omnimarket.content-length-parity-judged.v1
+terminal_event: onex.evt.omnimarket.content-length-parity-judged.v1
+runtime_dispatch:
+  command_topic: onex.cmd.omnimarket.content-length-parity-requested.v1
+externally_consumed_topics:
+- onex.evt.omnimarket.content-length-parity-judged.v1
+# The runtime login reads the request topic and writes the verdict topic.
+broker_acl_grants:
+- principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+  grants:
+  - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.content-length-parity-requested.v1, operation: READ}
+  - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.content-length-parity-requested.v1, operation: DESCRIBE}
+  - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.content-length-parity-judged.v1, operation: WRITE}
+  - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.content-length-parity-judged.v1, operation: DESCRIBE}
+  - {resource_type: GROUP, pattern: PREFIXED, name: local.omnimarket.node_content_length_parity_compute.consume.v1., operation: READ}
+  - {resource_type: GROUP, pattern: PREFIXED, name: local.omnimarket.node_content_length_parity_compute.consume.v1., operation: DESCRIBE}
+metadata:
+  ticket: OMN-24302
+  transport_type: kafka
+lifecycle: experimental

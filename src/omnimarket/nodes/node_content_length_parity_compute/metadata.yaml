@@ -1,0 +1,29 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_content_length_parity_compute
+version: 0.1.0
+description: Compare a synthetic event's published and stored content length, digest, truncation flag and redaction state.
+omnibase_core_compat: '>=0.47.31,<0.48.0'
+entry_points:
+  onex.nodes:
+    node_content_length_parity_compute: omnimarket.nodes.node_content_length_parity_compute
+capabilities:
+  standalone: true
+  full_runtime: false
+  requires_network: false
+  requires_repo: false
+  requires_secrets: false
+  requires_docker: false
+  side_effect_class: none
+dependencies:
+- pydantic>=2.0
+license: MIT
+authors:
+- OmniNode Team
+tags:
+- compute
+- hook-events
+- session-content
+pack: operator_tooling
+display_name: Content Length Parity Compute
+node_role: compute

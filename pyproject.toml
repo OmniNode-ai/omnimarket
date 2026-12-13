@@ -561,6 +561,7 @@ node_consumer_group_guard_effect = "omnimarket.nodes.node_consumer_group_guard_e
 node_consumer_group_reap_effect = "omnimarket.nodes.node_consumer_group_reap_effect"
 node_consumer_group_state_reducer = "omnimarket.nodes.node_consumer_group_state_reducer"
 node_content_ingestion_effect = "omnimarket.nodes.node_content_ingestion_effect"
+node_content_length_parity_compute = "omnimarket.nodes.node_content_length_parity_compute"
 node_context_additive_latency_compute = "omnimarket.nodes.node_context_additive_latency_compute"
 node_context_artifact_resolver_compute = "omnimarket.nodes.node_context_artifact_resolver_compute"
 node_context_compaction_latency_compute = "omnimarket.nodes.node_context_compaction_latency_compute"
