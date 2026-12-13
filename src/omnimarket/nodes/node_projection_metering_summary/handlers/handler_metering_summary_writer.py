@@ -295,8 +295,19 @@ class MeteringSummaryProjectionWriter(BaseProjectionRunner):
             # are derived from the contract set omnibase_infra pins, so a new
             # declaration here fails auto-wiring until that pin carries it. The
             # fill runs on the writer's own adapter, the same tenant_projection_writer
-            # principal migration 102 grants on the table.
-            await refresh_shared_priced_models(self.db_for("metering_summary"))
+            # principal migration 102 grants on the table. A failed fill is
+            # logged and the refresh goes on, as on the fold path (_project):
+            # the view then reads the last filled table, and the metering
+            # summary never stalls on it (review of omnimarket#6629).
+            try:
+                await refresh_shared_priced_models(self.db_for("metering_summary"))
+            except Exception:
+                logger.error(
+                    "metering refresh %s: refresh_shared_priced_models failed; "
+                    "refresh proceeds without the fill",
+                    request.refresh_id,
+                    exc_info=True,
+                )
             result = await refresh_incrementally(
                 decision.request,
                 reads_for=self._reads_for,

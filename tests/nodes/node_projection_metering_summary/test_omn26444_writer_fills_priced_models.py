@@ -3,7 +3,9 @@
 """OMN-26444 (FILL-26444): the shared metering refresh fills savings_priced_models
 from the pricing manifest through the writer's own adapter, with no tenant,
 before it reads any run, so the shared savings view and the refresh read one
-manifest; a failed fill stops the refresh before anything is folded.
+manifest. A failed fill is logged and the refresh still folds and stores
+the same rows, as on the fold path, so a fill failure never stalls the
+metering summary (review of omnimarket#6629, 2026-12-13).
 
 The fold path (_project) also fills savings_priced_models before it folds any
 run, and a failed fill there is caught and logged without breaking the fold
@@ -138,12 +140,38 @@ def test_the_fill_runs_before_any_run_is_read() -> None:
     assert first_fill < first_records
 
 
-def test_a_failed_fill_stops_the_refresh_before_anything_is_read() -> None:
+def test_a_failed_fill_is_logged_and_the_refresh_goes_on(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A fill failure in _refresh is logged; the refresh still reads and folds."""
     store = FakeStore(fail_fill=True)
     writer = _writer(store)
-    with pytest.raises(RuntimeError, match="fill failed"):
-        asyncio.run(writer._refresh(_request()))
-    assert not any(s[0] in (RECORDS_SQL, VISIBLE_TENANTS_SQL) for s in store.statements)
+    with caplog.at_level(logging.ERROR):
+        result = asyncio.run(writer._refresh(_request()))
+    assert _fills(store), "positive control: the refresh tried the fill"
+    assert result["refresh_coalesced"] is False
+    assert any(s[0] == VISIBLE_TENANTS_SQL for s in store.statements), (
+        "the refresh must go on to read runs after a failed fill"
+    )
+    assert any(
+        "refresh_shared_priced_models failed" in r.message for r in caplog.records
+    ), "the fill failure must be logged"
+
+
+def test_a_failed_fill_leaves_the_refresh_statements_unchanged() -> None:
+    """The refresh sends the same non-fill statements whether the fill works or not."""
+
+    def run(fail_fill: bool) -> FakeStore:
+        store = FakeStore(fail_fill=fail_fill)
+        asyncio.run(_writer(store)._refresh(_request()))
+        return store
+
+    def rest(store: FakeStore) -> list[tuple[str, tuple[Any, ...], str | None]]:
+        return [s for s in store.statements if "savings_priced_models" not in s[0]]
+
+    filled, failed = run(False), run(True)
+    assert rest(filled), "positive control: the refresh read runs"
+    assert rest(failed) == rest(filled)
 
 
 _EMPTY_FOLD_RESULT = ModelMeteringSummaryFoldResult(rows=())

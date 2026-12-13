@@ -156,6 +156,25 @@ CASES: dict[str, tuple[uuid.UUID, list[dict]]] = {
         ],
     ),
 }
+# The unpriced count each case must reach, worked out from the rule (review of
+# omnimarket#6629, 2026-12-13): the view and the refresh agreeing is not enough,
+# since both reading 0 for a case that should count would pass equality alone.
+EXPECTED_UNPRICED: dict[str, int] = {
+    "null_cost_listed": 1,
+    "unlisted_zero": 1,
+    "free_positive": 1,
+    "upper_case_free_zero": 0,
+    "priced_positive": 0,
+    "no_tokens": 0,
+    "input_only_tokens": 1,
+    "output_only_tokens": 1,
+    "empty_model_name_falls_back_to_delegated_to": 0,
+    "returned_to_caller": 0,
+    "other_terminal_failure": 1,
+    "fixture": 0,
+    "experiment": 0,
+    "mixed": 2,
+}
 OTHER_TENANT = uuid.uuid4()
 OTHER_RUNS = [
     {"model": UNLISTED, "cost": Decimal("0")},
@@ -258,6 +277,13 @@ async def test_view_unpriced_equals_refresh_unknown_spend(case, store):
     view = await _view_count(store, tenant)
     refresh = await _refresh(tenant, store)
     assert view == refresh, f"case={case} view={view} refresh={refresh}"
+    assert view == EXPECTED_UNPRICED[case], (
+        f"case={case} view={view} expected={EXPECTED_UNPRICED[case]}"
+    )
+
+
+def test_every_case_has_an_expected_count() -> None:
+    assert set(EXPECTED_UNPRICED) == set(CASES)
 
 
 async def test_other_tenant_not_counted(store):
