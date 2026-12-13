@@ -68,6 +68,14 @@ descriptor:
 
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.house-routing-overlay-write.v1
+  # OMN-27413: the producer of the write command is the node's own operator publisher, run on demand: a declare or a
+  # retire is a deliberate house-tenant write, so no timer fires it.
+  external_trigger: >-
+    publish_house_overlay_command (module omnimarket.nodes.node_house_routing_overlay_effect.publish_house_overlay_command)
+    reads one declare or retire command as JSON and publishes it on the command topic.
+  on_demand:
+    command: uv run python -m omnimarket.nodes.node_house_routing_overlay_effect.publish_house_overlay_command --command <command-json> --bootstrap-servers <host:port>
+    owner: OmniNode Platform Team
   terminal_events:
     success: onex.evt.omnimarket.house-routing-overlay-written.v1
 

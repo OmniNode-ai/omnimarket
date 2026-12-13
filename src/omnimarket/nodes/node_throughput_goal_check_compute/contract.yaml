@@ -95,6 +95,13 @@ outputs:
 terminal_event: onex.evt.omnimarket.throughput-goal-check-completed.v1
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.throughput-goal-check-requested.v1
+  # OMN-27413: the schedule below fires check_throughput_goal only. check_goal_scope_stale (OMN-26522) and
+  # check_goal_ruling_admission are pure computes handed the overlay and ledger texts; the contract holds no schedule entry
+  # for them because the texts need file reads a compute does not make. Their caller is the hourly goal tick, which reads
+  # the texts and sends the command on the command topic; that tick is not a node contract in this repository.
+  external_trigger: >-
+    The hourly goal tick sends check_goal_scope_stale and check_goal_ruling_admission on the command topic with the
+    overlay and ledger texts it has read.
 # OMN-26316: the runtime tick is the only schedule the runtime dispatches. The throughput tick's
 # cadence is 600 s at offset 0; this window is the same interval at offset 60 s, after the tick
 # has read the facts this check folds.
