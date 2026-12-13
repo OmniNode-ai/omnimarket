@@ -21,10 +21,15 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
+from omnimarket.handlers.delegation_eval_read_binding import build_tenant_row_query
 from omnimarket.handlers.node_overlay_reader import NodeOverlayError
 from omnimarket.models.model_delegation_events_defect_scan import ModelDefectScanOverlay
 from omnimarket.nodes.node_delegation_events_defect_scan_effect.adapters.events_source import (
     SshPostgresDefectEventSource,
+)
+from omnimarket.nodes.node_delegation_events_defect_scan_effect.adapters.projection_events_source import (
+    ProjectionDefectEventSource,
+    ProjectionReaderUnconfiguredError,
 )
 from omnimarket.nodes.node_delegation_events_defect_scan_effect.handlers import (
     schedule as schedule_module,
@@ -41,10 +46,35 @@ from omnimarket.nodes.node_delegation_events_defect_scan_effect.overlay import (
     load_declared_overlay,
     load_scan_overlay,
 )
+from omnimarket.nodes.node_delegation_events_defect_scan_effect.protocols import (
+    ProtocolDefectEventSource,
+)
 from omnimarket.nodes.node_reading_writer_effect.adapters.ledger_adapters import (
     LedgerRouteError,
     build_appender,
 )
+from omnimarket.protocols.protocol_tenant_row_query import ProtocolTenantRowQuery
+
+
+def build_source(
+    overlay: ModelDefectScanEffectOverlay, environ: Mapping[str, str]
+) -> ProtocolDefectEventSource:
+    """The projection reader when the overlay sets a row limit (no ssh, no host key), else the ssh bootstrap route."""
+    limit = overlay.events_source.projection_row_limit
+    if limit is None:
+        return SshPostgresDefectEventSource(overlay.events_source, environ)
+
+    def open_reader() -> ProtocolTenantRowQuery:
+        try:
+            return build_tenant_row_query(None, environ)
+        except NodeOverlayError as exc:
+            raise ProjectionReaderUnconfiguredError(str(exc)) from exc
+
+    return ProjectionDefectEventSource(
+        open_reader,
+        limit,
+        lambda: datetime.now(UTC),
+    )
 
 
 def build_handler(
@@ -55,7 +85,7 @@ def build_handler(
 ) -> HandlerDelegationEventsDefectScanRun:
     return HandlerDelegationEventsDefectScanRun(
         scan_overlay=scan_overlay,
-        source=SshPostgresDefectEventSource(overlay.events_source, environ),
+        source=build_source(overlay, environ),
         appender=build_appender(overlay.ledger_append, scan_overlay.row_lane, environ)
         if write
         else None,
