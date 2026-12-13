@@ -1,0 +1,43 @@
+schema_version: 1.0.0
+ticket_id: OMN-27386
+title: The lab alarm scheduled effect runs the deploy agent dev-tag heartbeat condition, with its unit read, on the runtime tick
+summary: >-
+  The deploy agent unit alarm (node_lab_alarm dev_tag_heartbeat with its unit block) ran only from a host timer unit, so
+  the dev runtime never ran it. The lab alarm scheduled effect gains an optional dev_tag_heartbeat_probe schedule job in
+  its schedule overlay, run on its own interval on the runtime tick. This change declares one of the eight triggers of
+  the batch and does not carry the ticket's own acceptance criteria, which need a run line read after the deploy.
+is_seam_ticket: false
+delivers: []
+interface_change: false
+interfaces_touched: []
+requirements:
+- id: req-omn27386-triggers-declared
+  statement: Each merged change that read NOT RUNNING has a declared trigger on the dev runtime or a typed reason it has none.
+  acceptance:
+    - id: AC1
+      statement: 'AC1: each of the six changes reads RUN SEEN with a UTC run line on the dev runtime, or has a pull request declaring its trigger with lab proof of the exact head -- falsifier: ssh docker logs of omninode-runtime grep for the node name after the build, plus the lab receipt'
+evidence_requirements:
+- kind: tests
+  description: The scheduled heartbeat job tests and the lab alarm scheduled effect tests pass at the pushed head.
+  command: uv run --frozen pytest tests/nodes/node_lab_alarm_scheduled_effect -q --no-cov -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+- id: dod-omn27386-dev-tag-heartbeat-schedule-job
+  description: 'The schedule overlay declares dev_tag_heartbeat_probe, the job runs on its own interval beside the broker lag and restart jobs, needs a job id distinct from theirs, and never runs when undeclared. The new test file fails at the merge base (the overlay model refuses the field).'
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_lab_alarm_scheduled_effect/test_dev_tag_heartbeat_probe.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn27386-integration-proof
+  description: the heartbeat job tests run on a lab host at the pushed head; hosted CI cannot reach the lab, so only the local Done gate runs this unbound check
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --omnibase-path "$PWD" --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27386 --kind test -- uv run --frozen pytest tests/nodes/node_lab_alarm_scheduled_effect/test_dev_tag_heartbeat_probe.py -q --no-cov

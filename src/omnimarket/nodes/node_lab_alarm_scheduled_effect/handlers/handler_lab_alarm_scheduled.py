@@ -21,6 +21,7 @@ from omnibase_infra.runtime.models.model_runtime_tick import ModelRuntimeTick
 from omnimarket.handlers.lab_alarm_scheduled_tick import (
     ModelLabAlarmTickOutcome,
     run_container_restarts_probe_tick,
+    run_dev_tag_heartbeat_probe_tick,
     run_lab_alarm_tick,
 )
 from omnimarket.handlers.node_overlay_reader import (
@@ -37,6 +38,9 @@ from omnimarket.nodes.node_lab_alarm.handlers.handler_broker_lag import (
     HandlerBrokerLag,
 )
 from omnimarket.nodes.node_lab_alarm.overlay import ModelLabAlarmOverlay
+from omnimarket.nodes.node_lab_alarm.runtime_lab_alarm import (
+    build_dev_tag_heartbeat_handler,
+)
 from omnimarket.nodes.node_lab_alarm.runtime_lab_alarm import (
     build_handler as build_lab_alarm_handler,
 )
@@ -63,6 +67,9 @@ class HandlerLabAlarmScheduled:
         restarts_tick: Callable[
             ..., ModelLabAlarmTickOutcome
         ] = run_container_restarts_probe_tick,
+        heartbeat_tick: Callable[
+            ..., ModelLabAlarmTickOutcome
+        ] = run_dev_tag_heartbeat_probe_tick,
         environ: Mapping[str, str] | None = None,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
         build_handler: Callable[
@@ -75,6 +82,8 @@ class HandlerLabAlarmScheduled:
         self._tick = tick
         self._restarts_tick = restarts_tick
         self._restarts_gate: ScheduleGate | None = None
+        self._heartbeat_tick = heartbeat_tick
+        self._heartbeat_gate: ScheduleGate | None = None
         self._environ = environ
         self._clock = clock
         self._build_handler = build_handler
@@ -112,26 +121,44 @@ class HandlerLabAlarmScheduled:
         lag = self._run_due(
             request, overlay, self._gate, self._tick, self._build_handler
         )
-        if overlay.container_restarts_probe is None:
-            return lag
-        if self._restarts_gate is None:
-            self._restarts_gate = ScheduleGate(
-                NODE_NAME, declaration=overlay.container_restarts_probe
+        events: list[ModelScheduleRunEvent] = [] if lag is None else [lag]
+        if overlay.container_restarts_probe is not None:
+            if self._restarts_gate is None:
+                self._restarts_gate = ScheduleGate(
+                    NODE_NAME, declaration=overlay.container_restarts_probe
+                )
+            restarts = self._run_due(
+                request,
+                overlay,
+                self._restarts_gate,
+                self._restarts_tick,
+                build_container_restarts_handler,
             )
-        restarts = self._run_due(
-            request,
-            overlay,
-            self._restarts_gate,
-            self._restarts_tick,
-            build_container_restarts_handler,
-        )
-        if lag is None or restarts is None:
-            return lag or restarts
+            if restarts is not None:
+                events.append(restarts)
+        if overlay.dev_tag_heartbeat_probe is not None:
+            if self._heartbeat_gate is None:
+                self._heartbeat_gate = ScheduleGate(
+                    NODE_NAME, declaration=overlay.dev_tag_heartbeat_probe
+                )
+            heartbeat = self._run_due(
+                request,
+                overlay,
+                self._heartbeat_gate,
+                self._heartbeat_tick,
+                build_dev_tag_heartbeat_handler,
+            )
+            if heartbeat is not None:
+                events.append(heartbeat)
+        if not events:
+            return None
+        if len(events) == 1:
+            return events[0]
         return ModelHandlerOutput.for_effect(
             input_envelope_id=request.tick_id,
             correlation_id=request.correlation_id,
             handler_id=NODE_NAME,
-            events=(lag, restarts),
+            events=tuple(events),
         )
 
     def _run_due(

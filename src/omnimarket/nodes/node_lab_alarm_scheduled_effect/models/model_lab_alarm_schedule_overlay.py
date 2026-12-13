@@ -18,12 +18,20 @@ class ModelLabAlarmScheduleOverlay(ModelScheduleDeclaration):
 
     alarm_overlay_id: str = Field(min_length=1)
     container_restarts_probe: ModelScheduleDeclaration | None = None
+    # The deploy agent's dev-tag heartbeat condition, including its systemd unit read, on its own interval.
+    dev_tag_heartbeat_probe: ModelScheduleDeclaration | None = None
 
     @model_validator(mode="after")
     def _distinct_jobs(self) -> ModelLabAlarmScheduleOverlay:
-        probe = self.container_restarts_probe
-        if probe is not None and probe.job_id == self.job_id:
-            raise ValueError("the restart probe and broker lag need distinct job ids")
+        jobs = [
+            probe.job_id
+            for probe in (self.container_restarts_probe, self.dev_tag_heartbeat_probe)
+            if probe is not None
+        ]
+        if len({self.job_id, *jobs}) != len(jobs) + 1:
+            raise ValueError(
+                "the broker lag, the restart probe and the dev-tag heartbeat probe need distinct job ids"
+            )
         return self
 
 

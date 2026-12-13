@@ -30,6 +30,9 @@ from omnimarket.nodes.node_lab_alarm.handlers.handler_broker_lag import (
 from omnimarket.nodes.node_lab_alarm.handlers.handler_container_restarts import (
     HandlerContainerRestarts,
 )
+from omnimarket.nodes.node_lab_alarm.handlers.handler_dev_tag_heartbeat import (
+    HandlerDevTagHeartbeat,
+)
 from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm import (
     EnumBrokerLagOutcome,
     EnumLabAlarmFault,
@@ -39,8 +42,14 @@ from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_container_restarts i
     EnumContainerRestartsOutcome,
     ModelContainerRestartsCommand,
 )
+from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_dev_tag_heartbeat import (
+    EnumDevTagHeartbeatFault,
+    EnumDevTagHeartbeatOutcome,
+    ModelDevTagHeartbeatCommand,
+)
 from omnimarket.nodes.node_lab_alarm.overlay import (
     ModelContainerRestartsSettings,
+    ModelDevTagHeartbeatSettings,
     ModelLabAlarmOverlay,
 )
 
@@ -153,9 +162,53 @@ def run_container_restarts_probe_tick(
     )
 
 
+def run_dev_tag_heartbeat_probe_tick(
+    *,
+    alarm_overlay_id: str,
+    environ: Mapping[str, str] | None,
+    clock: Callable[[], datetime],
+    build_handler: Callable[
+        [ModelLabAlarmOverlay, ModelDevTagHeartbeatSettings, Callable[[], datetime]],
+        HandlerDevTagHeartbeat,
+    ],
+) -> ModelLabAlarmTickOutcome:
+    """Read the deploy agent's dev-tag heartbeat and its systemd unit once, delivering an alarm as the verb does."""
+    overlay = _load_alarm_overlay(alarm_overlay_id, environ)
+    settings = overlay.dev_tag_heartbeat
+    if settings is None:
+        return ModelLabAlarmTickOutcome(
+            True, "dev_tag_heartbeat settings are missing from the lab alarm overlay"
+        )
+    result = build_handler(overlay, settings, clock).handle(
+        ModelDevTagHeartbeatCommand(
+            correlation_id=f"lab-alarm-dev-tag-heartbeat-{clock():%Y%m%dT%H%M%SZ}",
+            write=True,
+            fault=EnumDevTagHeartbeatFault.NONE,
+        )
+    )
+    detail = (
+        f"dev_tag_heartbeat outcome={result.outcome.value} "
+        f"alarms={len(result.alarms)} reasons={','.join(result.reasons) or 'none'}"
+    )
+    logger.info(
+        "scheduled dev_tag_heartbeat probe outcome=%s alarms=%d correlation_id=%s",
+        result.outcome.value,
+        len(result.alarms),
+        result.correlation_id,
+    )
+    delivery_failed = (
+        "delivery-failed" in result.failure or "delivery-unavailable" in result.failure
+    )
+    return ModelLabAlarmTickOutcome(
+        delivery_failed or result.outcome is EnumDevTagHeartbeatOutcome.INDETERMINATE,
+        detail,
+    )
+
+
 __all__: list[str] = [
     "ModelLabAlarmTickOutcome",
     "NodeOverlayError",
     "run_container_restarts_probe_tick",
+    "run_dev_tag_heartbeat_probe_tick",
     "run_lab_alarm_tick",
 ]
