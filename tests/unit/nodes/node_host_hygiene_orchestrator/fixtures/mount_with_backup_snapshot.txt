@@ -1,0 +1,1 @@
+com.apple.TimeMachine.2026-12-12-061504.local@/dev/disk3s5 on /private/tmp/tm-snap-mount (apfs, local, read-only, journaled, nobrowse)

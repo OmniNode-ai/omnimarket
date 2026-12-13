@@ -1,0 +1,40 @@
+schema_version: 1.0.0
+ticket_id: OMN-26673
+title: Host hygiene thins Time Machine local snapshots on the Mac root volume
+summary: The host hygiene decision compute decides which local snapshots to delete from the listed snapshots, the root volume free percent and declared settings, and an effect run as a hygiene cleanup deletes them with tmutil, refusing on any parse error. This PR delivers the thinning step only; the ticket's own criteria are not proven by it.
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+delivers:
+- AC5
+requirements:
+- id: req-omn26673-local-snapshot-thinning
+  statement: A node-based scheduled cleanup thins Time Machine local snapshots by a pure decision over declared settings.
+  acceptance:
+  - id: AC5
+    statement: 'AC5: the decision keeps the newest N, never deletes a mounted snapshot, thins only under the declared free percent, and the effect refuses on any tmutil parse error -- falsifier: a parse error that still deletes'
+evidence_requirements:
+- kind: tests
+  description: Focused tests on recorded tmutil output.
+  command: uv run pytest tests/unit/nodes/node_host_hygiene_orchestrator/test_local_snapshot_thinning.py -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+- id: dod-omn26673-snapshot-thinning-tests
+  description: The thinning decision and effect tests pass on the recorded tmutil listing, including the refusal on a parse error with no delete issued and the mounted snapshot kept.
+  source: manual
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_host_hygiene_orchestrator/test_local_snapshot_thinning.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26673-integration-proof
+  description: On a lab host, at the pushed sha, the thinning tests run through the lab work unit. It binds no acceptance criterion; the Lab line of the PR carries the reading.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26673 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_host_hygiene_orchestrator/test_local_snapshot_thinning.py -q --no-cov -n 0 -p no:randomly

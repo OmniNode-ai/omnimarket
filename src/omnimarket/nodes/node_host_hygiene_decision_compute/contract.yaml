@@ -46,6 +46,12 @@ handler_routing:
       handler:
         name: "HandlerHostHygieneDecision"
         module: "omnimarket.nodes.node_host_hygiene_decision_compute.handlers.handler_host_hygiene_decision"
+    - operation: "decide_local_snapshot_thinning"
+      handler:
+        name: "HandlerLocalSnapshotThinning"
+        module: "omnimarket.nodes.node_host_hygiene_decision_compute.handlers.handler_local_snapshot_thinning"
+      input_model: "omnimarket.models.model_local_snapshot_thinning.ModelLocalSnapshotThinningRequest"
+      output_model: "omnimarket.models.model_local_snapshot_thinning.ModelLocalSnapshotThinningDecision"
 event_bus:
   subscribe_topics: []
   publish_topics: []
@@ -53,6 +59,7 @@ runtime_dispatch:
   external_trigger: "Direct Python invocation of the handler by node_host_hygiene_orchestrator with the decision request."
   callers:
     - path: src/omnimarket/nodes/node_host_hygiene_orchestrator/handlers/host_hygiene_run.py
+    - path: src/omnimarket/nodes/node_host_hygiene_orchestrator/handlers/handler_local_snapshot_thinning.py
 descriptor:
   runtime_profiles: []
   node_archetype: compute

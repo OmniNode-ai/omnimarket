@@ -31,8 +31,20 @@ cleanups:
     timeout_seconds: 1800
     kind: other
     argv: [uv, run, --frozen, python, -m, omnimarket.nodes.node_retention_cleanup, --files]
+  # Time Machine local snapshot thinning (Mac root volume): the keep count and the free-space bar are declared here, in argv, never in code.
+  - cleanup_id: local_snapshot_thinning
+    min_used_fraction: 0.80
+    min_interval_seconds: 21600
+    when_unread: skip
+    timeout_seconds: 1800
+    kind: other
+    argv: [uv, run, --frozen, python, -m, omnimarket.nodes.node_host_hygiene_orchestrator.handlers.handler_local_snapshot_thinning, --keep-newest, "2", --thin-below-free-percent, "20"]
 hosts:
   - name: example-host-a
     registry_root: /example/registry
     pressure_volume: /
     cleanup_ids: [docker_hygiene, file_retention]
+  - name: example-mac-studio
+    registry_root: /example/registry
+    pressure_volume: /
+    cleanup_ids: [local_snapshot_thinning]

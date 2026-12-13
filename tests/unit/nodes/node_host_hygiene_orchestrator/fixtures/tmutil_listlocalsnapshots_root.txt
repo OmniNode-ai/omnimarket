@@ -1,0 +1,6 @@
+Snapshots for volume group containing disk /:
+com.apple.TimeMachine.2026-12-10-040112.local
+com.apple.TimeMachine.2026-12-11-050233.local
+com.apple.TimeMachine.2026-12-12-061504.local
+com.apple.TimeMachine.2026-12-13-071122.local
+com.apple.TimeMachine.2026-12-13-091845.local
