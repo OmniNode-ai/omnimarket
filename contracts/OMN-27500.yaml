@@ -1,7 +1,7 @@
 schema_version: 1.0.0
 ticket_id: OMN-27500
 title: "The installed copy of the central test harness on the lab host is behind the lab's omnimarket, so every harness run reads receipts it cannot parse"
-summary: "One run of the central test harness service on h053 reads WORKING after its unit was reinstalled from the lab's omnimarket landing branch through the unit tree installer. It proves AC2 only: AC1 names the registry root by its lowercase directory name, which the public-repo hygiene gate refuses in a contract, so AC1 stays unbound. The units-list setter that carries the unit row merged earlier and stays as an unbound integration item."
+summary: "One run of the central test harness service on the lab host reads WORKING after its unit was reinstalled from the lab's omnimarket landing branch through the unit tree installer. It proves AC2 only: AC1 names the registry root by its lowercase directory name, which the public-repo hygiene gate refuses in a contract, so AC1 stays unbound. The units-list setter that carries the unit row merged earlier and stays as an unbound integration item."
 delivers: [AC2]
 is_seam_ticket: false
 interface_change: false
@@ -11,7 +11,7 @@ requirements:
     statement: After the reinstall one run of the central test harness service reads WORKING.
     acceptance:
       - id: AC2
-        statement: "AC2: after the reinstall, one run of the onex-central-test-harness service on h053 reads WORKING with a publish time inside the schedule interval -- falsifier: ssh h053 systemctl --user start onex-central-test-harness.service, then uv run python -m omnimarket.nodes.node_lab_test_harness_effect read exits 0"
+        statement: "AC2: after the reinstall, one run of the onex-central-test-harness service on the lab host reads WORKING with a publish time inside the schedule interval -- falsifier: systemctl --user start onex-central-test-harness.service, then uv run python -m omnimarket.nodes.node_lab_test_harness_effect read exits 0"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -19,7 +19,7 @@ emergency_bypass:
   follow_up_ticket_id: ""
 dod_evidence:
   - id: dod-omn27500-ac2-harness-reads-working
-    description: 'On h053 the harness reading is WORKING and the read exits 0. Run schedule-20261214T023957Z, started by systemctl --user start onex-central-test-harness.service, exited 0 and published a WORKING reading at 2026-12-14T02:41Z.'
+    description: 'On the lab host the harness reading is WORKING and the read exits 0. Run schedule-20261214T023957Z, started by systemctl --user start onex-central-test-harness.service, exited 0 and published a WORKING reading at 2026-12-14T02:41Z.'
     binds_ac: [AC2]
     source: manual
     execution_scope: local_done_gate
