@@ -1,0 +1,114 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+#
+# ONEX Node Contract
+# Node: NodeGatewayBatchPullEffect
+#
+# The read side of the HTTPS gateway, the twin of node_gateway_batch_ingest_effect. A customer's machine sends its token,
+# its own name and the cursor of the last page it finished; the door answers with the next records of that machine from
+# the event bus. The bus reader is the container's. The door keeps no record and no progress: the cursor is the progress.
+name: "node_gateway_batch_pull_effect"
+contract_name: "node_gateway_batch_pull_effect"
+node_name: "node_gateway_batch_pull_effect"
+node_type: "EFFECT_GENERIC"
+runtime_profiles:
+  - effects
+contract_version:
+  major: 1
+  minor: 0
+  patch: 0
+node_version: "0.1.0"
+lifecycle: experimental
+descriptor:
+  node_archetype: effect
+  purity: effectful
+  runtime_profiles:
+    - effects
+  idempotent: true
+description: >
+  Serves GET /v1/gateway/batch-pull on the runtime's HTTP port. Verifies the bearer token and binds the tenant exactly as
+  the batch ingest door does, refuses a runtime_id that has no live session for that tenant, then reads the declared
+  topics under the tenant's own prefix from the caller's cursor and returns only the records whose destination header
+  names that runtime_id. 200 carries records and next_cursor (an empty list when only other machines' records were
+  passed), 204 means nothing new before the wait lapsed. Delivery is at least once: the next call's cursor confirms.
+input_model:
+  name: "ModelBatchPullRequest"
+  module: "omnimarket.nodes.node_gateway_batch_pull_effect.models"
+  description: "One pull: the verified claims, the runtime id, the cursor, the record limit and the wait."
+event_bus:
+  version:
+    major: 1
+    minor: 0
+    patch: 0
+  # Nothing is subscribed: a subscription hands a record out once, to a group, and this door must give the same records
+  # for the same cursor again. It reads by position, through the reader below.
+  subscribe_topics: []
+  publish_topics: []
+externally_produced_topics: []
+# Served only by the runtime's http_mount below; the onex.nodes entry point in pyproject.toml is what the runtime's
+# discovery loads, so a machine's GET is the trigger and no bus topic starts it.
+runtime_dispatch:
+  callers:
+    - path: pyproject.toml
+handler:
+  name: HandlerGatewayBatchPull
+  module: omnimarket.nodes.node_gateway_batch_pull_effect.handlers.handler_gateway_batch_pull
+http_mount:
+  factory: "omnimarket.nodes.node_gateway_batch_pull_effect.asgi:create_app"
+  path_prefix: "/v1/gateway/batch-pull"
+  inject_dependencies: true
+  max_body_bytes: 0
+# The container's bus reader (registered by the bus_record_reader domain plugin over the bus the kernel built).
+dependencies:
+  - name: "bus_record_reader"
+    type: "protocol"
+    class_name: "ProtocolBusRecordReader"
+    module: "omnimarket.protocols.protocol_bus_record_reader"
+    description: "Reads the runtime's event bus from a position, with no consumer group."
+# Every setting has a default here, so the node needs no record of its own. Who may call (token verifier, tenant
+# registry, header rules) is the batch ingest door's record, read as it is.
+overlay:
+  node: node_gateway_batch_pull_effect
+  defaults:
+    # The commands the forwarder's contract declares inbound for a delegation, without the tenant prefix the door adds.
+    topics:
+      - "onex.cmd.omnibase-infra.delegation-request.v1"
+      - "onex.cmd.omnibase-infra.delegation-inference-request.v1"
+    # One event per attach, heartbeat and end of a machine's session, published by the gateway attach node.
+    session_topic: "onex.evt.omnibase-infra.gateway-session.v1"
+    # As long as an attach token may live, so a machine that only re-attaches is still seen.
+    attached_window_s: 900
+    max_records: 100
+    max_wait_s: 25
+    max_response_bytes: 4194304
+    max_cursor_chars: 6000
+    scan_records: 500
+    max_inflight_pulls: 256
+    max_inflight_pulls_per_tenant: 16
+config:
+  wire_topic_template: "tenant-{tenant_slug}.{canonical_topic}"
+  destination_header: "destination"
+# The dev runtime login reads the session topic. The tenant-prefixed topics the door reads belong to the tenant topic
+# provisioning in omnibase_infra, as the ones the batch ingest door writes do.
+broker_acl_grants:
+  - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnibase-infra.gateway-session.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnibase-infra.gateway-session.v1, operation: DESCRIBE}
+capabilities:
+  - name: "gateway_batch_pull_http"
+    description: "Serve the authenticated batch pull door on the runtime's port."
+  - name: "gateway_batch_pull_cursor"
+    description: "Answer a cursor from the bus alone, so the same cursor gives the same records after a restart."
+  - name: "gateway_batch_pull_isolation"
+    description: "Read only the verified tenant's topics, return only the records addressed to the calling machine, and refuse a machine that is not attached for that tenant."
+metadata:
+  description: "HTTPS batch pull door."
+  author: "OmniNode Team"
+  license: "MIT"
+  created: "2026-12-14"
+  ticket: "OMN-27601"
+  tags:
+    - "effect"
+    - "gateway"
+    - "http"
