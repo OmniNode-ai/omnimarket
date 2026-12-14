@@ -1,0 +1,125 @@
+{
+  "platform_system": "Darwin",
+  "platform_machine": "arm64",
+  "install_line": "curl -fsSL https://dev.omninode.ai/install.sh | bash",
+  "installed_version": "onex version 0.0.4",
+  "dry_run_left_onex_in_place": true,
+  "total_seconds": 106.02841708395863,
+  "steps": [
+    {
+      "name": "install",
+      "argv": [
+        "/bin/bash",
+        "-s"
+      ],
+      "returncode": 0,
+      "seconds": 63.03947654104559,
+      "stdout": "Installing onex version: 0.0.4\n############################## 100%\nSuccessfully added onex to $PATH in ~/.bash_profile\n\nONEX\n\nonex includes delegation to your own models, to start:\n\ncd <project>  # Open directory\nonex          # Sign in and start\n\nOpen a new terminal first so onex is on your PATH.\nFor more information visit https://dev.omninode.ai/docs\n",
+      "stderr": "",
+      "timed_out": false,
+      "install_line": "curl -fsSL https://dev.omninode.ai/install.sh | bash"
+    },
+    {
+      "name": "onex_version",
+      "argv": [
+        "$HOME/.local/bin/onex",
+        "--version"
+      ],
+      "returncode": 0,
+      "seconds": 0.527340208995156,
+      "stdout": "onex version 0.0.4\n",
+      "stderr": "",
+      "timed_out": false
+    },
+    {
+      "name": "store_test_sign_in",
+      "argv": [
+        "$HOME/.local/share/uv/tools/omninode-onex/bin/python",
+        "-c",
+        "<inline script: see tests/e2e/test_onex_install_recording_omn25070.py>",
+        "$HOME/.onex"
+      ],
+      "returncode": 0,
+      "seconds": 0.33366266696248204,
+      "stdout": "",
+      "stderr": "",
+      "timed_out": false
+    },
+    {
+      "name": "onex",
+      "argv": [
+        "$HOME/.local/bin/onex"
+      ],
+      "returncode": 0,
+      "seconds": 0.48147645802237093,
+      "stdout": "Usage: onex [OPTIONS] [COMMAND] [ARGS]...\n\n  onex: send coding tasks to the model that fits them.\n\n  Start: onex (opens the onex TUI) or onex setup.\n\n  Everyday:\n      onex delegate \"explain this regex\"   send one task to your models\n      onex models add <provider>           add a model\n      onex models test                     check that your models answer\n      onex doctor                          check this computer\n      onex --version                       show the version\n\n  For developers:\n      onex validate src/                   check onex compliance\n      onex info                            show the Python path and packages\n      onex --verbose health                show each health check in detail\n\n  -v, --verbose adds detail to validate, info and health.\n\nOptions:\n  --version      Show the version and exit.\n  -v, --verbose  Enable verbose output.\n  --help         Show this message and exit.\n\nCommands:\n  cloud       Delegate to the OmniNode platform with a dashboard API key.\n  dashboard   Start, stop or open your onex dashboard.\n  delegate    Send one task to your models and print the answer.\n  delegation  Claude Code delegation, for every folder you run claude in.\n  doctor      Run diagnostic checks on your onex environment.\n  health      Check health status of onex components.\n  info        Display information about onex.\n  init        Scaffold a new onex project directory, or write only the...\n  local       Manage this local onex deployment.\n  login       Sign in to OmniNode in your browser, or with a code over ssh.\n  logout      Sign out of OmniNode on this computer and at the sign-in...\n  metering    Read this install's own delegation metering and savings.\n  models      Set up the models delegation can use: Google Gemini,...\n  new         Scaffold new onex components.\n  node        Run a packaged onex node on the local runtime, resolved by...\n  plugins     Manage onex capability plugins; Claude bundles keep their...\n  secret      Manage the provider credentials this computer resolves...\n  settings    Show your signed-in account, environment and dashboard...\n  setup       Set up this computer for onex: the first command for a new...\n  skill       Dispatch a skill to its backing node and print one typed...\n  stack       The self-hosted stack that /docker starts.\n  tenant      Create a tenant and mint and revoke its gateway keys, over...\n  tui         Open the full-screen onex terminal UI.\n  uninstall   Remove onex; --all also removes settings, --dry-run shows...\n  update      Update onex in place; your settings and login stay.\n  validate    Validate onex compliance for directories.\n",
+      "stderr": "",
+      "timed_out": false
+    },
+    {
+      "name": "onex_update",
+      "argv": [
+        "$HOME/.local/bin/onex",
+        "update",
+        "--yes"
+      ],
+      "returncode": 0,
+      "seconds": 1.6310281669721007,
+      "stdout": "Version 0.0.4 already installed\n",
+      "stderr": "",
+      "timed_out": false
+    },
+    {
+      "name": "onex_tui_update",
+      "argv": [
+        "$HOME/.local/share/uv/tools/omninode-onex/bin/python",
+        "-c",
+        "<inline script: see tests/e2e/test_onex_install_recording_omn25070.py>"
+      ],
+      "returncode": 0,
+      "seconds": 10.625901459017769,
+      "stdout": "{\"asked\": false, \"wrote\": [\"\\u276f /update\", \"Version 0.0.4 already installed\"]}\n",
+      "stderr": "",
+      "timed_out": false
+    },
+    {
+      "name": "onex_uninstall_dry_run",
+      "argv": [
+        "$HOME/.local/bin/onex",
+        "uninstall",
+        "--dry-run"
+      ],
+      "returncode": 0,
+      "seconds": 0.6548013749998063,
+      "stdout": "Would remove:\n  onex 0.0.4              ~/.local/share/uv/tools/omninode-onex\n  uv (added by onex)      ~/.local/share/omninode/uv\n  PATH line               ~/.bash_profile\n\nNothing was removed. Run without --dry-run to remove.\n",
+      "stderr": "",
+      "timed_out": false
+    },
+    {
+      "name": "onex_uninstall",
+      "argv": [
+        "$HOME/.local/bin/onex",
+        "uninstall",
+        "--yes"
+      ],
+      "returncode": 0,
+      "seconds": 5.6535474169650115,
+      "stdout": "This removes onex 0.0.4 from this computer.\nYour settings and login in ~/.onex are kept.\n\nUninstalling onex\n\u25a0\u25a0\u25a0\u25a0\u25a0\u25a0\u25a0\u25a0\u25a0\u25a0\u25a0\u25a0\u25a0\u25a0\u25a0\u25a0\u25a0\u25a0\u25a0\u25a0\u25a0\u25a0\u25a0\u25a0\u25a0\u25a0\u25a0\u25a0\u25a0\u25a0 100%\n\nonex is uninstalled. To install again:\ncurl -fsSL https://dev.omninode.ai/install.sh | bash\n",
+      "stderr": "",
+      "timed_out": false
+    },
+    {
+      "name": "install_again",
+      "argv": [
+        "/bin/bash",
+        "-s"
+      ],
+      "returncode": 0,
+      "seconds": 23.081182790978346,
+      "stdout": "Installing onex version: 0.0.4\n############################## 100%\nSuccessfully added onex to $PATH in ~/.bash_profile\n\nONEX\n\nonex includes delegation to your own models, to start:\n\ncd <project>  # Open directory\nonex          # Sign in and start\n\nOpen a new terminal first so onex is on your PATH.\nFor more information visit https://dev.omninode.ai/docs\n",
+      "stderr": "",
+      "timed_out": false,
+      "install_line": "curl -fsSL https://dev.omninode.ai/install.sh | bash"
+    }
+  ]
+}
