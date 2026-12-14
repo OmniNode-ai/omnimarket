@@ -19,7 +19,9 @@ from zoneinfo import ZoneInfo
 import yaml
 from omnibase_infra.runtime.models.model_runtime_tick import ModelRuntimeTick
 
-from omnimarket.handlers.delegation_eval_read_binding import build_tenant_row_query
+from omnimarket.handlers.projection_read_binding_host_overlay import (
+    resolve_projection_read_binding,
+)
 from omnimarket.nodes.node_lane_mirror_refresh_scheduled_effect.adapters.projection_lane_receipt_reader import (
     ProjectionLaneReceiptReader,
 )
@@ -34,6 +36,7 @@ from omnimarket.nodes.node_lane_mirror_refresh_scheduled_effect.models.model_lan
 from omnimarket.nodes.node_lane_mirror_refresh_scheduled_effect.models.model_lane_refresh_tick_request import (
     ModelLaneRefreshDecisionRequest,
 )
+from omnimarket.projection.postgres_read_database import PostgresReadDatabaseAdapter
 from omnimarket.protocols.protocol_tenant_row_query import ProtocolTenantRowQuery
 
 _OK = (EnumReceiptState.GATED_OK, EnumReceiptState.NO_MOVE)
@@ -155,15 +158,26 @@ class HandlerLaneRefreshSchedule:
 DEFAULT_LANE_ID = "shared"
 
 
+class LaneReceiptBindingError(RuntimeError):
+    """The runtime has no projection read binding the receipts could be read through."""
+
+
+def open_projection_reader() -> ProtocolTenantRowQuery:
+    """A read-only reader over the database the projection read binding names (as node_projection_read_effect resolves it)."""
+    binding = resolve_projection_read_binding()
+    if binding is None:
+        raise LaneReceiptBindingError(
+            "lane refresh: this runtime has no projection read binding "
+            "(OMNIMARKET_PROJECTION_READ_BINDING_OVERLAY or a runtime projection overlay)"
+        )
+    return PostgresReadDatabaseAdapter(binding.resolve_database_url(), tenant_id=None)
+
+
 def _projection_receipts(lane_id: str) -> tuple[ModelLaneReceipt, ...]:
-    """The live binding: the tenant-bound read-only projection reader over the receipts table the contract names."""
-
-    def open_reader() -> ProtocolTenantRowQuery:
-        return build_tenant_row_query(None)
-
-    return ProjectionLaneReceiptReader(open_reader, load_schedule().receipts_table)(
-        lane_id
-    )
+    """The live binding: the projection read binding's reader over the receipts table the contract names."""
+    return ProjectionLaneReceiptReader(
+        open_projection_reader, load_schedule().receipts_table
+    )(lane_id)
 
 
 class HandlerLaneRefreshTick:
@@ -177,10 +191,23 @@ class HandlerLaneRefreshTick:
         schedule: ModelRefreshSchedule | None = None,
     ) -> None:
         self._lane_id = lane_id
-        self._read = read_receipts or _projection_receipts
-        self._decider = HandlerLaneRefreshSchedule(schedule)
+        if read_receipts is None:
+            # Refuse at registration a live binding that cannot open, instead of failing per tick.
+            if resolve_projection_read_binding() is None:
+                raise LaneReceiptBindingError(
+                    "lane refresh: this runtime has no projection read binding "
+                    "(OMNIMARKET_PROJECTION_READ_BINDING_OVERLAY or a runtime projection overlay)"
+                )
+            read_receipts = _projection_receipts
+        self._read = read_receipts
+        self._schedule = schedule or load_schedule()
+        self._decider = HandlerLaneRefreshSchedule(self._schedule)
 
     def handle(self, request: ModelRuntimeTick) -> ModelLaneRefreshCommand | None:
+        sch = self._schedule
+        local = request.now.astimezone(ZoneInfo(sch.timezone)).time()
+        if not sch.window_start <= local <= sch.window_end:
+            return None  # no refresh can be due outside the window: do not read
         decision = self._decider.handle(
             ModelLaneRefreshDecisionRequest(
                 lane_id=self._lane_id,
@@ -195,5 +222,7 @@ __all__: list[str] = [
     "DEFAULT_LANE_ID",
     "HandlerLaneRefreshSchedule",
     "HandlerLaneRefreshTick",
+    "LaneReceiptBindingError",
     "load_schedule",
+    "open_projection_reader",
 ]
