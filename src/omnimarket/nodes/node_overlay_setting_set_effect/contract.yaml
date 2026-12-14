@@ -215,6 +215,16 @@ settable_settings:
     path: units
     document_model: "omnimarket.nodes.node_unit_tree_install_effect.overlay:ModelUnitTreeInstallOverlay"
     first_document: {omni_root_env: OMNIBASE_PATH, units: []}
+  # OMN-27121: the host retention node's declared hosts (age classes, runner groups, uv cache rules, cold store). The node reads this
+  # document from the store when the process declares one, so a rule set here (a free-disk rule for a cache the file does not
+  # cover) is the next pass's rule with no deploy and no merge. The hosts list has required keys with no default, so the value is
+  # the whole list; a first set creates the record. A declared setting holds no secret: a host name, a path and a number.
+  - overlay_id: node_host_retention_effect
+    loader_asserted: false
+    key: hosts
+    path: hosts
+    document_model: "omnimarket.nodes.node_host_retention_effect.models.model_host_retention:ModelHostRetentionOverlay"
+    first_document: {}
   # OMN-26484: the age past which a held dev deploy command raises its alarm. The dev roll window gate reads its policy from this
   # overlay on every tick, so a value set here moves the alarm on the next tick; an unset value (null) switches the alarm off.
   - overlay_id: node_dev_roll_window_gate_effect
