@@ -471,3 +471,19 @@ dod_evidence:
         reason: The live ticket OMN-25070 no longer carries AC15; the item still runs its own checks.
         retired_by: q-p0c17drift-2000c
         retired_at: "2026-12-03T20:25:13Z"
+  - id: dod-omn25070-baseline-probe-rename-guard-clean
+    description: The omnimarket baseline probe node, renamed to node_baseline_probe_capture so a clean onex install no longer
+      meets two packages that both provide node_baseline_capture, passes the imperative contract guard without
+      an allowlist entry. Its contract declares the http and database transports its probes call, so the seven
+      renamed handler paths leave imperative-contract-allowlist.yaml instead of being added to it (the allowlist
+      only shrinks). The first check fails at the merge base, where the node does not exist under the new name; the
+      second fails on the pre-rename contract, which declares httpx and postgres, names the guard does not read.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest -q --no-cov -p no:randomly tests/unit/nodes/node_baseline_probe_capture/test_contract_declares_probe_transports.py
+        cwd: ${OMNI_HOME}/omnimarket
+      - check_type: test_passes
+        check_value: uv run --frozen pytest -q --no-cov -p no:randomly tests/ci/test_node_names_unique_across_packages_omn27213.py
+        cwd: ${OMNI_HOME}/omnimarket

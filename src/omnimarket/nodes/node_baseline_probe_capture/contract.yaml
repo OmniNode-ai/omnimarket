@@ -48,9 +48,9 @@ handler_routing:
         module: omnimarket.nodes.node_baseline_probe_capture.handlers.probes.probe_system_health
 
 metadata:
-  transport_type: httpx
-  additional_transports:
-    - postgres
+  transport_type:
+    - http
+    - database
 
 descriptor:
   node_archetype: compute
