@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""``onex work-ledger``: serve on the ledger host, send rows (OMN-20275), or request a PR handoff (OMN-20636)."""
+"""``onex work-ledger``: serve on a ledger host, send rows (OMN-20275), or request a PR handoff (OMN-20636)."""
 
 from __future__ import annotations
 
@@ -66,12 +66,14 @@ from omnimarket.nodes.node_work_ledger_append_effect import (
     ModelWorkLedgerAppendRequest,
 )
 from omnimarket.nodes.node_work_ledger_append_effect.adapters.database_flip import (
+    LEDGER_NAME,
     ServeModeFollower,
 )
 from omnimarket.nodes.node_work_ledger_append_effect.adapters.ledger_export import (
     export_command,
 )
 from omnimarket.nodes.node_work_ledger_append_effect.local_serve import (
+    database_serve_handler,
     local_serve_handler,
     take_serve_lock,
 )
@@ -99,12 +101,21 @@ work_ledger_group.add_command(export_command)
 @_with_bus_options
 @click.option("--host-name", required=True)
 @click.option(
-    "--ledger", required=True, type=click.Path(dir_okay=False, path_type=Path)
+    "--ledger",
+    type=click.Path(dir_okay=False, path_type=Path),
+    help="The ledger file of a serve that still has one.",
 )
 @click.option(
     "--append-command",
-    required=True,
     help="Shell-quoted argv prefix, including the ledger path.",
+)
+@click.option(
+    "--database-only",
+    is_flag=True,
+    help=(
+        "Serve the ledger from the database alone, with no ledger file. More than one host may serve this way: "
+        "the writers' commands are shared out between them and a host that dies is taken over (OMN-19609)."
+    ),
 )
 @click.option(
     "--writer-principal",
@@ -134,18 +145,32 @@ def serve_command(
     bus_lane: str | None,
     kafka_bootstrap: str | None,
     host_name: str,
-    ledger: Path,
-    append_command: str,
+    ledger: Path | None,
+    append_command: str | None,
+    database_only: bool,
     writer_principal: tuple[str, ...],
     operator_principal: str | None,
     operator_capture: bool,
 ) -> None:
-    """Serve commands using the local append command on the ledger host."""
+    """Serve append commands: on the database alone, or with a ledger file and its local append command."""
+    if database_only:
+        if ledger is not None or append_command is not None:
+            raise click.UsageError(
+                "--database-only serves no file: it takes neither --ledger nor --append-command"
+            )
+        if operator_capture and operator_principal is None:
+            raise click.UsageError(
+                "--operator-capture needs --operator-principal on a serve with no ledger file"
+            )
+    elif ledger is None or append_command is None:
+        raise click.UsageError(
+            "serve takes --ledger and --append-command, or --database-only"
+        )
     try:
-        argv = shlex.split(append_command)
+        argv = shlex.split(append_command or "")
     except ValueError as exc:
         raise click.UsageError(f"--append-command: {exc}") from exc
-    if not argv:
+    if not argv and not database_only:
         raise click.UsageError("--append-command must not be empty")
     if not writer_principal:
         raise click.UsageError(
@@ -163,11 +188,19 @@ def serve_command(
     # One serve process per ledger file: a second one (or an old one still
     # finishing after a rebalance) would let two check-then-append steps overlap
     # (model review, the ledger bus append model's REVIEW.md).
-    take_serve_lock(ledger)
-    append_runner = LocalLedgerAppendCommand(argv)
-    handler = local_serve_handler(
-        append_runner, ledger, host_name, writer_principal, operator_principal
-    )
+    # A serve with no file holds the same lock for this host: two on one host would share one group member's name.
+    state_dir = default_state_dir()
+    take_serve_lock(ledger or state_dir / "work-ledger-serve" / "database")
+    if ledger is None:
+        append_runner = None
+        handler = database_serve_handler(
+            host_name, writer_principal, operator_principal
+        )
+    else:
+        append_runner = LocalLedgerAppendCommand(argv)
+        handler = local_serve_handler(
+            append_runner, ledger, host_name, writer_principal, operator_principal
+        )
 
     async def main() -> None:
         stop = asyncio.Event()
@@ -193,16 +226,24 @@ def serve_command(
             writers = await follow_overlay_writers(host, handler, writer_principal)
             # OMN-19609 (RULING 2026-12-05T21:56:28Z): the settings store's work_ledger_serve_mode says
             # whether accepted rows land on the file or the database alone; the serve follows it, from before its first command.
-            mode = ServeModeFollower(handler, ledger_name=ledger.name, ledger=ledger)
+            # A serve with no file starts on the database and stays there.
+            mode = ServeModeFollower(
+                handler,
+                ledger_name=ledger.name if ledger else LEDGER_NAME,
+                ledger=ledger,
+                database_only=database_only,
+            )
             mode.start()
             await host.start()
             # OMN-20275: retake the subscriptions when the broker drops the group; degraded and alarmed.
             watch = ConsumeWatch(
                 host,
-                readiness_probe(opened, lambda: host.serving_topics),
+                readiness_probe(
+                    opened, lambda: host.serving_topics, shared_groups=database_only
+                ),
                 load_consume_watch_policy(),
                 host_name=host_name,
-                state_dir=default_state_dir(),
+                state_dir=state_dir,
             )
             watch.start()
             # OMN-20905 (RULING 2026-10-10T22:40:43Z): the operator capture runs beside the
