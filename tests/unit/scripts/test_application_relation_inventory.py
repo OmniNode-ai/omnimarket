@@ -940,7 +940,8 @@ def test_retained_live_census_gap_fails_closed() -> None:
     # ledger_line_citation service ownership = 163; +3 for OMN-23776's
     # hand-edit alarm tables = 166.
     # +1 for OMN-26444's savings_priced_models, declared with its CREATE in the same change = 167.
-    assert census["source_declared_tables"] == 167
+    # +1 for OMN-26623's projection_delegation_quality_weekly view, declared with its CREATE in the same change = 168.
+    assert census["source_declared_tables"] == 168
     # 27 as of OMN-15631. This figure is arithmetic, not an observation:
     # the generator computes max(0, 86 - source_created_tables), so each
     # newly source-created table (tenant_inference_credentials, then
