@@ -19,6 +19,7 @@ from omnimarket.nodes.node_host_drift_owner_dispatch_effect.adapters.inmemory_ad
     InMemoryLiveLanes,
 )
 from omnimarket.nodes.node_host_drift_owner_dispatch_effect.adapters.runtime_adapters import (
+    CommandParkNotice,
     FileDispatchRecord,
     FileDriftOpenItems,
     LaneBriefPreparer,
@@ -129,6 +130,9 @@ def _build_runtime(
         runner_path=runner_path,
         claude_dir=claude_dir,
         clock=clock,
+        notices=CommandParkNotice(
+            overlay.park_notice_command, overlay.live_lanes.timeout_seconds, clock
+        ),
     )
 
 
