@@ -345,6 +345,19 @@ def test_the_rollback_writes_the_missing_rows_and_gives_the_sequence_back(
     assert host.judge.calls == 1
 
 
+def test_a_setting_that_goes_missing_keeps_the_database(host: _Host) -> None:
+    _flipped(host)
+    (host.root / "settings" / SERVE_MODE_OVERLAY_ID / "overlay.yaml").unlink()
+
+    assert host.follower.apply_once() == ""
+    host.start()
+    assert host.follower.apply_once() == "resumed on the database"
+    assert host.follower.apply_once() == ""
+
+    assert host.serve.mode is EnumLedgerAppendMode.BUS
+    assert read_export_watermark(host.ledger) == 1
+
+
 def test_a_rollback_with_the_database_down_is_refused(host: _Host) -> None:
     _flipped(host)
     host.table.down = True

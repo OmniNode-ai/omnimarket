@@ -8,9 +8,10 @@ rows are stored in ``work_ledger_rows`` with the next ``ledger_seq`` and their s
 under the ledger's advisory lock, through the projection's own persistence. Nothing appends to the file.
 
 THE SWITCH. ``append_mode`` of the ``work_ledger_serve_mode`` overlay, held in the settings store and
-read from its host snapshot under ``ONEX_SKILL_OVERLAY_ROOTS``. No record means ``file``, the serve as
-it was. The serve reads it at start and follows it; a change to ``bus`` runs the fenced handover, a
-change back to ``file`` the rollback.
+read from its host snapshot under ``ONEX_SKILL_OVERLAY_ROOTS``. The serve reads it at start and follows
+it; a change to ``bus`` runs the fenced handover, a change back to ``file`` the rollback. No record keeps
+the serve where it is: on the file before the handover, on the database after it, so a setting that goes
+missing never starts a rollback.
 
 THE HANDOVER. After the in-flight file appends drain, every row of the live file must be in the
 database (the file judge's rows reach it through the emit journal, a few seconds behind). The handover
@@ -614,6 +615,7 @@ class ServeModeFollower:
         if (
             wanted.append_mode is EnumLedgerAppendMode.FILE
             and current is EnumLedgerAppendMode.BUS
+            and "append_mode" in wanted.model_fields_set  # said, not a default
         ):
             back = self._handler.rollback_to_file(
                 self._drain_timeout_s, restore=self._exporter().hand_back
