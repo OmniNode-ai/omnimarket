@@ -45,6 +45,7 @@ from omnimarket.nodes.node_secret_reading_effect.protocols import (
 
 CONTRACT = Path(__file__).resolve().parents[1] / "contract.yaml"
 _ROW_TYPE = "STATUS"
+_UNREADABLE_NAMED = 5
 _ROW_SOURCE_CELL = "src=secret-reading"
 
 
@@ -251,6 +252,8 @@ class HandlerSecretReading:
             + (",".join(f"{p.consumer}:{p.outcome.value}" for p in failed) or "none"),
             f"surfaces={result.scan.surfaces}",
             f"exposures={len(result.scan.exposures)}",
+            "unreadable="
+            + (_clean(",".join(result.scan.unreadable[:_UNREADABLE_NAMED])) or "none"),
             f"planted_dummy={'found' if result.scan.dummy_found else 'missed'}",
             f"open_exposures={result.open_exposures}",
             f"backend={self._overlay.store.backend_name}",
