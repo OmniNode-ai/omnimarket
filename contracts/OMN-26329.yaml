@@ -2,6 +2,7 @@ schema_version: 1.0.0
 ticket_id: OMN-26329
 title: "Ledger-file census group 1: its 13 src files read the work ledger through the bus or are deleted, and their census rows are lowered"
 summary: "The files of group 1 of the omnimarket ledger-file census move their ledger readers and writers to the bus (the paged read of the work ledger reader node and the bus append command) or stay listed with a written reason; each cleared file's census row is dropped with the census node's --lower."
+delivers: [AC2]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -63,6 +64,14 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run pytest tests/nodes/node_host_installer_registry_units/test_alarm_config_omn22778.py tests/unit/nodes/node_work_ledger_file_census_effect/test_group1_omn26329.py -q --no-cov -p no:cacheprovider
+        cwd: .
+  - id: dod-omn26329-ac2-friction-fixture
+    description: "AC2: the recorded friction rollup fixture names its two sources by neutral labels, not by the ledger file's name, so it holds no counted hit and has no ratchet row; the parity test still reproduces every cell. At the merge base the fixture holds three counted hits and a row, so the cases fail."
+    source: manual
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest src/omnimarket/nodes/node_friction_rollup_compute/tests/test_parity_recorded_day.py tests/unit/nodes/node_work_ledger_file_census_effect/test_group1_omn26329.py -q --no-cov -p no:cacheprovider -k "recorded_day or cleared"
         cwd: .
   - id: dod-omn26329-integration-proof
     description: "Run the focused node tests of the cleared files on a lab host at the pushed revision. This local completion proof carries no hosted AC bindings."

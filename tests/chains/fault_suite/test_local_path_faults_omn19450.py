@@ -115,11 +115,15 @@ async def _run_fault(
             stub.completion_status = 401
         elif fault == "quota":
             stub.completion_status = 429
+            # Amended 2026-12-07 (OMN-26620, Amendment 23 item 5, AC117): OpenAI's
+            # insufficient_quota is a no-credit BILLING refusal by its own docs, not
+            # a throttle, so the throttle fault sends OpenAI's documented rate-limit
+            # body (developers.openai.com/api/docs/guides/error-codes).
             stub.completion_error_body = {
                 "error": {
-                    "message": "rate limit exceeded: quota exceeded",
-                    "type": "insufficient_quota",
-                    "code": 429,
+                    "message": "Rate limit reached for requests",
+                    "type": "requests",
+                    "code": "rate_limit_exceeded",
                 }
             }
         elif fault == "timeout":

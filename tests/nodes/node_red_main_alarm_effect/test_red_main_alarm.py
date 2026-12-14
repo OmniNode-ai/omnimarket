@@ -75,6 +75,7 @@ from omnimarket.nodes.node_work_ledger_append_effect import (
     HandlerWorkLedgerAppendEffect,
 )
 from omnimarket.nodes.node_work_ledger_append_effect.adapters import (
+    InMemoryBusLedgerJudge,
     InMemoryBusLedgerStore,
 )
 from omnimarket.nodes.node_work_ledger_append_effect.handlers import LedgerFlipFence
@@ -437,6 +438,7 @@ async def test_red_main_alarm_writer_accepts_the_pair_and_rejects_changed_replay
                 host_name="lab",
                 fence=LedgerFlipFence(EnumLedgerAppendMode.BUS),
                 bus_store=self.store,
+                bus_judge=InMemoryBusLedgerJudge(),
             )
 
         async def append(

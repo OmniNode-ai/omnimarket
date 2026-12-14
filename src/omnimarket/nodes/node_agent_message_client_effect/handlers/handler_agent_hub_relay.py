@@ -1,0 +1,198 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+"""One pass of the Agent Hub relay pilot (OMN-26583): room to topic, then topic to room.
+
+Room to topic: a room message after the saved cursor that mentions ``@<relay handle>`` and was not
+posted by the relay is sent to ``bus_to`` on ``thread`` as ``bus_sender``, the one registered relay
+sender. The room handle goes into the text as ``[agent-hub #<channel> @<handle> seq=<n>]``; the hub
+does not prove who a handle is, so the relay never sends as that handle.
+
+Topic to room: a message addressed to ``bus_sender`` on ``thread`` from a sender on ``bus_peers`` is
+posted into the channel under the relay handle, prefixed ``[onex bus from=<sender> id=<id>]``. A
+sender that is not on the peer list is counted and left in the topic. The read already drops records
+whose sender proof fails (``rejections``); the peer list keeps the relay to registered senders.
+
+The first pass relays nothing: it starts the room cursor at the room's latest message and the topic
+cursor at now, so history is never replayed into either side.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Callable
+from datetime import UTC, datetime
+
+from omnimarket.nodes.node_agent_message_client_effect.models.model_agent_hub_relay import (
+    ModelAgentHubRelayConfig,
+    ModelAgentHubRelayReport,
+    ModelAgentHubRelayRequest,
+    ModelAgentHubRelayState,
+    ModelAgentHubRoomMessage,
+)
+from omnimarket.nodes.node_agent_message_client_effect.models.model_agent_message_request import (
+    ModelAgentMessageReadRequest,
+    ModelAgentMessageSendRequest,
+)
+from omnimarket.nodes.node_agent_message_client_effect.ports.protocol_agent_hub_room import (
+    ProtocolAgentHubRoom,
+)
+from omnimarket.nodes.node_agent_message_client_effect.runtime import (
+    AgentMessageRuntime,
+    caller_identity,
+)
+
+_HANDLE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,47}$")
+_READ_LIMIT = 200
+_KEEP_IDS = 500
+
+
+class AgentHubRelayRefusalError(ValueError):
+    """A relay setting the caller must fix; nothing was read or sent."""
+
+    exit_code = 2
+
+
+def _utc_now() -> datetime:
+    return datetime.now(UTC)
+
+
+def _mentions(body: str, handle: str) -> bool:
+    return re.search(rf"(?<![\w-])@{re.escape(handle)}(?![\w-])", body) is not None
+
+
+def room_to_bus_text(message: ModelAgentHubRoomMessage) -> str:
+    return f"[agent-hub #{message.channel} @{message.sender} seq={message.seq}] {message.body}"
+
+
+def bus_to_room_text(sender: str, message_id: str, text: str) -> str:
+    return f"[onex bus from={sender} id={message_id[:12]}] {text}"
+
+
+class HandlerAgentHubRelay:
+    """Relay one pass between an Agent Hub room channel and the agent message topic."""
+
+    def __init__(
+        self,
+        room: ProtocolAgentHubRoom | None = None,
+        runtime: AgentMessageRuntime | None = None,
+        clock: Callable[[], datetime] = _utc_now,
+    ) -> None:
+        self._room_or_none = room
+        self._runtime_or_none = runtime
+        self._clock = clock
+
+    @property
+    def _room(self) -> ProtocolAgentHubRoom:
+        if self._room_or_none is None:
+            raise RuntimeError("HandlerAgentHubRelay was built without a room")
+        return self._room_or_none
+
+    @property
+    def _runtime(self) -> AgentMessageRuntime:
+        if self._runtime_or_none is None:
+            raise RuntimeError("HandlerAgentHubRelay was built without a runtime")
+        return self._runtime_or_none
+
+    def _checked(self, config: ModelAgentHubRelayConfig) -> ModelAgentHubRelayConfig:
+        sender = config.bus_sender.strip() or caller_identity(self._runtime.environ)
+        if not sender:
+            raise AgentHubRelayRefusalError(
+                "the relay sender is unset: pass --bus-sender or set $ONEX_LANE to the registered relay sender"
+            )
+        if not config.bus_to.strip():
+            raise AgentHubRelayRefusalError(
+                "--bus-to names the lane the room's messages go to"
+            )
+        if not config.thread.strip():
+            raise AgentHubRelayRefusalError("--thread names the relay's conversation")
+        if not _HANDLE.match(config.relay_handle):
+            raise AgentHubRelayRefusalError(
+                f"{config.relay_handle!r} is not a room handle (lowercase letters, digits, - and _)"
+            )
+        peers = tuple(p.strip() for p in config.bus_peers if p.strip()) or (
+            config.bus_to.strip(),
+        )
+        return config.model_copy(
+            update={
+                "bus_sender": sender,
+                "bus_to": config.bus_to.strip(),
+                "thread": config.thread.strip(),
+                "bus_peers": peers,
+            }
+        )
+
+    def handle(self, request: ModelAgentHubRelayRequest) -> ModelAgentHubRelayReport:
+        return self.relay_once(request.config, request.state)
+
+    def relay_once(
+        self, config: ModelAgentHubRelayConfig, state: ModelAgentHubRelayState
+    ) -> ModelAgentHubRelayReport:
+        cfg = self._checked(config)
+        room_seq, room_to_bus = self._room_to_bus(cfg, state.room_seq)
+        bus_since = state.bus_since or self._clock()
+        result = self._runtime.read(
+            ModelAgentMessageReadRequest(
+                to=cfg.bus_sender,
+                thread=cfg.thread,
+                since=bus_since.isoformat(),
+                limit=_READ_LIMIT,
+            )
+        )
+        relayed = list(state.relayed_bus_ids)
+        bus_to_room: list[int] = []
+        skipped: list[str] = []
+        for message in result.messages:
+            bus_since = max(bus_since, message.sent_at)
+            if message.message_id in relayed or message.sender == cfg.bus_sender:
+                continue
+            if message.sender not in cfg.bus_peers:
+                skipped.append(message.sender)
+                continue
+            seq = self._room.post(
+                cfg.channel,
+                cfg.relay_handle,
+                bus_to_room_text(message.sender, message.message_id, message.text),
+            )
+            bus_to_room.append(seq)
+            relayed.append(message.message_id)
+        return ModelAgentHubRelayReport(
+            room_to_bus=tuple(room_to_bus),
+            bus_to_room=tuple(bus_to_room),
+            skipped_senders=tuple(skipped),
+            unverified=result.unverified,
+            rejections=len(result.rejections),
+            state=ModelAgentHubRelayState(
+                room_seq=max([room_seq, *bus_to_room]),
+                bus_since=bus_since,
+                relayed_bus_ids=tuple(relayed[-_KEEP_IDS:]),
+            ),
+        )
+
+    def _room_to_bus(
+        self, cfg: ModelAgentHubRelayConfig, room_seq: int | None
+    ) -> tuple[int, list[str]]:
+        page = self._room.read_after(cfg.channel, room_seq)
+        if room_seq is None:
+            return page.latest_seq, []
+        sent: list[str] = []
+        cursor = room_seq
+        for message in sorted(page.messages, key=lambda m: m.seq):
+            if message.seq <= cursor:
+                continue
+            cursor = message.seq
+            if message.sender == cfg.relay_handle or not _mentions(
+                message.body, cfg.relay_handle
+            ):
+                continue
+            result = self._runtime.send(
+                ModelAgentMessageSendRequest(
+                    to=cfg.bus_to,
+                    thread=cfg.thread,
+                    kind="message",
+                    platform=cfg.platform,
+                    text=room_to_bus_text(message),
+                    sender=cfg.bus_sender,
+                )
+            )
+            sent.append(result.message.message_id)
+        return cursor, sent

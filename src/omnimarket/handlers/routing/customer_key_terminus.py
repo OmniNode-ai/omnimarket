@@ -128,10 +128,10 @@ _BOUNDARY_REMEDIATION: Final[str] = "Register a provider key for this tenant and
 # account there and need none. On the CUSTOMER_LOCAL surface the two things
 # that fix the refusal are both local, so the typed payload names them exactly.
 CUSTOMER_LOCAL_KEY_REMEDIATION: Final[str] = (
-    "Register your own provider key on this machine with "
+    "Register your own provider key on this computer with "
     "`onex secret set llm.<provider>.api_key` (the key is read from stdin), or "
     "declare a local model in ~/.omninode/delegation/bifrost_overrides.yaml, "
-    "and retry. The call then goes from this machine to your provider, on your "
+    "and retry. The call then goes from this computer to your provider, on your "
     "account."
 )
 
@@ -139,7 +139,7 @@ CUSTOMER_LOCAL_KEY_REMEDIATION: Final[str] = (
 # itself carries ``secret`` and ``api_key``, either of which collapses the whole
 # line, so the boundary says what to do and the typed payload says how.
 _BOUNDARY_REMEDIATION_CUSTOMER_LOCAL: Final[str] = (
-    "Register your own provider key on this machine, or declare a local model, "
+    "Register your own provider key on this computer, or declare a local model, "
     "and retry."
 )
 

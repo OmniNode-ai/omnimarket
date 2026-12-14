@@ -294,6 +294,20 @@ class LaneBriefPreparer:
         )
 
 
+_BLOCKER_CELL = re.compile(r"BLOCKER:\s*(.+)")
+
+
+def _blocker_text(terminals: list[dict[str, str]]) -> str:
+    """The blocker text of a stopped lane: the ``BLOCKER:`` line of its TERMINAL row, else the row text of a blocked one."""
+    for row in terminals:
+        found = _BLOCKER_CELL.search(row["text"])
+        if found:
+            return " ".join(found.group(1).split())
+        if "outcome=blocked" in row["text"]:
+            return " ".join(row["text"].split())
+    return ""
+
+
 class LedgerQueryLiveLanes:
     """Reads the lanes live for a cause from the rolling ledger over the bus (``onex ledger query``).
 
@@ -370,18 +384,61 @@ class LedgerQueryLiveLanes:
     def read(self, cause_keys: tuple[str, ...]) -> ModelLiveLanes:
         causes: list[str] = []
         lanes: list[str] = []
+        stopped: dict[str, str] = {}
         for key in cause_keys:
             for row in self._rows("--kind", "CLAIM", "--term", key):
                 if row["type"] != "CLAIM" or key not in row["text"] or not row["lane"]:
                     continue
-                if self._rows("--kind", "TERMINAL", "--lane", row["lane"]):
+                terminals = self._rows("--kind", "TERMINAL", "--lane", row["lane"])
+                if terminals:
+                    # A lane that stopped on a blocker leaves its text; the newest stopped lane's text stands.
+                    blocker = _blocker_text(terminals)
+                    if blocker:
+                        stopped[key] = blocker
                     continue
                 causes.append(key)
                 lanes.append(row["lane"])
         return ModelLiveLanes(
             covered_causes=tuple(dict.fromkeys(causes)),
             covered_lanes=tuple(dict.fromkeys(lanes)),
+            stopped_blockers=stopped,
         )
+
+
+class CommandParkNotice:
+    """Writes the one MSG of a parked cause by running the overlay's ledger append command with the row text last."""
+
+    def __init__(
+        self,
+        command: tuple[str, ...],
+        timeout_seconds: float,
+        clock: Callable[[], datetime],
+    ) -> None:
+        self._command = command
+        self._timeout = timeout_seconds
+        self._clock = clock
+
+    def send(self, cause_key: str, names: tuple[str, ...]) -> None:
+        if not self._command:
+            return
+        stamp = self._clock().astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+        row = (
+            f"{stamp} | MSG | lane=host-drift-owner-dispatch | to=orchestrator-31d9-swarm | cause={cause_key} | "
+            f"host drift fix parked: the blocker text names a missing OPERATOR-CONSENT; names: {', '.join(names)}; "
+            "no lane dispatched until the consent row exists"
+        )
+        try:
+            subprocess.run(
+                [*self._command, row],
+                check=True,
+                capture_output=True,
+                text=True,
+                timeout=self._timeout,
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise LiveLanesUnreadableError(
+                f"park notice for {cause_key} not written: {type(exc).__name__}"
+            ) from exc
 
 
 class SubprocessLanePlacer:

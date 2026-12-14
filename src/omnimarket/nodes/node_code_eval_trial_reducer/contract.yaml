@@ -52,6 +52,10 @@ handler:
   module: "omnimarket.nodes.node_code_eval_trial_reducer.handlers.handler_code_eval_trial_reducer"
   class: "HandlerCodeEvalTrialReducer"
   input_model: "omnimarket.models.code_eval_trial.ModelCodeEvalReduceInput"
+runtime_dispatch:
+  external_trigger: true
+  callers:
+    - path: src/omnimarket/nodes/node_code_eval_trial_orchestrator/orchestration/leg.py
 metadata:
   description: "Pure transition function of the code eval trial run row."
   author: "OmniNode Team"

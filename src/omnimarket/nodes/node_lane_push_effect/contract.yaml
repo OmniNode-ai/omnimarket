@@ -137,6 +137,9 @@ lane_push:
     - id: pre_push:topic-naming-lint
       source: "scripts/validation/run_topic_lint.sh"
       description: "Topic naming lint."
+    - id: pre_push:overlay-pair-pre-push
+      source: "node_overlay_main_load_check_effect pre-push"
+      description: "OMN-26490: a node added by the push has its overlay.yaml on the paired repository default branch, or OVERLAYS_PAIR_PR names the pair."
     - id: pre_push:mypy-type-check
       source: "mypy strict"
       description: "Type check of src/omnimarket."

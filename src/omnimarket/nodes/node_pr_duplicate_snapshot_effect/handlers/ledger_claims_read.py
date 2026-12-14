@@ -23,8 +23,8 @@ from pathlib import Path
 
 import yaml
 
-from omnimarket.handlers.handler_ledger_claims import claim_lane
 from omnimarket.handlers.ledger_row_grammar import LANE_TOKEN_RE
+from omnimarket.handlers.rules_ledger_claims import claim_lane
 from omnimarket.models.model_ledger_claims_read import ModelLedgerClaimsReadConfig
 from omnimarket.protocols.protocol_ledger_rows_reader import (
     LedgerReadError,

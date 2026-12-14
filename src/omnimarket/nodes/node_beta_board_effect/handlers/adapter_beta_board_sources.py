@@ -183,8 +183,8 @@ def read_scheduled_run(
 ) -> ModelSourceRead:
     """A probe's readings from the run events of its check on the bus topic the contract names: each event's ``verdict``.
 
-    Newest first. An event that is another check's, carries no verdict of ``pass`` or ``fail`` (an unmeasured run is no reading), has
-    an event the probe excludes or no readable time is skipped; a topic that cannot be read is ``unread``, never a pass.
+    Newest first. An event that is another check's, or one the probe excludes, is skipped. A run with no ``pass`` or ``fail`` verdict
+    reads ``unknown``, so the newest run decides; a topic that cannot be read is ``unread``, never a pass.
     """
 
     def unread(reason: str) -> ModelSourceRead:
@@ -206,12 +206,14 @@ def read_scheduled_run(
             continue
         # The probe publishes the verdict as its enum value (PASS, FAIL, NOT_MEASURED ...).
         word = record.verdict.lower()
-        if word not in ("pass", "fail"):
-            continue
         moment = record.created_at
         if moment.tzinfo is None:
             moment = moment.replace(tzinfo=UTC)
-        verdict: ReadingVerdict = "pass" if word == "pass" else "fail"
+        # A run with no pass or fail verdict (not measured, a precondition absent) is the newest run's own answer: it reads unknown,
+        # so an older pass never stands in for it.
+        verdict: ReadingVerdict = (
+            "pass" if word == "pass" else "fail" if word == "fail" else "unknown"
+        )
         points.append(
             ModelReadingPoint(
                 at=moment,
@@ -220,13 +222,7 @@ def read_scheduled_run(
             )
         )
     points.sort(key=lambda p: p.at, reverse=True)
-    if (
-        points
-        and (now - points[0].at).total_seconds() > rt.gateway_reading_max_age_seconds
-    ):
-        return unread(
-            f"the newest scheduled run is older than two hours ({rt.gateway_reading_max_age_seconds} s): no current reading"
-        )
+    # Freshness is the probe's own max_age_seconds, applied when the board computes the state: an old run reads stale, not unread.
     return ModelSourceRead(
         source_id=probe.id,
         kind="gateway_leg",
@@ -432,7 +428,7 @@ def refresh_probes(
             bus = (
                 check_results.read(
                     rt.check_result_topic,
-                    now - timedelta(seconds=rt.gateway_reading_max_age_seconds),
+                    now - timedelta(seconds=rt.gateway_reading_window_seconds),
                 )
                 if check_results is not None
                 else ModelCheckResultRead(error="no bus source for the check results")

@@ -27,10 +27,50 @@ entrypoint:
   name: NodeHostObservabilityInstallEffect
   module: omnimarket.nodes.node_host_observability_install_effect.node
 runtime_dispatch:
-  # An operator or a lane runs the installer for one lab host; there is no schedule, the command below is the whole trigger.
+  # The installer is run on demand for one lab host; the readback also runs on the schedule below and publishes its result.
   on_demand:
     command: uv run python -m omnimarket.nodes.node_host_observability_install_effect install --host <host_name> --overlay <overlay.yaml>
     owner: OmniNode Platform Team
+
+# The topics by role; the handler's publisher reads these and holds no topic string.
+topics:
+  observability_readback: onex.evt.omnimarket.host-observability-readback.v1
+
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+
+published_events:
+  - topic: onex.evt.omnimarket.host-observability-readback.v1
+    event_type: ObservabilityReadback
+
+externally_consumed_topics:
+  - onex.evt.omnimarket.host-observability-readback.v1
+
+broker_acl_grants:
+  - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.host-observability-readback.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.host-observability-readback.v1, operation: DESCRIBE}
+
+# The default bus parameters of a readback that publishes: used when the host's settings declare no publish section of their own,
+# so a host unit needs no bus settings beyond the lane declaration. A host overlay's publish section overrides it.
+readback_publish:
+  bus: kafka
+  bus_lane: dev
+  timeout_s: 15
+
+# The node's own every-minute readback, installed by `schedule install --host <observer>`, removed by `schedule uninstall`.
+# A readback is read-only: it asks Prometheus and publishes one event naming each lab_hosts row's state and reading age.
+schedule:
+  unit_name: onex-host-observability-readback
+  state_directory: .onex_state/host-observability
+  timeout_seconds: 60
+  cadence:
+    on_calendar: "*-*-* *:*:00"
+    persistent: true
+    description: every minute
+
 execution:
   deterministic: false
   side_effects: true
@@ -44,6 +84,7 @@ descriptor:
   side_effects:
   - writes the Prometheus, alert rule and Grafana provisioning files under the declared config root
   - runs the container unit installer for each declared unit
+  - publishes one readback event on the bus when a readback runs with publish
   - signals the Prometheus container to reload its configuration when its files changed
 metadata:
   ticket: OMN-26657

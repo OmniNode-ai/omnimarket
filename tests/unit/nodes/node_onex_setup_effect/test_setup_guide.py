@@ -1,6 +1,10 @@
 """OMN-26620: the Setup Guide is a static welcome guide.
 
-Four boxes (Config, Model, Delegation, Dashboard) each say what the feature does. They show
+Amended 2026-12-06 (OMN-26620 Amendment 23, item 21): the guide is now one line of
+three numbered steps with their state (test_a23_lane4_first_run_omn26620.py); the
+box, arrow and step-number checks below hold vacuously and are kept as history.
+
+Four boxes (Providers, Model, Delegation, Dashboard) each say what the feature does. They show
 no live status: those tabs already report it. A click or the keys 1 to 4 on an empty prompt
 open the matching tab. The guide comes first, the diagram below it under its own heading, and
 both go away once something is submitted.
@@ -66,7 +70,8 @@ async def test_the_guide_and_the_diagram_go_away_once_you_start() -> None:
     )
     assert welcome.guide.title not in text
     assert welcome.diagram.heading not in text
-    assert "Smart Routing" not in text
+    # Amended 2026-12-06 (OMN-26620, operator design 2026-12-06: welcome cards and tab icons): the hub says Smart routing.
+    assert "Smart routing" not in text
 
 
 async def test_the_guide_arrows_are_still() -> None:
@@ -85,4 +90,6 @@ async def test_the_guide_arrows_are_still() -> None:
 async def test_the_boxes_show_no_step_numbers() -> None:
     """Operator feedback: the 1 to 4 come off the boxes; the keys still work."""
     text = await _screen(OnexTui(load_status=_ready), (140, 46))
-    assert not re.search(r"\b[1-4]\s{1,3}(Config|Model|Delegation|Dashboard)", text)
+    assert not re.search(
+        r"\b[1-4]\s{1,3}(Providers|Model|Delegation|Dashboard)", text
+    )  # AC67

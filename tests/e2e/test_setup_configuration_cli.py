@@ -20,6 +20,8 @@ import click
 import pytest
 from click.testing import CliRunner
 
+from tests.onex_cli import ONEX_ARGV
+
 pytestmark = pytest.mark.e2e
 
 
@@ -133,7 +135,11 @@ def test_exported_profile_is_accepted_by_setup_without_apply(tmp_path: Path) -> 
     )
     result = subprocess.run(
         [
-            os.environ.get("ONEX_TEST_CLI", str(Path(sys.executable).parent / "onex")),
+            *(
+                [os.environ["ONEX_TEST_CLI"]]
+                if "ONEX_TEST_CLI" in os.environ
+                else ONEX_ARGV
+            ),
             "setup",
             "--plan",
             str(profile),

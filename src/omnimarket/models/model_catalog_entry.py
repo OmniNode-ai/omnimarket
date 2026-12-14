@@ -37,6 +37,8 @@ class ModelCatalogEntry(BaseModel):
     #: The base URL of the user's server that runs it, for a model added by URL.
     #: Two servers can run a model of the same name; this tells them apart.
     server_url: str | None = None
+    #: The named connection that owns this route, if configured through models connect.
+    connection_id: str | None = None
     display_name: str
     deployment: Deployment
     context_tokens: int | None = None
@@ -61,3 +63,6 @@ class ModelCatalogEntry(BaseModel):
     provider_listed_at: str | None = None
     #: The provider's kept list has expired, so models.dev fills this model's facts.
     provider_list_expired: bool = False
+    #: OMN-26620 AC111: for one of OpenRouter's routers, the model that answered
+    #: its last passing test, by the provider's name for it (else its id).
+    router_answered_by: str | None = None

@@ -72,7 +72,6 @@ from omnimarket.handlers.handler_capability_start import (
 )
 from omnimarket.handlers.handler_size_band_measurement import measure_size_band
 from omnimarket.handlers.routing.backend_placement import (
-    apply_backend_placements,
     lead_models,
     lead_refs_in,
     load_bound_bifrost_placements,
@@ -156,13 +155,8 @@ from omnimarket.models.delegation.model_entry_tier_share import (
 from omnimarket.models.delegation.model_escalation_transitions import (
     ModelTaskClassTransitions,
 )
-from omnimarket.models.delegation.model_paid_rungs_overlay import (
-    ModelPaidRungsOverlay,
-)
 from omnimarket.models.delegation.model_size_band import ModelSizeBand
-from omnimarket.models.delegation.wire.model_token_limits import (
-    DELEGATION_MAX_TOKENS_HARD_LIMIT as DELEGATION_MAX_TOKENS_HARD_LIMIT,
-)
+from omnimarket.models.delegation.wire import lane_overlay_files_allowed
 from omnimarket.nodes.node_delegation_orchestrator.models.model_delegation_request import (
     ModelDelegationRequest,
 )
@@ -175,7 +169,7 @@ from omnimarket.nodes.node_delegation_routing_reducer.handlers.tenant_overlay_de
 )
 from omnimarket.nodes.node_delegation_routing_reducer.models.model_delegation_config import (
     ModelDelegationConfig,
-    parse_delegation_config_yaml,
+    parse_placed_delegation_config,
 )
 from omnimarket.nodes.node_delegation_routing_reducer.models.model_dod_resolution import (
     ModelDodResolution,
@@ -627,13 +621,7 @@ _config: ModelDelegationConfig | None = None
 # backend the replacement contract withdrew.
 # OMN-23756: the routing overlay's paid rungs are part of the binding too, so a
 # switch flipped in the overlay reaches the ladder on the next load.
-_config_binding: (
-    tuple[
-        ModelDelegationConfig,
-        tuple[Path, Path | None, Path | None, ModelPaidRungsOverlay | None],
-    ]
-    | None
-) = None
+_config_binding: tuple[ModelDelegationConfig, tuple[object, ...]] | None = None
 # OMN-19215 AC4: the spread groups of the placements _get_config applied, bound
 # to the exact config object they were derived from. A config installed any
 # other way (a test assigning ``_config``) has no recorded groups and routes
@@ -655,12 +643,16 @@ def _get_config() -> ModelDelegationConfig:
 
     config_path = resolve_routing_tiers_path()
     bifrost_binding = resolve_bifrost_path_binding()
-    paid_rungs = load_delegation_routing_overlay().paid_rungs
+    routing_overlay = load_delegation_routing_overlay()
+    # OMN-27019: a routing change is a settings-store write, and the store's value reaches this process as a new
+    # routing document under the same path. The document is read on every call, so the ladder and the cached
+    # endpoints reload when it changes, with no restart; an unchanged document keeps the loaded ladder.
     binding_key = (
         config_path,
         bifrost_binding.contract_path,
         bifrost_binding.overlay_path,
-        paid_rungs,
+        routing_overlay,
+        lane_overlay_files_allowed(),
     )
     if _config is None or _config_binding is None or _config_binding[1] != binding_key:
         # OMN-16200: an unbound DELEGATION_ROUTING_TIERS_PATH resolves to the
@@ -695,8 +687,8 @@ def _get_config() -> ModelDelegationConfig:
         # OMN-23756: the overlay's paid tiers are placed after their anchor tier
         # once the switch is on; off, the ladder is the placed ladder unchanged.
         _config = apply_paid_rungs(
-            apply_backend_placements(parse_delegation_config_yaml(yaml_text), placed),
-            paid_rungs,
+            parse_placed_delegation_config(yaml_text, placed),
+            routing_overlay.paid_rungs,
         )
         _config_spread_peers = (_config, spread_groups(placed))
         _config_spread_weights = (_config, spread_weights(placed))
@@ -859,7 +851,7 @@ def _load_bifrost_endpoints() -> dict[str, BifrostBackendRef]:
         # generation consumer's call site again (the seam-divergence finding:
         # this call site previously substituted a local sentinel overlay path
         # that the generation consumer's call site did not, so the two
-        # callers resolved DIFFERENT overlays given identical env bindings).
+        # callers resolved DIFFERENT overlay files given identical env bindings).
         config = load_bifrost_delegation_config(
             config_path=contract_override,
             overlay_path=overlay_override,
@@ -2829,7 +2821,7 @@ def delta(
             # vendor with no Authorization header at all. A tenant that had
             # never held a key was refused correctly; the same tenant after
             # holding and withdrawing one got the vendor's 401. Measured as a
-            # controlled A/B on the onex-lab lane, 2026-09-11.
+            # controlled A/B on the lab lane, 2026-09-11.
             #
             # The test is the ABSENCE OF A USABLE REF, deliberately, not "was
             # this row withdrawn". Keying on a withdrawal marker would refuse
@@ -3245,7 +3237,7 @@ def delta(
     # why nothing was routable. Say so. The message this replaced named no
     # candidate and no reason, and offered a remedy — populate an overlay file,
     # bind an environment variable — that is not the configuration surface of a
-    # deployed lane: on onex-dev the file it named does not exist on the image,
+    # deployed lane: on the dev lane the file it named does not exist on the image,
     # the endpoints it said were missing were present and complete, and the
     # actual exclusion was credential resolution on a ladder that is
     # deliberately credential-less there. Same masking class as OMN-13143,

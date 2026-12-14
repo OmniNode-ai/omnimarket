@@ -361,7 +361,9 @@ def test_cli_run_exits_75_when_every_host_is_over_the_load_bar(
             LabWorkHost(
                 bus,
                 HandlerLabWorkUnitEffect(name, runner),
-                HandlerHostCapacityAdvertiseEffect(_Reader(load, cores)),
+                HandlerHostCapacityAdvertiseEffect(
+                    _Reader(load, cores), registry_root=lambda: None
+                ),
             )
             for name, runner, load, cores in [
                 ("h202", runners[0], 25, 32),

@@ -25,16 +25,24 @@ from __future__ import annotations
 import json
 import os
 from collections.abc import Callable
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from omnimarket.models.model_host_pool_reading import ModelHostPoolReading
+from omnimarket.models.model_host_pool_reading import (
+    ModelHostPoolReading,
+    ModelMemoryHolder,
+)
 
 from .models import (
+    ESCALATE_AFTER,
     MEM_PRESSURE_CRITICAL,
     MEM_PSI_BOUND,
+    MEM_PSI_PRESSURE_FLOOR,
+    RELEASE_PATHS,
     SWAP_IN_BOUND_KB_S,
+    SWAP_USED_PRESSURE_FLOOR,
+    ModelHostDrain,
     ModelHostPoolAlarm,
     ModelHostPoolAlarmRequest,
 )
@@ -99,10 +107,28 @@ def write_streaks(path: Path, hosts: dict[str, dict[str, Any]]) -> str | None:
     return None
 
 
-def swap_reasons(reading: ModelHostPoolReading) -> list[str]:
+def has_memory_pressure(reading: ModelHostPoolReading) -> bool:
+    """Swap-in alone is not paging: a host reads pages back in when memory is short, so the swap in use or the memory
+    PSI must show it. A figure that is CPU pressure carries neither and does not classify (OMN-27075)."""
+    return (
+        reading.swap_used_frac is not None
+        and reading.swap_used_frac >= SWAP_USED_PRESSURE_FLOOR
+    ) or (
+        reading.mem_psi_avg60 is not None
+        and reading.mem_psi_avg60 >= MEM_PSI_PRESSURE_FLOOR
+    )
+
+
+def swap_reasons(
+    reading: ModelHostPoolReading, require_pressure: bool = True
+) -> list[str]:
     """What in the probe's own readings says the host is paging or short of memory (the fields the pool line prints)."""
     reasons = []
-    if reading.swap_in_kb_s is not None and reading.swap_in_kb_s > SWAP_IN_BOUND_KB_S:
+    if (
+        reading.swap_in_kb_s is not None
+        and reading.swap_in_kb_s > SWAP_IN_BOUND_KB_S
+        and (not require_pressure or has_memory_pressure(reading))
+    ):
         reasons.append(
             f"swap-in {reading.swap_in_kb_s / 1000:.0f} MB/s over {SWAP_IN_BOUND_KB_S / 1000:.0f} MB/s"
         )
@@ -116,6 +142,23 @@ def swap_reasons(reading: ModelHostPoolReading) -> list[str]:
     ):
         reasons.append(f"memory pressure level {reading.mem_pressure} (critical)")
     return reasons
+
+
+def drain_plan(reading: ModelHostPoolReading) -> list[ModelHostDrain]:
+    """The memory holders the pool read named that have a declared release path, largest first. Nothing without a declared
+    path is drained: a hand command on a host is never the release (OMN-27121)."""
+    return [
+        ModelHostDrain(reading.host, h.name, RELEASE_PATHS[h.kind], h.rss_mb)
+        for h in sorted(reading.mem_holders, key=lambda h: -h.rss_mb)
+        if h.kind in RELEASE_PATHS
+    ]
+
+
+def _parse(stamp: object) -> datetime | None:
+    try:
+        return datetime.strptime(str(stamp), "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
+    except ValueError:
+        return None
 
 
 def probe_cells(reading: ModelHostPoolReading) -> str:
@@ -165,6 +208,7 @@ class HandlerHostPoolAlarm:
         found: list[tuple[str, str, str, str]] = []
         silenced: set[str] = set()
         attention: list[tuple[str, ModelHostPoolReading, str, str, str]] = []
+        drains: list[ModelHostDrain] = []
         resolve: list[tuple[str, list[str]]] = []
         now = _stamp(request.now)
         for reading in request.readings:
@@ -190,6 +234,12 @@ class HandlerHostPoolAlarm:
                 else int(before.get("clean", 0)) + 1
             )
             since = str(before.get("since") or now) if unreadable > 1 else now
+            paging = reading.error is None and (
+                bool(reasons)
+                or (CLASS_SWAPPING in open_classes and clean < CONSECUTIVE)
+            )
+            paging_since = str(before.get("paging_since") or now) if paging else None
+            drained = bool(before.get("drained")) if paging else False
             if unreadable >= CONSECUTIVE:
                 why = (
                     f"{host} (lane cap {reading.lane_cap}) pool read UNREADABLE on {unreadable} consecutive ticks "
@@ -201,13 +251,33 @@ class HandlerHostPoolAlarm:
                 silenced.add(host)
                 attention.append((CLASS_UNREADABLE, reading, why, FIX_UNREADABLE, host))
             elif reading.error is None and reasons:
+                if CLASS_SWAPPING not in open_classes:
+                    open_classes.append(CLASS_SWAPPING)
                 why = (
                     f"{host} (lane cap {reading.lane_cap}) answers the probe but is paging: {'; '.join(reasons)} "
                     f"({probe_cells(reading)})"
                 )
                 found.append(("missing", f"{CLASS_SWAPPING}:{host}", why, FIX_SWAPPING))
                 silenced.add(host)
-                attention.append((CLASS_SWAPPING, reading, why, FIX_SWAPPING, host))
+                if not drained:
+                    plan = drain_plan(reading)
+                    drains.extend(plan)
+                    drained = bool(plan)
+                started = _parse(paging_since)
+                if (
+                    started is not None
+                    and request.now - started >= ESCALATE_AFTER
+                    and not before.get("escalated")
+                ):
+                    # two clean reads did not return inside the window: the one case no code resolves (OMN-27121)
+                    attention.append((CLASS_SWAPPING, reading, why, FIX_SWAPPING, host))
+            elif CLASS_SWAPPING in open_classes and clean < CONSECUTIVE:
+                why = (
+                    f"{host} (lane cap {reading.lane_cap}) read clean {clean} of {CONSECUTIVE} after paging; "
+                    "its slots stay taken until two clean reads"
+                )
+                found.append(("missing", f"{CLASS_SWAPPING}:{host}", why, FIX_SWAPPING))
+                silenced.add(host)
             if clean >= CONSECUTIVE and open_classes:
                 resolve.append((host, open_classes))
                 open_classes = []
@@ -216,9 +286,21 @@ class HandlerHostPoolAlarm:
                 "since": since,
                 "clean": clean,
                 "open": open_classes,
+                "paging_since": paging_since,
+                "drained": drained,
+                "escalated": bool(before.get("escalated")) if paging else False,
             }
+        for d in drains:
+            found.append(
+                (
+                    "missing",
+                    f"{CLASS_SWAPPING}-drain:{d.host}",
+                    f"{d.host} holds {d.rss_mb:.0f} MB in {d.holder}, which its declared release path {d.path} frees",
+                    f"run {d.path} for {d.holder}; never a hand command on the host",
+                )
+            )
         if not request.emit:
-            return ModelHostPoolAlarm(found, frozenset(silenced))
+            return ModelHostPoolAlarm(found, frozenset(silenced), drains)
         found = self._attention(request, attention, resolve, streaks, found)
         error = write_streaks(path, streaks)
         if error is not None:
@@ -230,7 +312,7 @@ class HandlerHostPoolAlarm:
                     "make the state directory writable (OMNI_SESSION_START_STATE_DIR names another)",
                 )
             )
-        return ModelHostPoolAlarm(found, frozenset(silenced))
+        return ModelHostPoolAlarm(found, frozenset(silenced), drains)
 
     def _attention(
         self,
@@ -277,6 +359,8 @@ class HandlerHostPoolAlarm:
                 if done.status == "refused":
                     raise ValueError(done.detail)
                 rows[f"{cls}:{host}"] = f"{done.status} {done.id}"
+                if cls == CLASS_SWAPPING:
+                    streaks[host]["escalated"] = True
                 open_classes = streaks[host].setdefault("open", [])
                 if cls not in open_classes:
                     open_classes.append(cls)
@@ -337,6 +421,10 @@ def split(facts: dict[str, Any]) -> tuple[dict[str, Any], list[ModelHostPoolRead
             r.swap_out_kb_s,
             r.mem_psi_avg60,
             r.mem_pressure,
+            tuple(
+                ModelMemoryHolder(str(h["kind"]), str(h["name"]), float(h["rss_mb"]))
+                for h in getattr(r, "mem_holders", None) or []
+            ),
         )
         for r in pool
     ]

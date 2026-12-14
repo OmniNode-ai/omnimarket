@@ -27,7 +27,6 @@ def _units_running_onex_ledger() -> list[str]:
         name
         for name, unit in load_units().items()
         if " ledger " in str((unit.get("environment") or {}).get(READ, ""))
-        and "/bin/onex " in str((unit.get("environment") or {}).get(READ, ""))
     )
 
 

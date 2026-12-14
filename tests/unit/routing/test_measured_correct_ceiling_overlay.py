@@ -238,6 +238,7 @@ def test_old_packaged_value_as_a_break_un_does_the_lowered_control(
         backend_ref: str,
         task_type: str,
         environ: Mapping[str, str] | None = None,
+        **_kwargs: object,
     ) -> int | None:
         del environ  # the old behaviour never read the roots
         if (backend_ref, task_type) == (_CODER, _TASK):

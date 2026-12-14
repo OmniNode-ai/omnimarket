@@ -58,6 +58,10 @@ _MARKERS = (
     "Traceback",
 )
 _GROUP = "##[group]"
+_ENDGROUP = "##[endgroup]"
+_GENERIC_EXIT = re.compile(r"##\[error\]Process completed with exit code \d+")
+_CONTEXT_LINES = 8
+_DEFAULT_TICK_SECONDS = 120  # the unit's start_interval when no overlay can be read
 _ERROR = "##[error]"
 
 
@@ -118,11 +122,25 @@ def build_record(
         first_error = next(
             (i for i, line in enumerate(lines) if _ERROR in line), len(lines)
         )
-        for line in reversed(lines[:first_error]):
-            if _GROUP in line:
-                failing_step = line.split(_GROUP, 1)[1].strip() or None
+        group_start = 0
+        for index in range(first_error - 1, -1, -1):
+            if _GROUP in lines[index]:
+                failing_step = lines[index].split(_GROUP, 1)[1].strip() or None
+                group_start = index + 1
                 break
-        kept = [line for line in lines if _is_failure_line(line)]
+        # The failing step's own lines: a job's service containers print their output, ``ERROR``
+        # lines included, after it, and those are not the failure.
+        step_lines = lines[max(group_start - 1, 0) : first_error + 1]
+        kept = [line for line in step_lines if _is_failure_line(line)] or [
+            line for line in lines if _is_failure_line(line)
+        ]
+        if kept and all(_GENERIC_EXIT.search(line) for line in kept):
+            context = [
+                line
+                for line in lines[group_start:first_error]
+                if line.strip() and _ENDGROUP not in line
+            ]
+            kept = [*context[-_CONTEXT_LINES:], *kept]
         if not kept:
             kept = [line for line in lines if line.strip()]
         kind = "log_lines"
@@ -174,6 +192,23 @@ class RedFactsStore:
 
     def has(self, repo: str, pr_number: int, head_sha: str, job_id: int) -> bool:
         return (self._head_dir(repo, pr_number, head_sha) / f"{job_id}.json").is_file()
+
+    def read_job(self, repo: str, job_id: int) -> ModelRedFactsRecord | None:
+        """The newest record of one job, whatever pull request and head it was written under."""
+        if _REPO.match(repo) is None:
+            raise ValueError(f"unsafe red-facts key {repo!r}")
+        owner, name = repo.split("/", 1)
+        newest: ModelRedFactsRecord | None = None
+        for path in (self._root / owner / name).glob(f"*/*/{int(job_id)}.json"):
+            try:
+                record = ModelRedFactsRecord.model_validate_json(
+                    path.read_text(encoding="utf-8")
+                )
+            except (OSError, ValidationError):
+                continue
+            if newest is None or record.recorded_at > newest.recorded_at:
+                newest = record
+        return newest
 
     def write(self, record: ModelRedFactsRecord) -> Path:
         directory = self._head_dir(record.repo, record.pr_number, record.head_sha)
@@ -235,6 +270,42 @@ def answer_red_facts(
     )
 
 
+def answer_job_log_record(
+    *, repo: str, job_id: int, overlay: ModelJobLogFillerOverlay | None = None
+) -> dict[str, object] | None:
+    """What ``onex scm job-log`` prints when the job has a record, else None (the raw read goes on)."""
+    store = RedFactsStore.from_overlay(overlay or load_red_facts_overlay())
+    record = store.read_job(repo, job_id)
+    if record is None:
+        return None
+    return ModelRedFactsAnswer(
+        status=EnumRedFactsStatus.FOUND,
+        repo=repo,
+        pr_number=record.pr_number,
+        head_sha=record.head_sha,
+        records=(record,),
+    ).model_dump(mode="json")
+
+
+def not_cached_job_log_result(*, repo: str, job_id: int) -> dict[str, object]:
+    """The typed answer for a job with no record and no cached log: the filler's next tick may fill it."""
+    try:
+        tick_seconds = load_red_facts_overlay().filler_tick_seconds
+    except (NodeOverlayError, ValueError, OSError):
+        tick_seconds = _DEFAULT_TICK_SECONDS
+    return {
+        "status": "not_cached",
+        "repo": repo,
+        "job_id": job_id,
+        "filler_tick_seconds": tick_seconds,
+        "reason": (
+            f"job {job_id} has no red-facts record and no cached log; the next filler tick "
+            f"(within {tick_seconds} s) fills it if the job is a red job of an open pull "
+            "request's current head. Ask again after that tick; no GitHub read was made."
+        ),
+    }
+
+
 def answer_red_facts_read(
     request: ModelScmLocalReadRequest, checks: ModelScmLocalReadResult
 ) -> ModelScmLocalReadResult:
@@ -294,8 +365,10 @@ def answer_red_facts_read(
 
 __all__ = [
     "RedFactsStore",
+    "answer_job_log_record",
     "answer_red_facts",
     "answer_red_facts_read",
     "build_record",
     "load_red_facts_overlay",
+    "not_cached_job_log_result",
 ]

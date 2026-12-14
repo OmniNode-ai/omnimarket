@@ -9,6 +9,7 @@ import json
 import os
 import shlex
 import subprocess
+import time
 from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
@@ -24,17 +25,44 @@ from omnimarket.nodes.node_claude_token_pool_effect.models.model_claude_token_ro
     ModelRotationMarksRead,
 )
 
-SSH_OPTS = ("-o", "BatchMode=yes", "-o", "ConnectTimeout=8")
+SSH_OPTS = ("-o", "BatchMode=yes", "-o", "ConnectTimeout=10")
+# A tailnet connect from a Mac took 7 to 9 s and sometimes ended 255 or hung; the next attempt answered at once.
+# Only a transport failure is retried (ssh's own exit 255, or the runner's timeout), never the remote command's.
+SSH_ATTEMPTS = 3
+SSH_RETRY_WAIT_SECONDS = 2.0
+SSH_TRANSPORT_FAILURE = 255
+RUN_TIMEOUT_EXIT = 124
+RUN_TIMEOUT_SECONDS = 20
 Runner = Callable[[Sequence[str]], "subprocess.CompletedProcess[str]"]
 
 
-def _run(command: Sequence[str]) -> subprocess.CompletedProcess[str]:
+def _run_once(command: Sequence[str]) -> subprocess.CompletedProcess[str]:
     try:
         return subprocess.run(
-            list(command), capture_output=True, text=True, check=False, timeout=30
+            list(command),
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=RUN_TIMEOUT_SECONDS,
         )
-    except (FileNotFoundError, subprocess.TimeoutExpired) as exc:
+    except FileNotFoundError as exc:
         return subprocess.CompletedProcess(list(command), 127, "", type(exc).__name__)
+    except subprocess.TimeoutExpired as exc:
+        return subprocess.CompletedProcess(
+            list(command), RUN_TIMEOUT_EXIT, "", type(exc).__name__
+        )
+
+
+def _run(command: Sequence[str]) -> subprocess.CompletedProcess[str]:
+    """Run ``command``; an ssh transport failure is tried again, up to ``SSH_ATTEMPTS`` attempts in all."""
+    attempts = SSH_ATTEMPTS if command and command[0] == "ssh" else 1
+    done = _run_once(command)
+    for _ in range(attempts - 1):
+        if done.returncode not in (SSH_TRANSPORT_FAILURE, RUN_TIMEOUT_EXIT):
+            break
+        time.sleep(SSH_RETRY_WAIT_SECONDS)
+        done = _run_once(command)
+    return done
 
 
 def remote_command(target: str, script: str) -> list[str]:

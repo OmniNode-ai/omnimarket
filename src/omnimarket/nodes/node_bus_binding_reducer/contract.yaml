@@ -48,6 +48,9 @@ runtime_dispatch:
   terminal_events:
     success: "onex.evt.omnimarket.bus-binding-decided.v1"
     failure: "onex.evt.omnimarket.bus-binding-decide-failed.v1"
+  # Every command's bus open (open_bound_bus) runs this reducer in process; no timer or subscription starts it.
+  callers:
+    - path: src/omnimarket/handlers/bus_binding/select.py
 externally_consumed_topics:
   - "onex.evt.omnimarket.bus-binding-decided.v1"
 descriptor:
@@ -63,6 +66,11 @@ replay:
 recovery_policy:
   escalate_after_seconds: 900
   escalation_audience: orchestrator
+  # OMN-27122: a durable health read that fails for a transient cause is retried this many times in all, sleeping
+  # the backoff (doubled after each miss) between reads, before the binding falls back and writes its exception
+  # row. An episode that heals inside the bound writes no row and records one typed recovery event.
+  health_read_attempts: 4
+  health_read_backoff_seconds: 2.0
 
 # How the binding settles its exception rows in code (OMN-21959). An episode emits one row; a degraded
 # command while that episode is open emits no other, whoever closed the row. A healthy durable command with
@@ -72,6 +80,9 @@ exception_settlement:
   alarm_scope: episode
   settle_on_healthy_read:
     - bus-binding-degraded
+  # OMN-27122: a machine that holds no identity for its lane is one failing health item, once per machine, naming this
+  # command (the host installer's dev host unit); it is never one exception row per call.
+  provisioning_command: onex-host-install-units dev-host-config --install
 
 # OMN-21959: a ledger guard's refusal of a replayed append is settled in code by the replay that finds it
 # when its cause is gone; only a case the guard actor cannot settle reaches the exception queue. The actor's

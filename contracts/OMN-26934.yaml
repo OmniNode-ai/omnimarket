@@ -1,0 +1,83 @@
+---
+schema_version: "1.0.0"
+ticket_id: OMN-26934
+title: "OMN-26934: criteria-drift, unbound rule and Done gate read delivered_by"
+summary: "The omnimarket slice of OMN-26934: the criteria-drift pins, the dod_verify unbound-criteria rule and the repo-evidence Done gate read delivered_by. The contract field lives in omnibase_core."
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn26934-delivered-by
+    statement: A change that delivers part of a multi-repository ticket binds the other criteria as delivered by their own changes.
+    acceptance:
+      - id: AC1
+        statement: "AC1: a contract can bind a criterion as delivered_by naming the change (repo#n) that delivers it, and the criteria-drift check accepts that binding -- falsifier: a change binding its other criteria as delivered_by is still refused criteria-drift"
+      - id: AC2
+        statement: "AC2: the Done write refuses a ticket while any delivered_by change is not merged -- falsifier: a ticket reads Done with a delivered_by change still open"
+      - id: AC3
+        statement: "AC3: a criterion with no binding of any kind is still refused -- falsifier: a change that leaves a live criterion unbound passes the check"
+evidence_requirements:
+  - kind: tests
+    description: "The delivered_by tests fail without the change and pass with it."
+    command: uv run pytest tests/unit/nodes/node_dod_verify/test_omn_26934_delivered_by.py -q --no-cov
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn26934-ac1
+    description: "The criteria-drift check and the unbound-criteria rule count a criterion bound as delivered_by as bound; a slice binding its other criteria that way is not refused."
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/unit/nodes/node_dod_verify/test_omn_26934_delivered_by.py -k ac1 -q --no-cov
+        cwd: .
+  - id: dod-omn26934-ac2
+    description: "evaluate_repo_evidence refuses the Done write while a delivered_by change is open, unreadable or has no merge reader, and passes once every one is merged."
+    source: manual
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/unit/nodes/node_dod_verify/test_omn_26934_delivered_by.py -k ac2 -q --no-cov
+        cwd: .
+  - id: dod-omn26934-ac3
+    description: "A live criterion with no binding, or only a malformed delivered_by entry, is still named drift ADDED, still unbound, and still refused by the Done write."
+    source: manual
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/unit/nodes/node_dod_verify/test_omn_26934_delivered_by.py -k ac3 -q --no-cov
+        cwd: .
+  - id: dod-omn26934-deploy-checkout
+    description: "Deploy-gate evidence: the change adds a contract field and checks only; no topic, migration, image or service deploy is needed. The whole new test file runs at the checkout on a hosted runner."
+    source: manual
+    execution_scope: hosted_and_local
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/unit/nodes/node_dod_verify/test_omn_26934_delivered_by.py -q --no-cov
+        cwd: .
+  - id: dod-omn26934-integration-proof
+    description: "Run the delivered_by tests and the Done-gate regression on a lab host at the pushed head; the local Done gate runs this unbound check."
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26934 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_dod_verify/test_omn_26934_delivered_by.py tests/unit/nodes/node_dod_verify/test_durable_evidence_gate.py -q --no-cov
+        cwd: .
+  - id: dod-omn26934-verifier-tag-carries-delivered-by
+    description: "The Repo Evidence Gate caller names an omnimarket dev-merge tag cut after omnimarket#7374 merged (2026-12-05T19:25Z) as its verifier-tag, so the hosted gate's verifier holds the delivered_by rule; the stamp test fails on the caller as it stood (dev-20261101000200-949993edf3b7)."
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/ci/test_repo_evidence_verifier_tag_delivered_by_omn26934.py -q -n 0 --no-cov -p no:cacheprovider
+        cwd: .
+  - id: dod-omn26934-reusable-declares-start-budget
+    description: "The Repo Evidence Gate caller pins the omnibase_core receipt-gate reusable at a dev-merge tag cut at or after omnibase_core#2403, which declares DOD_VERIFY_START_BUDGET_S for the verifier; the verifier-tag that holds the delivered_by rule refuses to start without it (DISPATCH_BUDGET_NOT_DECLARED, seen on this head's repo-evidence / dod-verify). The stamp test fails on the pin as it stood (dev-20261122081426-c5dc44467b01)."
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/ci/test_repo_evidence_verifier_tag_delivered_by_omn26934.py -k reusable_pin -q -n 0 --no-cov -p no:cacheprovider
+        cwd: .

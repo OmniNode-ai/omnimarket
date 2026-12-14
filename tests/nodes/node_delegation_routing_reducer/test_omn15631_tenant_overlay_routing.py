@@ -543,12 +543,14 @@ def test_ac6_optional_fields_default_when_row_omits_them() -> None:
 
     decision = delta(_request(tenant_id="acme-corp"), tenant_overlay=overlay)
     assert decision.api_key_ref == "tenant.acme.api_key"
-    assert decision.timeout_ms == 30000  # ModelRoutingDecision's own default
-    from omnimarket.models.delegation.wire.model_token_limits import (
-        DELEGATION_MAX_TOKENS_HARD_LIMIT,
-    )
+    # OMN-27504: a row that sets neither takes the model's own maximum output
+    # and the timeout that follows from it, never a literal.
+    from omnimarket.handlers.routing.delegation_limits import output_timeout_ms
+    from omnimarket.handlers.routing.local_byok_route import catalog_output_budget
 
-    assert decision.max_tokens == DELEGATION_MAX_TOKENS_HARD_LIMIT
+    model_limit, _ = catalog_output_budget(overlay.provider, overlay.model_name)
+    assert decision.max_tokens == model_limit
+    assert decision.timeout_ms == output_timeout_ms(model_limit)
 
 
 def test_migration_reconciles_duplicate_overlay_bindings_without_row_loss() -> None:

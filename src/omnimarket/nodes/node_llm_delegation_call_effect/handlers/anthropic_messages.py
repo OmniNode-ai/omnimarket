@@ -64,8 +64,13 @@ def build_messages_payload(request: ModelLlmDelegationCallRequest) -> dict[str, 
     payload: dict[str, Any] = {
         "model": request.model_id,
         "max_tokens": request.max_tokens,
-        "temperature": request.temperature,
     }
+    # OMN-26620 Amendment 23, item 13: current Claude models reject a sampling
+    # parameter other than the default ("Omit them from request payloads",
+    # platform.claude.com/docs/en/build-with-claude/working-with-messages), so a
+    # claude-* model gets none; any other model keeps the request's value.
+    if not request.model_id.lower().startswith("claude-"):
+        payload["temperature"] = request.temperature
     if request.messages:
         payload["messages"] = [_message(m) for m in request.messages]
         if request.system_blocks:

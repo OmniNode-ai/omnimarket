@@ -84,6 +84,28 @@ class HandlerHostDriftCheck:
                         subject=str(liveness_row(profile.host, unit)["process_id"]),
                     )
                 )
+        overlay = profile.overlay_clone
+        if overlay is not None:
+            if not seen.overlay_clone_measured:
+                findings.append(
+                    ModelDriftFinding(
+                        kind=EnumDriftKind.OVERLAY_CLONE_UNMEASURED,
+                        subject=overlay.path,
+                    )
+                )
+            if seen.overlay_clone_behind:
+                findings.append(
+                    ModelDriftFinding(
+                        kind=EnumDriftKind.OVERLAY_CLONE_BEHIND,
+                        subject=f"{overlay.path}:{seen.overlay_clone_behind}",
+                    )
+                )
+            if seen.overlay_clone_dirty:
+                findings.append(
+                    ModelDriftFinding(
+                        kind=EnumDriftKind.OVERLAY_CLONE_DIRTY, subject=overlay.path
+                    )
+                )
         if not seen.errors:
             declared_units = set(derived.systemd_units)
             for name in derived.systemd_units:

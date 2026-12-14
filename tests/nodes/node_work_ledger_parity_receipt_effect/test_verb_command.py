@@ -88,8 +88,6 @@ def test_unit_entry_reads_the_verb_command_from_its_environment(
     stub.write_text("import sys\n", encoding="utf-8")
     monkeypatch.setenv("ONEX_LEDGER_COMMAND", f"{sys.executable} {stub}")
     monkeypatch.setenv("ONEX_LEDGER_PARITY_PYTHON", fields["parity_python"])
-    monkeypatch.setenv("ONEX_LEDGER_PARITY_OVERLAY", fields["dsn_overlay_path"])
-    monkeypatch.setenv("ONEX_LEDGER_PARITY_ENV_FILE", fields["dsn_env_file"])
     monkeypatch.setenv("ONEX_LEDGER_PARITY_PG_PORT", fields["pg_port"])
     monkeypatch.setenv("ONEX_LEDGER_PARITY_VERB_COMMAND", "onex-ledger")
     code = main(

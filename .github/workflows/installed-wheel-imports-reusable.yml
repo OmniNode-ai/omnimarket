@@ -1,0 +1,94 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+#
+# OMN-27052: every module of a repository's built wheel imports from a clean venv,
+# callable from any registry repository (workflow_call) and from omnimarket itself.
+#
+# omnibase_infra#6597 added `import runtime_host_store_env` inside the package. It
+# passed ruff, mypy and pytest from the source tree and raised ModuleNotFoundError
+# once the wheel was installed; omnimarket's latest-core smoke found it only after
+# release. This builds the CALLER's wheel, installs only that wheel into a clean
+# venv, and from an empty directory imports every module the wheel ships; it also
+# refuses a module-level import of a bare name that is not standard library, not a
+# shipped package and not a declared dependency. The decision lives in
+# node_installed_wheel_import_check_compute, the reads in the paired effect node.
+#
+# SYNC with the `installed-wheel-imports` job in ci.yml (same steps, caller =
+# this repository).
+#
+# No `uses:` steps: the action-pin golden (OMN-20558) is keyed per workflow file,
+# so a new file may not introduce pins. omnimarket is public; the caller is cloned
+# with the run's own token, which the caller's workflow_call hands this job.
+name: Installed Wheel Imports (reusable)
+
+on:
+  workflow_call:
+    inputs:
+      omnimarket_ref:
+        description: "omnimarket ref the check runs from (a dev tag or sha)"
+        type: string
+        default: "dev"
+      repository:
+        description: "owner/name of the repository under test; empty = the caller"
+        type: string
+        default: ""
+      repository_ref:
+        description: "ref or sha of the repository under test; empty = the caller's github.sha"
+        type: string
+        default: ""
+  workflow_dispatch:
+    inputs:
+      omnimarket_ref:
+        description: "omnimarket ref the check runs from"
+        type: string
+        default: "dev"
+      repository:
+        description: "owner/name of the repository under test"
+        type: string
+        required: true
+      repository_ref:
+        description: "ref or sha of the repository under test"
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  installed-wheel-imports:
+    name: installed-wheel-imports
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out the repository under test and omnimarket
+        env:
+          TOKEN: ${{ github.token }}
+          TARGET: ${{ inputs.repository || github.repository }}
+          TARGET_REF: ${{ inputs.repository_ref || github.sha }}
+          OMNIMARKET_REF: ${{ inputs.omnimarket_ref }}
+        run: |
+          set -euo pipefail
+          git init -q "$RUNNER_TEMP/target"
+          git -C "$RUNNER_TEMP/target" fetch -q --depth 1 "https://x-access-token:${TOKEN}@github.com/${TARGET}.git" "${TARGET_REF}"
+          git -C "$RUNNER_TEMP/target" checkout -q FETCH_HEAD
+          git clone -q --depth 1 --branch "${OMNIMARKET_REF:-dev}" https://github.com/OmniNode-ai/omnimarket.git "$RUNNER_TEMP/omnimarket"
+      - name: Install uv
+        run: |
+          python3 -m pip install --user uv
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Build the check's own environment
+        working-directory: ${{ runner.temp }}/omnimarket
+        run: |
+          uv venv --python 3.12 "$RUNNER_TEMP/check-venv"
+          uv pip install --python "$RUNNER_TEMP/check-venv/bin/python" -e .
+      - name: Build the wheel of the repository under test and install it alone
+        working-directory: ${{ runner.temp }}/target
+        run: |
+          uv build --wheel --out-dir "$RUNNER_TEMP/dist"
+          uv venv --python 3.12 "$RUNNER_TEMP/clean-venv"
+          uv pip install --python "$RUNNER_TEMP/clean-venv/bin/python" "$RUNNER_TEMP"/dist/*.whl
+      - name: Import every packaged module from the installed wheel
+        working-directory: ${{ runner.temp }}/target
+        run: |
+          "$RUNNER_TEMP/check-venv/bin/python" -m omnimarket.nodes.node_installed_wheel_import_check_effect.runtime_installed_wheel_import_check \
+            --root "$PWD" --wheel "$(ls "$RUNNER_TEMP"/dist/*.whl)" --venv-python "$RUNNER_TEMP/clean-venv/bin/python"

@@ -10,13 +10,11 @@ never over an existing file. A lane that wrote no report leaves its final messag
 
 from __future__ import annotations
 
+import hashlib
 import json
-import os
 import re
 import shlex
-import subprocess
 import tarfile
-import tempfile
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from io import BytesIO
@@ -101,126 +99,41 @@ def tar_members(
     return found, too_large
 
 
-def write_once(
-    directory: Path, name: str, data: bytes, mtime: float | None = None
-) -> bool:
-    """Create ``directory/name`` with ``data`` unless it exists; True when this call created it."""
-    directory.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(
-        dir=directory, prefix=".relay-", delete=False
-    ) as tmp:
-        staged = Path(tmp.name)
-        tmp.write(data)
-    try:
-        if mtime is not None:
-            os.utime(staged, (mtime, mtime))
-        try:
-            os.link(
-                staged, directory / name
-            )  # fails when the name exists: the first report stands
-        except FileExistsError:
-            return False
-        return True
-    finally:
-        staged.unlink(missing_ok=True)
-
-
 class HandlerLaneReportRelay:
+    """Turn one lane-report request event into one typed result event carrying the report document.
+
+    Pure: no file, no ssh, no clock but the request's. Any host serving the request topic in the consumer group
+    can run it; the result event feeds the lane-report projection readers query by document id.
+    """
+
     def handle(
         self, request: ModelLaneReportRelayRequest
     ) -> ModelLaneReportRelayResult:
         """Best effort only: the result carries any failure, nothing is raised."""
-        copied: list[str] = []
-        already: list[str] = []
-        missing: list[str] = []
-        from_result: str | None = None
-        error: str | None = None
-        try:
-            if not request.local_registry_root:
-                return ModelLaneReportRelayResult(
-                    error="ONEX_REGISTRY_ROOT is unset on the launching host"
-                )
-            if LANE_RE.fullmatch(request.lane) is None:
-                return ModelLaneReportRelayResult(
-                    error="lane name is not a plain token"
-                )
-            name_re = re.compile(re.escape(request.lane) + "-" + STAMP + r"\.md")
-            directory = (
-                Path(request.local_registry_root) / ".claude_scratch" / "reports"
+        if LANE_RE.fullmatch(request.lane) is None:
+            return ModelLaneReportRelayResult(error="lane name is not a plain token")
+        text = request.report_text.strip()
+        if not text:
+            return ModelLaneReportRelayResult(
+                error="the request carries no report text"
             )
-            timeout = POLICY["ssh_timeout_seconds"]
-            argv = [
-                "ssh",
-                *SSH_OPTIONS,
-                request.target,
-                remote_script(request.remote_registry_root, request.lane),
-            ]
-            try:
-                proc = (request.run or subprocess.run)(
-                    argv, capture_output=True, check=False, timeout=timeout
-                )
-            except subprocess.TimeoutExpired:
-                error = f"timed out after {timeout}s"
-            except OSError as exc:
-                error = str(exc)
-            else:
-                stdout = (
-                    proc.stdout.encode()
-                    if isinstance(proc.stdout, str)
-                    else (proc.stdout or b"")
-                )
-                head, separator, tail = stdout.partition(b"RELAY-TAR\n")
-                if proc.returncode != 0:
-                    stderr = (
-                        proc.stderr.decode("utf-8", errors="replace")
-                        if isinstance(proc.stderr, bytes)
-                        else str(proc.stderr or "")
-                    )
-                    error = f"ssh rc={proc.returncode}: {stderr[-200:]}"
-                elif b"RELAY-NO-HOME" in head:
-                    error = "no registry root on the host"
-                elif not separator:
-                    error = "host report lacks RELAY-TAR"
-                else:
-                    found, too_large = tar_members(tail, name_re)
-                    missing = sorted(too_large)
-                    for name in sorted(found):
-                        data, mtime = found[name]
-                        (
-                            copied
-                            if write_once(directory, name, data, mtime)
-                            else already
-                        ).append(name)
-            have = (
-                copied
-                or already
-                or any(
-                    name_re.fullmatch(p.name)
-                    for p in (directory.iterdir() if directory.is_dir() else ())
-                )
+        body = text + "\n"
+        data = body.encode("utf-8")
+        if len(data) > POLICY["report_max_bytes"]:
+            return ModelLaneReportRelayResult(
+                error=f"report is {len(data)} bytes, over the {POLICY['report_max_bytes']} byte cap"
             )
-            if not have and request.result_text.strip():
-                stamp = (
-                    (request.now or datetime.now(UTC))
-                    .astimezone(UTC)
-                    .strftime("%Y-%m-%dT%H%MZ")
-                )
-                name = f"{request.lane}-{stamp}.md"
-                header = f"<!-- No report file reached this host: this is the lane's final message, relayed from host {request.host_name} -->\n\n"
-                if write_once(
-                    directory,
-                    name,
-                    (header + request.result_text.strip() + "\n").encode("utf-8"),
-                ):
-                    from_result = name
-        except Exception as exc:
-            error = f"{type(exc).__name__}: {exc}"
+        stamp = (
+            (request.now or datetime.now(UTC))
+            .astimezone(UTC)
+            .strftime("%Y-%m-%dT%H%MZ")
+        )
+        digest = hashlib.sha256(data).hexdigest()[:16]
         return ModelLaneReportRelayResult(
-            copied=copied,
-            already_local=already,
-            missing=missing,
-            from_result=from_result,
-            error=error,
+            document_id=f"lane-report:{request.lane}:{digest}",
+            lane=request.lane,
+            report_name=f"{request.lane}-{stamp}.md",
+            report_text=body,
         )
 
 

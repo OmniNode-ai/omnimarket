@@ -1,0 +1,126 @@
+Error: Temporal property Settles was violated.
+
+Error: The following behavior constitutes a counter-example:
+
+State 1: <Initial predicate>
+/\ hostTok = 0
+/\ tok = 0
+/\ lock = "none"
+/\ writers = {"A"}
+/\ rec = "idle"
+/\ wdUsed = FALSE
+/\ myTok = (p1 :> 0 @@ p2 :> 0 @@ rb :> 0)
+/\ pc = (p1 :> "idle" @@ p2 :> "idle" @@ rb :> "idle")
+/\ serving = "A"
+/\ recTok = 0
+/\ count = 0
+
+State 2: <Acquire(p2) line 62, col 3 to line 66, col 72 of module LabStablePromote>
+/\ hostTok = 0
+/\ tok = 1
+/\ lock = p2
+/\ writers = {"A"}
+/\ rec = "idle"
+/\ wdUsed = FALSE
+/\ myTok = (p1 :> 0 @@ p2 :> 1 @@ rb :> 0)
+/\ pc = (p1 :> "idle" @@ p2 :> "locked" @@ rb :> "idle")
+/\ serving = "A"
+/\ recTok = 0
+/\ count = 0
+
+State 3: <Expire line 122, col 3 to line 123, col 88 of module LabStablePromote>
+/\ hostTok = 0
+/\ tok = 1
+/\ lock = "none"
+/\ writers = {"A"}
+/\ rec = "idle"
+/\ wdUsed = FALSE
+/\ myTok = (p1 :> 0 @@ p2 :> 1 @@ rb :> 0)
+/\ pc = (p1 :> "idle" @@ p2 :> "locked" @@ rb :> "idle")
+/\ serving = "A"
+/\ recTok = 0
+/\ count = 0
+
+State 4: <Acquire(p1) line 62, col 3 to line 66, col 72 of module LabStablePromote>
+/\ hostTok = 0
+/\ tok = 2
+/\ lock = p1
+/\ writers = {"A"}
+/\ rec = "idle"
+/\ wdUsed = FALSE
+/\ myTok = (p1 :> 2 @@ p2 :> 1 @@ rb :> 0)
+/\ pc = (p1 :> "locked" @@ p2 :> "locked" @@ rb :> "idle")
+/\ serving = "A"
+/\ recTok = 0
+/\ count = 0
+
+State 5: <Expire line 122, col 3 to line 123, col 88 of module LabStablePromote>
+/\ hostTok = 0
+/\ tok = 2
+/\ lock = "none"
+/\ writers = {"A"}
+/\ rec = "idle"
+/\ wdUsed = FALSE
+/\ myTok = (p1 :> 2 @@ p2 :> 1 @@ rb :> 0)
+/\ pc = (p1 :> "locked" @@ p2 :> "locked" @@ rb :> "idle")
+/\ serving = "A"
+/\ recTok = 0
+/\ count = 0
+
+State 6: <Start(p2) line 69, col 3 to line 71, col 90 of module LabStablePromote>
+/\ hostTok = 0
+/\ tok = 2
+/\ lock = "none"
+/\ writers = {"A"}
+/\ rec = "idle"
+/\ wdUsed = FALSE
+/\ myTok = (p1 :> 2 @@ p2 :> 1 @@ rb :> 0)
+/\ pc = (p1 :> "locked" @@ p2 :> "started" @@ rb :> "idle")
+/\ serving = "A"
+/\ recTok = 0
+/\ count = 0
+
+State 7: <Crash(p1) line 117, col 3 to line 119, col 90 of module LabStablePromote>
+/\ hostTok = 0
+/\ tok = 2
+/\ lock = "none"
+/\ writers = {"A"}
+/\ rec = "idle"
+/\ wdUsed = FALSE
+/\ myTok = (p1 :> 2 @@ p2 :> 1 @@ rb :> 0)
+/\ pc = (p1 :> "crashed" @@ p2 :> "started" @@ rb :> "idle")
+/\ serving = "A"
+/\ recTok = 0
+/\ count = 0
+
+State 8: <WriteRecord(p2) line 74, col 3 to line 78, col 68 of module LabStablePromote>
+/\ hostTok = 1
+/\ tok = 2
+/\ lock = "none"
+/\ writers = {"A"}
+/\ rec = "flipping"
+/\ wdUsed = FALSE
+/\ myTok = (p1 :> 2 @@ p2 :> 1 @@ rb :> 0)
+/\ pc = (p1 :> "crashed" @@ p2 :> "wrote" @@ rb :> "idle")
+/\ serving = "A"
+/\ recTok = 1
+/\ count = 0
+
+State 9: <Crash(p2) line 117, col 3 to line 119, col 90 of module LabStablePromote>
+/\ hostTok = 1
+/\ tok = 2
+/\ lock = "none"
+/\ writers = {"A"}
+/\ rec = "flipping"
+/\ wdUsed = FALSE
+/\ myTok = (p1 :> 2 @@ p2 :> 1 @@ rb :> 0)
+/\ pc = (p1 :> "crashed" @@ p2 :> "crashed" @@ rb :> "idle")
+/\ serving = "A"
+/\ recTok = 1
+/\ count = 0
+
+State 10: Stuttering
+Finished checking temporal properties in 00s at 2026-12-11 03:01:13
+3957 states generated, 1541 distinct states found, 0 states left on queue.
+The depth of the complete state graph search is 21.
+exit=13

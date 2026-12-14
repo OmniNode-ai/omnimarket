@@ -10,6 +10,7 @@ row is kept and retried until it lands, and nothing that does not write moves st
 
 from __future__ import annotations
 
+import threading
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -42,6 +43,7 @@ from omnimarket.nodes.node_lab_alarm_deliver_effect.handlers.handler_lab_alarm_d
     render_ledger_row,
 )
 from omnimarket.nodes.node_lab_alarm_deliver_effect.overlay import ModelDeliveryOverlay
+from omnimarket.nodes.node_lab_alarm_deliver_effect.protocols import LedgerReadError
 
 pytestmark = pytest.mark.unit
 
@@ -207,8 +209,8 @@ def test_the_golden_chain_ends_in_the_completed_event() -> None:
     )
 
 
-def test_a_refused_channel_is_a_typed_failure_and_is_not_resent() -> None:
-    handler, channel, ledger, _, _ = _build()
+def test_a_refused_channel_is_a_typed_failure_and_is_retried_on_the_next_tick() -> None:
+    handler, channel, ledger, state, _ = _build()
     channel.refuse = "credentials unresolved"
     failed = handler.handle(_request())
     assert failed.outcome is EnumDeliveryOutcome.FAILED
@@ -216,10 +218,56 @@ def test_a_refused_channel_is_a_typed_failure_and_is_not_resent() -> None:
     topics = load_topics()
     assert events_for(failed, topics)[-1][0] == topics["delivery_failed"]
     assert len(ledger.rows) == 1
+    assert state.state["active"] == {}
     channel.refuse = None
     again = handler.handle(_request())
+    assert len(channel.posts) == 1
+    assert again.outcome is EnumDeliveryOutcome.DELIVERED
+    assert again.deliveries[0].channel is EnumDeliveryStep.DELIVERED
+    assert again.deliveries[0].ledger is EnumDeliveryStep.SUPPRESSED
+    assert len(ledger.rows) == 1
+    assert list(state.state["active"]) == [f"{_CONDITION}:group-a"]
+
+
+def test_lab_alarm_failed_post_keeps_failing_and_retrying_while_the_channel_refuses() -> (
+    None
+):
+    handler, channel, ledger, state, _ = _build()
+    channel.refuse = "credentials unresolved"
+    for _ in range(3):
+        result = handler.handle(_request())
+        assert result.outcome is EnumDeliveryOutcome.FAILED
+        assert result.deliveries[0].channel is EnumDeliveryStep.FAILED
+        assert state.state["active"] == {}
     assert channel.posts == []
-    assert again.outcome is EnumDeliveryOutcome.NOTHING_NEW
+    assert len(ledger.rows) == 1
+
+
+def test_lab_alarm_delivered_post_marks_active_and_the_next_tick_is_suppressed() -> (
+    None
+):
+    handler, channel, _, state, _ = _build()
+    handler.handle(_request())
+    assert list(state.state["active"]) == [f"{_CONDITION}:group-a"]
+    again = handler.handle(_request())
+    assert again.deliveries[0].channel is EnumDeliveryStep.SUPPRESSED
+    assert len(channel.posts) == 1
+
+
+def test_lab_alarm_already_active_subject_stays_suppressed_while_the_channel_refuses() -> (
+    None
+):
+    held = InMemoryDeliveryState(
+        {"active": {f"{_CONDITION}:group-a": "2026-11-10T00:00:00Z"}}
+    )
+    handler, channel, ledger, state, _ = _build(held)
+    channel.refuse = "credentials unresolved"
+    result = handler.handle(_request())
+    assert result.outcome is EnumDeliveryOutcome.NOTHING_NEW
+    assert result.deliveries[0].channel is EnumDeliveryStep.SUPPRESSED
+    assert channel.posts == []
+    assert ledger.rows == []
+    assert state.state["active"] == {f"{_CONDITION}:group-a": "2026-11-10T00:00:00Z"}
 
 
 def test_a_refused_ledger_row_is_kept_and_retried_until_it_lands() -> None:
@@ -347,3 +395,163 @@ def test_the_overlay_refuses_a_template_without_its_placeholders() -> None:
     del body["ledger"]["dedupe_window_minutes"]
     with pytest.raises(ValidationError):
         ModelDeliveryOverlay.model_validate(body)
+
+
+def test_recovery_posts_once_through_the_alarm_channel() -> None:
+    handler, channel, ledger, _, _ = _build()
+    handler.handle(_request())
+    recover = _request(EnumDeliveryCondition.OK).model_copy(
+        update={"recovery_detail": "the integration read completed"}
+    )
+    recovered = handler.handle(recover)
+    assert recovered.cleared == (f"{_CONDITION}:group-a",)
+    assert recovered.deliveries[0].channel is EnumDeliveryStep.DELIVERED
+    assert handler.handle(recover).cleared == ()
+    assert len(channel.posts) == 2
+    assert channel.posts[-1][1] == "Recovered: the integration read completed"
+    assert len(ledger.rows) == 1
+
+
+class _LedgerReader:
+    """Reads the in-memory ledger's rows; ``gate`` holds every read until all callers have read."""
+
+    def __init__(
+        self, ledger: InMemoryAlarmLedger, gate: threading.Barrier | None = None
+    ) -> None:
+        self._ledger = ledger
+        self._gate = gate
+        self.unreadable: str | None = None
+
+    def has_friction_since(
+        self, *, friction_class: str, condition: str, subject: str, since: datetime
+    ) -> bool:
+        if self.unreadable is not None:
+            raise LedgerReadError(self.unreadable)
+        found = _row_matches_window(
+            self._ledger, friction_class, condition, subject, since
+        )
+        if self._gate is not None:
+            self._gate.wait(timeout=5)
+        return found
+
+
+def _row_matches_window(
+    ledger: InMemoryAlarmLedger,
+    friction_class: str,
+    condition: str,
+    subject: str,
+    since: datetime,
+) -> bool:
+    for _, row in list(ledger.rows):
+        cells = row.split(" | ")
+        stamp = datetime.strptime(cells[0], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
+        if (
+            stamp >= since
+            and f"class={friction_class}" in cells
+            and f"condition={condition}" in cells
+            and f"subject={subject}" in cells
+        ):
+            return True
+    return False
+
+
+def _with_reader(
+    ledger: InMemoryAlarmLedger,
+    reader: _LedgerReader,
+    clock: _Clock,
+    channel: InMemoryAlarmChannel | None = None,
+) -> HandlerLabAlarmDeliver:
+    """A delivery over a FRESH state store, as a restarted container or a second replica holds."""
+    return HandlerLabAlarmDeliver(
+        overlay=_overlay(),
+        channel=channel or InMemoryAlarmChannel(),
+        ledger=ledger,
+        state=InMemoryDeliveryState(),
+        clock=clock,
+        ledger_reader=reader,
+    )
+
+
+def test_fresh_state_file_appends_no_second_row_when_the_ledger_holds_one() -> None:
+    ledger, clock = InMemoryAlarmLedger(), _Clock()
+    reader = _LedgerReader(ledger)
+    first = _with_reader(ledger, reader, clock).handle(_request())
+    clock.now += timedelta(minutes=2)
+    second = _with_reader(ledger, reader, clock).handle(_request())
+    assert len(ledger.rows) == 1
+    assert first.deliveries[0].ledger is EnumDeliveryStep.DELIVERED
+    assert second.deliveries[0].ledger is EnumDeliveryStep.SUPPRESSED
+
+
+def test_ledger_row_older_than_the_window_does_not_suppress() -> None:
+    ledger, clock = InMemoryAlarmLedger(), _Clock()
+    reader = _LedgerReader(ledger)
+    _with_reader(ledger, reader, clock).handle(_request())
+    clock.now += timedelta(minutes=_overlay().ledger.dedupe_window_minutes + 1)
+    _with_reader(ledger, reader, clock).handle(_request())
+    assert len(ledger.rows) == 2
+
+
+def test_two_concurrent_requests_on_fresh_state_append_one_row() -> None:
+    ledger, clock = InMemoryAlarmLedger(), _Clock()
+    gate = threading.Barrier(2)
+    reader = _LedgerReader(ledger, gate)
+    handlers = [_with_reader(ledger, reader, clock) for _ in range(2)]
+    results: list[object] = []
+    threads = [
+        threading.Thread(target=lambda h=h: results.append(h.handle(_request())))
+        for h in handlers
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=10)
+    assert len(results) == 2
+    assert len(ledger.rows) == 1
+
+
+def test_concurrent_requests_a_second_apart_append_one_row() -> None:
+    ledger, clock = InMemoryAlarmLedger(), _Clock()
+    gate = threading.Barrier(2)
+    reader = _LedgerReader(ledger, gate)
+    first, second = (_with_reader(ledger, reader, clock) for _ in range(2))
+    late = _Clock()
+    late.now = _START + timedelta(seconds=1)
+    second = _with_reader(ledger, reader, late)
+    threads = [
+        threading.Thread(target=lambda h=h: h.handle(_request()))
+        for h in (first, second)
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=10)
+    assert len(ledger.rows) == 1
+
+
+def test_two_concurrent_requests_on_one_handler_post_and_append_once() -> None:
+    ledger, clock, channel = InMemoryAlarmLedger(), _Clock(), InMemoryAlarmChannel()
+    handler = _with_reader(ledger, _LedgerReader(ledger), clock, channel)
+    threads = [
+        threading.Thread(target=lambda: handler.handle(_request())) for _ in range(2)
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=10)
+    assert len(ledger.rows) == 1
+    assert len(channel.posts) == 1
+
+
+def test_unreadable_ledger_is_a_typed_failure_and_the_row_is_kept() -> None:
+    ledger, clock = InMemoryAlarmLedger(), _Clock()
+    reader = _LedgerReader(ledger)
+    reader.unreadable = "not-moved"
+    handler = _with_reader(ledger, reader, clock)
+    result = handler.handle(_request())
+    assert result.outcome is EnumDeliveryOutcome.FAILED
+    assert ledger.rows == []
+    assert "ledger-read: not-moved" in result.failure
+    reader.unreadable = None
+    handler.handle(_request())
+    assert len(ledger.rows) == 1

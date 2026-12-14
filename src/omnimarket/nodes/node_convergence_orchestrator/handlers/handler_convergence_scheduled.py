@@ -22,6 +22,9 @@ from omnibase_core.models.events.model_event_envelope import ModelEventEnvelope
 from omnibase_infra.runtime.models.model_runtime_tick import ModelRuntimeTick
 
 from omnimarket.handlers.node_overlay_reader import NodeOverlayNotFoundError
+from omnimarket.handlers.runtime_dispatch_budget import (
+    RUNTIME_DISPATCH_START_WINDOW_SECONDS,
+)
 from omnimarket.handlers.schedule_gate import ScheduleGate
 from omnimarket.handlers.scheduled_overlay_refusal import ScheduledOverlayRefusalLatch
 from omnimarket.models.model_convergence_orchestrator import (
@@ -101,8 +104,14 @@ class HandlerConvergenceScheduled:
 
         sender = self._sender if self._sender is not None else build_sender(overlay)
         # sender.send blocks until the host's receipt; the runtime calls handle on its loop, so run the dispatch off it.
+        # Each send is capped at the runtime dispatch budget and no host starts after the start window, so the run
+        # returns before the runtime's dispatch deadline even when a host never answers (OMN-26316).
         hosts = await asyncio.to_thread(
-            DispatchConvergenceUnits(overlay, sender).dispatch
+            DispatchConvergenceUnits(
+                overlay,
+                sender,
+                start_window_seconds=RUNTIME_DISPATCH_START_WINDOW_SECONDS,
+            ).dispatch
         )
         outcome = run_outcome(hosts)
         finished_at = self._clock()

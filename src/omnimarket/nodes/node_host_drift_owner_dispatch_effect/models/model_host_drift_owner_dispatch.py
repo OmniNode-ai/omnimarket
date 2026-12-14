@@ -67,6 +67,8 @@ class ModelLiveLanes(_Frozen):
 
     covered_causes: tuple[str, ...]
     covered_lanes: tuple[str, ...]
+    #: Cause key -> the blocker text of the newest lane for that cause that stopped (a blocked TERMINAL), OMN-27384.
+    stopped_blockers: dict[str, str] = {}
 
 
 class ModelPlaceOutcome(_Frozen):
@@ -103,6 +105,13 @@ class ModelDriftLanePlaced(_Frozen):
     detail: str
 
 
+class ModelDriftParked(_Frozen):
+    """A cause parked on a missing OPERATOR-CONSENT: no lane is dispatched, one message names the blocker's names (OMN-27384)."""
+
+    cause_key: str
+    names: tuple[str, ...]
+
+
 class ModelDriftOwnerResult(_Frozen):
     """The pass: items read, rows rendered, lanes placed, causes skipped, rows refused."""
 
@@ -112,6 +121,7 @@ class ModelDriftOwnerResult(_Frozen):
     lanes: tuple[ModelDriftLanePlaced, ...]
     skipped: tuple[ModelCauseSkip, ...]
     refusals: tuple[ModelRowRefusal, ...]
+    parked: tuple[ModelDriftParked, ...] = ()
 
 
 __all__ = [
@@ -120,6 +130,7 @@ __all__ = [
     "ModelDriftOpenItem",
     "ModelDriftOwnerRequest",
     "ModelDriftOwnerResult",
+    "ModelDriftParked",
     "ModelDriftState",
     "ModelLiveLanes",
     "ModelPlaceOutcome",

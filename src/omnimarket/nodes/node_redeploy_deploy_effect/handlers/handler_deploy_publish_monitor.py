@@ -373,6 +373,18 @@ class HandlerDeployPublishMonitor:
         if refusal is not None:
             return await self._refuse(envelope, command, refusal)
 
+        # Checked before the roll window gate: the gate reads its overlay on every call (about 9 ms),
+        # so a backlog of 1000 repeats waited 9 s in front of the next real command (OMN-26906).
+        # OMN-19377. A correlation whose rebuild command already reached the broker is
+        # not published again: the agent keeps a job for every command it accepts and
+        # refuses a repeat as ``duplicate``, and a command still queued behind a running
+        # job is consumed when the agent gets to it. On 2026-09-23 this effect sent
+        # 52,414 copies of one decision; on 2026-09-24/25, after the in-process memory
+        # landed, 50 more copies of 43 commands arrived through DLQ replays and
+        # redeliveries to a recreated container, which that memory could not see.
+        if self._published.contains(command.correlation_id):
+            return self._skip_answered_repeat(envelope, command)
+
         # OMN-19998. While the dev roll window gate is live a dev command is handed to
         # node_dev_roll_window_gate_effect, which releases every held command together
         # once per window; a released command comes back here marked and is published.
@@ -411,16 +423,6 @@ class HandlerDeployPublishMonitor:
                 events=(),
                 metrics={"dev_roll_held": 1.0},
             )
-
-        # OMN-19377. A correlation whose rebuild command already reached the broker is
-        # not published again: the agent keeps a job for every command it accepts and
-        # refuses a repeat as ``duplicate``, and a command still queued behind a running
-        # job is consumed when the agent gets to it. On 2026-09-23 this effect sent
-        # 52,414 copies of one decision; on 2026-09-24/25, after the in-process memory
-        # landed, 50 more copies of 43 commands arrived through DLQ replays and
-        # redeliveries to a recreated container, which that memory could not see.
-        if self._published.contains(command.correlation_id):
-            return self._skip_answered_repeat(envelope, command)
 
         await self.publish_rebuild_command(command)
 

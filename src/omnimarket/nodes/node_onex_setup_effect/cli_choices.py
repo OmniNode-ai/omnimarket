@@ -54,6 +54,12 @@ def stored_key_for_unchanged_provider(
         )
     ):
         return None
+    return stored_key(provider)
+
+
+def stored_key(provider: str) -> SecretStr | None:
+    """The key saved for ``provider``, read without writing: the store is never
+    created, migrated or chmodded, and anything unreadable means no key."""
     try:
         ref = _stored_ref(setup_provider_traits().key_name(provider))
         if ref is None:
@@ -76,7 +82,7 @@ def _stored_ref(provider: str) -> str | None:
         row = conn.execute(
             f"SELECT secret_ref FROM {credential_store.LOCAL_CREDENTIAL_TABLE} "
             f"WHERE provider = ? AND {credential_read_adapter.legacy_scope(conn)} "
-            "ORDER BY registered_at DESC LIMIT 1",
+            f"ORDER BY {credential_store.LOCAL_INSTALL_FIRST_ORDER} LIMIT 1",
             (provider.strip().lower(),),
         ).fetchone()
     finally:
@@ -175,7 +181,7 @@ def ask_choices(
             if len(catalog.models) > probe_limit:
                 ordered_catalog = _suggested_order(backend, catalog.models)
                 click.echo(
-                    f"The endpoint lists {len(catalog.models)} models. These IDs have not been probed. Choose at most {probe_limit} to check."
+                    f"The endpoint lists {len(catalog.models)} model{'' if len(catalog.models) == 1 else 's'}. These IDs have not been probed. Choose at most {probe_limit} to check."
                 )
                 for name in ordered_catalog:
                     click.echo(name)

@@ -11,6 +11,19 @@ summary: >-
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn26723-board-reads-the-bus:
+      - label: "AC1"
+        criterion_hash: "485d1d3aef58f3887c817000492729a9e1ba3466237117e78570a1663bdc859e"
+        proposed_by: "lane=dod-closeout-bind-2026-12-01T1945Z-c0"
+        accepted_by: "lane=dod-closeout-accept-2026-12-01T1945Z-c0"
+        accepted_at: "2026-12-01T20:18:46Z"
+      - label: "AC2"
+        criterion_hash: "5317cb683b1df5e6161ac7624e96d72dda9c4841be1a21210a558f01841f5302"
+        proposed_by: "lane=dod-closeout-bind-2026-12-01T1945Z-c0"
+        accepted_by: "lane=dod-closeout-accept-2026-12-01T1945Z-c0"
+        accepted_at: "2026-12-01T20:18:46Z"
 requirements:
   - id: "req-omn26723-board-reads-scheduled-runs"
     statement: >-
@@ -110,4 +123,35 @@ dod_evidence:
           o = load_runtime().overlay; ten = {'C11','C12','C13','C14','C15','C16','C17','C28','C29','C30'};
           p = {x.gateway_check: x.max_age_seconds for x in o.probes if x.gateway_check};
           assert ten <= set(p) and all(v <= 7200 for v in p.values()), sorted(ten - set(p))"
+        cwd: "${OMNI_HOME}/omnimarket"
+  - id: "dod-omn26723-board-publish-equals-scheduled-run"
+    description: >-
+      AC3: the board built over the ten checks, each read from its scheduled run inside a two hour bound, with a stale cloud failure
+      beside every check, shows each check the verdict of its scheduled run and cites that run's id (cNN-<stamp>); C16 and C30 are among
+      them, and a run over two hours old reads stale, never a verdict. The test file is new on this pull request. The lab readback of one
+      board build against its scheduled runs is on the Lab line of the pull request.
+    source: "manual"
+    binds_ac: ["AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_beta_board_effect/test_board_publish_cites_scheduled_run.py -q --no-cov -p no:randomly"
+        cwd: "${OMNI_HOME}/omnimarket"
+  - id: "dod-omn26723-two-hour-bound-unread"
+    description: >-
+      AC2: a scheduled-run reading older than two hours reads stale on the board (its own state, since #7372 renamed the test), never a pass or fail verdict, and a reading inside the
+      bound still reads its verdict. Run as its own receipt beside the combined reading item; the same command also runs the gateway-probe-before-deadline test of merged fix #7114, so the must-fail control at the merge base with that fix reverted has a test that fails.
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_beta_board_effect/test_scheduled_run_reading.py::test_a_reading_older_than_its_declared_freshness_is_stale tests/nodes/node_beta_board_effect/test_scheduled_run_reading.py::test_a_spent_stage_deadline_never_starves_a_scheduled_run_probe -q --no-cov -p no:randomly"
+        cwd: "${OMNI_HOME}/omnimarket"
+  - id: "dod-omn26723-stale-reading-names-run"
+    description: >-
+      AC2: a scheduled-run reading older than two hours reads stale, never a pass or fail verdict, and the stale row still names its run id and time. The same command also runs the gateway-probe-before-deadline test of merged fix #7114, so the must-fail control with that fix's parent has a test that fails.
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_beta_board_effect/test_scheduled_run_reading.py::test_a_stale_reading_still_names_its_run_and_time tests/nodes/node_beta_board_effect/test_scheduled_run_reading.py::test_a_spent_stage_deadline_never_starves_a_scheduled_run_probe -q --no-cov -p no:randomly"
         cwd: "${OMNI_HOME}/omnimarket"

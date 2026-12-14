@@ -148,9 +148,18 @@ def _probe_ready(url: str, timeout: float) -> bool:
 
 
 def wait_for_dev_readiness(
-    settings: ModelDevReadiness, environment: Mapping[str, str]
+    settings: ModelDevReadiness,
+    environment: Mapping[str, str],
+    responders_present: Callable[[], bool] | None = None,
 ) -> bool:
-    """Poll the declared dev host until /ready answers 200 or the budget expires."""
+    """Poll the declared dev host until /ready answers 200 or the budget expires.
+
+    ``/ready`` answers 200 while the runtime is still rejoining its consumer groups after a redeploy, so a scenario that
+    sends to a node on the bus can start before that node has a consumer and read a timeout (h053 R8 and R9, 2026-12-08).
+    When ``responders_present`` is given, the wait goes on after ``/ready`` answers until it returns True or the budget
+    expires. A responder that never returns does not turn the run into a skip: the answer stays True, so the scenario runs
+    and records its own failure instead of hiding an outage as ``dev-not-ready``.
+    """
     host_name = environment.get(settings.host_env, "").strip()
     if not host_name:
         raise RuntimeError(
@@ -178,11 +187,25 @@ def wait_for_dev_readiness(
                 _probe_ready(url, min(remaining, settings.poll_seconds))
                 and time.monotonic() <= deadline
             ):
-                return True
+                return _wait_for_responders(
+                    responders_present, deadline, settings.poll_seconds
+                )
         delay = min(deadline, next_poll) - time.monotonic()
         if delay > 0:
             time.sleep(delay)
     return False
+
+
+def _wait_for_responders(
+    responders_present: Callable[[], bool] | None, deadline: float, poll_seconds: int
+) -> bool:
+    """Poll ``responders_present`` until it holds or the deadline passes; the dev host itself already answered ready."""
+    while responders_present is not None and not responders_present():
+        delay = min(float(poll_seconds), deadline - time.monotonic())
+        if delay <= 0:
+            break
+        time.sleep(delay)
+    return True
 
 
 class ReadinessScenarioBase(ABC):
@@ -201,7 +224,9 @@ class ReadinessScenarioBase(ABC):
         trigger: EnumScenarioTrigger = EnumScenarioTrigger.SCHEDULE,
         clock: Clock = lambda: datetime.now(UTC),
         check_dev_ready: bool = False,
+        responders_present: Callable[[], bool] | None = None,
     ) -> None:
+        self._responders_present = responders_present
         self._runtime = runtime
         self._home = home
         self._environment = environment
@@ -226,7 +251,9 @@ class ReadinessScenarioBase(ABC):
         if (
             self._check_dev_ready
             and readiness is not None
-            and not wait_for_dev_readiness(readiness, self._environment)
+            and not wait_for_dev_readiness(
+                readiness, self._environment, self._responders_present
+            )
         ):
             conclusion = EnumScenarioConclusion.SKIPPED
             detail = "dev-not-ready"

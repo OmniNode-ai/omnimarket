@@ -71,9 +71,11 @@ def load_apr_request(
         ) from exc
     if not isinstance(source, dict):
         raise InstallerRenderError("Customer installer config must be a JSON object")
+    # The customer installer pins no version (OMN-25070 AC28); an old config that
+    # still names one must name the input wheel's.
     if (
         source.get("package") != CUSTOMER_NAME
-        or source.get("version") != customer.version
+        or source.get("version", customer.version) != customer.version
     ):
         raise InstallerRenderError(
             "Customer installer config package/version must match the input "

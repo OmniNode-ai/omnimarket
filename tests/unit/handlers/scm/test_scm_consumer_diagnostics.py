@@ -122,7 +122,6 @@ def test_other_lane_and_audit_consumers_cannot_make_dev_covered(
 @pytest.mark.parametrize(
     ("groups", "errors"),
     [
-        ({GROUP: description("PREPARING_REBALANCING")}, []),
         ({GROUP: RuntimeError("secret-value")}, []),
         ({}, [RuntimeError("secret-value")]),
     ],
@@ -135,6 +134,18 @@ def test_incomplete_evidence_never_claims_zero_consumers(
     assert evidence.reason == "consumer_evidence_unreadable"
     assert evidence.consumer_count is None
     assert "secret-value" not in evidence.model_dump_json()
+
+
+@pytest.mark.parametrize("state", ["PREPARING_REBALANCING", "COMPLETING_REBALANCE"])
+def test_a_group_that_is_rebalancing_is_named_not_unreadable(
+    monkeypatch: pytest.MonkeyPatch, state: str
+) -> None:
+    """The dev runtime answers nothing while its group settles (OMN-24874), so the evidence says so and counts no consumer."""
+    install_admin(monkeypatch, {GROUP: description(state)})
+    evidence = read()
+    assert evidence.reason == "consumer_group_rebalancing"
+    assert evidence.detail == state
+    assert evidence.consumer_count is None
 
 
 def test_unknown_transport_is_explicitly_unreadable() -> None:

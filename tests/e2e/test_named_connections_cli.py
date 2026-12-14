@@ -9,12 +9,13 @@ they do not substitute for model inference proof.
 
 import json
 import subprocess
-import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
 
 import pytest
+
+from tests.onex_cli import ONEX_ARGV
 
 
 @pytest.mark.parametrize(
@@ -104,7 +105,7 @@ def test_named_connection_commands_from_installed_cli(
         # the operator command groups are INTERNAL (omnibase_core#2362): the closed env names the switch
         "ONEX_CLI_SHOW_ALL_COMMANDS": "1",
     }
-    command = [str(Path(sys.executable).parent / "onex"), "models"]
+    command = [*ONEX_ARGV, "models"]
 
     def run(*args: str, key: str = "") -> subprocess.CompletedProcess[str]:
         return subprocess.run(
@@ -158,7 +159,7 @@ def test_named_connection_commands_from_installed_cli(
         assert selected.returncode == 0, selected.stdout + selected.stderr
         delegated = subprocess.run(
             [
-                command[0],
+                *ONEX_ARGV,
                 "delegate",
                 "Explain how named endpoint connections isolate credentials",
                 "--task-type",
@@ -218,7 +219,7 @@ def test_named_connection_commands_from_installed_cli(
             before_pin = len(requests)
             pinned = subprocess.run(
                 [
-                    command[0],
+                    *ONEX_ARGV,
                     "delegate",
                     "Explain named connection credentials",
                     "--task-type",

@@ -1,0 +1,46 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-26868"
+title: "The goal_scope overlay's pull request lists are settable through the settings store"
+summary: >-
+  The settings store set command refused goal_scope prerequisite_prs, since only goal_scope_ticket_rule keys were declared
+  settable. The set node's contract declares prerequisite_prs, in_scope_prs and paused_prs of the goal_scope overlay settable,
+  validated against a document model that requires each entry to be <repo>#<n>.
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn26868-goal-scope-lists-settable"
+    statement: >-
+      The goal_scope pull request lists are declared settable and validated, so a landing prerequisite is admitted by a store set.
+    acceptance:
+      - id: "AC3"
+        statement: >-
+          AC3: the set node's contract declares goal_scope prerequisite_prs, in_scope_prs and paused_prs settable; a valid list is stored and a malformed one is refused with nothing written -- falsifier: uv run pytest tests/unit/nodes/node_overlay_setting_set/test_setting_set_goal_scope.py fails at the merge base
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn26868-ac3-goal-scope-lists-settable"
+    description: >-
+      AC3: the goal_scope lists are declared settable and validated; the test fails at the merge base, where the contract
+      declares no goal_scope row.
+    source: "manual"
+    binds_ac: ["AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_overlay_setting_set/test_setting_set_goal_scope.py -q --no-cov"
+        cwd: "."
+  - id: "dod-omn26868-integration-proof"
+    description: >-
+      The pushed head ran the settings store set node's tests on a lab host through the lab work runner and exited 0. Hosted CI
+      cannot reach the lab, so only the local Done gate runs this check.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26868 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_overlay_setting_set -q --no-cov -m "not kafka"'
+        cwd: "."

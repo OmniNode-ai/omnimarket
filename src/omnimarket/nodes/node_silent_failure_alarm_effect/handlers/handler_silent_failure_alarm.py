@@ -31,10 +31,16 @@ from collections.abc import Callable, Mapping
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+from omnimarket.handlers.alarm_post_policy_source import (
+    PostPolicySource,
+    decide_with_state_file,
+)
 from omnimarket.handlers.ledger_row_grammar import parse_row
 from omnimarket.handlers.ledger_rows_unreadable_error import LedgerRowsUnreadableError
+from omnimarket.models.alarm_post_policy import EnumPostAction
 from omnimarket.models.silent_failure_alarm import (
     ModelCloserStalenessRequest,
+    ModelControllerMergesRequest,
     ModelDrainerRepair,
     ModelDrainerRequest,
     ModelDrainerResult,
@@ -58,6 +64,7 @@ from omnimarket.models.silent_failure_alarm.model_install_failure_alarm import (
 )
 from omnimarket.nodes.node_silent_failure_alarm_compute import (
     HandlerCloserStalenessAlarm,
+    HandlerControllerMergesAlarm,
     HandlerDrainerAlarm,
     HandlerInstallFailureAlarm,
     HandlerJobExitAlarm,
@@ -84,6 +91,7 @@ from .closer_record_reader import (
 from .command_drainer_watch import CommandDrainerWatchProbe
 from .drainer_watch import DrainerWatchProbe
 from .install_failure_io import read_failures, read_state, write_state
+from .job_exit_brief import prepare_job_brief
 from .lab_fill_lane_reading import LabFillRunRow, parse_lanes, settle_run
 from .quiet_host_repair import QuietHostRepairPlanner
 
@@ -107,7 +115,10 @@ PLACEMENT = "placement-share"
 LIVENESS = "tick-liveness"
 QUIET = "quiet-host"
 RESULTS = "throughput-results"
+CONTROLLER_MERGES = "controller-merges"
 HOUR = timedelta(hours=1)
+# Alarms that read the whole lab: every host decides the same one, so one declared host sends it (OMN-24562).
+LAB_WIDE = frozenset({QUIET, RESULTS})
 DRAINER = "drainer-dead"
 JOB_EXIT = "job-exit"
 INSTALL_FAILURE = "install-failure"
@@ -221,6 +232,10 @@ def _log_tails(episode: ModelJobExitEpisode, uid: int) -> str:
     return "\n".join(parts)
 
 
+class ControllerDecisionsUnreadableError(RuntimeError):
+    """The landing controller's decisions.jsonl exists but could not be read: no count is guessed."""
+
+
 class HandlerSilentFailureAlarm:
     """Run one alarm tick against the host this handler was built for."""
 
@@ -232,9 +247,12 @@ class HandlerSilentFailureAlarm:
         host_watches: Mapping[str, ProtocolDrainerWatch] | None = None,
         unavailable_hosts: Callable[[], tuple[frozenset[str], str]] | None = None,
         ledger: ProtocolAlarmLedger | None = None,
+        policy_source: PostPolicySource | None = None,
     ) -> None:
         options = options or ModelSilentFailureAlarmOptions.from_environment()
         self._options = options
+        # The post policy is read from the settings store; the options hold only its bootstrap default (OMN-24562).
+        self._policy_source = policy_source or PostPolicySource(options.post_policy)
         self._ledger: ProtocolAlarmLedger = ledger or BusAlarmLedger()
         # The hosts the lab host table declares unavailable take no lane, so the quiet-host reading skips
         # them when the options ask (OMN-22778). Injected so a test supplies the table; the default reads
@@ -254,6 +272,7 @@ class HandlerSilentFailureAlarm:
         self._closer = HandlerCloserStalenessAlarm()
         self._quiet = HandlerQuietHostAlarm()
         self._results = HandlerThroughputResultsAlarm()
+        self._controller_merges = HandlerControllerMergesAlarm()
         self._job_exit = HandlerJobExitAlarm()
         self._install_failure = HandlerInstallFailureAlarm()
         watches: dict[str, ProtocolDrainerWatch] = {
@@ -344,6 +363,23 @@ class HandlerSilentFailureAlarm:
             )
         )
 
+        controller_merged, controller_deferred, deferral = (
+            self._read_controller_decisions(
+                options.controller_state_dir / "decisions.jsonl",
+                now,
+                options.controller_merge_window,
+            )
+        )
+        merges_alarm = self._controller_merges.handle(
+            ModelControllerMergesRequest(
+                now=now,
+                merged_in_window=controller_merged,
+                deferred_in_window=controller_deferred,
+                newest_deferral_detail=deferral,
+                window_minutes=options.controller_merge_window,
+            )
+        )
+
         warnings: list[str] = []
         if delivery_problem:
             warnings.append(
@@ -400,6 +436,7 @@ class HandlerSilentFailureAlarm:
             LIVENESS: ticks.state,
             QUIET: quiet_state,
             RESULTS: results.state,
+            CONTROLLER_MERGES: merges_alarm.state,
             DRAINER: drainer_state,
             CLOSER: closer.state,
         }
@@ -427,6 +464,13 @@ class HandlerSilentFailureAlarm:
                 "throughput_results",
             ),
             (
+                CONTROLLER_MERGES,
+                merges_alarm.alarm,
+                merges_alarm.friction_cells,
+                merges_alarm.alert_text,
+                "controller_merges",
+            ),
+            (
                 DRAINER,
                 drainer_decision.alarm,
                 drainer_decision.friction_cells,
@@ -449,13 +493,23 @@ class HandlerSilentFailureAlarm:
             LIVENESS: ticks.state == "LIVE",
             QUIET: quiet_state == "LIVE",
             RESULTS: results.state == "PRODUCING",
+            CONTROLLER_MERGES: merges_alarm.state == "MERGING",
             DRAINER: drainer_state == "LIVE",
             CLOSER: closer.state == "LIVE",
         }
         open_notes: list[str] = []
         resolved: list[str] = []
         raised_now: set[str] = set()
+        sends_lab_wide = (
+            options.lab_wide_sender_host is None
+            or options.host_id == options.lab_wide_sender_host
+        )
         for name, alarm, cells, alert, category in raising:
+            if name in LAB_WIDE and not sends_lab_wide:
+                # Another host sends this alarm; this one neither records nor delivers it.
+                if alarm:
+                    verdicts[name] = "not-sender"
+                continue
             current = opened.get(name)
             if not alarm:
                 if current is None:
@@ -526,6 +580,7 @@ class HandlerSilentFailureAlarm:
                 LIVENESS: "STALE",
                 QUIET: "QUIET",
                 RESULTS: results.state,
+                CONTROLLER_MERGES: merges_alarm.state,
                 DRAINER: "DEAD",
                 CLOSER: "STALE",
             }[name]
@@ -611,25 +666,94 @@ class HandlerSilentFailureAlarm:
         job_streaks = {item.label: item for item in jobs.streaks}
         if jobs.opened:
             alarms.append(JOB_EXIT)
-        for episode, cells in zip(jobs.opened, jobs.friction_cells, strict=True):
-            row = f"{_stamp(now)} | {cells}"
-            rows.append(row)
-            if not request.apply:
-                friction = "dry-run"
-                continue
-            appended, detail = self._ledger.append(row)
-            friction = "appended" if appended else "append-failed"
-            if not appended:
-                warnings.append(
-                    f"silent_failure_alarm: job-exit ledger append failed: {detail}"
+        configured = options.dispatch_command is not None
+        attempts = 0
+        # One open lane per job label (OMN-18603): a label whose episode already has a lane starts no second.
+        laned = {s.label for s in previous if s.dispatched and s.episode is not None}
+        by_label = {r.label: r for r in readings}
+        attempts_left = options.dispatch_max_per_run
+        queue: list[tuple[ModelJobExitEpisode, str | None]] = list(
+            zip(jobs.opened, jobs.friction_cells, strict=True)
+        )
+        if configured and request.apply:
+            opened_ids = {e.episode for e in jobs.opened}
+            pending_open = sorted(
+                (
+                    s
+                    for s in job_streaks.values()
+                    if s.episode is not None
+                    and not s.dispatched
+                    and s.episode not in opened_ids
+                    and s.cause is not None
+                ),
+                key=lambda s: (s.opened_at or now, s.label),
+            )
+            for s in pending_open:
+                reading = by_label.get(s.label)
+                queue.append(
+                    (
+                        ModelJobExitEpisode(
+                            episode=s.episode or "",
+                            label=s.label,
+                            lane_kind=options.job_lanes.get(s.label, "job-exit-fix"),
+                            streak=s.streak,
+                            last_exit=s.last_exit,
+                            cause=s.cause or "failed-exit",
+                            stdout_path=reading.stdout_path if reading else None,
+                            stderr_path=reading.stderr_path if reading else None,
+                        ),
+                        None,
+                    )
                 )
-            dispatched, detail = self._dispatch_job(episode)
+        for episode, cell in queue:
+            if not configured:
+                continue  # one row of the alarm's own for the day, below, not one per job
+            dispatched = False
+            attempted = False
+            if not request.apply:
+                detail = ""
+            elif attempts >= attempts_left:
+                detail = (
+                    f"dispatch cap reached ({attempts_left} lanes a run); "
+                    "this episode is retried on a later run"
+                )
+            elif episode.label in laned:
+                detail = "a lane is already open for this job label"
+            else:
+                attempted = True
+                attempts += 1
+                dispatched, detail = self._dispatch_job(episode)
+                if dispatched:
+                    laned.add(episode.label)
+            outcome = (
+                f"lane {episode.lane_kind} dispatched for episode {episode.episode}"
+                if dispatched
+                else f"no lane sent for episode {episode.episode}: {detail}"
+            )
+            if cell is not None:
+                row = f"{_stamp(now)} | " + (
+                    f"{cell.rsplit('; ', 1)[0]}; {outcome}" if request.apply else cell
+                )
+                rows.append(row)
+                if not request.apply:
+                    friction = "dry-run"
+                    continue
+                appended, why = self._ledger.append(row)
+                friction = "appended" if appended else "append-failed"
+                if not appended:
+                    warnings.append(
+                        f"silent_failure_alarm: job-exit ledger append failed: {why}"
+                    )
+            if not request.apply:
+                continue
             if dispatched:
                 job_streaks[episode.label] = job_streaks[episode.label].model_copy(
                     update={"dispatched": True}
                 )
-            else:
+            elif attempted:
                 warnings.append(f"silent_failure_alarm: job-exit {detail}")
+            if not attempted:
+                continue
             # The dispatch is an action, so it leaves its own row: the ledger's bus dual write
             # publishes it as an event, and a lane that never started reads as dispatched=no.
             status = (
@@ -644,11 +768,26 @@ class HandlerSilentFailureAlarm:
                 )
             )
             rows.append(status)
-            appended, detail = self._ledger.append(status)
+            appended, why = self._ledger.append(status)
             if not appended:
                 warnings.append(
-                    f"silent_failure_alarm: job-exit status append failed: {detail}"
+                    f"silent_failure_alarm: job-exit status append failed: {why}"
                 )
+        if not configured:
+            waiting = [
+                s
+                for s in job_streaks.values()
+                if s.episode is not None and not s.dispatched
+            ]
+            daily = self._unconfigured_row(now, len(waiting), request.apply)
+            if waiting and daily is not None:
+                rows.append(daily)
+                if request.apply:
+                    appended, why = self._ledger.append(daily)
+                    if not appended:
+                        warnings.append(
+                            f"silent_failure_alarm: dispatch-unconfigured row append failed: {why}"
+                        )
         if request.apply:
             for alert in jobs.alert_text:
                 delivered, detail, _ = self._deliver("job_exit_alarm", alert)
@@ -714,6 +853,8 @@ class HandlerSilentFailureAlarm:
             f"silent_failure_alarm: {_stamp(now)} placement={verdicts[PLACEMENT]} "
             f"reason={share.reason or 'none'} tick_liveness={verdicts[LIVENESS]} "
             f"quiet_host={verdicts[QUIET]} results={verdicts[RESULTS]} "
+            f"controller_merges={verdicts[CONTROLLER_MERGES]} "
+            f"controller_merged={controller_merged} "
             f"merges_1h={'unread' if merges is None else merges} placed_1h={placed} "
             f"drainer={verdicts[DRAINER]} drainer_repair={drainer_repair} "
             f"closer_staleness={verdicts[CLOSER]} closer_age={closer.age_seconds if closer.age_seconds is not None else 'none'} "
@@ -1042,12 +1183,40 @@ class HandlerSilentFailureAlarm:
                 temporary.unlink(missing_ok=True)
         return ""
 
+    def _unconfigured_row(self, now: datetime, waiting: int, apply: bool) -> str | None:
+        """The alarm's own FRICTION row for an unset dispatch_command: one a day, never one per job (OMN-18603)."""
+        if not waiting:
+            return None
+        day = _stamp(now)[:10]
+        marker = self._options.dispatch_unconfigured_state_file
+        try:
+            if json.loads(marker.read_text(encoding="utf-8")).get("day") == day:
+                return None
+        except (OSError, ValueError, AttributeError):
+            pass
+        if apply:
+            try:
+                marker.parent.mkdir(parents=True, exist_ok=True)
+                marker.write_text(json.dumps({"day": day}), encoding="utf-8")
+            except OSError:
+                pass
+        return (
+            f"{_stamp(now)} | FRICTION | lane=silent-failure-alarm | ticket=OMN-19998 | "
+            "actor=launchd:silent-failure-alarm | class=dispatch-unconfigured | "
+            f"open_episodes={waiting} | cost=est ~{waiting} lane-hours of failing jobs with no lane "
+            f"sent | the alarm holds {waiting} open job-exit episodes and sent no lane: "
+            "dispatch_command unset in the alarm configuration named by "
+            "ONEX_SILENT_FAILURE_ALARM_CONFIG"
+        )
+
     def _dispatch_job(self, episode: ModelJobExitEpisode) -> tuple[bool, str]:
-        """Write the episode's brief and start one detached remote-lane run for it."""
+        """Write the episode's checked brief and start one detached remote-lane run for it."""
         options = self._options
         try:
             options.brief_dir.mkdir(parents=True, exist_ok=True)
             brief = options.brief_dir / f"{episode.episode}-brief.md"
+            short = re.sub(r"[^a-z0-9-]", "-", episode.episode[-24:].lower())
+            lane = f"{episode.lane_kind}-{short}"
             what = (
                 "has stopped running on its interval"
                 if episode.cause == "missed-interval"
@@ -1061,23 +1230,20 @@ class HandlerSilentFailureAlarm:
                 if episode.cause == "finding-exit"
                 else f"Find why {episode.label} {what} and fix the cause through a pull request"
             )
-            brief.write_text(
-                f"Job-exit alarm\n\nEpisode: {episode.episode}\nLabel: {episode.label}\n"
+            body = (
+                f"Job-exit alarm\n\nLane: {lane}\nEpisode: {episode.episode}\n"
+                f"Label: {episode.label}\n"
                 f"Cause: {episode.cause}\n"
                 f"streak: {episode.streak}\nlast exit: {episode.last_exit}\n\n"
                 f"{_log_tails(episode, options.uid)}\n"
                 f"{task}; "
                 f"cite episode={episode.episode} in your CLAIM. A cause that lives only on the "
                 f"operator host (a credential, a login, a missing file) is reported in your final "
-                f"message with this log as evidence, not worked around.\n",
-                encoding="utf-8",
+                f"message with this log as evidence, not worked around.\n"
             )
+            brief.write_text(body, encoding="utf-8")
             if options.dispatch_command is None:
-                return (
-                    False,
-                    "dispatch unconfigured (dispatch_command unset in the alarm configuration "
-                    "named by ONEX_SILENT_FAILURE_ALARM_CONFIG)",
-                )
+                return False, "dispatch unconfigured (dispatch_command unset)"
             absent = [
                 part
                 for part in options.dispatch_command
@@ -1088,7 +1254,16 @@ class HandlerSilentFailureAlarm:
                     False,
                     f"dispatch command names a path that is absent: {absent[0]}",
                 )
-            short = re.sub(r"[^a-z0-9-]", "-", episode.episode[-24:].lower())
+            refusal = prepare_job_brief(
+                body,
+                lane=lane,
+                ticket="OMN-19998",
+                model=options.dispatch_model,
+                brief_path=brief,
+                root=options.lane_brief_root,
+            )
+            if refusal is not None:
+                return False, refusal
             log = options.brief_dir / f"{episode.episode}-dispatch.log"
             with log.open("ab") as output:
                 subprocess.Popen(
@@ -1097,7 +1272,7 @@ class HandlerSilentFailureAlarm:
                         "--brief",
                         str(brief),
                         "--lane",
-                        f"{episode.lane_kind}-{short}",
+                        lane,
                         "--model",
                         options.dispatch_model,
                         "--ticket",
@@ -1199,7 +1374,8 @@ class HandlerSilentFailureAlarm:
                     continue
                 family = (
                     kind
-                    if kind in (LIVENESS, QUIET, RESULTS, DRAINER, CLOSER)
+                    if kind
+                    in (LIVENESS, QUIET, RESULTS, CONTROLLER_MERGES, DRAINER, CLOSER)
                     else PLACEMENT
                 )
                 raised[family] = max(raised.get(family, stamp), stamp)
@@ -1426,6 +1602,75 @@ class HandlerSilentFailureAlarm:
             1 for at in stamps if at is not None and now - HOUR < at <= now
         ), open_prs
 
+    @staticmethod
+    def _read_controller_decisions(
+        path: Path, now: datetime, window_minutes: int
+    ) -> tuple[int, int, str]:
+        """(merged, deferred, newest deferral detail) of the controller's own kind=merge rows in the
+        window before ``now``; decisions.jsonl that cannot be read raises
+        ``ControllerDecisionsUnreadableError``, never a count of zero. An absent
+        file is a controller that has decided nothing here: no deferral, so no alarm (a controller
+        that stopped is the tick-liveness alarm's finding)."""
+        since = now - timedelta(minutes=window_minutes)
+        merged = deferred = 0
+        newest: tuple[datetime, str] | None = None
+        try:
+            with path.open(encoding="utf-8") as lines:
+                for line in lines:
+                    try:
+                        row = json.loads(line)
+                    except ValueError:
+                        continue
+                    if not isinstance(row, dict) or row.get("kind") != "merge":
+                        continue
+                    at = _parse_stamp(str(row.get("ts") or ""))
+                    if at is None or not since < at <= now:
+                        continue
+                    if row.get("outcome") == "merged":
+                        merged += 1
+                    elif row.get("outcome") == "deferred":
+                        deferred += 1
+                        if newest is None or at >= newest[0]:
+                            detail = one_line(
+                                row.get("detail") or "", "no detail recorded"
+                            )
+                            newest = (at, detail[:300])
+        except FileNotFoundError:
+            return 0, 0, ""
+        except OSError as exc:
+            raise ControllerDecisionsUnreadableError(
+                f"{path} could not be read: {one_line(exc, 'read failed')}"
+            ) from exc
+        return merged, deferred, newest[1] if newest else ""
+
+    def _gate_decision(
+        self, text: str
+    ) -> tuple[tuple[bool, str, str | None] | None, str]:
+        """The post policy's answer for ``text`` (OMN-24562): (None, the text to send), else (the no-send receipt, text).
+
+        A suppressed, duplicate, self-healing, unreadable or ticketed message is a delivered no-op, so the caller
+        records its alarm as handled and the tick does not retry it into the channel.
+        """
+        options = self._options
+        if options.post_policy_state_file is None:
+            return None, text
+        decision = decide_with_state_file(
+            self._policy_source,
+            options.post_policy_state_file,
+            text,
+            now=datetime.now(UTC),
+        )
+        if decision is None:
+            return None, text
+        if decision.action in (EnumPostAction.SUPPRESS, EnumPostAction.TICKET):
+            return (
+                True,
+                f"policy {decision.action.value}: {decision.reason}",
+                None,
+            ), text
+        # A post that goes out carries the policy's text (a detector-down message replaces the original).
+        return None, decision.text
+
     def _deliver(self, category: str, text: str) -> tuple[bool, str, str | None]:
         """Send through the shared alert channel; credentials are sourced only in the child.
 
@@ -1433,6 +1678,9 @@ class HandlerSilentFailureAlarm:
         timestamp the channel printed last on stdout, or None when it printed none.
         """
         options = self._options
+        gated, text = self._gate_decision(text)
+        if gated is not None:
+            return gated
         lib = options.alert_lib or Path(
             os.environ.get("ONEX_ALERT_CHANNEL_LIB")
             or options.registry_root

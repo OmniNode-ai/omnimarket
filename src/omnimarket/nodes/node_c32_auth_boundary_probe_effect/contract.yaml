@@ -39,6 +39,11 @@ descriptor:
   timeout_ms: 1200000
   runtime_profiles:
     - effects
+runtime_dispatch:
+  # Once a day one host timer tick runs the node's tick module on a lab host (the unit is declared in the host installer's contract).
+  external_trigger: One host timer tick runs the C32 probe on a lab host and publishes the run on the result topic.
+  host_unit:
+    unit: c32-auth-boundary-probe
 event_bus:
   subscribe_topics: []
   publish_topics:

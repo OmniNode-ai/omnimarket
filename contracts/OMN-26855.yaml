@@ -1,0 +1,73 @@
+schema_version: 1.0.0
+ticket_id: OMN-26855
+title: The morning adjudication's hosted dod_verify passes a declared DOD_VERIFY_START_BUDGET_S overlay fact and refuses by name when it is missing
+summary: The morning ground-state orchestrator's dod_verify tool reads DOD_VERIFY_START_BUDGET_S as an overlay fact, passes it in the verifier child's environment, and refuses with a typed error naming the fact before the program runs when it is absent. No code default is added. Every caller of the hosted audience under src names the budget.
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn26855-ac3-hosted-budget-20261205t1620z:
+    - label: AC3
+      criterion_hash: 491fb96310644d71914eb8b8601661ed19e75f09d45a34425768c2ed6ccd6479
+      proposed_by: lane=q-bind7319-1310c
+requirements:
+- id: req-omn26855-tool-passes-budget
+  statement: The morning dod_verify tool passes the declared start budget to the hosted verifier and refuses by name when it is missing.
+  acceptance:
+  - id: AC1
+    statement: "AC1: with the fact absent, dod_verify refuses with a typed error naming DOD_VERIFY_START_BUDGET_S before the program runs; with it present the child process sees the value -- falsifier: uv run pytest on two tests in omnimarket, written red first"
+- id: req-omn26855-callers-name-budget
+  statement: Every caller of the hosted audience under src names the budget.
+  acceptance:
+  - id: AC2
+    statement: "AC2: every caller of --execution-audience hosted under omnimarket/src names the budget -- falsifier: uv run pytest on a class test that scans omnimarket/src for the flag and asserts the budget is passed"
+- id: req-omn26855-morning-run-clean
+  statement: After the store step sets the budget, one morning triage run shows no DISPATCH_BUDGET_NOT_DECLARED.
+  acceptance:
+  - id: AC3
+    statement: "AC3: one morning triage run after the store step shows no DISPATCH_BUDGET_NOT_DECLARED -- falsifier: read of one morning triage run's output after the value 540 is set in the store"
+dod_evidence:
+- id: dod-omn26855-tool-budget-tests
+  description: With the fact absent the tool raises a typed refusal naming DOD_VERIFY_START_BUDGET_S and the stand-in verifier never runs; with the fact present the child process reads the value. Both tests failed on the base commit and pass after the change.
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_morning_ground_state_orchestrator/test_morning_report_phase_tools.py -q --no-cov -n 0 -p no:randomly -k "start_budget_fact"
+    cwd: .
+- id: dod-omn26855-hosted-callers-class-test
+  description: A class test scans src/omnimarket for the hosted audience flag and asserts every file that carries it names the start budget. It failed on the base commit and passes after the change.
+  source: manual
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_morning_ground_state_orchestrator/test_hosted_verifier_callers_name_budget.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26855-integration-proof
+  description: On a lab host, at the pushed sha, the same focused tests run through the lab work node; the run exits 0 only when the absent fact refuses before the verifier program runs, the present fact reaches the child, and every hosted caller names the budget. Hosted CI holds no lab host, so only the local Done gate runs this check and it binds no criterion here; the tests above bind AC1 and AC2.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: env onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26855 --kind test -- uv run --frozen pytest tests/nodes/node_morning_ground_state_orchestrator/test_hosted_verifier_callers_name_budget.py tests/nodes/node_morning_ground_state_orchestrator/test_morning_report_phase_tools.py -q --no-cov -n 0 -p no:randomly -k "start_budget or hosted_verifier"
+    cwd: .
+- id: dod-omn26855-ac3-hosted-budget-20261205t1620z
+  description: AC3 hosted stand-in. With the fact declared, the child the morning tool starts runs the real start_budget_s reader and finds the budget, so its output carries no DISPATCH_BUDGET_NOT_DECLARED. The test fails on the base commit, where the child never receives the fact. The read of a real morning run after the store step sets 540 stays on the ticket as the unbound item below, since a hosted run cannot read a run that does not exist yet.
+  source: manual
+  binds_ac:
+  - AC3
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_morning_ground_state_orchestrator/test_morning_report_phase_tools.py -q --no-cov -n 0 -p no:randomly -k "dispatch_budget_not_declared"
+    cwd: .
+- id: dod-omn26855-morning-run-read
+  description: After the store step sets 540, the newest morning triage run's output exists and carries no DISPATCH_BUDGET_NOT_DECLARED. It reads the real run that AC3 names; AC3 is bound to the hosted test above and this item is not bound because the hosted gate cannot run a read of a run that does not exist yet. The check fails until a run after the store step exists, so only the local Done gate runs it, after the merge.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: bash -c 'f=$(ls -t "$OMNI_HOME"/.onex_state/morning*/*triage* 2>/dev/null | head -1); test -n "$f" && ! grep -q DISPATCH_BUDGET_NOT_DECLARED "$f"'
+    cwd: .

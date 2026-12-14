@@ -283,9 +283,16 @@ def _document(**over: Any) -> dict[str, Any]:
 
 
 class _Runner:
-    def __init__(self, document: dict[str, Any], *, install_rc: int = 0) -> None:
+    def __init__(
+        self,
+        document: dict[str, Any],
+        *,
+        install_rc: int = 0,
+        launcher: bool = True,
+    ) -> None:
         self._document = document
         self._install_rc = install_rc
+        self._launcher = launcher
         self.calls: list[tuple[list[str], dict[str, str], str | None]] = []
 
     def run(
@@ -299,6 +306,10 @@ class _Runner:
     ) -> CommandResult:
         self.calls.append((list(argv), dict(env), stdin))
         if argv[0] == "uv":
+            if self._install_rc == 0 and self._launcher:
+                bin_dir = Path(env["UV_TOOL_BIN_DIR"])
+                bin_dir.mkdir(parents=True, exist_ok=True)
+                (bin_dir / "onex").write_text("#!/bin/sh\n")
             return CommandResult(self._install_rc, "", "resolution failed")
         return CommandResult(0, json.dumps(self._document), "")
 
@@ -408,6 +419,20 @@ def test_an_install_that_exits_nonzero_reads_fail_and_never_runs_the_driver(
     assert "install rc 1" in next(
         c.detail for c in result.clauses if c.name == "clean_install_named_interpreter"
     )
+
+
+def test_an_install_that_puts_no_onex_on_the_path_reads_fail_naming_the_install_line(
+    tmp_path: Path,
+) -> None:
+    """The guide's line exited 0 but its package declares no ``onex`` launcher (core dropped it): one named cause, never a driver run."""
+    runner = _Runner(_document(), launcher=False)
+    result = _handler(_machine(tmp_path, runner)).handle(_c17())
+    assert result.verdict is EnumCheckVerdict.FAIL
+    assert len(runner.calls) == 1
+    failed = {c.name: c.detail for c in result.clauses if not c.ok}
+    detail = failed["clean_install_named_interpreter"]
+    assert detail.startswith("install rc 0")
+    assert "linked no onex" in detail
 
 
 def test_an_unreadable_guide_reads_precondition_absent_and_installs_nothing(

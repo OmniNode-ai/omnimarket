@@ -37,6 +37,10 @@ from omnimarket.nodes.node_llm_delegation_call_effect.models.model_harness_backe
     ModelHarnessBackendCallRequest,
     ModelHarnessBackendCallResult,
 )
+from omnimarket.projection.tenant_isolation import (
+    HOUSE_TENANT_SLUG,
+    HOUSE_TENANT_UUID,
+)
 from tests.unit.delegation.harness_support_omn26219 import (
     AcceptAllGate,
     ListCostSink,
@@ -158,7 +162,10 @@ def port(bus: LoopbackBus) -> RuntimeDelegationDispatchPort:
 
 
 async def delegate(
-    bus: LoopbackBus, backend_id: str | None, correlation_id: UUID | None = None
+    bus: LoopbackBus,
+    backend_id: str | None,
+    correlation_id: UUID | None = None,
+    tenant_id: str = "omninode",
 ) -> dict[str, object]:
     return await port(bus).dispatch(
         prompt="Summarize the facts.",
@@ -172,7 +179,7 @@ async def delegate(
         terminal_delivery_margin_seconds=5,
         quality_contract_mode="extend_task_class",
         acceptance_criteria=(),
-        tenant_id="omninode",
+        tenant_id=tenant_id,
         backend_id=backend_id,
         attribution={"caller_lane": "harnessB-1950"},
     )
@@ -199,6 +206,31 @@ async def test_harness_pin_is_published_to_the_harness_execute_topic() -> None:
     assert request.caller_lane == "harnessB-1950"
     assert result["status"] == "completed"
     assert result["content"] == "the harness answer"
+
+
+async def test_house_tenant_uuid_reaches_the_harness_handler_as_the_house_slug() -> (
+    None
+):
+    """The runtime stamps the house tenant by UUID; the handler admits only the house slug."""
+    bus = LoopbackBus(accepted)
+
+    await delegate(bus, HARNESS_BACKEND, tenant_id=str(HOUSE_TENANT_UUID))
+
+    request = ModelHarnessBackendCallRequest.model_validate(
+        bus.published[0][1]["payload"]
+    )
+    assert request.tenant_slug == HOUSE_TENANT_SLUG
+
+
+async def test_a_customer_tenant_is_not_rewritten_to_the_house_slug() -> None:
+    bus = LoopbackBus(accepted)
+
+    await delegate(bus, HARNESS_BACKEND, tenant_id="beta-business-proof")
+
+    request = ModelHarnessBackendCallRequest.model_validate(
+        bus.published[0][1]["payload"]
+    )
+    assert request.tenant_slug == "beta-business-proof"
 
 
 async def test_harness_answer_carries_a_cost_record_per_attempt() -> None:

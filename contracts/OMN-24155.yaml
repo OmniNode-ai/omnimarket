@@ -25,6 +25,13 @@ emergency_bypass:
   enabled: false
   justification: ''
   follow_up_ticket_id: ''
+context:
+  ac_binding_provenance:
+    dod-omn24155-ac1:
+    - label: AC1
+      criterion_hash: 1d30f68c2ffb56daaf0b0e16e0d50fdafec468fc32d0600508cc1c517e0cbcbd
+      proposed_by: lane=dod-closeout-bind-2026-12-03T0145Z-c2
+      accepted_by: lane=dod-closeout-accept-2026-12-03T0145Z-c2
 dod_evidence:
 - id: dod-omn24155-ac1
   description: 'AC1: the declared list holds three rungs and none of kind cloud, the check-missing CLI exits 0 over rows for those rungs, and a planted rung with an unset environment makes the failing
@@ -35,6 +42,9 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/unit/delegation/rung_eval/test_rung_list_omn19998.py -q -p no:randomly --no-cov
+    cwd: .
+  - check_type: command
+    check_value: "sh -c '! grep -q rung_id:.cloud-openrouter src/omnimarket/configs/delegation_rung_eval.v1.yaml'"
     cwd: .
 - id: dod-omn24155-ac2
   description: 'hosted proxy for AC2: the rung eval tests pass and the declared list at the pull request head holds no cloud-openrouter rung; the next onex-rung-eval run on h201 after the install is read there
@@ -57,3 +67,4 @@ dod_evidence:
   - check_type: command
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-24155 --kind test -- env PYTHONDONTWRITEBYTECODE=1
       uv run --frozen pytest tests/unit/delegation/rung_eval -q --no-cov
+    cwd: .

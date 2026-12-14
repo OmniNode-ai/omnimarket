@@ -746,6 +746,17 @@ class HandlerEventEmitEffect:
         if not isinstance(request.payload, dict):
             raise ValueError("work-ledger producer requires a typed mapping")
         payload = dict(request.payload)
+        if request.event_type == "work.ledger.row_accepted":
+            # OMN-25630: the accepted-row event carries the row of any ledger row type, so its type is not the row's own.
+            # The row must still parse and its row_id must be the normalized row's; the producer owns the event id.
+            event = parse_ledger_row(
+                str(payload.get("raw_row", "")),
+                ledger_id=str(payload.get("ledger_id", "")),
+                source="ledger-emit",
+            )
+            if payload.get("row_id") != work_ledger_row_id(event.raw_row):
+                raise ValueError("accepted row_id does not match normalized source row")
+            return request
         if request.event_type.startswith("work.ledger.typed."):
             inbound = ModelWorkLedgerProjectionInbound.model_validate(payload)
             row_type = EnumLedgerRowType(ROW_TYPE_BY_KIND[inbound.event.kind])

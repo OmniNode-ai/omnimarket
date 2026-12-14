@@ -96,7 +96,7 @@ capabilities:
   - name: "gateway_batch_ingest_http"
     description: "Serve the authenticated batch ingest door on the runtime's port."
   - name: "gateway_batch_ingest_tenant_binding"
-    description: "Bind the tenant from the verified claim to the overlay registry; refuse unknown, mismatched and retired tenants."
+    description: "Bind the tenant from the verified claim: a tenant the overlay registry does not hold is the one its token names (no sign-up needs a registry row); refuse a slug the registry holds for another tenant, a mismatched slug and a retired tenant."
   - name: "gateway_batch_ingest_confirmed_publish"
     description: "Confirm each record's own delivery callback before answering 202."
 metadata:

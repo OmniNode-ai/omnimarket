@@ -99,6 +99,9 @@ runtime_dispatch:
   terminal_events:
     success: "onex.evt.omnimarket.pr-landing-tick-facts-recorded.v1"
     failure: "onex.evt.omnimarket.pr-landing-snapshot-failed.v1"
+  on_demand:
+    command: uv run python -m omnimarket.nodes.node_pr_landing_snapshot_effect
+    owner: OmniNode Platform Team
   external_trigger: "A snapshot command once per landing tick; sources, recorder and publisher are injected. On the controller's host a unit runs python -m omnimarket.nodes.node_pr_landing_snapshot_effect each pass: it takes the tick the facts file holds and records it unless already recorded."
 descriptor:
   node_archetype: effect

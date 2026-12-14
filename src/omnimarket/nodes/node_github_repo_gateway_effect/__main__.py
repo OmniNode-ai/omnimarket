@@ -28,7 +28,7 @@ from omnimarket.models.model_github_gateway_io import (
     EnumGithubGatewayOperation,
     ModelGithubGatewayRequest,
 )
-from omnimarket.nodes.node_github_repo_gateway_effect.dispatcher import dispatch
+from omnimarket.nodes.node_github_repo_gateway_effect.dispatcher import dispatch_typed
 from omnimarket.nodes.node_github_repo_gateway_effect.token_resolver import (
     resolve_github_token,
 )
@@ -125,7 +125,7 @@ def main(argv: list[str] | None = None) -> int:
 
     token = resolve_github_token()
     transport = RealGitHubReadTransport(token)
-    result = dispatch(request, transport)
+    result = dispatch_typed(request, transport)
 
     payload = result.model_dump(mode="json")
     if args.pretty:

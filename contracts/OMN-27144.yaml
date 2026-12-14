@@ -1,0 +1,60 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+---
+schema_version: "1.0.0"
+ticket_id: OMN-27144
+title: "Batched proof lane lab: read one run line for six older dev-runtime L0 NOT RUNNING lines (pass 647 act)"
+summary: "The landing bus tick (omnimarket#7574) gains the two host timers that run it: a pass unit every 120 s and a request unit every 300 s, both declared in the host installer registry. It delivers neither acceptance criterion of the ticket (their run lines and blockers are read in the lane report); it is one of the triggers the proof pass found missing, and the two criteria are pinned only so the criteria-drift check sees every live criterion bound."
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn27144-ac-pins:
+      - label: AC1
+        criterion_hash: "33f778a7a25944b5b32f78b45b2fed0daab81387b776a7b0dfee7c65600b617c"
+        proposed_by: lane=q-int648-1205c
+      - label: AC2
+        criterion_hash: "4c2b2f36d49ae09b387d79ec1b75b8ac4959798b42e39fba7aec9dab35fcf753"
+        proposed_by: lane=q-int648-1205c
+requirements:
+  - id: req-omn27144-run-lines
+    statement: Each older merged change that reads NOT RUNNING on the dev runtime has one run line quoted, or its exact blocker named.
+    acceptance:
+      - id: AC1
+        statement: "AC1: for each of omnimarket 6557, 6581, 6589, 6608 and omnibase_infra 6144 one dev runtime run line on omni-201 after 10:11:55Z is quoted with its time, or the exact blocker is named -- falsifier: ssh omni-201 docker logs omninode-runtime --since 60m | grep the node name"
+      - id: AC2
+        statement: "AC2: for omnimarket 6597 the ledger read error of the stall responder is traced to its dev configuration and the fix is named -- falsifier: ssh omni-201 docker logs omninode-runtime --since 30m | grep stall_responder"
+evidence_requirements:
+  - kind: tests
+    description: The bus tick host unit tests fail at origin/dev (the request module and both units are absent) and pass at the pushed head.
+    command: uv run --frozen pytest tests/nodes/node_pr_landing_bus_tick_effect/test_bus_tick_host_units.py -q --no-cov -n 0
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn27144-landing-bus-tick-host-units
+    description: "The landing bus tick has its two host timers (supports the proof pass; binds no criterion, so it is a Done gate item and the hosted check does not run it). A pytest case checks that the host installer declares the pass unit and the request unit with an interval each and a run limit under it, that the pass interval is shorter than the request interval, that the node contract names the pass unit, that the request module asks for one tick through the node's runtime, and that both units render for a systemd host; the tests fail at origin/dev (the request module is absent)."
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_pr_landing_bus_tick_effect/test_bus_tick_host_units.py -q --no-cov -n 0
+        cwd: .
+  - id: dod-omn27144-integration-proof
+    description: "Run the bus tick host unit tests on a lab host at the pushed head; the local Done gate runs this unbound check."
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --omnibase-path "${OMNI_HOME:?}" --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27144 --kind test -- uv run --frozen pytest tests/nodes/node_pr_landing_bus_tick_effect/test_bus_tick_host_units.py -q --no-cov
+        cwd: .
+  - id: dod-omn27144-ac-pins
+    description: "AC1 and AC2 are not delivered by this change: it declares the landing bus tick's two host timers only, and it reads no run line of the ticket's changes. This item pins both criteria at their live hash so the criteria-drift check sees every live criterion bound, and proves no delivery; the shape test fails when a live criterion has no pin at its hash or when a pin item runs on the lab."
+    source: manual
+    binds_ac: [AC1, AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/ci/test_omn27144_ac_pins.py -q --no-cov -n 0
+        cwd: .

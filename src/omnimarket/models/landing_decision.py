@@ -11,7 +11,8 @@ patterns are re-exported for the tick's act-mode writer and the snapshot step, w
 read the per-PR write facts (OMN-23409). The CI, merge state, pull request state and red class
 enums are re-exported for the watcher facts node, which writes them from the PR watcher's state
 (OMN-23507). The liveness fact and its read enum are re-exported for the liveness read node, which
-writes the fact the decision reads (OMN-23529).
+writes the fact the decision reads (OMN-23529). The Lab line fact is re-exported for the watcher facts node, which reads the newest
+Lab line into it (OMN-26736).
 """
 
 from __future__ import annotations
@@ -36,6 +37,9 @@ from omnimarket.nodes.node_pr_landing_decision_compute.models.model_landing_fact
     ModelLandingPrFacts,
     ModelLandingSharedCheckVerdict,
     ModelLandingUpdateNoNewCommits,
+)
+from omnimarket.nodes.node_pr_landing_decision_compute.models.model_landing_lab_line import (
+    ModelLandingLabLineFact,
 )
 from omnimarket.nodes.node_pr_landing_decision_compute.models.model_landing_liveness import (
     EnumLivenessRead,
@@ -66,6 +70,7 @@ __all__ = [
     "ModelLandingDecision",
     "ModelLandingExternalJudged",
     "ModelLandingFacts",
+    "ModelLandingLabLineFact",
     "ModelLandingLivenessFacts",
     "ModelLandingPrFacts",
     "ModelLandingSharedCheckVerdict",

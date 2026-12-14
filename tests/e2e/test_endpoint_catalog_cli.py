@@ -8,12 +8,13 @@ Its recorded requests and CLI JSON form a repeatable discovery artifact.
 
 import json
 import subprocess
-import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
+
+from tests.onex_cli import ONEX_ARGV
 
 pytestmark = pytest.mark.e2e
 
@@ -43,7 +44,7 @@ def test_installed_models_discover_reads_server_catalog(tmp_path: Path) -> None:
     try:
         result = subprocess.run(
             [
-                str(Path(sys.executable).parent / "onex"),
+                *ONEX_ARGV,
                 "models",
                 "discover",
                 "--url",

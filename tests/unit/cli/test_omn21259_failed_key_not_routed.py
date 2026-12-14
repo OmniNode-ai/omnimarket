@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""A provider key whose test fails stays stored but is not routed (OMN-21259).
+"""A stored provider key whose test fails is kept but not routed (OMN-21259).
 
 No network is used in these tests. The provider's model list and the pinned
 test delegation are stubs.
@@ -102,6 +102,16 @@ def _add(model: str) -> Any:
     )
 
 
+def _stored_then_failing(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Any:
+    # OMN-26620 AC52: a failed add saves nothing, so a stored failing key is now
+    # one that passed its add and failed a later test.
+    _passing(monkeypatch, tmp_path, _A)
+    added = _add(_A)
+    assert added.exit_code == 0, added.output
+    _failing(monkeypatch)
+    return CliRunner().invoke(models_group, ["test", "openrouter"])
+
+
 def _house_rung() -> ModelResolvedDelegationBackend:
     return ModelResolvedDelegationBackend(
         backend_id="openrouter-nemotron-ultra",
@@ -116,10 +126,9 @@ def _house_rung() -> ModelResolvedDelegationBackend:
 
 
 def test_a_key_whose_test_fails_stays_stored_but_is_not_routed(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    _failing(monkeypatch)
-    result = _add(_A)
+    result = _stored_then_failing(monkeypatch, tmp_path)
     assert result.exit_code == 1, result.output
     assert resolve_local_byok_credential_model("openrouter") == _A
     house = _house_rung()
@@ -150,8 +159,7 @@ def test_an_untested_or_passing_key_is_routed(
 def test_a_failed_key_can_still_be_tested_by_pin_and_a_pass_makes_it_routable(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    _failing(monkeypatch)
-    result = _add(_A)
+    result = _stored_then_failing(monkeypatch, tmp_path)
     assert result.exit_code == 1, result.output
     pinned = resolve_pinned_byok_route("byok-openrouter")
     assert pinned is not None
@@ -165,10 +173,9 @@ def test_a_failed_key_can_still_be_tested_by_pin_and_a_pass_makes_it_routable(
 
 
 def test_models_list_shows_the_failed_key_with_the_provider_reason(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    _failing(monkeypatch)
-    assert _add(_A).exit_code == 1
+    assert _stored_then_failing(monkeypatch, tmp_path).exit_code == 1
     result = CliRunner().invoke(models_group, ["list"])
     assert "last test FAILED" in result.output
     assert f"on {_A}" in result.output
@@ -187,21 +194,19 @@ def test_models_list_shows_the_failed_key_with_the_provider_reason(
     assert "400 model gpt-6-luna is not available" in last_test.get("reason", "")
 
 
-def test_the_failed_add_names_the_model_that_failed(
-    monkeypatch: pytest.MonkeyPatch,
+def test_the_failed_test_names_the_model_that_failed(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    _failing(monkeypatch)
-    result = _add(_A)
+    result = _stored_then_failing(monkeypatch, tmp_path)
     assert result.exit_code == 1, result.output
     assert f"✗ {_A}: 400 model gpt-6-luna is not available" in result.output
     assert "Fix it, then run: onex models test openrouter" in result.output
 
 
 def test_a_new_key_clears_the_old_keys_failed_test(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    _failing(monkeypatch)
-    assert _add(_A).exit_code == 1
+    assert _stored_then_failing(monkeypatch, tmp_path).exit_code == 1
     result = CliRunner().invoke(
         secret_group, ["set", _REF, "--force", "--model", _B], input=_KEY
     )

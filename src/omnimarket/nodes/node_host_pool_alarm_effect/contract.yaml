@@ -7,7 +7,8 @@ description: >
   pool read is UNREADABLE (or timed out) on two consecutive ticks is MISSING host-unreadable:<host>, and a host whose
   own probe readings show swap-in over a bound or memory pressure is MISSING host-swapping:<host>. Each alarm names
   the host, its lane cap, the probe error or readings and a FIX, goes to the exception queue as one decision row per
-  host per episode (the operator is pushed once, not once per tick), and silences the host's free-headroom line so the
+  host per episode (the operator is pushed once, not once per tick; a paging host queues a row only when two clean reads
+  have not returned within ESCALATE_AFTER, and its memory holders are drained by their declared release path, OMN-27121), and silences the host's free-headroom line so the
   Stop idle guard does not read its slots as free. An episode ends after two clean reads.
 input_model:
   name: ModelHostPoolAlarmRequest

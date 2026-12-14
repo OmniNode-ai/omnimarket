@@ -39,6 +39,7 @@ ENV = {
     "ONEX_ACL_CONSUMER_GROUP_STATE_PRINCIPAL": "User:cg-state",
     "ONEX_ACL_DEV_ROLL_CAPTURE_PRINCIPAL": "User:dev-roll-capture",
     "ONEX_ACL_BRANCH_DEPLOY_PRINCIPAL": "User:branch-deploy",
+    "ONEX_ACL_BRANCH_DEPLOY_CALLER_PRINCIPAL": "User:branch-deploy-caller",
     "ONEX_ACL_BUS_MODEL_SEAM_PRINCIPAL": "User:bus-model-seam",
     "ONEX_ACL_CODE_EDIT_PRINCIPAL": "User:code-edit",
     "ONEX_ACL_GPU_POWER_CAPS_PRINCIPAL": "User:gpu-power-caps",
@@ -50,6 +51,7 @@ ENV = {
     "ONEX_ACL_STABILITY_REFRESH_SERVE_PRINCIPAL": "User:stability-refresh-serve",
     "ONEX_ACL_DEPLOY_AGENT_KEY_CHECK_PRINCIPAL": "User:deploy-agent-key-check",
     "ONEX_ACL_DEV_RUNTIME_EFFECTS_PRINCIPAL": "User:dev-runtime-effects",
+    "ONEX_ACL_DEV_RUNTIME_PRINCIPAL": "User:dev-runtime",
     "ONEX_ACL_TENANT_OPERATOR_PRINCIPAL": "User:tenant-operator",
     "ONEX_ACL_LANE_PUSH_PRINCIPAL": "User:lane-push",
 }

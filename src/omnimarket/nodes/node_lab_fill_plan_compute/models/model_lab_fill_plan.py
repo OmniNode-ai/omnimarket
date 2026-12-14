@@ -25,6 +25,10 @@ from .model_lab_fill_plan_config import (
     ModelLabFillHeadroomPolicy,
     ModelLabFillPlanConfig,
 )
+from .model_lab_fill_routing import (
+    ModelLabFillRoutingDecision,
+    ModelLabFillRoutingEvent,
+)
 
 _CAMEL = ConfigDict(
     frozen=True, extra="forbid", alias_generator=to_camel, populate_by_name=True
@@ -46,6 +50,8 @@ class ModelLabFillHostCapacity(BaseModel):
     running: int
     load_per_core: float | None
     reason: str
+    # The tools the host's capacity advertisement carries (OMN-20266); a repository whose lane needs a toolchain places only here.
+    tools: tuple[str, ...] = ()
 
 
 class ModelLabFillCapacityRequest(BaseModel):
@@ -97,6 +103,7 @@ class ModelLabFillDispatchItem(BaseModel):
     engine: str
     route: str
     fallback: ModelLabFillFallback | None = None
+    routing: ModelLabFillRoutingDecision | None = None
     machinery_key: str | None = None
     priority_class: str | None = None
     # Set only when the candidate carried them: open-count gated work, the landing controller's
@@ -138,6 +145,18 @@ class ModelLabFillDispatchPlanRequest(BaseModel):
     built_reports: tuple[ModelLabFillBuiltReport, ...] = ()
     closer_exempt_kinds: tuple[str, ...] = CLOSER_EXEMPT_KINDS
     closer: str = CLOSER_NODE
+    # OMN-26214: whether the latest RULING lets a lane run on Codex. A lane takes Codex only when its brief also
+    # carries ``codex_ok`` (candidate key); otherwise every lane is planned on sonnet. Read by the caller from the ledger.
+    codex_ruling_allows: bool = False
+    # OMN-20287: the engine order node_delegation_routing_order_compute answered for each task class, read by the
+    # caller and injected here (rung names: ladder, codex, claude-glm, lab-agent, claude). A class with no order
+    # keeps the fill's own engine choice.
+    routing_orders: Mapping[str, tuple[str, ...]] = Field(default_factory=dict)
+    # Hosts with measured free capacity for an engine the host readings carry no flag for (glm, code-edit).
+    engine_capacity: Mapping[str, tuple[str, ...]] = Field(default_factory=dict)
+    # OMN-20266: repository -> the tools a lane in it needs (the lab hosts table's ``repo_tools``, read by the caller). A candidate in such a
+    # repository goes only to a host whose ``tools`` carry each of them, and is deferred by name when none does.
+    repo_tools: Mapping[str, tuple[str, ...]] = Field(default_factory=dict)
 
 
 class ModelLabFillDispatchPlanResult(BaseModel):
@@ -151,6 +170,8 @@ class ModelLabFillDispatchPlanResult(BaseModel):
     budget: int
     # OMN-23376: the tickets handed to the closer instead of a lane, each with its evidence.
     closer: tuple[ModelLabFillCloserRoute, ...] = ()
+    # OMN-20287: one delegation event per lane placed from a routing order; empty when no lane was routed.
+    routing_events: tuple[ModelLabFillRoutingEvent, ...] = ()
 
 
 class ModelLabFillCandidateChoiceRequest(BaseModel):

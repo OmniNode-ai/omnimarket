@@ -10,9 +10,11 @@ requirements:
   statement: A lane learns of a pre-push hook refusal, with the hook id and its finding, before it pushes.
   acceptance:
   - id: AC1
-    statement: 'AC1: the handler runs the repository''s pre-push stage hooks against the pending push range and reports each refusal with its hook id and finding -- falsifier: uv run pytest tests/nodes/node_prepush_preflight_effect -q --no-cov -k "refusing_pre_push or staged_change or passing or commit_stage or report or landing_branch"'
+    statement: 'AC1: hook-preflight also runs the repository''s pre-push stage hooks against the lane''s pending push range (upstream or base to HEAD) and reports each refusal with the hook id and its finding before the lane pushes -- falsifier: uv run pytest plugins/omni/skills/remote-lane/tests/test_hook_preflight.py -q -k prepush_refusal_reported'
   - id: AC2
-    statement: 'AC2: a transcript carrying the recorded refusals of check-node-boundary-imports and ticket-contract-prerequisite yields both refusals, and a skip variable in the environment skips nothing -- falsifier: uv run pytest tests/nodes/node_prepush_preflight_effect -q --no-cov -k "recorded_refusals or skip_variable or capped"'
+    statement: 'AC2: a regression test built from the recorded refusals of check-node-boundary-imports and ticket-contract-prerequisite (fixture path under the test directory) fails on the commit-stage-only preflight and passes on the fix -- falsifier: uv run pytest plugins/omni/skills/remote-lane/tests/test_hook_preflight.py -q -k prepush_recorded_refusals'
+  - id: AC3
+    statement: 'AC3: the pre-push evaluation is a handler in omnimarket and the script gains no new logic beyond one call to it, so the script line count does not grow past its current count -- falsifier: uv run pytest plugins/omni/skills/remote-lane/tests/test_script_size_ratchet.py -q'
 evidence_requirements:
 - kind: tests
   description: The handler runs real pre-commit over a scratch repository with pre-push stage hooks; the parser replays the recorded refusals. At the merge base the node does not exist.
@@ -21,6 +23,24 @@ emergency_bypass:
   enabled: false
   justification: ''
   follow_up_ticket_id: ''
+context:
+  ac_binding_provenance:
+    dod-omn22452-live-criteria-pinned:
+      - label: AC1
+        criterion_hash: 02454bc16ed45d194b4d1f0f85a9e7affeb36d1c121e3c80b382d58bc69423ca
+        proposed_by: q-drift7452-0030c
+        accepted_by: q-drift7452-2345cx
+        accepted_at: "2026-12-07T01:26:00Z"
+      - label: AC2
+        criterion_hash: ec632184173e93ceb0c8b294f9e943f157c50aeaf6f0228b0cf71708bf8acce9
+        proposed_by: q-drift7452-0030c
+        accepted_by: q-drift7452-2345cx
+        accepted_at: "2026-12-07T01:26:00Z"
+      - label: AC3
+        criterion_hash: d63e5c670d5ed59303373fae6a8fde3ef2bc24940ed2161dcaf415a462c457d3
+        proposed_by: q-drift7452-0030c
+        accepted_by: q-drift7452-2345cx
+        accepted_at: "2026-12-07T01:26:00Z"
 dod_evidence:
 - id: dod-omn22452-ac1
   description: AC1 a refusing pre-push hook is reported with its id and finding, the staged change is in the range, and a commit-stage hook is not run by the pre-push stage.
@@ -40,6 +60,15 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_prepush_preflight_effect -q --no-cov --tb=line -k "recorded_refusals or skip_variable or capped"
     cwd: .
+- id: dod-omn22452-memory-report
+  description: AC1 a pre-push hook killed by the lane memory cap, or whose measured peak reaches it, is reported as memory with its hook id and its measured peak, and a clean run reports its peak.
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_prepush_preflight_effect -q --no-cov --tb=line -k "memory or peak"
+    cwd: .
 - id: dod-omn22452-deploy-probe
   description: 'Deploy probe: the handler GitHub serves at the checked-out commit carries the pre-push stage run.'
   source: manual
@@ -56,4 +85,22 @@ dod_evidence:
   - check_type: command
     check_value: |-
       uv run onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane prepush-preflight-0240 -- uv run --frozen pytest tests/nodes/node_prepush_preflight_effect -q --no-cov
+    cwd: .
+- id: dod-omn22452-trigger-declared
+  description: The node contract declares its on-demand trigger, so the Node Trigger Declaration Check accepts it.
+  source: manual
+  checks:
+  - check_type: command
+    check_value: uv run python -m omnimarket.nodes.node_trigger_declaration_check_effect --contract src/omnimarket/nodes/node_prepush_preflight_effect/contract.yaml
+    cwd: .
+- id: dod-omn22452-live-criteria-pinned
+  description: The contract pins the live criteria AC1, AC2 and AC3 by hash; no criterion line is edited. The bound test reads no drift between the contract and the live criteria, and fails when a pinned criterion is edited. AC3 names a script size ratchet in the plugin repository, so its pin is proposed here and its acceptance is left to a second lane.
+  source: manual
+  binds_ac:
+  - AC1
+  - AC2
+  - AC3
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/ci/test_omn22452_contract_matches_ticket_criteria.py -q --no-cov -n 0 -p no:cacheprovider
     cwd: .
