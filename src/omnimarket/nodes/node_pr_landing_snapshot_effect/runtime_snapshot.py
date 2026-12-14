@@ -36,6 +36,9 @@ from omnimarket.handlers.tick_unit_arguments import (
     write_tick_heartbeat,
 )
 from omnimarket.models.landing_decision import ModelLandingLivenessFacts
+from omnimarket.nodes.node_pr_landing_decision_compute.adapters.merged_tree_check import (
+    build_clone_merged_tree_reader,
+)
 from omnimarket.nodes.node_pr_landing_liveness_read_effect import (
     ModelLivenessReadRequest,
     build_liveness_read,
@@ -110,6 +113,11 @@ def run_once(
             ).liveness
 
         liveness_read = read_head
+    merged_tree_read = (
+        build_clone_merged_tree_reader(resolve_path(overlay.merged_tree_clone_root))
+        if overlay.merged_tree_clone_root is not None
+        else None
+    )
     request = ModelLandingSnapshotRequest(correlation_id=uuid4(), tick=tick)
     if (
         overlay.emission_journal is None
@@ -131,6 +139,7 @@ def run_once(
         publisher=publisher_,
         controller_source=controller,
         liveness_read=liveness_read,
+        merged_tree_read=merged_tree_read,
     ).handle(request)
     line: dict[str, object] = {
         "status": result.status.value,
