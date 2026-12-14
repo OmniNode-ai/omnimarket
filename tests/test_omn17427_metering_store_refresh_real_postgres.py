@@ -639,6 +639,15 @@ async def test_a_priced_customer_key_run_is_stored_as_measured_with_spend() -> N
             _TENANT,
             datetime(2026, 10, 19, 9, tzinfo=UTC),
         )
+        await conn.execute(
+            f"INSERT INTO {_SCHEMA}.delegation_events (correlation_id, tenant_id, "
+            "created_at, delegated_to, model_name, task_type, tokens_input, tokens_output, "
+            "cost_usd) "
+            "VALUES ('no-source', $1::uuid, $2, 'openai/gpt-4o-mini', 'openai/gpt-4o-mini', "
+            "'summarization', 219, 5, 0.00003585)",
+            _TENANT,
+            datetime(2026, 10, 19, 9, 1, tzinfo=UTC),
+        )
         writer = MeteringSummaryProjectionWriter.__new__(
             MeteringSummaryProjectionWriter
         )
@@ -658,9 +667,9 @@ async def test_a_priced_customer_key_run_is_stored_as_measured_with_spend() -> N
             f"FROM {_SCHEMA}.metering_summary WHERE window_kind = 'all'"
         )
         assert row is not None
-        assert row["runs_total"] == 1
+        assert row["runs_total"] == 2
         assert row["runs_measured"] == 1
-        assert row["runs_unknown_spend"] == 0
+        assert row["runs_unknown_spend"] == 1
         assert Decimal(row["spend_usd"]) == Decimal("0.00003585")
     finally:
         try:

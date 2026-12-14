@@ -9,7 +9,7 @@ from omnimarket.nodes.node_metering_summary_compute.handlers.handler_metering_su
 from omnimarket.nodes.node_metering_summary_compute.models.model_metering_record_row import (
     METERING_CAUSE_COLUMN,
     METERING_COLUMNS,
-    METERING_PRICE_SOURCE_COLUMNS,
+    METERING_SHARED_STORE_COLUMNS,
     metering_record_from_row,
     normalise_occurred_at,
 )
@@ -29,7 +29,7 @@ from omnimarket.nodes.node_metering_summary_compute.models.model_metering_summar
 __all__ = [
     "METERING_CAUSE_COLUMN",
     "METERING_COLUMNS",
-    "METERING_PRICE_SOURCE_COLUMNS",
+    "METERING_SHARED_STORE_COLUMNS",
     "EnumBaselineState",
     "EnumMeteringMeasurement",
     "HandlerMeteringSummary",
