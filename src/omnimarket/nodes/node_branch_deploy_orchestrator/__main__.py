@@ -23,10 +23,13 @@ import sys
 import urllib.request
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Final, Never
+from typing import TYPE_CHECKING, Final, Never
 from uuid import UUID
 
 import yaml
+
+if TYPE_CHECKING:
+    from aiokafka import AIOKafkaConsumer
 
 from omnimarket.handlers.bus_binding.node_broker import (
     NodeBrokerResolutionError,
@@ -39,6 +42,7 @@ from omnimarket.nodes.node_branch_deploy_orchestrator.entry_overlay import (
 )
 from omnimarket.nodes.node_branch_deploy_orchestrator.handlers.handler_branch_deploy_request_entry import (
     HandlerBranchDeployRequestEntry,
+    ModelDevRuntimeRow,
     RuntimeRowUnreadableError,
     parse_runtime_row,
 )
@@ -85,7 +89,7 @@ class HttpRuntimeRowReader:
     def __init__(self, settings: ModelDevRuntimeRowSettings) -> None:
         self._settings = settings
 
-    def read(self):  # type: ignore[no-untyped-def]
+    def read(self) -> ModelDevRuntimeRow:
         s = self._settings
         try:
             with (
@@ -164,7 +168,9 @@ class KafkaEntryBus:
             await consumer.stop()
 
     @staticmethod
-    async def _next(consumer, correlation_id: UUID) -> ModelBranchDeployCompleted:  # type: ignore[no-untyped-def]
+    async def _next(
+        consumer: AIOKafkaConsumer, correlation_id: UUID
+    ) -> ModelBranchDeployCompleted:
         async for message in consumer:
             try:
                 done = _terminal_for(message.value, correlation_id)

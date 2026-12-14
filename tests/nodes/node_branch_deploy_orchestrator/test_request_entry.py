@@ -12,11 +12,14 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from pathlib import Path
+from typing import Literal, NoReturn, cast
 from uuid import UUID
 
 import pytest
 import yaml
+from omnibase_spi.protocols.storage import ProtocolOverlayStore
 from pydantic import ValidationError
 
 from omnimarket.handlers.overlay_store.overlay_errors import NodeOverlayNotFoundError
@@ -28,6 +31,7 @@ from omnimarket.nodes.node_branch_deploy_orchestrator.entry_overlay import (
 )
 from omnimarket.nodes.node_branch_deploy_orchestrator.handlers.handler_branch_deploy_request_entry import (
     HandlerBranchDeployRequestEntry,
+    ModelBranchDeployEntryVerdict,
     ModelDevRuntimeRow,
     RuntimeRowUnreadableError,
     parse_runtime_row,
@@ -38,6 +42,8 @@ from omnimarket.nodes.node_branch_deploy_orchestrator.models import (
 )
 
 pytestmark = pytest.mark.unit
+
+_Outcome = Literal["deployed", "rolled_back", "failed"]
 
 NODE_DIR = Path(entry.__file__).parent
 HEAD = "a" * 40
@@ -92,13 +98,13 @@ class Bus:
             final_state=EnumHostInstallState.RUN_OK
             if self.outcome == "deployed"
             else EnumHostInstallState.FAILED,
-            outcome=self.outcome,  # type: ignore[arg-type]
+            outcome=cast(_Outcome, self.outcome),
             head_sha=request.head_sha,
             observed_sha=self.observed,
         )
 
 
-async def _run(reader: Reader, bus: Bus):  # type: ignore[no-untyped-def]
+async def _run(reader: Reader, bus: Bus) -> ModelBranchDeployEntryVerdict:
     handler = HandlerBranchDeployRequestEntry(reader=reader, bus=bus, wait_seconds=5)
     return await handler.handle(
         actor="lane-principal",
@@ -188,10 +194,10 @@ def test_overlay_is_read_from_the_settings_store_and_a_store_without_it_refuses(
     None
 ):
     document = yaml.safe_load((NODE_DIR / "entry_overlay.example.yaml").read_text())
-    loaded = load_entry_overlay({}, store=_Store(document))  # type: ignore[arg-type]
+    loaded = load_entry_overlay({}, store=cast(ProtocolOverlayStore, _Store(document)))
     assert loaded.actor_env == "EXAMPLE_LANE_PRINCIPAL"
     with pytest.raises(NodeOverlayNotFoundError):
-        load_entry_overlay({}, store=_Store(None))  # type: ignore[arg-type]
+        load_entry_overlay({}, store=cast(ProtocolOverlayStore, _Store(None)))
 
 
 def test_entry_topics_are_the_contracts() -> None:
@@ -220,8 +226,10 @@ def test_terminal_event_of_another_correlation_id_is_skipped() -> None:
 def test_main_exit_codes(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    def build(outcome: str | None, observed: str = HEAD):  # type: ignore[no-untyped-def]
-        def make(*, environ: object):  # type: ignore[no-untyped-def]
+    def build(
+        outcome: str | None, observed: str = HEAD
+    ) -> Callable[..., tuple[HandlerBranchDeployRequestEntry, str]]:
+        def make(*, environ: object) -> tuple[HandlerBranchDeployRequestEntry, str]:
             assert environ is not None
             return (
                 HandlerBranchDeployRequestEntry(
@@ -241,7 +249,7 @@ def test_main_exit_codes(
     monkeypatch.setattr(entry, "build_handler", build(None))
     assert entry.main(argv) == 1
 
-    def refuse(*, environ):  # type: ignore[no-untyped-def]
+    def refuse(*, environ: object) -> NoReturn:
         raise ValueError("the variable X names no lane principal")
 
     monkeypatch.setattr(entry, "build_handler", refuse)
