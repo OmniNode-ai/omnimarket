@@ -69,6 +69,7 @@ dependencies:
 # registry, header rules) is the batch ingest door's record, read as it is.
 overlay:
   node: node_gateway_batch_pull_effect
+  required: false
   defaults:
     # The commands the forwarder's contract declares inbound for a delegation, without the tenant prefix the door adds.
     topics:
