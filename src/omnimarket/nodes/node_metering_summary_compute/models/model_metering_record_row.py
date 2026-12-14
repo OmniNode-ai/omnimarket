@@ -33,6 +33,10 @@ METERING_COLUMNS = (
     "cost_usd",
     "cost_savings_usd",
 )
+#: OMN-27585: the columns that name a stored cost's price source. Only the shared
+#: lanes' Postgres read selects them (every row there has them, since 0018); a store
+#: that does not select them leaves a BYOK run's priced cost unnamed, as before.
+METERING_PRICE_SOURCE_COLUMNS = ("cost_tier_name", "cost_measurement_source")
 #: OMN-21264: read where the store has it. A local store written before the
 #: column existed holds no run handed back to its caller.
 METERING_CAUSE_COLUMN = "terminal_failure_cause"
@@ -160,6 +164,7 @@ __all__ = [
     "METERING_CALLS_PRESENT",
     "METERING_CAUSE_COLUMN",
     "METERING_COLUMNS",
+    "METERING_PRICE_SOURCE_COLUMNS",
     "METERING_USAGE_COLUMN",
     "RETURNED_TO_CALLER",
     "metering_events_select",

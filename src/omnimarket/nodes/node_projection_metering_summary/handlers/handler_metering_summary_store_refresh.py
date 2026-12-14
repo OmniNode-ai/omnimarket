@@ -30,6 +30,7 @@ from typing import Any, Protocol
 from omnimarket.nodes.node_metering_summary_compute import (
     METERING_CAUSE_COLUMN,
     METERING_COLUMNS,
+    METERING_PRICE_SOURCE_COLUMNS,
     ModelCounterfactualBaseline,
     ModelMeteringRecord,
 )
@@ -48,7 +49,7 @@ VISIBLE_TENANTS_SQL = (
 # OMN-19970: the dev seed's rows are never in a stored figure. OMN-23169: nor are
 # typed synthetic (experiment) rows.
 RECORDS_SQL = (
-    f"SELECT {', '.join((*METERING_COLUMNS, METERING_CAUSE_COLUMN))} "
+    f"SELECT {', '.join((*METERING_COLUMNS, METERING_CAUSE_COLUMN, *METERING_PRICE_SOURCE_COLUMNS))} "
     "FROM public.delegation_events "
     "WHERE tenant_id::text = $1 AND data_source <> 'fixture' AND data_source <> 'experiment'"
 )
