@@ -1,0 +1,43 @@
+schema_version: 1.0.0
+ticket_id: OMN-26768
+title: The hourly secret reading unit reads the host's own overlay document
+summary: "The registry unit for the hourly secret reading pins ONEX_SECRET_READING_OVERLAY_ID to node_secret_reading_effect_<ledger host>, filled from the install's ledger host name, so the pool host reads its own document and not the default one (the join J5 document of the operator's Mac). The install is refused without a ledger host name."
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+- id: req-omn26768-unit-pins-host-overlay-document
+  statement: The rendered secret-reading unit names the host's own overlay document through ONEX_SECRET_READING_OVERLAY_ID and the install is refused when no ledger host name is supplied.
+  acceptance:
+  - id: AC1
+    statement: 'AC1: the rendered secret-reading unit carries ONEX_SECRET_READING_OVERLAY_ID=node_secret_reading_effect_<ledger host name> -- falsifier: uv run pytest tests/nodes/node_host_installer_registry_units/test_secret_reading_unit.py -q fails on the unit without the variable'
+  - id: AC2
+    statement: 'AC2: after the declared install on the pool host, the next secret reading row reads the host document (consumers estimator-gate and typesafe-decider, reason none or only a named surface) and not consumer-join-j5-ledger-writer-misconfigured -- falsifier: the STATUS row lane=secret-reading after the install names reason consumer-join-j5-ledger-writer-misconfigured or planted-dummy-missed'
+evidence_requirements:
+- kind: tests
+  description: The secret reading unit tests, including the overlay document id case.
+  command: uv run --frozen pytest tests/nodes/node_host_installer_registry_units/test_secret_reading_unit.py -q --no-cov -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+- id: dod-omn26768-ac1-unit-pins-document
+  description: The rendered unit pins the host's own document id and the install without a ledger host name is refused.
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_host_installer_registry_units/test_secret_reading_unit.py -q --no-cov -p no:randomly
+    cwd: .
+- id: dod-omn26768-ac2-integrated
+  description: The runtime half is read from the ledger after the declared install on the pool host; hosted CI cannot reach it.
+  source: manual
+  execution_scope: local_done_gate
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: command
+    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26768 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_host_installer_registry_units/test_secret_reading_unit.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
