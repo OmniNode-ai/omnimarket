@@ -4,10 +4,12 @@
 
 Canonical def-B handler: ``handle(request) -> result``. The PR watcher's state holds every merge
 it has read (its ``merges`` map). For each one this handler publishes the pr-merged event, whose
-id is the deterministic ``pr_merged_event_id`` of the repository, pull request and merge sha, and
-hands a merge of a configured repository to ``DevMergeRedeployHost.accept_merged``, which is the
-node's one path to a build request. It replaces the two Actions workflows a public repository can
-no longer run on a lab machine, and writes no producer of its own.
+id is the deterministic ``pr_merged_event_id`` of the repository, pull request and merge sha. It
+replaces the Actions publisher a public repository can no longer run on a lab machine.
+
+It starts no build. What a merge builds and rolls is the consumer's concern: this handler never
+calls the Docker lane's redeploy path, so a merge reaching the bus does not wait on, or depend on,
+a Docker roll.
 
 What was published is recorded in ``sent_path`` after the bus took it, so a restart repeats none
 and a refused write is retried on the next read.
@@ -34,14 +36,7 @@ from omnimarket.delegated_test_loop.lab_run_bus import (
 from omnimarket.events.github import pr_merged_event_id
 from omnimarket.lab_work.bus import _bytes
 from omnimarket.models.dev_merge_redeploy import ModelDevMergeRedeployTopics
-from omnimarket.models.dev_merge_redeploy_overlay import ModelDevMergeRedeployPolicy
 from omnimarket.models.model_repo_merged import ALLOWED_OWNER, ModelRepoMerged
-from omnimarket.nodes.node_dev_merge_redeploy_trigger_effect.handlers.adapter_dev_merge_redeploy_host import (
-    DevMergeRedeployHost,
-)
-from omnimarket.nodes.node_dev_merge_redeploy_trigger_effect.handlers.handler_dev_merge_redeploy_trigger import (
-    correlation_id_for,
-)
 from omnimarket.nodes.node_dev_merge_redeploy_trigger_effect.models.model_dev_merge_watcher_feed import (
     ModelWatcherMergeFeedRequest,
     ModelWatcherMergeFeedResult,
@@ -52,35 +47,30 @@ SOURCE = "lab-watcher-feed"
 _TICKET = re.compile(r"OMN-\d+")
 
 
-def _read_sent(path: Path) -> dict[str, set[str]]:
+def _read_sent(path: Path) -> set[str]:
     if not path.is_file():
-        return {"pr_merged": set(), "requested": set()}
-    raw = json.loads(path.read_text())
-    return {k: set(raw.get(k, [])) for k in ("pr_merged", "requested")}
+        return set()
+    return set(json.loads(path.read_text()).get("pr_merged", []))
 
 
-def _write_sent(path: Path, sent: dict[str, set[str]]) -> None:
+def _write_sent(path: Path, sent: set[str]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     scratch = path.with_name(path.name + ".tmp")
-    scratch.write_text(json.dumps({k: sorted(v) for k, v in sent.items()}))
+    scratch.write_text(json.dumps({"pr_merged": sorted(sent)}))
     os.replace(scratch, path)
 
 
 class HandlerDevMergeWatcherFeed:
-    """Publish the pr-merged event and start the build request for each merge the watcher read."""
+    """Publish the pr-merged event for each merge the watcher read."""
 
     def __init__(
         self,
-        policy: ModelDevMergeRedeployPolicy,
         *,
-        host: DevMergeRedeployHost,
         bus: ProtocolLabRunBus,
         topics: ModelDevMergeRedeployTopics,
         sent_path: Path,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
-        self._policy = policy
-        self._host = host
         self._bus = bus
         self._topics = topics
         self._sent_path = sent_path
@@ -96,7 +86,7 @@ class HandlerDevMergeWatcherFeed:
             key=lambda m: str(m.get("merged_at", "")),
         )
         sent = _read_sent(self._sent_path)
-        published = requested = already = unreadable = 0
+        published = already = unreadable = 0
         for row in rows:
             try:
                 event = ModelRepoMerged(
@@ -113,27 +103,15 @@ class HandlerDevMergeWatcherFeed:
             event_id = str(
                 pr_merged_event_id(event.repo, event.pr_number, event.merge_sha)
             )
-            if event_id in sent["pr_merged"]:
+            if event_id in sent:
                 already += 1
             elif await self._publish_pr_merged(event, row, event_id):
-                sent["pr_merged"].add(event_id)
+                sent.add(event_id)
                 _write_sent(self._sent_path, sent)
                 published += 1
-            cid = str(correlation_id_for(event.repo, event.merge_sha))
-            repo = self._policy.for_repo(event.repo)
-            if (
-                repo is not None
-                and event.base in repo.base_branches
-                and cid not in sent["requested"]
-            ):
-                await self._host.accept_merged(event)
-                sent["requested"].add(cid)
-                _write_sent(self._sent_path, sent)
-                requested += 1
         return ModelWatcherMergeFeedResult(
             read=len(rows),
             pr_merged_published=published,
-            build_requested=requested,
             already_sent=already,
             unreadable=unreadable,
         )

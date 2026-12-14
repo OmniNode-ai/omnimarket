@@ -18,13 +18,12 @@ class ModelWatcherMergeFeedRequest(BaseModel):
 
 
 class ModelWatcherMergeFeedResult(BaseModel):
-    """What one read did: merges read, events published, requests started, merges skipped."""
+    """What one read did: merges read, events published, merges already sent."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     read: int = Field(ge=0)
     pr_merged_published: int = Field(ge=0)
-    build_requested: int = Field(ge=0)
     already_sent: int = Field(ge=0)
     unreadable: int = Field(
         default=0, ge=0, description="Merge rows that were not a merge."
