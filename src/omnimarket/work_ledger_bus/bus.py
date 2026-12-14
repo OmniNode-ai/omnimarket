@@ -15,6 +15,7 @@ import contextlib
 import json
 import logging
 import re
+import time
 import uuid
 from collections.abc import Awaitable, Callable, Iterable
 from datetime import UTC, datetime
@@ -166,7 +167,11 @@ class WorkLedgerAppendHost:
         writer_principals: Iterable[str],
         operator_principal: str | None = None,
         topics: ModelWorkLedgerAppendTopics | None = None,
+        mirror_retry_wait_s: float = 240.0,
+        mirror_retry_poll_s: float = 1.0,
     ) -> None:
+        self._mirror_retry_wait_s = mirror_retry_wait_s
+        self._mirror_retry_poll_s = mirror_retry_poll_s
         self._bus = bus
         self._handler = handler
         self._operator_principal = operator_principal
@@ -567,6 +572,19 @@ class WorkLedgerAppendHost:
             receipt = await asyncio.to_thread(
                 self._handler.handle, request, writer_principal=writer_principal
             )
+            # OMN-19609: nobody sends a mirrored row again, and the bus dead-letters a record after five
+            # quick redeliveries, so a retry receipt (the fence, or a database that does not answer) is
+            # waited out here; past the bound the offset is withheld.
+            deadline = time.monotonic() + self._mirror_retry_wait_s
+            while (
+                mirror
+                and receipt.status == EnumWorkLedgerAppendStatus.RETRY
+                and time.monotonic() < deadline
+            ):
+                await asyncio.sleep(self._mirror_retry_poll_s)
+                receipt = await asyncio.to_thread(
+                    self._handler.handle, request, writer_principal=writer_principal
+                )
         except (
             Exception
         ) as exc:  # fallback-ok: a handler crash is answered on the failure terminal
@@ -578,7 +596,10 @@ class WorkLedgerAppendHost:
             return
         # ProjectionNotMaterializedError's doctrine: content refusals advance;
         # write-path errors withhold the offset and must not publish a receipt.
-        if mirror and receipt.status == EnumWorkLedgerAppendStatus.ERROR:
+        if mirror and receipt.status in (
+            EnumWorkLedgerAppendStatus.ERROR,
+            EnumWorkLedgerAppendStatus.RETRY,
+        ):
             raise RuntimeError(
                 f"mirrored receipt append {receipt.status}: {receipt.message}"
             )

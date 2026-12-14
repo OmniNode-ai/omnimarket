@@ -258,3 +258,11 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/nodes/node_work_ledger_history_import_effect/test_golden_chain_history_import.py -q -n 0 --no-cov --tb=line"
         cwd: "."
+  - id: "dod-omn19609-l13-database-authority"
+    description: "Plan task L13, what keeps the database the authority after the handover: the flip marks the file as a read-only export only once every check has passed; a serve that restarts on a marked ledger takes no command until it is on the database again; a mirrored row met by the fence is waited out; a database that does not answer gets a retry receipt and a commit whose answer was lost lands one row; a rollback writes the rows the file lacks and gives the file judge its sequence back; the exporter rolls its own file. The test file is new to this pull request and fails at the merge base, where the follower has no start fence and the export has no hand back. This change delivers none of AC1 to AC5 of the ledger publisher; binds_ac only pins the live labels, as the parity unit item does, because the repo evidence gate reads only items that carry a binding; it proves none of them."
+    source: "manual"
+    binds_ac: ["AC1", "AC2", "AC3", "AC4", "AC5"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/work_ledger_bus/test_database_authority.py tests/unit/work_ledger_bus/test_ledger_export.py -q -n 0 --no-cov --tb=line"
+        cwd: "."
