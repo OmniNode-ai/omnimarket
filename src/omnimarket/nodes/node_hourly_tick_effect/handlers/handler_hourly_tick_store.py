@@ -33,8 +33,9 @@ CHECKPOINT_STATE = "state=hourly-checkpoint"
 POINTER_STATE = "state=hourly-sweep-pointer"
 COMPLETION_STATE = "state=hourly-completion"
 APPEND_COMMAND_ENV = "ONEX_WORK_LEDGER_COMMAND"
-#: How far back a read looks for the tick's own rows; an older checkpoint reads as no checkpoint.
-STORE_LOOKBACK_HOURS = 72
+#: How far back a read looks for the tick's own rows. A 72 hour read timed out (2026-12-14), so the
+#: window is a few ticks: an older checkpoint reads as none and the tick reads one hour back.
+STORE_LOOKBACK_HOURS = 6
 _NAMESPACE = uuid.UUID("5b1c8e3a-6d2f-4a97-9c41-0e8f7a2d6b15")
 TS = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
 
