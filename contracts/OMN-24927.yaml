@@ -143,3 +143,12 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest -m unit src/omnimarket/nodes/node_floor_fill_orchestrator/tests/test_floor_fill_work_queue.py tests/nodes/node_floor_fill_temporal_workflow/test_floor_fill_queue_is_served.py tests/nodes/node_temporal_health_alarm_effect/test_temporal_worker_supervisor.py -q --no-cov -p no:randomly
     cwd: .
+- id: dod-omn24927-work-queue-handler-bound
+  description: 'The work queue handler is bound by the fill node''s contract.yaml, so the canonical-file-shape ratchet reads it as a node handler rather than one outside a node.'
+  source: manual
+  binds_ac:
+  - AC7
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest -m unit src/omnimarket/nodes/node_floor_fill_orchestrator/tests/test_floor_fill_work_queue.py -q --no-cov -p no:randomly -k 'contract_binds_the_work_queue_handler'
+    cwd: .

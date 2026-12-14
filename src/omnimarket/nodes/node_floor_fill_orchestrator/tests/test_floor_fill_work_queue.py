@@ -12,12 +12,17 @@ import threading
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+import pytest
+import yaml
+
 from omnimarket.nodes.node_floor_fill_orchestrator.handlers.handler_floor_fill_work_queue import (
     HandlerFloorFillWorkQueue,
 )
 from omnimarket.nodes.node_floor_fill_orchestrator.tests.support_sqlite_store import (
     SqliteFloorStateStore,
 )
+
+pytestmark = pytest.mark.unit
 
 T0 = datetime(2026, 12, 14, 18, 0, tzinfo=UTC)
 
@@ -87,7 +92,7 @@ def test_import_file_reads_one_key_per_line(tmp_path: Path) -> None:
 
 
 def test_import_command_moves_a_queue_file_into_the_shared_store(
-    tmp_path: Path, capsys: object
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     from omnimarket.nodes.node_floor_fill_orchestrator.runtime_floor_fill_work_queue import (
         main,
@@ -101,7 +106,7 @@ def test_import_command_moves_a_queue_file_into_the_shared_store(
         main(["import", "--file", str(source)], store=store) == 0
     )  # repeat: adds none
     assert main(["pending"], store=store) == 0
-    out = capsys.readouterr().out.strip().splitlines()  # type: ignore[attr-defined]
+    out = capsys.readouterr().out.strip().splitlines()
     assert [line for line in out if line.startswith("{")] == [
         '{"command": "import", "added": 2}',
         '{"command": "import", "added": 0}',
@@ -110,3 +115,14 @@ def test_import_command_moves_a_queue_file_into_the_shared_store(
     # a placer on another connection reads the same queue
     assert _queue(tmp_path).pending() == ("alpha:a1", "beta:b1")
     assert main(["import", "--file", str(tmp_path / "missing.txt")], store=store) == 2
+
+
+def test_contract_binds_the_work_queue_handler() -> None:
+    """The canonical-file-shape ratchet reads a handler as bound only when the node contract names its module."""
+    contract = Path(__file__).resolve().parents[1] / "contract.yaml"
+    document = yaml.safe_load(contract.read_text(encoding="utf-8"))
+    bound = {document["handler_routing"]["default_handler"].split(":", 1)[0]}
+    assert (
+        "omnimarket.nodes.node_floor_fill_orchestrator.handlers.handler_floor_fill_work_queue"
+        in bound
+    )
