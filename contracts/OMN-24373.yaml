@@ -4,6 +4,13 @@ title: Stop the graphics card power limit job from freezing the development syst
 summary: The GPU power caps node's handler was synchronous and, with the lab_work backend, waited on a lab host's receipt on the runtime's event loop (and on nvidia-smi with the subprocess backend); a request to it would freeze every request topic the way the host hygiene tick did. The handler is now a coroutine that runs its blocking work on a worker thread, and a runtime-level guard fails when a handler that waits on a lab receipt is synchronous or holds the loop past the bound in its overlay
 is_seam_ticket: false
 interface_change: false
+context:
+  ac_binding_provenance:
+    dod-omn24373-ac1-accepted-20261204t1745z:
+    - label: AC1
+      criterion_hash: 13d72438aaffd23051f846ebcce6c2c941563f6e66fbb362410bbd567362ac01
+      proposed_by: lane=dod-closeout-bind-2026-12-04T1745Z-c2
+      accepted_by: lane=dod-closeout-accept-2026-12-04T1745Z-c2
 requirements:
 - id: req-omn24373-caps-off-loop
   statement: The GPU power caps node's handler is a coroutine and runs its blocking dispatch on a worker thread, so the runtime's event loop keeps serving while a lab host's receipt is awaited; no cap value or machine setting changes.
@@ -60,6 +67,15 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/unit/nodes/node_gpu_power_caps_effect/test_gpu_power_caps_chain.py tests/unit/runtime_guard -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn24373-ac1-accepted-20261204t1745z
+  description: 'AC1, accepted: the request runs its lab-work send off the event loop while the sender blocks on a release event, and the control that sends on the loop thread reads the loop starved.'
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_gpu_power_caps_effect/test_gpu_power_caps_loop_free.py -q --no-cov
     cwd: .
 - id: dod-omn24373-integration-proof
   description: The pushed head ran the focused GPU power caps tests and the runtime loop guard on a lab host through the lab work runner and exited 0. The running-runtime reading (a dev runtime booted from the change, no silence after a power-caps request, a write through the write node answering) is read from the lab receipt comment on the ticket.

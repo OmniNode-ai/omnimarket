@@ -85,7 +85,7 @@ dod_evidence:
     checks:
       - check_type: command
         check_value: >-
-          onex lab-work run --bus-lane dev --omnibase-path "$PWD" --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26566 --kind test -- uv run --frozen pytest tests/unit/nodes/node_stability_gateway_key_provision_effect -q --no-cov
+          uv run onex lab-work run --bus-lane dev --omnibase-path "$PWD" --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26566 --kind test -- uv run --frozen pytest tests/unit/nodes/node_stability_gateway_key_provision_effect -q --no-cov
         cwd: .
   - id: dod-omn26566-integration-proof-names-lane
     description: "AC2, proof step: the lab-work integration proof item names its dev bus lane, so it can run on a lab host instead of refusing with no broker. The test fails against the item without --bus-lane dev and passes with it."
@@ -130,3 +130,24 @@ dod_evidence:
         reason: "OMN-26566 carries no AC4 on the ticket now (AC1, AC2 and AC3 remain); the criterion was deleted from the ticket, so this item proves a criterion the ticket no longer has."
         retired_by: claude-code-q-close26566v-224500
         retired_at: '2026-11-28T15:19:00Z'
+  - id: dod-omn26566-tenant-key-secret-environment
+    description: "AC2, registration step: a stability tenant key lands where stability reads. onex secret register-tenant-key and revoke-tenant-key take --secret-environment (central store only), and the secret store handler uses it in place of the machine overlay's environment (dev). The tests fail at origin/dev (no such option or parameter) and pass with the change."
+    source: manual
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: >-
+          uv run --frozen pytest tests/unit/cli/test_omn26566_tenant_key_secret_environment.py -q --no-cov -n 0 -p no:cacheprovider
+        cwd: .
+  - id: dod-omn26566-env-store-callers-fetch-secrets
+    description: "AC2, boot step: the stability runtime exhausted its boots on StoreWiringRefusedError (the kind store_valkey needs ONEX_SETTINGS_STORE_PASSWORD and no fetcher was given) from the gateway command door mount, once the runtime declared the settings store (omnibase_infra#6666). Every caller that builds the store from the process's bootstrap inputs now passes the environment fetcher, environ_secrets. The tests fail at origin/dev with that refusal and pass with the change."
+    source: manual
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: >-
+          uv run --frozen pytest tests/settings_store/test_env_bootstrap_callers_fetch_secrets_omn26566.py -q --no-cov -n 0 -p no:cacheprovider
+        cwd: .
+      - check_type: command
+        check_value: "bash -c 'gh api \"repos/OmniNode-ai/omnimarket/contents/src/omnimarket/handlers/overlay_store/store_wiring.py?ref=$(git rev-parse HEAD)\" --jq .content | base64 -d | grep -Fq -- \"def environ_secrets\"'"
+        cwd: .

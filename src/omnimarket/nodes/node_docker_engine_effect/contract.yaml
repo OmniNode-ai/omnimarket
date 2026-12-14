@@ -1,0 +1,67 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# ONEX Node Contract - Docker Engine Effect (OMN-26620 amendment 26)
+#
+# The Docker engine calls of `onex stack` and the /docker page: whether Docker answers, whether compose is there, and
+# starting or quitting Docker Desktop on macOS. Compose calls stay with omnibase_infra's run_compose. The effect-bypass
+# scanner sanctions this package for docker administration (AC172).
+name: node_docker_engine_effect
+contract_name: node_docker_engine_effect
+node_name: node_docker_engine_effect
+contract_version: {major: 0, minor: 1, patch: 0}
+node_version: {major: 0, minor: 1, patch: 0}
+node_type: effect
+lifecycle: experimental
+runtime_profiles: []
+
+description: >
+  Makes one Docker engine call per request: reads whether Docker answers, whether docker compose is installed and
+  whether Docker Desktop has its own command, and starts or quits Docker Desktop. It returns the exit code and the
+  program's own text, which onex writes to its log and never shows.
+
+handler:
+  module: omnimarket.nodes.node_docker_engine_effect.handlers.handler_docker_engine
+  class: HandlerDockerEngine
+  input_model: omnimarket.nodes.node_docker_engine_effect.models.model_docker_engine.ModelDockerEngineRequest
+  output_model: omnimarket.nodes.node_docker_engine_effect.models.model_docker_engine.ModelDockerEngineResult
+
+handler_routing:
+  routing_strategy: operation_match
+  handlers:
+    - operation: docker_engine
+      handler:
+        name: HandlerDockerEngine
+        module: omnimarket.nodes.node_docker_engine_effect.handlers.handler_docker_engine
+      input_model: omnimarket.nodes.node_docker_engine_effect.models.model_docker_engine.ModelDockerEngineRequest
+      output_model: omnimarket.nodes.node_docker_engine_effect.models.model_docker_engine.ModelDockerEngineResult
+
+# Run on the customer's machine from onex stack and the /docker page, never over the bus.
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+runtime_dispatch:
+  external_trigger: "onex stack start, stop and restart, and the /docker page's keys, which build the handler in process"
+  on_demand:
+    command: onex stack start
+    owner: OmniNode Platform Team
+
+descriptor:
+  node_archetype: effect
+  purity: effectful
+  runtime_profiles: []
+  idempotent: false
+  timeout_ms: 600000
+
+input_model:
+  name: ModelDockerEngineRequest
+  module: omnimarket.nodes.node_docker_engine_effect.models.model_docker_engine
+  description: The engine call to make and how long it may take.
+output_model:
+  name: ModelDockerEngineResult
+  module: omnimarket.nodes.node_docker_engine_effect.models.model_docker_engine
+  description: The call's exit code and the program's own text.
+
+metadata:
+  transport_type: local
+  author: OmniNode Team
+  tags: [effect, docker-engine]

@@ -46,6 +46,7 @@ _EXPORTS: dict[str, str] = {
     "current_call_observer": "omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_llm_delegation_call",
     "current_local_model_entry": "omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_llm_delegation_call",
     "post_chat_completion": "omnimarket.nodes.node_llm_delegation_call_effect.handlers.transport",
+    "slot_receipt_fields": "omnimarket.nodes.node_llm_delegation_call_effect.handlers.credential_failover",
 }
 
 if TYPE_CHECKING:
@@ -54,6 +55,9 @@ if TYPE_CHECKING:
     )
     from omnimarket.models.delegation.model_claude_credential_probe import (
         ModelClaudeCredentialProbeRequest as ModelClaudeCredentialProbeRequest,
+    )
+    from omnimarket.nodes.node_llm_delegation_call_effect.handlers.credential_failover import (
+        slot_receipt_fields as slot_receipt_fields,
     )
     from omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_agent_session import (
         HandlerAgentSession as HandlerAgentSession,
@@ -173,4 +177,5 @@ __all__ = [
     "current_call_observer",
     "current_local_model_entry",
     "post_chat_completion",
+    "slot_receipt_fields",
 ]

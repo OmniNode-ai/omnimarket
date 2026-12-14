@@ -13,6 +13,7 @@ from the node contract; which backends are harness backends is an overlay fact.
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json
 from collections.abc import Awaitable, Callable, Mapping
 from datetime import UTC, datetime
@@ -44,9 +45,19 @@ from omnimarket.nodes.node_delegate_skill_orchestrator.models import (
 from omnimarket.nodes.node_delegate_skill_orchestrator.ports.protocol_delegation_event_bus import (
     ProtocolDelegationEventBus,
 )
-from omnimarket.projection.tenant_isolation import HOUSE_TENANT_SLUG
+from omnimarket.projection.tenant_isolation import (
+    HOUSE_TENANT_SLUG,
+    HOUSE_TENANT_UUID,
+)
 
 _REQUEST_MESSAGE_TYPE = "omnimarket.delegation-harness-execute"
+
+
+def _tenant_slug(tenant_id: str | None) -> str:
+    """The tenant the handler's house check reads: it admits the house slug, the runtime stamps the UUID."""
+    if tenant_id is None or tenant_id.strip() == str(HOUSE_TENANT_UUID):
+        return HOUSE_TENANT_SLUG
+    return tenant_id
 
 
 def _message_value(message: object) -> bytes | str | None:
@@ -160,7 +171,7 @@ class HarnessDelegationDispatch:
             request_id=correlation_id,
             task_class=task_type,
             prompt=prompt,
-            tenant_slug=tenant_id if tenant_id is not None else HOUSE_TENANT_SLUG,
+            tenant_slug=_tenant_slug(tenant_id),
             surface=EnumDelegationBackendSurface.INTERNAL,
             pinned_backend_id=backend_id,
             timeout_seconds=float(execution_timeout_seconds),
@@ -186,12 +197,24 @@ class HarnessDelegationDispatch:
             if result is not None:
                 await queue.put(result)
 
+        # OMN-26905: the group is new for this request, so it starts at the broker's
+        # default (latest) and a handler that answers before the group is assigned
+        # is never read; state earliest, the reply is matched by request id.
+        subscribe: Callable[..., Awaitable[Callable[[], Awaitable[None]]]] = (
+            self._bus.subscribe
+        )
+        start_at = (
+            {"auto_offset_reset": "earliest"}
+            if "auto_offset_reset" in inspect.signature(subscribe).parameters
+            else {}
+        )
         with dispatch_stage("subscribe"):
-            unsubscribe: Callable[[], Awaitable[None]] = await self._bus.subscribe(
+            unsubscribe = await subscribe(
                 self._completed_topic,
                 None,
                 on_message,
                 group_id=f"{self._config.consumer_group_prefix}-harness-{correlation_id.hex}",
+                **start_at,
             )
         stage = "publish"
         try:

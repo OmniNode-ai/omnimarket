@@ -40,6 +40,7 @@ from omnimarket.nodes.node_overlay_drift_effect.protocols import (
     ProtocolOverlayHome,
     ProtocolPinHistory,
     ProtocolRuntimeValidator,
+    ProtocolStoreDocuments,
     RuntimeValidatorError,
 )
 from omnimarket.nodes.node_reading_writer_effect.adapters.ledger_adapters import (
@@ -164,6 +165,7 @@ class World:
         self,
         ledger: InMemoryLedger | None,
         pin_history: ProtocolPinHistory | None = None,
+        store: ProtocolStoreDocuments | None = None,
     ) -> HandlerOverlayDrift:
         return HandlerOverlayDrift(
             overlay=overlay(),
@@ -173,6 +175,7 @@ class World:
             appender=ledger,
             clock=lambda: RUN_AT,
             pin_history=pin_history,
+            store=store,
         )
 
 

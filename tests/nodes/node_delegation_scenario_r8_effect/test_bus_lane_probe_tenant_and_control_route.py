@@ -180,7 +180,7 @@ def test_error_chain_settings_without_env_command_are_refused() -> None:
 
 def test_seam_the_pin_flag_is_an_option_of_the_delegate_command() -> None:
     """The pin flag the lane sends is an option of the delegate command."""
-    result = CliRunner().invoke(cli, ["delegate", "--help"])
+    result = CliRunner().invoke(cli, ["delegate", "--help-all"])
     assert result.exit_code == 0
     assert re.search(r"^\s*--backend-id(?=[\s\[])", result.output, re.M)
 

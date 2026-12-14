@@ -16,6 +16,7 @@ capabilities:
   requires_docker: false
   side_effect_class: filesystem_write
 dependencies:
+  - "click"
   - "packaging"
   - "pydantic>=2"
 authors: ["OmniNode Platform Team"]

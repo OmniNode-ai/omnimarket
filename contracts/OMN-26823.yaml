@@ -1,0 +1,95 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-26823"
+title: "The start step asks the brief node for the brief and has it written before the launch unit runs"
+summary: >-
+  The lane work orchestrator's start_worker step publishes a brief request, writes the built brief under its file
+  name through a brief writer node, and publishes the launch unit only when the writer answers, one declared topic hop
+  each way. This change finishes none of the epic's acceptance criteria.
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn26823-start-asks-brief-and-writes-it-before-launch"
+    statement: >-
+      The start step asks the brief node for the brief of the red's verdict and has the brief written under its file
+      name before the launch unit runs, one declared topic hop each way.
+    acceptance:
+      - id: "AC1"
+        statement: >-
+          the start step asks the brief node and has the brief written under brief_file_name before the launch unit runs, one declared topic hop each way -- falsifier: uv run pytest on the golden-chain test from the start envelope to the launch unit carrying the file
+      - id: "AC2"
+        statement: >-
+          the golden-chain test fails with the write hop removed -- falsifier: uv run pytest on the same test with the write hop removed in the contract fails
+      - id: "AC3"
+        statement: >-
+          the pull request is ready and handed off -- falsifier: grep the ledger for the handoff MSG naming omnimarket#7297 and its head
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn26823-start-brief-golden-chain"
+    description: >-
+      From the start envelope on the ingress topic, the orchestrator asks the brief node, the brief node answers, the
+      orchestrator asks the brief writer to write the built brief, the writer answers, and only then the launch unit is
+      published, its argv naming the written file, whose text is the built brief. The file was on disk when the launch
+      unit was published. The test file is new on this pull request.
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_lane_work_orchestrator/test_worker_brief_chain.py -q --no-cov -n 0 -p no:randomly"
+        cwd: "${OMNI_HOME}/omnimarket"
+  - id: "dod-omn26823-write-hop-removed-stalls-the-chain"
+    description: >-
+      With the writer's subscription, the orchestrator's read of the written event, or its read of the built event
+      removed from a contract, no launch unit is published and no file is written; the same chain with the contracts
+      untouched reaches the launch. The brief writer's own tests refuse a text that does not match its digest and a
+      file name that leaves the directory. The test files are new on this pull request.
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_lane_work_orchestrator/test_worker_brief_chain.py tests/nodes/node_lane_work_worker_brief_write_effect -k 'removed or refused or digest or written' -q --no-cov -n 0 -p no:randomly"
+        cwd: "${OMNI_HOME}/omnimarket"
+  - id: "dod-omn26823-overlay-without-worker-start-loads"
+    description: >-
+      The orchestrator's overlay model loads the overlays-main document, which holds no worker_start, and a start against
+      a document without it is refused with worker_start_unset and no worker; this is what Overlay Main Load reads on the
+      pull request. The tests are new on this pull request.
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_lane_work_orchestrator/test_overlay_document.py -k 'worker_start' -q --no-cov -n 0 -p no:randomly"
+        cwd: "${OMNI_HOME}/omnimarket"
+  - id: "dod-omn26823-ready-and-handed-off"
+    description: >-
+      The pull request is ready and handed off: the ready pull request, the head-specific Lab comment and the handoff MSG
+      are operational evidence read from the watcher and the ledger; the hosted proxy is the chain test the pull request
+      carries.
+    source: "manual"
+    binds_ac: ["AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_lane_work_orchestrator/test_worker_brief_chain.py -k 'golden_chain' -q --no-cov -n 0 -p no:randomly"
+        cwd: "${OMNI_HOME}/omnimarket"
+  - id: "dod-omn26823-start-brief-integration-proof"
+    description: >-
+      Run the start step's brief chain tests on a lab host at the pushed head. This local completion proof carries no
+      hosted AC bindings.
+    source: "manual"
+    execution_scope: local_done_gate
+    checks:
+      - check_type: "command"
+        check_value: >-
+          env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --omnibase-path "${OMNI_HOME:?}"
+          --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)"
+          --lane dod-integration-proof-26823-chain --kind test --timeout 600 --
+          uv run --frozen --no-editable pytest tests/unit/nodes/node_lane_work_orchestrator/test_worker_brief_chain.py
+          tests/nodes/node_lane_work_worker_brief_write_effect
+          -q -n 0 --no-cov --refuse-skips -o pythonpath=
+        cwd: "."

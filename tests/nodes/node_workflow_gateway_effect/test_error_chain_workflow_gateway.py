@@ -7,11 +7,19 @@ Exemplar: tests/nodes/node_plan_list/test_http_plans.py (HTTP error cases throug
 
 from __future__ import annotations
 
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
 from uuid import UUID, uuid4
 
 import httpx
 import pytest
 
+from omnimarket.nodes.node_overlay_roots_resolve_effect.handlers.handler_overlay_roots_resolve import (
+    contract_config,
+)
 from omnimarket.nodes.node_workflow_gateway_effect.handlers.adapters_memory import (
     InMemoryWorkflowPublisher,
     InMemoryWorkflowStore,
@@ -20,6 +28,9 @@ from omnimarket.nodes.node_workflow_gateway_effect.handlers.handler_workflow_con
     HandlerWorkflowContractsRead,
 )
 from omnimarket.nodes.node_workflow_gateway_effect.handlers.http_app import create_app
+from omnimarket.nodes.node_workflow_gateway_effect.handlers.http_dependencies import (
+    OVERLAY_ID,
+)
 from omnimarket.nodes.node_workflow_gateway_effect.handlers.workflow_catalog import (
     WorkflowCatalog,
 )
@@ -42,6 +53,10 @@ from tests.nodes.node_workflow_gateway_effect.fakes import (
 )
 
 pytestmark = pytest.mark.unit
+EXAMPLE_OVERLAY = (
+    Path(__file__).resolve().parents[3]
+    / "src/omnimarket/nodes/node_workflow_gateway_effect/overlay.example.yaml"
+)
 SUBMISSION = {"workflow_type": "delegate-skill", "payload": SKILL_PAYLOAD}
 AUTH_A = {API_KEY_HEADER: KEY_A}
 
@@ -393,3 +408,52 @@ async def test_control_a_tenant_scoped_handler_is_told_apart_from_the_real_one()
     narrowed = await _answers(_TenantScopedContractsRead(catalog=catalog))
     assert real[0] == real[1]
     assert narrowed[0] != narrowed[1]
+
+
+def test_host_overlay_environment_cannot_make_the_empty_mount_answer_401(
+    tmp_path: Path,
+) -> None:
+    """A host holding a gateway settings document must not change the 503 of an empty mount (OMN-24293).
+
+    The nested run is given all four variables the overlay resolver reads, set to one
+    folder that holds a valid node_workflow_gateway_effect overlay. Without the conftest
+    fixture the nested 503 test reads that document, the gateway is configured, and the
+    caller without a credential is answered 401.
+    """
+    host = tmp_path / "host"
+    registry = host / "registry"
+    registry.mkdir(parents=True)
+    # Every place the resolver looks: the declared root, the clone beside the registry root, and the store under HOME.
+    for root in (
+        host,
+        host / contract_config()["canonical_clone_relpaths"][0],
+        host / ".local" / "state" / "onex" / "overlay-store",
+    ):
+        (root / OVERLAY_ID).mkdir(parents=True)
+        shutil.copy(EXAMPLE_OVERLAY, root / OVERLAY_ID / "overlay.yaml")
+    env = {
+        **os.environ,
+        "ONEX_SKILL_OVERLAY_ROOTS": str(host),
+        "OMNIBASE_PATH": str(registry),
+        "OMNI_HOME": str(registry),
+        "HOME": str(host),
+    }
+    nested = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            f"{Path(__file__)}::test_no_overlay_document_answers_503_on_every_route",
+            "-q",
+            "--no-cov",
+            "-p",
+            "no:cacheprovider",
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=300,
+    )
+    assert nested.returncode == 0, nested.stdout + nested.stderr
+    assert "1 passed" in nested.stdout

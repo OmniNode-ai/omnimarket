@@ -1,18 +1,15 @@
-"""OMN-26620: /metering and /theme are full screens like /config, outside the four tabs.
+"""OMN-26620: /theme is a full screen like /config, outside the tabs.
 
-/metering shows four colourful cards (tasks, tokens, cost, saved) and a by-model box from the
-real `onex metering` answer; an unmeasured cost reads "not measured", never 0; no usage and a
-failed read each say so in plain words. /theme lists every theme, previews the highlighted one
+AC48 moved /metering into the Dashboard (test_metering_in_dashboard_omn26620);
+/theme lists every theme, previews the highlighted one
 on the whole screen with its colour swatches, Enter keeps it and Esc puts the old one back.
-Each test was red on the previous head: neither screen existed.
+Each test was red on the previous head: the screen did not exist.
 """
 
 from __future__ import annotations
 
 import json
 from collections.abc import Callable
-
-import pytest
 
 from omnimarket.nodes.node_onex_setup_effect.cli_tui import ModelTuiStatus, OnexTui
 from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import tui_design
@@ -79,27 +76,8 @@ async def _open(
         return type(app.screen).__name__, text
 
 
-async def test_metering_opens_a_full_screen_with_four_cards_and_a_by_model_box() -> (
-    None
-):
-    kind, text = await _open("/metering", _Meter(_REPORT))
-    assert kind == "MeteringScreen"
-    for word in ("Usage and cost", "Tasks", "Tokens", "Cost", "Saved"):
-        assert word in text, word
-    assert "300" in text
-    assert "$0.50" in text
-    assert "$3.00" in text
-    assert "modelled" in text
-    assert "By model" in text
-    assert "Qwen3.8-27B" in text
-    assert "Savings are modelled, not billed." in text
-
-
-@pytest.mark.parametrize("command", ["/metering", "/theme"])
-async def test_metering_and_theme_are_not_tabs(command: str) -> None:
-    """The tab bar stays Config, Model, Delegation, Dashboard; Tab does not leave."""
-    _, text = await _open(command, _Meter(_REPORT))
-    assert "Delegation" not in text
+async def test_theme_is_not_a_tab() -> None:
+    await _open("/theme", _Meter(_REPORT))
     assert [spec.id for spec in tui_design().tabs] == [
         "config",
         "model",
@@ -107,25 +85,6 @@ async def test_metering_and_theme_are_not_tabs(command: str) -> None:
         "dashboard",
         "docker",
     ]
-
-
-async def test_an_unmeasured_cost_never_reads_as_zero() -> None:
-    report = {**_REPORT, "spend_usd": None, "savings_usd": None}
-    _, text = await _open("/metering", _Meter(report))
-    assert "not measured" in text
-    assert "$0.00" not in text
-
-
-async def test_no_usage_says_what_will_appear() -> None:
-    _, text = await _open("/metering", _Meter({}))
-    assert "first delegated task" in text
-
-
-async def test_a_failed_read_is_plain_and_shows_no_raw_text() -> None:
-    _, text = await _open("/metering", _Meter(None, code=1))
-    assert "Could not read your usage" in text
-    assert "Traceback" not in text
-    assert "Errno" not in text
 
 
 async def test_theme_opens_a_full_screen_that_lists_every_theme_with_swatches() -> None:

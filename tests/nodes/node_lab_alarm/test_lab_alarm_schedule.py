@@ -162,6 +162,20 @@ def test_error_an_interpreter_that_cannot_import_the_node_is_refused(
     assert not scheduler.plist.exists()
 
 
+def test_error_an_interpreter_whose_core_lacks_the_event_bus_type_module_is_refused(
+    tmp_path: Path,
+) -> None:
+    """The recorded line: ModuleNotFoundError omnibase_core.enums.enum_event_bus_type, which the unit hit at run time."""
+    runner = _Runner(fail_on="import omnimarket")
+    scheduler = _scheduler(tmp_path, runner)
+    result = scheduler.install(
+        _MAC, omni_root=_root(tmp_path), overlay_root=tmp_path / "o"
+    )
+    assert result.exit_code == 1
+    assert "omnibase_core.enums.enum_event_bus_type" in result.stderr
+    assert not scheduler.plist.exists()
+
+
 def test_error_a_failed_bootstrap_is_reported_with_its_exit_code(
     tmp_path: Path,
 ) -> None:

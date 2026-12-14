@@ -17,7 +17,7 @@ import os
 import shutil
 import subprocess
 import tempfile
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
@@ -72,6 +72,16 @@ PASSTHROUGH_ENV = (
 INSTALL_TIMEOUT_S = 900
 DRIVER_TIMEOUT_S = 900
 SOURCE_TIMEOUT_S = 60
+
+
+@dataclass(frozen=True)
+class FallThroughKey:
+    """The declared credential path of the fall-through leg: the NAME the key rides under, and how to read its value."""
+
+    env_name: str
+    secret_ref: str
+    model: str | None
+    resolve: Callable[[], str | None]
 
 
 @dataclass(frozen=True)
@@ -226,6 +236,20 @@ def observation_from_driver(
     )
 
 
+def _tool_python_version(root: Path, package: str | None) -> str:
+    """The ``version_info`` the install's own ``pyvenv.cfg`` records, or empty when it cannot be read."""
+    cfg = root / "tool" / (package or "") / "pyvenv.cfg"
+    try:
+        lines = cfg.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return ""
+    for line in lines:
+        key, sep, value = line.partition("=")
+        if sep and key.strip() == "version_info":
+            return value.strip()
+    return ""
+
+
 class CleanInstallCustomerMachine:
     def __init__(
         self,
@@ -235,8 +259,10 @@ class CleanInstallCustomerMachine:
         uv: str | None = None,
         host_path: str | None = None,
         host_env: Mapping[str, str] | None = None,
+        fall_through_key: FallThroughKey | None = None,
     ) -> None:
         self._sources = sources
+        self._fall_through_key = fall_through_key
         self._runner = runner or SubprocessCommandHandler()
         self._uv = uv
         self._host_path = host_path
@@ -258,6 +284,88 @@ class CleanInstallCustomerMachine:
         return ModelDelegateObservation(
             **{k: v for k, v in record.items() if k in fields},
             runner_entry_path=runner_entry,
+        )
+
+    def run_fall_through(
+        self, check_id: CheckId, resolution: ModelChainResolution
+    ) -> ModelDelegateObservation:
+        """One ``onex delegate`` on a clean profile whose local rungs are declared unreachable for this run only.
+
+        The key is read through the declared secret reference and enters the clean machine under the declared variable name;
+        the driver stores it with the install's own ``onex secret set`` and drops it from the delegate's environment. No value
+        is returned, logged or written to a record.
+        """
+        if self._fall_through_key is None:
+            raise CollectorAbsentError(
+                "fall_through_setting",
+                "the overlay declares no fall_through setting, so no credential path is known",
+            )
+        if not self._fall_through_key.model:
+            raise CollectorAbsentError(
+                "fall_through_model",
+                "the fall_through setting names no provider model, and `onex secret set` refuses a provider key with none chosen",
+            )
+        value = self._fall_through_key.resolve()
+        if not value:
+            raise CollectorAbsentError(
+                "openrouter_credential",
+                "the declared secret reference resolves to no value on this host",
+            )
+        guide_name, guide_text = self._sources.guide()
+        lines = install_lines(guide_text)
+        usable = lines[0] if len(lines) == 1 else None
+        if usable is None or usable.argv is None:
+            raise CollectorAbsentError(
+                "install_line",
+                f"{guide_name} carries no single runnable install line for the fall-through run",
+            )
+        uv = self._find_uv()
+        with tempfile.TemporaryDirectory(prefix="c13-fall-") as tmp:
+            root = Path(tmp)
+            env = self._clean_env(root, uv)
+            if shutil.which("onex", path=env["PATH"]):
+                raise CollectorAbsentError(
+                    "clean_machine", "an onex already resolves on the clean PATH"
+                )
+            install = self._runner.run(
+                usable.argv, env=env, cwd=root, timeout_s=INSTALL_TIMEOUT_S
+            )
+            if install.rc != 0:
+                return ModelDelegateObservation(
+                    rc=install.rc if install.rc is not None else -1
+                )
+            python = root / "tool" / (usable.package or "") / "bin" / "python"
+            drove = self._runner.run(
+                [
+                    str(python),
+                    "-",
+                    "--onex",
+                    str(root / "bin" / "onex"),
+                    "--fall-through",
+                    "--key-env",
+                    self._fall_through_key.env_name,
+                    "--secret-ref",
+                    self._fall_through_key.secret_ref,
+                    "--model",
+                    self._fall_through_key.model,
+                ],
+                env={**env, self._fall_through_key.env_name: value},
+                cwd=root,
+                timeout_s=DRIVER_TIMEOUT_S,
+                stdin=Path(clean_delegation_driver.__file__).read_text(
+                    encoding="utf-8"
+                ),
+            )
+        try:
+            document: dict[str, Any] = json.loads(drove.stdout)
+        except ValueError as exc:
+            raise CollectorAbsentError(
+                "clean_delegation_driver",
+                f"the in-machine driver produced no record (rc {drove.rc}): {drove.stderr.strip().replace(value, '***')[-500:]} ({exc})",
+            ) from exc
+        fields = set(ModelDelegateObservation.model_fields)
+        return ModelDelegateObservation(
+            **{k: v for k, v in document.items() if k in fields}
         )
 
     def collect_routing(
@@ -401,6 +509,20 @@ class CleanInstallCustomerMachine:
                     install_rc=install.rc,
                     parameter_findings=(
                         f"floor|the install exited {install.rc}: {install.stderr.strip()[-300:]}",
+                    ),
+                )
+            if not (root / "bin" / "onex").exists():
+                # The line exited 0 but linked no onex: the guide installs a package that declares no launcher. That is the
+                # product's install line, named once, never three clauses read off a driver that could not start onex.
+                return ModelSurfaceObservation(
+                    guides_lead_with_local=leads,
+                    install_rc=install.rc,
+                    install_linked_onex=False,
+                    install_interpreter_matches=interpreter_matches(
+                        usable, _tool_python_version(root, usable.package)
+                    ),
+                    parameter_findings=(
+                        f"floor|the install put no onex on PATH: `{usable.package}` installed with rc 0 but declares no onex launcher",
                     ),
                 )
             python = root / "tool" / (usable.package or "") / "bin" / "python"

@@ -7,17 +7,16 @@ from __future__ import annotations
 from enum import StrEnum
 from typing import Literal
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field
 
+from omnimarket.models.model_ask_done_check_request import (
+    ModelAskDoneCheckRequest,
+    ModelAskToCheck,
+)
 from omnimarket.nodes.node_reading_writer_effect.overlay import (
     ModelCommandLedgerReadRoute,
     ModelLedgerAppendRoute,
 )
-
-# A done check names what it reads: ``floor:piece=6,status=working`` reads the floor, and
-# ``row:lane=host-reading,probe=ledger-durability,verdict=WORKING`` reads the ledger for a row
-# with those cells stamped after the ask. No space and no pipe, so it is one ledger cell.
-_SPEC = r"^(floor|row):[A-Za-z0-9_.-]+=[A-Za-z0-9_.:-]+(,[A-Za-z0-9_.-]+=[A-Za-z0-9_.:-]+)*$"
 
 
 class EnumCheckVerdict(StrEnum):
@@ -26,21 +25,6 @@ class EnumCheckVerdict(StrEnum):
     TRUE = "TRUE"
     FALSE = "FALSE"
     UNKNOWN = "UNKNOWN"
-
-
-class ModelAskToCheck(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    ask_id: str = Field(pattern=r"^ask-[0-9a-f]{10}$")
-    said_at: AwareDatetime
-    done_check: str = Field(pattern=_SPEC)
-
-
-class ModelAskDoneCheckRequest(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    asks: tuple[ModelAskToCheck, ...] = Field(min_length=1)
-    write: bool
 
 
 class ModelAskCheckVerdict(BaseModel):
@@ -60,6 +44,9 @@ class ModelAskDoneCheckResult(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     verdicts: tuple[ModelAskCheckVerdict, ...]
+    # Set only when the deployment cannot be read; the runtime's failure-terminal guard then
+    # publishes the result on the failed topic. None on every checked request.
+    terminal_failure_cause: str | None = None
 
 
 class ModelFloorRoute(BaseModel):
@@ -82,3 +69,14 @@ class ModelAskDoneCheckOverlay(BaseModel):
     floor: ModelFloorRoute
     read: ModelCommandLedgerReadRoute
     append: ModelLedgerAppendRoute
+
+
+__all__ = [
+    "EnumCheckVerdict",
+    "ModelAskCheckVerdict",
+    "ModelAskDoneCheckOverlay",
+    "ModelAskDoneCheckRequest",
+    "ModelAskDoneCheckResult",
+    "ModelAskToCheck",
+    "ModelFloorRoute",
+]

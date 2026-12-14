@@ -11,6 +11,9 @@ runtime_profiles: [main]
 runtime_lanes: [compose-dev, onex-lab, onex-lab-k3s]
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.work-ledger-query-requested.v1
+  # The point-query lane (OMN-26609): holds, open-claims, inbox and open-rulings are served from
+  # their own topic, so a point query is never queued behind a window read on command_topic.
+  point_command_topic: onex.cmd.omnimarket.work-ledger-point-query-requested.v1
   terminal_events:
     success: onex.evt.omnimarket.work-ledger-query-completed.v1
 input_model: omnimarket.models.work_ledger_query.model_work_ledger_query.ModelWorkLedgerQueryRequest
@@ -37,6 +40,13 @@ description: >
   updated, asked about and put on hold, never the rows. It narrows by subject_kind, lanes or tickets, kinds (row
   types) and since (newest-at start), carries the point queries' status, page_size, watermark and next_cursor, and a
   reader with no latest table answers status=error, never an empty page.
+  An open-rulings query naming a lane instead of a ticket is a direct lookup (OMN-18645): the
+  lane's newest CLAIM from work_ledger_latest by its key, then the RULING rows and the lane's own
+  ACK rows stamped at or after that CLAIM (or an earlier since) from work_ledger_rows by its row_ts
+  index; one naming a row_ref (<stamp> or <stamp>:<lane>) answers the RULING at that key. No row
+  text is matched or parsed to select a row. When the latest table or an index the lookup reads is
+  missing, the answer is status=refused with a missing_state refusal naming it, never an empty page
+  and never a window read in its place.
   A rows query carrying page_size answers one keyset page, oldest first, with the
   rows' lines and a next_cursor while more remain; its lanes are a union.
   A rows query with no since (and no row_ref or history) is bounded (OMN-23541): it reads back only
@@ -65,11 +75,24 @@ handler_routing:
       handler:
         name: HandlerWorkLedgerQueryExpiry
         module: omnimarket.nodes.node_work_ledger_query_effect.handlers.handler_work_ledger_query_expiry
+    - operation: work_ledger_point_query_requested
+      topic: onex.cmd.omnimarket.work-ledger-point-query-requested.v1
+      message_category: command
+      event_model: omnimarket.models.work_ledger_query.model_work_ledger_query.ModelWorkLedgerQueryRequest
+      handler_module: omnimarket.nodes.node_work_ledger_query_effect.handlers.handler_work_ledger_query_expiry
+      handler:
+        name: HandlerWorkLedgerQueryExpiry
+        module: omnimarket.nodes.node_work_ledger_query_effect.handlers.handler_work_ledger_query_expiry
 terminal_event: onex.evt.omnimarket.work-ledger-query-completed.v1
 event_bus:
-  subscribe_topics: [onex.cmd.omnimarket.work-ledger-query-requested.v1]
+  subscribe_topics:
+    - onex.cmd.omnimarket.work-ledger-query-requested.v1
+    - onex.cmd.omnimarket.work-ledger-point-query-requested.v1
   publish_topics: [onex.evt.omnimarket.work-ledger-query-completed.v1]
   dlq_topics: [onex.dlq.omnimarket.work-ledger-query-malformed.v1]
+externally_produced_topics:
+  - topic: onex.cmd.omnimarket.work-ledger-point-query-requested.v1
+    producer: the work-ledger readers (the ledger CLI and the push guard) that pick the point lane with command_topic_for for a holds, open-claims, inbox or open-rulings query
 work_ledger_query:
   ledger_source:
     relation: omninode_internal.work_ledger_rows
@@ -94,6 +117,19 @@ work_ledger_query:
   # wrote 100,000 to 190,000 lines into one file per call). A caller that wants everything sets
   # full. The node's overlay field default_rows_limit, when an overlay supplies it, replaces this.
   rows_default_limit: 1000
+  # One rows read has a bound on its cost: a read with no full flag never reads past the default window
+  # (an older since is cut to it), and a full read of the whole table is refused with a typed error
+  # naming that bound unless this is true. A whole-table read parsed about 798,000 rows inside the
+  # handler, 46 times in 30 minutes, and stalled the runtime's event loop for up to 21 s.
+  rows_full_read_allowed: false
+  # A rows read that read more rows than this logs its request shape once (query, since, full,
+  # limit, lane), so the caller that sends it can be named.
+  rows_shape_log_over_rows: 100000
+  # A rows read that needs the whole window (a page_size or full read, or a reader with no newest-rows
+  # read) first asks the store for the count of rows it would read, stopped one past this number. A
+  # count over it is refused with a typed rows_over_bound answer, never read and parsed (OMN-27462):
+  # three days held 456 thousand to 804 thousand rows and each such read held the runtime's loop.
+  rows_read_bound: 50000
   # A rows query that carries page_size reads its window from the store once and holds it (OMN-24031):
   # the cursor of each page names the window's until, so the next page is cut from the held copy
   # instead of re-reading the window (measured on the dev bus: 108,757 rows over 7 days, about 109
@@ -102,7 +138,9 @@ work_ledger_query:
   # rows_window_cache_ttl_seconds and rows_window_cache_max_windows replace these declared values.
   rows_window_cache:
     ttl_seconds: 600
-    max_windows: 2
+    # 32: a cursor page whose window was evicted rebuilds the whole window (OMN-26152); dev measured
+    # 22 distinct paged windows over 30 minutes, which at 2 evicted each other on every request.
+    max_windows: 32
     # Held whole-window reads (OMN-26152), one per request shape (query, whether a start was asked,
     # lane, kinds, term, principal). Pollers ask for more distinct shapes than max_windows holds;
     # at 2 each new shape evicted the one asked next, so every read on dev logged path=rebuilt and
@@ -120,6 +158,19 @@ work_ledger_query:
   # duplicate guard's LEDGER_READ_TIMEOUT_S, 600 s).
   request_expiry:
     default_max_age_seconds: 600
+  # Two lanes, one handler (OMN-26609): a point query read one keyset page of the state table in
+  # milliseconds, yet waited behind window reads of up to 20000 rows on the one topic (16 to 120 s
+  # for the push guard's holds read at 10 to 35 window reads a minute). A caller sends a query of
+  # a point kind to point_command_topic and every other kind to command_topic; the old topic still
+  # answers point kinds, so a caller that has not moved is answered as before.
+  query_lanes:
+    point_kinds: [holds, open-claims, inbox, open-rulings]
+  # The node's health item (OMN-26609): a lane whose consumer holds no partition assignment is
+  # detached, and a lane whose group lag or oldest pending request is over these bounds is
+  # backlogged; either reads degraded, never healthy.
+  health:
+    max_lag: 50
+    max_pending_age_seconds: 30
   # Every answer travels as one record on the completed topic. The producer
   # refuses a record over its max_request_size (1,048,588 on the dev bus), and
   # an unbounded newest-per-lane answer measured 73 MB there (OMN-22478). An
@@ -154,6 +205,8 @@ golden_path:
   - "Replay the rows with the markdown read rules"
   - "Return the typed answer on terminal_event"
 dod_evidence:
+  - test: tests/unit/nodes/node_work_ledger_query_effect/test_point_query_lane_omn26609.py::test_a_holds_query_behind_five_window_reads_is_answered_within_its_bound
+    description: "A holds query sent behind five queued window reads is answered within its bound because point queries have their own lane"
   - test: tests/unit/nodes/node_work_ledger_query_effect/test_request_expiry_omn26433.py::test_a_stale_request_gets_no_answer_and_a_live_request_does
     description: "A request older than its caller's bound gets no answer on the bus; a live request does"
   - test: tests/test_work_ledger_history_query.py::test_history_returns_both_rolls_in_canonical_order_with_authoritative_time
@@ -188,6 +241,17 @@ dod_evidence:
     description: "The reader node paging the query node by next_cursor reads the store once for the window"
   - test: tests/unit/nodes/node_work_ledger_query_effect/test_request_deadline_omn26609.py::test_recorded_incident_backlog_never_reaches_the_query_work
     description: "A request whose caller's deadline passed is answered deadline_expired and never reaches the query work"
+  - test: tests/unit/nodes/node_work_ledger_query_effect/test_ruling_lookup_omn18645.py::test_golden_rulings_since_answers_the_claim_rulings_and_acks_by_lookup
+    description: "A lane's rulings since its CLAIM are answered by lookup, with the CLAIM and the lane's ACK rows"
+  - test: tests/unit/nodes/node_work_ledger_query_effect/test_ruling_lookup_omn18645.py::test_error_missing_state_is_a_typed_refusal_never_an_empty_page
+    description: "A missing table or index answers a typed missing_state refusal, never an empty page"
 metadata:
   transport_type: kafka
-  related_tickets: [OMN-20738, OMN-19513, OMN-21948, OMN-23541, OMN-23694, OMN-24031, OMN-26433, OMN-26609]
+  related_tickets: [OMN-18645, OMN-20738, OMN-19513, OMN-21948, OMN-23541, OMN-23694, OMN-24031, OMN-26433, OMN-26609]
+# The broker grants the point-query lane needs (OMN-24005 coverage gate, OMN-26609): the runtime login
+# reads the topic it consumes. A caller's login is declared where that login is declared.
+broker_acl_grants:
+- principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+  grants:
+  - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.work-ledger-point-query-requested.v1, operation: READ}
+  - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.work-ledger-point-query-requested.v1, operation: DESCRIBE}

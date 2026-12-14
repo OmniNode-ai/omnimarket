@@ -38,6 +38,9 @@ from tests.nodes.node_silent_failure_alarm_compute.test_golden_chain_silent_fail
     HOST_NOW,
     world,
 )
+from tests.nodes.node_silent_failure_alarm_effect.test_job_exit_brief_checked_omn18603 import (
+    _plugin,
+)
 from tests.nodes.node_silent_failure_alarm_effect.test_job_exit_row_matches_dispatch_omn22881 import (
     _launchctl,
 )
@@ -138,7 +141,8 @@ def test_a_key_that_is_not_declared_optional_still_refuses_a_hole(
     tmp_path: Path,
 ) -> None:
     units = copy.deepcopy(load_units())
-    units[UNIT]["config_file"]["optional_keys"] = []
+    optional = units[UNIT]["config_file"]["optional_keys"]
+    optional.remove("dispatch_command")
     result = HandlerRegistryUnits(run=_run, units=units).handle(_request(tmp_path))
     assert result.exit_code == 1
     assert "{remote_lane_runner}" in result.stderr
@@ -150,6 +154,8 @@ def _alarm_rows(tmp_path: Path, command: tuple[str, ...] | None) -> tuple[str, .
             "launchctl": str(_launchctl(tmp_path)),
             "dispatch_command": command,
             "brief_dir": tmp_path / "briefs",
+            "lane_brief_root": _plugin(tmp_path / "plugin-root"),
+            "dispatch_unconfigured_state_file": tmp_path / "unconfigured.json",
         }
     )
     result = HandlerSilentFailureAlarm(

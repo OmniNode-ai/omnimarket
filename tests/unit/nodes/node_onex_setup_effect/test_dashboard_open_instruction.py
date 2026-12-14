@@ -4,6 +4,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 import pytest
 
 from omnimarket.nodes.node_onex_setup_effect.cli_tui import (
@@ -34,7 +36,7 @@ async def test_the_dashboard_screen_instructs_how_to_open() -> None:
 
         text = screen_text(app)
         assert "enter open" in text
-        assert "Open in browser" in text
+        assert "open in browser" in text
         assert _URL in text
         assert "token" not in text.lower()
 
@@ -98,16 +100,22 @@ def test_the_foreground_serve_never_offers_the_bare_address_to_open(
     from click.testing import CliRunner
 
     import omnimarket.cli.cli_local as cli_local
+    from omnimarket.handlers import dashboard_overlay_read
 
     class _StubHandler:
-        def __init__(self, pages: object) -> None:
+        def __init__(
+            self, pages: object, *, on_serving: Callable[[], None], **hooks: object
+        ) -> None:
             self.pages = pages
+            self.on_serving = on_serving
 
         async def handle(self, request: object) -> None:
-            return None
+            self.on_serving()  # now it answers
 
     monkeypatch.setattr(
-        cli_local, "resolve_dashboard_bind", lambda _overlay: ("127.0.0.1", 18080)
+        dashboard_overlay_read,
+        "resolve_dashboard_bind",
+        lambda _overlay: ("127.0.0.1", 18080),
     )
     monkeypatch.setattr(cli_local, "ensure_bundle", lambda: tmp_path)
     monkeypatch.setattr(

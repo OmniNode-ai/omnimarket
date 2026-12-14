@@ -1,0 +1,98 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+#
+# ONEX Node Contract
+# Node: NodeAuthProvisionEffect
+#
+# POST /v1/auth/provision
+# Served from the runtime's contract-declared HTTP mount, ported from the onex-api provision route (T18d of the one-runtime
+# plan). The caller is a Keycloak user who has no tenant yet, so the bearer token is verified without a tenant claim and the
+# tenant is looked up and created by the token's sub, in the same tenants table the onex-api route wrote. Deployment facts
+# (issuer, keys, database secret name, Keycloak admin client) come from this node's overlay, never from this file.
+name: "node_auth_provision_effect"
+contract_name: "node_auth_provision_effect"
+node_name: "node_auth_provision_effect"
+node_type: "EFFECT_GENERIC"
+runtime_profiles:
+  - effects
+contract_version:
+  major: 1
+  minor: 0
+  patch: 0
+node_version: "0.1.0"
+# Experimental until the T18e cutover: the route is served by the runtime mount only
+# and declares no bus topics, so the node-liveness gate needs the lifecycle stated.
+lifecycle: experimental
+descriptor:
+  node_archetype: effect
+  purity: effectful
+  runtime_profiles:
+    - effects
+  idempotent: true
+  side_effects: [tenant-row-write, keycloak-user-attribute-write, bootstrap-token-write]
+description: >
+  Serve POST /v1/auth/provision: the first sign-in of a verified Keycloak user creates exactly one tenant (keyed by the token's sub) and a later or retried sign-in returns it, each with a five-minute bootstrap token.
+
+input_model:
+  name: "ModelAuthProvisionRequest"
+  module: "omnimarket.nodes.node_auth_provision_effect.models.model_auth_provision"
+  description: "The sub, email and email_verified claims of the verified bearer token."
+event_bus:
+  version:
+    major: 1
+    minor: 0
+    patch: 0
+  subscribe_topics: []
+  publish_topics: []
+handler_dependencies:
+  - omnimarket.nodes.node_auth_provision_effect.protocols.protocol_verified_claims.ProtocolVerifiedClaims
+  - omnimarket.nodes.node_auth_provision_effect.protocols.protocol_auth_provision_store.ProtocolAuthProvisionStore
+  - omnimarket.nodes.node_auth_provision_effect.protocols.protocol_keycloak_user_patcher.ProtocolKeycloakUserPatcher
+runtime_dispatch:
+  external_trigger: "An HTTP request to POST /v1/auth/provision on the runtime's contract-declared HTTP mount, bound to the edge identity resolver."
+  # A caller's HTTP request starts this node; nothing on the bus does.
+  on_demand:
+    command: 'curl -sS -H "Authorization: Bearer <token>" -X POST <runtime-origin>/v1/auth/provision'
+    owner: OmniNode Platform Team
+
+http_mount:
+  factory: "omnimarket.nodes.node_auth_provision_effect.handlers.http_app:create_app"
+  path_prefix: "/v1/auth/provision"
+http_route:
+  handler:
+    name: HandlerAuthProvision
+    module: omnimarket.nodes.node_auth_provision_effect.handlers.handler_auth_provision
+  path: "/v1/auth/provision"
+  methods: [POST]
+overlay:
+  node: node_auth_provision_effect
+  roots_env: ONEX_SKILL_OVERLAY_ROOTS
+  store_refs:
+    - secret_resolver_config_path
+    - identity
+    - database
+    - keycloak
+capabilities:
+  - name: "auth_provision.provision"
+    description: "Serve POST /v1/auth/provision."
+endpoints:
+  keycloak_token:
+    path: /realms/{realm}/protocol/openid-connect/token
+    method: POST
+    description: "Admin client credentials token for the Keycloak user-attribute write."
+  keycloak_user:
+    path: /admin/realms/{realm}/users/{sub}
+    method: PUT
+    description: "Read then write the user's tenant attributes, then read back to verify."
+metadata:
+  transport_type: database
+  lifecycle: experimental
+  description: "Serve POST /v1/auth/provision: first sign-in creates the tenant, a retry returns it."
+  author: "OmniNode Team"
+  license: "MIT"
+  created: "2026-12-06"
+  ticket: "OMN-22160"
+  tags:
+    - "effect"
+    - "http"
+    - "tenant"

@@ -297,3 +297,68 @@ def test_a_missing_login_pool_key_refuses_naming_it(key: str) -> None:
     del section[key]
     with pytest.raises(KeyError, match=f"remote_lane_start.{key}"):
         ModelRemoteLaneStartSettings.from_overlay({"remote_lane_start": section})
+
+
+class FinishesBetweenTheChecks:
+    """The engine ends between the exit-file check and the liveness check of the one read script.
+
+    ``kill`` is shadowed in the script's own shell: the liveness probe finds the engine gone and, as
+    a real engine's last act does, leaves its exit file behind in the same instant.
+    """
+
+    def __init__(self, run_dir: Path, code: int) -> None:
+        self._run_dir = run_dir
+        self._code = code
+
+    def run(
+        self, argv: Sequence[str], timeout_seconds: float
+    ) -> ModelHostCommandResult:
+        shadow = f'kill() {{ echo {self._code} > "{self._run_dir}/exit"; return 1; }}; '
+        done = SubprocessHostCommandExecutor().run(
+            [*argv[:-1], shadow + argv[-1]], timeout_seconds
+        )
+        return ModelHostCommandResult(
+            exit_code=done.exit_code, stdout=done.stdout, stderr=done.stderr
+        )
+
+
+def test_an_engine_that_ends_between_the_two_checks_reports_its_own_exit_not_a_signal(
+    tmp_path: Path,
+) -> None:
+    run_root = tmp_path / "runs"
+    run_dir = run_root / "run-race-1"
+    run_dir.mkdir(parents=True)
+    (run_dir / "pid").write_text("999999\n", encoding="utf-8")
+    transport = SshLaneHostTransport(
+        ssh_argv=["ssh"],
+        host_run_root=str(run_root),
+        call_timeout_seconds=60,
+        detach_argv=["env"],
+        runner=FinishesBetweenTheChecks(run_dir, 0),
+    )
+    ended = transport.read_engine_exit(
+        ModelLaneReadEngineExitRequest(host=LOCAL, run_id="run-race-1")
+    )
+    assert ended.running is False
+    assert ended.exit_code == 0
+
+
+def test_an_engine_gone_with_no_exit_file_still_reads_as_signalled(
+    tmp_path: Path,
+) -> None:
+    run_root = tmp_path / "runs"
+    run_dir = run_root / "run-gone-1"
+    run_dir.mkdir(parents=True)
+    (run_dir / "pid").write_text("999999\n", encoding="utf-8")
+    transport = SshLaneHostTransport(
+        ssh_argv=["ssh"],
+        host_run_root=str(run_root),
+        call_timeout_seconds=60,
+        detach_argv=["env"],
+        runner=SpyHostCommands(),
+    )
+    ended = transport.read_engine_exit(
+        ModelLaneReadEngineExitRequest(host=LOCAL, run_id="run-gone-1")
+    )
+    assert ended.running is False
+    assert ended.exit_code == 143

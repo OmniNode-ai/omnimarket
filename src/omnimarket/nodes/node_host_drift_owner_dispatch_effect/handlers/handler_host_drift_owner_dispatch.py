@@ -43,6 +43,8 @@ from omnimarket.nodes.node_host_drift_owner_dispatch_effect.protocols import (
 )
 
 _STAMP = "%Y-%m-%dT%H:%M:%SZ"
+#: The dispatch record keeps, beside a cause's stamp, the blocker text its last reopen answered under ``<cause>#blocker``.
+BLOCKER_SUFFIX = "#blocker"
 _NOT_SLUG = re.compile(r"[^a-z0-9]+")
 
 
@@ -156,18 +158,32 @@ class HandlerHostDriftOwnerDispatch:
         )
         by_cause = {cause_key_of(item, overlay.alarm): item for item in kept}
         live = self._live.read(tuple(by_cause))
+        recorded_all = self._record.load()
+        # A stopped fix episode whose blocker text the record has not answered is reopened (OMN-27384): its
+        # dispatch stamp is withheld from the responder, so the window no longer holds it back. A live covering
+        # lane still does.
+        reopened = frozenset(
+            cause
+            for cause, text in live.stopped_blockers.items()
+            if text and recorded_all.get(f"{cause}{BLOCKER_SUFFIX}") != text
+        )
+        dispatched = {
+            cause: stamp
+            for cause, stamp in recorded_all.items()
+            if not cause.endswith(BLOCKER_SUFFIX) and cause not in reopened
+        }
         answer = HandlerAlarmOwnerResponder().handle(
             ModelAlarmOwnerRequest(
                 rows=tuple(render_drift_row(item, overlay.alarm) for item in kept),
                 now=now,
                 policy=overlay.policy,
-                dispatched=self._record.load(),
+                dispatched=dispatched,
                 covered_causes=live.covered_causes,
                 covered_lanes=live.covered_lanes,
             )
         )
         lanes: list[ModelDriftLanePlaced] = []
-        recorded = self._record.load()
+        recorded = recorded_all
         for dispatch in answer.dispatches:
             item = by_cause[dispatch.cause_key]
             prepared = self._briefs.prepare(
@@ -211,6 +227,10 @@ class HandlerHostDriftOwnerDispatch:
             outcome = self._runner.place(argv)
             if outcome.started:
                 recorded[dispatch.cause_key] = now
+                if dispatch.cause_key in reopened:
+                    recorded[f"{dispatch.cause_key}{BLOCKER_SUFFIX}"] = (
+                        live.stopped_blockers[dispatch.cause_key]
+                    )
             lanes.append(
                 ModelDriftLanePlaced(
                     cause_key=dispatch.cause_key,
@@ -258,6 +278,7 @@ class HandlerHostDriftOwnerDispatch:
 
 
 __all__ = [
+    "BLOCKER_SUFFIX",
     "HandlerHostDriftOwnerDispatch",
     "cause_key_of",
     "render_brief",

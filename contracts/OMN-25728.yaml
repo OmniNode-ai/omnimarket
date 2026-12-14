@@ -1,0 +1,61 @@
+---
+schema_version: "1.0.0"
+ticket_id: OMN-25728
+title: "Pin cascade: one mechanism, supersede rule for stale pin updates"
+summary: "The sibling pin train takes producer dev tags by repository_dispatch; HandlerDevTagPinSupersede closes older open pin updates naming the successor."
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+delivers: ["AC1", "AC2"]
+requirements:
+  - id: "req-omn25728-supersede"
+    statement: "Stale pin updates are superseded and the train takes producer dev tags."
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: the supersede rule closes an older open pin update naming its successor and keeps one that pins a newer package version -- falsifier: test_pin_supersede_omn25728.py fails at the merge base, where the handler is absent"
+      - id: "AC2"
+        statement: "AC2: sibling-pin-train.yml triggers on repository_dispatch producer-dev-tag -- falsifier: the grep count of producer-dev-tag in the workflow is 0 at the merge base"
+evidence_requirements:
+  - kind: "tests"
+    description: "supersede rule tests built from the recorded case (7148 and 7277 open at once)"
+    command: "uv run pytest tests/nodes/node_dev_tag_pin_mover_compute/test_pin_supersede_omn25728.py -q"
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-supersede-rule-tests"
+    description: "The supersede rule closes #7148 and keeps #7277 until the successor carries infra 0.38.91"
+    source: "generated"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_dev_tag_pin_mover_compute/test_pin_supersede_omn25728.py -q"
+  - id: "dod-train-producer-trigger"
+    description: "sibling-pin-train.yml triggers on repository_dispatch producer-dev-tag and mints no pull_request context"
+    source: "generated"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/ci/test_sibling_pin_train_producer_trigger_omn25728.py -q"
+  - id: "dod-train-trigger-guard-amended"
+    description: "The train-trigger guard accepts only workflow_dispatch plus repository_dispatch producer-dev-tag and still refuses a schedule, push, pull_request or another dispatch type"
+    source: "generated"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/ci/test_sibling_pin_train_schedule_off_omn23498.py -q"
+  - id: "dod-omn25728-integration-proof"
+    description: "On a lab host, with the branch checked out at its pushed sha, the supersede rule tests run (known bad: #7277 stays open under infra 0.38.80; known good: it closes under 0.38.91). Hosted CI holds no lab host, so only the local Done gate runs this check."
+    source: "manual"
+    execution_scope: local_done_gate
+    checks:
+      - check_type: "command"
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-25728-supersede --kind test -- uv run --frozen pytest tests/nodes/node_dev_tag_pin_mover_compute/test_pin_supersede_omn25728.py -q --no-cov -n 0 -p no:randomly'
+        cwd: "."
+  - id: "dod-fast-keys-hold-under-load"
+    description: "The keys-after-Enter replay test holds its keys until the page is on screen, so a loaded CI runner no longer lands them on the main screen (Tests Split 10/20 failure)"
+    source: "generated"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_onex_setup_effect/test_fast_keys.py -q"

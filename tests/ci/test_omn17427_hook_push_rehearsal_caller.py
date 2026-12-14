@@ -16,6 +16,10 @@ from typing import Any
 import pytest
 import yaml
 
+from omnimarket.nodes.node_ticket_contract_prerequisite_effect.handlers.handler_integration_proof import (
+    runtime_paths,
+)
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CALLER = REPO_ROOT / ".github" / "workflows" / "hook-push-rehearsal.yml"
 REUSABLE = "OmniNode-ai/omnibase_core/.github/workflows/hook-push-rehearsal.yml"
@@ -72,6 +76,22 @@ def test_sample_file_is_a_python_source_file() -> None:
     assert sample.startswith("src/omnimarket/")
     assert sample.endswith(".py")
     assert (REPO_ROOT / sample).is_file()
+
+
+def test_sample_exercises_python_hooks_without_a_synthetic_runtime_change() -> None:
+    sample = str(_job()["with"]["sample-file"])
+    pre_commit = yaml.safe_load(
+        (REPO_ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8")
+    )
+    mypy_hook = next(
+        hook
+        for repo in pre_commit["repos"]
+        for hook in repo.get("hooks") or []
+        if hook["id"] == "mypy-type-check"
+    )
+    assert "pre-push" in mypy_hook["stages"]
+    assert re.search(mypy_hook["files"], sample)
+    assert runtime_paths((sample,)) == ()
 
 
 def test_caller_supplies_the_omnibase_infra_sibling_the_pre_push_set_reads() -> None:

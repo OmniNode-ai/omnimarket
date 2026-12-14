@@ -11,7 +11,10 @@ from __future__ import annotations
 import importlib
 import io
 import json
+import os
+import subprocess
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -164,3 +167,62 @@ def test_a_checkout_without_the_tick_entry_file_is_refused(tmp_path: Path) -> No
     )
     assert result.status == "failure"
     assert not (tmp_path / "home/.config/systemd/user" / f"{LABEL}.timer").exists()
+
+
+class _PassRefusing(base.Recorder):
+    """The probe (the unit's start check) answers 0; the unit's real pass (``--plan``) answers the exit code it is given."""
+
+    def __init__(self, pass_code: int) -> None:
+        super().__init__()
+        self.pass_code = pass_code
+
+    def __call__(self, argv: list[str]) -> subprocess.CompletedProcess[str]:
+        if os.path.basename(argv[0]) == "uv" or argv[0] == "env":
+            self.calls.append(argv)
+            if argv[-1] == "--plan":
+                return subprocess.CompletedProcess(
+                    argv, self.pass_code, "", "MISSING integration_ledger age=absent"
+                )
+            return subprocess.CompletedProcess(argv, 0, "", "")
+        return super().__call__(argv)
+
+
+def _install(tmp_path: Path, run: base.Recorder) -> Any:
+    path, revision = _checkout(tmp_path)
+    return HandlerRegistryUnits(run).handle(
+        base.request(
+            tmp_path,
+            unit=UNIT,
+            mode="install",
+            project_path=str(path),
+            expected_revision=revision,
+            workspace_config_root=str(tmp_path / "config"),
+            path_overrides={},
+        )
+    )
+
+
+def test_the_unit_declares_one_exit_zero_pass_as_its_install_proof() -> None:
+    assert load_units()[UNIT]["proof_pass_argv"] == ["--plan"]
+
+
+def test_an_install_whose_pass_refuses_is_not_loaded(tmp_path: Path) -> None:
+    """The unit refused every tick for two weeks on a host whose inputs did not exist: the install proof is one exit-0 pass."""
+    run = _PassRefusing(pass_code=69)
+    result = _install(tmp_path, run)
+    assert result.status == "failure"
+    assert "MISSING integration_ledger" in result.stderr
+    assert run.systemctl() == []
+    assert not (tmp_path / "home/.config/systemd/user" / f"{LABEL}.timer").exists()
+
+
+def test_an_install_whose_pass_exits_zero_is_loaded(tmp_path: Path) -> None:
+    run = _PassRefusing(pass_code=0)
+    result = _install(tmp_path, run)
+    assert result.status == "success", result.stderr
+    assert [
+        c[-1] for c in run.calls if os.path.basename(c[0]) == "uv" or c[0] == "env"
+    ] == [
+        "--probe",
+        "--plan",
+    ]

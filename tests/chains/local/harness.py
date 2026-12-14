@@ -494,6 +494,16 @@ def no_ambient_provider_credentials(
         "OPENROUTER_API_KEY",
         "LLM_OPENROUTER_API_KEY",
         HOUSE_SECRET_REF,
+        # A deployed runtime's selectors reroute the call away from the loopback
+        # stub: the topology overlay binds the quota store to a database, and a
+        # proxy answers the stub's address itself (OMN-26656).
+        "ONEX_DATABASE_TOPOLOGY_PROFILE",
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "ALL_PROXY",
+        "http_proxy",
+        "https_proxy",
+        "all_proxy",
     ):
         monkeypatch.delenv(name, raising=False)
     yield

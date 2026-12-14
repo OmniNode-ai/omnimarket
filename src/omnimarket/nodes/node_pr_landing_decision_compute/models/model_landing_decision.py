@@ -159,6 +159,13 @@ BRIEF_INSTRUCTIONS: Final[dict[EnumLandingBriefClass, str]] = {
         "read one real run, and put that reading on the Lab line of a PR comment that "
         "starts `Lab: head=<full head sha>`. Do not merge, arm or push."
     ),
+    EnumLandingBriefClass.MERGED_TREE: (
+        "This head shares an affected area with files merged into its base since it "
+        "branched. Apply the head on the current base head, run on a lab host through "
+        "the lab run path the union of the tests both sides select plus the declared "
+        "whole-repo invariant tests, and put the merged-tree check row (base head, "
+        "tests run, verdict) in a PR comment. Do not merge, arm or push."
+    ),
     EnumLandingBriefClass.CAUSE_DIAGNOSIS: (
         "Earlier attempts at this shared cause failed; they are listed in "
         "prior_attempts. Do not repeat them. In a detached worktree of the source "
@@ -385,6 +392,20 @@ class ModelLandingGateRow(BaseModel):
     released: bool = False
 
 
+class ModelLandingBlockedHold(BaseModel):
+    """One head held after a worker ended blocked on it with this red set.
+
+    No new worker is dispatched at the head until the head or its red set changes.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    pr: str = Field(..., pattern=PR_KEY_PATTERN)
+    head_sha: str = Field(..., pattern=SHA_PATTERN)
+    red_checks: tuple[str, ...]
+    reason: str = Field(..., min_length=1)
+
+
 class ModelLandingLandSkip(BaseModel):
     """Why one open, green, CLEAN PR got no merge on this head this tick."""
 
@@ -496,6 +517,13 @@ class ModelLandingDecision(BaseModel):
             "Open red PRs held because their base branch's required contexts were not read."
         ),
     )
+    blocked_holds: tuple[ModelLandingBlockedHold, ...] = Field(
+        default=(),
+        description=(
+            "Heads held this tick because a worker ended blocked on them with the "
+            "red set named here; one row per hold, naming the red checks and the reason."
+        ),
+    )
     next_state: ModelLandingControllerState
 
     def tick_cells(self) -> tuple[str, ...]:
@@ -521,6 +549,7 @@ __all__: list[str] = [
     "RESULT_RULE",
     "VALID_RESULT_KINDS",
     "ModelLandingAction",
+    "ModelLandingBlockedHold",
     "ModelLandingCauseBrief",
     "ModelLandingCompanionVerdictRow",
     "ModelLandingDecision",

@@ -8,8 +8,10 @@ argv directly, a remote host's argv through the route's prefix with the host's t
 substituted and the argv shlex-joined as one final argument. A read never raises: a host
 with no target, a command that did not run, timed out, wrote output that is not UTF-8,
 was handed an argv holding a NUL or exited with a code the row does not accept all read
-UNREAD, and UNREAD is never TRUE. Nothing about a host or a target is in this file; the
-route is.
+UNREAD, and UNREAD is never TRUE. The handler bounds the whole register read by the
+route's ``total_timeout_seconds`` and hands each row the budget it has left; a port runs
+its read under the lesser of its own timeout and that budget. Nothing about a host or a
+target is in this file; the route is.
 """
 
 from __future__ import annotations
@@ -27,7 +29,7 @@ from omnimarket.models.model_ruling_register import (
 )
 from omnimarket.nodes.node_ruling_register_effect.models import (
     ModelRulingReadEvent,
-    ModelRulingRoute,
+    ModelRulingRouteBase,
 )
 from omnimarket.nodes.node_ruling_register_effect.models.model_ruling_register_effect import (
     TARGET_TOKEN,
@@ -59,7 +61,10 @@ class InMemoryRulingReadPort:
         self._readings = readings
         self._clock = clock
 
-    def read(self, row: ModelRulingRow) -> ModelRulingReading:
+    def read(
+        self, row: ModelRulingRow, budget_seconds: int | None = None
+    ) -> ModelRulingReading:
+        # the in-memory read is instant, so it spends none of the budget it is handed
         reading = self._readings.get(row.row_id)
         if reading is None:
             return ModelRulingReading(
@@ -73,21 +78,30 @@ class InMemoryRulingReadPort:
 
 class CommandRulingReadPort:
     """Each row's read through its route: a local host's argv directly, a remote host's
-    argv through the route's prefix with the host's target substituted."""
+    argv through the route's prefix with the host's target substituted.
+
+    A host named in the route's ``local_hosts``, or equal to ``local_host_name`` (the name
+    of the host the port runs on), is local: a host never reads itself over ssh."""
 
     def __init__(
         self,
-        route: ModelRulingRoute,
+        route: ModelRulingRouteBase,
         runner: Runner = run_argv,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+        local_host_name: str = "",
     ) -> None:
         self._route = route
         self._runner = runner
         self._clock = clock
+        self._local_host_name = local_host_name
 
-    def read(self, row: ModelRulingRow) -> ModelRulingReading:
+    def read(
+        self, row: ModelRulingRow, budget_seconds: int | None = None
+    ) -> ModelRulingReading:
         host = row.read.host
-        if host in self._route.local_hosts:
+        if host in self._route.local_hosts or (
+            self._local_host_name and host == self._local_host_name
+        ):
             argv = list(row.read.argv)
         elif (target := self._route.host_targets.get(host)) is None:
             return self._unread(row, detail=f"no target for host {host}")
@@ -97,8 +111,13 @@ class CommandRulingReadPort:
                 for token in self._route.remote_argv_prefix
             ]
             argv = [*prefix, shlex.join(list(row.read.argv))]
+        # the read runs under the lesser of the route's own timeout and the caller's
+        # remaining budget, so one row cannot spend more than it was left with
+        timeout_seconds = self._route.timeout_seconds
+        if budget_seconds is not None:
+            timeout_seconds = min(timeout_seconds, budget_seconds)
         try:
-            exit_code, stdout = self._runner(argv, self._route.timeout_seconds)
+            exit_code, stdout = self._runner(argv, timeout_seconds)
         except (
             OSError,
             subprocess.TimeoutExpired,

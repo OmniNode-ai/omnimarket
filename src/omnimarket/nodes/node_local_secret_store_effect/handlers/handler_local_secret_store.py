@@ -53,6 +53,10 @@ from omnimarket.nodes.node_local_secret_store_effect.models.model_local_secret_r
 from omnimarket.nodes.node_local_secret_store_effect.models.model_local_secret_result import (
     ModelLocalSecretResult,
 )
+from omnimarket.nodes.node_secret_store_effect.handlers.delegation_key_store import (
+    machine_store_declared,
+    node_reference_for,
+)
 from omnimarket.projection.credential_publisher import (
     ModelCredentialRegisteredEvent,
     ModelCredentialRevokedEvent,
@@ -113,6 +117,13 @@ class HandlerLocalSecretStore:
         self._now = now
 
     def handle(self, request: ModelLocalSecretRequest) -> ModelLocalSecretResult:
+        if request.operation == "set" and machine_store_declared():
+            raise LocalSecretStoreRefusedError(
+                "This machine reads keys from its declared secret store, so "
+                f"{request.secret_ref} is not stored on it. Put the value in the store "
+                f"(store reference {node_reference_for(request.secret_ref) or request.secret_ref}). "
+                "Nothing was stored."
+            )
         if request.operation == "set":
             return self._set(request)
         if request.operation == "set_models":

@@ -1,0 +1,85 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_lab_fill_temporal_effect
+lifecycle: experimental
+node_type: EFFECT_GENERIC
+runtime_profiles: []
+contract_version: {major: 1, minor: 0, patch: 0}
+node_version: "1.0.0"
+description: >-
+  The lab fill run as a Temporal workflow on a schedule, replacing the lab-fill-tick systemd service. One plan activity
+  runs the lab-fill tick in plan mode (node_lab_fill_effect runtime_lab_fill_tick --plan: read the pool, select, print the
+  tick request); one launch activity runs the tick entry (node_lab_fill_effect tick_entry) with that request on stdin, which
+  launches the lanes. Every activity declares schedule-to-start and start-to-close timeouts, and the schedule starts each
+  run with an execution timeout shorter than its interval. The workflow body orders the two steps and holds no other logic.
+input_model:
+  name: ModelLabFillTemporalPlan
+  module: omnimarket.nodes.node_lab_fill_temporal_effect.models.model_lab_fill_temporal
+  description: The run's start input, the task queue, the two step commands and the retry and activity bounds.
+output_model:
+  name: ModelLabFillRunResult
+  module: omnimarket.nodes.node_lab_fill_temporal_effect.models.model_lab_fill_temporal
+  description: The run's result, the plan step's answer and the launch step's answer.
+handler:
+  module: omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_lab_fill_run
+  class: HandlerLabFillRun
+  input_model: omnimarket.nodes.node_lab_fill_temporal_effect.models.model_lab_fill_temporal.ModelLabFillTemporalPlan
+  output_model: omnimarket.nodes.node_lab_fill_temporal_effect.models.model_lab_fill_temporal.ModelLabFillRunResult
+dependencies:
+  - name: omnimarket.nodes.node_lab_fill_effect
+    dependency_type: internal
+    description: "the plan and launch steps, run as processes (runtime_lab_fill_tick --plan, tick_entry)."
+    required: true
+  - name: temporalio
+    dependency_type: library
+    description: "the workflow, the activities, the worker and the schedule."
+    required: true
+handler_routing:
+  routing_strategy: operation_match
+  default_handler: omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_lab_fill_run:HandlerLabFillRun
+  handlers:
+    - operation: run
+      handler:
+        name: HandlerLabFillRun
+        module: omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_lab_fill_run
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+runtime_dispatch:
+  external_trigger: >-
+    python -m omnimarket.nodes.node_lab_fill_temporal_effect worker runs the worker on the task queue below against the
+    shared Temporal server; schedule creates the recurring schedule; read prints a finished run's result.
+  on_demand:
+    command: python -m omnimarket.nodes.node_lab_fill_temporal_effect schedule
+    owner: OmniNode Platform Team
+descriptor:
+  node_archetype: effect
+  purity: effectful
+  runtime_profiles: []
+  idempotent: true
+  timeout_ms: 1080000
+metadata:
+  transport_type: local
+  description: Run the lab fill plan and launch steps as Temporal activities on a schedule.
+  author: OmniNode Team
+  created: '2026-12-05'
+lab_fill_temporal:
+  target_host: 127.0.0.1:7233
+  task_queue: onex-fill-tick
+  schedule_id: lab-fill-every-20m
+  interval_seconds: 1200
+  # A plan step that exits 69 found an input stale (the pool snapshot refreshes every 60 s, a pass takes about 36 s): the first
+  # wait spans one missed pass, the second two more, and the three attempts fit inside the schedule's execution timeout.
+  max_attempts: 3
+  retry_initial_seconds: 110
+  activity_timeout_seconds: 900
+  # The environment both step processes get, {registry_root} filled from the schedule verb's --registry-root: what the lab-fill
+  # tick unit carries and the worker unit leaves out (the worker unit sets no OMNIBASE_PATH, the closer's drift guard needs it unset).
+  step_environment:
+    OMNIBASE_PATH: "{registry_root}"
+    PATH: "{registry_root}/omnibase_infra/scripts:/usr/local/bin:/usr/bin:/bin"
+    ONEX_LEDGER_BUS_READ_COMMAND: "{registry_root}/.onex-dispatch-venv/bin/python -m omnibase_core.cli.cli_commands ledger query --stdin"
+    ONEX_CLI_SHOW_ALL_COMMANDS: "1"
+    ONEX_STATE_DIR: "{registry_root}/.onex_state"
+    # The overlay roots of the host's lab-fill tick unit (the schedule verb's --overlay-roots): the worker unit sets none for this overlay.
+    ONEX_SKILL_OVERLAY_ROOTS: "{overlay_roots}"

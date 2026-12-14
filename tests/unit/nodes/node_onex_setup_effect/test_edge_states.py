@@ -109,27 +109,45 @@ def test_a_hook_step_that_needs_action_reads_as_not_installed() -> None:
 
 async def test_a_stopped_dashboard_has_no_empty_address_row() -> None:
     """E3."""
-    rows = await _tab_rows("/dashboard", (140, 40), probe="#baddr")
-    assert rows[-1] == "probe-display=False", rows[-1]
+    # AC77 puts the address in the status itself, with no separate widget.
+    from tests.unit.nodes.node_onex_setup_effect.test_onex_tui_dashboard import (
+        _Dashboard,
+        _open_dashboard,
+    )
+
+    app = _app(_Dashboard(running=False))
+    async with app.run_test(size=(140, 40)) as pilot:
+        await _open_dashboard(pilot)
+        screen = app.screen
+        assert not screen.query("#baddr")
+        assert (
+            screen.query_one("#bkeys").region.y
+            == screen.query_one("#bstate").region.bottom
+        )
 
 
 async def test_an_80_column_model_tab_still_shows_each_status() -> None:
-    """E4."""
+    """E4. Review R6: a dot and the price, both in full, on every row."""
     rows = await _tab_rows("/model", (80, 24), long=True)
-    header = [r for r in rows if "Model" in r and "Context" in r]
-    assert len(header) == 1, "\n".join(rows)
-    assert "Status" in header[0], header[0]
-    # every status in full: "not tested y" is not one
-    untested = [r for r in rows if "not tested" in r]
-    assert untested, "\n".join(rows)
-    for row in untested:
-        assert "not tested yet" in row, row
+    # AC73: the list's rows; the Details below name the provider too.
+    listed = [r for r in rows if "OpenRouter" in r and "Provider" not in r]
+    assert listed, "\n".join(rows)
+    for row in listed:
+        assert any(dot in row for dot in "●○"), row
+        # AC73: the price is before the status, which is the last column.
+        assert "$" in row or " - " in row, row
 
 
 async def test_an_80_column_model_tab_has_no_stray_scrollbar_glyph() -> None:
     """E5."""
     rows = await _tab_rows("/model", (80, 24), long=True)
-    stray = [r for r in rows if any(g in r for g in "▏▎▍▌▋▊▉")]
+    # AC25 amended 2026-12-05: the selected row's bar at its left edge is not
+    # a scrollbar; any other such glyph is.
+    stray = [
+        r
+        for r in rows
+        if any(g in r.lstrip(" │").removeprefix("\u258c") for g in "▏▎▍▌▋▊▉")
+    ]
     assert not stray, "\n".join(rows)
 
 
@@ -172,13 +190,16 @@ async def test_an_80_column_model_tab_keeps_two_servers_apart() -> None:
         for _ in range(8):
             await pilot.pause(0.05)
         grid = app.screen.query_one("#models").query_one(DataTable)
-        names = [str(grid.get_row_at(i)[0]) for i in range(grid.row_count)]
+        # AC73: the name is the second column; rows of words hold none.
+        names = [str(grid.get_row_at(i)[1]) for i in range(grid.row_count)]
+        names = [name for name in names if name]
         shown = [
             "".join(segment.text for segment in strip)
             for strip in app.screen._compositor.render_strips()
         ]
     assert len(names) == 2, names
     assert names[0] != names[1], names
+    # Review R6: the status is a dot in the list, in words in Details.
     for row in shown:
-        if "Qwen" in row:
-            assert "not tested yet" in row or "ready" in row, row
+        if "Qwen" in row and "Local Model" in row:
+            assert any(dot in row for dot in "●○"), row

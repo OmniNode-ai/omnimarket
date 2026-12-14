@@ -66,7 +66,10 @@ async def test_the_title_and_its_summary_share_one_row_at_every_width() -> None:
         rows = await _doctor_screen(width)
         title_rows = [row for row in rows if "Setup check" in row]
         assert len(title_rows) == 1, (width, rows)
-        assert "of 14" in title_rows[0], (width, title_rows[0])
+        # Amended 2026-12-06 (OMN-26620 Amendment 23, item 25): counted over the
+        # checks delegation needs, as "N passed · N skipped".
+        # Amended 2026-12-06 (OMN-26620, screen review R1-20)
+        assert "passed" in title_rows[0], (width, title_rows[0])
 
 
 async def test_no_raw_command_echo_or_exit_line_under_the_page() -> None:

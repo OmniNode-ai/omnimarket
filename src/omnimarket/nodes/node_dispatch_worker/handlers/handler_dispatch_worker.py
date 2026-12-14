@@ -165,7 +165,7 @@ Monitor {targets} for state transitions. You do NOT make code changes.
 Loop:
 1. onex scm pr-checks OmniNode-ai/{target_repo}#{target_pr} → classify as PASSING / FAILING / PENDING / MERGED
 2. If MERGED → mark task completed, report, stop.
-3. If FAILING → capture first failure reason (onex scm job-log OmniNode-ai/{target_repo} --job-id <id>, the job id from the failing check). Include in report. Do not fix.
+3. If FAILING → read the red with onex scm red-facts OmniNode-ai/{target_repo}#{target_pr} first, and the raw job-log (onex scm job-log OmniNode-ai/{target_repo} --job-id <id>, the job id from the failing check) only when the record is absent, to capture the first failure reason. Include in report. Do not fix.
 4. If PENDING → wait 5 min. Recheck. Cap at {wall_clock_cap_min} min total.
 5. If still FAILING at cap → mark in_progress + blocker note, report failure reason, stop.
 

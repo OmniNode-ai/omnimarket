@@ -12,6 +12,7 @@ from pydantic import JsonValue
 
 from omnimarket.models.overlay_store import ModelOverlayStoreRecord, document_digest
 from omnimarket.nodes.node_overlay_setting_set_effect.handlers.handler_overlay_setting_set import (
+    SettingNotDeclaredError,
     SettingValueInvalidError,
 )
 from omnimarket.nodes.node_overlay_setting_set_effect.models.model_overlay_setting_set_request import (
@@ -68,7 +69,7 @@ def test_the_contract_declares_the_ticket_roots_row() -> None:
     rows = [
         row
         for row in contract()["settable_settings"]
-        if row["overlay_id"] == OVERLAY_ID
+        if row["overlay_id"] == OVERLAY_ID and row["key"] == KEY
     ]
     assert [(row["key"], row["path"], row["document_model"]) for row in rows] == [
         (KEY, KEY, MODEL)
@@ -107,4 +108,63 @@ async def test_an_invalid_ticket_roots_value_is_refused_and_nothing_is_written(
     handler, bus, _ = build({OVERLAY_ID: rule_record()})
     with pytest.raises(SettingValueInvalidError, match="ticket_roots"):
         await handler.handle(request(value))
+    assert bus.published == []
+
+
+def test_the_contract_declares_the_read_bound_rows() -> None:
+    rows = {
+        row["key"]: (row["path"], row["document_model"])
+        for row in contract()["settable_settings"]
+        if row["overlay_id"] == OVERLAY_ID
+    }
+    assert rows["reads_per_tick"] == ("reads_per_tick", MODEL)
+    assert rows["cache_seconds"] == ("cache_seconds", MODEL)
+
+
+@pytest.mark.parametrize("key", ["reads_per_tick", "cache_seconds"])
+async def test_a_read_bound_is_set_and_stored(key: str) -> None:
+    handler, bus, _ = build({OVERLAY_ID: rule_record()})
+    result = await handler.handle(
+        ModelOverlaySettingSetRequest.model_validate(
+            {"overlay_id": OVERLAY_ID, "key": key, "value": 400, "actor": ACTOR}
+        )
+    )
+    assert result.setting_path == key
+    stored = [json.loads(v) for _topic, _key, v in bus.published]
+    records = [row for row in stored if row.get("overlay_id") == OVERLAY_ID]
+    assert records[0]["document"][key] == 400
+    assert records[0]["document"]["ticket_roots"] == ["OMN-1", "OMN-2"]
+    assert records[0]["operator_paths"] == [key]
+
+
+@pytest.mark.parametrize("value", [0, -1, "400", 4.5, True, None, [400]])
+async def test_an_invalid_reads_per_tick_is_refused_and_nothing_is_written(
+    value: JsonValue,
+) -> None:
+    handler, bus, _ = build({OVERLAY_ID: rule_record()})
+    with pytest.raises(SettingValueInvalidError, match="reads_per_tick"):
+        await handler.handle(
+            ModelOverlaySettingSetRequest.model_validate(
+                {
+                    "overlay_id": OVERLAY_ID,
+                    "key": "reads_per_tick",
+                    "value": value,
+                    "actor": ACTOR,
+                }
+            )
+        )
+    assert bus.published == []
+
+
+@pytest.mark.parametrize(
+    "key", ["read_timeout_seconds", "max_depth", "endpoint", "nope"]
+)
+async def test_an_undeclared_key_of_the_rule_is_still_refused(key: str) -> None:
+    handler, bus, _ = build({OVERLAY_ID: rule_record()})
+    with pytest.raises(SettingNotDeclaredError):
+        await handler.handle(
+            ModelOverlaySettingSetRequest.model_validate(
+                {"overlay_id": OVERLAY_ID, "key": key, "value": 5, "actor": ACTOR}
+            )
+        )
     assert bus.published == []

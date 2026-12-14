@@ -36,3 +36,4 @@ class ModelTopicProvisionPlan(BaseModel):
     live_topics_undeclared: int
     service_writer_topics: tuple[str, ...] = ()
     host_unit_publish_topics: tuple[str, ...] = ()
+    externally_consumed_publish_topics: tuple[str, ...] = ()

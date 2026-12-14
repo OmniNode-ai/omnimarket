@@ -41,6 +41,29 @@ def added_node_names(repo: Path, base_ref: str) -> tuple[str, ...]:
     return tuple(sorted(_node_dirs(repo, "HEAD") - _node_dirs(repo, base_ref)))
 
 
+def changed_node_names(repo: Path, base_ref: str) -> tuple[str, ...]:
+    """The ``node_*`` directories whose ``contract.yaml`` the head adds or changes against ``base_ref``, sorted."""
+    listing = _git(
+        repo,
+        "diff",
+        "--name-only",
+        "--diff-filter=AM",
+        base_ref,
+        "HEAD",
+        "--",
+        f"{NODES_DIR}/*/contract.yaml",
+    )
+    return tuple(
+        sorted(
+            {
+                Path(line).parent.name
+                for line in listing.splitlines()
+                if Path(line).parent.name.startswith("node_")
+            }
+        )
+    )
+
+
 def merged_pr_adds_overlay(checkout: Path, pr: int, overlay_id: str) -> bool:
     """True when a commit on the checkout's HEAD names ``(#pr)`` and added ``overlays/<overlay_id>/overlay.yaml``.
 

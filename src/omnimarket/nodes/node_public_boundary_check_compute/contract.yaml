@@ -1,0 +1,56 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# ONEX Node Contract - Public Boundary Check Compute (OMN-27154)
+# Direct invocation only: no event bus or terminal event.
+name: "node_public_boundary_check_compute"
+lifecycle: experimental
+node_type: "COMPUTE_GENERIC"
+runtime_profiles: []
+contract_version:
+  major: 1
+  minor: 0
+  patch: 0
+node_version: "1.0.0"
+description: >-
+  Refuse a change that adds a line naming a lab host, or a node package under the lab-only name
+  patterns, to this public repository. Only what the change adds against its base is judged, so
+  the check keeps no baseline file. The pre-commit hook and the required lint job run the command.
+input_model:
+  name: "ModelBoundaryRequest"
+  module: "omnimarket.nodes.node_public_boundary_check_compute.models.model_public_boundary"
+  description: "The lines and node packages a change adds against its base."
+output_model:
+  name: "ModelBoundaryResult"
+  module: "omnimarket.nodes.node_public_boundary_check_compute.models.model_public_boundary"
+  description: "The violations, one line per refusal."
+handler:
+  module: "omnimarket.nodes.node_public_boundary_check_compute.handlers.handler_public_boundary_check"
+  class: "HandlerPublicBoundaryCheck"
+  input_model: "omnimarket.nodes.node_public_boundary_check_compute.models.model_public_boundary.ModelBoundaryRequest"
+  output_model: "omnimarket.nodes.node_public_boundary_check_compute.models.model_public_boundary.ModelBoundaryResult"
+dependency_ownership:
+  change: "Owned by the command entry point, which reads what the change adds through git."
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+runtime_dispatch:
+  external_trigger: "The command python -m omnimarket.nodes.node_public_boundary_check_compute --base-ref REF, or direct invocation of the handler."
+  on_demand:
+    command: uv run python -m omnimarket.nodes.node_public_boundary_check_compute --base-ref REF
+    owner: OmniNode Platform Team
+descriptor:
+  node_archetype: compute
+  purity: pure
+  runtime_profiles: []
+  idempotent: true
+  timeout_ms: 5000
+replay:
+  requires_validator_version: true
+  timestamp_authority: ingest_sequence
+  deterministic: true
+metadata:
+  transport_type: local
+  description: "Public Boundary Check Compute — one pure decision over a contract's text."
+  author: "OmniNode Team"
+  created: "2026-12-10"
+  tags: ['compute', 'boundary']

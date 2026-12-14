@@ -23,7 +23,8 @@ description: >
   failed with the error class as detail. The request's form picks the command's shape (OMN-19998): the default pr form is
   today's command built around a pull request number, while the explicit tag_departure form carries sibling_tags, the
   sibling repos' dev tags the departure pins, instead of a pull request number. The
-  detail is cut to the overlay bound.
+  detail is cut to the overlay bound. A pr-form deploy of a repository other than the deploy agent's build repository is refused
+  before anything is published, because the agent holds only that repository's clone and would reject the ref (OMN-26781). A pr-form omnimarket head is the one exception: with the overlay's prepr_slot block it is brought up on a pre-PR slot through prepr_verify_lane.sh (--composed-omnimarket) and answered as status slotted with the slot descriptor; nothing is published and no dev tag is minted (OMN-26637).
 
 handler_routing:
   routing_strategy: payload_type_match
@@ -39,6 +40,13 @@ handler:
   module: omnimarket.nodes.node_branch_deploy_command_effect.handlers.handler_branch_deploy_command
   class: HandlerBranchDeployCommand
   input_model: omnimarket.nodes.node_branch_deploy_command_effect.models.model_branch_deploy_command.ModelBranchDeployCommandRequest
+
+# The slot handler is bound here so the canonical file shape check finds its module; this routes nothing.
+bound_handlers:
+  - operation: prepr_slot_bring_up
+    handler:
+      module: "omnimarket.nodes.node_branch_deploy_command_effect.handlers.handler_prepr_slot_script"
+      class: "HandlerPreprSlotScript"
 
 input_model:
   name: ModelBranchDeployCommandRequest
@@ -85,7 +93,7 @@ externally_consumed_topics:
 secret_dependencies:
   DEPLOY_AGENT_HMAC_SECRET:
     required: true
-    description: "Shared HMAC secret the deploy agent verifies on every command; the overlay's hmac_secret_env names the variable; the environment is read first, then the secret store folder the overlay's hmac_secret_folder names (default /shared/env) through the host's declared store config. Its one-way check value is compared with the deploy agent's expected key check value, served by node_deploy_agent_key_check_effect, before every publish."
+    description: "Shared HMAC secret the deploy agent verifies on every command; the overlay's hmac_secret_env names the variable the runtime fills from the secret store. Outside the runtime, the node's own entry resolves it from the overlay's signing_key_store block when that variable is unset (OMN-24611); a store that does not return it refuses the send and nothing is published. When the variable is set anyway, the environment value is used only when it matches the store's key — under the block's verify_env_key the store's dev key is read and its one-way check value compared with the environment value's, and a mismatch is a typed refusal and nothing is published. Its one-way check value is compared with the deploy agent's expected key check value, served by node_deploy_agent_key_check_effect, before every publish."
 
 dependencies:
   packages:
@@ -97,3 +105,4 @@ metadata:
   author: "OmniNode Platform Team"
   related_tickets:
     - "OMN-24027"
+    - "OMN-24611"

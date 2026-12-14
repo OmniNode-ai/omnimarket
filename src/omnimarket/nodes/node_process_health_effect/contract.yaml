@@ -96,7 +96,7 @@ runtime_io:
     docs_suffixes: [".md", ".txt", ".rst"]
     docs_dir_prefixes: ["docs/"]
     docs_repo_markers: ["knowledge-base", "knowledge_base"]
-    ledger_path_markers: ["ROLLING_WORK_LEDGER"]
+    ledger_path_markers: ["_WORK_LEDGER"]
 metadata:
   transport_type: local
   description: "Process Health Effect - reads the process-health sources and writes the series JSON."

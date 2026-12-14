@@ -37,7 +37,7 @@ import threading
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from queue import Queue
-from typing import Any, Final
+from typing import Any, Final, Literal
 
 import yaml
 from omnibase_infra.errors import ProtocolConfigurationError
@@ -50,6 +50,7 @@ from omnimarket.adapters.llm.bifrost.config_loader_bifrost_delegation import (
     validate_overlay_added_backends,
     warn_overlay_shadowed_authoritative_fields,
 )
+from omnimarket.handlers.routing.coding_plan_parking import park_coding_plan_backends
 from omnimarket.handlers.routing.customer_key_terminus import is_customer_attributed
 from omnimarket.handlers.routing.eval_arm_backends import append_eval_arm_backends
 from omnimarket.inference.delegation_config_provenance import (
@@ -205,6 +206,18 @@ class ModelResolvedDelegationBackend(BaseModel):
         ),
     )
     extra_headers: dict[str, str] = Field(default_factory=dict)
+    credential_refs: tuple[str, ...] = Field(
+        default=(),
+        description="OMN-27099: ordered store key names; names only, never values.",
+    )
+    credential_workspace_ids: dict[str, str] = Field(
+        default_factory=dict,
+        description=(
+            "OMN-27099: workspace id of each ordered key, keyed by the key's store "
+            "name; sent as the anthropic-workspace-id header on that slot's calls."
+        ),
+    )
+    inference_protocol: Literal["openai_chat", "anthropic_messages"] = "openai_chat"
     inline_reasoning_terminator: str | None = Field(default=None, min_length=1)
     reasoning_effort: str | None = Field(
         default=None,
@@ -387,7 +400,8 @@ def _merge_overlay(
     reject_backends_off_a_declared_provider_surface(
         merged, provider_rules, source=overlay_source
     )
-    return merged
+    # OMN-18925: GLM's Coding Plan is reachable only through Claude Code.
+    return park_coding_plan_backends(merged, source=overlay_source)
 
 
 def load_bifrost_backends_with_provenance(
@@ -865,6 +879,21 @@ def resolve_delegation_backend(
         max_tokens=raw_max_tokens,
         timeout_ms=raw_timeout_ms,
         extra_headers=extra_headers,
+        credential_refs=tuple(
+            str(ref) for ref in (backend.get("credential_refs") or ()) if str(ref)
+        ),
+        credential_workspace_ids={
+            str(ref): str(workspace)
+            for ref, workspace in (
+                backend.get("credential_workspace_ids") or {}
+            ).items()
+            if str(ref) and str(workspace)
+        },
+        inference_protocol=(
+            "anthropic_messages"
+            if backend.get("inference_protocol") == "anthropic_messages"
+            else "openai_chat"
+        ),
         inline_reasoning_terminator=backend.get("inline_reasoning_terminator"),
         reasoning_effort=backend.get("reasoning_effort"),
         secret_ref=secret_ref,
@@ -961,12 +990,12 @@ def refuse_undeclared_local_model(
     # Worded for the consume boundary: sanitize_error_message collapses any
     # message carrying a credential-shaped word, so this names none.
     msg = (
-        "No local model is declared on this machine: no local rung "
+        "No local model is declared on this computer: no local rung "
         f"({', '.join(local_ids[:2]) or _LOCAL_TIER}) has an endpoint. Declare "
         f"yours in {target}, e.g. 'backends: [{{backend_id: local-coder, "
         "endpoint_url: http://127.0.0.1:8000/v1/chat/completions, "  # url-authority-ok: documentation example of a customer loopback model
         "model_name: <served model id>}]', or register your own provider key "
-        "on this machine, then retry (OMN-16200). "
+        "on this computer, then retry (OMN-16200). "
         # OMN-17373: also say the second half plainly, so a customer with no
         # model and no key is told the key is what is missing. Worded for the
         # consume boundary: no command here, it carries a collapsing token.

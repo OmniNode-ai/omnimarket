@@ -17,6 +17,7 @@ import logging
 from collections.abc import Mapping
 from importlib import resources
 from typing import Any, Literal
+from uuid import NAMESPACE_URL, UUID, uuid5
 
 import yaml
 
@@ -67,6 +68,15 @@ def _contract_block() -> dict[str, Any]:
     return block
 
 
+def harness_attempt_event_id(request_id: UUID, attempt: int) -> str:
+    """The emit-safe id of attempt ``attempt`` of ``request_id``; stable across replays.
+
+    The emit request refuses ``:`` in an id, so the attempt counter is folded into a
+    UUID rather than appended to the request id.
+    """
+    return str(uuid5(NAMESPACE_URL, f"harness-attempt:{request_id}:{attempt}"))
+
+
 class HandlerHarnessCostPublisher:
     """Publishes the one cost record each attempt leaves, on the topic the contract declares."""
 
@@ -83,7 +93,7 @@ class HandlerHarnessCostPublisher:
             topic=self._topic,
             event_type="delegation.harness.attempt.recorded",
             payload=attempt.model_dump(mode="json"),
-            event_id=f"{key}:{attempt.attempt}",
+            event_id=harness_attempt_event_id(attempt.request_id, attempt.attempt),
             correlation_id=key,
             partition_key=key,
         )

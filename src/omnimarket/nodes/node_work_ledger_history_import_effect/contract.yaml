@@ -1,0 +1,82 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_work_ledger_history_import_effect
+node_type: effect
+runtime_profiles: [effects]
+contract_version: {major: 1, minor: 0, patch: 0}
+node_version: "1.0.0"
+description: >-
+  Runs the work-ledger history import (plan task L3, OMN-19609) from a bus command: it reads the archive splits and the live
+  ledger file in file order, plans the rows the store lacks, and with apply writes them with source archive-import and a
+  legacy_ordinal, in resumable windows, then reads the database back against the file. Without apply it only plans and
+  touches no database. A shared database is written only when target_host names its host exactly; a loopback or local
+  database needs no target. Exit codes: 0 planned or applied with the database matching the file, 2 refused or failed.
+input_model:
+  name: ModelHistoryImportRequest
+  module: omnimarket.nodes.node_work_ledger_history_import_effect.models.model_history_import
+output_model:
+  name: ModelHistoryImportResult
+  module: omnimarket.nodes.node_work_ledger_history_import_effect.models.model_history_import
+handler:
+  module: omnimarket.nodes.node_work_ledger_history_import_effect.handlers.handler_history_import
+  class: HandlerHistoryImport
+  input_model: omnimarket.nodes.node_work_ledger_history_import_effect.models.model_history_import.ModelHistoryImportRequest
+  output_model: omnimarket.nodes.node_work_ledger_history_import_effect.models.model_history_import.ModelHistoryImportResult
+handler_routing:
+  routing_strategy: operation_match
+  default_handler: omnimarket.nodes.node_work_ledger_history_import_effect.handlers.handler_history_import:HandlerHistoryImport
+  handlers:
+    - operation: write_history_import
+      handler:
+        name: HandlerHistoryImport
+        module: omnimarket.nodes.node_work_ledger_history_import_effect.handlers.handler_history_import
+descriptor:
+  node_archetype: effect
+  purity: effectful
+  idempotent: true
+  timeout_ms: 3600000
+  runtime_profiles:
+    - effects
+inputs:
+  ledger_path: {type: str, required: true, description: The live markdown ledger file.}
+  archive_dir: {type: str, required: false, description: Archive splits; empty means the archive directory beside the ledger.}
+  ledger_id: {type: str, required: false, description: The ledger id the rows are stored under.}
+  since: {type: str, required: false, description: First UTC day to import (YYYY-MM-DD).}
+  days: {type: int, required: false, description: With since, how many UTC days; 0 means to the end of the history.}
+  commit_every: {type: int, required: false, description: Rows per transaction.}
+  apply: {type: bool, required: false, description: Write the plan; without it the node only plans.}
+  dsn_env: {type: str, required: false, description: Name of the environment variable holding the database DSN.}
+  target_host: {type: str, required: false, description: The exact host of a shared database to write.}
+outputs:
+  status: {type: str}
+  exit_code: {type: int}
+  state: {type: str}
+  planned_rows: {type: int}
+  inserted_rows: {type: int}
+  parity_exact: {type: bool}
+  log_line: {type: str}
+  error_message: {type: str}
+terminal_event: onex.evt.omnimarket.work-ledger-history-import-completed.v1
+runtime_dispatch:
+  command_topic: onex.cmd.omnimarket.work-ledger-history-import-requested.v1
+event_bus:
+  subscribe_topics:
+    - onex.cmd.omnimarket.work-ledger-history-import-requested.v1
+  publish_topics:
+    - onex.evt.omnimarket.work-ledger-history-import-completed.v1
+externally_consumed_topics:
+  - onex.evt.omnimarket.work-ledger-history-import-completed.v1
+# The broker grants the node's two topics need (coverage gate): the runtime login reads the request and writes the answer.
+broker_acl_grants:
+  - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.work-ledger-history-import-requested.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.work-ledger-history-import-requested.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.work-ledger-history-import-completed.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.work-ledger-history-import-completed.v1, operation: DESCRIBE}
+metadata:
+  transport_type: inmemory
+  description: Work-ledger history import (file rows to the ledger store)
+  author: OmniNode Team
+  created: "2026-12-12"
+  related_tickets: [OMN-19609]

@@ -1,0 +1,77 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_work_ledger_snapshot_compute
+lifecycle: experimental
+node_type: COMPUTE_GENERIC
+runtime_profiles:
+- main
+contract_version:
+  major: 1
+  minor: 0
+  patch: 0
+node_version: 1.0.0
+description: >-
+  Work-ledger snapshot manifest (plan task L14). From the rows of work_ledger_rows read
+  at one snapshot_seq, name the rows at or before it in the ordering contract (imported
+  history by legacy_ordinal, then sequenced rows by ledger_seq) and hash them. Given the
+  live hash, report whether a restored copy matches, so the restore drill compares one
+  hash. Reading the table and writing the object store are the effect node's work.
+input_model:
+  name: ModelSnapshotRequest
+  module: omnimarket.nodes.node_work_ledger_snapshot_compute.models.model_snapshot_manifest
+output_model:
+  name: ModelSnapshotManifest
+  module: omnimarket.nodes.node_work_ledger_snapshot_compute.models.model_snapshot_manifest
+handler:
+  module: omnimarket.nodes.node_work_ledger_snapshot_compute.handlers.handler_snapshot_manifest
+  class: HandlerSnapshotManifest
+  input_model: omnimarket.nodes.node_work_ledger_snapshot_compute.models.model_snapshot_manifest.ModelSnapshotRequest
+  output_model: omnimarket.nodes.node_work_ledger_snapshot_compute.models.model_snapshot_manifest.ModelSnapshotManifest
+handler_routing:
+  routing_strategy: operation_match
+  default_handler: omnimarket.nodes.node_work_ledger_snapshot_compute.handlers.handler_snapshot_manifest:HandlerSnapshotManifest
+  handlers:
+  - operation: handle
+    handler:
+      name: HandlerSnapshotManifest
+      module: omnimarket.nodes.node_work_ledger_snapshot_compute.handlers.handler_snapshot_manifest
+event_bus:
+  subscribe_topics:
+  - onex.cmd.omnimarket.work-ledger-snapshot-manifest.v1
+  publish_topics:
+  - onex.evt.omnimarket.work-ledger-snapshot-manifested.v1
+terminal_event: onex.evt.omnimarket.work-ledger-snapshot-manifested.v1
+runtime_dispatch:
+  command_topic: onex.cmd.omnimarket.work-ledger-snapshot-manifest.v1
+  terminal_events:
+    success: onex.evt.omnimarket.work-ledger-snapshot-manifested.v1
+  external_trigger: A snapshot-manifest command with rows and a snapshot_seq, from the daily snapshot job or the restore drill.
+  on_demand:
+    command: uv run onex node node_work_ledger_snapshot_compute --input <request.json> --output result
+    owner: OmniNode Platform Team
+descriptor:
+  node_archetype: compute
+  purity: pure
+  runtime_profiles:
+  - main
+  idempotent: true
+  timeout_ms: 60000
+# The broker grants the node's two topics need (coverage gate): the runtime login reads the request and writes the answer.
+broker_acl_grants:
+  - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.work-ledger-snapshot-manifest.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.work-ledger-snapshot-manifest.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.work-ledger-snapshot-manifested.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.work-ledger-snapshot-manifested.v1, operation: DESCRIBE}
+metadata:
+  transport_type: kafka
+  description: Snapshot manifest and hash for the work ledger.
+  author: OmniNode Team
+  created: '2026-12-07'
+  tags:
+  - compute
+  - work-ledger
+  - OMN-19609
+  related_tickets:
+  - OMN-19609

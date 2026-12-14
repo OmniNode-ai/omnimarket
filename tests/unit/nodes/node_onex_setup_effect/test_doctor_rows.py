@@ -78,10 +78,18 @@ def _rows() -> dict[str, str]:
 def test_only_what_config_fixes_points_to_config() -> None:
     """R1."""
     rows = _rows()
+    # Amended 2026-12-06 (OMN-26620, operator ruling: /config and /model only): the menu and every hint name /config and /model, not /providers or /models.
     for name in ("Docker", "Kafka/Redpanda", "Repos synced to main", "Node.js version"):
+        # Amended 2026-12-06 (OMN-26620, operator ruling: /config and /model only): the command is /config or /model; /providers and /models are no longer commands.
         assert "/config" not in rows[name], rows[name]
-    assert "/config" in rows["Delegation API key"], rows["Delegation API key"]
-    assert "/config" in rows["Delegation local model"], rows["Delegation local model"]
+    # Amended 2026-12-06 (OMN-26620, operator ruling: /config and /model only): the command is /config or /model; /providers and /models are no longer commands.
+    assert "/config" not in rows["Delegation API key"], rows["Delegation API key"]
+    local = _sentence_of(
+        render_doctor_page(text=_REPORT, width=100)[1:], "Delegation local model"
+    )
+    # Amended 2026-12-06 (OMN-26620, operator ruling: /config and /model only): the command is /config or /model; /providers and /models are no longer commands.
+    # Amended 2026-12-06 (OMN-26620, screen review R1-20)
+    assert "Fix: run /config." in local, local
 
 
 def test_names_and_sentences_line_up() -> None:

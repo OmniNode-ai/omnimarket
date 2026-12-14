@@ -14,8 +14,8 @@ from __future__ import annotations
 
 import math
 
-from omnimarket.nodes.node_test_selection_selector_compute.adapters.source_durations_file import (
-    SourceDurationsFile,
+from omnimarket.nodes.node_test_selection_selector_compute.adapters.source_durations_record import (
+    SourceDurationsRecord,
 )
 from omnimarket.nodes.node_test_selection_selector_compute.adapters.source_test_files import (
     SourceTestFilesDisk,
@@ -48,7 +48,9 @@ class HandlerTestSelectionSelector:
     ) -> None:
         from omnimarket.handlers.adapter_test_selection_policy_file import load_policy
 
-        self._source = source or SourceDurationsFile()
+        # Amended 2026-12-07 (OMN-26620): weigh by the planner's record, so a
+        # file recorded only in its own entry is not charged as untimed.
+        self._source = source or SourceDurationsRecord()
         self._policy = policy or load_policy()
         self._test_files = test_files or SourceTestFilesDisk()
 

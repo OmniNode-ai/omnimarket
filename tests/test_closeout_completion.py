@@ -535,3 +535,38 @@ def test_every_reason_decide_ticket_writes_has_a_class() -> None:
         assert unmet
         for criterion in unmet:
             assert reason_class(criterion.reason) != cell(criterion.reason)
+
+
+def test_the_open_comment_names_the_branch_of_the_refused_checks_repository() -> None:
+    """A refusal on a repository that merges to main must not tell the binder origin/dev."""
+    _, unmet = decide_ticket(
+        acs=[
+            ModelAcceptanceState(
+                label="AC1",
+                proposed=True,
+                refused="not-on-merged-dev",
+                refused_branch="main",
+            )
+        ],
+        dod_verify={"verify_status": "not_run"},
+        criteria_note="",
+        criteria_amendment="",
+    )
+    assert unmet[0].reason == (
+        "binding refused (not-on-merged-dev): the check does not run at origin/main "
+        "or a full merged sha"
+    )
+
+
+def test_failing_control_a_refusal_with_no_branch_keeps_the_dev_wording() -> None:
+    _, unmet = decide_ticket(
+        acs=[
+            ModelAcceptanceState(
+                label="AC1", proposed=True, refused="not-on-merged-dev"
+            )
+        ],
+        dod_verify={"verify_status": "not_run"},
+        criteria_note="",
+        criteria_amendment="",
+    )
+    assert "origin/dev" in unmet[0].reason

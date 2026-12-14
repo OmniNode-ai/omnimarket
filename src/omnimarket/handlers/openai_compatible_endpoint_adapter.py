@@ -22,6 +22,8 @@ def _connect(path: Path) -> sqlite3.Connection:
     conn = sqlite3.connect(str(path))  # no-contract-check: secret-store boundary
     try:
         conn.row_factory = sqlite3.Row
+        # OMN-26620 AC119: a row rewritten here may hold a key; clear what it frees.
+        conn.execute("PRAGMA secure_delete = ON")
         columns = {row["name"] for row in conn.execute(f"PRAGMA table_info({_TABLE})")}
         if columns and "base_url" not in columns:
             conn.execute(f"ALTER TABLE {_TABLE} ADD COLUMN base_url TEXT")

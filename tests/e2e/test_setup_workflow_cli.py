@@ -17,6 +17,7 @@ import pytest
 from omnimarket.nodes.node_onex_setup_effect.models.model_setup_journal import (
     ModelSetupJournal,
 )
+from tests.onex_cli import ONEX_ARGV
 
 pytestmark = pytest.mark.e2e
 
@@ -37,7 +38,7 @@ def test_local_model_verify_uses_the_same_engine_without_installing(
     before = _snapshot(tmp_path)
     result = subprocess.run(
         (
-            str(Path(sys.executable).parent / "onex"),
+            *ONEX_ARGV,
             "setup",
             "--action",
             "verify",
@@ -84,7 +85,7 @@ def test_installed_verify_observes_empty_install_without_writes(
     home.mkdir()
     workspace.mkdir()
     argv = [
-        str(Path(sys.executable).parent / "onex"),
+        *ONEX_ARGV,
         "setup",
         "--json",
         "--no-interactive",
@@ -184,10 +185,12 @@ def _conflicted_shell_home(tmp_path: Path) -> tuple[Path, dict[str, str]]:
     shadow.mkdir()
     (shadow / "onex").write_text("#!/bin/sh\nexit 0\n")
     os.chmod(shadow / "onex", 0o700)
-    cli = str(Path(sys.executable).parent / "onex")
     environment = {
         "HOME": str(home),
-        "PATH": str(shadow) + os.pathsep + str(Path(cli).parent) + ":/usr/bin:/bin",
+        "PATH": str(shadow)
+        + os.pathsep
+        + str(Path(sys.executable).parent)
+        + ":/usr/bin:/bin",
         "ONEX_STATE_DIR": str(tmp_path / "state"),
         # the operator command groups are INTERNAL (omnibase_core#2362): the closed env names the switch
         "ONEX_CLI_SHOW_ALL_COMMANDS": "1",
@@ -213,7 +216,7 @@ def test_shell_conflicts_print_one_plain_line_per_conflict(
     _, environment = _conflicted_shell_home(tmp_path)
     result = subprocess.run(
         (
-            str(Path(sys.executable).parent / "onex"),
+            *ONEX_ARGV,
             "setup",
             "--action",
             "verify",
@@ -251,7 +254,7 @@ def test_json_output_keeps_structured_conflict_list(tmp_path: Path) -> None:
     and only there: the same run without --json prints plain words, not that list."""
     _, environment = _conflicted_shell_home(tmp_path)
     command = (
-        str(Path(sys.executable).parent / "onex"),
+        *ONEX_ARGV,
         "setup",
         "--action",
         "verify",
@@ -320,7 +323,7 @@ def test_secret_bearing_plan_is_refused_before_writes(tmp_path: Path) -> None:
     before = _snapshot(tmp_path)
     result = subprocess.run(
         [
-            str(Path(sys.executable).parent / "onex"),
+            *ONEX_ARGV,
             "setup",
             "--plan",
             str(plan),
@@ -354,7 +357,7 @@ def test_default_setup_uses_the_same_versioned_engine(tmp_path: Path) -> None:
     workspace.write_text("user-owned data\n")
     result = subprocess.run(
         [
-            str(Path(sys.executable).parent / "onex"),
+            *ONEX_ARGV,
             "setup",
             "--json",
             "--yes",

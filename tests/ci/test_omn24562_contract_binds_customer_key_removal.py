@@ -48,20 +48,18 @@ def _key_tests_missing(contract: dict) -> list[str]:
     return [path for path in KEY_TESTS if path not in commands]
 
 
-def test_contract_declares_the_customer_key_removal_criterion() -> None:
-    requirement = _by_id(_contract()["requirements"], REQUIREMENT_ID)
-    assert requirement.get("acceptance"), (
-        "the customer-key requirement has no criterion"
-    )
-
-
-def test_the_evidence_item_binds_a_criterion_of_the_requirement() -> None:
+def test_the_customer_key_criterion_is_retired_not_declared() -> None:
+    """The live ticket carries AC1 only, so the requirement is gone and its binding is retired."""
     contract = _contract()
-    requirement = _by_id(contract["requirements"], REQUIREMENT_ID)
+    assert REQUIREMENT_ID not in {r.get("id") for r in contract["requirements"]}
+    retired = {
+        (entry["item"], entry["label"])
+        for item in contract["dod_evidence"]
+        for entry in item.get("supersedes_ac_binding") or []
+    }
     item = _by_id(contract["dod_evidence"], EVIDENCE_ID)
-    declared = {ac["id"] for ac in requirement["acceptance"]}
     assert item.get("binds_ac")
-    assert set(item["binds_ac"]) <= declared
+    assert {(EVIDENCE_ID, label) for label in item["binds_ac"]} <= retired
 
 
 def test_a_new_evidence_item_binds_it_to_the_key_tests() -> None:

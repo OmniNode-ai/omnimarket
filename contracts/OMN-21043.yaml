@@ -9,6 +9,13 @@ summary: >-
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn21043-ac3-accepted-20261204t1145z:
+    - label: AC3
+      criterion_hash: 1b0e062ccb007d30f9f0b358b04f7fd0616f25cae4947d6d699002e4543255e4
+      proposed_by: lane=dod-closeout-bind-2026-12-04T1145Z-c2
+      accepted_by: lane=dod-closeout-accept-2026-12-04T1145Z-c2
 requirements:
   - id: "req-validate-chain"
     statement: "A validate command must reach exactly one validated event over the in-memory bus wired from the node contracts."
@@ -31,6 +38,7 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/integration/node_semantic_antipattern_validator_orchestrator/test_golden_chain_validate_to_validated.py -m 'not kafka' --no-cov -q"
+        cwd: "."
     binds_ac: ["AC1"]
   - id: "dod-omn21043-orchestrator-routes"
     description: "The orchestrator contract declares the match-response and classified routes."
@@ -38,6 +46,19 @@ dod_evidence:
     checks:
       - check_type: "command"
         check_value: "grep -c 'HandlerAntipatternClassifiedEmit' src/omnimarket/nodes/node_semantic_antipattern_validator_orchestrator/contract.yaml"
+        cwd: "."
+  - id: "dod-omn21043-ac3-accepted-20261204t1145z"
+    description: >-
+      AC3 accepted binding: a Qdrant lookup that returns no match yields exactly one validated event
+      with zero violations, no blocking violation, no match_error, and one match request and one match
+      response for the correlation id; the wait expiring (a hang) fails it. It fails with the
+      OMN-21043 product change reverted.
+    source: "manual"
+    binds_ac: ["AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/integration/node_semantic_antipattern_validator_orchestrator/test_golden_chain_validate_to_validated.py::test_no_match_yields_one_validated_with_zero_violations -q --no-cov"
+        cwd: "."
   - id: "dod-omn21043-deploy-probe-classified-emit"
     description: "Deploy smoke on the effects runtime after the deploy agent rolls this change: import the classified-emit handler and the validated event model from the running container and assert the handler exposes its handle entry point. The command exits nonzero when the deployed image predates this change, including the merge-base image. It reads deployed code, not this contract or a receipt. Hosted CI has no effects runtime; the local Done gate must execute this unbound deployment check."
     source: "manual"

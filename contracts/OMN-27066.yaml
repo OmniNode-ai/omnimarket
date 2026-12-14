@@ -1,0 +1,56 @@
+schema_version: 1.0.0
+ticket_id: OMN-27066
+title: "The bus-binding-degraded exception class has a detector, an actor and a replay under its own falsifiers; the actor retries an identity refusal once before it leaves the row open"
+summary: "The bus-binding-degraded actor read a lane identity refusal once and gave up; it now retries the durable health read once without backoff before leaving the class open, and test_bus_binding_degraded_class_retry.py binds the detector, the actor and the replay (with a persisting-refusal control) to the recorded lane=dev shapes."
+delivers: [AC8, AC9]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn27066-bus-binding-degraded
+    statement: The bus-binding-degraded class is detected, retried and replayed in code, and stays open only when the identity refusal persists after the retry.
+    acceptance:
+      - id: AC8
+        statement: "AC8: bus-binding-degraded has an actor in code that retries the durable health read and replays the local outbox, and leaves the class open only when the identity refusal persists after the retry -- falsifier: uv run pytest tests -q -k bus_binding_degraded_actor"
+      - id: AC9
+        statement: "AC9: a friction replay of the recorded bus-binding-degraded rows fails on main before the change and passes after, with a control row whose retry still fails that stays queued for the operator -- falsifier: uv run pytest tests -q -k bus_binding_degraded_replay"
+evidence_requirements:
+  - kind: tests
+    description: The bus-binding suites pass at the pushed head on a lab host.
+    command: uv run pytest tests/nodes/node_bus_binding_reducer -q --no-cov
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn27066-ac8-actor
+    description: "AC8: the actor retries the identity refusal once without backoff and a timeout with backoff, and replays the outbox once a read passes."
+    source: manual
+    binds_ac: [AC8]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_bus_binding_reducer/test_bus_binding_degraded_class_retry.py -q --no-cov -k bus_binding_degraded_actor
+        cwd: .
+  - id: dod-omn27066-ac9-replay
+    description: "AC9: the replay resolves the recovered shapes in code and leaves one open row for the refusal that persists after the retry; the persisting-refusal test fails at the merge base on the single read."
+    source: manual
+    binds_ac: [AC9]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_bus_binding_reducer/test_bus_binding_degraded_class_retry.py -q --no-cov -k bus_binding_degraded_replay
+        cwd: .
+  - id: dod-omn27066-integration-proof
+    description: The pushed head ran the bus-binding suites, including the OMN-27066 detector, actor and replay tests, on a lab host and exited 0. Hosted CI cannot reach the lab, so only the local Done gate runs this unbound check.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: uv run onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27066 -- uv run --frozen pytest tests/nodes/node_bus_binding_reducer -q --no-cov
+        cwd: .
+  - id: dod-omn27066-deploy-probe-retry
+    description: 'Deploy probe: the actor module GitHub serves at the checked-out commit holds the identity-refusal retry (the two-read condition), which the merge base lacks.'
+    source: manual
+    checks:
+      - check_type: command
+        check_value: bash -o pipefail -c 'gh api "repos/OmniNode-ai/omnimarket/contents/src/omnimarket/handlers/bus_binding/exception_actor.py?ref=$(git rev-parse HEAD)" --jq .content | base64 -d | grep -F "not ports.durable_healthy() and not ports.durable_healthy()" > /dev/null'
+        cwd: .

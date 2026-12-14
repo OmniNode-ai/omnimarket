@@ -138,7 +138,7 @@ def test_ledger_details_declare_reference_readers() -> None:
         e for e in load_file_policy(_CONTRACT).entries if e.name == "ledger-detail"
     )
     assert entry.reference_paths
-    assert any("ROLLING_WORK_LEDGER.md" in path for path in entry.reference_paths)
+    assert entry.ledger_rows_reader
     assert any("projects" in path for path in entry.reference_paths)
     assert any("sessions" in path for path in entry.reference_paths)
 
@@ -237,6 +237,7 @@ def test_declared_reader_globs_run_through_the_cleanup_node(
     reader = tmp_path / ".claude/projects/active/session.jsonl"
     reader.parent.mkdir(parents=True)
     reader.write_text(f"detail={cited}\n")
+    monkeypatch.setattr(mod, "read_ledger_rows_range_via_node", lambda *_a, **_k: ())
     result = NodeRetentionCleanup().handle(
         RetentionCleanupRequest(
             db_url="",

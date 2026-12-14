@@ -176,6 +176,7 @@ from omnimarket.inference.provider_quota_state import (
     read_provider_quota_snapshot,
 )
 from omnimarket.inference.provider_response_error import (
+    NO_RETRY_MARKER,
     provider_failure_class_from_error_message,
 )
 from omnimarket.inference.task_class_authority import (
@@ -947,6 +948,8 @@ def _inference_error_failure_class(error_message: str) -> EnumDelegationFailureC
     # sentence can contain "unavailable" or a status number.
     if EnumDelegationFailureClass.PROVIDER_BILLING.value in normalized:
         return EnumDelegationFailureClass.PROVIDER_BILLING
+    if EnumDelegationFailureClass.PROVIDER_ACCOUNT_REFUSED.value in normalized:
+        return EnumDelegationFailureClass.PROVIDER_ACCOUNT_REFUSED
     if EnumDelegationFailureClass.PROVIDER_MODEL_NOT_FOUND.value in normalized:
         return EnumDelegationFailureClass.PROVIDER_MODEL_NOT_FOUND
     # OMN-20154: a status the provider actually answered outranks any word in
@@ -1121,6 +1124,8 @@ def _inference_timeout_seconds(workflow: DelegationWorkflowState) -> float:
     """Return the selected backend timeout in seconds, within wire-model bounds."""
     if workflow.routing_decision is None:
         return 30.0
+    # ModelInferenceIntent.timeout_seconds is bounded at 600 by the core wire
+    # model; a longer routed timeout is clamped here, not at routing.
     return max(1.0, min(600.0, workflow.routing_decision.timeout_ms / 1000.0))
 
 
@@ -1173,6 +1178,40 @@ def _route_identity(
 INFERENCE_INTENT_CREDENTIAL_LOST_ONEX_CODE: Final[
     Literal["ONEX_MARKET_INFERENCE_INTENT_CREDENTIAL_LOST"]
 ] = "ONEX_MARKET_INFERENCE_INTENT_CREDENTIAL_LOST"
+
+
+def _provider_generation_id(llm_call_id: str | None) -> str | None:
+    """The provider's response id out of the effect's ``llm_call_id``, or None.
+
+    OMN-25856: the inference effect reports the provider's response id as
+    ``llm_call_id`` and substitutes its own ``uuid4`` when the provider sent
+    none (and on every failure return). A UUID-shaped value is that
+    substitute, not a provider id, so it is not carried onto the terminal.
+    """
+    if not llm_call_id or not llm_call_id.strip():
+        return None
+    value = llm_call_id.strip()
+    try:
+        UUID(value)
+    except ValueError:
+        return value
+    return None
+
+
+def _provider_generation_id_field(
+    terminal_cls: type[BaseModel], provider_generation_id: str | None
+) -> dict[str, str]:
+    """Terminal kwarg for the id, only where the core terminal declares it.
+
+    Guarded on the field existing, like the other core-gated stamps in this
+    module: a core older than the one carrying ``provider_generation_id`` would
+    raise on ``extra="forbid"`` during a coordinated release window.
+    """
+    if provider_generation_id is None:
+        return {}
+    if "provider_generation_id" not in terminal_cls.model_fields:
+        return {}
+    return {"provider_generation_id": provider_generation_id}
 
 
 def _boundary_failure_credential_source(
@@ -1421,7 +1460,7 @@ def _provider_max_tokens(
     """
     if budget_lifted:
         return backend_ceiling
-    if request_max_tokens < _UNSET_REQUEST_MAX_TOKENS:
+    if request_max_tokens != _UNSET_REQUEST_MAX_TOKENS:
         return min(request_max_tokens, backend_ceiling)
     return backend_ceiling
 
@@ -1711,8 +1750,8 @@ def _evaluate_compliance(
             prompt=prompt,
             # OMN-13345: post the contract-declared per-backend output ceiling
             # resolved onto the routing decision (cloud-glm: 65536), NOT the
-            # delegation request's max_tokens — that is hard-capped at the 8192
-            # DELEGATION_MAX_TOKENS_HARD_LIMIT default and would truncate cloud
+            # delegation request's max_tokens — that is the 8192
+            # request default when unset and would truncate cloud
             # GLM (finish_reason=length), tanking the quality gate. Same defect
             # class as OMN-13342/#1282 (generation path).
             max_tokens=_provider_max_tokens(
@@ -1813,6 +1852,11 @@ class TerminalEmissionInputs:
     quality_gates_failed: list[str]
     llm_call_id: str
     context_pack_hash: str
+    # OMN-25856: the provider's own response id (an OpenRouter ``gen-...``),
+    # carried onto the terminal so a receipt can be matched to the provider's
+    # record. Never the effect's own fallback call id; see
+    # ``_provider_generation_id``. None is "no provider id known".
+    provider_generation_id: str | None = None
     # OMN-13535: metered spend already banked on PRIOR attempted tiers (rejected /
     # failed inference attempts that escalated). The terminal adds this to the
     # final tier's measured cost so cost_usd reflects the TOTAL metered spend
@@ -3281,8 +3325,8 @@ class HandlerDelegationWorkflow:
                 # delegation request's max_tokens. This is the initial dispatch
                 # AND the escalation re-entry (ESCALATING -> ROUTED with a fresh
                 # decision) — the very path the live prober exercised. The
-                # request value is hard-capped at the 8192
-                # DELEGATION_MAX_TOKENS_HARD_LIMIT default and truncates cloud
+                # request value is the 8192
+                # request default when unset and truncates cloud
                 # GLM (finish_reason=length). Same defect class as
                 # OMN-13342/#1282 (generation path).
                 max_tokens=_provider_max_tokens(
@@ -3554,6 +3598,11 @@ class HandlerDelegationWorkflow:
             # inference legs the current attempt has no returned call id.
             llm_call_id=(
                 workflow.inference_llm_call_id if leg.reports_recorded_inference else ""
+            ),
+            provider_generation_id=(
+                _provider_generation_id(workflow.inference_llm_call_id)
+                if leg.reports_recorded_inference
+                else None
             ),
             context_pack_hash=workflow.context_pack_hash,
             provenance=(
@@ -3900,8 +3949,13 @@ class HandlerDelegationWorkflow:
             # may still escalate to the next responder (INV-063).
             typed_account_or_model_refusal = failure_class in (
                 EnumDelegationFailureClass.PROVIDER_BILLING,
+                EnumDelegationFailureClass.PROVIDER_ACCOUNT_REFUSED,
                 EnumDelegationFailureClass.PROVIDER_MODEL_NOT_FOUND,
             )
+            # OMN-26620 Amendment 23, item 5: a provider that sent
+            # ``x-should-retry: false`` (Anthropic, Reflection) said asking again
+            # cannot help; the call path carries that as a marker in the text.
+            provider_said_do_not_retry = NO_RETRY_MARKER in response.error_message
             if typed_account_or_model_refusal:
                 customer_route = (
                     resolve_byok_backend_by_id(
@@ -3922,6 +3976,7 @@ class HandlerDelegationWorkflow:
                     attempt_cost_usd,
                     prompt_tokens=response.prompt_tokens,
                     completion_tokens=response.completion_tokens,
+                    provider_said_do_not_retry=provider_said_do_not_retry,
                 )
                 if customer_retry_intents is not None:
                     return customer_retry_intents
@@ -3933,7 +3988,11 @@ class HandlerDelegationWorkflow:
             # ``next_eligible_tier`` walks to the next (possibly paid/cloud)
             # tier below. A no-answer response can also move to a different
             # responder; it says nothing about whether that responder can answer.
-            if error_retryable and not typed_account_or_model_refusal:
+            if (
+                error_retryable
+                and not typed_account_or_model_refusal
+                and not provider_said_do_not_retry
+            ):
                 sibling_retry_intents = self._maybe_retry_sibling_backend(
                     workflow,
                     failed_backend_ref=workflow.routing_decision.selected_backend_ref,
@@ -4241,6 +4300,7 @@ class HandlerDelegationWorkflow:
             quality_gates_checked=[],
             quality_gates_failed=[],
             llm_call_id=response.llm_call_id,
+            provider_generation_id=_provider_generation_id(response.llm_call_id),
             context_pack_hash=workflow.context_pack_hash,
             provenance=workflow.request.provenance,
             route=response.route or workflow.inference_route,
@@ -4423,6 +4483,9 @@ class HandlerDelegationWorkflow:
             quality_gates_checked=[],
             quality_gates_failed=[],
             llm_call_id=workflow.inference_llm_call_id,
+            provider_generation_id=_provider_generation_id(
+                workflow.inference_llm_call_id
+            ),
             context_pack_hash=workflow.context_pack_hash,
             provenance=workflow.request.provenance,
             route=workflow.inference_route,
@@ -5178,6 +5241,7 @@ class HandlerDelegationWorkflow:
         *,
         prompt_tokens: int,
         completion_tokens: int,
+        provider_said_do_not_retry: bool = False,
     ) -> list[BaseModel] | None:
         """Advance the captured customer model list, then bounded same-model retry."""
 
@@ -5206,6 +5270,7 @@ class HandlerDelegationWorkflow:
             workflow,
             max_retries_for=byok_backend_max_retries,
             is_blocked=is_blocked,
+            provider_said_do_not_retry=provider_said_do_not_retry,
         )
         if retry is None:
             return None
@@ -6202,6 +6267,9 @@ class HandlerDelegationWorkflow:
                 route=inputs.route,
                 provider=inputs.provider,
                 credential_source=inputs.credential_source,
+                **_provider_generation_id_field(
+                    _terminal_cls, inputs.provider_generation_id
+                ),
                 response_contract_evidence=inputs.response_contract_evidence,
                 output_refusal=inputs.output_refusal,
                 preamble_chars=inputs.preamble_chars,
@@ -6454,6 +6522,9 @@ class HandlerDelegationWorkflow:
             quality_gates_checked=quality_gates_checked,
             quality_gates_failed=[] if completed else list(result.failure_reasons),
             llm_call_id=workflow.inference_llm_call_id,
+            provider_generation_id=_provider_generation_id(
+                workflow.inference_llm_call_id
+            ),
             context_pack_hash=workflow.context_pack_hash,
             # OMN-18196: the effect boundary's report, carried through unchanged.
             route=workflow.inference_route,

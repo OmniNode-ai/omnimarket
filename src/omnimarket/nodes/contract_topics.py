@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-import yaml
+from omnimarket.handlers.libyaml_loader import load_yaml_text
 
 
 def contract_subscribe_topics(contract_path: Path) -> tuple[str, ...]:
@@ -66,7 +66,7 @@ def contract_secret_ref(contract_path: Path, secret_name: str) -> str:
         ValueError: When the contract has no ``secrets`` block or does not
             declare *secret_name*.
     """
-    raw = yaml.safe_load(contract_path.read_text(encoding="utf-8"))
+    raw = load_yaml_text(contract_path.read_text(encoding="utf-8"))
     if not isinstance(raw, dict):
         raise ValueError(f"{contract_path} must contain a mapping")
 
@@ -91,7 +91,7 @@ def contract_section(contract_path: Path, *keys: str) -> object:
     Raises ``ValueError`` when the contract is not a mapping or a key is absent,
     so a handler fails closed instead of substituting a code default.
     """
-    node: object = yaml.safe_load(contract_path.read_text(encoding="utf-8"))
+    node: object = load_yaml_text(contract_path.read_text(encoding="utf-8"))
     for depth, key in enumerate(keys):
         if not isinstance(node, dict) or key not in node:
             raise ValueError(
@@ -145,7 +145,7 @@ def codex_topic(key: str) -> str:
 
 
 def _contract_topics(contract_path: Path, key: str) -> tuple[str, ...]:
-    raw = yaml.safe_load(contract_path.read_text(encoding="utf-8"))
+    raw = load_yaml_text(contract_path.read_text(encoding="utf-8"))
     if not isinstance(raw, dict):
         raise ValueError(f"{contract_path} must contain a mapping")
 

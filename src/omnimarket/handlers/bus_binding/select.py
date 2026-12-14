@@ -22,6 +22,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 import json
+import socket
 import sys
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import AbstractAsyncContextManager, AsyncExitStack, asynccontextmanager
@@ -59,6 +60,7 @@ from omnimarket.models.bus_binding import (
     EnumBusBindingState,
     ModelBusBindingDecision,
     ModelBusBindingOrder,
+    ModelBusBindingRecoveryEvent,
 )
 
 HEALTH_READ_TIMEOUT_S: Final[float] = 8.0
@@ -103,6 +105,10 @@ class BoundBus:
 
     bus: ProtocolLabRunBus
     decision: ModelBusBindingDecision
+
+
+async def backoff_sleep(seconds: float) -> None:
+    await asyncio.sleep(seconds)
 
 
 def _announce_stderr(text: str) -> None:
@@ -217,6 +223,32 @@ async def _health_read(
     return bus, ""
 
 
+async def _health_read_bounded(
+    stack: AsyncExitStack,
+    opener: OpenBus,
+    args: tuple[str, str | None, str | None, Path | None],
+    timeout_s: float,
+    sleep: Callable[[float], Awaitable[None]],
+) -> tuple[ProtocolLabRunBus | None, str, int]:
+    """The health read, retried with doubling backoff inside the contract's bound (OMN-27122).
+
+    A machine with no lane identity is not retried: waiting cannot issue one. Returns the bus or None, the last
+    failure and how many reads it took.
+    """
+    policy = recovery.health_read_policy()
+    delay = policy.backoff_seconds
+    reason = ""
+    for attempt in range(1, policy.attempts + 1):
+        durable, reason = await _health_read(stack, opener(*args), timeout_s)
+        if durable is not None:
+            return durable, "", attempt
+        if recovery.NO_IDENTITY in reason or attempt == policy.attempts:
+            return None, reason, attempt
+        await sleep(delay)
+        delay *= 2
+    return None, reason, policy.attempts
+
+
 async def _topic_probe(
     durable: ProtocolLabRunBus, probe: TopicProbe, timeout_s: float
 ) -> tuple[tuple[str, ...], str]:
@@ -244,6 +276,9 @@ async def open_bound_bus(
     now: Callable[[], datetime] = lambda: datetime.now(UTC),
     alarm: Alarm | None = None,
     settle: Settle | None = None,
+    machine: Callable[[], str] = socket.gethostname,
+    replay_send: outbox.Sender | None = None,
+    sleep: Callable[[float], Awaitable[None]] | None = None,
 ) -> AsyncIterator[BoundBus]:
     """Open the lane's bus under its declared fallback order.
 
@@ -254,6 +289,9 @@ async def open_bound_bus(
     ``missing_topics`` is given the opened durable bus and returns the required topics the broker does not
     know. A durable bus that passes its health read is still reported degraded, naming those topics, while
     appends wait in the outbox (OMN-21959): the replay could not be answered.
+
+    ``machine`` names this machine in the missing-identity health item (OMN-27122); ``replay_send``, when bound,
+    replays the local outbox on the first successful durable read, before the command's own work.
 
     ``alarm`` and ``settle`` are the exception steps node_bus_binding_reducer/contract.yaml declares under
     ``exception_settlement`` (OMN-21959); left unbound they are the episode alarm and the exception actor.
@@ -298,10 +336,12 @@ async def open_bound_bus(
         settle_step: Settle = settle or exception_actor.settle_open_cases
         prior = read_state(directory, lane)
         async with AsyncExitStack() as stack:
-            durable, reason = await _health_read(
+            durable, reason, reads = await _health_read_bounded(
                 stack,
-                opener("kafka", lane, kafka_bootstrap, workspace_root),
+                opener,
+                ("kafka", lane, kafka_bootstrap, workspace_root),
                 timeout_s,
+                sleep or backoff_sleep,
             )
             pending = pending_outbox()
             absent: tuple[str, ...] = ()
@@ -335,7 +375,25 @@ async def open_bound_bus(
                     say(
                         f"bus-binding lane={lane} RECOVERY {prior.value}->{state.value}"
                     )
-                yield BoundBus(durable, decision)
+                recovery.clear_missing_identity(directory, machine())
+                bound = BoundBus(durable, decision)
+                replay = outbox.DrainResult(0, 0, 0, pending, None)
+                if replay_send is not None and pending:
+                    replay = await replay_outbox(bound, directory, replay_send)
+                if reads > 1 or prior is not EnumBusBindingState.HEALTHY:
+                    recovery.record_recovery_event(
+                        directory,
+                        ModelBusBindingRecoveryEvent(
+                            lane=lane,
+                            observed_at=stamp,
+                            attempts=reads,
+                            replayed=replay.replayed,
+                            duplicates=replay.duplicates,
+                            refused=replay.refused,
+                            remaining=replay.remaining,
+                        ),
+                    )
+                yield bound
                 recovery.resolve_if_recovered(directory, decision)
                 settle_step(directory, decision)
                 return
@@ -343,7 +401,12 @@ async def open_bound_bus(
                 raise LabRunBusError(
                     f"durable bus unavailable and no fallback: {reason}"
                 )
-            raised = alarm_step(directory, decision)
+            missing_identity = recovery.NO_IDENTITY in reason
+            raised = (
+                recovery.report_missing_identity(directory, decision, machine())
+                if missing_identity
+                else alarm_step(directory, decision)
+            )
             if prior is not EnumBusBindingState.DEGRADED:
                 say(f"bus-binding lane={lane} ALARM {raised}")
             if escalation := recovery.escalate_if_overdue(directory, decision):

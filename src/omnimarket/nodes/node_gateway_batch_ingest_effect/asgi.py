@@ -19,6 +19,9 @@ from typing import Any
 import yaml
 
 from omnimarket.handlers.node_overlay_reader import NodeOverlayNotFoundError
+from omnimarket.nodes.node_gateway_batch_ingest_effect.claims_issuer_jwks import (
+    IssuerJwksClaims,
+)
 from omnimarket.nodes.node_gateway_batch_ingest_effect.claims_jwks import LabJwksClaims
 from omnimarket.nodes.node_gateway_batch_ingest_effect.handlers.handler_gateway_batch_ingest import (
     HandlerGatewayBatchIngest,
@@ -43,6 +46,8 @@ from omnimarket.nodes.node_gateway_batch_ingest_effect.models.model_batch_ingest
 )
 from omnimarket.nodes.node_gateway_batch_ingest_effect.overlay import (
     ModelBatchIngestOverlay,
+    ModelClaimsOverlay,
+    ModelIssuerClaimsOverlay,
     load_overlay,
 )
 from omnimarket.nodes.node_gateway_batch_ingest_effect.protocols.protocol_record_publisher import (
@@ -75,9 +80,13 @@ class OverlayBindings:
 
     def __init__(self, overlay: ModelBatchIngestOverlay) -> None:
         self._by_id = {t.tenant_id: t for t in overlay.tenants}
+        self._by_slug = {t.tenant_slug: t for t in overlay.tenants}
 
     def binding_for(self, tenant_id: str) -> ModelTenantBinding | None:
         return self._by_id.get(tenant_id)
+
+    def holder_of_slug(self, tenant_slug: str) -> ModelTenantBinding | None:
+        return self._by_slug.get(tenant_slug)
 
 
 class BatchIngestApp:
@@ -274,6 +283,15 @@ class UnconfiguredApp:
             )
 
 
+def claims_for(
+    config: ModelClaimsOverlay | ModelIssuerClaimsOverlay,
+) -> ProtocolTenantClaims:
+    """The verifier the overlay names: the lab key set, or the sign-in issuer's own."""
+    if isinstance(config, ModelIssuerClaimsOverlay):
+        return IssuerJwksClaims(config)
+    return LabJwksClaims(config)
+
+
 def create_app(
     *,
     overlay: ModelBatchIngestOverlay | None = None,
@@ -294,7 +312,7 @@ def create_app(
     prefix, ceiling = mount_ceiling()
     return BatchIngestApp(
         overlay=loaded,
-        claims=claims or LabJwksClaims(loaded.claims),
+        claims=claims or claims_for(loaded.claims),
         bindings=bindings or OverlayBindings(loaded),
         publisher=publisher,
         path_prefix=prefix,

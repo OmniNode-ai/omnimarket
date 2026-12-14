@@ -90,7 +90,9 @@ def completed(monkeypatch: pytest.MonkeyPatch, code: int, out: str) -> list[list
 
 
 def test_overlay_seam_the_example_overlay_loads_and_every_declaration_is_inside_the_contract_bounds(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    declared_paths_as_written: None,
 ) -> None:
     # A row written ~/... expands where it loads; pin the home so the path check reads a real folder, not a host's symlinked home.
     monkeypatch.setenv("HOME", str(tmp_path.resolve()))
@@ -486,7 +488,9 @@ def test_ledger_seam_control_a_reader_the_ledger_reader_does_not_name_prints_no_
 
 
 def test_overlay_seam_example_terminal_guard_is_inside_the_contract_bounds(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    declared_paths_as_written: None,
 ) -> None:
     # A row written ~/... expands where it loads; pin the home so the path check reads a real folder, not a host's symlinked home.
     monkeypatch.setenv("HOME", str(tmp_path.resolve()))

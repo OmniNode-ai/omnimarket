@@ -684,13 +684,19 @@ def test_a_benign_container_under_a_verbatim_field_still_crosses_verbatim() -> N
 # couple its governed/allowlist widening to this already-tested transform.
 
 #: OMN-19513, operator RULING 2026-10-15T04:24:42Z: this topic carries captured
-#: content raw. The emit registry still routes it with ``passthrough``. OMN-24062
-#: removed the sibling full-content topic (content-captured.v1) from this set:
-#: its rule now names ``redact_capture``, so its contract entry governs the bus
-#: again instead of only bounding the producer.
+#: content raw. The emit registry routes it with ``passthrough``. OMN-27005,
+#: operator RULING 2026-12-06T22:19:23Z: the sibling full-content topic
+#: (content-captured.v1) is raw too, with no redaction step; its contract entry
+#: only bounds the producer (topic and chunk size).
 RAW_CAPTURE_TOPICS = frozenset(
     {
         "onex.evt.omniclaude.hook-event.v1",
+        "onex.cmd.omniintelligence.content-captured.v1",
+        # OMN-27212: hook events cross with their full payload, no redaction.
+        "onex.evt.omniclaude.session-started.v1",
+        "onex.evt.omniclaude.session-ended.v1",
+        "onex.evt.omniclaude.prompt-submitted.v1",
+        "onex.evt.omniclaude.tool-executed.v1",
     }
 )
 

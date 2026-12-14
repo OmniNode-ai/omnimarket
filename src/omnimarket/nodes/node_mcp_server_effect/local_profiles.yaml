@@ -1,0 +1,6 @@
+profiles:
+  apr:
+    providers: omnimarket.nodes.node_agent_performance_review_form_effect.runtime_agent_performance_review_local:mcp_providers
+    allowed_tools:
+      - start_task
+      - finish_task

@@ -119,27 +119,21 @@ def test_status_reports_one_switch(
     assert doc["switches"] == {"prompts": "paused"}
     monkeypatch.setattr(cli_delegation, "HandlerSetupClaude", _ready().make)
     text = CliRunner().invoke(cli_delegation.delegation_group, ["status"]).output
-    assert "Prompts: paused" in text
+    # AC100: the detailed prompt guard is JSON-only.
+    assert text == "onex plugin  on\n"
     assert "subagent" not in text.lower()
 
 
 def test_off_removes_the_whole_hook_history_helper_included(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """S7 (AC43, Amendment 14d): off keeps the history helper.
-
-    Verifies `onex delegation off` removes the whole delegation hook, the prompt
-    hook and its history helper, so nothing records prompts while delegation is
-    off; the delegation store keeps its run history (the installer's uninstall
-    removes hook rows and files only). Delegation: drafted through `onex
-    delegate` run b1a5754b-f702-428b-b76e-53c8e0265884.
-    """
+    """AC99: disabling the single plugin stops both its hook and its helper."""
     claude = _ready()
     code, _doc, switched = _run(monkeypatch, tmp_path, claude, "off")
     assert code == 0
     assert switched == [("off",)]
-    assert claude.removed == ["claude-hooks"]
-    assert claude.preserve_history == [False]
+    assert claude.skill == "disabled"
+    assert claude.removed == ["claude-plugin"]
 
 
 def test_rollback_without_history_leaves_no_owned_row(tmp_path: Path) -> None:

@@ -114,7 +114,7 @@ def test_error_chain_kafka_overlay_without_workspace_is_not_configured() -> None
 
 def test_seam_every_flag_the_lane_sends_is_an_option_of_the_delegate_command() -> None:
     """Every flag the lane sends is an option of the delegate command."""
-    result = CliRunner().invoke(cli, ["delegate", "--help"])
+    result = CliRunner().invoke(cli, ["delegate", "--help-all"])
     assert result.exit_code == 0
     for flag in (
         "--bus",

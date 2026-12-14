@@ -75,7 +75,7 @@ def tick_overlay(root: Path, **changes: Any) -> dict[str, Any]:
         "fact_hosts": [],
         "ledger_path": str(root / "ledger.md"),
         "work_sources": {
-            "integration_ledger": None,
+            "integration_rows": None,
             "pr_watcher": {
                 "path": str(root / "watcher-state.json"),
                 "max_tick_age_seconds": 300,
@@ -249,7 +249,7 @@ def test_the_selections_hold_skips_its_ticket(tmp_path: Path) -> None:
     env = write_unit(
         tmp_path,
         work_sources={
-            "integration_ledger": None,
+            "integration_rows": None,
             "pr_watcher": None,
             "goal_tickets": {"path": str(tickets), "max_age_seconds": 3600},
         },
@@ -322,3 +322,24 @@ def test_a_fill_pass_needs_no_model_call(
     assert code == 0
     assert len(runner.calls) == 2
     assert calls == []
+
+
+def test_plan_mode_prints_the_tick_request_and_launches_nothing(tmp_path: Path) -> None:
+    """The plan step of the Temporal lab fill workflow (OMN-26962): the request on stdout, no lane launched."""
+    env = write_unit(tmp_path)
+    write_snapshot(tmp_path)
+    ticker, runner, _ = _tick([_row(n) for n in range(1, 4)])
+    out, err = io.StringIO(), io.StringIO()
+    code = main(
+        ["--plan", "--state-dir", str(tmp_path / "state")],
+        environ=env,
+        clock=clock_at(0),
+        selector=HandlerLabFillSelect(FakeLedgerRows()),
+        ticker=ticker,
+        stdout=out,
+        stderr=err,
+    )
+    assert code == 0
+    request = json.loads(out.getvalue().strip().splitlines()[-1])
+    assert request["hosts"], "the request carries the pool's hosts"
+    assert runner.calls == []

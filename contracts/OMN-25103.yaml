@@ -76,6 +76,37 @@ dod_evidence:
           tests/nodes/node_integration_reading_publish_effect/test_integration_pass_event_omn25103.py
           -q -n 0 -p no:randomly --no-cov
         cwd: "${OMNI_HOME}/omnimarket"
+  - id: dod-omn25103-ac4-event-broker
+    description: >-
+      The pass event goes to the broker the publisher overlay names for it (event_bus_lane, event_kafka_bootstrap),
+      and follows the lane's broker (else the bootstrap) when the overlay names none. On dev the pass topic held no record because
+      the overlay sent both topics to the floor's snapshot broker; the first case of the new file fails at the merge base.
+    source: manual
+    binds_ac:
+      - AC4
+    checks:
+      - check_type: test_passes
+        check_value: >-
+          uv run --frozen pytest
+          tests/nodes/node_integration_reading_publish_effect/test_integration_pass_event_broker_omn25103.py
+          -q -n 0 -p no:randomly --no-cov
+        cwd: "${OMNI_HOME}/omnimarket"
+  - id: dod-omn25103-ac4-event-lane-default
+    description: >-
+      A publisher overlay that names bus_lane dev and the floor's bootstrap (the deployed one, which carries no event
+      broker key) sends the pass event to the lane's broker, where the runtime's projection writer subscribes, while
+      the snapshot keeps the bootstrap. On dev the pass topic stayed at offset 0 after a pass published at the
+      branch head with that overlay; the lane-broker case of the broker test file fails at the previous head.
+    source: manual
+    binds_ac:
+      - AC4
+    checks:
+      - check_type: test_passes
+        check_value: >-
+          uv run --frozen pytest
+          tests/nodes/node_integration_reading_publish_effect/test_integration_pass_event_broker_omn25103.py
+          -q -n 0 -p no:randomly --no-cov
+        cwd: "${OMNI_HOME}/omnimarket"
   - id: dod-omn25103-lab-item-allowed-program
     description: >-
       The integration-proof item's command, and the command it sends to the lab after --, each start with a
@@ -139,3 +170,37 @@ dod_evidence:
         reason: AC7 was deleted from the ticket, so the item that bound it no longer proves a criterion the ticket carries.
         retired_by: q-close25103-0630
         retired_at: "2026-11-28T06:55:00Z"
+  - id: dod-omn25103-criteria-drift-reaccept
+    description: >-
+      The live ticket carries AC1 to AC6. This slice proves AC1, AC4 and AC6. AC2 and AC3 are proven by the
+      omnidash change (omnidash#532) and AC5 by the omnibase_infra change (omnibase_infra#6062), each in its own
+      contract; the bindings below pin the live text of the three so criteria-drift no longer names them ADDED.
+      They were proposed by lane q-drift7127-1705cn and accepted by a second lane, q-drift7127-1705c. The new test
+      reads this contract against the six live criteria and fails when a pin is missing or its hash is stale.
+    source: manual
+    binds_ac:
+      - AC2
+      - AC3
+      - AC5
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest -q tests/contracts/test_omn25103_criteria_drift_reaccept.py
+        cwd: "${OMNI_HOME}/omnimarket"
+context:
+  ac_binding_provenance:
+    dod-omn25103-criteria-drift-reaccept:
+      - label: AC2
+        criterion_hash: "f40a41c39d442a46bb9d5a65ad98aceb9f017751cf72b85d3c721fdba1159718"
+        proposed_by: "lane=q-drift7127-1705cn"
+        accepted_by: "lane=q-drift7127-1705c"
+        accepted_at: "2026-12-06T20:00:00Z"
+      - label: AC3
+        criterion_hash: "523b5704bece58bf2e866fb6a7d1b0a78760a1c1918c608b6b4b4afe299870d6"
+        proposed_by: "lane=q-drift7127-1705cn"
+        accepted_by: "lane=q-drift7127-1705c"
+        accepted_at: "2026-12-06T20:00:00Z"
+      - label: AC5
+        criterion_hash: "57d5e293ea7c26f7c383dfdd36818e73b5a825fc4eac66f592f5c8158879a2f2"
+        proposed_by: "lane=q-drift7127-1705cn"
+        accepted_by: "lane=q-drift7127-1705c"
+        accepted_at: "2026-12-06T20:00:00Z"

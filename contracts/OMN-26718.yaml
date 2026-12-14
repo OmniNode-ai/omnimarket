@@ -9,12 +9,7 @@ summary: >-
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
-requirements:
-  - id: req-omn26718-dirty-clone-names-paths
-    statement: A dirty product clone's reading names the modified tracked paths, so the Done gate's refusal can be traced to a file.
-    acceptance:
-      - id: AC4
-        statement: "AC4: a product clone with a modified tracked file reads dirty and its detail names that file -- falsifier: uv run pytest tests/unit/nodes/node_dod_verify/test_omn_16846_product_clone_freshness.py -k modified_tracked exits 0 on the base, where the detail is a count only"
+requirements: []
 evidence_requirements:
   - kind: tests
     description: A dirty product clone's reading names the modified tracked path.
@@ -42,3 +37,18 @@ dod_evidence:
       - check_type: command
         check_value: "onex lab-work run --bus-lane dev --omnibase-path \"${OMNI_HOME:?}\" --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-26718 --kind test -- uv run --frozen pytest tests/unit/nodes/node_dod_verify/test_omn_16846_product_clone_freshness.py -k modified_tracked -q --no-cov"
         cwd: "."
+  - id: dod-omn26718-ac4-retirement-holds
+    description: The AC4 binding is retired and the requirements no longer declare AC4; the test fails at the merge base, where AC4 is still declared.
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/contracts/test_omn26718_ac4_retired.py -q --no-cov -p no:cacheprovider
+        cwd: .
+    supersedes_ac_binding:
+      - item: "dod-omn26718-dirty-clone-names-paths"
+        label: "AC4"
+        reason_kind: no_longer_applicable
+        reason: "The live ticket OMN-26718 carries AC1 to AC3 only, so AC4 was never on it: a criterion this contract declared on its own for the dirty-clone naming change. dod-omn26718-dirty-clone-names-paths still runs its own test."
+        retired_by: "q-close26718-0956"
+        retired_at: "2026-11-30T10:25:00Z"

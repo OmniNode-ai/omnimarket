@@ -203,3 +203,33 @@ def test_uninstall_is_refused_and_removes_nothing(tmp_path: Path) -> None:
     result = _handler(Applier()).handle(_request(paths, mode="uninstall"))
     assert result.exit_code == 1
     assert (paths["home"] / ".onex" / "config.yaml").read_text() == EXISTING
+
+
+# The daily cold store launchd unit of the operator Mac (node_host_installer_registry_units).
+COLD_UNIT = "host-retention-cold-store-launchd"
+COLD_MODULE = (
+    "omnimarket.nodes.node_host_retention_effect.runtime_host_retention_cold_store_tick"
+)
+COLD_ENTRY = "src/omnimarket/nodes/node_host_retention_effect/runtime_host_retention_cold_store_tick.py"
+
+
+def test_the_unit_runs_the_cold_store_tick_once_a_day_with_no_move_flag() -> None:
+    unit = load_units()[COLD_UNIT]
+    assert unit["platform"] == "launchd"
+    assert unit["module"] == COLD_MODULE
+    assert unit["entry_file"] == COLD_ENTRY
+    assert (Path(__file__).parents[3] / COLD_ENTRY).is_file()
+    assert unit["schedule"]["start_interval"] == 86400
+    assert unit["schedule"]["run_at_load"] is False
+    # Dry run until the operator names the drive is the overlay's unset archive_target; the unit carries no flag that moves files.
+    assert "args" not in unit
+    assert "dry_run" not in str(unit).lower()
+    assert unit["environment_inputs"] == {"ONEX_HOST_NAME": "ledger_host_name"}
+
+
+def test_the_unit_does_not_share_a_label_or_state_with_the_uv_cache_unit() -> None:
+    units = load_units()
+    cold, uv = units[COLD_UNIT], units["host-retention-uv-cache-launchd"]
+    assert cold["label"] != uv["label"]
+    assert cold["state_directory"] != uv["state_directory"]
+    assert cold["evidence_file"] != uv["evidence_file"]

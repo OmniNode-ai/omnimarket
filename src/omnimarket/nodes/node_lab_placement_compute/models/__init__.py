@@ -3,8 +3,24 @@
 """Packaged models for node_lab_placement_compute."""
 
 from omnimarket.models.model_host_table_verdict import ModelHostTableVerdict
-from omnimarket.models.model_priority_rules import PRIORITY_OTHER, ModelPriorityRules
+from omnimarket.models.model_priority_rules import (
+    PRIORITY_OTHER,
+    ModelPriorityRules,
+    ModelRedCheckReading,
+    ModelRedCheckRules,
+)
 
+from .model_lab_admission import (
+    AdmissionCheck,
+    ModelAdmissionHost,
+    ModelAdmissionHostVerdict,
+    ModelAdmissionRefusal,
+    ModelAdmissionRequest,
+    ModelAdmissionResult,
+    ModelAdmissionRules,
+    ModelLockProbeReading,
+    ModelLockProbeRequest,
+)
 from .model_lab_lane_priority import (
     ModelLanePriorityOverlay,
     ModelLanePriorityRequest,
@@ -38,8 +54,15 @@ __all__ = [
     "DEFAULT_MIN_FREE_BYTES",
     "LAB_WORK_WEIGHT_ENV",
     "PRIORITY_OTHER",
+    "AdmissionCheck",
     "EnumPlacementDecision",
     "EnumRefusalReason",
+    "ModelAdmissionHost",
+    "ModelAdmissionHostVerdict",
+    "ModelAdmissionRefusal",
+    "ModelAdmissionRequest",
+    "ModelAdmissionResult",
+    "ModelAdmissionRules",
     "ModelHostDefaults",
     "ModelHostTableVerdict",
     "ModelHostVerdict",
@@ -49,11 +72,15 @@ __all__ = [
     "ModelLanePriorityOverlay",
     "ModelLanePriorityRequest",
     "ModelLanePriorityResult",
+    "ModelLockProbeReading",
+    "ModelLockProbeRequest",
     "ModelParityRules",
     "ModelPlacement",
     "ModelPlacementRules",
     "ModelPluginParityRequest",
     "ModelPluginParityResult",
     "ModelPriorityRules",
+    "ModelRedCheckReading",
+    "ModelRedCheckRules",
     "ModelUnitProfile",
 ]
