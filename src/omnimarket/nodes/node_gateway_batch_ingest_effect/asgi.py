@@ -18,7 +18,7 @@ from typing import Any
 
 import yaml
 
-from omnimarket.handlers.node_overlay_reader import NodeOverlayNotFoundError
+from omnimarket.handlers.overlay_store.overlay_errors import NodeOverlayNotFoundError
 from omnimarket.nodes.node_gateway_batch_ingest_effect.claims_issuer_jwks import (
     IssuerJwksClaims,
 )
