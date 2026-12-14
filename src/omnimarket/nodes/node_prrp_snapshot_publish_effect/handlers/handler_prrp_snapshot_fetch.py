@@ -68,7 +68,7 @@ class HandlerPrrpSnapshotFetch:
 
     def __init__(
         self,
-        read_store: Callable[[], Mapping[str, Any]],
+        read_store: Callable[[], Mapping[str, Any]] | None = None,
         now: Callable[[], datetime] | None = None,
     ) -> None:
         self._read_store = read_store
@@ -88,6 +88,10 @@ class HandlerPrrpSnapshotFetch:
                 return ModelPrrpSnapshotFetchResult(
                     outcome="kept-local", captured_at=model.captured_at
                 )
+        if self._read_store is None:
+            return ModelPrrpSnapshotFetchResult(
+                outcome="refused", detail="no settings store reader is wired"
+            )
         try:
             record = dict(self._read_store())
         except Exception as error:  # the store reader raises its own typed errors; none may end the hook's run
