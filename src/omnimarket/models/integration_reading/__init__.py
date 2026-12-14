@@ -15,6 +15,10 @@ from omnimarket.models.integration_reading.model_integration_reading import (
     ModelIntegrationReading,
     ModelIntegrationReadingBatch,
 )
+from omnimarket.models.integration_reading.model_smoke_trigger import (
+    ModelSmokeTriggerRequest,
+    ModelSmokeTriggerResult,
+)
 from omnimarket.models.integration_reading.model_trigger_needed import (
     ModelTriggerLine,
     ModelTriggerNeededRequest,
@@ -33,6 +37,8 @@ __all__ = [
     "ModelIntegrationPublishCommand",
     "ModelIntegrationReading",
     "ModelIntegrationReadingBatch",
+    "ModelSmokeTriggerRequest",
+    "ModelSmokeTriggerResult",
     "ModelTriggerLine",
     "ModelTriggerNeededRequest",
     "ModelTriggerNeededResult",
