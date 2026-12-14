@@ -11,6 +11,7 @@ import ast
 from pathlib import Path
 
 import pytest
+from click.testing import CliRunner
 
 from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import tui_design
 from tests.unit.nodes.node_onex_setup_effect.test_onex_tui import (
@@ -118,3 +119,33 @@ async def test_ac4_the_tab_reads_the_status_again_after_start(
     start_at = runner.calls.index(_START)
     assert any(call[:2] == _STATUS for call in runner.calls[start_at + 1 :])
     assert after > before
+
+
+def test_ac3_stack_start_runs_compose_up_on_the_packaged_file_and_asks_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """AC3, second half: the stack start --json that Start sends brings up the
+    packaged stack/compose.yaml and no other file, and reads no input. Docker
+    readiness is stubbed and compose is captured, so no real Docker is reached."""
+    from omnimarket.nodes.node_onex_setup_effect import cli_stack
+
+    packaged = Path(cli_stack.__file__).parent / "stack" / "compose.yaml"
+    assert packaged.is_file(), packaged
+    calls: list[list[str]] = []
+
+    async def _compose(argv: list[str]) -> tuple[int, str, str]:
+        calls.append(list(argv))
+        return 0, "", ""
+
+    monkeypatch.setattr(cli_stack, "_ready", lambda *_a, **_k: True)
+    monkeypatch.setattr(cli_stack, "run_compose", _compose)
+
+    result = CliRunner().invoke(cli_stack.stack_group, list(_START[1:]), input=None)
+
+    assert result.exit_code == 0, result.output
+    assert len(calls) == 1, calls
+    (argv,) = calls
+    assert argv[-2:] == ["up", "-d"], argv
+    assert str(packaged) in argv, argv
+    files = [arg for arg in argv if arg.endswith((".yaml", ".yml"))]
+    assert files == [str(packaged)], files
