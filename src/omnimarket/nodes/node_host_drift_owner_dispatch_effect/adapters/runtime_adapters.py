@@ -405,6 +405,42 @@ class LedgerQueryLiveLanes:
         )
 
 
+class CommandParkNotice:
+    """Writes the one MSG of a parked cause by running the overlay's ledger append command with the row text last."""
+
+    def __init__(
+        self,
+        command: tuple[str, ...],
+        timeout_seconds: float,
+        clock: Callable[[], datetime],
+    ) -> None:
+        self._command = command
+        self._timeout = timeout_seconds
+        self._clock = clock
+
+    def send(self, cause_key: str, names: tuple[str, ...]) -> None:
+        if not self._command:
+            return
+        stamp = self._clock().astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+        row = (
+            f"{stamp} | MSG | lane=host-drift-owner-dispatch | to=orchestrator-31d9-swarm | cause={cause_key} | "
+            f"host drift fix parked: the blocker text names a missing OPERATOR-CONSENT; names: {', '.join(names)}; "
+            "no lane dispatched until the consent row exists"
+        )
+        try:
+            subprocess.run(
+                [*self._command, row],
+                check=True,
+                capture_output=True,
+                text=True,
+                timeout=self._timeout,
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise LiveLanesUnreadableError(
+                f"park notice for {cause_key} not written: {type(exc).__name__}"
+            ) from exc
+
+
 class SubprocessLanePlacer:
     """Starts one lane detached; a runner still running after the settle window is a lane that started."""
 
