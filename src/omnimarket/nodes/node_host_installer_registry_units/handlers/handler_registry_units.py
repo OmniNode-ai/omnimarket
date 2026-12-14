@@ -1256,12 +1256,22 @@ class HandlerRegistryUnits:
             raise ValueError(
                 f"{unit['label']} reads its settings from store keys under the host prefix: the request names no host_name"
             )
+        folder = str(store["folder"])
+        if "{snapshot_store_folder}" in folder:
+            if not request.snapshot_store_folder:
+                raise ValueError(
+                    f"{unit['label']} reads its key from a store folder the request must name: "
+                    "set ONEX_LINEAR_SNAPSHOT_STORE_FOLDER or pass --snapshot-store-folder"
+                )
+            folder = folder.replace(
+                "{snapshot_store_folder}", request.snapshot_store_folder
+            )
         words = [
             str(store["interpreter"]),
             str(store["reader"]).replace("{registry_root}", request.registry_root),
             f"{request.home}/{store['identity_file']}",
             "--folder",
-            str(store["folder"]),
+            folder,
             "--timeout-seconds",
             str(store["timeout_s"]),
             *(

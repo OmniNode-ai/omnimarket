@@ -112,6 +112,7 @@ command_line:
     marketplace_root: ONEX_MARKETPLACE_ROOT
     ledger_path: ONEX_LEDGER_PATH
     source_root: ONEX_PLUGIN_ROOT
+    snapshot_store_folder: ONEX_LINEAR_SNAPSHOT_STORE_FOLDER
   defaults: {}
 # The registry_module_tick units this node renders. Placeholders in `environment` values: {home}, {registry_root},
 # {workspace_config_root}, {plans_path}, {marketplace_root} (request inputs, refused when named and not given), and
@@ -3769,3 +3770,43 @@ units:
     environment_file: .config/onex/merged-change-runner-read.env
     evidence_file: .local/state/omni/merged-change-runner-read/last-run.json
     state_directory: .onex_state/merged-change-runner-read
+  # OMN-22361: the daily Linear snapshot (node_linear_snapshot_effect) as a host timer on a Linux pool host, in place of the operator Mac's
+  # job. The unit starts through the host store reader, which signs in with the host's bootstrap identity and reads LINEAR_API_KEY from the
+  # store folder the request names (snapshot_store_folder, from the installing shell's ONEX_LINEAR_SNAPSHOT_STORE_FOLDER: a folder is a
+  # setting, never spelled here); the tick starts only when the key answers and exits non-zero unless today's linear-<date>.json holds
+  # issues, so a receipt that reads exit 0 means the file was written. It writes into the plans-today directory of the registry root, where
+  # the lab fill reads it.
+  linear-snapshot-systemd:
+    platform: systemd
+    kind: registry_module_tick
+    label: onex-linear-snapshot
+    template: templates/onex-registry-module-tick.service.tmpl
+    timer_template: templates/onex-registry-module-tick.timer.tmpl
+    schedule:
+      start_interval: 3600
+      run_timeout_s: 1500
+      run_at_load: true
+      description: every 3600 s and at load
+    registry_project: omnimarket
+    tick_no_sync: true
+    interpreter_candidates:
+      - /usr/bin/python3.12
+      - /usr/bin/python3.13
+      - /usr/local/bin/python3.13
+    module: omnimarket.nodes.node_linear_snapshot_effect.runtime_linear_snapshot_tick
+    entry_file: src/omnimarket/nodes/node_linear_snapshot_effect/runtime_linear_snapshot_tick.py
+    project_path_override:
+      request_field: project_path
+      requires: clean git checkout that carries entry_file
+    store_environment:
+      reader: "{registry_root}/omnibase_infra/src/omnibase_infra/nodes/node_setup_local_provision_effect/runtime_host_store_env.py"
+      interpreter: /usr/bin/python3
+      identity_file: .omnibase/.env
+      folder: "{snapshot_store_folder}"
+      timeout_s: 10
+      names:
+        LINEAR_API_KEY: LINEAR_API_KEY
+    environment:
+      ONEX_LINEAR_SNAPSHOT_OUT_DIR: "{registry_root}/.claude_scratch/plans-today"
+    evidence_file: .local/state/omni/linear-snapshot/last-run.json
+    state_directory: .onex_state/linear-snapshot
