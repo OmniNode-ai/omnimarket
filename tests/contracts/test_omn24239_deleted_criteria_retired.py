@@ -1,0 +1,49 @@
+"""OMN-24239 retires the bindings of criteria its ticket no longer carries.
+
+The ticket carries AC1 to AC4. The contract claimed AC5 to AC8 for the bus-outbox
+settle node, so dod-verify reports CRITERIA_DRIFT until each claim is retired with
+a typed supersedes_ac_binding entry.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+import yaml
+
+pytestmark = pytest.mark.unit
+
+_CONTRACT = Path(__file__).resolve().parents[2] / "contracts" / "OMN-24239.yaml"
+_DELETED = {
+    ("dod-omn24239-outbox-settle", "AC5"),
+    ("dod-omn24239-outbox-settle", "AC6"),
+    ("dod-omn24239-outbox-settle", "AC7"),
+    ("dod-omn24239-outbox-settle-entry", "AC8"),
+    ("dod-omn24239-outbox-settle-auto-wired", "AC8"),
+}
+
+
+def _document() -> dict:
+    return yaml.safe_load(_CONTRACT.read_text(encoding="utf-8"))
+
+
+def test_the_deleted_bindings_are_retired() -> None:
+    found: set[tuple[str, str]] = set()
+    for entry in _document()["dod_evidence"]:
+        for retired in entry.get("supersedes_ac_binding", []):
+            assert retired["reason_kind"] == "no_longer_applicable"
+            assert retired["reason"]
+            assert retired["retired_by"]
+            assert retired["retired_at"]
+            found.add((retired["item"], retired["label"]))
+    assert found == _DELETED
+
+
+def test_the_contract_claims_no_deleted_criterion_text() -> None:
+    labels = {
+        acceptance["id"]
+        for requirement in _document()["requirements"]
+        for acceptance in requirement["acceptance"]
+    }
+    assert labels == {"AC1", "AC2", "AC3", "AC4"}

@@ -69,6 +69,13 @@ from omnibase_infra.runtime.boundary_failure_terminal import (
 )
 from omnibase_infra.utils.util_error_sanitization import sanitize_error_message
 
+from omnimarket.handlers.routing.customer_key_terminus import (
+    CUSTOMER_PROVIDER_KEY_ABSENT_ERROR_CODE,
+    CustomerKeyRefusedError,
+    EnumCustomerKeyRefusalReason,
+    EnumDelegationSurface,
+    ModelCustomerKeyRefusal,
+)
 from omnimarket.nodes.node_delegation_orchestrator.handlers.handler_delegation_workflow import (
     HandlerDelegationWorkflow,
 )
@@ -77,13 +84,6 @@ from omnimarket.nodes.node_delegation_orchestrator.models.model_delegation_reque
 )
 from omnimarket.nodes.node_delegation_orchestrator.models.model_delegation_result import (
     ModelDelegationResult,
-)
-from omnimarket.routing.customer_key_terminus import (
-    CUSTOMER_PROVIDER_KEY_ABSENT_ERROR_CODE,
-    CustomerKeyRefusedError,
-    EnumCustomerKeyRefusalReason,
-    EnumDelegationSurface,
-    ModelCustomerKeyRefusal,
 )
 
 # The wire alias. Pinned as a literal on purpose: it is the machine-readable
@@ -252,7 +252,11 @@ def test_the_flattened_refusal_still_classifies_to_the_wire_code(
         "the boundary wrapper must not win the attribution over the real cause"
     )
     assert CUSTOMER_PROVIDER_KEY_ABSENT_ERROR_CODE in terminal.failure_reason
-    assert _REMEDIATION_PHRASE in terminal.failure_reason.casefold()
+    if reason is EnumCustomerKeyRefusalReason.NO_PROVIDER_KEY_REGISTERED:
+        assert _REMEDIATION_PHRASE in terminal.failure_reason.casefold()
+    else:
+        # OMN-24562: a route refusal names its own reason, not a key to register.
+        assert "does not clear this" in terminal.failure_reason
 
 
 def test_the_flattened_message_carries_no_secret_material() -> None:

@@ -25,6 +25,15 @@ from pydantic import SecretStr
 
 from omnimarket.enums.enum_secret_source import EnumSecretSource
 from omnimarket.events.llm_delegation_call import ModelLlmDelegationCallRequest
+from omnimarket.handlers.routing import byok_model_discovery
+from omnimarket.handlers.routing.byok_provider_backends import (
+    catalogue_prefers_model,
+    resolve_byok_backend_by_id,
+)
+from omnimarket.handlers.routing.delegation_backend_resolution import (
+    ModelResolvedDelegationBackend,
+)
+from omnimarket.handlers.routing.local_byok_route import next_chosen_model_byok_route
 from omnimarket.inference.local_byok_credential_adapter import (
     resolve_local_byok_credential_model,
     resolve_local_byok_credential_models,
@@ -39,15 +48,6 @@ from omnimarket.nodes.node_local_secret_store_effect.handlers.handler_local_secr
 from omnimarket.nodes.node_local_secret_store_effect.models.model_local_secret_request import (
     ModelLocalSecretRequest,
 )
-from omnimarket.routing import byok_model_discovery
-from omnimarket.routing.byok_provider_backends import (
-    catalogue_prefers_model,
-    resolve_byok_backend_by_id,
-)
-from omnimarket.routing.delegation_backend_resolution import (
-    ModelResolvedDelegationBackend,
-)
-from omnimarket.routing.local_byok_route import next_chosen_model_byok_route
 from tests.chains.local.harness import store_model_credential, use_local_store
 
 pytestmark = pytest.mark.unit
@@ -57,7 +57,9 @@ pytestmark = pytest.mark.unit
 #: never chosen.
 _CASES: dict[str, tuple[str, str, str]] = {
     "byok-gemini": ("gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-3.5-pro"),
-    "byok-openai": ("gpt-4.1-nano", "gpt-4.1-mini", "gpt-5.5"),
+    # Amended 2026-12-06 (OMN-26620 Amendment 23, item 12): OpenAI's catalogue
+    # preference is now the gpt-N-luna / gpt-N-terra family; gpt-4.1-* is shut down.
+    "byok-openai": ("gpt-6-luna", "gpt-6.1-terra", "gpt-5.5"),
     "byok-anthropic": ("claude-haiku-4-5", "claude-sonnet-4-5", "claude-opus-4-1"),
     "byok-glm-general": ("glm-5.3-flash", "glm-5.3", "glm-5.3-air"),
     "byok-openrouter": (

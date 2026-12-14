@@ -548,6 +548,187 @@ def _generated_fleet(rng: random.Random) -> dict[str, Any]:
         facts["drain_requested"] = [rng.choice(repos)]
     if rng.random() < 0.2:
         facts["fixer_hold"] = [rng.choice([*repos, "all"])]
+    # J8 (OMN-22919): some PRs carry a lab-bound check. Drawn from a stream of its own, seeded from the fleet, so the
+    # main stream (and every fleet the other reasons were covered with) is unchanged.
+    lab_rng = random.Random(repr(prs))
+    for pr in prs:
+        if lab_rng.random() < 0.3:
+            attempt = "dispatch-2:order-1"
+            runs = [
+                {
+                    "name": "lab-tests / run",
+                    "head_sha": pr["head_sha"]
+                    if lab_rng.random() < 0.8
+                    else f"{99:040x}",
+                    "attempt_id": attempt
+                    if lab_rng.random() < 0.6
+                    else "dispatch-1:order-1",
+                    "conclusion": lab_rng.choice(
+                        ["success", "success", "failure", "pending"]
+                    ),
+                }
+                for _ in range(lab_rng.randint(0, 2))
+            ]
+            pr["lab_check"] = {
+                "check_name": "lab-tests / run",
+                "current_attempt_id": attempt,
+                "runs": runs,
+            }
+    # Liveness (OMN-23529): some PRs carry a liveness read. Drawn from a stream of its own, seeded from the fleet,
+    # so the main stream (and every fleet the other reasons were covered with) is unchanged.
+    liveness_rng = random.Random("liveness" + repr(prs))
+    for pr in prs:
+        if liveness_rng.random() < 0.3:
+            pr["liveness"] = liveness_rng.choice(
+                [
+                    {
+                        "head_sha": pr["head_sha"],
+                        "read": "read",
+                        "undeclared_sources": ["deploy/systemd/example.timer"],
+                    },
+                    {
+                        "head_sha": pr["head_sha"],
+                        "read": "read",
+                        "undeclared_sources": ["deploy/systemd/example.timer"],
+                    },
+                    {
+                        "head_sha": pr["head_sha"],
+                        "read": "read",
+                        "undeclared_sources": [],
+                    },
+                    {
+                        "head_sha": pr["head_sha"],
+                        "read": "unreadable",
+                        "detail": "reader timed out",
+                    },
+                ]
+            )
+    # Review gate (OMN-24477): some PRs carry a review fact, and some fleets expect it from every PR. Drawn from a stream
+    # of its own, seeded from the fleet, so the main stream (and every fleet the other reasons were covered with) is unchanged.
+    review_rng = random.Random("review" + repr(prs))
+    if review_rng.random() < 0.3:
+        facts["policy"] = {"review_read_expected": True}
+    for pr in prs:
+        if review_rng.random() < 0.35:
+            continue
+        heads = [pr["head_sha"], f"{98:040x}"]
+        pr["review"] = {
+            "new_work": review_rng.random() < 0.6,
+            "verdicts": [
+                {
+                    "head_sha": review_rng.choice(heads),
+                    "verdict": review_rng.choice(["clean", "changes_needed"]),
+                    "at": "2026-11-07T11:30:00Z",
+                }
+                for _ in range(review_rng.randint(0, 2))
+            ],
+        }
+    # Review status gate: the fable-review-gate commit statuses read for a PR's head. A stream of its own, seeded from the
+    # fleet, so the streams above (and every fleet the other reasons were covered with) are unchanged.
+    status_rng = random.Random("review-status" + repr(prs))
+    if status_rng.random() < 0.5:
+        facts["policy"] = {
+            **facts.get("policy", {}),
+            "review_status_read_expected": True,
+        }
+    for pr in prs:
+        review = pr.get("review")
+        if review is None or status_rng.random() < 0.25:
+            continue
+        at = "2026-11-07T11:45:00Z"
+        review["statuses"] = status_rng.choice(
+            [
+                None,
+                [],
+                [
+                    {
+                        "head_sha": pr["head_sha"],
+                        "context": "fable-review-gate",
+                        "state": "failure",
+                        "at": at,
+                    }
+                ],
+                [
+                    {
+                        "head_sha": f"{97:040x}",
+                        "context": "fable-review-gate",
+                        "state": "success",
+                        "at": at,
+                    }
+                ],
+                [
+                    {
+                        "head_sha": pr["head_sha"],
+                        "context": "fable-review-gate",
+                        "state": "success",
+                        "at": at,
+                    }
+                ],
+            ]
+        )
+    # Downstream gate (OMN-26513): in some fleets every repository is a gated one and some PRs carry a downstream check.
+    # A stream of its own, seeded from the fleet, so the streams above are unchanged.
+    downstream_rng = random.Random("downstream" + repr(prs))
+    if downstream_rng.random() < 0.25:
+        facts["policy"] = {
+            **facts.get("policy", {}),
+            "downstream_gate_repos": sorted(
+                {str(pr["pr"]).split("#")[0].split("/")[1] for pr in prs}
+            ),
+            "downstream_read_expected": downstream_rng.random() < 0.5,
+        }
+        for pr in prs:
+            if downstream_rng.random() < 0.3:
+                continue
+            pr["downstream"] = {
+                "repo": str(pr["pr"]).split("#")[0].split("/")[1],
+                "head_sha": downstream_rng.choice([pr["head_sha"], f"{96:040x}"]),
+                "verdict": downstream_rng.choice(["pass", "pass", "break", "unread"]),
+            }
+    # Lab-line gate (OMN-26736): a stream of its own, so the streams above are unchanged.
+    lab_line_rng = random.Random("lab_line" + repr(prs))
+    if lab_line_rng.random() < 0.25:
+        facts["policy"] = {
+            **facts.get("policy", {}),
+            "lab_line_read_expected": lab_line_rng.random() < 0.5,
+        }
+        for pr in prs:
+            if lab_line_rng.random() < 0.3:
+                continue
+            pr["lab_line"] = {
+                "named_head": lab_line_rng.choice(
+                    [pr["head_sha"], pr["head_sha"], f"{97:040x}", None]
+                )
+            }
+    # Merged-tree gate (OMN-21877): a stream of its own, so the streams above are unchanged.
+    tree_rng = random.Random("merged_tree" + repr(prs))
+    if tree_rng.random() < 0.3:
+        facts["policy"] = {
+            **facts.get("policy", {}),
+            "merged_tree_read_expected": tree_rng.random() < 0.5,
+        }
+        base = f"{98:040x}"
+        for pr in prs:
+            if tree_rng.random() < 0.3:
+                continue
+            tests = ["tests/test_handler_routing_boot_resolvable.py"]
+            tree: dict[str, Any] = {
+                "base_head": base,
+                "merge_base": f"{99:040x}",
+                "pr_files": ["src/omnimarket/nodes/node_a/contract.yaml"],
+                "base_files": tree_rng.choice(
+                    [["src/omnimarket/nodes/node_b/contract.yaml"], ["docs/x.md"]]
+                ),
+            }
+            kind = tree_rng.choice(["none", "pass", "fail", "other_base", "short"])
+            if kind != "none":
+                tree["check"] = {
+                    "head_sha": pr["head_sha"],
+                    "base_head": f"{97:040x}" if kind == "other_base" else base,
+                    "tests_run": [] if kind == "short" else tests,
+                    "verdict": "fail" if kind == "fail" else "pass",
+                }
+            pr["merged_tree"] = tree
     return facts
 
 

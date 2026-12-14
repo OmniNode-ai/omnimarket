@@ -110,10 +110,24 @@ class World:
         # OMN-21146: every merged PR as GitHub holds it, including the ones
         # the watcher's window no longer does (see ``forget``).
         self.github_prs: dict[str, dict[str, Any]] = {}
+        # OMN-21146: repository files at a commit the gateway can read, keyed
+        # (repo, commit sha, path); a value of "UNREADABLE" makes the gateway
+        # raise for that file.
+        self.repo_files: dict[tuple[str, str, str], str] = {}
         self._hour = 0
+        # OMN-26878: clones that sit beside the registry root, not under it.
+        self.siblings: set[str] = set()
+
+    def sibling(self, name: str) -> Path:
+        """A clone that is a sibling of the registry root, as a product clone
+        is on a host; later ``merge`` calls for ``name`` land in it."""
+        self.siblings.add(name)
+        return self.clone(name)
 
     def clone(self, name: str) -> Path:
-        clone = self.registry / name
+        clone = (
+            self.registry.parent if name in self.siblings else self.registry
+        ) / name
         if not clone.exists():
             clone.mkdir()
             _git(clone, "init", "-q", "-b", "dev")
@@ -264,7 +278,7 @@ class World:
                 WorldGateway,
             )
 
-            gateway = WorldGateway(self.check_runs, self.github_prs)
+            gateway = WorldGateway(self.check_runs, self.github_prs, self.repo_files)
             monkeypatch.setattr(hd_mod, "_default_gateway_client", lambda: gateway)
 
 

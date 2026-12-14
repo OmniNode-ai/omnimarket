@@ -69,6 +69,9 @@ from omnibase_core.models.delegation.wire import (
     ModelRoutingIntent,
 )
 
+from omnimarket.models.routing.model_escalation_decision_request import (
+    ModelEscalationDecisionRequest,
+)
 from omnimarket.nodes.node_delegation_escalation_decision_compute.handlers.handler_escalation_decision import (
     HandlerEscalationDecision,
 )
@@ -78,9 +81,6 @@ from omnimarket.nodes.node_delegation_routing_reducer.handlers.handler_delegatio
 )
 from omnimarket.nodes.node_delegation_routing_reducer.handlers.handler_routing_intent import (
     HandlerRoutingIntent,
-)
-from omnimarket.routing.model_escalation_decision_request import (
-    ModelEscalationDecisionRequest,
 )
 
 pytestmark = pytest.mark.usefixtures("stub_provider_quota_reader")
@@ -183,7 +183,7 @@ class TestTierConfigFromContractOverlay:
     """
 
     def test_routing_tiers_yaml_is_the_tier_config_authority(self) -> None:
-        from omnimarket.routing import routing_tiers_path
+        from omnimarket.handlers.routing import routing_tiers_path
 
         config_path = routing_tiers_path.ROUTING_TIERS_PACKAGED_DEFAULT_PATH
         assert config_path.name == "routing_tiers.yaml"
@@ -222,7 +222,7 @@ class TestSeaExecutorLadderParity:
         reached on failure). We assert the head has a real second rung -- i.e.
         the ladder is wired, not a single point.
         """
-        head_next = next_eligible_tier("local", frozenset())
+        head_next = next_eligible_tier("local", frozenset(), prompt="")
         assert head_next is not None, (
             "the canonical ladder must have a second rung after the local head, "
             "mirroring SEA's local -> next-tier escalation"
@@ -292,8 +292,8 @@ class TestSeaExecutorLadderParity:
         Canonical analogue #1: a tier named in ``excluded_tiers`` is skipped by
         ``next_eligible_tier`` -- the ladder advances past it to the next rung.
         """
-        skipped = next_eligible_tier("local", frozenset({"cheap_cloud"}))
-        not_skipped = next_eligible_tier("local", frozenset())
+        skipped = next_eligible_tier("local", frozenset({"cheap_cloud"}), prompt="")
+        not_skipped = next_eligible_tier("local", frozenset(), prompt="")
         assert skipped is not None
         assert skipped != "cheap_cloud"
         assert not_skipped == "cheap_cloud"
@@ -311,7 +311,9 @@ class TestSeaExecutorLadderParity:
         """
         _install_parity_bifrost(tmp_path, monkeypatch)
         try:
-            higher = next_eligible_tier("local", frozenset(), task_type="research")
+            higher = next_eligible_tier(
+                "local", frozenset(), task_type="research", prompt=""
+            )
             assert higher is None, (
                 "tiers whose backend secret/endpoint cannot be resolved must be "
                 "skipped, mirroring SEA's disabled-tier skip"

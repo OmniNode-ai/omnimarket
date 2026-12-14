@@ -18,13 +18,13 @@ import pytest
 from click.testing import CliRunner
 
 from omnimarket.cli.cli_secret import models_group
+from omnimarket.handlers.routing import byok_model_discovery
 from omnimarket.inference.local_byok_credential_adapter import (
     local_byok_key_test_failed,
 )
 from omnimarket.nodes.node_model_setup_effect.handlers.handler_model_setup import (
     _was_throttled,
 )
-from omnimarket.routing import byok_model_discovery
 
 pytestmark = pytest.mark.unit
 
@@ -193,7 +193,12 @@ def test_the_dispatch_classifier_reads_429_as_retryable_and_401_403_as_rejection
     throttled = failure_class_for_status(429, _RECORDED_429)
     assert throttled is Failure.RATE_LIMITED
     assert _is_retryable_transport_failure(throttled) is True
-    for status in (401, 403):
-        rejected = failure_class_for_status(status, "Invalid credentials")
-        assert rejected is Failure.PROVIDER_AUTH_FAILED
-        assert _is_retryable_transport_failure(rejected) is False
+    # Amended 2026-12-06 (OMN-26620 Amendment 23, item 5): a 401 is a bad key;
+    # a 403 with no invalid-key text is the account, and still a rejection that
+    # is not read as a throttle.
+    rejected = failure_class_for_status(401, "Invalid credentials")
+    assert rejected is Failure.PROVIDER_AUTH_FAILED
+    assert _is_retryable_transport_failure(rejected) is False
+    refused = failure_class_for_status(403, "Invalid credentials")
+    assert refused is Failure.PROVIDER_ACCOUNT_REFUSED
+    assert refused is not Failure.RATE_LIMITED

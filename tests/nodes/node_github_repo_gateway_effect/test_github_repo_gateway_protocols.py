@@ -32,6 +32,7 @@ from omnimarket.github_landing.model_github_http_exchange import (
     ModelGithubHttpRequest,
     ModelGithubHttpResponse,
 )
+from omnimarket.models.github_landing.model_transport_error import GitHubTransportError
 from omnimarket.nodes.node_github_repo_gateway_effect import (
     token_resolver,
 )
@@ -64,7 +65,6 @@ from omnimarket.nodes.node_github_repo_gateway_effect.read_operations import (
 from omnimarket.nodes.node_github_repo_gateway_effect.transport import (
     RealGitHubReadTransport,
 )
-from omnimarket.nodes.node_merge_sweep_compute.protocols import GitHubTransportError
 from tests.nodes.node_github_repo_gateway_effect.test_github_repo_gateway_scm_reads import (
     SCM_READ_RESULT_MODELS,
 )
@@ -131,6 +131,7 @@ _OPEN_PRS: list[dict[str, Any]] = [
         "isDraft": False,
         "mergeStateStatus": "CLEAN",
         "reviewDecision": "APPROVED",
+        "headRefName": "first-branch",
     },
     {
         "number": 11,
@@ -138,6 +139,7 @@ _OPEN_PRS: list[dict[str, Any]] = [
         "isDraft": True,
         "mergeStateStatus": "DRAFT",
         "reviewDecision": None,
+        "headRefName": "second-branch",
     },
 ]
 
@@ -575,6 +577,7 @@ def test_open_pr_count_must_match_prs_length() -> None:
                     title="one",
                     is_draft=False,
                     merge_state_status="CLEAN",
+                    head_ref="one-branch",
                 )
             ],
         )

@@ -3,7 +3,8 @@
 """A release cut's diff cannot carry a contract, so the prerequisite exempts it.
 
 The receipt gate admits a bot release cut only while its diff against the merge
-base is the root CHANGELOG.md plus optional pyproject.toml and uv.lock. A
+base is within the root pyproject.toml and uv.lock (OMN-25958: the cut writes no
+CHANGELOG.md, so a cut carrying one is no longer exempt). A
 contracts/OMN-*.yaml file added to the cut leaves that allowlist and fails the
 gate, while this prerequisite refused the cut for carrying no contract. Each
 test drives a real git repository, so the exemption reads the merge-base diff.
@@ -25,6 +26,9 @@ from omnimarket.nodes.node_dod_verify.services.contract_prerequisite import (
 )
 from omnimarket.nodes.node_ticket_contract_prerequisite_effect.handlers import (
     handler_ticket_contract_prerequisite as push,
+)
+from omnimarket.nodes.node_ticket_contract_prerequisite_effect.models.model_ticket_contract_prerequisite_request import (
+    ModelTicketContractPrerequisiteRequest,
 )
 
 pytestmark = pytest.mark.unit
@@ -79,21 +83,56 @@ def _check(
     return push.check(head, base, TITLE)
 
 
-def test_changelog_only_release_cut_needs_no_contract(
+def test_changelog_only_cut_needs_a_contract(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """OMN-25958 AC3: the gate no longer admits a cut that adds CHANGELOG.md."""
     head = _cut(tmp_path, {"CHANGELOG.md": "## v0.4.313 (2026-10-13)\n"})
-    assert _check(monkeypatch, tmp_path, head) == ()
+    assert _check(monkeypatch, tmp_path, head) == (missing_contract_message(TICKET),)
 
 
-def test_release_cut_with_pins_needs_no_contract(
+def test_changelog_with_pins_cut_needs_a_contract(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     head = _cut(
         tmp_path,
         {"CHANGELOG.md": "## v0.4.313 (2026-10-13)\n", "uv.lock": "version = 1\n"},
     )
+    assert _check(monkeypatch, tmp_path, head) == (missing_contract_message(TICKET),)
+
+
+def test_changelog_free_release_cut_needs_no_contract(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """OMN-25958 AC3: a cut that adds no CHANGELOG.md is still a release cut."""
+    head = _cut(
+        tmp_path,
+        {
+            "pyproject.toml": "[project]\nversion = '0.4.314'\n",
+            "uv.lock": "version = 1\n",
+        },
+    )
     assert _check(monkeypatch, tmp_path, head) == ()
+
+
+def test_version_bump_only_release_cut_needs_no_contract(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    head = _cut(tmp_path, {"pyproject.toml": "[project]\nversion = '0.4.314'\n"})
+    assert _check(monkeypatch, tmp_path, head) == ()
+
+
+def test_changelog_free_cut_with_source_change_still_needs_a_contract(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    head = _cut(
+        tmp_path,
+        {
+            "pyproject.toml": "[project]\nversion = '0.4.314'\n",
+            "src/pkg/mod.py": "x = 1\n",
+        },
+    )
+    assert _check(monkeypatch, tmp_path, head) == (missing_contract_message(TICKET),)
 
 
 def test_changelog_plus_source_change_still_needs_a_contract(
@@ -131,6 +170,17 @@ def test_unreadable_base_keeps_the_refusal(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     head = _cut(tmp_path, {"CHANGELOG.md": "## v0.4.313 (2026-10-13)\n"})
-    assert _check(monkeypatch, tmp_path, head, "no-such-base") == (
-        missing_contract_message(TICKET),
+    for name in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.chdir(tmp_path)
+    # With no explicit title the commit subjects need the base; an unreadable base
+    # turns that git error into a typed refusal rather than granting an exemption.
+    # An explicit title keeps the contract refusal instead (test_missing_base.py).
+    result = push.HandlerTicketContractPrerequisite().handle(
+        ModelTicketContractPrerequisiteRequest(head=head, base="no-such-base")
     )
+    assert not result.passed
+    assert result.head_sha is None
+    assert len(result.failures) == 1
+    assert "ticket contract preflight could not read" in result.failures[0]
+    assert "no-such-base" in result.failures[0]

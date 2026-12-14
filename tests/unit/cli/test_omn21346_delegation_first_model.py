@@ -24,6 +24,11 @@ from click.testing import CliRunner
 from omnimarket.cli.cli_secret import models_group, secret_group
 from omnimarket.enums.enum_delegation_failure_class import EnumDelegationFailureClass
 from omnimarket.handlers.delegation_first_choice import first_choice_route
+from omnimarket.handlers.routing import byok_model_discovery
+from omnimarket.handlers.routing.delegation_backend_resolution import (
+    ModelResolvedDelegationBackend,
+)
+from omnimarket.handlers.routing.local_byok_route import registered_local_model_routes
 from omnimarket.inference.local_byok_credential_adapter import (
     resolve_local_byok_credential_models,
 )
@@ -34,11 +39,6 @@ from omnimarket.nodes.node_llm_delegation_call_effect import (
     ModelLlmDelegationCallRequest,
     ModelLlmDelegationCallResult,
 )
-from omnimarket.routing import byok_model_discovery
-from omnimarket.routing.delegation_backend_resolution import (
-    ModelResolvedDelegationBackend,
-)
-from omnimarket.routing.local_byok_route import registered_local_model_routes
 from tests.unit.cli.test_model_setup_local_url_omn21162 import server
 
 pytestmark = pytest.mark.unit
@@ -68,6 +68,12 @@ def state(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
     monkeypatch.setattr(
         "omnimarket.inference.local_byok_credential_adapter.default_evidence_db_path",
         lambda: db_path,
+    )
+    # OMN-26867: delegation reads the overlay only when BIFROST_OVERLAY_PATH is bound
+    # next to BIFROST_CONTRACT_PATH (bound for every test in tests/conftest.py), so
+    # setup must write the overlay that binding names.
+    monkeypatch.setenv(
+        "BIFROST_OVERLAY_PATH", str(state_dir / "bifrost_overrides.yaml")
     )
 
     def answered(backend_id: str) -> tuple[int, str, str]:

@@ -26,6 +26,14 @@ from pydantic import SecretStr, ValidationError
 
 from omnimarket.cli import cli_secret
 from omnimarket.events.llm_delegation_call import ModelLlmDelegationCallRequest
+from omnimarket.handlers.routing import byok_model_discovery
+from omnimarket.handlers.routing.byok_model_discovery import (
+    discover_byok_model_sync,
+    models_request_headers,
+)
+from omnimarket.handlers.routing.byok_provider_backends import (
+    resolve_byok_provider_backend,
+)
 from omnimarket.inference.local_byok_credential_adapter import LocalByokCredentialStore
 from omnimarket.nodes.node_claude_review_gateway_effect.handlers.handler_claude_review_gateway import (
     select_host_keys,
@@ -38,12 +46,6 @@ from omnimarket.projection.credential_publisher import (
     ModelCredentialRegisteredEvent,
     ModelInferenceCredentialCreateRequest,
 )
-from omnimarket.routing import byok_model_discovery
-from omnimarket.routing.byok_model_discovery import (
-    discover_byok_model_sync,
-    models_request_headers,
-)
-from omnimarket.routing.byok_provider_backends import resolve_byok_provider_backend
 
 pytestmark = pytest.mark.unit
 
@@ -242,7 +244,7 @@ def test_register_tenant_key_refuses_a_workspace_id_for_another_provider(
     intake: tuple[LocalByokCredentialStore, _Bus, _Models],
 ) -> None:
     store, bus, _ = intake
-    result = _register("glm", "--workspace-id", _WORKSPACE)
+    result = _register("glm", "--model", _MODEL, "--workspace-id", _WORKSPACE)
     assert result.exit_code != 0
     assert "workspace" in result.output.lower()
     assert _KEY not in result.output

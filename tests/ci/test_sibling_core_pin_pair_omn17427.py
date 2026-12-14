@@ -34,10 +34,61 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 # 091013fd7adb: omnibase_infra dev at omnimarket#4598's pin.
 # 4284f5bf5587: omnibase_infra#5483, which moves infra to core fc6159b98026.
 # 3f93a2cc6f6c: omnibase_infra#5536, which moves infra to core 5bb91ae7e720.
+# 858c2c689461: omnibase_infra dev at the core 2080333acfaf pin (OMN-21826).
+# beb08a83c93e: omnibase_infra#5602 (OMN-19986, OMN-19991), same core pin.
+# 33b470fda2b8: omnibase_infra#5768 (OMN-22899, vendors view_seam_readings and its grant), core b002ec3ceab1.
+# 8b4382a1606d: omnibase_infra#5818 vendors node_projection_delegation 0068; core pin unchanged.
+# 0ddea3131fd0: omnibase_infra#5833 vendors the gate store migrations (OMN-23055); core is unchanged.
+# 25ae57b628a4: omnibase_infra#5890 (OMN-23705) vendors the work ledger latest-state migrations 0011 and 0012 and the runtime grant; core is unchanged.
+# 440ae9e031dc: omnibase_infra#5815 (OMN-18595, OMN-23424) moves infra to core cd128b790ec6, which carries the ticket validator (omnibase_core#2281).
+# 6e29faa59eeb: omnibase_infra#5883 adds tenant_id to ModelCiBusLane; core is unchanged.
+# a349fbf4478e: omnibase_infra#5894 (OMN-23838) moves infra to core 6cbe67b216fe, which carries the delegation routing order models (omnibase_core#2309).
+# df3f14f5e6b9: omnibase_infra#5896 (OMN-23858) grants the runtime account the four merge override tables; core is unchanged.
+# aa87c2dd6abe: omnibase_infra#5901 (OMN-23896) grants the runtime account the two host disk tables; core is unchanged.
+# b0b00a52dd57: omnibase_infra#5906 (OMN-23932) moves infra to core a85cb916d4c1, which carries ModelDevTagLineageFacts.version_derived the moved dev-tag lineage handler fills.
+# 2b0c3eacdf4d: omnibase_infra#5924 (OMN-24048) adds failed_phase to the dev roll incident; core is unchanged.
+# 6cea249fb8cf: omnibase_infra#5925 (OMN-24063) moves infra to core a09066caf945, which carries the task_type field of the inference intent (omnibase_core#2316).
+# b6f27747506c: omnibase_infra#6063 (OMN-25545) moves infra to core e9f061dc9b4c, which carries omnibase_core#2335 (ModelRunNodeHosted.run replaces the removed in-process hosting function of cli_run_node, OMN-26115).
+# 0f7f2b730399: omnibase_infra dev after #6129 (OMN-25103), which grants the runtime account the floor_integration_pass marker; core is unchanged.
+# 0ecba67c8fee: omnibase_infra#6201 (OMN-26495) vendors the overlay store migration 0002_add_operator_paths.sql; core is unchanged.
+# 277c1f2fe0b2: omnibase_infra dev 20261128050503 (OMN-26706 moves omnimarket here) locks core 94ed7507315d, which carries the lane work types (omnibase_core#2381).
+# 5e0a666bc857: omnibase_infra 0.38.88 locks core 6b3bad5d9476 (0.47.82), which carries the onex.cli.help entry-point metadata reader (OMN-26615).
+# 306a044050b5: omnibase_infra dev 20261130193341 (OMN-26781 moves omnimarket here) carries the MCP mount and tool adapter (omnibase_infra#6323) and locks core 6b3bad5d9476.
+# e216c16caf18: omnibase_infra 0.38.95 locks core 2c741fd4bdc5 (0.47.90), which carries the optional delivers list of ModelTicketContract (OMN-26961, omnibase_core#2428).
+# 080d82bc03ca: omnibase_infra#6635 (OMN-26658) vendors node_projection_claude_hook_events migration 0009_add_actor.sql; core is unchanged.
+# babd0f1c186e: omnibase_infra 0.38.102 (OMN-27064) vendors the delegation migrations; core is unchanged.
 INFRA_CORE_TAGS: tuple[tuple[str, str], ...] = (
     ("091013fd7adb", "dev-20261030152335-66d35d2283c3"),
     ("4284f5bf5587", "dev-20261031000524-fc6159b98026"),
     ("3f93a2cc6f6c", "dev-20261031202655-5bb91ae7e720"),
+    ("858c2c689461", "dev-20261101203942-2080333acfaf"),
+    ("beb08a83c93e", "dev-20261101203942-2080333acfaf"),
+    ("33b470fda2b8", "dev-20261104102410-b002ec3ceab1"),
+    ("e64fe3502b45", "dev-20261108014124-2fe30fd9dc47"),
+    ("8b4382a1606d", "dev-20261108014124-2fe30fd9dc47"),
+    ("440ae9e031dc", "dev-20261109065232-cd128b790ec6"),
+    ("0ddea3131fd0", "dev-20261109065232-cd128b790ec6"),
+    ("6e29faa59eeb", "dev-20261109065232-cd128b790ec6"),
+    ("25ae57b628a4", "dev-20261109065232-cd128b790ec6"),
+    ("a349fbf4478e", "dev-20261111160725-6cbe67b216fe"),
+    ("df3f14f5e6b9", "dev-20261111160725-6cbe67b216fe"),
+    ("aa87c2dd6abe", "dev-20261111160725-6cbe67b216fe"),
+    ("b0b00a52dd57", "dev-20261111183916-a85cb916d4c1"),
+    ("2b0c3eacdf4d", "dev-20261111183916-a85cb916d4c1"),
+    ("6cea249fb8cf", "dev-20261113013358-a09066caf945"),
+    ("a679b44e2cfe", "dev-20261113013358-a09066caf945"),
+    ("b6f27747506c", "dev-20261118065911-e9f061dc9b4c"),
+    ("e1c7b1f075d2", "dev-20261120075721-2a9efbda3548"),
+    ("0f7f2b730399", "dev-20261120075721-2a9efbda3548"),
+    ("0ecba67c8fee", "dev-20261120075721-2a9efbda3548"),
+    ("c2bc2ccf8f10", "dev-20261120075721-2a9efbda3548"),
+    ("277c1f2fe0b2", "dev-20261127051535-94ed7507315d"),
+    ("5e0a666bc857", "dev-20261129034636-6b3bad5d9476"),
+    ("306a044050b5", "dev-20261129034636-6b3bad5d9476"),
+    ("e216c16caf18", "dev-20261206152635-2c741fd4bdc5"),
+    ("0f9a35bea049", "dev-20261208172827-e5ce777be567"),
+    ("080d82bc03ca", "dev-20261208172827-e5ce777be567"),
+    ("babd0f1c186e", "dev-20261208172827-e5ce777be567"),
 )
 
 _GIT_SOURCE = re.compile(
@@ -107,8 +158,8 @@ def test_the_core_pin_is_the_one_the_infra_pin_names() -> None:
 
 
 def test_omnimarket_pins_the_newest_recorded_infra_and_core_pair() -> None:
-    """The lock moves with the newest recorded row: infra#5536 and core 5bb91ae7e720."""
+    """The lock moves with the newest recorded row: infra babd0f1c186e and core e5ce777be567."""
     infra_tag, infra_sha = _locked_dev_tag("omnibase-infra")
     core_tag, _ = _locked_dev_tag("omnibase-core")
     assert (infra_sha[:12], core_tag) == INFRA_CORE_TAGS[-1]
-    assert infra_tag == "dev-20261101125736-3f93a2cc6f6c"
+    assert infra_tag == "dev-20261212075218-babd0f1c186e"

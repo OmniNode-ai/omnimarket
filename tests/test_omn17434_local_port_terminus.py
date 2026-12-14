@@ -38,6 +38,15 @@ from uuid import UUID, uuid4
 import pytest
 
 from omnimarket.enums.enum_delegation_failure_class import EnumDelegationFailureClass
+from omnimarket.handlers.routing.customer_key_terminus import (
+    CUSTOMER_PROVIDER_KEY_ABSENT_ERROR_CODE,
+    CustomerKeyRefusedError,
+    EnumCustomerKeyRefusalReason,
+    EnumDelegationSurface,
+)
+from omnimarket.handlers.routing.delegation_backend_resolution import (
+    ModelResolvedDelegationBackend,
+)
 from omnimarket.local_deployment import tenant_identity
 from omnimarket.nodes.node_delegate_skill_orchestrator.ports import (
     port_local_delegation_dispatch as port_mod,
@@ -53,15 +62,7 @@ from omnimarket.projection.tenant_isolation import (
     HOUSE_TENANT_SLUG,
     HOUSE_TENANT_UUID,
 )
-from omnimarket.routing.customer_key_terminus import (
-    CUSTOMER_PROVIDER_KEY_ABSENT_ERROR_CODE,
-    CustomerKeyRefusedError,
-    EnumCustomerKeyRefusalReason,
-    EnumDelegationSurface,
-)
-from omnimarket.routing.delegation_backend_resolution import (
-    ModelResolvedDelegationBackend,
-)
+from tests.helpers.tenant_registry import mirror_tenant_in_store
 from tests.test_omn17082_customer_key_terminus import (  # noqa: F401 — fixtures
     house_keys_planted,
     local_and_house_backends,
@@ -143,6 +144,8 @@ class _RecordingEffect:
             request_id=request.request_id,
             success=True,
             content=_GOOD_RESEARCH,
+            # OMN-18079: the provider reports the model that served the call.
+            served_model_id=request.model_id,
             tokens_in=11,
             tokens_out=22,
             latency_ms=5,
@@ -194,6 +197,7 @@ def fixture_backends_resolvable(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def _port(tmp_path: Path, effect: _RecordingEffect) -> LocalDelegationDispatchPort:
+    mirror_tenant_in_store(tmp_path / "evidence.sqlite", _CUSTOMER)
     return LocalDelegationDispatchPort(
         effect_handler=effect,
         evidence_db_path=tmp_path / "evidence.sqlite",

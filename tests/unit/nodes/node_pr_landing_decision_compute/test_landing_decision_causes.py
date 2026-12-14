@@ -64,6 +64,7 @@ from omnimarket.nodes.node_pr_landing_decision_compute.models.model_landing_fact
 from omnimarket.nodes.node_pr_landing_decision_compute.models.model_landing_state import (
     ModelLandingControllerState,
 )
+from tests.ci.lint_jobs import lint_steps
 
 FIXTURE = Path(__file__).parent / "fixtures" / "replay_2026_10_03_omnimarket.json"
 OMNIMARKET = "OmniNode-ai/omnimarket"
@@ -104,6 +105,7 @@ class Pr:
     gate_since: datetime | None = None
     gate_reasons: tuple[str, ...] = ()
     process_fix: bool = False
+    priority_class: str | None = None
     rerun_runs: list[dict[str, Any]] = field(default_factory=list)
 
     @property
@@ -125,6 +127,8 @@ class Pr:
             "process_fix": self.process_fix,
             "rerun_runs": list(self.rerun_runs),
         }
+        if self.priority_class is not None:
+            data["priority_class"] = self.priority_class
         if self.ci == "red":
             data["red_class"] = self.red_class
             data["red_checks"] = list(self.red_checks)
@@ -529,7 +533,7 @@ def test_cause_scenario_s21_cluster_of_three_gets_one_lease_and_no_per_pr_dispat
     assert action.cause_brief is not None
     assert action.cause_brief.brief_class.value == "shared_cause"
     assert action.cause_brief.attempt == 1
-    assert action.cause_brief.engine.value == "codex_high"
+    assert action.cause_brief.engine.value == "claude_sonnet"
     assert member_prs(action) == [f"{REPO}#1", f"{REPO}#2", f"{REPO}#3"]
     lease = world.lease(key)
     assert lease.deadline_at - lease.dispatched_at == timedelta(seconds=5400)
@@ -537,6 +541,49 @@ def test_cause_scenario_s21_cluster_of_three_gets_one_lease_and_no_per_pr_dispat
     # two red PRs do not cluster: each gets its own worker, as before
     pair = CauseWorld([Pr(1), Pr(2)])
     assert sorted(dispatched(pair.step())) == [f"{REPO}#1", f"{REPO}#2"]
+
+
+@pytest.mark.unit
+def test_follower_only_reds_never_form_a_cause() -> None:
+    follower_ann = "Repo evidence concluded failure; refusing to start this workflow."
+    prs = [
+        Pr(
+            n,
+            red_checks=("Repo Evidence Dependency",),
+            annotations={"Repo Evidence Dependency": follower_ann},
+        )
+        for n in (1, 2, 3)
+    ]
+    world = CauseWorld(prs)
+    decision = world.step()
+    assert cause_dispatched(decision) == []
+    assert sorted(per_pr_dispatched(decision)) == [
+        f"{REPO}#1",
+        f"{REPO}#2",
+        f"{REPO}#3",
+    ]
+
+
+@pytest.mark.unit
+def test_follower_signature_is_the_live_cause_the_controller_recorded() -> None:
+    """The seam to the controller's state: the cause key the controller held for the
+    three omnimarket PRs red only on this follower (tick of 2026-11-13T21:09:50Z)."""
+    assert (
+        key_for(
+            "Repo Evidence Dependency",
+            "Repo evidence concluded failure; refusing to start this workflow.",
+            OMNIMARKET,
+        )
+        == "cause:OmniNode-ai/omnimarket:d17cc3829668"
+    )
+
+
+@pytest.mark.unit
+def test_dod_verify_reds_with_one_message_still_form_a_cause() -> None:
+    prs = [Pr(n) for n in (1, 2, 3)]
+    world = CauseWorld(prs)
+    decision = world.step()
+    assert cause_dispatched(decision) == [key_for()]
 
 
 @pytest.mark.unit
@@ -571,6 +618,43 @@ def test_cause_scenario_s22_fix_merges_members_rerun_and_go_green() -> None:
     ]
     assert world.state.causes == ()
     assert all(world.prs[f"{REPO}#{n}"].state == "merged" for n in (1, 2, 3))
+
+
+@pytest.mark.unit
+def test_merge_order_cause_fix_first_then_factory_fix_then_feature() -> None:
+    """OMN-22122: the PR a shared cause waits on merges first, then factory-fix PRs, then feature PRs.
+
+    The feature PR is the oldest and the cause fix the newest and unclassified, so neither age nor a class
+    alone gives the asserted order."""
+    fix = Pr(99, ci="pending", red_checks=(), annotations={})
+    factory = Pr(
+        50, ci="pending", red_checks=(), annotations={}, priority_class="factory-fix"
+    )
+    feature = Pr(
+        10, ci="pending", red_checks=(), annotations={}, priority_class="feature"
+    )
+    world = CauseWorld([*three(), fix, factory, feature])
+    key = key_for()
+    assert dispatched(world.step()) == [key]
+    world.result(key, "cause_fix_submitted", fix_ref=fix.key, fix_head=fix.head_sha)
+    world.step()
+    for pr in (fix, factory, feature):
+        pr.ci = "green"
+    merged = [a.subject for a in actions_of(world.step(), "merge")]
+    assert merged == [fix.key, factory.key, feature.key]
+    # negative control: with no cause fix the same PRs merge in class order, the oldest feature PR last
+    plain = CauseWorld(
+        [
+            green(99),
+            green(50, priority_class="factory-fix"),
+            green(10, priority_class="feature"),
+        ]
+    )
+    assert [a.subject for a in actions_of(plain.step(), "merge")] == [
+        f"{REPO}#50",
+        f"{REPO}#10",
+        f"{REPO}#99",
+    ]
 
 
 @pytest.mark.unit
@@ -711,7 +795,7 @@ def test_cause_scenario_s27_cause_not_shared_returns_members_to_per_pr_rung_zero
     assert sorted(a.subject for a in per_pr) == [p.key for p in prs]
     for action in per_pr:
         assert action.brief is not None
-        assert action.brief.engine.value == "codex_high"
+        assert action.brief.engine.value == "claude_sonnet"
         assert action.brief.brief_class.value == "real_red"
     records = {r.pr: r for r in world.state.records}
     assert all(records[p.key].ladder_index == 0 for p in prs)
@@ -1320,7 +1404,7 @@ def _assert_fallback_once(
     assert sorted(per_pr_dispatched(park)) == members
     for action in actions_of(park, "dispatch_worker"):
         assert action.brief is not None
-        assert action.brief.engine.value == "codex_high"
+        assert action.brief.engine.value == "claude_sonnet"
         assert action.brief.brief_class.value == "real_red"
     assert world.cause(key).parked_until is not None
     for _ in range(3):  # parked, members working: no cause worker, no second ticket
@@ -1545,7 +1629,7 @@ def test_park_default_third_attempt_is_one_opus_diagnosis_with_no_operator_msg()
     assert brief.engine.value == "claude_sonnet"
     assert brief.brief_class.value == "cause_diagnosis"
     assert [a.engine.value for a in brief.prior_attempts] == [
-        "codex_high",
+        "claude_sonnet",
         "claude_sonnet",
     ]
     assert {a.outcome.value for a in brief.prior_attempts} == {"external_blocker"}
@@ -1587,7 +1671,7 @@ def test_park_default_files_ticket_after_a_third_failure_and_asks_nobody() -> No
     assert ticket.dedupe_key == f"{key}@{rec.parked_until.isoformat()}"
     assert [m.pr for m in ticket.members] == [p.key for p in three()]
     assert [a.engine.value for a in ticket.attempts] == [
-        "codex_high",
+        "claude_sonnet",
         "claude_sonnet",
         "claude_sonnet",
     ]
@@ -1808,7 +1892,7 @@ def test_park_ladder_wiring_required_lint_runs_the_full_causes_file() -> None:
     workflow = yaml.safe_load((root / ".github/workflows/ci.yml").read_text())
     steps = [
         step
-        for step in workflow["jobs"]["lint"]["steps"]
+        for step in lint_steps(workflow)
         if step.get("name", "").startswith("Landing decision park ladder")
     ]
     assert len(steps) == 1

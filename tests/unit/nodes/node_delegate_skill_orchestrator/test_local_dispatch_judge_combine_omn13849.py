@@ -11,6 +11,9 @@ from uuid import uuid4
 
 import pytest
 
+from omnimarket.handlers.routing.delegation_backend_resolution import (
+    ModelResolvedDelegationBackend,
+)
 from omnimarket.models.delegation.wire.model_quality_gate import (
     NO_NAMED_TESTS_UNTESTED_REASON,
     ModelQualityGateResult,
@@ -24,9 +27,6 @@ from omnimarket.nodes.node_delegate_skill_orchestrator.ports.port_local_delegati
 from omnimarket.nodes.node_llm_delegation_call_effect import (
     ModelLlmDelegationCallRequest,
     ModelLlmDelegationCallResult,
-)
-from omnimarket.routing.delegation_backend_resolution import (
-    ModelResolvedDelegationBackend,
 )
 
 # A good-but-mechanically-incomplete code answer: it clears the code_generation
@@ -131,7 +131,9 @@ def test_untested_code_answer_completes(
     result = _dispatch(port, task_type="code_generation")
     assert result["status"] == "completed"
     assert result["quality_gate_passed"] is True
-    assert float(result["quality_score"]) < 0.85
+    # OMN-25856: the convention/regression markers are waived unless the prompt
+    # asks, so a correct trivial answer scores in range; the verdict stays UNTESTED.
+    assert 0.0 < float(result["quality_score"]) <= 1.0
 
     assert len(accepted_gates) == 1
     gate = accepted_gates[0]

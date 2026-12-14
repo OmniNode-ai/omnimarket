@@ -98,6 +98,40 @@ def test_movement(
 
 
 @pytest.mark.parametrize(
+    ("after", "target", "verdict"),
+    [
+        # same release, git hash abbreviated to different lengths
+        ("0.47.81.dev3+gce48c176d", "0.47.81.dev3+gce48c176", "ALREADY_AT_TARGET"),
+        ("0.47.81.dev3+gce48c176", "0.47.81.dev3+gce48c176d", "ALREADY_AT_TARGET"),
+        # different hash, same length: still a mismatch
+        ("0.47.81.dev3+gce48c176d", "0.47.81.dev3+gde48c176d", "DID_NOT_MOVE"),
+        # prefix shorter than 7 chars is not accepted
+        ("0.47.81.dev3+gce48c1", "0.47.81.dev3+gce48c176d", "DID_NOT_MOVE"),
+        # different release part with matching hash
+        ("0.47.82.dev3+gce48c176d", "0.47.81.dev3+gce48c176", "DID_NOT_MOVE"),
+    ],
+)
+def test_movement_versions_match_abbreviated_hash(
+    after: str, target: str, verdict: str
+) -> None:
+    decision = (
+        HandlerHostReconcileCompute()
+        .handle(
+            request(
+                ModelSurfaceMovementFact(
+                    surface="venv:omnimarket",
+                    before=after,
+                    after=after,
+                    target=target,
+                )
+            )
+        )
+        .surfaces[0]
+    )
+    assert decision.verdict == verdict
+
+
+@pytest.mark.parametrize(
     ("fact", "verdict", "detail"),
     [
         (
@@ -161,6 +195,33 @@ def test_movement(
             ),
             "SHADOWED",
             "/shadow exists (a symlink to /elsewhere) and outranks /wrapper for every non-interactive onex invocation (the interactive-shell alias never covers those) — fix: uv tool uninstall omnibase-core",
+        ),
+        (
+            ModelPathShadowFact(
+                shadow="/shadow",
+                wrapper="/wrapper",
+                wrapper_resolved="/canonical",
+                is_symlink=True,
+                resolved="/gone/onex",
+                points_to_wrapper=False,
+                is_dangling=True,
+            ),
+            "SHADOWED",
+            "/shadow exists (a dangling symlink to /gone/onex (target missing)) and outranks /wrapper for every non-interactive onex invocation (the interactive-shell alias never covers those) — fix: run the host reconcile in repair mode, which moves the dangling link aside and links the wrapper",
+        ),
+        (
+            ModelPathShadowFact(
+                shadow="/shadow",
+                wrapper="/wrapper",
+                wrapper_resolved="/canonical",
+                is_symlink=True,
+                resolved="/gone/onex",
+                points_to_wrapper=True,
+                is_dangling=True,
+                moved_to="/shadow.shadowed-1",
+            ),
+            "MOVED",
+            "/shadow was a dangling symlink to /gone/onex (target missing) and outranked /wrapper; moved it to /shadow.shadowed-1; /shadow now links to /canonical",
         ),
         (
             ModelPathShadowFact(
@@ -255,7 +316,11 @@ def test_premise(surface: str, premise: bool) -> None:
             False,
             "restore the missing delegate named in the detail, then rerun",
         ),
-        ("onex-path-shadow", False, "uv tool uninstall omnibase-core, then rerun"),
+        (
+            "onex-path-shadow",
+            False,
+            "uv tool uninstall omnibase-core (a uv tool shim), or rerun in repair mode (a dangling symlink is moved aside and the wrapper linked), then rerun",
+        ),
         (
             "canonical-guard",
             False,

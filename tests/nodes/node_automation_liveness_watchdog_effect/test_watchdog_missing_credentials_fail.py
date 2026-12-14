@@ -10,11 +10,9 @@ from pathlib import Path
 
 import pytest
 
+from omnimarket.models.alarm_send_receipt import ModelAlarmSendReceipt
 from omnimarket.nodes.node_automation_liveness_watchdog_effect.handlers.alert_channel_sender import (
     AlertChannelAlarmSender,
-)
-from omnimarket.nodes.node_automation_liveness_watchdog_effect.models.model_watchdog_delivery import (
-    ModelAlarmSendReceipt,
 )
 from tests.nodes.node_automation_liveness_watchdog_effect.support import (
     T0,
@@ -66,14 +64,15 @@ def test_watchdog_missing_credentials_fail_when_send_reports_nothing(
     assert "returned 2" in receipt.failure
 
 
-def test_watchdog_missing_credentials_fail_when_success_prints_no_timestamp(
+def test_watchdog_missing_credentials_positive_control_silent_exit_zero_delivers(
     tmp_path: Path,
 ) -> None:
+    """The library returns 0 and prints nothing on success (OMN-26511)."""
     lib = _library(tmp_path, "alert_channel_alarm() { return 0; }\n")
     receipt = _send(lib)
-    assert receipt.delivered is False
-    assert receipt.failure is not None
-    assert "no Slack message timestamp" in receipt.failure
+    assert receipt.delivered is True
+    assert receipt.failure is None
+    assert receipt.message_ref is not None
 
 
 def test_watchdog_missing_credentials_fail_when_library_is_absent(

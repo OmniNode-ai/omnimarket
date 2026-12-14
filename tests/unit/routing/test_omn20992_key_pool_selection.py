@@ -29,7 +29,7 @@ from omnimarket.routing.tenant_overlay_resolver import (
 
 pytestmark = pytest.mark.unit
 
-_TENANT = "omninode"
+_TENANT = "acme"
 _TASK = "code_review"
 _NOW = datetime(2026, 10, 11, 12, 0, tzinfo=UTC)
 _JAN_1 = datetime(2027, 1, 1, tzinfo=UTC)
@@ -181,6 +181,36 @@ def test_key_pool_skips_expired_and_fails_closed_when_none_is_live() -> None:
     assert overlay.backend_id == "byok-anthropic"
 
 
+@pytest.mark.parametrize("house", ["omninode", "820272f9-4aaf-5add-a2df-0af942852ab2"])
+def test_house_pool_with_no_usable_key_drops_the_rung_quietly(
+    house: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    """OMN-26043: the house's dead rung is skipped, with no per-request warning."""
+    reader = _Reader(
+        [{**_overlay(None), "tenant_id": house}],
+        [_cred(_ref(1, tenant=house), tenant=house, revoked_at=_NOW)],
+    )
+    with caplog.at_level("WARNING"):
+        overlay = resolve_tenant_overlay(
+            reader, tenant_id=house, task_type=_TASK, selector_key="c", now=_NOW
+        )
+    assert overlay is None
+    assert "has no live key" not in caplog.text
+
+
+def test_customer_pool_with_no_usable_key_still_fails_closed() -> None:
+    """A customer's own-key session keeps its failure: no fallback by rule."""
+    reader = _Reader(
+        [{**_overlay(None), "tenant_id": "acme"}],
+        [_cred(_ref(1, tenant="acme"), tenant="acme", revoked_at=_NOW)],
+    )
+    overlay = resolve_tenant_overlay(
+        reader, tenant_id="acme", task_type=_TASK, selector_key="c", now=_NOW
+    )
+    assert overlay is not None
+    assert overlay.secret_ref is None
+
+
 def test_key_pool_keeps_an_undated_key_live() -> None:
     """A key registered before expiry existed has no date and stays usable."""
     reader = _pool(_cred(_ref(1), expires_at=None))
@@ -192,7 +222,7 @@ def test_key_pool_keeps_an_undated_key_live() -> None:
 def test_key_pool_single_undated_key_preserves_the_complete_overlay(
     selector_key: str | None, stored_task_type: str
 ) -> None:
-    """AC3: the pool path preserves every field of a single-key binding."""
+    """AC3: preserve every binding field and capture its chosen models (T6)."""
     row = _overlay(_ref(1))
     row.update(task_type=stored_task_type, timeout_ms=12000, max_tokens=4096)
     reader = _Reader([row], [_cred(_ref(1), expires_at=None)])
@@ -206,7 +236,11 @@ def test_key_pool_single_undated_key_preserves_the_complete_overlay(
     )
 
     assert overlay is not None
-    assert overlay.model_dump() == {**row, "task_type": _TASK}
+    assert overlay.model_dump() == {
+        **row,
+        "task_type": _TASK,
+        "models": ("claude-model",),
+    }
     assert TENANT_CREDENTIALS_TABLE in reader.queried
 
 

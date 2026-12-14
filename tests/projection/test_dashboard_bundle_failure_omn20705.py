@@ -16,7 +16,6 @@ printed, which then answers 200 with the pages.
 from __future__ import annotations
 
 import hashlib
-import re
 import tarfile
 from pathlib import Path
 from typing import Any
@@ -37,6 +36,10 @@ from omnimarket.nodes.node_local_dashboard_serve_effect.handlers import (
 pytestmark = pytest.mark.unit
 
 
+def _log(env: dict[str, Any]) -> str:
+    return (env["tmp_path"] / "onex" / "logs" / "dashboard.log").read_text()
+
+
 @pytest.fixture
 def dashboard_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     """Fixture to set up shared mocks and environment variables for local dashboard CLI tests."""
@@ -47,7 +50,9 @@ def dashboard_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, 
     monkeypatch.setattr(bundle_mod, "_CACHE_ROOT", cache_root)
     monkeypatch.setattr(cli_local, "read_local_tenant_identity", lambda: None)
     monkeypatch.setattr(handler_mod, "build_projection_topic_map", lambda: {})
-    monkeypatch.setattr(handler_mod, "resolve_local_row_source", lambda: None)
+    monkeypatch.setattr(handler_mod, "resolve_local_row_source", lambda *_: None)
+    # OMN-26620 AC37: the cause is written to the log; read it from here.
+    monkeypatch.setattr(handler_mod, "_log_home", lambda _home: tmp_path / "onex")
 
     # Prepare valid bundle assets
     pages_dir = tmp_path / "pages"
@@ -76,8 +81,9 @@ def dashboard_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, 
 
     serve_calls: list[dict[str, Any]] = []
 
-    async def fake_serve(app: Any, host: str, port: int) -> None:
+    async def fake_serve(app: Any, host: str, port: int, on_serving: Any) -> None:
         serve_calls.append({"app": app, "host": host, "port": port})
+        on_serving()
 
     monkeypatch.setattr(handler_mod, "_serve_with_uvicorn", fake_serve)
 
@@ -107,8 +113,11 @@ def test_an_unreachable_bundle_exits_non_zero_and_names_the_failure_on_stderr(
     )
 
     assert result.exit_code == 1
-    assert "could not download the dashboard bundle" in result.stderr
-    assert "nothing was served" in result.stderr
+    # OMN-26620 AC37: a plain sentence on screen, the cause in the log it names.
+    # Amended 2026-12-06 (OMN-26620 Amendment 23, item 32): the sentence names the fix, `onex update`.
+    assert "dashboard files are missing" in result.stderr
+    assert "~/.onex/logs/dashboard.log" in result.stderr
+    assert "could not download the dashboard bundle" in _log(dashboard_env)
     assert "onex dashboard: http" not in result.stdout
     assert "Traceback" not in result.output
     assert len(dashboard_env["serve_calls"]) == 0
@@ -140,7 +149,9 @@ def test_a_bundle_failing_its_checksum_exits_non_zero_and_names_the_failure_on_s
     )
 
     assert result.exit_code == 1
-    assert "does not match the pin" in result.stderr
+    # Amended 2026-12-06 (OMN-26620 Amendment 23, item 32): the sentence names the fix, `onex update`.
+    assert "dashboard files are missing" in result.stderr
+    assert "does not match the pin" in _log(dashboard_env)
     assert "onex dashboard: http" not in result.stdout
     assert len(dashboard_env["serve_calls"]) == 0
 
@@ -172,9 +183,14 @@ def test_the_printed_root_serves_the_verified_pages(
 
     monkeypatch.setattr(click, "echo", recorder)
 
+    token = "test-token-for-bundle-proof"
+    token_file = dashboard_env["tmp_path"] / "dashboard-token.txt"
+    token_file.write_text(token, encoding="utf-8")
     runner = CliRunner()
     result = runner.invoke(
-        cli_local.dashboard_command, ["--overlay", str(dashboard_env["overlay"])]
+        cli_local.dashboard_command,
+        ["--overlay", str(dashboard_env["overlay"])],
+        env={"ONEX_DASHBOARD_TOKEN_FILE": str(token_file)},
     )
 
     assert result.exit_code == 0
@@ -182,11 +198,10 @@ def test_the_printed_root_serves_the_verified_pages(
     assert "echo" in events
     assert events.index("download") < events.index("echo")
 
-    # Parse printed URL
-    start_line = next(msg for _, msg in echo_records if "onex dashboard:" in msg)
-    match = re.search(r"http://127\.0\.0\.1:47231/\?token=(\S+)", start_line)
-    assert match is not None
-    token = match.group(1)
+    # The address is still printed only after the bundle verifies; the token is
+    # supplied out of band and never echoed (OMN-26226).
+    assert "onex dashboard open" in result.output
+    assert token not in result.output
 
     assert len(dashboard_env["serve_calls"]) == 1
     app = dashboard_env["serve_calls"][0]["app"]

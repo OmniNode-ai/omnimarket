@@ -23,7 +23,8 @@ stays read-only). Each check names the failure it exists to catch:
 * M4f ``onex secret delete`` of another declared ``llm.<provider>.<field>``
       reference skips the guard, though the store classifies it as that
       provider's and withdraws its route;
-* M5  the page lists a provider it does not show (Anthropic, a local URL);
+* M5  a provider set up in the terminal is not listed on the page (OMN-24615
+      AC9 supersedes decision (b): the page lists what ``onex models list`` lists);
 * M7  the page and the CLI disagree about one store: a key added in the
       terminal is not what ``GET /models`` lists;
 * M9  a terminal add leaves Credentials updates an earlier fold could not
@@ -33,6 +34,15 @@ stays read-only). Each check names the failure it exists to catch:
       runs a test delegation, or carries the submitted key back;
 * RO2 ``GET /models`` carries a stored key, whole or encoded or its tail.
 
+OMN-24615 AC9 (supersedes decision (b)): ``GET /models`` serves every provider
+``onex models list --json`` prints, with the same set-up and last-test values:
+
+* P1  a provider set up in the terminal outside the old four is not served;
+* P2  the served rows differ from the terminal's, a provider missing or added or a
+      value that disagrees;
+* P3  an allow-list is put back in the dashboard serve path.
+dev has no reflection provider (the OMN-23413 branch adds it), so P1 uses Anthropic.
+
 Fakes only at the edges: the provider's model list is a stub and the pinned test
 delegation is a recorder that writes the receipt ``onex delegate`` would write.
 """
@@ -40,6 +50,7 @@ delegation is a recorder that writes the receipt ``onex delegate`` would write.
 from __future__ import annotations
 
 import base64
+import inspect
 import json
 import sqlite3
 from collections.abc import Iterator
@@ -53,6 +64,10 @@ from fastapi.testclient import TestClient
 
 from omnimarket.cli.cli_secret import models_group, secret_group
 from omnimarket.handlers import handler_model_keys
+from omnimarket.handlers.routing import byok_model_discovery
+from omnimarket.handlers.routing.byok_provider_backends import (
+    resolve_byok_provider_backend,
+)
 from omnimarket.inference.local_byok_credential_adapter import (
     resolve_local_byok_credential_models,
     resolve_local_byok_credential_ref,
@@ -70,8 +85,6 @@ from omnimarket.nodes.node_projection_read_effect.ports.sqlite_row_source import
     SqliteTableRowSource,
 )
 from omnimarket.projection.sqlite_database import SqliteDatabaseAdapter
-from omnimarket.routing import byok_model_discovery
-from omnimarket.routing.byok_provider_backends import resolve_byok_provider_backend
 
 pytestmark = pytest.mark.unit
 
@@ -85,7 +98,8 @@ _OR_MODEL_2 = "anthropic/claude-sonnet-x"
 _OAI_MODEL = "gpt-5-nano"
 _ANT_MODEL = "claude-haiku-5-5"
 _LISTED = [_OR_MODEL, _OR_MODEL_2, _OAI_MODEL, _ANT_MODEL]
-_PAGE_PROVIDERS = ["gemini", "openrouter", "openai", "ollama"]
+# OMN-23413: Ollama is no provider of its own; a Local Model is managed in the terminal.
+_PAGE_PROVIDERS = ["gemini", "openrouter", "openai"]
 
 
 class _Delegations:
@@ -201,15 +215,20 @@ def test_m1_the_page_lists_its_four_providers_in_each_state(
 ) -> None:
     client = _client(tmp_path)
     rows = _rows(client)
-    assert sorted(rows) == sorted(_PAGE_PROVIDERS)
+    assert set(_PAGE_PROVIDERS) <= set(rows)
     assert all(not row["set_up"] for row in rows.values())
 
     delegations.models[_backend("openrouter")] = _OR_MODEL
     added = _cli_add("openrouter", _OR_KEY, _OR_MODEL)
     assert added.exit_code == 0, added.output
+    # Amended 2026-12-06 (OMN-26620 Amendment 23, item 2): a NEW key that fails its
+    # test is not saved (A23: "nothing is saved" means nothing new), so the failed
+    # state is reached by a saved key whose later test fails; a key already saved is
+    # kept when a re-add fails (test_a23_f14_test_bound_and_kept_key_omn26620.py).
+    delegations.models[_backend("openai")] = _OAI_MODEL
+    assert _cli_add("openai", _OAI_KEY, _OAI_MODEL).exit_code == 0
     delegations.failing[_backend("openai")] = "401 invalid api key"
-    failed = _cli_add("openai", _OAI_KEY, _OAI_MODEL)
-    # The terminal reports the failed test; the key stays stored, as it always has.
+    failed = CliRunner().invoke(models_group, ["test", "openai"])
     assert failed.exit_code == 1, failed.output
 
     rows = _rows(client)
@@ -249,7 +268,7 @@ def test_m4_the_terminal_refuses_the_last_usable_provider(
     assert _rows(_client(tmp_path))["openrouter"]["set_up"] is True
 
 
-def test_m5_a_provider_set_up_in_the_terminal_outside_the_four_is_not_listed(
+def test_m5_a_provider_set_up_in_the_terminal_outside_the_four_is_listed(
     delegations: _Delegations, tmp_path: Path
 ) -> None:
     delegations.models[_backend("anthropic")] = _ANT_MODEL
@@ -266,7 +285,7 @@ def test_m5_a_provider_set_up_in_the_terminal_outside_the_four_is_not_listed(
         )
     }
     assert cli_rows["anthropic"]["set_up"] is True
-    assert sorted(_rows(_client(tmp_path))) == sorted(_PAGE_PROVIDERS)
+    assert _rows(_client(tmp_path))["anthropic"] == cli_rows["anthropic"]
 
 
 def test_m7_a_key_added_in_the_terminal_is_what_the_page_lists(
@@ -350,8 +369,14 @@ def test_ro2_get_models_carries_no_stored_key(
 ) -> None:
     delegations.models[_backend("openrouter")] = _OR_MODEL
     assert _cli_add("openrouter", _OR_KEY, _OR_MODEL).exit_code == 0
+    # Amended 2026-12-06 (OMN-26620 Amendment 23, item 2): a NEW key that fails its
+    # test is not saved (A23: "nothing is saved" means nothing new), so the failed
+    # state is reached by a saved key whose later test fails; a key already saved is
+    # kept when a re-add fails (test_a23_f14_test_bound_and_kept_key_omn26620.py).
+    delegations.models[_backend("openai")] = _OAI_MODEL
+    assert _cli_add("openai", _OAI_KEY, _OAI_MODEL).exit_code == 0
     delegations.failing[_backend("openai")] = "401 invalid api key"
-    assert _cli_add("openai", _OAI_KEY, _OAI_MODEL).exit_code == 1
+    assert CliRunner().invoke(models_group, ["test", "openai"]).exit_code == 1
     response = _client(tmp_path).get("/models")
     assert response.status_code == 200, response.text
     # Control: the read is of the store that holds both keys.
@@ -570,3 +595,64 @@ def test_m4f_secret_delete_refuses_another_declared_ref_of_the_last_usable_provi
     assert refused.exit_code != 0, refused.output
     assert "at least one is required" in refused.output
     assert resolve_local_byok_credential_ref("openrouter") is not None
+
+
+def _cli_rows() -> dict[str, dict[str, Any]]:
+    result = CliRunner().invoke(models_group, ["list", "--json"])
+    assert result.exit_code == 0, result.output
+    return {row["provider"]: row for row in map(json.loads, result.output.splitlines())}
+
+
+def test_models_every_provider_a_terminal_provider_is_served_as_set_up(
+    delegations: _Delegations, tmp_path: Path
+) -> None:
+    """P1: the AC9 falsifier, with Anthropic as the provider outside the old four."""
+    delegations.models[_backend("anthropic")] = _ANT_MODEL
+    added = _cli_add("anthropic", _ANT_KEY, _ANT_MODEL)
+    assert added.exit_code == 0, added.output
+    served = _rows(_client(tmp_path))
+    assert served["anthropic"]["set_up"] is True
+    assert served["anthropic"]["last_test"]["status"] == "passed"
+
+
+def test_models_every_provider_the_page_serves_the_terminal_rows(
+    delegations: _Delegations, tmp_path: Path
+) -> None:
+    """P2: the same providers, and each row equal to the terminal's."""
+    delegations.models[_backend("anthropic")] = _ANT_MODEL
+    assert _cli_add("anthropic", _ANT_KEY, _ANT_MODEL).exit_code == 0
+    assert _rows(_client(tmp_path)) == _cli_rows()
+
+
+def test_models_every_provider_no_allow_list_in_the_serve_path() -> None:
+    """P3: the allow-list is gone from the key module and the dashboard route."""
+    assert not hasattr(handler_model_keys, "DASHBOARD_PROVIDERS")
+    source = inspect.getsourcefile(create_dashboard_app)
+    assert source is not None
+    assert "DASHBOARD_PROVIDERS" not in Path(source).read_text(encoding="utf-8")
+
+
+_REFLECTION_KEY = "synthetic-omn24615-reflection-key-never-printed-0123456789"
+_REFLECTION_MODEL = "Beam-1.0-501B-A23B"
+
+
+def test_models_every_provider_a_reflection_key_is_served_as_set_up(
+    delegations: _Delegations, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """P4: the AC9 falsifier as written, a reflection key registered in a temporary ONEX home.
+
+    OMN-24615: dev gained the reflection provider with #5813 (OMN-23413), so the falsifier no longer needs
+    Anthropic as its stand-in.
+    """
+
+    def listed(*, url: str, **_: Any) -> Any:
+        return {"data": [{"id": model} for model in [*_LISTED, _REFLECTION_MODEL]]}
+
+    monkeypatch.setattr(byok_model_discovery, "get_models_json", listed)
+    delegations.models[_backend("reflection")] = _REFLECTION_MODEL
+    added = _cli_add("reflection", _REFLECTION_KEY, _REFLECTION_MODEL)
+    assert added.exit_code == 0, added.output
+    served = _rows(_client(tmp_path))
+    assert served["reflection"]["set_up"] is True
+    assert served["reflection"]["last_test"]["status"] == "passed"
+    assert served["reflection"] == _cli_rows()["reflection"]

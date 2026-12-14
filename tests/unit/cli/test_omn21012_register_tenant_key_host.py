@@ -14,6 +14,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import socket
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -53,6 +55,10 @@ class FakeBus:
     async def publish_envelope(
         self, envelope: Any, topic: str, *, key: bytes | None = None
     ) -> None:
+        # OMN-20032: a late-closing loop from an earlier test once wrote a line
+        # to stderr mid-command; the CLI runner merges it into ``output``, so
+        # the JSON the command printed is read from ``stdout`` only.
+        sys.stderr.write("RuntimeError: Event loop is closed\n")
         self.events.append(envelope.model_dump_json())
 
 
@@ -85,11 +91,13 @@ def lab_table(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         encoding="utf-8",
     )
     monkeypatch.setenv("ONEX_LAB_RUN_HOSTS", str(table))
-    monkeypatch.setattr(cli_secret.socket, "gethostname", lambda: "unlisted.local")
+    monkeypatch.setattr(socket, "gethostname", lambda: "unlisted.local")
     return table
 
 
 def _register(*extra: str) -> Any:
+    # The command's answer is one JSON document on stdout; callers parse
+    # result.stdout, never result.output, which interleaves stderr (OMN-21012).
     return CliRunner().invoke(
         cli_secret.secret_group,
         [
@@ -121,7 +129,7 @@ def test_register_tenant_key_host_records_the_named_host(
     store, bus = intake
     result = _register("--host", "h201")
     assert result.exit_code == 0, result.output
-    output = json.loads(result.output)
+    output = json.loads(result.stdout)
     assert output["bound_host"] == "h201"
     assert _event_payload(bus)["bound_host"] == "h201"
     assert asyncio.run(store.get_secret(output["api_key_ref"])) == _VALUE
@@ -152,32 +160,44 @@ def test_register_tenant_key_host_refuses_a_named_host_off_the_lab(
     assert asyncio.run(store.list_keys()) == []
 
 
-def test_register_tenant_key_host_default_is_the_declared_lane_host(
+def test_register_tenant_key_default_is_unbound_with_a_declared_lane_host(
+    intake: tuple[LocalByokCredentialStore, FakeBus],
+    lab_table: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The routing pool skips host-bound keys, so a customer's key stays unbound."""
+    _store, bus = intake
+    monkeypatch.setenv("ONEX_LANE_HOST", "h101")
+    result = _register()
+    assert result.exit_code == 0, result.output
+    assert "bound_host" not in json.loads(result.stdout)
+    assert _event_payload(bus)["bound_host"] is None
+
+
+def test_register_tenant_key_default_is_unbound_on_a_machine_that_is_a_table_row(
+    intake: tuple[LocalByokCredentialStore, FakeBus],
+    lab_table: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _store, bus = intake
+    monkeypatch.setattr(socket, "gethostname", lambda: "studio-host.example.lan")
+    result = _register()
+    assert result.exit_code == 0, result.output
+    assert "bound_host" not in json.loads(result.stdout)
+    assert _event_payload(bus)["bound_host"] is None
+
+
+def test_register_tenant_key_explicit_host_still_binds_with_a_declared_lane_host(
     intake: tuple[LocalByokCredentialStore, FakeBus],
     lab_table: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _store, bus = intake
     monkeypatch.setenv("ONEX_LANE_HOST", "h101")
-    result = _register()
+    result = _register("--host", "h201")
     assert result.exit_code == 0, result.output
-    assert json.loads(result.output)["bound_host"] == "h101"
-    assert _event_payload(bus)["bound_host"] == "h101"
-
-
-def test_register_tenant_key_host_default_matches_the_hostname_to_a_row(
-    intake: tuple[LocalByokCredentialStore, FakeBus],
-    lab_table: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    _store, bus = intake
-    monkeypatch.setattr(
-        cli_secret.socket, "gethostname", lambda: "studio-host.example.lan"
-    )
-    result = _register()
-    assert result.exit_code == 0, result.output
-    assert json.loads(result.output)["bound_host"] == "h200"
-    assert _event_payload(bus)["bound_host"] == "h200"
+    assert json.loads(result.stdout)["bound_host"] == "h201"
+    assert _event_payload(bus)["bound_host"] == "h201"
 
 
 def test_register_tenant_key_host_default_is_unbound_off_the_lab(
@@ -186,7 +206,7 @@ def test_register_tenant_key_host_default_is_unbound_off_the_lab(
     _store, bus = intake
     result = _register()
     assert result.exit_code == 0, result.output
-    assert "bound_host" not in json.loads(result.output)
+    assert "bound_host" not in json.loads(result.stdout)
     assert _event_payload(bus)["bound_host"] is None
 
 
@@ -196,22 +216,8 @@ def test_register_tenant_key_host_default_is_unbound_on_an_unlisted_machine(
     _store, bus = intake
     result = _register()
     assert result.exit_code == 0, result.output
-    assert "bound_host" not in json.loads(result.output)
+    assert "bound_host" not in json.loads(result.stdout)
     assert _event_payload(bus)["bound_host"] is None
-
-
-def test_register_tenant_key_host_default_refuses_an_undeclared_lane_host(
-    intake: tuple[LocalByokCredentialStore, FakeBus],
-    lab_table: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    store, bus = intake
-    monkeypatch.setenv("ONEX_LANE_HOST", "h999")
-    result = _register()
-    assert result.exit_code != 0
-    assert "ONEX_LANE_HOST" in result.output
-    assert bus.events == []
-    assert asyncio.run(store.list_keys()) == []
 
 
 @pytest.mark.parametrize("bad", ["H201", "h201.local", "h_201", " h201", "-h201"])

@@ -14,6 +14,7 @@ import pytest
 import yaml
 
 from scripts.ci import check_unimported_handlers as gate
+from tests.ci.lint_jobs import lint_steps
 
 pytestmark = pytest.mark.unit
 ROOT = Path(__file__).resolve().parents[2]
@@ -176,18 +177,15 @@ def test_dynamic_import_gate_precommit_ci_wiring(tmp_path: Path) -> None:
             hook["files"], f"src/omnimarket/nodes/node_probe_{kind}/handlers/helper.py"
         )
     workflow = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
-    lint = workflow["jobs"]["lint"]
+    lint = lint_steps(workflow)
     step = next(
-        s
-        for s in lint["steps"]
-        if s.get("name") == "Transport imports (static and dynamic)"
+        s for s in lint if s.get("name") == "Transport imports (static and dynamic)"
     )
     assert step["run"] == hook["entry"]
     assert "if" not in step
     assert not step.get("continue-on-error")
     assert any(
-        s.get("run") == "uv run pytest tests/ci -q -k dynamic_import_gate"
-        for s in lint["steps"]
+        s.get("run") == "uv run pytest tests/ci -q -k dynamic_import_gate" for s in lint
     )
     path = _handler(
         tmp_path, "import importlib\nimportlib.import_module('psycopg2.sql')"
@@ -293,3 +291,20 @@ def test_dynamic_import_gate_metadata_cannot_widen_static_policy(
         "node_role: effect\ndependencies: ['redis>=5']\n"
     )
     assert gate.transport_import_main([str(path)]) == 1
+
+
+@pytest.mark.unit
+def test_transport_import_static_excludes_each_still_violate() -> None:
+    """An exclusion that no longer hides a banned import is stale and must be removed."""
+    from omnibase_core.validation.validator_transport_import import (
+        ValidatorTransportImport,
+    )
+
+    root = Path(__file__).resolve().parents[2]
+    validator = ValidatorTransportImport()
+    stale = [
+        rel
+        for rel in sorted(gate._STATIC_EXCLUDES)
+        if not validator.check_file(root / "src/omnimarket/nodes" / rel)
+    ]
+    assert stale == []

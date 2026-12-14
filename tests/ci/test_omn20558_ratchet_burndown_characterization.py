@@ -42,7 +42,15 @@ _WORKFLOWS: Final[Path] = _REPO_ROOT / ".github" / "workflows"
 # Golden updated for the hygiene caller pin in #3778, replay refs in #3756,
 # core guard in #3789, the hook push rehearsal caller in #4065, the reviewer eval
 # in #4090, the core full-suite reuse caller in #4138, and the first-party
-# dev-merge tags in OMN-17427, and the sibling-pin train workflow in OMN-21895.
+# dev-merge tags in OMN-17427, the sibling-pin train workflow in OMN-21895,
+# the prompt cost estimate contract workflow in OMN-22126, and the TruffleHog
+# digest pin and drift workflow in OMN-23008, and three ci.yml setup-uv uses replaced
+# in OMN-21968 (the census path installs uv from PyPI; its cache step uses actions/cache), the removal of
+# the omniclaude pin notice job (its app-token step) from runtime-rebuild-trigger.yml in OMN-23498,
+# and the rate-limit pin move (imperative-contract-guard and kb-doc-gate callers) in OMN-23542,
+# and the test-duration-record-freshness workflow (checkout and setup-uv v4) in OMN-23537,
+# and the reopen-dev action both release paths run (a setup-uv use in auto-tag-on-merge.yml),
+# and the omnimarket runtime image build-and-push workflow (build-and-push-omnimarket-runtime.yml, OMN-23563).
 _GOLDEN: Final[Path] = (
     Path(__file__).resolve().parent / "fixtures" / "omn20558_workflow_action_refs.json"
 )

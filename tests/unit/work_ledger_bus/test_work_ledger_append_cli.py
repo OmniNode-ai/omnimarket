@@ -374,10 +374,11 @@ def test_broker_attributed_cli_request_round_trips_through_host_and_local_append
     assert receipt["status"] == "accepted"
     assert receipt["principal"] == "operator"
     assert receipt["ledger_lines"] == [2]
-    assert (
-        ledger.read_text()
-        == "# Ledger\n" + rows.replace(" | req=", " | principal=operator | req=") + "\n"
+    # The append host stamps the requesting host's bus cell after the request cell (OMN-24205).
+    stamped = rows.replace(" | req=", " | principal=operator | req=").replace(
+        f" | req={request_id} | ", f" | req={request_id} | via=bus:test-host | "
     )
+    assert ledger.read_text() == "# Ledger\n" + stamped + "\n"
     before = ledger.read_bytes()
     second = CliRunner().invoke(work_ledger_group, argv, input=rows)
     assert second.exit_code == 0, second.output
@@ -525,8 +526,14 @@ def test_serve_resolves_writer_list_and_optional_operator(
     monkeypatch.delenv("ONEX_WORK_LEDGER_OPERATOR_PRINCIPAL")
     identities: list[tuple[tuple[str, ...], str | None]] = []
 
-    def handler(*args: object, **kwargs: object) -> HandlerWorkLedgerAppendEffect:
-        identities.append((kwargs["writer_principals"], kwargs["operator_principal"]))
+    def handler(
+        runner: object,
+        ledger: Path,
+        host_name: str,
+        writer_principals: tuple[str, ...],
+        operator_principal: str | None,
+    ) -> HandlerWorkLedgerAppendEffect:
+        identities.append((writer_principals, operator_principal))
         return HandlerWorkLedgerAppendEffect()
 
     class UnavailableBus:
@@ -539,7 +546,7 @@ def test_serve_resolves_writer_list_and_optional_operator(
     def unavailable(**kwargs: object) -> UnavailableBus:
         return UnavailableBus()
 
-    monkeypatch.setattr(cli, "HandlerWorkLedgerAppendEffect", handler)
+    monkeypatch.setattr(cli, "local_serve_handler", handler)
     monkeypatch.setattr(cli, "open_lab_run_bus", unavailable)
     result = CliRunner().invoke(
         work_ledger_group,

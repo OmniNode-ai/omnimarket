@@ -370,6 +370,50 @@ def test_readme_and_venv_verdict_reads(tmp_path: Path) -> None:
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize("query", ["Goal", "  ## gOaL  "])
+@pytest.mark.parametrize("exact_first", [False, True])
+def test_readme_prefers_exact_heading_over_substring(
+    tmp_path: Path, query: str, exact_first: bool
+) -> None:
+    ctx = _ctx(tmp_path)
+    exact = "## Goal\nexact body\n### Detail\nnested body\n"
+    longer = "## Goal history\nhistory body\n"
+    ctx.place("process_readme").write_text(
+        exact + longer if exact_first else longer + exact
+    )
+
+    section = _run("morning_readme", ctx, heading=query)
+
+    assert section["heading"] == "## Goal"
+    assert section["text"] == exact.rstrip("\n")
+    assert section["lines"] == 4
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "headings", [("## Goal history", "## Goal status"), ("## Goal", "### GOAL")]
+)
+def test_readme_refuses_ambiguous_headings(
+    tmp_path: Path, headings: tuple[str, str]
+) -> None:
+    ctx = _ctx(tmp_path)
+    ctx.place("process_readme").write_text(
+        f"{headings[0]}\nfirst body\n{headings[1]}\nsecond body\n"
+    )
+
+    with pytest.raises(MorningToolRefusalError, match="ambiguous heading"):
+        _run("morning_readme", ctx, heading="Goal")
+
+
+@pytest.mark.unit
+def test_readme_refuses_missing_heading(tmp_path: Path) -> None:
+    ctx = _ctx(tmp_path)
+
+    with pytest.raises(MorningToolRefusalError, match="no heading contains"):
+        _run("morning_readme", ctx, heading="Absent section")
+
+
+@pytest.mark.unit
 def test_claim_delegation_and_terminal_go_through_the_overlay_programs(
     tmp_path: Path,
 ) -> None:
@@ -698,7 +742,8 @@ def test_the_verifier_runs_only_on_a_closable_ticket_and_within_its_budget(
             "commands": {
                 **ctx.commands,
                 "dod_verify_command": [sys.executable, str(verifier)],
-            }
+            },
+            "facts": {"DOD_VERIFY_START_BUDGET_S": "540"},
         }
     )
     with pytest.raises(MorningToolRefusalError, match="open PR omnidemo#9"):
@@ -714,6 +759,81 @@ def test_the_verifier_runs_only_on_a_closable_ticket_and_within_its_budget(
     monkeypatch.setattr(effects, "DOD_VERIFY_BUDGET", 1)
     with pytest.raises(MorningToolRefusalError, match="budget"):
         _run("dod_verify", ctx, ticket="OMN-777")
+
+
+def _closable_ctx(
+    tmp_path: Path, verifier_body: str, *, budget: str | None
+) -> ModelMorningToolContext:
+    """A morning-triage context whose OMN-777 is merged, with the verifier program given."""
+    ctx = _ctx(tmp_path, "morning-triage")
+    verifier = _program(tmp_path / "dod.py", verifier_body)
+    state = cast(dict[str, Any], json.loads(ctx.place("pr_watcher_state").read_text()))
+    state["merges"]["omnidemo#11"] = {"title": "fix(OMN-777): done", "merged_at": "x"}
+    ctx.place("pr_watcher_state").write_text(json.dumps(state))
+    return ctx.model_copy(
+        update={
+            "commands": {
+                **ctx.commands,
+                "dod_verify_command": [sys.executable, str(verifier)],
+            },
+            "facts": {} if budget is None else {"DOD_VERIFY_START_BUDGET_S": budget},
+        }
+    )
+
+
+@pytest.mark.unit
+def test_a_missing_start_budget_fact_refuses_by_name_before_the_program_runs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ran = tmp_path / "ran.txt"
+    ctx = _closable_ctx(
+        tmp_path, f"open({str(ran)!r}, 'w').write('ran')\nprint('{{}}')", budget=None
+    )
+    # The run host's own environment must not stand in for the overlay fact.
+    monkeypatch.setenv("DOD_VERIFY_START_BUDGET_S", "540")
+    with pytest.raises(
+        MorningToolRefusalError, match="DOD_VERIFY_START_BUDGET_S"
+    ) as raised:
+        _run("dod_verify", ctx, ticket="OMN-777")
+    assert type(raised.value) is not MorningToolRefusalError
+    assert not ran.exists()
+    # a refusal spends none of the phase's verifier runs
+    assert not (ctx.state() / "dod-verify-morning-triage.count").exists()
+
+
+@pytest.mark.unit
+def test_a_declared_start_budget_fact_reaches_the_verifier_child_environment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen = tmp_path / "seen.txt"
+    ctx = _closable_ctx(
+        tmp_path,
+        "import os\n"
+        f"open({str(seen)!r}, 'w').write(os.environ.get('DOD_VERIFY_START_BUDGET_S', 'ABSENT'))\n"
+        "print('{}')",
+        budget="540",
+    )
+    monkeypatch.delenv("DOD_VERIFY_START_BUDGET_S", raising=False)
+    _run("dod_verify", ctx, ticket="OMN-777")
+    assert seen.read_text() == "540"
+
+
+@pytest.mark.unit
+def test_morning_run_with_the_declared_budget_shows_no_dispatch_budget_not_declared(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """AC3's hosted stand-in: the real budget reader, in the child the tool starts."""
+    out = tmp_path / "child-out.txt"
+    body = (
+        "from omnimarket.nodes.node_dod_verify.services.dispatch_budget import "
+        "start_budget_s\n"
+        "marker = 'DISPATCH_BUDGET_NOT_DECLARED' if start_budget_s() is None else 'declared'\n"
+        f"open({str(out)!r}, 'w').write(marker)\n"
+        "print('{}')"
+    )
+    monkeypatch.delenv("DOD_VERIFY_START_BUDGET_S", raising=False)
+    _run("dod_verify", _closable_ctx(tmp_path, body, budget="540"), ticket="OMN-777")
+    assert out.read_text() == "declared"
 
 
 @pytest.mark.unit
