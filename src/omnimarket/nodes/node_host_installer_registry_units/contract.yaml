@@ -923,6 +923,27 @@ units:
       # The tenant commands also read the workspace root, to find the lane declaration they dial the bus from (OMN-26464).
       OMNIBASE_PATH: "{registry_root}"
     state_directory: .onex_state/dev-host-config
+  # OMN-25549: the cloud ingest door answered 401 only on plain http at the dev runtime port, because no declared step put an HTTPS
+  # front on it and the host's other tailscale serve fronts were hand commands. This unit declares them. The door's front is scoped
+  # to the door's mount path and proxies to the runtime's local mount path, never the root, so the runtime's health and admin routes
+  # stay unexposed (`scoped: true` refuses a root path; `upstream_port` names the runtime's loopback port, and the target is that port plus the same path). The principal issuer's front rides in the same declaration; its loopback
+  # upstream is host data the request supplies (`--serve-upstream principal-issuer=<url>`), not a contract literal. An install applies
+  # only the fronts `tailscale serve status --json` lacks and reads them back; `--status` is the drift reading. Dev and lab hosts only.
+  cloud-ingest-https-front:
+    platform: any
+    kind: tailnet_serve_fronts
+    label: cloud-ingest-https-front
+    serve_argv: [tailscale]
+    fronts:
+      - name: batch-ingest-door
+        https_port: 443
+        set_path: /v1/gateway/batch-ingest
+        scoped: true
+        upstream_port: 8085
+      - name: principal-issuer
+        https_port: 8443
+        target_input: principal-issuer
+    state_directory: .onex_state/cloud-ingest-https-front
   # OMN-26553: the lab alarm's two condition schedules, declared in the lab alarm overlay (condition_schedules) and rendered by the
   # node's own `schedule install --condition <verb>`, ran nowhere: no installer installed them. A node_schedule unit hands the
   # render, the load and the removal to that scheduler for the host the request names (--host-name), so the label, the interval and
