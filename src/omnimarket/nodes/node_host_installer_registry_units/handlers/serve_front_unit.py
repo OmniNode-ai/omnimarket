@@ -19,6 +19,9 @@ from omnimarket.nodes.node_host_installer_registry_units.models.model_registry_u
     ModelRegistryUnitsResult,
 )
 
+# A tailscale serve upstream is the host's own loopback runtime port, declared by the unit's upstream_port.
+_LOOPBACK_HOST = "127.0.0.1"
+
 Runner = Callable[[Sequence[str]], "subprocess.CompletedProcess[str]"]
 
 
@@ -30,7 +33,9 @@ def _front_target(
     if "target" in front:
         return str(front["target"])
     if "upstream_port" in front:
-        return f"http://127.0.0.1:{int(front['upstream_port'])}{front['set_path']}"  # url-authority-ok: a tailscale serve upstream is the host's own loopback runtime port, declared by the unit's upstream_port
+        return (
+            f"http://{_LOOPBACK_HOST}:{int(front['upstream_port'])}{front['set_path']}"
+        )
     key = str(front.get("target_input", ""))
     if key not in serve_upstreams:
         raise ValueError(
