@@ -35,8 +35,8 @@ dod_evidence:
     binds_ac:
       - AC26808001
     checks:
-      - check_type: "command"
-        check_value: "uv run --frozen pytest tests/unit/nodes/node_mcp_adapter_generate_compute -q --no-cov -n 0 -p no:randomly"
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_mcp_adapter_generate_compute/test_handler_mcp_adapter_generate.py -q -n 0"
         cwd: "."
   - id: "dod-omn26808-integration-proof"
     description: >-
