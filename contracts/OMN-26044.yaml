@@ -19,6 +19,8 @@ requirements:
         statement: "AC4: no probe clause is dropped and the probe is not edited -- falsifier: the PR diff touches a probe or driver file, or removes an option instead of its OMNI_HOME binding and wording"
       - id: AC5
         statement: "AC5: the probe's own grading functions read parameter_audit true and the other three clauses true against a clean install of this branch -- falsifier: any of the four clauses reads false against the branch install"
+      - id: AC8
+        statement: "AC8: an OmniNode API key is a complete sign-in when the sign-in contract's require_browser_login flag is false (its default): onex login signs in headless from stdin or the key variable and never opens a browser, and the launcher and the TUI gate are met by a key; with the flag true the browser path is unchanged -- falsifier: with the flag false, onex login with a valid key opens a browser or exits 1 with \"Sign in first: run onex login.\", or with the flag true a key alone passes the launcher"
 evidence_requirements:
   - kind: tests
     description: The customer-surface test fails at origin/dev and passes at the pushed head.
@@ -161,8 +163,9 @@ dod_evidence:
         retired_by: "close26044-37000"
         retired_at: "2026-11-25T23:55:00Z"
   - id: dod-omn26044-no-browser-flag-tests
-    description: "The API-key sign-in change (flag require_browser_login, default false in the sign-in contract): headless login from stdin and from the key variable, refused key not stored, launcher and gate met by a key, flag true keeps the browser path, no code literal decides the flag. Binds no acceptance criterion of the ticket; the change proves none of AC1 to AC5."
+    description: "AC8: the API-key sign-in change (flag require_browser_login, default false in the sign-in contract): headless login from stdin and from the key variable, refused key not stored, launcher and gate met by a key, flag true keeps the browser path, no code literal decides the flag. The tests import the new key sign-in handler, so they fail at the merge base."
     source: manual
+    binds_ac: [AC8]
     checks:
       - check_type: command
         check_value: uv run pytest tests/nodes/node_onex_sign_in_effect/test_no_browser_login_flag_omn26044.py tests/nodes/node_onex_sign_in_effect/test_launcher_sign_in_a8_omn25070.py -q --no-cov -n 0 -p no:randomly
