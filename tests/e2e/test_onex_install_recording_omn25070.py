@@ -20,7 +20,8 @@ driver, in the installed Python), types ``/update`` and presses Enter, answers
 Failure modes each assertion catches: an install line that exits non-zero, an
 installed onex that cannot print its version, a test sign-in that could not be
 stored (every later step would then only show the refusal), a TUI whose
-``/update`` cannot start or writes no answer, a ``--dry-run``
+``/update`` cannot start or writes something other than one of its own
+answers, a ``--dry-run``
 that removed onex, and a second install that fails after an uninstall. The
 result file is written before any assertion, so a red run still leaves its
 record.
@@ -34,6 +35,7 @@ from __future__ import annotations
 import json
 import os
 import platform
+import re
 import subprocess
 import time
 from pathlib import Path
@@ -41,6 +43,15 @@ from pathlib import Path
 import pytest
 
 DEFAULT_INSTALL_URL = "https://dev.omninode.ai/install.sh"
+
+# /update's own answers for an onex the installer put in place (tui_design.yaml:
+# update_current, update_ahead, update_installed); anything else, such as an
+# error or "not installed by the onex installer", fails the step.
+_UPDATE_ANSWER = re.compile(
+    r"^(Version \S+ already installed"
+    r"|onex \S+ is newer than \S+; nothing was changed\."
+    r"|Installed version: onex \S+\.)$"
+)
 
 # Saves a test sign-in, valid for an hour, with the installed onex's own store,
 # the way onex login saves one. It runs in the installed Python because the
@@ -302,6 +313,8 @@ def test_install_recording_ac35(tmp_path: Path) -> None:
         "store_test_sign_in"
     ]["stderr"]
     assert tui_update["returncode"] == 0, (tui_update["stdout"], tui_update["stderr"])
+    wrote = json.loads(str(tui_update["stdout"]).strip().splitlines()[-1])["wrote"]
+    assert any(_UPDATE_ANSWER.match(line) for line in wrote[1:]), wrote
     assert kept_by_dry_run, "onex uninstall --dry-run removed onex"
     assert by_name["install_again"]["returncode"] == 0, by_name["install_again"][
         "stderr"

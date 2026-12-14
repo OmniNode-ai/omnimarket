@@ -11,12 +11,14 @@ exiting 0, with the time of each step recorded.
 Failure modes each check catches: a platform with fewer than three runs (the merge
 base has none); a run that skipped a step, including /update; a step that failed
 or timed out; a --dry-run that removed onex; a step with no recorded time; a Mac
-fresh install that took 90 seconds or more.
+fresh install that took 90 seconds or more; a /update that wrote something other
+than one of its own answers (an error, or "not installed by the onex installer").
 """
 
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -45,6 +47,14 @@ STEPS = (
 )
 RUNS_PER_PLATFORM = 3
 MAC_INSTALL_LIMIT_SECONDS = 90.0
+# /update's own answers for an onex the installer put in place (tui_design.yaml:
+# update_current, update_ahead, update_installed); an error or "not installed by
+# the onex installer" is not one of them.
+UPDATE_ANSWER = re.compile(
+    r"^(Version \S+ already installed"
+    r"|onex \S+ is newer than \S+; nothing was changed\."
+    r"|Installed version: onex \S+\.)$"
+)
 
 
 def _records() -> list[dict[str, Any]]:
@@ -78,6 +88,11 @@ def test_every_run_goes_through_every_step_and_each_exits_zero() -> None:
         assert record["dry_run_left_onex_in_place"], (
             "onex uninstall --dry-run removed onex"
         )
+        total = sum(float(s["seconds"]) for s in steps)
+        assert abs(record["total_seconds"] - total) < 0.01, (
+            record["total_seconds"],
+            total,
+        )
 
 
 def test_each_mac_fresh_install_takes_under_90_seconds() -> None:
@@ -93,4 +108,4 @@ def test_the_tui_update_step_answered() -> None:
         step = next(s for s in record["steps"] if s["name"] == "onex_tui_update")
         answer = json.loads(step["stdout"].strip().splitlines()[-1])
         assert answer["wrote"][0].endswith("/update"), answer
-        assert len(answer["wrote"]) > 1, answer
+        assert any(UPDATE_ANSWER.match(line) for line in answer["wrote"][1:]), answer
