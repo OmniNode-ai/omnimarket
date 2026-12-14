@@ -39,7 +39,7 @@ class Broker:
         self.held = {TopicPartition(*k): v for k, v in held.items()}
         self.opened = 0
         self.closed = 0
-        self.asked_by_name: list[str] = []
+        self.asked_by_name: set[str] = set()
         self.silent = False
         self.down = False
 
@@ -51,6 +51,8 @@ class Consumer:
     def __init__(self, broker: Broker) -> None:
         self.broker = broker
         self.at: dict[TopicPartition, int] = {}
+        self.assigned: set[str] = set()
+        self.known: set[str] = set()
 
     async def start(self) -> None:
         self.broker.opened += 1
@@ -64,11 +66,15 @@ class Consumer:
         return {tp.topic for tp in self.broker.held}
 
     def partitions_for_topic(self, topic: str) -> set[int] | None:
-        self.broker.asked_by_name.append(topic)
-        return {tp.partition for tp in self.broker.held if tp.topic == topic} or None
+        # aiokafka knows a topic only once it is assigned and that metadata has arrived; topics() teaches it nothing.
+        if topic not in self.known:
+            return None
+        return {tp.partition for tp in self.broker.held if tp.topic == topic}
 
     def assign(self, partitions: list[TopicPartition]) -> None:
         assert partitions
+        self.assigned = {tp.topic for tp in partitions}
+        self.broker.asked_by_name.update(self.assigned)
         self.at = {}
 
     def seek(self, partition: TopicPartition, offset: int) -> None:
@@ -81,6 +87,7 @@ class Consumer:
         return {tp: self.broker.held[tp][0] for tp in tps}
 
     async def end_offsets(self, tps: list[TopicPartition]) -> Any:
+        self.known |= self.assigned
         return {
             tp: self.broker.held[tp][0] + len(self.broker.held[tp][1]) for tp in tps
         }
@@ -157,7 +164,7 @@ async def test_an_absent_topic_is_empty_is_never_asked_for_by_name_and_serves_th
 ):
     broker = Broker({("t", 0): (0, [b"a"])})
     assert await _read(broker, topics=("absent", "t")) == [(0, 0, b"a")]
-    assert broker.asked_by_name == ["t"]
+    assert broker.asked_by_name == {"t"}
     reader = KafkaBusRecordReader(Broker({}).consumer)
     async with reader.open(("absent",), ()) as session:
         assert await session.poll(max_records=1, wait_s=0.01) == ()

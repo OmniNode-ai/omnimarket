@@ -174,19 +174,33 @@ class KafkaBusRecordReader:
         self, consumer: ProtocolOffsetConsumer, topics: tuple[str, ...]
     ) -> list[TopicPartition]:
         # The full listing, never a lookup by name: asking a broker for a topic it does not hold can create it.
-        held = await consumer.topics()
-        found: list[TopicPartition] = []
+        listed = await consumer.topics()
+        held: list[str] = []
         for topic in topics:
             physical = apply_topic_namespace(topic)
-            if physical in held:
-                numbers = sorted(consumer.partitions_for_topic(physical) or ())
-                found.extend(TopicPartition(physical, number) for number in numbers)
+            if physical in listed:
+                held.append(physical)
             elif topic not in self._reported_absent:
                 self._reported_absent.add(topic)
                 logger.warning(
                     "bus read: topic %s is not on the broker, or this login may not see it; it reads as empty",
                     topic,
                 )
+        if not held:
+            return []
+        # The listing is not kept by the client. It learns a topic's partitions once one is assigned, and an offset
+        # read of that one returns only after it has; every topic has a partition 0.
+        firsts = [TopicPartition(physical, 0) for physical in held]
+        consumer.assign(firsts)
+        await consumer.end_offsets(firsts)
+        found: list[TopicPartition] = []
+        for physical in held:
+            numbers = consumer.partitions_for_topic(physical)
+            if not numbers:
+                raise BusReadUnavailableError(
+                    f"the partitions of {physical} are unknown"
+                )
+            found.extend(TopicPartition(physical, number) for number in sorted(numbers))
         return found
 
     @asynccontextmanager
