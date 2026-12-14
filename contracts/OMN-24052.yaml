@@ -2,6 +2,7 @@ schema_version: 1.0.0
 ticket_id: OMN-24052
 title: The settings store projection runs in the shared services and reads and writes the main broker
 summary: The overlay store reader node_overlay_store_read_effect read the projection's snapshot topic from the one broker its overlay names, while the projection node now runs in the dev runtime, which listens on the dev broker only. The reader overlay gains an optional snapshot_bus_lane that names the lane the snapshot is read from; the reader's own readings, fleet record and fleet projection stay on the broker the overlay names today, where the floor reads them. Without the key the reader behaves exactly as before, and the key is refused for a backend with no bus. The overlay with the values, the loader's move to the dev lane and the broker rows for the lab host logins are a separate pull request in the overlays repository, held as a draft until this code is on dev.
+delivers: []
 is_seam_ticket: true
 interface_change: true
 interfaces_touched:
@@ -217,6 +218,12 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/unit/nodes/node_overlay_setting_set/test_setting_set_delegation_routing.py -q -n 0 --no-cov -p no:cacheprovider
     cwd: .
+- id: dod-omn24052-hardcoded-config-shrink-only-baseline
+  description: 'The hard-coded configuration check runs in omnimarket against a shrink-only baseline (RULING 2026-12-06T16:52:10Z, enforced by RULING 2026-12-11T22:33:08Z): a new hard-coded entry is refused, a baseline entry the base did not carry is refused, a removal is allowed, the CI pin equals the pre-commit rev, and the check is a CI Summary context with a producer and a merge-queue shim. It binds no criterion of this ticket.'
+  source: manual
+  checks:
+  - check_type: command
+    check_value: uv run pytest tests/ci/test_hardcoded_config_shrink_only_baseline.py -q -n 0 --no-cov -p no:cacheprovider
 - id: dod-omn24052-retire-ac6-to-ac13
   description: 'Hosted shape test: the contract reads no criteria drift against the five criteria the live ticket carries (AC1 to AC5), each claim of the deleted AC6 to AC13 is retired by entry, and the test fails when a deleted label has no entry. It binds no criterion; the checks of the retired items still run.'
   source: manual

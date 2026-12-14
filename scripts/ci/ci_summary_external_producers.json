@@ -28,6 +28,13 @@
     ],
     "push_branches": []
   },
+  "hardcoded-model-config / hardcoded-model-config": {
+    "workflow": "hardcoded-model-config.yml",
+    "events": [
+      "pull_request"
+    ],
+    "push_branches": []
+  },
   "Canonical Inference Gate": {
     "workflow": "canonical-inference-gate.yml",
     "events": [

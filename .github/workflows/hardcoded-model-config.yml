@@ -1,0 +1,36 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+#
+# OMN-24052: omnimarket runs the hard-coded configuration check the other
+# repositories run (operator RULING 2026-12-06T16:52:10Z, enforced by RULING
+# 2026-12-11T22:33:08Z). The check is omnibase_core's
+# check-hardcoded-model-config-compute, hosted here as a reusable workflow.
+#
+# Shrink-only baseline: config/hardcoded_model_config_baseline.yaml records
+# the findings present on the day the check was wired. A finding the baseline
+# does not cover fails, and a pull request whose baseline carries an entry its
+# base did not fails (--base). Entries may be removed; the count only falls.
+# There is no suppression marker, no skip input and no advisory mode.
+#
+# core_ref must equal the `rev:` of the check-hardcoded-model-config-compute
+# hook in .pre-commit-config.yaml (tests/ci/test_hardcoded_config_shrink_only_baseline.py).
+
+name: Hardcoded Model Config
+
+on:
+  pull_request:
+    branches: [dev]
+
+permissions:
+  contents: read
+
+# OMN-19644: cancel only superseded pull request runs.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  hardcoded-model-config:
+    uses: ./.github/workflows/hardcoded-model-config-reusable.yml
+    with:
+      core_ref: 8dc4baccc994062741f0831217c889b370c3c274

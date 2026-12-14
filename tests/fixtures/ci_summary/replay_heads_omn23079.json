@@ -7,7 +7,7 @@
     {
       "pr": 5375,
       "sha": "0b0c45e11276ab22ac5d8c90a83d50783d73e2c6",
-      "verdicts": {"pull_request:": {"exit": 0, "layers": [0, 0, 0], "report_sha256": "da1abbb62a2128c627ed9dbe553d8c21e9604450d40863b50a9b7b327e45a7ef"}, "merge_group:": {"exit": 0, "layers": [0, 0, 0], "report_sha256": "286ccd644874c15cced1cc041690addfda340bb089023edb1fd8ff5549e9371f"}, "push:dev": {"exit": 1, "layers": [1, 0, 0], "report_sha256": "12bbd5b948b501b5fdd556c224499a0d78f3e3c65969bbcb7bb90446e1d97539"}},
+      "verdicts": {"pull_request:": {"exit": 0, "layers": [0, 0, 0], "report_sha256": "b497a464f88a6dfe32de60125e9abdbd5c1bdf6aa3fbb8a441befc5586472991"}, "merge_group:": {"exit": 0, "layers": [0, 0, 0], "report_sha256": "0676d905f48fe3317b323b853bd6e8fe8ff1994aaa9c02b62412a505a11aac6c"}, "push:dev": {"exit": 1, "layers": [1, 0, 0], "report_sha256": "39570eed089a89c9acc653a6c4549a280e17aa15a16834179117033e1853535b"}},
       "check_runs": [
         {"name": "Latest Core Smoke", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T02:21:18Z", "started_at": "2026-11-08T02:21:18Z", "id": 128699999001},
         {"name": "Installed Wheel Imports", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T02:21:18Z", "started_at": "2026-11-08T02:21:18Z", "id": 128699999100},
@@ -22,6 +22,7 @@
         {"name": "CI Summary", "status": "in_progress", "conclusion": null, "completed_at": "2026-11-08T02:21:22Z", "started_at": "2026-11-08T02:21:22Z", "id": 128601455496},
         {"name": "Canonical File Shape (OMN-20304)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T02:22:03Z", "started_at": "2026-11-08T02:22:03Z", "id": 128601455627},
         {"name": "Canonical Inference Gate", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T02:22:56Z", "started_at": "2026-11-08T02:22:56Z", "id": 128601450472},
+        {"name": "hardcoded-model-config / hardcoded-model-config", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T02:22:56Z", "started_at": "2026-11-08T02:22:56Z", "id": 128601450999},
         {"name": "CodeQL", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T02:38:29Z", "started_at": "2026-11-08T02:38:29Z", "id": 128605167195},
         {"name": "CodeQL Security Analysis (python)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T02:38:35Z", "started_at": "2026-11-08T02:38:35Z", "id": 128601451308},
         {"name": "Compliance Sweep", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T02:24:24Z", "started_at": "2026-11-08T02:24:24Z", "id": 128601996608},
@@ -174,7 +175,7 @@
     {
       "pr": 5382,
       "sha": "808536f285661b93bf3604681e0a282d550aa160",
-      "verdicts": {"pull_request:": {"exit": 2, "layers": [2, 2, 0], "report_sha256": "8ec3f859a30d70554019b4732b2c9fc86891ba05af5dae03f9affa102d55f83d"}, "merge_group:": {"exit": 2, "layers": [2, 2, 0], "report_sha256": "3c26debd25f0d2a6c1cf56918e4bee901a75a10ed2283b8c3a217f06bf032053"}, "push:dev": {"exit": 1, "layers": [1, 2, 0], "report_sha256": "71194f0654afd4c2f480b1801a9f42d15af474c1b5fd00d1a4416572bbebfc1b"}},
+      "verdicts": {"pull_request:": {"exit": 2, "layers": [2, 2, 0], "report_sha256": "82b6cfc99afba7072d3dfd390c23c41f069561aaddd4bcb8edf54b50a19fd92c"}, "merge_group:": {"exit": 2, "layers": [2, 2, 0], "report_sha256": "34f6e81032b7589a4841ee7a5e610738470d04604d3a5f221f83d10bdd85f894"}, "push:dev": {"exit": 1, "layers": [1, 2, 0], "report_sha256": "4d5e9047a45d989fe418a8f64aa7a902113c71bc7e798240a1fb6cde9f8be378"}},
       "check_runs": [
         {"name": "Latest Core Smoke", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:51:48Z", "started_at": "2026-11-08T04:51:48Z", "id": 128699999002},
         {"name": "Installed Wheel Imports", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:51:48Z", "started_at": "2026-11-08T04:51:48Z", "id": 128699999101},
@@ -188,6 +189,7 @@
         {"name": "CI Summary", "status": "in_progress", "conclusion": null, "completed_at": "2026-11-08T04:52:43Z", "started_at": "2026-11-08T04:52:43Z", "id": 128632595858},
         {"name": "Canonical File Shape (OMN-20304)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:53:33Z", "started_at": "2026-11-08T04:53:33Z", "id": 128632595915},
         {"name": "Canonical Inference Gate", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:52:52Z", "started_at": "2026-11-08T04:52:52Z", "id": 128632427973},
+        {"name": "hardcoded-model-config / hardcoded-model-config", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T02:22:56Z", "started_at": "2026-11-08T02:22:56Z", "id": 128601450999},
         {"name": "CodeQL Security Analysis (python)", "status": "in_progress", "conclusion": null, "completed_at": "2026-11-08T04:51:52Z", "started_at": "2026-11-08T04:51:52Z", "id": 128632427712},
         {"name": "Customer Path Boundary (OMN-18012)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:54:08Z", "started_at": "2026-11-08T04:54:08Z", "id": 128632595937},
         {"name": "Dep Provenance Gate", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:52:22Z", "started_at": "2026-11-08T04:52:22Z", "id": 128632428228},
@@ -286,7 +288,7 @@
     {
       "pr": 5383,
       "sha": "f0ff9238311b32bdc791e7b50cc4ae601507f927",
-      "verdicts": {"pull_request:": {"exit": 2, "layers": [2, 2, 0], "report_sha256": "bcac2c129d97227daa436e60fd360de6b2a98e09536ee24d4e20e94633aa1a89"}, "merge_group:": {"exit": 2, "layers": [2, 2, 0], "report_sha256": "02144241e49e13343dd52387ac336e56400aea87fad9143ccea153cc1942338a"}, "push:dev": {"exit": 1, "layers": [1, 0, 0], "report_sha256": "606ff372d6caed368e1272bae787cfa1ba09e7299e20d82280cbb69b8ab9cfa7"}},
+      "verdicts": {"pull_request:": {"exit": 2, "layers": [2, 2, 0], "report_sha256": "690b56d659b0237d0fd79bbb3615d27037195143ee95052b146c07dcf2a55dff"}, "merge_group:": {"exit": 2, "layers": [2, 2, 0], "report_sha256": "ee9bfd33cbe48c402c12a865546a652d65b6db2429da639d6c2203d955bd6fb3"}, "push:dev": {"exit": 1, "layers": [1, 0, 0], "report_sha256": "e6416b2ebf0cc6b28bf963eda450e2847ffa2cc6f1609c9ba833b0f86b3a1c26"}},
       "check_runs": [
         {"name": "Latest Core Smoke", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:45:43Z", "started_at": "2026-11-08T04:45:43Z", "id": 128699999003},
         {"name": "Installed Wheel Imports", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:45:43Z", "started_at": "2026-11-08T04:45:43Z", "id": 128699999102},
@@ -301,6 +303,7 @@
         {"name": "CI Summary", "status": "in_progress", "conclusion": null, "completed_at": "2026-11-08T04:45:47Z", "started_at": "2026-11-08T04:45:47Z", "id": 128631229140},
         {"name": "Canonical File Shape (OMN-20304)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:46:35Z", "started_at": "2026-11-08T04:46:35Z", "id": 128631229192},
         {"name": "Canonical Inference Gate", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:47:10Z", "started_at": "2026-11-08T04:47:10Z", "id": 128631227678},
+        {"name": "hardcoded-model-config / hardcoded-model-config", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T02:22:56Z", "started_at": "2026-11-08T02:22:56Z", "id": 128601450999},
         {"name": "CodeQL Security Analysis (python)", "status": "in_progress", "conclusion": null, "completed_at": "2026-11-08T04:45:47Z", "started_at": "2026-11-08T04:45:47Z", "id": 128631227573},
         {"name": "Compliance Sweep", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:48:21Z", "started_at": "2026-11-08T04:48:21Z", "id": 128631545702},
         {"name": "Contract Compliance Check", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:47:40Z", "started_at": "2026-11-08T04:47:40Z", "id": 128631545756},
@@ -428,7 +431,7 @@
     {
       "pr": 5384,
       "sha": "6a0dde94e04bedeeec651f9a2f152b51e58f2cb7",
-      "verdicts": {"pull_request:": {"exit": 2, "layers": [2, 2, 0], "report_sha256": "ca92ec78419591d5876fdd3272d60d536be59fefce5f017b22161b19fe677ac8"}, "merge_group:": {"exit": 2, "layers": [2, 2, 0], "report_sha256": "dda06021ff599d4ae98370d779261b5f780f14775cecb867d91128117ce07b6a"}, "push:dev": {"exit": 2, "layers": [2, 2, 0], "report_sha256": "c7eeacf7f400ef977d1aa9eab14d4ff14120cc37472c18375af880ddd291b96e"}},
+      "verdicts": {"pull_request:": {"exit": 2, "layers": [2, 2, 0], "report_sha256": "9a4a7722a80be5da68bf0b71bef75a9f530844bc141bd84870ca4f17d56b0aca"}, "merge_group:": {"exit": 2, "layers": [2, 2, 0], "report_sha256": "a4123e3684b49615e093d238e1fb26eeb0e2e881aeb926bc475c2a801dc714f6"}, "push:dev": {"exit": 2, "layers": [2, 2, 0], "report_sha256": "fbf2942ea76a0fb98ec158f335fe577d60697daad36a5b581a48475d5f2d360e"}},
       "check_runs": [
         {"name": "Latest Core Smoke", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:53:03Z", "started_at": "2026-11-08T04:53:03Z", "id": 128699999004},
         {"name": "Installed Wheel Imports", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:53:03Z", "started_at": "2026-11-08T04:53:03Z", "id": 128699999103},
@@ -439,6 +442,7 @@
         {"name": "Bus Model Seam Gate (OMN-23995)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:53:26Z", "started_at": "2026-11-08T04:53:26Z", "id": 128632692281},
         {"name": "CI Naming Convention", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:53:14Z", "started_at": "2026-11-08T04:53:14Z", "id": 128632667080},
         {"name": "Canonical Inference Gate", "status": "in_progress", "conclusion": null, "completed_at": "2026-11-08T04:53:05Z", "started_at": "2026-11-08T04:53:05Z", "id": 128632666931},
+        {"name": "hardcoded-model-config / hardcoded-model-config", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T02:22:56Z", "started_at": "2026-11-08T02:22:56Z", "id": 128601450999},
         {"name": "CodeQL Security Analysis (python)", "status": "in_progress", "conclusion": null, "completed_at": "2026-11-08T04:53:06Z", "started_at": "2026-11-08T04:53:06Z", "id": 128632667327},
         {"name": "Dep Provenance Gate", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:53:27Z", "started_at": "2026-11-08T04:53:27Z", "id": 128632667881},
         {"name": "Dependency Security Scan", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:53:41Z", "started_at": "2026-11-08T04:53:41Z", "id": 128632667563},
@@ -516,7 +520,7 @@
     {
       "pr": 5385,
       "sha": "bb637ecedd986e136442d0112323b1bce505432a",
-      "verdicts": {"pull_request:": {"exit": 2, "layers": [2, 2, 0], "report_sha256": "1f93ce18da3f2221798c1a53b5c8f6c1c9f0a18846473965819a80c03194c2ba"}, "merge_group:": {"exit": 2, "layers": [2, 2, 0], "report_sha256": "57e6a26c0804c43fa13598df871fedbd844a3b65dab1bc88b7f8bede69dc8f99"}, "push:dev": {"exit": 1, "layers": [1, 0, 0], "report_sha256": "f78ff427594132959cf26d58142929241b19ce2dbcf566bf67669e7051ad3d89"}},
+      "verdicts": {"pull_request:": {"exit": 2, "layers": [2, 2, 0], "report_sha256": "50a8e81db7ed69c2375088ea08e8aeb65480dbe51624aae240ce68a507d50920"}, "merge_group:": {"exit": 2, "layers": [2, 2, 0], "report_sha256": "4cfab7fcd74f90105da1c88dc91170d01ee7cc1b2c8339c2987eabb50c8949fb"}, "push:dev": {"exit": 1, "layers": [1, 0, 0], "report_sha256": "d7a46c61fd45bcfc18902621b36344804a9636c4fd2f75b7aac705334cf14d02"}},
       "check_runs": [
         {"name": "Latest Core Smoke", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:47:16Z", "started_at": "2026-11-08T04:47:16Z", "id": 128699999005},
         {"name": "Installed Wheel Imports", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:47:16Z", "started_at": "2026-11-08T04:47:16Z", "id": 128699999104},
@@ -531,6 +535,7 @@
         {"name": "CI Summary", "status": "in_progress", "conclusion": null, "completed_at": "2026-11-08T04:48:09Z", "started_at": "2026-11-08T04:48:09Z", "id": 128631702622},
         {"name": "Canonical File Shape (OMN-20304)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:48:57Z", "started_at": "2026-11-08T04:48:57Z", "id": 128631702665},
         {"name": "Canonical Inference Gate", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:48:41Z", "started_at": "2026-11-08T04:48:41Z", "id": 128631539427},
+        {"name": "hardcoded-model-config / hardcoded-model-config", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T02:22:56Z", "started_at": "2026-11-08T02:22:56Z", "id": 128601450999},
         {"name": "CodeQL Security Analysis (python)", "status": "in_progress", "conclusion": null, "completed_at": "2026-11-08T04:47:20Z", "started_at": "2026-11-08T04:47:20Z", "id": 128631539749},
         {"name": "Compliance Sweep", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:50:27Z", "started_at": "2026-11-08T04:50:27Z", "id": 128632031874},
         {"name": "Contract Compliance Check", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:50:10Z", "started_at": "2026-11-08T04:50:10Z", "id": 128632031912},
@@ -677,7 +682,7 @@
     {
       "pr": 5386,
       "sha": "afcf58c713b910e950c14d4669b80d46011eeace",
-      "verdicts": {"pull_request:": {"exit": 1, "layers": [1, 0, 0], "report_sha256": "47a3af5fa2e312ce25697b4166eb0e872e83f617c8e093a197b7be139dced019"}, "merge_group:": {"exit": 1, "layers": [1, 0, 0], "report_sha256": "35609ef30cf804ea9568e6b1ccee56c3ff686503bd3c3c2cf23d4273254ee8dc"}, "push:dev": {"exit": 1, "layers": [1, 0, 0], "report_sha256": "7a07c9166f9525ba5205ce5d01a15b93b41519304448b4f46067ef2596ac89d5"}},
+      "verdicts": {"pull_request:": {"exit": 1, "layers": [1, 0, 0], "report_sha256": "bf317e7fc516566c663d247a3761e419bf5a5432131e58f6b2c7127063367c6c"}, "merge_group:": {"exit": 1, "layers": [1, 0, 0], "report_sha256": "1690bbc6414343e4c334c48450a65e518724465ec636b4b4ae21db7559fcb099"}, "push:dev": {"exit": 1, "layers": [1, 0, 0], "report_sha256": "2468f8cc5b11dea4e09d90510d99b020d1bae0b7f46489d5e1e2676b5478762f"}},
       "check_runs": [
         {"name": "Latest Core Smoke", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T03:46:22Z", "started_at": "2026-11-08T03:46:22Z", "id": 128699999006},
         {"name": "Installed Wheel Imports", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T03:46:22Z", "started_at": "2026-11-08T03:46:22Z", "id": 128699999105},
@@ -692,6 +697,7 @@
         {"name": "CI Summary", "status": "completed", "conclusion": "failure", "completed_at": "2026-11-08T03:46:37Z", "started_at": "2026-11-08T03:46:37Z", "id": 128619274097},
         {"name": "Canonical File Shape (OMN-20304)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T03:47:19Z", "started_at": "2026-11-08T03:47:19Z", "id": 128619274157},
         {"name": "Canonical Inference Gate", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T03:47:45Z", "started_at": "2026-11-08T03:47:45Z", "id": 128619273085},
+        {"name": "hardcoded-model-config / hardcoded-model-config", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T02:22:56Z", "started_at": "2026-11-08T02:22:56Z", "id": 128601450999},
         {"name": "CodeQL", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:03:44Z", "started_at": "2026-11-08T04:03:44Z", "id": 128622672993},
         {"name": "CodeQL Security Analysis (python)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:03:50Z", "started_at": "2026-11-08T04:03:50Z", "id": 128619273058},
         {"name": "Compliance Sweep", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T03:49:13Z", "started_at": "2026-11-08T03:49:13Z", "id": 128619656317},
@@ -843,7 +849,7 @@
     {
       "pr": 5387,
       "sha": "3089a0191b93e6e73129090a539051d3f1893382",
-      "verdicts": {"pull_request:": {"exit": 1, "layers": [1, 1, 0], "report_sha256": "2fbda25a52522b1cc095218adde48b729b31515c54393923ed0d8a0120253b84"}, "merge_group:": {"exit": 1, "layers": [1, 1, 0], "report_sha256": "00aa8ac8c0541837daf83f3e31af497f8ea8d47338ac9b9c3bd7a4b5a3983bc3"}, "push:dev": {"exit": 1, "layers": [1, 0, 0], "report_sha256": "6a3482663f65a37b5b6d9e2d2217daa6f5f6c87ddb7338aadf770d2e389ac02c"}},
+      "verdicts": {"pull_request:": {"exit": 1, "layers": [1, 1, 0], "report_sha256": "448ed6e973fd5a3c64c905062e9bdec648917b9c9c27cbed01004ec92d290e51"}, "merge_group:": {"exit": 1, "layers": [1, 1, 0], "report_sha256": "b65700e675cd7445287bab98c1ce2a84cb0bc88b6011f2f266a7ada447d2f53a"}, "push:dev": {"exit": 1, "layers": [1, 0, 0], "report_sha256": "76af21766a3e7b1a38a1b7ec57b45b746a3d29f0a18a14d9acc0be20950ee85b"}},
       "check_runs": [
         {"name": "Latest Core Smoke", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T03:53:39Z", "started_at": "2026-11-08T03:53:39Z", "id": 128699999007},
         {"name": "Installed Wheel Imports", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T03:53:39Z", "started_at": "2026-11-08T03:53:39Z", "id": 128699999106},
@@ -858,6 +864,7 @@
         {"name": "CI Summary", "status": "completed", "conclusion": "failure", "completed_at": "2026-11-08T04:14:16Z", "started_at": "2026-11-08T04:14:16Z", "id": 128620700997},
         {"name": "Canonical File Shape (OMN-20304)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T03:54:25Z", "started_at": "2026-11-08T03:54:25Z", "id": 128620700939},
         {"name": "Canonical Inference Gate", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T03:55:23Z", "started_at": "2026-11-08T03:55:23Z", "id": 128620698748},
+        {"name": "hardcoded-model-config / hardcoded-model-config", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T02:22:56Z", "started_at": "2026-11-08T02:22:56Z", "id": 128601450999},
         {"name": "CodeQL", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:10:54Z", "started_at": "2026-11-08T04:10:54Z", "id": 128624178527},
         {"name": "CodeQL Security Analysis (python)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:10:59Z", "started_at": "2026-11-08T04:10:59Z", "id": 128620699374},
         {"name": "Compliance Sweep", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T03:57:45Z", "started_at": "2026-11-08T03:57:45Z", "id": 128621302020},
@@ -1010,7 +1017,7 @@
     {
       "pr": 5388,
       "sha": "96516f0fb24f479eb24e1e72da4913afdc0b7c3d",
-      "verdicts": {"pull_request:": {"exit": 2, "layers": [2, 0, 0], "report_sha256": "05467208d50df998c040ed662dff5eb46df03703b3d20ddfdd255a1b55e5e072"}, "merge_group:": {"exit": 2, "layers": [2, 0, 0], "report_sha256": "2eb3bea593fae0127c4ca1f4ecba950a52158eb37fd261a0617bf4dd6ce26e8f"}, "push:dev": {"exit": 1, "layers": [1, 0, 0], "report_sha256": "25629c6ec66e5d6c9092a054dc075ae584ac8d5cbcf1e7260705764767db9858"}},
+      "verdicts": {"pull_request:": {"exit": 2, "layers": [2, 0, 0], "report_sha256": "7f972347be21044641f4753e17f824f388f90e9711889a419d239676a7ca5704"}, "merge_group:": {"exit": 2, "layers": [2, 0, 0], "report_sha256": "4a426ae984cc02e1dca54d6511b01c06ff932ee18998e086165717927cf2d7d2"}, "push:dev": {"exit": 1, "layers": [1, 0, 0], "report_sha256": "a48fd534a34e0f62dd6d91c7d6df53323607ef878889c2f55e975cabb732194d"}},
       "check_runs": [
         {"name": "Latest Core Smoke", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:11:26Z", "started_at": "2026-11-08T04:11:26Z", "id": 128699999008},
         {"name": "Installed Wheel Imports", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:11:26Z", "started_at": "2026-11-08T04:11:26Z", "id": 128699999107},
@@ -1025,6 +1032,7 @@
         {"name": "CI Summary", "status": "in_progress", "conclusion": null, "completed_at": "2026-11-08T04:11:38Z", "started_at": "2026-11-08T04:11:38Z", "id": 128624303710},
         {"name": "Canonical File Shape (OMN-20304)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:12:28Z", "started_at": "2026-11-08T04:12:28Z", "id": 128624303383},
         {"name": "Canonical Inference Gate", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:13:01Z", "started_at": "2026-11-08T04:13:01Z", "id": 128624302152},
+        {"name": "hardcoded-model-config / hardcoded-model-config", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T02:22:56Z", "started_at": "2026-11-08T02:22:56Z", "id": 128601450999},
         {"name": "CodeQL", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:25:06Z", "started_at": "2026-11-08T04:25:06Z", "id": 128627107422},
         {"name": "CodeQL Security Analysis (python)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:25:14Z", "started_at": "2026-11-08T04:25:14Z", "id": 128624301607},
         {"name": "Compliance Sweep", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:14:48Z", "started_at": "2026-11-08T04:14:48Z", "id": 128624794511},
@@ -1157,7 +1165,7 @@
     {
       "pr": 5389,
       "sha": "331d81e5857a04e9cc89d3c497649bf0847070b7",
-      "verdicts": {"pull_request:": {"exit": 2, "layers": [2, 2, 0], "report_sha256": "4f9451ed350ac4171fa9fb0f20d7ed8ae1eb2199409b416a29e1c46b053ee443"}, "merge_group:": {"exit": 2, "layers": [2, 2, 0], "report_sha256": "4fa003a7677671db77f28f1fded67e62c743dd5c5e30b1acab7569e6a1b63a58"}, "push:dev": {"exit": 1, "layers": [1, 2, 0], "report_sha256": "a6b997cabbb934faf3e62f3a2dc6b4bee27553bdc6d3561468a69bfa76632bf7"}},
+      "verdicts": {"pull_request:": {"exit": 2, "layers": [2, 2, 0], "report_sha256": "bf5a68dfd2e3bbd5ff67ab61b888e44def2986cb3791fd2e21c803cfce8c32d1"}, "merge_group:": {"exit": 2, "layers": [2, 2, 0], "report_sha256": "d3eab40b5135e61763dbbee9405b31b9d1958781bb328f20c917d03ecbf46487"}, "push:dev": {"exit": 1, "layers": [1, 2, 0], "report_sha256": "8eefe3c65668d4fb211220cca255520b97e7b63c1ef967e5c76a72dc8883bd86"}},
       "check_runs": [
         {"name": "Latest Core Smoke", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:53:45Z", "started_at": "2026-11-08T04:53:45Z", "id": 128699999009},
         {"name": "Installed Wheel Imports", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:53:45Z", "started_at": "2026-11-08T04:53:45Z", "id": 128699999108},
@@ -1171,6 +1179,7 @@
         {"name": "CI Summary", "status": "in_progress", "conclusion": null, "completed_at": "2026-11-08T04:53:48Z", "started_at": "2026-11-08T04:53:48Z", "id": 128632804800},
         {"name": "Canonical File Shape (OMN-20304)", "status": "in_progress", "conclusion": null, "completed_at": "2026-11-08T04:53:49Z", "started_at": "2026-11-08T04:53:49Z", "id": 128632804928},
         {"name": "Canonical Inference Gate", "status": "in_progress", "conclusion": null, "completed_at": "2026-11-08T04:53:48Z", "started_at": "2026-11-08T04:53:48Z", "id": 128632804100},
+        {"name": "hardcoded-model-config / hardcoded-model-config", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T02:22:56Z", "started_at": "2026-11-08T02:22:56Z", "id": 128601450999},
         {"name": "CodeQL Security Analysis (python)", "status": "in_progress", "conclusion": null, "completed_at": "2026-11-08T04:53:48Z", "started_at": "2026-11-08T04:53:48Z", "id": 128632803867},
         {"name": "Customer Path Boundary (OMN-18012)", "status": "in_progress", "conclusion": null, "completed_at": "2026-11-08T04:53:49Z", "started_at": "2026-11-08T04:53:49Z", "id": 128632804752},
         {"name": "Dep Provenance Gate", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:54:09Z", "started_at": "2026-11-08T04:54:09Z", "id": 128632803879},
@@ -1268,7 +1277,7 @@
     {
       "pr": 5390,
       "sha": "bee0521217f19edf949d2199c84d76cd21689d90",
-      "verdicts": {"pull_request:": {"exit": 1, "layers": [1, 1, 0], "report_sha256": "ec83bbd47eebb868a0063b42e5fc0c66a18039b2449ddd44bc6fb6f0171d2324"}, "merge_group:": {"exit": 1, "layers": [1, 1, 0], "report_sha256": "4ca2bd5d035423fc139dea11f8464925f5e2465f6cd9e15968ffb4adcb7b6d42"}, "push:dev": {"exit": 1, "layers": [1, 0, 0], "report_sha256": "cf942aa38a1957156f8791cbbe655559060fb9c7d40913bb0b51bbd70f368657"}},
+      "verdicts": {"pull_request:": {"exit": 1, "layers": [1, 1, 0], "report_sha256": "36138e8df893782958a53b68d8c2f48bf7669ad9c0b86068dd3dfbde44c772c9"}, "merge_group:": {"exit": 1, "layers": [1, 1, 0], "report_sha256": "952850d3cd56145f915bdc664a1ce3690191f3680ea455a3a092eab27a5b2b36"}, "push:dev": {"exit": 1, "layers": [1, 0, 0], "report_sha256": "61b4803b9f85894ff37dc5cf42ed86e7c871037a2962739ae35dbb8917d993cd"}},
       "check_runs": [
         {"name": "Latest Core Smoke", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:20:55Z", "started_at": "2026-11-08T04:20:55Z", "id": 128699999010},
         {"name": "Installed Wheel Imports", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:20:55Z", "started_at": "2026-11-08T04:20:55Z", "id": 128699999109},
@@ -1283,6 +1292,7 @@
         {"name": "CI Summary", "status": "completed", "conclusion": "failure", "completed_at": "2026-11-08T04:34:32Z", "started_at": "2026-11-08T04:34:32Z", "id": 128626262434},
         {"name": "Canonical File Shape (OMN-20304)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:24:19Z", "started_at": "2026-11-08T04:24:19Z", "id": 128626262154},
         {"name": "Canonical Inference Gate", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:25:31Z", "started_at": "2026-11-08T04:25:31Z", "id": 128626260320},
+        {"name": "hardcoded-model-config / hardcoded-model-config", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T02:22:56Z", "started_at": "2026-11-08T02:22:56Z", "id": 128601450999},
         {"name": "CodeQL", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:36:39Z", "started_at": "2026-11-08T04:36:39Z", "id": 128629438509},
         {"name": "CodeQL Security Analysis (python)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:36:46Z", "started_at": "2026-11-08T04:36:46Z", "id": 128626261040},
         {"name": "Compliance Sweep", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:25:56Z", "started_at": "2026-11-08T04:25:56Z", "id": 128627105092},
@@ -1431,7 +1441,7 @@
     {
       "pr": 5391,
       "sha": "7101e23cf733189b1ff5e1d20a85192a3cff366e",
-      "verdicts": {"pull_request:": {"exit": 1, "layers": [1, 2, 0], "report_sha256": "ee1d6411d6d9da24c1fd7ceb6c6ff2f0fcc0433ad55e274fd65ae602cea39eaf"}, "merge_group:": {"exit": 1, "layers": [1, 2, 0], "report_sha256": "0f57787ae91013e2696a6eb4d9ef1aa3c941163596c6627435903986a72322f2"}, "push:dev": {"exit": 1, "layers": [1, 2, 0], "report_sha256": "e183f7540f0b187e4d3f2759624435d4992147e2ef230ed7fab4919ef99ec082"}},
+      "verdicts": {"pull_request:": {"exit": 1, "layers": [1, 2, 0], "report_sha256": "5d5bdf08b71b7c23a9787f42635705ab0fc2626e9bea28e1aa4a6819d52dcb31"}, "merge_group:": {"exit": 1, "layers": [1, 2, 0], "report_sha256": "406e233ee134123ddc8b5375f38ff26ea25a21dd28e08cdf9cff9746b09f9295"}, "push:dev": {"exit": 1, "layers": [1, 2, 0], "report_sha256": "2b789fbffe46c56cff727e047d58359eed60173a2b083ac80c5b8d91f86592c9"}},
       "check_runs": [
         {"name": "Latest Core Smoke", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:39:44Z", "started_at": "2026-11-08T04:39:44Z", "id": 128699999011},
         {"name": "Installed Wheel Imports", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:39:44Z", "started_at": "2026-11-08T04:39:44Z", "id": 128699999110},
@@ -1446,6 +1456,7 @@
         {"name": "CI Summary", "status": "completed", "conclusion": "failure", "completed_at": "2026-11-08T04:40:50Z", "started_at": "2026-11-08T04:40:50Z", "id": 128630057153},
         {"name": "Canonical File Shape (OMN-20304)", "status": "completed", "conclusion": "failure", "completed_at": "2026-11-08T04:40:33Z", "started_at": "2026-11-08T04:40:33Z", "id": 128630057235},
         {"name": "Canonical Inference Gate", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:41:28Z", "started_at": "2026-11-08T04:41:28Z", "id": 128630055299},
+        {"name": "hardcoded-model-config / hardcoded-model-config", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T02:22:56Z", "started_at": "2026-11-08T02:22:56Z", "id": 128601450999},
         {"name": "CodeQL Security Analysis (python)", "status": "in_progress", "conclusion": null, "completed_at": "2026-11-08T04:39:51Z", "started_at": "2026-11-08T04:39:51Z", "id": 128630056177},
         {"name": "Compliance Sweep", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:41:56Z", "started_at": "2026-11-08T04:41:56Z", "id": 128630287821},
         {"name": "Contract Compliance Check", "status": "completed", "conclusion": "skipped", "completed_at": "2026-11-08T04:40:55Z", "started_at": "2026-11-08T04:40:55Z", "id": 128630288665},
@@ -1577,7 +1588,7 @@
     {
       "pr": 5392,
       "sha": "36ef6b9dd813cfdfd272f87ad177c8dee69e3ae3",
-      "verdicts": {"pull_request:": {"exit": 1, "layers": [1, 2, 0], "report_sha256": "31a53922ca890db87c768f578323cc25c2ad1b4b6ea4c1be653eb3d696e65395"}, "merge_group:": {"exit": 1, "layers": [1, 2, 0], "report_sha256": "627326de356356cb89a127c02e3af011ae4a26048e31b8a5c7bfe817c16d0864"}, "push:dev": {"exit": 1, "layers": [1, 2, 0], "report_sha256": "3e7178d9cdf5a81918ce4a8fa21321632652f74d074c87f59fa1fb2a67296a73"}},
+      "verdicts": {"pull_request:": {"exit": 1, "layers": [1, 2, 0], "report_sha256": "7530343fca3ea7688e8b671ea3b31c4bbe03c71179f37fa6a16127b31fa36b46"}, "merge_group:": {"exit": 1, "layers": [1, 2, 0], "report_sha256": "5dc190a0a6e94d4d73ba6ade825ee957c386dd7a09adcc5e6a8e648ccdb45f19"}, "push:dev": {"exit": 1, "layers": [1, 2, 0], "report_sha256": "23be9a631c16c638edfd69c72b836516f2bdd8daf7cad38f8b781fba321bae53"}},
       "check_runs": [
         {"name": "Latest Core Smoke", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:44:30Z", "started_at": "2026-11-08T04:44:30Z", "id": 128699999012},
         {"name": "Installed Wheel Imports", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:44:30Z", "started_at": "2026-11-08T04:44:30Z", "id": 128699999111},
@@ -1592,6 +1603,7 @@
         {"name": "CI Summary", "status": "completed", "conclusion": "failure", "completed_at": "2026-11-08T04:46:30Z", "started_at": "2026-11-08T04:46:30Z", "id": 128630986116},
         {"name": "Canonical File Shape (OMN-20304)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:45:39Z", "started_at": "2026-11-08T04:45:39Z", "id": 128630986210},
         {"name": "Canonical Inference Gate", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:46:07Z", "started_at": "2026-11-08T04:46:07Z", "id": 128630984592},
+        {"name": "hardcoded-model-config / hardcoded-model-config", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T02:22:56Z", "started_at": "2026-11-08T02:22:56Z", "id": 128601450999},
         {"name": "CodeQL Security Analysis (python)", "status": "in_progress", "conclusion": null, "completed_at": "2026-11-08T04:44:33Z", "started_at": "2026-11-08T04:44:33Z", "id": 128630985181},
         {"name": "Compliance Sweep", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:47:04Z", "started_at": "2026-11-08T04:47:04Z", "id": 128631351159},
         {"name": "Contract Compliance Check", "status": "completed", "conclusion": "skipped", "completed_at": "2026-11-08T04:46:20Z", "started_at": "2026-11-08T04:46:20Z", "id": 128631351979},

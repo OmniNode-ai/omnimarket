@@ -322,6 +322,8 @@ EXPECTED_EXTERNAL_CONTEXTS: tuple[str, ...] = (
     "Deployment Fact Gate",
     "Ecosystem Integration Validation",
     "Enforce validator-requirements.yaml (OMN-13291)",
+    # OMN-24052: the hard-coded configuration check, shrink-only baseline.
+    "hardcoded-model-config / hardcoded-model-config",
     "Leaked Literals Gate",
     "Legacy Compatibility Check",
     "No Faked Boundary Gate",
@@ -1375,8 +1377,7 @@ def replacement_run_in_flight(
             and attempt_started > row_completed
         ):
             return True
-    workflow_id = _run_int(own, "workflow_id")
-    if not workflow_id:
+    if not (workflow_id := _run_int(own, "workflow_id")):
         return False
     event = str(own.get("event") or "")
     return any(
