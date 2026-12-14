@@ -20,7 +20,7 @@ import yaml
 from scripts.ci.check_sprint_closer_temporal_wired import find_violations
 from scripts.ci.ci_summary_gate import STRICT_GATE_JOBS
 
-REPO = Path(__file__).resolve().parents[1]
+REPO = Path(__file__).resolve().parents[4]
 UNITS = "src/omnimarket/nodes/node_temporal_health_alarm_effect/contract.yaml"
 CLI = "src/omnimarket/nodes/node_sprint_closer_effect/runtime_sprint_closer.py"
 
