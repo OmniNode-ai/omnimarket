@@ -163,9 +163,8 @@ dod_evidence:
   - id: dod-omn26044-no-browser-flag-tests
     description: "The API-key sign-in change (flag require_browser_login, default false in the sign-in contract): headless login from stdin and from the key variable, refused key not stored, launcher and gate met by a key, flag true keeps the browser path, no code literal decides the flag. Binds no acceptance criterion of the ticket; the change proves none of AC1 to AC5."
     source: manual
-    execution_scope: local_done_gate
     checks:
-      - check_type: test_passes
+      - check_type: command
         check_value: uv run pytest tests/nodes/node_onex_sign_in_effect/test_no_browser_login_flag_omn26044.py tests/nodes/node_onex_sign_in_effect/test_launcher_sign_in_a8_omn25070.py -q --no-cov -n 0 -p no:randomly
         cwd: .
   - id: dod-omn26044-no-browser-flag-integration-proof
