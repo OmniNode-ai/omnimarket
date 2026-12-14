@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import subprocess
 import sys
 from pathlib import Path
 
@@ -20,7 +21,8 @@ def test_no_launcher_beside_the_interpreter_runs_the_module(
 ) -> None:
     python = tmp_path / "python"
     monkeypatch.setattr(sys, "executable", str(python))
-    assert onex_argv() == [str(python), "-m", ONEX_MODULE]
+    assert onex_argv()[0] == str(python)
+    assert onex_argv()[-2:] == ["-m", ONEX_MODULE]
 
 
 def test_a_launcher_beside_the_interpreter_is_the_argv(
@@ -36,3 +38,16 @@ def test_the_helper_is_not_under_the_retired_runtime_folder() -> None:
     assert not (
         Path(onex_launcher.__file__).parents[1] / "runtime" / "onex_launcher.py"
     ).exists()
+
+
+def test_the_module_run_prints_nothing_but_the_command_output() -> None:
+    """The module fallback must not put a runpy warning beside the JSON a caller reads."""
+    done = subprocess.run(
+        [*onex_argv(), "--help"],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=120,
+    )
+    assert "RuntimeWarning" not in done.stderr
+    assert "RuntimeWarning" not in done.stdout

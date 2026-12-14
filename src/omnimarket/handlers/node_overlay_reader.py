@@ -26,6 +26,12 @@ from typing import TYPE_CHECKING, Final, Literal
 import yaml
 from pydantic import BaseModel, ValidationError
 
+from omnimarket.handlers.overlay_store.overlay_errors import (
+    NodeOverlayError as NodeOverlayError,
+)
+from omnimarket.handlers.overlay_store.overlay_errors import (
+    NodeOverlayNotFoundError as NodeOverlayNotFoundError,
+)
 from omnimarket.models.overlay_roots import ModelOverlayRootsRequest
 from omnimarket.nodes.node_overlay_roots_resolve_effect.handlers.handler_overlay_roots_resolve import (
     HandlerOverlayRootsResolve,
@@ -42,14 +48,6 @@ OVERLAY_FILE_NAME = "overlay.yaml"
 def local_host_short_name() -> str:
     """The local host name without any domain suffix."""
     return socket.gethostname().split(".", 1)[0]
-
-
-class NodeOverlayError(ValueError):
-    """The deployment overlay is invalid, or a required deployment fact is absent."""
-
-
-class NodeOverlayNotFoundError(NodeOverlayError):
-    """No overlay source was selected; a caller may discover another source."""
 
 
 class _DeclaredStore(Enum):

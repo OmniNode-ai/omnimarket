@@ -16,7 +16,7 @@ from typing import Literal
 
 from omnibase_infra.runtime.models.model_runtime_tick import ModelRuntimeTick
 
-from omnimarket.handlers.node_overlay_reader import (
+from omnimarket.handlers.overlay_store.overlay_errors import (
     NodeOverlayError,
     NodeOverlayNotFoundError,
 )
