@@ -46,3 +46,16 @@ dod_evidence:
       - check_type: "command"
         check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-23497 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_silent_failure_alarm_compute/test_running_vs_merged_installed_unit.py -q --no-cov -p no:randomly"
         cwd: "."
+  - id: "dod-omn23497-secret-reading-unit"
+    description: >-
+      The host installer declares the hourly secret reading as the unit secret-reading (label onex-secret-reading-hourly, the
+      node's own schedule.unit_name), renders it with the ledger host name its row needs, refuses an install without that name,
+      and the tick module probes ok on a readable overlay and ends 3 on an unreadable one. It fails where the unit is not declared,
+      as at the merge base, where the installer answers that secret-reading is not a unit of this node, and the alarm's installer
+      repair for the secret reading names a unit the installer declares.
+    source: "manual"
+    binds_ac: ["AC4"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_host_installer_registry_units/test_secret_reading_unit.py -q --no-cov -p no:randomly"
+        cwd: "."
