@@ -7,6 +7,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import re
 import shlex
 import subprocess
 import uuid
@@ -145,6 +146,24 @@ def answer_from_json(
     )
 
 
+_REFUSAL_LINE = re.compile(r"^Error: .+$", re.MULTILINE)
+_CAUSE_CHARS = 400
+
+
+def _stderr_cause(stderr: str) -> str:
+    """The cause a failed read command printed, as a ``:<line>`` suffix, or nothing when it printed none.
+
+    The read command ends ``Error: Work-ledger read refused (<ExceptionClass>): <reason>`` on stderr and exits 1 for a refusal, a bus
+    timeout and an answer over the node's byte bound alike. Keeping only the exit code hid which of the three it was: the pool snapshot
+    read ``read-command-exit-1`` for hours with no cause (OMN-27528), and the friction rollup's smaller-page retry matches the bound
+    text, which the exit code alone never carried (OMN-22987).
+    """
+    found = _REFUSAL_LINE.search(stderr)
+    if found is None:
+        return ""
+    return ":" + found.group(0)[:_CAUSE_CHARS]
+
+
 class CommandPointRead:
     """The real backend: one typed request on stdin of the bus read command, one JSON answer."""
 
@@ -182,7 +201,9 @@ class CommandPointRead:
         except (OSError, subprocess.TimeoutExpired) as exc:
             return ModelPointAnswer(error=f"read-command-failed:{type(exc).__name__}")
         if done.returncode != 0:
-            return ModelPointAnswer(error=f"read-command-exit-{done.returncode}")
+            return ModelPointAnswer(
+                error=f"read-command-exit-{done.returncode}{_stderr_cause(done.stderr)}"
+            )
         for line in reversed(done.stdout.splitlines()):
             line = line.strip()
             if not line.startswith("{"):

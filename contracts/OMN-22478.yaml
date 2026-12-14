@@ -5,6 +5,7 @@ summary: >-
   B0 of the base-first plan adds node_reading_compute (a reading as a pure function of ledger rows in a window
   closed at a fixed time plus ten minutes) and node_reading_writer_effect (the only writer of reading rows, with
   the hourly probes and their own systemd user timer, installed and rolled back by the node).
+delivers: [AC17]
 is_seam_ticket: false
 interface_change: true
 interfaces_touched:
@@ -67,6 +68,11 @@ requirements:
     acceptance:
       - id: AC16
         statement: 'AC16: a smoke_request cell validates and a service principal that is not a settings reference is refused -- falsifier: uv run --frozen pytest tests/unit/models/test_smoke_request_omn22478.py -q --no-cov'
+  - id: req-omn22478-smoke-trigger-step
+    statement: A reading lane can start the event-driven node it reads through the smoke_request the node declares.
+    acceptance:
+      - id: AC17
+        statement: 'AC17: a declared smoke_request becomes the command a reading lane publishes, and a node with no cell or a payload off its declared shape is refused with the reason -- falsifier: uv run --frozen pytest tests/nodes/node_integration_projection_compute/test_smoke_trigger_step_omn22478.py -q --no-cov'
 evidence_requirements:
   - kind: "tests"
     description: "The focused test files."
@@ -308,4 +314,13 @@ dod_evidence:
     checks:
       - check_type: command
         check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-22478-trigger --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_integration_projection_compute tests/unit/models/test_smoke_request_omn22478.py -q --no-cov
+        cwd: .
+  - id: dod-omn22478-smoke-trigger-step
+    description: A declared smoke_request becomes the command a reading lane publishes; no cell or an off-shape payload is refused with the reason. Fails at the merge base, where the handler does not exist.
+    source: manual
+    execution_scope: hosted_and_local
+    binds_ac: [AC17]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_integration_projection_compute/test_smoke_trigger_step_omn22478.py -q --no-cov
         cwd: .
