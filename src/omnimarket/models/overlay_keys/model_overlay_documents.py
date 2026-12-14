@@ -337,6 +337,9 @@ class ModelLabHostsTable(_ModelOverlayBase):
     # What units of named repositories need of a host (OMN-17232), matched against the host columns above;
     # carried by the table shape, not an overlay key.
     unit_needs: tuple[ModelUnitNeedsRule, ...] = ()
+    # Repository name -> the tools a lane in it needs on its host (OMN-20266), matched against the tools a host's capacity
+    # advertisement carries; a private repository's row lives here, in the settings store, never in a public file.
+    repo_tools: dict[str, tuple[str, ...]] = Field(default_factory=dict)
     # The overlay store projects the whole lab_hosts overlay into the file ONEX_LAB_RUN_HOSTS names, so a table file may hold
     # the registry roots too; the placement reads only the hosts from it, the roots key is read from the overlay (OMN-23036).
     registry_root_candidates: (
