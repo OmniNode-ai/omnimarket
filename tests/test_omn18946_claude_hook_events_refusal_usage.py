@@ -253,5 +253,6 @@ def test_the_row_params_follow_the_column_order() -> None:
     row = _fold(_event("AssistantUsage"))
     params = writer_module._event_params(row)
 
-    assert params[-8:-1] == (None, None, 12, 345, 6, 78, 2)
-    assert params[-1] is None  # OMN-21334: an unstamped event has no sequence.
+    assert params[-9:-2] == (None, None, 12, 345, 6, 78, 2)
+    assert params[-2:] == (row.producer_seq, "claude")
+    assert params[-2] is None  # OMN-21334: an unstamped event has no sequence.

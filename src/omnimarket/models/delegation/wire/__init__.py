@@ -95,7 +95,6 @@ from omnimarket.models.delegation.wire.model_routing_decision import (
 )
 from omnimarket.models.delegation.wire.model_token_limits import (
     DELEGATION_DEFAULT_MAX_TOKENS,
-    DELEGATION_MAX_TOKENS_HARD_LIMIT,
 )
 
 
@@ -163,7 +162,9 @@ def parse_delegation_config_yaml(yaml_text: str) -> ModelDelegationConfig:
                 )
 
                 try:
-                    max_context_tokens = local_input_window(model_data["backend_id"])
+                    max_context_tokens = local_input_window(
+                        model_data["backend_id"], files=False
+                    )
                 except CodeBudgetOverlayAbsentError:
                     # An install no overlay root names declares no local window,
                     # so the packaged local rung is not offered (a customer's own
@@ -196,7 +197,6 @@ def parse_delegation_config_yaml(yaml_text: str) -> ModelDelegationConfig:
 
 __all__: list[str] = [
     "DELEGATION_DEFAULT_MAX_TOKENS",
-    "DELEGATION_MAX_TOKENS_HARD_LIMIT",
     "MAX_WORDS_PER_SENTENCE_RE",
     "SUPPORTED_ACCEPTANCE_CRITERIA",
     "TASK_DELEGATED_TOPIC_V1",

@@ -90,6 +90,7 @@ from omnimarket.models.delegation.wire.model_delegate_skill_request import (
     ModelDelegateSkillRequest,
 )
 from omnimarket.models.delegation.wire.model_delegate_skill_response import (
+    NOT_AN_EXHAUSTED_LADDER,
     ModelDelegateSkillAttemptRecord,
     ModelDelegateSkillCompleted,
     ModelDelegateSkillFailed,
@@ -114,6 +115,11 @@ from omnimarket.models.model_delegation_split_recombine import EnumDelegationSiz
 from omnimarket.nodes.node_delegate_skill_orchestrator.dispatch_progress import (
     budget_cancelled_result,
     current_dispatch_progress,
+)
+from omnimarket.nodes.node_delegate_skill_orchestrator.handlers.probe_admission import (
+    PROBE_NOT_ADMITTED_PREFIX,
+    ProbeAdmission,
+    is_probe,
 )
 from omnimarket.nodes.node_delegate_skill_orchestrator.models.model_delegation_dispatch_progress import (
     ModelDelegationDispatchProgress,
@@ -164,14 +170,7 @@ _TERMINAL_STATUSES = frozenset({"completed", "failed", "timeout"})
 #: out (its dispatch deadline or a call's own timeout), that the runtime cut
 #: off, that was refused before dispatch, or that nothing ever terminated did
 #: not exhaust the developer's chosen models, so it keeps its own cause.
-_NOT_AN_EXHAUSTED_LADDER = frozenset(
-    {
-        EnumDelegationTerminalFailureCause.TIMEOUT,
-        EnumDelegationTerminalFailureCause.RUNTIME_SHUTDOWN,
-        EnumDelegationTerminalFailureCause.NO_TERMINAL,
-        EnumDelegationTerminalFailureCause.REFUSED_BEFORE_DISPATCH,
-    }
-)
+_NOT_AN_EXHAUSTED_LADDER = NOT_AN_EXHAUSTED_LADDER
 RETURNED_TO_CALLER_MESSAGE = (
     "no model you chose finished the task; do the task in this session"
 )
@@ -1116,11 +1115,37 @@ def _request_ticket_id(request: ModelDelegateSkillRequest) -> str | None:
     return value
 
 
+#: The delivery tag the workflow gateway stamps with the principal it authenticated for a command.
+GATEWAY_PRINCIPAL_TAG = "source_tenant_principal_id"
+
+
+def _delivery_principal_lane() -> str | None:
+    """The authenticated principal the gateway stamped on the bound delivery, as a lane; None when absent or not a lane token.
+
+    A gateway caller cannot name a lane (the delegate-skill payload schema allows four keys), so the principal the gateway
+    verified is the only attribution its runs have (OMN-23331).
+    """
+    delivery = current_dispatch_envelope()
+    if delivery is None:
+        return None
+    principal = delivery.metadata.tags.get(GATEWAY_PRINCIPAL_TAG)
+    if principal is None:
+        return None
+    lane = f"principal:{principal}"
+    if caller_lane_refusal(lane) is not None:
+        logger.warning(
+            "delegate-skill delivery principal is not a lane token: %s",
+            caller_lane_refusal(lane),
+        )
+        return None
+    return lane
+
+
 def _request_caller_lane(request: ModelDelegateSkillRequest) -> str | None:
-    """The lane the caller named in metadata, or None; never guess a lane."""
+    """The lane the caller named in metadata, else the delivery's authenticated principal, else None; never guess a lane."""
     value = request.metadata.get(DELEGATION_CALLER_LANE_METADATA_KEY)
     if value is None:
-        return None
+        return _delivery_principal_lane()
     refusal = caller_lane_refusal(value)
     if refusal is not None:
         logger.warning(
@@ -1551,7 +1576,13 @@ class HandlerDelegateSkill:
         dispatch_port: ProtocolDelegationDispatchPort | None = None,
         idempotency_port: ProtocolDelegationIdempotencyPort | None = None,
         harness_overlay: ModelDelegationRoutingOverlay | None = None,
+        probe_admission: ProbeAdmission | None = None,
     ) -> None:
+        # OMN-18925: probe-provenance requests run through a per-check single
+        # flight behind lane work; organic requests are never gated.
+        self._probe_admission = (
+            probe_admission if probe_admission is not None else ProbeAdmission()
+        )
         # OMN-26219: kept so a pin on a kind: harness backend can be published to the harness
         # handler even when the runtime injected its own dispatch port (see _harness_route).
         self._event_bus = event_bus
@@ -1636,6 +1667,34 @@ class HandlerDelegateSkill:
         return harness if harness.admits(backend_id) else None
 
     async def _dispatch_and_build_terminal(
+        self, request: ModelDelegateSkillRequest
+    ) -> ModelDelegateSkillCompleted | ModelDelegateSkillFailed:
+        """Admit the request (OMN-18925), then dispatch it and build its terminal."""
+        verdict = self._probe_admission.admit(request)
+        if not verdict.admitted:
+            return ModelDelegateSkillFailed(
+                status="failed",
+                correlation_id=request.correlation_id,
+                task_type=request.task_type,
+                tenant_id=_request_tenant_id(request),
+                provenance=request.provenance,
+                error_message=(
+                    f"{PROBE_NOT_ADMITTED_PREFIX}: reason={verdict.reason}; "
+                    "a probe request runs once per check per minimum interval "
+                    "and never ahead of lane work, so no rung was run "
+                    "(OMN-18925)"
+                ),
+                terminal_failure_cause=(
+                    EnumDelegationTerminalFailureCause.REFUSED_BEFORE_DISPATCH
+                ),
+                attempts_count=0,
+            )
+        if is_probe(request):
+            return await self._dispatch_and_build_terminal_admitted(request)
+        with self._probe_admission.organic_flight():
+            return await self._dispatch_and_build_terminal_admitted(request)
+
+    async def _dispatch_and_build_terminal_admitted(
         self, request: ModelDelegateSkillRequest
     ) -> ModelDelegateSkillCompleted | ModelDelegateSkillFailed:
         """Dispatch, build the terminal, and stamp the request's attribution.

@@ -42,6 +42,55 @@ requirements:
           falsifier: uv run pytest tests/ci/test_omninode_onex_install_sh_omn25070.py fails on omnimarket
           dev, where neither the node nor its request exists; the real install cases run with ONEX_TEST_ONEX_WHEEL set,
           on each platform in .github/workflows/onex-installer.yml.
+  - id: req-omn25070-installer-matches-manifest
+    statement: The candidate check refuses a served curl installer that is not the one the candidate manifest pins.
+    acceptance:
+      - id: AC4
+        statement: >-
+          AC4 (ticket text, as amended 2026-12-08), the candidate-check part this falsifier checks: the M13
+          candidate check (node_release_candidate_verify_effect, operation verify_installer) refuses a served
+          script whose sha256 differs from the one the manifest pins; whose ONEX_PACKAGE is not assigned
+          exactly once (plain, +=, export, readonly, declare or local) to the manifest's installer package; that
+          names an index other than https://pypi.org/simple through --index-url, --extra-index-url,
+          --default-index or --index, or -i (separate or attached) in an install command or the set -- that
+          builds it, or through UV_INDEX_URL, UV_DEFAULT_INDEX, UV_INDEX or PIP_INDEX_URL; that uses
+          UV_EXTRA_INDEX_URL, PIP_EXTRA_INDEX_URL, --config-file, UV_CONFIG_FILE, PIP_CONFIG_FILE,
+          --index-strategy, UV_INDEX_STRATEGY, UV_FIND_LINKS, PIP_FIND_LINKS, or --find-links (or -f in an
+          install command, separate or attached) with a value that is not a plain shell variable such as
+          "$NAME" or "${NAME}"; that sets UV_NO_BUILD*, UV_NO_BINARY*, PIP_NO_BINARY, PIP_ONLY_BINARY or
+          PIP_NO_BUILD_ISOLATION; or that runs pip, pip3, pipx, uv tool or uv install, uvx, uv tool run, or
+          uv add, sync or run without the exact token --no-build (or --only-binary=:all:) in the same command,
+          lines joined across backslash continuations and shell comments ignored. The installer names no
+          version (it installs the latest on the package index, amendment 6), so the check neither asks for
+          one nor refuses a script for naming none. The installer rendered from
+          packages/omninode-onex/installer.json passes, naming PyPI explicitly passes, and the installer's own
+          --find-links "$ONEX_INSTALL_FIND_LINKS" test hook passes. This is a list of refused spellings, not a
+          shell interpreter: an index or install hidden behind eval, sh -c or bash -c, a sourced file or a
+          function built at run time, or a package given as a URL, path or git reference, is not covered. Not
+          covered here: the install on actual macOS and Linux from a local stand-in for the domain
+          (-k curl_installer_same_release). -- falsifier: uv run pytest
+          tests/nodes/node_release_candidate_verify_effect/test_installer_matches_manifest.py -q -k
+          installer_matches_manifest.
+  - id: req-omn25070-curl-installer-same-release
+    statement: The curl installer, fetched from a stand-in for our domain, installs the latest candidate on the package index with a checksum-verified uv from releases.astral.sh.
+    acceptance:
+      - id: AC4
+        statement: >-
+          AC4 (ticket text, as amended 2026-12-08), the install part this falsifier checks: on Linux x86_64,
+          Linux arm64 and Apple Silicon macOS, the rendered script, which names no onex version, is served over
+          HTTP from a local stand-in for our domain and piped from curl into bash in an empty HOME with no uv on
+          PATH and a git stub that fails the test if called; it downloads the pinned uv from a stand-in for
+          releases.astral.sh (the archive is the one that mirror serves), installs it only after its sha256
+          matches, installs the version a local package index names as latest with --no-build, never calls git,
+          creates no .git directory, and leaves exactly onex in uv's bin directory with onex running; with a uv
+          download whose sha256 differs it exits non-zero before installing uv or onex; with a foreign onex
+          already in uv's bin directory it exits non-zero naming that file and the pipx fix, leaves the file
+          unchanged, and the plain uv install line in the same fixture fails without touching it; on Windows it
+          refuses as not supported yet, naming WSL. Until omninode-onex is published, the candidate wheel comes
+          through the installer's find-links variable and every other distribution comes from PyPI. Not covered
+          here: installed content checked against the release manifest, which exists only at release. --
+          falsifier: uv run pytest tests/e2e/test_setup_packaged_journey.py -q -k curl_installer_same_release,
+          on each of those runners.
   - id: req-omn25070-run-by-lane-kept
     statement: No infra change is required. The stack-shape baseline forbids re-commanding projection-api, so T1
       removes no console script marked run_by_lane.
@@ -109,6 +158,20 @@ requirements:
           refuses onex delegate "task" signed out and runs it past the check after a test sign-in; the
           transcript is kept as the run's artifact -- falsifier: the Docker full-setup run of amendment 7,
           extended by these two commands
+  - id: req-omn25070-onex-uninstall
+    statement: >-
+      Amendment 6 (2026-12-08), onex uninstall: it removes what the installer added, in a safe order, and nothing
+      else; delivered in omnimarket#7536.
+    acceptance:
+      - id: AC34
+        statement: >-
+          AC34: onex uninstall asks once and keeps ~/.onex; --all also removes ~/.onex and signs out; --dry-run
+          lists everything it would remove and removes nothing; it switches Claude Code delegation off first, then
+          stops the dashboard onex started, then removes onex and the uv the installer added, then removes the PATH
+          line the installer wrote; it never removes an onex, uv, Python or PATH line it did not install; curl -fsSL
+          https://dev.omninode.ai/install.sh | bash -s -- --uninstall does the same when onex is broken -- falsifier:
+          uv run --frozen pytest -q --no-cov tests/nodes/node_onex_uninstall_effect, and the installer's --uninstall
+          tests in tests/e2e/test_setup_packaged_journey.py
 evidence_requirements:
   - kind: tests
     description: The package tests; the opt-in install check runs with ONEX_TEST_ONEX_WHEEL set.
@@ -147,6 +210,10 @@ context:
       - label: AC33
         criterion_hash: e062668996b297e95da3c1e361d217e9893c88a79e52902ef9cbdb931dc54421
         proposed_by: claude-c986ee6c
+    dod-omn25070-ac34-onex-uninstall:
+      - label: AC34
+        criterion_hash: cc49a5b5f0580a25a06fc0c64b692baf57d8df21da9d44c90c5be1fcbfd91df3
+        proposed_by: claude-a96f41d7
     dod-omn25070-live-criteria-pinned:
       - label: AC1
         criterion_hash: ebc61c6d64c8a8685fee131645945206b67d20faeddf751ccabe22e21053feb9
@@ -209,6 +276,39 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/ci/test_omninode_onex_install_sh_omn25070.py -q --no-cov
+        cwd: ${OMNI_HOME}/omnimarket
+  - id: dod-omn25070-installer-matches-manifest
+    description: >-
+      The candidate check against the curl installer rendered from packages/omninode-onex/installer.json: the
+      rendered script passes, and a changed script, another index, another package, or an install line without
+      --no-build is refused, while a script naming any version is not refused for it (amendment 6). Fails on dev,
+      where the manifest pins no installer and the check has no verify_installer operation.
+    source: manual
+    binds_ac:
+      - AC4
+    execution_scope: hosted_and_local
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_release_candidate_verify_effect/test_installer_matches_manifest.py -q --no-cov -k installer_matches_manifest
+        cwd: ${OMNI_HOME}/omnimarket
+  - id: dod-omn25070-curl-installer-same-release
+    description: >-
+      Builds the candidate wheel at this commit and runs the curl installer journey and its three controls
+      with ONEX_E2E_REQUIRE_COMPLETE=1, so a missing wheel fails rather than skips. The script names no version;
+      a local index names the wheel's version as latest. Needs network access to PyPI and to
+      releases.astral.sh. The second check is the installer as this change ships it: a foreign onex after
+      uv's bin directory on PATH no longer stops the install, and one before it is still refused.
+    source: manual
+    binds_ac:
+      - AC4
+    execution_scope: hosted_and_local
+    checks:
+      - check_type: command
+        check_value: >-
+          sh -c 'd="$(mktemp -d)" && uv build --wheel --out-dir "$d" packages/omninode-onex && ONEX_TEST_ONEX_WHEEL="$(ls "$d"/omninode_onex-*.whl)" ONEX_E2E_REQUIRE_COMPLETE=1 uv run pytest tests/e2e/test_setup_packaged_journey.py -q --no-cov -k curl_installer_same_release'
+        cwd: ${OMNI_HOME}/omnimarket
+      - check_type: test_passes
+        check_value: uv run pytest tests/ci/test_omninode_onex_install_sh_omn25070.py -q --no-cov -k only_a_foreign_launcher_that_shadows_the_install_is_refused
         cwd: ${OMNI_HOME}/omnimarket
   - id: dod-omn25070-ac5-run-by-lane-kept
     description: Every omnimarket console script the infra stack shape marks run_by_lane is still declared with
@@ -302,6 +402,16 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest -q --no-cov tests/ci/test_omninode_onex_installer_reinstall_omn25070.py
         cwd: ${OMNI_HOME}/omnimarket
+  - id: dod-omn25070-installer-unknown-uv
+    description: A uv on PATH that cannot report its version is skipped, and the installer fetches and verifies its
+      own uv instead of exiting 127 with no message. The bound test needs no network; at the merge base the
+      installer exits 127 and the test fails.
+    source: manual
+    binds_ac: [AC4]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest -q --no-cov tests/ci/test_omninode_onex_install_sh_omn25070.py -k a_uv_that_cannot_report_its_version
+        cwd: ${OMNI_HOME}/omnimarket
   - id: dod-omn25070-onex-update
     description: onex update shows what changes, upgrades the uv-installed customer package in place, keeps settings
       and refuses an onex installed any other way.
@@ -375,6 +485,45 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest -q --no-cov tests/ci/test_omn25070_contract_matches_ticket_criteria.py
         cwd: ${OMNI_HOME}/omnimarket
+  - id: dod-omn25070-ac34-onex-uninstall
+    description: 'AC34, onex uninstall (amendment 6), delivered in omnimarket#7536 and bound here once merged, as
+      the installer item said it would be. The first check runs the uninstall node''s tests (asks once, keeps or
+      removes ~/.onex as asked, --dry-run removes nothing, the order of steps, and never removing an onex, uv,
+      Python or PATH line it did not install); the second runs the installer''s --uninstall, used when onex is
+      broken; the third reads no drift between this pin and the live criterion.
+      This is a contract-only change binding tests that already pass on dev.'
+    source: manual
+    binds_ac: [AC34]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest -q --no-cov tests/nodes/node_onex_uninstall_effect
+        cwd: ${OMNI_HOME}/omnimarket
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/e2e/test_setup_packaged_journey.py -q --no-cov -k onex_uninstall_from_the_install_line
+        cwd: ${OMNI_HOME}/omnimarket
+      - check_type: test_passes
+        check_value: uv run --frozen pytest -q --no-cov tests/ci/test_omn25070_contract_matches_ticket_criteria.py
+        cwd: ${OMNI_HOME}/omnimarket
+  - id: dod-omn25070-install-line-proofs
+    description: The release-candidate overlay carries the pipx launcher templates (AC3, one package installed by uv
+      and by pipx). A pipx 1.18.19 install writes a launcher with a -E flag on its shebang, and without the two
+      pipx-pip and pipx-uv templates the installed-content verifier reads that launcher as foreign. The check runs the
+      overlay test that names every admitted template. At the merge base the overlay has six templates, not eight,
+      so the check fails there. The installs themselves (AC1 no_git_install, AC2 customer_launchers_only, AC3
+      one_package_uv_and_pipx) need the candidate wheel in ONEX_TEST_ONEX_WHEEL and skip without it; they run in the
+      onex installer workflow on each launch platform, AC3 included, cited in the pull request. The second check runs
+      the AC3 judge tests, which need no wheel; an unmanifested OmniNode distribution or entry point fails the judge,
+      and the pipx pin is the recorded version. Those tests are new on this branch, so the selection picks none at the
+      merge base and the check fails there.
+    source: manual
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest -q --no-cov tests/nodes/node_release_candidate_verify_effect/test_golden_chain_release_candidate_verify.py -k admitted_launcher_templates
+        cwd: ${OMNI_HOME}/omnimarket
+      - check_type: test_passes
+        check_value: uv run --frozen pytest -q --no-cov tests/e2e/test_setup_packaged_journey.py -k "test_ac3_"
+        cwd: ${OMNI_HOME}/omnimarket
   - id: dod-omn25070-a8-sign-in-every-command
     description: Amendment 8 (2026-12-08), every onex command needs a sign-in. The check runs the launcher tests
       (AC36 to AC40, and the real-process case that stops a signed-out onex delegate, the behaviour AC41 shows with
@@ -401,6 +550,24 @@ dod_evidence:
         cwd: ${OMNI_HOME}/omnimarket
       - check_type: test_passes
         check_value: uv run --frozen pytest -q --no-cov tests/nodes/node_onex_uninstall_effect/test_onex_uninstall_omn25070.py -k "older_onex_delegation or another_plugin_that_starts or dumb_terminal_is_no_terminal_for_uninstall"
+        cwd: ${OMNI_HOME}/omnimarket
+  - id: dod-omn25070-canary-one-package
+    description: Amendment 10 (2026-12-11), AC47. The nightly install canary read omniclaude v0.27.0's three-package line,
+      which installs omnibase-core as the tool; since omnibase_core#2354 that declares no onex, so every night
+      failed with "onex missing from fresh HOME/.local/bin" (run 48480390982), the AC3 one-package install broken
+      in the nightly check (also an AC6 case). The canary now reads omniclaude v0.28.1's omninode-onex line, stores
+      a test sign-in before onex local init (onex 0.0.4 refuses it signed out), plants its impossible floor on
+      omninode-onex, and drops the Intel macOS leg, which is unsupported and cannot pass with --no-build. At the
+      merge base the first check's -k selection picks no test, so it fails there; the second runs the whole canary
+      file, including the stage order with the sign-in before onex local init.
+    source: manual
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest -q --no-cov tests/test_omn19454_install_canary.py -k "one_package_line or supported_platforms_from_wheels or onex_floor"
+        cwd: ${OMNI_HOME}/omnimarket
+      - check_type: test_passes
+        check_value: uv run --frozen pytest -q --no-cov tests/test_omn19454_install_canary.py
         cwd: ${OMNI_HOME}/omnimarket
   - id: dod-omn25070-live-criteria-pinned
     description: The contract pins the live criteria AC1, AC6 and AC7 by hash and retires its claims of AC8, AC9, AC12

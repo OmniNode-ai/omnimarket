@@ -69,11 +69,14 @@ class HandlerDelegationHealth:
             )
         by_backend = {c.backend_id: c for c in request.backends}
         not_judged: list[str] = []
+        if not request.required_local_model.strip():
+            not_judged.append("local rung model: the caller passed no ruled model")
         findings = [
             *self._unresolved(request),
             *self._pin_only(request, by_backend),
             *self._harness(by_backend),
             *self._timeouts(request, not_judged),
+            *self._local_model(request),
             *self._expected(request, by_backend, not_judged),
         ]
         evidence = [
@@ -230,6 +233,25 @@ class HandlerDelegationHealth:
                 f"in 1h (threshold {rules.timeout_share_percent}% of at least "
                 f"{rules.timeout_min_events})",
             )
+        ]
+
+    def _local_model(
+        self, request: ModelDelegationHealthRequest
+    ) -> list[ModelDelegationHealthFinding]:
+        """A first ordinary rung of the ruled tier that names another model breaks the operator's routing ruling."""
+        tier = self._rules.required_local_tier
+        ruled = request.required_local_model.strip()
+        if not ruled:
+            return []
+        return [
+            self._finding(
+                EnumDelegationHealthFindingKind.LOCAL_RUNG_WRONG_MODEL,
+                f"the {tier} rung {rung.backend_id} serves {rung.model}, not {ruled}",
+                backend_id=rung.backend_id,
+                model=ruled,
+            )
+            for rung in request.expected_rungs
+            if rung.tier == tier and rung.model != ruled
         ]
 
     def _expected(

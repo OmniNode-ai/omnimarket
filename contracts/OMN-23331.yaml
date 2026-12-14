@@ -48,3 +48,39 @@ dod_evidence:
   - check_type: command
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-23331 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_delegation_events_defect_scan_compute tests/nodes/node_delegation_events_defect_scan_effect -q --no-cov
     cwd: .
+- id: dod-omn23331-ssh-host-settable-in-store
+  description: The defect scan effect node's events_source.ssh_host is a declared setting of node_overlay_setting_set_effect. Before the declaration a set was refused with SettingNotDeclaredError (keys declared for this overlay are []), so the scan read UNKNOWN ssh-host-unset on the lab. A set of a name reads back in the stored document with its sibling keys kept, an empty value and a sibling key write nothing.
+  source: manual
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/unit/nodes/node_overlay_setting_set/test_setting_set_defect_scan_ssh_host.py -q -n 0 --no-cov
+    cwd: .
+- id: dod-omn23331-gateway-run-lane-from-principal
+  description: A delegate-skill run the workflow gateway delivered, shaped as the recorded unattributed run (the probe's liveness prompt, task class document, the four payload keys the gateway forwards), carries the authenticated principal from the delivery's tags as its caller lane; a lane the request names wins, and a delivery with no principal or a principal that is not a lane token leaves the lane absent.
+  source: manual
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/test_omn23331_gateway_caller_lane.py -q -n 0 --no-cov
+    cwd: .
+- id: dod-omn23331-ssh-read-failure-typed
+  description: A failed ssh read of the defect scan names its cause. Exit 255 (ssh itself failed) reads as auth-denied, host-key, refused, unresolvable or unreachable from stderr, else failed-255; any other exit stays rows-read-exit-N; a good read carries no error and a bad one carries the typed reason with no rows.
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_delegation_events_defect_scan_effect/test_events_source.py -q -n 0 --no-cov
+    cwd: .
+- id: dod-omn23331-projection-reader
+  description: The defect scan reads delegation_events through the projection reader when the overlay sets events_source.projection_row_limit, with no ssh and no host key; a readable day keeps its in-window rows with their summed tokens, and a failed read (query error, unconfigured read DSN, malformed row, truncated read) carries a typed rows-read-projection reason and no rows.
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_delegation_events_defect_scan_effect/test_projection_events_source.py -q -n 0 --no-cov
+    cwd: .

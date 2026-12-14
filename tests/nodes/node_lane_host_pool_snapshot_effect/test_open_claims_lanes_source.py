@@ -17,7 +17,7 @@ from __future__ import annotations
 import json
 import shlex
 import sys
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -43,6 +43,7 @@ from omnimarket.nodes.node_lane_host_pool_snapshot_effect.models.model_pool_snap
     EnumPoolSnapshotFailureReason,
     EnumPoolSnapshotStatus,
     ModelPoolSnapshotFailedEvent,
+    ModelPoolSnapshotResult,
 )
 from omnimarket.nodes.node_lane_host_pool_snapshot_effect.models.model_pool_snapshot_overlay import (
     ModelPoolSnapshotOverlay,
@@ -334,10 +335,17 @@ def test_golden_one_timeout_on_the_open_claims_read_still_writes_the_record_from
     assert by_host["h2"].running_lanes == 1
     assert "last-good-open-claims" in result.record.provenance
     assert store.record is result.record
-    assert [t for t, _ in publisher.published] == [overlay().snapshot_topic]
+    # The record is published, then one failure record names the slow step (OMN-23664).
+    assert [t for t, _ in publisher.published] == [
+        overlay().snapshot_topic,
+        overlay().failed_topic,
+    ]
 
 
-def test_error_a_timeout_with_no_last_good_record_still_fails_lanes_unread() -> None:
+def test_error_a_timeout_with_no_last_good_record_writes_the_snapshot_with_the_open_claims_unread() -> (
+    None
+):
+    # OMN-23664: a pass that wrote nothing left the readers a stale record for as long as the read stayed slow.
     store, publisher = InMemoryPoolSnapshotStore(), InMemoryPoolSnapshotPublisher()
     timed_out = ScriptedPointRead(
         ModelPointAnswer(error="read-command-failed:TimeoutExpired")
@@ -345,34 +353,71 @@ def test_error_a_timeout_with_no_last_good_record_still_fails_lanes_unread() -> 
     result = _chain(LedgerOpenClaimsLanesSource(timed_out, 6), store, publisher).handle(
         pool_request()
     )
-    assert result.status is EnumPoolSnapshotStatus.FAILED
-    assert result.failure_reason is EnumPoolSnapshotFailureReason.LANES_UNREAD
-    assert store.record is None
+    assert result.status is EnumPoolSnapshotStatus.WRITTEN
+    assert result.record is not None
+    assert "ledger-open-claims(unread)" in result.record.provenance
+    assert all(
+        (row.refusal or "").startswith("open-claims-unread")
+        for row in result.record.hosts
+    )
+    assert store.record is result.record
 
 
-def test_error_a_timeout_after_a_last_good_record_older_than_the_bound_still_fails() -> (
-    None
-):
-    store = InMemoryPoolSnapshotStore()
-    _previous_record(store, T0)
-    late = T0 + timedelta(seconds=overlay().snapshot_max_age_seconds + 1)
+def _timed_out_pass(
+    store: InMemoryPoolSnapshotStore, at: datetime
+) -> ModelPoolSnapshotResult:
     h = handler(
         ads=(
-            advertisement("h1", advertised_at=late),
-            advertisement("h2", advertised_at=late),
+            advertisement("h1", advertised_at=at),
+            advertisement("h2", advertised_at=at),
         ),
         rows=(host_row("h1"), host_row("h2")),
         accs=(accounts("h1"), accounts("h2")),
         store=store,
-        at=late,
+        at=at,
     )
     h._lanes_source = LedgerOpenClaimsLanesSource(
         ScriptedPointRead(ModelPointAnswer(error="read-command-failed:TimeoutExpired")),
         6,
     )
-    result = h.handle(pool_request())
-    assert result.status is EnumPoolSnapshotStatus.FAILED
-    assert result.failure_reason is EnumPoolSnapshotFailureReason.LANES_UNREAD
+    return h.handle(pool_request())
+
+
+def test_golden_a_hung_open_claims_read_past_the_snapshot_bound_still_writes_from_the_last_good_claims() -> (
+    None
+):
+    # The record is older than snapshot_max_age_seconds (three ticks) after one failed pass, yet the claims it carries are still inside
+    # the open-claims bound: the pass writes instead of failing every tick after the first lapse (OMN-27381, measured 2026-12-11).
+    store = InMemoryPoolSnapshotStore()
+    _previous_record(store, T0)
+    late = T0 + timedelta(seconds=overlay().snapshot_max_age_seconds + 1)
+    result = _timed_out_pass(store, late)
+    assert result.status is EnumPoolSnapshotStatus.WRITTEN
+    assert result.record is not None
+    by_host = {row.host: row for row in result.record.hosts}
+    assert by_host["h1"].running_lanes == 2
+    assert "last-good-open-claims" in result.record.provenance
+
+
+def test_error_the_last_good_claims_are_carried_only_for_the_open_claims_bound_across_fallback_writes() -> (
+    None
+):
+    store = InMemoryPoolSnapshotStore()
+    _previous_record(store, T0)
+    bound = overlay().open_claims_last_good_max_age_seconds
+    step = overlay().snapshot_max_age_seconds - 10
+    at = T0
+    # Each fallback write refreshes read_at, never the claims' own read time.
+    while (at - T0).total_seconds() + step <= bound:
+        at += timedelta(seconds=step)
+        assert _timed_out_pass(store, at).status is EnumPoolSnapshotStatus.WRITTEN
+    at += timedelta(seconds=step)
+    result = _timed_out_pass(store, at)
+    # Past the bound the claims no longer stand in: the snapshot is still written, its open-claims part marked unread (OMN-23664).
+    assert result.status is EnumPoolSnapshotStatus.WRITTEN
+    assert result.record is not None
+    assert "ledger-open-claims(unread)" in result.record.provenance
+    assert result.record.open_claims_read_at == T0
 
 
 def test_failing_control_a_non_timeout_answer_error_is_not_masked_by_the_last_good_claims() -> (

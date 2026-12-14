@@ -160,9 +160,6 @@ from omnimarket.models.delegation.model_escalation_transitions import (
     ModelTaskClassTransitions,
 )
 from omnimarket.models.delegation.model_size_band import ModelSizeBand
-from omnimarket.models.delegation.wire.model_token_limits import (
-    DELEGATION_MAX_TOKENS_HARD_LIMIT as DELEGATION_MAX_TOKENS_HARD_LIMIT,
-)
 from omnimarket.nodes.node_delegation_orchestrator.models.model_delegation_request import (
     ModelDelegationRequest,
 )

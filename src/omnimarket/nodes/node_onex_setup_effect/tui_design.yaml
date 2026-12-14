@@ -125,6 +125,17 @@ shortcuts:
   - {path: [help], action: help, help: Show keys and how commands work.}
   - {path: [quit], action: quit, help: Leave the TUI.}
 
+# Commands the TUI runs inside itself instead of starting a new onex program
+# (OMN-26611; each start cost 2.3 to 3.2 s). Short reads and setup changes only:
+# a command that waits on a model or the network, serves, prompts or is fed text
+# on stdin stays a separate process, so Esc still ends it and everything it started.
+in_process:
+  - [models, list]
+  - [models, connections]
+  - [delegation, status]
+  - [dashboard, status]
+  - [metering]
+
 # The only commands the / palette lists and the TUI runs, in this order: the
 # shortcuts above and one CLI command (/doctor). /settings, /login and /logout
 # (OMN-25070) run the sign-in node's own code, as onex login and logout do. There is no switch that lists the rest.
@@ -534,7 +545,7 @@ docker:
   stopped: "The stack is stopped."
   failed: |-
     The stack did not start.
-    Open Docker Desktop.
+    Start Docker.
     Press s to retry.
 
 # /config, /model and /delegation are three tabs of one place: Tab and
@@ -565,6 +576,7 @@ words:
   settings_store_unreachable: "onex CLI could not read the settings store. Run onex doctor to check the bus and the store, then try again."
   settings_bootstrap_unnamed: "onex CLI does not know the host's bootstrap file. Name it with --bootstrap-file or ONEX_BOOTSTRAP_FILE, or set bootstrap_file in the node_settings_store_provision_effect overlay."
   settings_bootstrap_unreadable: "onex CLI could not use the host's bootstrap file. Check that it is there, readable, and holds only binding names, then try again."
+  settings_seed_write_unconfirmed: "The store did not show the setting {overlay} within {seconds} seconds. The write was published and the store may still apply it. Run onex settings list to check, then run the seed again if it is missing."
   settings_seed_failed: "onex CLI could not seed the settings store. Run onex doctor to check the bus and the store, then run the seed again."
   settings_intake_missing: "The intake file has no value for {binding}. Add a {binding}= line to the intake file, then run the command again."
   settings_intake_unreadable: "onex CLI could not read the intake file you named. Check that it is there and readable, then try again."
@@ -696,22 +708,25 @@ words:
     Needs Docker running.
   # AC78
   docker_problem: "✗ {reason}"
-  docker_unavailable: "Docker isn't running. Open Docker Desktop, or get it at docker.com, then press s."
+  docker_unavailable: "Docker isn't running, so start Docker (or get it at docker.com) and press s."
   docker_permission: |-
     Docker refused access.
     Ask for access to Docker.
     Press s to retry.
   docker_impaired: "✗ Not working: service not ready"
   docker_starting: "○ Starting"
-  docker_unreadable: "Couldn't read the stack. Open Docker Desktop, then press s to retry."
-  docker_stop_failed: "The stack did not stop. Open Docker Desktop, then press s to retry."
+  docker_unreadable: "Couldn't read the stack. Start Docker, then press s to retry."
+  docker_stop_failed: "The stack did not stop. Start Docker, then press s to retry."
   # Amendment 24 (AC159-AC164): the onex stack commands and the /docker keys.
   stack_docker_missing: "Docker isn't installed. Get it at https://www.docker.com/get-started, then try again."
   stack_docker_permission: "Docker refused access. Ask for access to Docker, then try again."
   stack_docker_off: "Docker isn't running. Start Docker, then try again."
   stack_docker_start_linux: "Docker isn't running. Start it with sudo systemctl start docker, then try again."
   stack_docker_starting: "Starting Docker. This can take a minute."
-  stack_docker_timeout: "Docker did not start within 2 minutes. Open Docker Desktop, then try again."
+  stack_docker_launch_failed: "Docker isn't responding, so start Docker Desktop, OrbStack or Colima and run onex stack start."
+  docker_launch_failed: "Docker isn't responding, so start Docker Desktop, OrbStack or Colima and press s."
+  stack_docker_timeout: "Docker did not start within 10 minutes. Start Docker, then try again."
+  stack_docker_waiting: "Waiting for Docker ({seconds} s). It is ready when it answers."
   stack_no_compose: "Docker Compose is missing. Install it from https://docs.docker.com/compose/install/, then try again."
   stack_start_failed: "The stack did not start. Try again."
   stack_restart_failed: "The stack did not restart. Try again."
@@ -735,7 +750,7 @@ words:
   stack_docker_quit_done: "Docker is quitting."
   button_quit_docker: "Also quit Docker"
   docker_quit_note: "Also quit Docker stops every other container on this computer too."
-  docker_restart_failed: "The stack did not restart. Open Docker Desktop, then press ctrl+r to retry."
+  docker_restart_failed: "The stack did not restart. Start Docker, then press ctrl+r to retry."
   docker_reset_failed: "The stack's data was not removed. Press delete to retry."
   docker_logs_title: "Service logs"
   docker_logs_failed: "Couldn't read this log. Docker may not be running."
@@ -772,6 +787,8 @@ words:
   # Why a start failed, said by onex with its fix; docker's own text is never shown (f35).
   docker_cause_port: "Port {port} is already in use. Stop the program using it, then start again."
   docker_cause_port_any: "A port the stack needs is already in use. Stop the program using it, then start again."
+  docker_cause_helper: "Docker needs its sign-in helper to download images, so add your Docker app's command-line tools to PATH and press s."
+  stack_cause_helper: "Docker needs its sign-in helper to download images, so add your Docker app's command-line tools to PATH and run onex stack start."
   docker_cause_disk: "Your disk is full. Free some space, then start again."
   docker_cause_network: "Docker could not download the stack. Check your internet connection, then start again."
   docker_cause_limit: "Docker Hub is limiting downloads. Wait a few minutes, then start again."
@@ -1547,6 +1564,8 @@ words:
   logout_unconfirmed: You are signed out on this computer, but the sign-in server did not confirm it. Check your connection before you sign in again.
   logout_failed_again: The sign-out failed again. Type /quit, then run onex logout in your terminal to see why.
   signing_in: Signing in
+  # The step the busy sign names while a palette command runs (OMN-26611, AC2).
+  step_command: "Running {command}"
   name_cut: "{shown}…"
   signing_out: Signing out
   signing_out_line: "{frame} {verb}…"
@@ -1678,6 +1697,8 @@ words:
   claude_state_unread: "Not ready. Delegation's state could not be read. Reopen this tab to try again."
   claude_installed: "Ready to connect. Turning it on adds the onex plugin."
   claude_signed_out: "Claude Code is not signed in. Open Claude Code and sign in, then turn this on."
+  claude_sign_in_needed: "Claude Code needs you to sign in again. Open Claude Code, sign in again, then turn this on."
+  claude_keychain_locked: "Claude Code cannot save its login because the keychain is locked. Unlock your keychain, sign in again in Claude Code, then turn this on."
   claude_missing: "Not ready. Claude Code is not installed. Install it yourself from claude.com/claude-code, then turn this on."
   claude_unknown: "Not ready. Claude Code could not be reached. Open Claude Code and try again."
   # The card under an answer (operator's design, 2026-12-01).
@@ -2234,6 +2255,8 @@ messages:
   # D8 (PR 7450): each Claude Code setup problem names an onex command to run.
   claude_not_installed: "Claude Code is not installed. Install it yourself (claude.com/claude-code), then run onex delegation on again."
   claude_signed_out: "Sign in to Claude Code yourself, then run onex delegation on again. Your login settings were not changed."
+  claude_sign_in_needed: "Sign in to Claude Code again yourself, then run onex delegation on again. Your login settings were not changed."
+  claude_keychain_locked: "Claude Code cannot save its login because the keychain is locked. Unlock your keychain, sign in to Claude Code again, then run onex delegation on again. Your saved passwords were not changed."
   claude_plugins_both: "Both onex plugins are set up in Claude Code. Remove the one you do not use with /plugin in Claude Code, then run onex delegation on again. Your other plugins are not changed."
   claude_plugin_twice: "Claude Code lists the onex plugin more than once. Remove the extra copy with /plugin in Claude Code, then run onex delegation on again."
   claude_plugin_stale: "The onex plugin in Claude Code is out of date. Run onex update, then run onex delegation on again."
@@ -2248,6 +2271,10 @@ messages:
 # and code, and the test checks onex has them. Older entries name commands onex no
 # longer has in plain words, never as markers.
 changelog:
+  - version: "0.0.6"
+    summary: onex now installs the latest omnibase-infra release.
+    changes:
+      - "onex now installs omnibase-infra 0.38.102, the latest release."
   - version: "0.0.5"
     summary: Fixes for onex uninstall, on the latest OmniNode releases.
     changes:

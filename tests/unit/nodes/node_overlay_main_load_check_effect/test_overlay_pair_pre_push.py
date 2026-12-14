@@ -40,7 +40,9 @@ def _git(cwd: Path, *args: str) -> str:
     return done.stdout.strip()
 
 
-def _repo(tmp_path: Path, *, adds_node: bool = True) -> Path:
+def _repo(
+    tmp_path: Path, *, adds_node: bool = True, reads_overlay: bool = True
+) -> Path:
     repo = tmp_path / "repo"
     nodes = repo / "src/omnimarket/nodes"
     (nodes / "node_base_compute").mkdir(parents=True)
@@ -53,7 +55,10 @@ def _repo(tmp_path: Path, *, adds_node: bool = True) -> Path:
     if adds_node:
         (nodes / NODE).mkdir()
         (nodes / NODE / "contract.yaml").write_text("name: n\n", encoding="utf-8")
-        (nodes / NODE / "overlay.example.yaml").write_text("k: v\n", encoding="utf-8")
+        if reads_overlay:
+            (nodes / NODE / "overlay.example.yaml").write_text(
+                "k: v\n", encoding="utf-8"
+            )
     else:
         (nodes / "node_base_compute/notes.txt").write_text("x\n", encoding="utf-8")
     _git(repo, "add", "-A")
@@ -149,3 +154,109 @@ def test_a_missing_overlay_clone_exits_3(
     code = main(_args(_repo(tmp_path), tmp_path / "absent"))
     assert code == 3
     assert "INDETERMINATE" in capsys.readouterr().err
+
+
+def _unset_args(repo: Path, *extra: str) -> list[str]:
+    """The hook's arguments with ``OVERLAYS_CLONE`` unset: an empty ``--overlays-clone`` and no ref."""
+    return [
+        "pre-push",
+        "--repo-root",
+        str(repo),
+        "--base-ref",
+        "HEAD^1",
+        "--overlays-clone",
+        "",
+        *extra,
+    ]
+
+
+def _unset_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in ("OVERLAYS_PAIR_PR", "OVERLAYS_REPO_URL", "OMNI_HOME"):
+        monkeypatch.delenv(name, raising=False)
+
+
+def test_unset_clone_fetches_a_reachable_repo_and_refuses_on_content(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _unset_env(monkeypatch)
+    clone = _clone(tmp_path)
+    code = main(_unset_args(_repo(tmp_path), "--overlays-url", clone.as_uri()))
+    out = capsys.readouterr().out
+    assert code == 1
+    assert f"{REPO}/{NODE}/overlay.yaml" in out
+
+
+def test_unset_clone_fetches_a_reachable_repo_and_accepts_on_content(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _unset_env(monkeypatch)
+    clone = _clone(tmp_path, on_main=True)
+    code = main(_unset_args(_repo(tmp_path), "--overlays-url", clone.as_uri()))
+    assert code == 0, capsys.readouterr().out
+
+
+def test_the_module_reads_no_url_from_the_environment(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The URL authority gate refuses a *_URL environment read in source: the hook entry passes the variable as --overlays-url."""
+    _unset_env(monkeypatch)
+    clone = _clone(tmp_path, on_main=True)
+    monkeypatch.setenv("OVERLAYS_REPO_URL", clone.as_uri())
+    code = main(_unset_args(_repo(tmp_path)))
+    assert code == 3, capsys.readouterr().out
+
+
+def test_the_hook_entry_passes_the_url_variable_as_the_flag() -> None:
+    root = Path(__file__).resolve().parents[4]
+    config = (root / ".pre-commit-config.yaml").read_text()
+    entry = next(
+        line for line in config.splitlines() if "pre-push --base-ref origin/dev" in line
+    )
+    assert '--overlays-url "${OVERLAYS_REPO_URL:-}"' in entry
+
+
+def test_unset_clone_reads_the_origin_of_a_sibling_clone(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _unset_env(monkeypatch)
+    source = _clone(tmp_path, on_main=True)
+    home = tmp_path / "home"
+    home.mkdir()
+    _git(home, "clone", "-q", source.as_uri(), REPO)
+    monkeypatch.setenv("OMNI_HOME", str(home))
+    code = main(_unset_args(_repo(tmp_path)))
+    assert code == 0, capsys.readouterr().out
+
+
+def test_unset_clone_with_an_unreachable_url_exits_3_naming_the_url_and_error(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _unset_env(monkeypatch)
+    url = (tmp_path / "no-such-repo").as_uri()
+    code = main(_unset_args(_repo(tmp_path), "--overlays-url", url))
+    err = capsys.readouterr().err
+    assert code == 3
+    assert url in err
+    assert "shallow fetch (depth 1)" in err
+    assert "fatal" in err
+
+
+def test_unset_clone_with_no_url_anywhere_exits_3(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _unset_env(monkeypatch)
+    code = main(_unset_args(_repo(tmp_path)))
+    assert code == 3
+    assert "OVERLAYS_REPO_URL" in capsys.readouterr().err
+
+
+def test_an_added_node_that_reads_no_overlay_needs_no_overlay_repo(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A hosted runner holds no overlay repo and no URL for one: a node with no overlay requirement is judged without a fetch (OMN-27463)."""
+    _unset_env(monkeypatch)
+    code = main(_unset_args(_repo(tmp_path, reads_overlay=False)))
+    out = capsys.readouterr()
+    assert code == 0, out.err
+    assert "added=1 refused=0" in out.out
+    assert "none fetched" in out.out

@@ -290,15 +290,72 @@ def umbrella_appends(sha: str, base: str | None, body: str | None) -> tuple[str,
     return tuple(failures)
 
 
+def _origin_repo() -> str | None:
+    """``owner/repo`` of this checkout's origin, or None when it names no GitHub repo."""
+    try:
+        url = _git("remote", "get-url", "origin")
+    except (OSError, subprocess.SubprocessError):
+        return None
+    match = re.search(r"github\.com[:/]([^/\s]+/[^/\s]+?)(?:\.git)?/?$", url)
+    return match.group(1) if match else None
+
+
+def _title_from_scm_node(name: str) -> str | None:
+    """The open pull request title for ``name`` from ``onex scm pr-list``, or None.
+
+    A lane is refused every ``gh`` read (OMN-22539), so the node the lanes may use is
+    asked first. Any answer that cannot be parsed or names no such branch is None.
+    """
+    repo = _origin_repo()
+    if repo is None:
+        return None
+    try:
+        done = subprocess.run(
+            ["onex", "scm", "pr-list", repo],
+            capture_output=True,
+            text=True,
+            timeout=90,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if done.returncode:
+        return None
+    # The command may print a warning line before its one JSON line.
+    for line in reversed(done.stdout.splitlines()):
+        if not line.startswith("{"):
+            continue
+        try:
+            answer = json.loads(line)
+        except ValueError:
+            return None
+        result = answer.get("result") if isinstance(answer, dict) else None
+        rows = result.get("prs") if isinstance(result, dict) else None
+        if not isinstance(rows, list):
+            return None
+        for row in rows:
+            if not isinstance(row, dict) or row.get("head_ref") != name:
+                continue
+            title = row.get("title")
+            if isinstance(title, str) and title.strip():
+                return title
+        return None
+    return None
+
+
 def open_pr_title(branch: str) -> str | None:
     """Title of the open pull request whose head is ``branch``, or None.
 
-    None means no open pull request, or one that could not be read (no ``gh``, no
-    login, a refused read); the caller then keeps the branch and commit rule.
+    The source-control node answers first (a lane's ``gh`` is refused, OMN-22539);
+    ``gh`` is the second reading. None means no open pull request, or one that could
+    not be read; the caller then keeps the branch and newest commit subject rule.
     """
     name = branch.removeprefix("refs/heads/")
     if not name or name == "HEAD":
         return None
+    from_node = _title_from_scm_node(name)
+    if from_node is not None:
+        return from_node
     code, out, _err = gh_runner(
         [
             "pr",
@@ -342,21 +399,33 @@ def check(
             raise subprocess.CalledProcessError(
                 128, ["git", "rev-parse", "--verify", "<base>^{commit}"]
             )
-        subjects = _git(
-            "log",
-            "--first-parent",
-            "--no-merges",
-            "--format=%s",
-            *_own_revisions(sha, base),
-        )
         branch = os.environ.get("PRE_COMMIT_LOCAL_BRANCH") or _git(
             "rev-parse", "--abbrev-ref", "HEAD"
         )
         # The hand-off gate judges the pull request title, so when the branch has
         # an open pull request the hook judges the same title (OMN-27176). With no
-        # open pull request, or when it cannot be read, the branch and commit
-        # subjects stand.
-        title = open_pr_title(branch) or f"{branch.upper()}\n{subjects}"
+        # open pull request, or when it cannot be read, the branch and the NEWEST
+        # commit subject stand: an older subject names a ticket the branch has
+        # moved past (OMN-22539).
+        title = open_pr_title(branch)
+        if not title:
+            try:
+                newest = _git(
+                    "log",
+                    "--first-parent",
+                    "--no-merges",
+                    "-n",
+                    "1",
+                    "--format=%s",
+                    *_own_revisions(sha, base),
+                )
+            except (OSError, subprocess.SubprocessError) as exc:
+                return (
+                    "ticket-contract-prerequisite: the open pull request could not be "
+                    "read (onex scm pr-list, gh) and neither could the newest commit "
+                    f"subject: {exc}",
+                )
+            title = f"{branch.upper()}\n{newest}"
     tickets = cited_tickets(title)
     if not tickets:
         # Unticketed pushes (e.g. integration branches) do not invent a ticket.

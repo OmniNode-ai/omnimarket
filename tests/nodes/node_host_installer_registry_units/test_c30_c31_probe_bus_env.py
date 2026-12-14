@@ -87,6 +87,7 @@ def test_the_rendered_service_carries_the_bus_environment_and_no_broker(
         base.request(
             tmp_path,
             unit=unit,
+            host_name="testhost",
             mode="install",
             project_path=str(path),
             expected_revision=revision,

@@ -107,6 +107,8 @@ published_events:
     topic: onex.evt.omnimarket.tenant-suspend-completed.v1
     description: The typed outcome of one suspend command.
 externally_produced_topics:
+  - topic: onex.cmd.omnimarket.tenant-provision-requested.v1
+    producer: "node_dev_identity_provision_effect, which a lane runs on demand on the dev lane and which publishes this command through its tenant_provision_runtime block, or the operator's CLI, the only principals holding WRITE on this topic (see broker_acl_grants)"
   - topic: onex.cmd.omnimarket.tenant-read-requested.v1
     producer: "the operator's CLI, the only principal holding WRITE on this topic (see broker_acl_grants) -- not a node contract"
   - topic: onex.cmd.omnimarket.tenant-suspend-requested.v1

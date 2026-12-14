@@ -18,7 +18,9 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 
 from omnimarket.handlers.node_overlay_reader import (
+    DECLARED_STORE,
     NodeOverlayNotFoundError,
+    OverlayStoreChoice,
     load_structured_overlay,
 )
 from omnimarket.handlers.routing.input_token_bound import input_token_upper_bound
@@ -44,20 +46,30 @@ class OutputBudgetRefusedError(ValueError):
     """The request leaves no room for the declared floor of output."""
 
 
-def _load_overlay(environ: Mapping[str, str] | None) -> ModelCodeBudgetOverlay | None:
+def _load_overlay(
+    environ: Mapping[str, str] | None, store: OverlayStoreChoice, files: bool
+) -> ModelCodeBudgetOverlay | None:
     try:
         return load_structured_overlay(
-            CODE_BUDGET_OVERLAY_ID, ModelCodeBudgetOverlay, environ
+            CODE_BUDGET_OVERLAY_ID,
+            ModelCodeBudgetOverlay,
+            environ,
+            store=store,
+            files=files,
         )
     except NodeOverlayNotFoundError:
         return None
 
 
 def read_output_budget_setting(
-    backend_id: str, environ: Mapping[str, str] | None = None
+    backend_id: str,
+    environ: Mapping[str, str] | None = None,
+    *,
+    store: OverlayStoreChoice = DECLARED_STORE,
+    files: bool = True,
 ) -> ModelOutputBudgetSetting | None:
     """The overlay's output budget setting for ``backend_id``, or ``None`` when it names none."""
-    overlay = _load_overlay(environ)
+    overlay = _load_overlay(environ, store, files)
     if overlay is None or overlay.output_budgets is None:
         return None
     return overlay.output_budgets.get(backend_id)
@@ -76,13 +88,15 @@ def resolve_output_budget(
     requested: int | None,
     meter: ProtocolInputTokenMeter,
     environ: Mapping[str, str] | None = None,
+    store: OverlayStoreChoice = DECLARED_STORE,
+    files: bool = True,
 ) -> ModelOutputBudgetResolution | None:
     """The budget ``messages`` are sent with on ``backend_id``, or ``None`` when the overlay names none.
 
     ``requested`` is the caller's own cap: a caller may ask for fewer tokens than the budget, never more.
     Raises :class:`OutputBudgetRefusedError` when the room is under the overlay's floor.
     """
-    overlay = _load_overlay(environ)
+    overlay = _load_overlay(environ, store, files)
     if overlay is None or overlay.output_budgets is None:
         return None
     setting = overlay.output_budgets.get(backend_id)

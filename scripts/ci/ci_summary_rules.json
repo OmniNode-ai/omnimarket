@@ -269,6 +269,13 @@
           ]
         },
         {
+          "name": "Overlay Root Read Ratchet (OMN-27463)",
+          "note": [
+            "OMN-27463: no new source file reads an overlay root; baseline only shrinks.",
+            "Unconditional in ci.yml, so skipped/cancelled conclusions fail closed here."
+          ]
+        },
+        {
           "name": "Wire Compatibility Gate",
           "note": [
             "OMN-18868: the wire-compatibility gate — replays every changed wire",

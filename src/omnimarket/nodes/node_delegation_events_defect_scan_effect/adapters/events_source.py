@@ -30,6 +30,32 @@ from omnimarket.nodes.node_delegation_events_defect_scan_effect.protocols import
     ModelDefectEventsRead,
 )
 
+#: ssh exits 255 when ssh itself failed before any remote command ran; its reason is only on stderr.
+_SSH_FAILURES = (
+    (("permission denied",), "rows-read-ssh-auth-denied"),
+    (
+        ("host key verification failed", "remote host identification has changed"),
+        "rows-read-ssh-host-key",
+    ),
+    (("connection refused",), "rows-read-ssh-refused"),
+    (
+        ("could not resolve hostname", "name or service not known"),
+        "rows-read-ssh-unresolvable",
+    ),
+    (("timed out", "no route to host"), "rows-read-ssh-unreachable"),
+)
+
+
+def classify_read_failure(returncode: int, stderr: bytes) -> str:
+    """The typed reason a nonzero ssh read failed: the remote command's exit, or the cause ssh printed when it never got there."""
+    if returncode != 255:
+        return f"rows-read-exit-{returncode}"
+    text = stderr.decode("utf-8", errors="replace").lower()
+    for needles, reason in _SSH_FAILURES:
+        if any(needle in text for needle in needles):
+            return reason
+    return "rows-read-ssh-failed-255"
+
 
 class InMemoryDefectEventSource:
     """Reads given rows at a given time, or fails with a given reason."""
@@ -163,12 +189,15 @@ class SshPostgresDefectEventSource:
                 error=f"rows-read-unstartable-{type(exc).__name__}"
             )
         if done.returncode:
-            return ModelDefectEventsRead(error=f"rows-read-exit-{done.returncode}")
+            return ModelDefectEventsRead(
+                error=classify_read_failure(done.returncode, done.stderr or b"")
+            )
         return parse_rows(done.stdout.decode("utf-8", errors="replace"))
 
 
 __all__ = [
     "InMemoryDefectEventSource",
     "SshPostgresDefectEventSource",
+    "classify_read_failure",
     "parse_rows",
 ]

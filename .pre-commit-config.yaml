@@ -831,6 +831,18 @@ repos:
         pass_filenames: false
         stages: [manual]
 
+      # OMN-27465 provisioning ratchet: a change contract that declares `provisioning:`
+      # store keys is refused when the read command on the target answers NOT_FOUND
+      # (or anything but FOUND). Scoped to change contracts; contracts with no
+      # `provisioning:` cell pass without a read. The refusal controls run in CI with
+      # the tests/handlers shard.
+      - id: provisioning-ratchet
+        name: Declared store keys are provisioned on the target (OMN-27465)
+        language: system
+        entry: uv run python -m omnimarket.handlers.provisioning_probe
+        files: ^contracts/OMN-\d+\.yaml$
+        require_serial: true
+
       # OMN-19833: the runtime counts a projection write only under `rows_upserted`
       # and reads any other key as zero rows, so a writer reporting `rows_written`
       # wrote its rows and drove projection_apply_divergence DEGRADED. A pure fold
@@ -870,6 +882,18 @@ repos:
         pass_filenames: false
         always_run: true
         stages: [pre-push]
+
+      # OMN-27463 (RULING 2026-12-11T22:33:08Z): public nodes read settings through the injected settings store, never
+      # an overlay root. A source file under src/ that reads an overlay root or its resolver, beyond the count in
+      # .onex_ratchets/overlay_root_read_ceiling.yaml, is refused; a count below the ceiling must lower it (count ceiling,
+      # no list of files). Shrink-only. CI twin: ci.yml job 'overlay-root-read-ratchet', which also holds the merge base's copy.
+      - id: overlay-root-read-ratchet
+        name: No new source file reads an overlay root (OMN-27463)
+        language: system
+        entry: env -u PYTHONPATH uv run --frozen python -m omnimarket.nodes.node_overlay_root_read_ratchet_effect.runtime_overlay_root_read_ratchet check --root . --baseline .onex_ratchets/overlay_root_read_ceiling.yaml
+        files: ^(src/.*\.py|\.onex_ratchets/overlay_root_read_ceiling\.yaml)$
+        pass_filenames: false
+        stages: [pre-commit]
 
       # OMN-18013: a burned-down baseline may not come back, and a baseline still held
       # open for another lane may not grow past that lane's rows. Pure filesystem
@@ -2246,7 +2270,7 @@ repos:
       - id: overlay-pair-pre-push
         name: Added nodes have their overlay or a named pair (OMN-26490)
         language: system
-        entry: bash -c 'uv run --frozen python -m omnimarket.nodes.node_overlay_main_load_check_effect pre-push --base-ref origin/dev --overlays-clone "${OVERLAYS_CLONE:-}"'
+        entry: bash -c 'uv run --frozen python -m omnimarket.nodes.node_overlay_main_load_check_effect pre-push --base-ref origin/dev --overlays-clone "${OVERLAYS_CLONE:-}" --overlays-url "${OVERLAYS_REPO_URL:-}"'
         always_run: true
         pass_filenames: false
         stages: [pre-push]

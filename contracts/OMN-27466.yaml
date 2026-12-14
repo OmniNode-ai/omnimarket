@@ -1,0 +1,41 @@
+schema_version: 1.0.0
+ticket_id: OMN-27466
+title: 'Integration moves, dev runtime batch V: 6 merged omnimarket nodes with no producer or schedule read NOT RUNNING at layer 0 and need a declared trigger'
+summary: "Each of the six nodes names what runs it in its contract, held to the host installer's unit table and to repository files by a contract test. The friction rollup tick contract now names its host unit friction-rollup; the other five already named a host unit, a caller file or an on-demand command. AC2 (one run line of each triggered node read on the dev runtime after a dev build) is not in this change."
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+delivers:
+- AC1
+requirements:
+- id: req-omn27466-six-nodes-name-their-trigger
+  statement: Each of the six nodes names the host unit, caller file or on-demand command that runs it, and a test holds that name to the host installer's unit table or to a repository file.
+  acceptance:
+  - id: AC1
+    statement: 'AC1: each of the six has either a declared trigger (a schedule entry or the producer that emits its input) merged with lab proof of the exact head, or a contract-file reading that shows it is a library or CI-only by design -- falsifier: uv run pytest of the contract test for the trigger and the lab receipt'
+evidence_requirements:
+- kind: tests
+  description: 'The six-node trigger declaration test at the pushed head.'
+  command: uv run --frozen pytest tests/nodes/node_trigger_declaration_check_effect/test_six_node_triggers_omn27466.py -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+- id: dod-omn27466-ac1-six-nodes-name-their-trigger
+  description: 'tests/nodes/node_trigger_declaration_check_effect/test_six_node_triggers_omn27466.py fails at origin/dev 3f0c86c605 (1 of 12 tests: the friction rollup tick contract names no host unit) and passes at the pushed head with the same test code and no skip. The other five nodes already named their trigger; the test holds each name to the host installer unit table or a repository file and carries two negative controls.'
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_trigger_declaration_check_effect/test_six_node_triggers_omn27466.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn27466-ac1-integration-proof
+  description: 'The pushed head ran tests/nodes/node_trigger_declaration_check_effect/test_six_node_triggers_omn27466.py on a lab host through the lab work runner and exited 0: the six contracts name the host unit, caller file or on-demand command that runs each node, held to the host installer unit table. It does not prove a run line on the dev runtime (AC2). Hosted CI cannot reach the lab, so only the local Done gate runs this unbound check.'
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27466 --kind test --timeout 3000 -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_trigger_declaration_check_effect/test_six_node_triggers_omn27466.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
