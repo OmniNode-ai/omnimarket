@@ -14,8 +14,11 @@ of the receipt's output tail, held to the phase's typed model.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
-from typing import cast
+from collections.abc import Callable
+from contextlib import AbstractAsyncContextManager
+from typing import Any, cast
 from uuid import uuid5
 
 from omnibase_core.protocols.event_bus.protocol_event_bus_publisher import (
@@ -31,6 +34,7 @@ from omnimarket.models.model_lab_work_unit import (
 
 from ..models.model_morning_ground_state import (
     ModelMorningGroundStateRequest,
+    ModelMorningLabWorkTarget,
     ModelMorningPhaseRequest,
 )
 from ..models.model_morning_overlay import ModelMorningOverlay
@@ -59,6 +63,19 @@ class MorningPhaseLabWorkError(RuntimeError):
     """A phase could not run as lab work, or ran and returned no usable result."""
 
 
+def _declared_lane_bus(lane: str) -> AbstractAsyncContextManager[Any]:
+    from omnimarket.lab_work.bus import open_declared_lane_bus
+
+    return open_declared_lane_bus(lane)
+
+
+def lab_work_caller(bus: Any) -> ProtocolMorningLabWorkCaller:
+    from omnimarket.delegated_test_loop.lab_run_bus import ProtocolLabRunBus
+    from omnimarket.lab_work.bus import LabWorkCaller
+
+    return LabWorkCaller(cast(ProtocolLabRunBus, bus))
+
+
 class HandlerMorningPhaseLabWork(HandlerMorningPhaseBus):
     """A phase gateway that sends each phase as one lab work unit over the bus."""
 
@@ -67,25 +84,70 @@ class HandlerMorningPhaseLabWork(HandlerMorningPhaseBus):
         event_bus: ProtocolEventBusPublisher | None = None,
         caller: ProtocolMorningLabWorkCaller | None = None,
         overlay: ModelMorningOverlay | None = None,
+        bus_opener: Callable[[str], AbstractAsyncContextManager[Any]] | None = None,
+        caller_factory: Callable[[Any], ProtocolMorningLabWorkCaller] | None = None,
     ) -> None:
         super().__init__(event_bus, overlay=overlay)
         self._caller = caller
         self._started = False
         self._caller_lock = asyncio.Lock()
+        self._bus_opener = bus_opener or _declared_lane_bus
+        self._caller_factory = caller_factory or lab_work_caller
+        self._opened = contextlib.AsyncExitStack()
+        self._bus_opened = False
 
-    async def _ready_caller(self) -> ProtocolMorningLabWorkCaller:
+    def refuse_unusable_bus(self, run: ModelMorningGroundStateRequest) -> None:
+        """Refuse by name, before any phase, a run whose bus cannot carry the lab work units.
+
+        The run's runtime bus is in memory when the node runs on the local runtime, and an
+        in-memory bus has no ``subscribe_ungrouped``: the lab-work caller read its first
+        advertisement window through it and failed there, at the first phase that needed it.
+        The run's ``labWork.bus_lane`` names the declared lane the units travel on instead.
+        """
+        if self._caller is not None or run.lab_work is None:
+            return
+        self._refuse_runtime_bus(run.lab_work)
+
+    def _refuse_runtime_bus(self, target: ModelMorningLabWorkTarget) -> None:
+        if target.bus_lane is not None or self._event_bus is None:
+            return
+        if hasattr(self._event_bus, "subscribe_ungrouped"):
+            return
+        raise MorningPhaseLabWorkError(
+            f"the run's event bus is {type(self._event_bus).__name__}, which has no "
+            "subscribe_ungrouped, and the run names no labWork.bus_lane: the lab work "
+            "units need a broker bus (name the declared lane, for example dev); "
+            "refusing before any phase"
+        )
+
+    async def aclose(self) -> None:
+        """Close the lane bus this handler opened, if it opened one."""
+        async with self._caller_lock:
+            await self._opened.aclose()
+            self._opened = contextlib.AsyncExitStack()
+            if self._bus_opened:
+                self._caller = None
+                self._started = False
+                self._bus_opened = False
+
+    async def _ready_caller(
+        self, target: ModelMorningLabWorkTarget
+    ) -> ProtocolMorningLabWorkCaller:
         async with self._caller_lock:
             if self._caller is None:
-                if self._event_bus is None:
+                if target.bus_lane is not None:
+                    bus = await self._opened.enter_async_context(
+                        self._bus_opener(target.bus_lane)
+                    )
+                    self._bus_opened = True
+                elif self._event_bus is None:
                     raise ValueError(
                         "morning ground-state requires the runtime event_bus"
                     )
-                from omnimarket.delegated_test_loop.lab_run_bus import (
-                    ProtocolLabRunBus,
-                )
-                from omnimarket.lab_work.bus import LabWorkCaller
-
-                self._caller = LabWorkCaller(cast(ProtocolLabRunBus, self._event_bus))
+                else:
+                    self._refuse_runtime_bus(target)
+                    bus = self._event_bus
+                self._caller = self._caller_factory(bus)
             if not self._started:
                 await self._caller.start()
                 self._started = True
@@ -100,7 +162,7 @@ class HandlerMorningPhaseLabWork(HandlerMorningPhaseBus):
                 f"{phase.label}: the run names no labWork target (repo and pushed "
                 "commit_sha the phase agent starts in); refusing before any unit"
             )
-        caller = await self._ready_caller()
+        caller = await self._ready_caller(target)
         await caller.collect(ADVERTISEMENT_WINDOW_SECONDS)
         placement = caller.place(
             need_tools=AGENT_TOOLS, only_host=target.only_host, repo=target.repo

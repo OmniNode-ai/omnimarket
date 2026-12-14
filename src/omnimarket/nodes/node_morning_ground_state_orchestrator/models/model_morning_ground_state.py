@@ -88,6 +88,15 @@ class ModelMorningLabWorkTarget(BaseModel):
     only_host: str | None = Field(
         default=None, pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
     )
+    bus_lane: str | None = Field(
+        default=None,
+        pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$",
+        description=(
+            "The declared bus lane the lab work units travel on (for example dev). The "
+            "run's own runtime bus is in memory and cannot read a topic with no consumer "
+            "group, so a run that names no lane here refuses before its first phase."
+        ),
+    )
 
 
 class ModelMorningGroundStateRequest(BaseModel):

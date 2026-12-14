@@ -1,0 +1,31 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-18954"
+title: "Morning ground state: four dropped-work sections, run unconditionally, surfaced at session start"
+summary: >-
+  The morning ground-state node runs on the local runtime's in-memory bus, which has no subscribe_ungrouped, so its lab
+  work units failed at the first phase that needed them. The request now names the declared bus lane the units travel on
+  (labWork.bus_lane), the node opens that lane's broker bus for its lab work caller, and a run that names no lane refuses
+  by name before any phase. This change delivers the run path, not the four sections.
+delivers: []
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn18954-bus-lane-run-path"
+    description: >-
+      A run naming labWork.bus_lane opens that lane once for every phase and closes it at the end of the run; an in-memory
+      runtime bus with no lane refuses by name (bus type, subscribe_ungrouped, labWork.bus_lane) before any unit; a runtime
+      bus that can read ungrouped is used as before. It binds no acceptance criterion: the four sections are not in this change.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_morning_ground_state_orchestrator/test_phase_lab_work.py -q --no-cov"
+        cwd: "."

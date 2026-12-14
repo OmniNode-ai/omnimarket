@@ -33,7 +33,7 @@ import uuid
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from importlib import resources
-from typing import Literal
+from typing import Any, Literal
 
 import yaml
 from omnibase_core.event_bus.util_consumer_group import derive_service_group_id
@@ -649,3 +649,21 @@ __all__ = [
     "host_group_id",
     "load_lab_work_topics",
 ]
+
+
+def open_declared_lane_bus(lane: str) -> contextlib.AbstractAsyncContextManager[Any]:
+    """Open the declared lane's broker bus for a caller that sends lab work (OMN-18954).
+
+    The same open ``onex lab-work run --bus-lane <lane>`` does, with the workspace root read
+    from the process environment, for a node that runs on the local runtime's in-memory bus.
+    """
+    import os
+    from pathlib import Path
+
+    from omnimarket.delegated_test_loop.lane_bus import open_lab_run_bus
+    from omnimarket.handlers.bus_binding.select import positional_opener
+
+    root = os.environ.get("OMNIBASE_PATH") or os.environ.get("OMNI_HOME")
+    return positional_opener(open_lab_run_bus)(
+        "kafka", lane, None, Path(root) if root else None
+    )
