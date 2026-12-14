@@ -1124,7 +1124,9 @@ def _inference_timeout_seconds(workflow: DelegationWorkflowState) -> float:
     """Return the selected backend timeout in seconds, within wire-model bounds."""
     if workflow.routing_decision is None:
         return 30.0
-    return max(1.0, workflow.routing_decision.timeout_ms / 1000.0)
+    # ModelInferenceIntent.timeout_seconds is bounded at 600 by the core wire
+    # model; a longer routed timeout is clamped here, not at routing.
+    return max(1.0, min(600.0, workflow.routing_decision.timeout_ms / 1000.0))
 
 
 def _resolve_tenant_id(workflow: DelegationWorkflowState) -> str | None:
