@@ -1,0 +1,38 @@
+schema_version: 1.0.0
+ticket_id: OMN-21996
+title: "The dev bus's per-call snapshot read groups are deleted by the read and reaped by the guard"
+summary: "The settings store's live-record read and the floor emissions read each joined a fresh consumer group per call and left it Empty on the broker. Both reads now delete their own group when they stop, and the consumer group guard contract lists the two per-call shapes as reapable so its reaper clears the ones already on the broker. It delivers AC2 only: AC1 and AC3 are readings of the dev bus that the Lab line of the PR and the ticket carry."
+delivers: [AC2]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn21996-groups-per-call
+    statement: A snapshot read leaves no consumer group behind.
+    acceptance:
+      - id: AC2
+        statement: "AC2: the producer uses a stable group id or deletes its group on exit, and a test fails on the unfixed code and passes on the fix -- falsifier: uv run pytest -k groups_per_call in the owning repository"
+evidence_requirements:
+  - kind: tests
+    description: The per-call group tests and the reaper tests pass at the pushed head.
+    command: uv run --frozen pytest tests/unit/handlers/overlay_store/test_overlay_store_groups_per_call_omn21996.py tests/unit/nodes/node_consumer_group_guard_effect/test_consumer_group_reaper.py -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn21996-groups-per-call
+    description: 'Two reads by the overlay store and two by the floor snapshot source leave no live group; a stable group is never deleted; a deleter that raises does not fail the read; the guard contract reaps only Empty groups of the two per-call shapes and never a named service group.'
+    source: manual
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/handlers/overlay_store/test_overlay_store_groups_per_call_omn21996.py tests/unit/nodes/node_consumer_group_guard_effect/test_consumer_group_reaper.py -k "groups_per_call or two_per_call or two_shapes" -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn21996-integration-proof
+    description: On a lab host, at the pushed sha, the per-call group tests and the reaper tests run through the lab work unit. It binds no acceptance criterion; the Lab line of the PR carries the reading of the dev bus.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-21996 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/handlers/overlay_store/test_overlay_store_groups_per_call_omn21996.py tests/unit/nodes/node_consumer_group_guard_effect/test_consumer_group_reaper.py -q --no-cov -n 0 -p no:randomly
