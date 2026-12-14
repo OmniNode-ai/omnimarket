@@ -1,0 +1,40 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-27494"
+title: "The remote lane close and ledger admission nodes accept delegation_reason=not-attempted:<why>"
+summary: >-
+  The lane brief tells lanes to write delegated=0 reason=not-attempted:<why>. The close node and the ledger admission
+  node refused it, so a lane's own partial or blocked outcome closed as rejected-no-delegation. Both reason regexes and
+  the declared reason lists now carry not-attempted:<why>. This change delivers no acceptance criterion of the ticket.
+delivers: []
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn27494-not-attempted-keeps-outcome"
+    description: >-
+      A final message with LANE_RESULT outcome=partial (or blocked) and DELEGATION delegated=0 reason=not-attempted:blocked
+      closes with that outcome and no problem, and the three omnimarket reason regexes accept the same sample reasons.
+      It fails at the merge base, where the close and admission regexes lack not-attempted.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_remote_lane_close_compute/test_not_attempted_reason_omn27494.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27494-integration-proof"
+    description: >-
+      On a lab host, at the pushed sha, the focused test file runs through the lab work unit. It binds no acceptance
+      criterion; the Lab line carries the reading.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-27494 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_remote_lane_close_compute/test_not_attempted_reason_omn27494.py -q --no-cov -p no:randomly"
+        cwd: "."
