@@ -40,6 +40,15 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/integration/test_join_j12.py -q --no-cov -k error
     cwd: .
+- id: dod-omn22965-ledger-actions
+  description: A blocked receipt with a later successor CLAIM on its ticket, a hand-off MSG to the landing controller or a later finishing TERMINAL reads acted with a live action row and no rule; a receipt still unacted at the deadline gets one bounded triage row; the error text skips the runner closing line and the key strips lane names and paths.
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_lane_result_sweep_effect/test_lane_result_sweep_ledger_actions.py -q --no-cov
+    cwd: .
 - id: dod-omn22965-integration-proof
   description: Once the lane result sweep runs on the lab with the join_j12 overlay block set, its reading row for piece 12 reads back from work_ledger_rows over the dev bus with onex ledger query --lane lane-result-sweep, beside the class rows it appended.
   source: manual

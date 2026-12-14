@@ -17,6 +17,7 @@ It writes class rows, action rows and one reading row, never a gate, a stop or a
 from __future__ import annotations
 
 import hashlib
+import re
 import uuid
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
@@ -57,11 +58,27 @@ from omnimarket.nodes.node_reading_writer_effect.protocols import (
 ACTION_CLASS = "lane-result-class"
 ACTION_ACTION = "lane-result-action"
 ACTION_PARK = "lane-result-park"
+ACTION_TRIAGE = "lane-result-triage"
 ACTION_READING = "lane-result-reading"
 _ROW_TYPE = "STATUS"
 _SRC = "src=lane-result-sweep"
 _EMPTY = {"", "none", "-", "n/a", "null"}
 _TEXT_LIMIT = 500
+_TRIAGE_BLOCKER_LIMIT = 160
+_LANDING_CONTROLLER = "landing-controller"
+#: TERMINAL outcomes that finish a ticket for the lane that failed it.
+_FINISHING_OUTCOMES = frozenset({"done", "handed-off", "superseded"})
+#: The runner's own closing line, written for every lane and naming only a host or a lease:
+#: it says nothing about why the lane stopped, so it never gives an error class.
+_RUNNER_CLOSING = re.compile(
+    r"^(?:worker on host \S+ ended|remote lane on \S+ ended|cause lease released)\b"
+)
+_TRIAGE_STATES = frozenset(
+    {EnumSweepState.NO_ACTION_AT_ONE_HOUR, EnumSweepState.PARK_EXPIRED}
+)
+ACT_SUCCESSOR_CLAIM = "successor-claim"
+ACT_HANDED_OFF = "handed-off"
+ACT_TICKET_DONE = "ticket-done"
 
 
 def _cell(row: ModelLedgerEvidenceRow, name: str) -> str:
@@ -75,7 +92,9 @@ def _clean(text: str) -> str:
 
 def _closing_text(row: ModelLedgerEvidenceRow) -> str:
     last = row.raw.rsplit(" | ", 1)[-1]
-    return "" if "=" in last.split(" ", 1)[0] else last[:_TEXT_LIMIT]
+    if "=" in last.split(" ", 1)[0] or _RUNNER_CLOSING.match(last.strip()):
+        return ""
+    return last[:_TEXT_LIMIT]
 
 
 def receipt_of(row: ModelLedgerEvidenceRow) -> ModelLaneReceipt | None:
@@ -94,14 +113,15 @@ def receipt_of(row: ModelLedgerEvidenceRow) -> ModelLaneReceipt | None:
         result_outcome=_cell(row, "lane_result") or _cell(row, "result"),
         blocker=blocker,
         engine_rc=int(rc) if rc.lstrip("-").isdigit() else None,
+        pr=_cell(row, "pr") or _cell(row, "handed-off"),
         error_text=blocker
         or _clean(_cell(row, "reason"))
+        or _clean(_closing_text(row))
         or (
             f"result {result}"
             if (result := (_cell(row, "lane_result") or _cell(row, "result")))
             else ""
-        )
-        or _clean(_closing_text(row)),
+        ),
     )
 
 
@@ -135,12 +155,86 @@ def classify(
     return max(signals, key=lambda member: member.severity)
 
 
+@dataclass(frozen=True)
+class _Evidence:
+    """One row of the ledger that shows a receipt was acted on."""
+
+    act: str
+    lane: str
+    stamp: datetime
+
+    @property
+    def cite(self) -> str:
+        return f"{self.lane}@{self.stamp.strftime('%Y-%m-%dT%H:%M:%SZ')}"
+
+
+class _LedgerActions:
+    """The CLAIM, MSG and TERMINAL rows a receipt is judged against (OMN-22965).
+
+    A receipt is acted on when, after it finished, the ledger holds a CLAIM on its ticket by
+    another lane (successor-claim), a MSG to the landing controller naming its ticket or its pull
+    request (handed-off), or a TERMINAL on its ticket that finished it (ticket-done). The first
+    row in that order, earliest within a kind, is the evidence.
+    """
+
+    def __init__(
+        self,
+        claims: tuple[ModelLedgerEvidenceRow, ...],
+        messages: tuple[ModelLedgerEvidenceRow, ...],
+        terminals: tuple[ModelLedgerEvidenceRow, ...],
+    ) -> None:
+        self._claims = sorted(claims, key=lambda r: r.stamp)
+        self._messages = sorted(
+            (m for m in messages if _cell(m, "to") == _LANDING_CONTROLLER),
+            key=lambda r: r.stamp,
+        )
+        self._terminals = sorted(
+            (
+                t
+                for t in terminals
+                if _cell(t, "outcome").lower() in _FINISHING_OUTCOMES
+            ),
+            key=lambda r: r.stamp,
+        )
+
+    def find(self, receipt: ModelLaneReceipt) -> _Evidence | None:
+        after = receipt.finished_at
+        ticket = receipt.ticket
+        if ticket:
+            for row in self._claims:
+                if (
+                    row.stamp > after
+                    and _cell(row, "ticket") == ticket
+                    and _cell(row, "lane") not in ("", receipt.lane)
+                ):
+                    return _Evidence(ACT_SUCCESSOR_CLAIM, _cell(row, "lane"), row.stamp)
+        for row in self._messages:
+            names_ticket = bool(ticket) and _cell(row, "ticket") == ticket
+            names_pr = bool(receipt.pr) and _cell(row, "pr") == receipt.pr
+            if row.stamp > after and (names_ticket or names_pr):
+                return _Evidence(
+                    ACT_HANDED_OFF,
+                    _cell(row, "from") or _cell(row, "lane"),
+                    row.stamp,
+                )
+        if ticket:
+            for row in self._terminals:
+                if (
+                    row.stamp > after
+                    and _cell(row, "ticket") == ticket
+                    and _cell(row, "lane") != receipt.lane
+                ):
+                    return _Evidence(ACT_TICKET_DONE, _cell(row, "lane"), row.stamp)
+        return None
+
+
 @dataclass
 class _Existing:
     """What the sweep's own rows already say about one receipt."""
 
     class_at: datetime | None = None
     acted: bool = False
+    triaged: bool = False
     parks: list[tuple[str, datetime]] = field(default_factory=list)
 
 
@@ -173,6 +267,8 @@ def fold_existing(
                 state.class_at = row.stamp
         elif action == ACTION_ACTION:
             state.acted = True
+        elif action == ACTION_TRIAGE:
+            state.triaged = True
         elif action == ACTION_PARK:
             cite = _cell(row, "cite")
             review_by = _parse_time(_cell(row, "review_by"))
@@ -218,10 +314,21 @@ class HandlerLaneResultSweep:
                 term="action=lane-result-",
             )
         )
-        errors = [r.error for r in (terminals, sweep_rows) if r.error]
+        claim_rows = self._ledger.read(
+            ModelLedgerQuery(since=command.since, until=until, row_type="CLAIM")
+        )
+        message_rows = self._ledger.read(
+            ModelLedgerQuery(since=command.since, until=until, row_type="MSG")
+        )
+        errors = [
+            r.error
+            for r in (terminals, sweep_rows, claim_rows, message_rows)
+            if r.error
+        ]
         if errors:
             return self._unreadable(command, now, errors)
 
+        actions = _LedgerActions(claim_rows.rows, message_rows.rows, terminals.rows)
         existing = fold_existing(sweep_rows.rows, self._overlay.publish.lane)
         receipts = [
             receipt
@@ -231,13 +338,38 @@ class HandlerLaneResultSweep:
         deadline = timedelta(seconds=self._overlay.publish.action_deadline_seconds)
         verdicts: list[ModelReceiptVerdict] = []
         written: list[str] = []
-        for receipt in sorted(receipts, key=lambda r: (r.finished_at, r.lane)):
+        ordered = sorted(receipts, key=lambda r: (r.finished_at, r.lane))
+        open_triage = sum(
+            1
+            for receipt in ordered
+            if (state := existing.get(receipt.receipt_key)) is not None
+            and state.triaged
+            and not state.acted
+        )
+        triage_over = 0
+        for receipt in ordered:
             verdict = self._judge(
-                receipt, existing.get(receipt.receipt_key), now, deadline
+                receipt,
+                existing.get(receipt.receipt_key),
+                now,
+                deadline,
+                actions.find(receipt),
             )
             if command.write:
                 try:
                     verdict = self._write_rows(receipt, verdict, existing, now, written)
+                    if verdict.state in _TRIAGE_STATES:
+                        triage = existing[receipt.receipt_key]
+                        if not triage.triaged and (
+                            open_triage
+                            >= self._overlay.normalizer_facts.configuration.max_open_triage
+                        ):
+                            triage_over += 1
+                        elif not triage.triaged:
+                            self._append_triage(receipt, verdict, now, written)
+                            triage.triaged = True
+                            open_triage += 1
+                        verdict = verdict.model_copy(update={"triaged": triage.triaged})
                 except RuntimeError as exc:
                     # An append that did not land stops the run; the rows already
                     # appended stay named, and the reading is not written over a gap.
@@ -260,6 +392,7 @@ class HandlerLaneResultSweep:
             reasons=reasons,
             verdicts=tuple(verdicts),
             rows_written=tuple(written),
+            triage_over=triage_over,
         )
         return self._write_reading(command, result, now) if command.write else result
 
@@ -300,6 +433,7 @@ class HandlerLaneResultSweep:
         existing: _Existing | None,
         now: datetime,
         deadline: timedelta,
+        evidence: _Evidence | None = None,
     ) -> ModelReceiptVerdict:
         effective = self._classify(receipt)
         class_key, rule_id = "", ""
@@ -323,8 +457,13 @@ class HandlerLaneResultSweep:
             state = EnumSweepState.CLEAR
         elif existing is None or existing.class_at is None:
             late = now - receipt.finished_at >= deadline
-            state = EnumSweepState.UNCLASSIFIED_LATE if late else EnumSweepState.PENDING
-        elif existing.acted:
+            if evidence is not None:
+                state = EnumSweepState.ACTED
+            elif late:
+                state = EnumSweepState.UNCLASSIFIED_LATE
+            else:
+                state = EnumSweepState.PENDING
+        elif existing.acted or evidence is not None:
             state = EnumSweepState.ACTED
         elif any(review_by > now for _, review_by in existing.parks):
             state = EnumSweepState.PARKED
@@ -344,6 +483,13 @@ class HandlerLaneResultSweep:
             class_key=class_key,
             rule_id=rule_id,
             reasons=tuple(reasons),
+            act=evidence.act if evidence is not None and effective.needs_action else "",
+            cite=evidence.cite
+            if evidence is not None and effective.needs_action
+            else "",
+            triaged=state in _TRIAGE_STATES
+            and existing is not None
+            and existing.triaged,
         )
 
     # ---- writing -------------------------------------------------------------------------
@@ -393,10 +539,13 @@ class HandlerLaneResultSweep:
             if verdict.effective_class.needs_action
             else ("", "", "")
         )
+        # A real action the ledger shows needs no rule; it wins over a rule's planned one.
+        if verdict.act:
+            rule_id = ""
         if state is not None and state.class_at is not None:
-            if state.acted or state.parks or not rule_id:
+            if state.acted or state.parks or not (rule_id or verdict.act):
                 return verdict
-            self._append_action(receipt, rule_id, action_kind, now, rows)
+            self._append_action(receipt, verdict, rule_id, action_kind, now, rows)
             state.acted = True
             return verdict.model_copy(update={"state": EnumSweepState.ACTED})
         rows.append(
@@ -415,44 +564,71 @@ class HandlerLaneResultSweep:
                 ),
             )
         )
-        acted = bool(rule_id) and verdict.effective_class.needs_action
+        acted = bool(rule_id or verdict.act) and verdict.effective_class.needs_action
         if acted:
-            self._append_action(receipt, rule_id, action_kind, now, rows)
+            self._append_action(receipt, verdict, rule_id, action_kind, now, rows)
         new_state = verdict.state
         if verdict.state is EnumSweepState.PENDING and acted:
             new_state = EnumSweepState.ACTED
-        elif verdict.state is EnumSweepState.UNCLASSIFIED_LATE:
-            new_state = EnumSweepState.UNCLASSIFIED_LATE
         existing[receipt.receipt_key] = _Existing(class_at=now, acted=acted)
         return verdict.model_copy(update={"state": new_state})
 
     def _append_action(
         self,
         receipt: ModelLaneReceipt,
+        verdict: ModelReceiptVerdict,
         rule_id: str,
         action_kind: str,
         now: datetime,
         rows: list[str],
     ) -> None:
-        mode = next(
-            (
-                str(r.get("mode", ""))
-                for r in self._overlay.error_rule_document.get("error_rules", [])
-                if r.get("id") == rule_id
-            ),
-            "",
-        )
+        more: tuple[str, ...]
+        if verdict.act:
+            more = (
+                "rule=none",
+                f"act={verdict.act}",
+                f"cite={verdict.cite}",
+                "mode=live",
+            )
+        else:
+            mode = next(
+                (
+                    str(r.get("mode", ""))
+                    for r in self._overlay.error_rule_document.get("error_rules", [])
+                    if r.get("id") == rule_id
+                ),
+                "",
+            )
+            more = (f"rule={rule_id}", f"act={action_kind}", f"mode={mode or 'none'}")
         rows.append(
             self._append(
                 ACTION_ACTION,
                 receipt.receipt_key,
                 now,
+                self._cells(ACTION_ACTION, receipt, *more),
+            )
+        )
+
+    def _append_triage(
+        self,
+        receipt: ModelLaneReceipt,
+        verdict: ModelReceiptVerdict,
+        now: datetime,
+        rows: list[str],
+    ) -> None:
+        """One row naming the lane, ticket, outcome and the start of the blocker (OMN-22965)."""
+        blocker = (receipt.blocker or receipt.error_text)[:_TRIAGE_BLOCKER_LIMIT]
+        rows.append(
+            self._append(
+                ACTION_TRIAGE,
+                receipt.receipt_key,
+                now,
                 self._cells(
-                    ACTION_ACTION,
+                    ACTION_TRIAGE,
                     receipt,
-                    f"rule={rule_id}",
-                    f"act={action_kind}",
-                    f"mode={mode or 'none'}",
+                    f"outcome={verdict.effective_class.value}",
+                    f"class_key={verdict.class_key or 'none'}",
+                    f"blocker={blocker or 'none'}",
                 ),
             )
         )
@@ -466,6 +642,7 @@ class HandlerLaneResultSweep:
         assert result.verdict is not None
         assert result.outcome is not None
         failing = [v for v in result.verdicts if v.state.fails]
+        triaged = [v for v in result.verdicts if v.triaged]
         content = hashlib.sha256(
             "|".join([result.verdict.value, *result.reasons, stamp_text(now)]).encode(
                 "utf-8"
@@ -485,6 +662,9 @@ class HandlerLaneResultSweep:
                 f"reason={','.join(result.reasons) or 'none'}",
                 f"receipts={len(result.verdicts)}",
                 f"failing={len(failing)}",
+                f"triage={len(triaged)}",
+                f"triage_lanes={','.join(v.lane for v in triaged) or 'none'}",
+                f"triage_over={result.triage_over}",
                 f"deadline={publish.action_deadline_seconds}",
                 f"content={content}",
                 f"overlay_hash={self._overlay.overlay_hash()}",
@@ -526,6 +706,7 @@ __all__ = [
     "ACTION_CLASS",
     "ACTION_PARK",
     "ACTION_READING",
+    "ACTION_TRIAGE",
     "HandlerLaneResultSweep",
     "classify",
     "fold_existing",

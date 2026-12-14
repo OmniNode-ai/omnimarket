@@ -30,9 +30,19 @@ SINCE = SWEEP_AT - timedelta(hours=6)
 BLOCKER = "start criterion false: piece 17b health line is unmerged"
 OTHER_BLOCKER = "worktree guard refused the path"
 
+PATH_PATTERN = r"(?<![\w.])/(?:[\w.@+~-]+/)*[\w.@+~-]+"
+LANE_PATTERN = r"\b(?:q|landing|orchestrator|rlane)-[A-Za-z0-9][A-Za-z0-9-]*"
+
 FACTS: dict[str, Any] = {
     "configuration": {
         "strip_stages": [
+            {
+                "name": "paths",
+                "kind": "regex",
+                "pattern": PATH_PATTERN,
+                "replacement": "<path>",
+            },
+            {"name": "lanes", "kind": "lanes", "replacement": "<lane>"},
             {
                 "name": "tickets",
                 "kind": "regex",
@@ -49,7 +59,7 @@ FACTS: dict[str, Any] = {
         "producer_adapters": [
             {"source": "lane", "producer": "remote-lane-runner", "unique_codes": False}
         ],
-        "lane_name_patterns": [],
+        "lane_name_patterns": [LANE_PATTERN],
         "max_open_triage": 4,
     },
     "hosts": [],
@@ -161,8 +171,19 @@ def terminal(
     blocker: str = "",
     result: str = "",
     engine_rc: int | None = None,
+    ticket: str | None = None,
+    pr: str = "",
+    reason: str = "",
+    closing: str = "closing text",
 ) -> str:
-    cells = [f"lane={lane}", f"ticket=OMN-{abs(hash(lane)) % 90000 + 10000}"]
+    cells = [
+        f"lane={lane}",
+        f"ticket={ticket or f'OMN-{abs(hash(lane)) % 90000 + 10000}'}",
+    ]
+    if pr:
+        cells.append(f"pr={pr}")
+    if reason:
+        cells.append(f"reason={reason}")
     cells.append(f"outcome={outcome}")
     if result:
         cells.append(f"lane_result={result}")
@@ -170,7 +191,27 @@ def terminal(
         cells.append(f"blocker={blocker}")
     if engine_rc is not None:
         cells.append(f"engine_rc={engine_rc}")
-    return f"{stamp(finished)} | TERMINAL | " + " | ".join(cells) + " | closing text"
+    return f"{stamp(finished)} | TERMINAL | " + " | ".join(cells) + f" | {closing}"
+
+
+def claim(lane: str, moment: datetime, ticket: str) -> str:
+    return f"{stamp(moment)} | CLAIM | lane={lane} | ticket={ticket} | scope=work"
+
+
+def landing_msg(
+    lane: str,
+    moment: datetime,
+    *,
+    ticket: str = "",
+    pr: str = "",
+    to: str = "landing-controller",
+) -> str:
+    cells = [f"from={lane}", f"to={to}"]
+    if ticket:
+        cells.append(f"ticket={ticket}")
+    if pr:
+        cells.append(f"pr={pr}")
+    return f"{stamp(moment)} | MSG | " + " | ".join(cells) + " | needs=land"
 
 
 def sweep_row(moment: datetime, action: str, receipt: str, *cells: str) -> str:
