@@ -18,7 +18,7 @@ requirements:
           AC2: with Docker not installed or not running, the tab names the cause and the fix in one plain sentence and no raw error text -- falsifier: pilot test with a fake runner returning docker-not-found and daemon-down
       - id: "AC3"
         statement: |-
-          AC3: Start runs `onex setup --path docker` with the shipped compose and topology files and no files typed by the user -- falsifier: pilot test asserts the exact argv the runner received
+          AC3: pressing Start on /docker with the stack stopped runs `onex stack start --json` once, with the packaged stack/compose.yaml and no paths asked of the user -- falsifier: a pilot test asserts the runner received exactly `stack start --json` once for Start, and fails when the design's Start command is changed
       - id: "AC4"
         statement: |-
           AC4: the tab shows each service's state from the stack status and refreshes it after Start and Stop -- falsifier: pilot test with fixture status rows for running, starting and exited services
@@ -42,6 +42,9 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/unit/nodes/node_onex_setup_effect/test_onex_tui_docker.py -q -n 0 --no-cov -k palette_and_the_tab_bar"
         cwd: "."
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_onex_setup_effect/test_onex_tui_docker_bindings_omn26689.py -q -n 0 --no-cov -k ac1"
+        cwd: "."
   - id: "dod-omn26689-docker-cause-in-one-sentence"
     description: "A failed Start whose output says docker was not found or the daemon is down shows one plain sentence naming the cause and the fix, with none of the raw text."
     source: "manual"
@@ -51,12 +54,12 @@ dod_evidence:
         check_value: "uv run pytest tests/unit/nodes/node_onex_setup_effect/test_onex_tui_docker.py -q -n 0 --no-cov -k names_the_cause"
         cwd: "."
   - id: "dod-omn26689-start-argv-has-shipped-files"
-    description: "Start hands the runner onex setup --path docker with the shipped compose and topology files; the test fails on the base tree, which ships neither."
+    description: "Start on a stopped stack sends the runner exactly stack start --json once and no setup command; onex stack start uses the packaged stack/compose.yaml. The test fails when the design's Start command is changed."
     source: "manual"
     binds_ac: ["AC3"]
     checks:
       - check_type: "test_passes"
-        check_value: "uv run pytest tests/unit/nodes/node_onex_setup_effect/test_onex_tui_docker.py -q -n 0 --no-cov -k shipped_files_and_none_typed"
+        check_value: "uv run pytest tests/unit/nodes/node_onex_setup_effect/test_onex_tui_docker_bindings_omn26689.py -q -n 0 --no-cov -k ac3"
         cwd: "."
   - id: "dod-omn26689-tab-shows-service-states"
     description: "The tab lists running, starting and exited services from onex stack status and reads the status again after Start and after Stop; onex stack status maps compose ps rows to those three words and onex stack stop runs compose down without removing volumes."
@@ -65,6 +68,9 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/unit/nodes/node_onex_setup_effect/test_onex_tui_docker.py tests/unit/nodes/node_onex_setup_effect/test_cli_stack.py -q -n 0 --no-cov -k \"each_services_state or status or stop\""
+        cwd: "."
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_onex_setup_effect/test_onex_tui_docker_bindings_omn26689.py -q -n 0 --no-cov -k ac4"
         cwd: "."
   - id: "dod-omn26689-shipped-compose-binds-loopback"
     description: "Every ports entry of the shipped compose file starts with 127.0.0.1, and the shipped topology validates against the compose services."
