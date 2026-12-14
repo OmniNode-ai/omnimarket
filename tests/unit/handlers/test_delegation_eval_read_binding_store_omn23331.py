@@ -7,7 +7,7 @@ Exemplar followed: tests/unit/handlers/test_node_overlay_reader_store_omn24052.p
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -46,7 +46,7 @@ def test_delegation_events_defect_scan_binding_reads_the_dsn_variable_name_from_
     store = _FakeStore({"document": {"read_dsn_env": "SCAN_DSN"}})
     env = {"SCAN_DSN": "postgresql://x/y", "ONEX_SKILL_OVERLAY_ROOTS": str(tmp_path)}
     reader = binding.build_tenant_row_query(None, env, store=store)
-    assert reader.dsn == "postgresql://x/y"  # type: ignore[attr-defined]
+    assert cast(Any, reader).dsn == "postgresql://x/y"
 
 
 def test_delegation_events_defect_scan_binding_refusal_names_the_one_store_key(
