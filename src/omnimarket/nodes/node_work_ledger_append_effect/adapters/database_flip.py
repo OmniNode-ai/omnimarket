@@ -14,7 +14,8 @@ change back to ``file`` the rollback.
 
 THE HANDOVER. After the in-flight file appends drain, every row of the live file must be in the
 database (the file judge's rows reach it through the emit journal, a few seconds behind). The handover
-waits for them and refuses, staying on the file, when one is still missing at the deadline. Once every
+waits for them (measured 2026-12-14: up to two and a half minutes under load) and refuses, staying on the
+file, when one is still missing at the deadline. Once every
 check has passed it makes the file read-only and writes the export watermark: from that write on the
 database is the authority on this host, whatever this process does next.
 
@@ -509,7 +510,7 @@ class ServeModeFollower:
         poll_seconds: float = 15.0,
         resume_poll_seconds: float = 2.0,
         drain_timeout_s: float = 30.0,
-        handover_wait_s: float = 90.0,
+        handover_wait_s: float = 240.0,
         environ: Mapping[str, str] | None = None,
         export_rows: ProtocolExportRows | None = None,
     ) -> None:
