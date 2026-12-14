@@ -31,6 +31,14 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run pytest tests/test_golden_chain_projection_lane_work.py -q --no-cov
         cwd: .
+  - id: dod-omn26832-write-hop-control
+    description: "With the projection write hop removed the same chain yields zero rows upserted, no snapshot delta and an empty table, so the hop-4 golden chain test cannot pass without the write."
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/test_golden_chain_projection_lane_work.py -k hop4_control -q --no-cov
+        cwd: .
   - id: dod-omn26832-integration-proof
     description: "Run the golden chain and the real-Postgres projection tests on a lab host at the pushed head; the local Done gate runs this unbound check."
     source: manual
