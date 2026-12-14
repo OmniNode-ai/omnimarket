@@ -1,0 +1,58 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-27585"
+title: "The metering fold counts a customer-key run's priced spend as measured, so a tenant's all-time row on cloud dev shows spend"
+summary: >-
+  A completed customer-key terminal carries its tokens and a cost of 0.0. The delegation projection prices it from its
+  endpoint, and the metering fold must read that stored cost as spend and the run as measured, so the all-time row of a
+  tenant with such a run shows spend instead of NULL.
+delivers: ["AC1", "AC2", "AC3"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn27585-priced-customer-key-run-folds-measured"
+    statement: >-
+      A priced customer-key run folds as one measured run with its tokens and a positive spend, and a run with no named
+      price source still folds as unknown spend.
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: a completed customer-key terminal built from the orchestrator's own result model, projected through the cost step and read by the metering fold, folds as one measured run with its tokens and a positive spend, for openai/gpt-4o-mini and google/gemini-2.5-flash-lite -- falsifier: uv run pytest tests/unit/nodes/node_projection_delegation/test_cloud_dev_byok_terminal_spend_fold_omn27585.py -q"
+      - id: "AC2"
+        statement: "AC2: a stored cost on a run whose model the catalogue prices at zero still folds as unknown spend, and a run with no stored price source and no manifest entry still folds as unknown spend -- falsifier: uv run pytest tests/unit/nodes/node_projection_delegation/test_cloud_dev_byok_terminal_spend_fold_omn27585.py -q -k unpriced"
+      - id: "AC3"
+        statement: "AC3: after the dev roll, the metering summary of a tenant with a completed customer-key run reads runs_measured at least 1 and a non-null spend_usd on its all-time row -- falsifier: read the newest onex.evt.omnimarket.projection-metering-summary-applied.v1 event on the dev bus"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn27585-priced-run-folds-measured"
+    description: >-
+      The terminal, projected through the cost step and folded, reads runs_measured 1 and a positive spend for both models.
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_projection_delegation/test_cloud_dev_byok_terminal_spend_fold_omn27585.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27585-unpriced-stays-unknown"
+    description: >-
+      A zero-priced model and a run with no price source stay unknown spend.
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_projection_delegation/test_cloud_dev_byok_terminal_spend_fold_omn27585.py -q --no-cov -p no:randomly -k unpriced"
+        cwd: "."
+  - id: "dod-omn27585-cloud-dev-row-shows-spend"
+    description: >-
+      After the dev roll the newest metering-summary-applied event on the dev bus names a tenant row with spend.
+    source: "manual"
+    binds_ac: ["AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_projection_delegation/test_cloud_dev_byok_terminal_spend_fold_omn27585.py -q --no-cov -p no:randomly -k measured"
+        cwd: "."

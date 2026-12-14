@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""A customer-key terminal read off cloud dev folds as a measured run with spend (OMN-27553).
+"""A customer-key terminal read off cloud dev folds as a measured run with spend (OMN-27585).
 
 Measured on cloud dev 2026-12-14: every tenant's all-time metering row read runs_measured 0 and
 spend NULL. The completed terminals on ``onex.evt.omnibase-infra.delegation-completed.v1`` carry
@@ -107,6 +107,8 @@ def _stored_row(terminal: dict[str, object]) -> dict[str, object]:
         "cost_savings_usd": measurement.cost_savings_usd,
         "backend_id": event.backend_id,
         "answering_backend": event.answering_backend,
+        "cost_tier_name": measurement.cost_tier_name,
+        "cost_measurement_source": measurement.cost_measurement_source,
         METERING_USAGE_COLUMN: "measured",
     }
 
@@ -151,3 +153,26 @@ def test_a_priced_customer_key_run_folds_as_measured_with_its_spend(
     assert summary.spend_usd is not None
     assert summary.spend_usd == Decimal(str(row["cost_usd"]))
     assert (summary.tokens_in, summary.tokens_out) == (prompt, completion)
+
+
+def test_unpriced_customer_key_model_folds_as_unknown_spend() -> None:
+    row = _stored_row(
+        _terminal(model="acme/model-nobody-prices-omn27585", prompt=219, completion=5)
+    )
+
+    summary = _fold([row])
+
+    assert summary.runs_unknown_spend == 1
+    assert summary.runs_measured == 0
+    assert summary.spend_usd is None
+
+
+def test_unpriced_zero_cost_with_no_price_source_folds_as_unknown_spend() -> None:
+    row = _stored_row(_terminal(model="openai/gpt-4o-mini", prompt=219, completion=5))
+    row["cost_usd"] = 0.0
+    row["cost_measurement_source"] = "no_cost_model"
+
+    summary = _fold([row])
+
+    assert summary.runs_unknown_spend == 1
+    assert summary.runs_measured == 0
