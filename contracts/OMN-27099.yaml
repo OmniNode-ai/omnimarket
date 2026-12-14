@@ -74,7 +74,7 @@ dod_evidence:
   - id: dod-omn27099-recorded-refusals
     description: "The ordered-key failover answers from key 2 on a recorded credit refusal, retries a recorded 429 on the same key once, and ends credentials_exhausted on recorded refusals of every key."
     source: manual
-    execution_scope: local_done_gate
+    binds_ac: [AC2]
     checks:
       - check_type: test_passes
         check_value: uv run pytest tests/test_claude_api_key_failover.py -q --no-cov -n 0 -k recorded
