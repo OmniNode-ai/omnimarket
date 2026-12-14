@@ -49,6 +49,7 @@ class ModelLabHostPublicKeysInstallRequest(BaseModel):
     table: ModelLabHostsTable | None = None
     table_path: str | None = None
     keys: ModelLabHostPublicKeysOverlay | None = None
+    keys_path: str | None = None
     dry_run: bool = False
     local_host: str | None = None
     timeout_s: int = Field(default=30, ge=1)

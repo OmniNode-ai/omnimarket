@@ -54,6 +54,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="render the host alias of every ssh_reachable row of the lab host table into each host's ~/.ssh/config instead of distributing peer keys",
     )
     parser.add_argument("--table", default=None, help="lab host table YAML path")
+    parser.add_argument(
+        "--keys",
+        default=None,
+        help="declared public key set YAML path (a document with a keys list), for --declared-keys; default: the lab_host_public_keys overlay",
+    )
     parser.add_argument("--local-host", default=None, help="name of the current host")
     parser.add_argument(
         "--allow-unavailable",
@@ -78,6 +83,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         parser.error(
             "--declared-keys, --declared-host-keys and --declared-ssh-aliases cannot be combined"
         )
+    if args.keys and not args.declared_keys:
+        parser.error("--keys applies to --declared-keys only")
     if any(declared) and args.allow_unavailable:
         parser.error(
             "--allow-unavailable applies to peer key distribution, not the declared installs"
@@ -92,6 +99,7 @@ def main(argv: list[str] | None = None) -> int:
             ModelLabHostPublicKeysInstallRequest(
                 hosts=tuple(args.host),
                 table_path=args.table,
+                keys_path=args.keys,
                 local_host=args.local_host,
                 dry_run=args.dry_run,
             )

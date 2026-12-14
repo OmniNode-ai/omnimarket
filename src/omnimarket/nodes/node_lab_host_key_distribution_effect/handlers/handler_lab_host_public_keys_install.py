@@ -73,7 +73,14 @@ class HandlerLabHostPublicKeysInstall:
                 )
             else:
                 table = self._table_source()
-            declared = request.keys if request.keys is not None else self._keys_source()
+            if request.keys is not None:
+                declared = request.keys
+            elif request.keys_path is not None:
+                declared = ModelLabHostPublicKeysOverlay.model_validate(
+                    yaml.safe_load(Path(request.keys_path).read_text(encoding="utf-8"))
+                )
+            else:
+                declared = self._keys_source()
             rows = self._scope(table, request.hosts)
         except (OSError, ValueError, yaml.YAMLError, NodeOverlayError) as exc:
             return ModelLabHostPublicKeysInstallResult(
