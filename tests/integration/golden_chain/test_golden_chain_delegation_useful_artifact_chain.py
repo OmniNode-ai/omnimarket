@@ -84,6 +84,15 @@ captured from ``canonical_request_hash`` / ``canonical_prompt_hash`` over the li
 payload; with the pre-change prompt the same capture reproduces the previously
 recorded hashes exactly. The RESPONSE bytes are untouched.
 
+OMN-27504 re-recorded the REQUEST side a fifth time, by the same procedure: a
+request ``max_tokens`` that differs from the request model's default is now the
+caller's own budget and is carried to the provider capped only by the model's
+own maximum, where the old ``<`` test sent the route ceiling for any value at or
+above the default. This chain asks for 4096, so the request bytes carry 4096.
+``request_hash`` was captured from ``canonical_request_hash`` over the live
+payload; ``prompt_hash`` is unchanged (the prompt text did not move) and the
+RESPONSE bytes are untouched.
+
 Neither half weakens the harness: the wrong-model and tier-name-as-model proofs
 below still fail closed, and they are what make a green replay here probative.
 """
