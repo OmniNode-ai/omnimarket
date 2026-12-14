@@ -436,9 +436,9 @@ def test_onex_setup_makes_the_offer_after_a_finished_unattended_run_and_it_asks_
     seen: list[dict[str, object]] = []
     real_offer = sign_in_cli.offer_long_lived_token
 
-    def offer(**kwargs: object) -> str:
-        seen.append(dict(kwargs))
-        return real_offer(**kwargs)  # type: ignore[arg-type]
+    def offer(*, interactive: bool) -> str:
+        seen.append({"interactive": interactive})
+        return real_offer(interactive=interactive)
 
     monkeypatch.setattr(sign_in_cli, "offer_long_lived_token", offer)
     monkeypatch.setattr(setup_cli, "_setup_through_runtime", lambda *_a, **_k: None)
