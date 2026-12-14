@@ -23,8 +23,11 @@ description: >
   runtime recreated mid-deploy resumes the deploy. A result or record for a deploy it does not know, for a finished
   deploy, or in the wrong phase, is ignored. Every setting comes from the node overlay.
 
+# The lane-side entry (OMN-24027) is run from the command line, so the runtime dispatches none of it; default_handler
+# binds the entry handler to this contract.
 handler_routing:
   routing_strategy: topic_match
+  default_handler: omnimarket.nodes.node_branch_deploy_orchestrator.handlers.handler_branch_deploy_request_entry:HandlerBranchDeployRequestEntry
   handlers:
     - topic: onex.cmd.omnimarket.branch-deploy-requested.v1
       message_category: command
