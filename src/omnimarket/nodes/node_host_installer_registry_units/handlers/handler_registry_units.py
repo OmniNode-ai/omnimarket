@@ -196,6 +196,36 @@ def host_platform() -> str:
     return "darwin" if sys.platform == "darwin" else "linux"
 
 
+SYSTEMD_TWIN_TEMPLATE = "templates/onex-registry-module-tick.service.tmpl"
+SYSTEMD_TWIN_TIMER_TEMPLATE = "templates/onex-registry-module-tick.timer.tmpl"
+SYSTEMD_TWIN_INTERPRETERS = (
+    "/usr/bin/python3.12",
+    "/usr/bin/python3.13",
+    "/usr/local/bin/python3.13",
+)
+LAUNCHD_LABEL_PREFIX = "ai.omninode."
+
+
+def twin_systemd_block(unit: dict[str, Any]) -> dict[str, Any]:
+    """The ``systemd`` block of a launchd unit that declares ``twin: systemd``, built from the unit's own fields.
+
+    The label is ``onex-`` and the launchd label without its ``ai.omninode.`` prefix; the schedule is the unit's own with its
+    ``run_timeout_s`` carried in; the service and timer are the existing ``onex-registry-module-tick`` templates. The module,
+    entry file, environment and state fields are not copied: the resolved unit keeps the one declaration both platforms share.
+    """
+    label = str(unit["label"])
+    schedule = dict(unit.get("schedule") or {})
+    if "run_timeout_s" in unit:
+        schedule.setdefault("run_timeout_s", unit["run_timeout_s"])
+    return {
+        "label": "onex-" + label.removeprefix(LAUNCHD_LABEL_PREFIX),
+        "template": SYSTEMD_TWIN_TEMPLATE,
+        "timer_template": SYSTEMD_TWIN_TIMER_TEMPLATE,
+        "schedule": schedule,
+        "interpreter_candidates": list(SYSTEMD_TWIN_INTERPRETERS),
+    }
+
+
 def for_host_platform(unit: dict[str, Any]) -> dict[str, Any]:
     """The unit as this host installs it.
 
@@ -205,6 +235,8 @@ def for_host_platform(unit: dict[str, Any]) -> dict[str, Any]:
     declaration both platforms share. On the Mac, and for a unit with no block, the unit is returned unchanged.
     """
     declared = unit.get("systemd")
+    if not declared and unit.get("twin") == "systemd":
+        declared = twin_systemd_block(unit)
     if not declared or host_platform() != "linux":
         return unit
     resolved = {

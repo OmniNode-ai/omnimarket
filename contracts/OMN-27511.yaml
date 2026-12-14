@@ -7,7 +7,7 @@ summary: >-
   The systemd user service the guard node renders for itself set the bus lane and the workspace config root but not
   OMNI_HOME. The lane declaration resolves from the registry root, so a unit placed on a Linux host failed every tick
   with DelegateLaneSelectionError before it read the broker. The rendered unit now carries OMNI_HOME.
-delivers: ["AC1"]
+delivers: ["AC1", "AC5"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -18,6 +18,8 @@ requirements:
     acceptance:
       - id: "AC1"
         statement: "AC1: the rendered guard service carries OMNI_HOME set to the registry root -- falsifier: uv run pytest src/omnimarket/nodes/node_consumer_group_guard_effect/tests/test_guard_schedule.py -q -k test_guard_schedule_render fails at the merge base and passes on the change"
+      - id: "AC5"
+        statement: "AC5: every launchd registry_module_tick unit in the host installer registry has a systemd twin or names a bound_to reason -- falsifier: uv run pytest tests/nodes/node_host_installer_registry_units/test_registry_tick_twin_ratchet.py -q fails at the merge base on 15 units and passes on the change"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -44,4 +46,14 @@ dod_evidence:
     checks:
       - check_type: "command"
         check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-27511 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest src/omnimarket/nodes/node_consumer_group_guard_effect/tests/test_guard_schedule.py -q --no-cov -p no:randomly -k test_guard_schedule_render"
+        cwd: "."
+  - id: "dod-omn27511-registry-tick-twin-ratchet"
+    description: >-
+      Every launchd registry_module_tick unit in the host installer registry has a systemd twin or names a bound_to
+      reason; the ratchet fails at the merge base on 15 units and passes on the change.
+    source: "manual"
+    binds_ac: ["AC5"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_host_installer_registry_units/test_registry_tick_twin_ratchet.py -q --no-cov -p no:randomly"
         cwd: "."

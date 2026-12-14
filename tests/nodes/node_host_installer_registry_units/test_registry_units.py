@@ -27,6 +27,16 @@ from omnimarket.nodes.node_host_installer_registry_units.models.model_registry_u
     ModelRegistryUnitsRequest,
 )
 
+
+@pytest.fixture(autouse=True)
+def launchd_host(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These tests install the launchd form of a unit that also declares a systemd twin (OMN-27511); pin the Mac's platform."""
+    monkeypatch.setattr(
+        "omnimarket.nodes.node_host_installer_registry_units.handlers.handler_registry_units.host_platform",
+        lambda: "darwin",
+    )
+
+
 ROOT = Path(__file__).resolve().parents[3]
 NODE_DIR = ROOT / "src" / "omnimarket" / "nodes" / "node_host_installer_registry_units"
 UNIT = "factory-floor-publish"

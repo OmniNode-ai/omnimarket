@@ -39,6 +39,16 @@ from tests.nodes.node_host_installer_registry_units.test_run_timeout import (
     wrapper_of,
 )
 
+
+@pytest.fixture(autouse=True)
+def launchd_host(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These tests install the launchd form of a unit that also declares a systemd twin (OMN-27511); pin the Mac's platform."""
+    monkeypatch.setattr(
+        "omnimarket.nodes.node_host_installer_registry_units.handlers.handler_registry_units.host_platform",
+        lambda: "darwin",
+    )
+
+
 UNIT = "job-log-filler"
 ENTRY = ENTRIES[UNIT]
 EVIDENCE = Path(".local/state/omni/job-log-filler")

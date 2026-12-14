@@ -22,6 +22,16 @@ from tests.nodes.node_host_installer_registry_units.test_registry_units import (
     request,
 )
 
+
+@pytest.fixture(autouse=True)
+def launchd_host(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These tests install the launchd form of a unit that also declares a systemd twin (OMN-27511); pin the Mac's platform."""
+    monkeypatch.setattr(
+        "omnimarket.nodes.node_host_installer_registry_units.handlers.handler_registry_units.host_platform",
+        lambda: "darwin",
+    )
+
+
 HARNESS_UNIT = "lab-test-harness"
 HARNESS_ENTRY = (
     "src/omnimarket/nodes/node_lab_test_harness_effect/runtime_lab_test_harness.py"

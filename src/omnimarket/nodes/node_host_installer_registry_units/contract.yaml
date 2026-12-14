@@ -137,6 +137,7 @@ units:
   factory-floor-publish:
     platform: launchd
     kind: registry_module_tick
+    bound_to: "reaches the runtime host over the LAN through the brew python that holds the macOS Local Network grant (see the interpreter note below)"
     label: ai.omninode.factory-floor-publish
     template: templates/ai.omninode.registry-module-tick.plist.tmpl
     schedule:
@@ -278,6 +279,7 @@ units:
   hook-cloud-send:
     platform: launchd
     kind: registry_module_tick
+    bound_to: "sends the operator seat hook events to the cloud door from the seat login; the lab forwarder is hook-cloud-forward-systemd"
     label: ai.omninode.hook-cloud-send
     template: templates/ai.omninode.registry-module-tick.plist.tmpl
     schedule:
@@ -368,6 +370,7 @@ units:
   declared-clone-refresh:
     platform: launchd
     kind: registry_module_tick
+    twin: systemd
     label: ai.omninode.declared-clone-refresh
     template: templates/ai.omninode.registry-module-tick.plist.tmpl
     schedule:
@@ -843,6 +846,7 @@ units:
   session-stall-alarm:
     platform: launchd
     kind: registry_module_tick
+    bound_to: "reads the operator seat session transcript the overlay names, so it runs only where that login is"
     label: ai.omninode.session-stall-alarm
     template: templates/ai.omninode.registry-module-tick.plist.tmpl
     schedule:
@@ -876,6 +880,7 @@ units:
   tailscale-key-expiry-alarm:
     platform: launchd
     kind: registry_module_tick
+    twin: systemd
     label: ai.omninode.tailscale-key-expiry-alarm
     template: templates/ai.omninode.registry-module-tick.plist.tmpl
     schedule:
@@ -2151,6 +2156,7 @@ units:
   lab-test-harness:
     platform: launchd
     kind: registry_module_tick
+    twin: systemd
     label: ai.omninode.lab-test-harness
     template: templates/ai.omninode.registry-module-tick.plist.tmpl
     schedule:
@@ -2195,6 +2201,7 @@ units:
   job-log-filler:
     platform: launchd
     kind: registry_module_tick
+    twin: systemd
     label: ai.omninode.job-log-filler
     template: templates/ai.omninode.registry-module-tick.plist.tmpl
     schedule:
@@ -2234,6 +2241,7 @@ units:
   review-gate-context-probe:
     platform: launchd
     kind: registry_module_tick
+    twin: systemd
     label: ai.omninode.review-gate-context-probe
     template: templates/ai.omninode.registry-module-tick.plist.tmpl
     schedule:
@@ -2274,6 +2282,7 @@ units:
   work-ledger-parity-receipt:
     platform: launchd
     kind: registry_module_tick
+    twin: systemd
     label: ai.omninode.work-ledger-parity-receipt
     template: templates/ai.omninode.registry-module-tick.plist.tmpl
     schedule:
@@ -2314,6 +2323,7 @@ units:
   landing-join-j8:
     platform: launchd
     kind: registry_module_tick
+    twin: systemd
     label: ai.omninode.landing-join-j8
     template: templates/ai.omninode.registry-module-tick.plist.tmpl
     schedule:
@@ -2718,6 +2728,7 @@ units:
   host-retention-cold-store-launchd:
     platform: launchd
     kind: registry_module_tick
+    twin: systemd
     label: ai.omninode.host-retention-cold-store
     template: templates/ai.omninode.registry-module-tick.plist.tmpl
     schedule:
@@ -3422,6 +3433,7 @@ units:
   review-key-credit-probe:
     platform: launchd
     kind: registry_module_tick
+    twin: systemd
     label: ai.omninode.review-key-credit-probe
     template: templates/ai.omninode.registry-module-tick.plist.tmpl
     schedule:
@@ -3582,6 +3594,7 @@ units:
   rescue-patch-review:
     platform: launchd
     kind: registry_module_tick
+    twin: systemd
     label: ai.omninode.rescue-patch-review
     template: templates/ai.omninode.registry-module-tick.plist.tmpl
     schedule:
@@ -3604,6 +3617,7 @@ units:
   consumer-group-guard:
     platform: launchd
     kind: registry_module_tick
+    twin: systemd
     label: ai.omninode.consumer-group-guard
     template: templates/ai.omninode.registry-module-tick.plist.tmpl
     schedule:
@@ -3685,6 +3699,7 @@ units:
   friction-rollup:
     platform: launchd
     kind: registry_module_tick
+    twin: systemd
     label: ai.omninode.friction-rollup
     template: templates/ai.omninode.registry-module-tick.plist.tmpl
     schedule:
