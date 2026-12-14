@@ -1,0 +1,43 @@
+---
+schema_version: "1.0.0"
+ticket_id: OMN-22991
+title: "The lane guard's stop notice reaches a command once when GNU timeout wraps it"
+summary: >-
+  A lane that must be stopped gets a SIGINT first, so it can write its report and exit. On a host without user systemd the
+  guard runs the command under GNU timeout, which leads the command's process group and forwards a SIGINT it receives to the
+  command again. The second SIGINT killed a command that was already exiting after its report (rc -2, 15 of 60 runs under
+  CPU load, no run in scope mode). The guard now sends the notice once to each process of the group except that timeout.
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn22991-one-notice"
+    statement: "The stop notice reaches a lane's command once in every mode, so a command that exits on it keeps its own exit code."
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: a lane that must be stopped writes its report first and ends with its own exit code, with a failing control reproducing the kill -- falsifier: uv run pytest tests/nodes/node_lane_guard_unit_effect/test_lane_guard_parity.py -q -k stop_notice_reaches_the_command_once fails at the merge base"
+evidence_requirements:
+  - kind: tests
+    description: "The test names the sender of every SIGINT the command gets; at the merge base GNU timeout is the second sender."
+    command: "uv run pytest tests/nodes/node_lane_guard_unit_effect/test_lane_guard_parity.py -q --no-cov -n 0 -p no:randomly -k stop_notice_reaches_the_command_once"
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn22991-ac1-one-notice"
+    description: "AC1: five commands under the timeout-prlimit guard each receive exactly one SIGINT, from the guard, and exit 0. Fails at the merge base, where GNU timeout sends a second one."
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_lane_guard_unit_effect/test_lane_guard_parity.py -q --no-cov -n 0 -p no:randomly -k stop_notice_reaches_the_command_once"
+        cwd: "."
+  - id: "dod-omn22991-integration-proof"
+    description: "The pushed head ran the lane guard suite on a lab host through the lab work runner and exited 0. Hosted CI cannot reach the lab, so only the local Done gate runs this unbound check."
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-22991 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lane_guard_unit_effect -q --no-cov -n 0 -p no:randomly"
+        cwd: "."

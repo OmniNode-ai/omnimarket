@@ -16,10 +16,12 @@ These tests replace the system: the process table and the clock are injected, so
 from __future__ import annotations
 
 import json
+import shutil
 import signal
 import subprocess
 import sys
 import time
+import uuid
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -307,6 +309,54 @@ def test_parity_a_lane_that_reaches_its_deadline_is_told_first_in_every_mode(
     assert end["deadline_hit"] is True
     assert end["stopped_by_signal"] is None
     assert end["rc"] == 0
+
+
+# Names the sender of every SIGINT it gets, until 1.5 s after the first one.
+COUNTING = (
+    "import json,signal,sys,time\n"
+    "signal.pthread_sigmask(signal.SIG_BLOCK, [signal.SIGINT])\n"
+    "open(sys.argv[2],'w').write('up')\n"
+    "got = [signal.sigwaitinfo([signal.SIGINT]).si_pid]\n"
+    "end = time.monotonic() + 1.5\n"
+    "while (left := end - time.monotonic()) > 0:\n"
+    "    info = signal.sigtimedwait([signal.SIGINT], left)\n"
+    "    got += [info.si_pid] if info else []\n"
+    "open(sys.argv[1],'w').write(json.dumps(got))\n"
+)
+
+
+@pytest.mark.skipif(
+    not (
+        sys.platform.startswith("linux")
+        and shutil.which("timeout")
+        and shutil.which("prlimit")
+    ),
+    reason="the timeout-prlimit mode exists only on Linux",
+)
+def test_a_stop_notice_reaches_the_command_once_in_timeout_mode(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """OMN-22991. GNU ``timeout`` forwards the SIGINT it gets, so a notice to the whole group reached the command twice
+    and the second one killed a command that was exiting after its report (rc -2). Five runs, because two SIGINTs
+    pending at once read as one."""
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "absent"))  # no user systemd
+    monkeypatch.delenv("DBUS_SESSION_BUS_ADDRESS", raising=False)
+    runs = []
+    for _ in range(5):
+        home = tmp_path / uuid.uuid4().hex[:8]
+        home.mkdir()
+        proc = _guarded(home, COUNTING, files=("got.json", "up.txt"))
+        runs.append((home, proc))
+    for home, proc in runs:
+        _wait_for(home / "up.txt", 60.0)
+        proc.send_signal(signal.SIGTERM)
+    for home, proc in runs:
+        _out, err = proc.communicate(timeout=60)
+        end = _end_line(err)
+        assert end["mode"] == gh.MODE_TIMEOUT
+        assert end["stop_phase"] == "notice"
+        assert end["rc"] == 0
+        assert json.loads((home / "got.json").read_text()) == [proc.pid]
 
 
 def test_parity_a_tests_run_keeps_the_os_limit_as_its_deadline(tmp_path: Path) -> None:
