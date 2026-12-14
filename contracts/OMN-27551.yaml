@@ -1,0 +1,40 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-27551"
+title: "Cloud dev runs the metering summary refresh, so new customers' usage tiles fill in"
+summary: >-
+  The delegation-terminal metering refresh trigger reads the envelope timestamp when the terminal payload carries no
+  emitted_at, emittedAt or timestamp, so the delegation-completed and delegation-failed terminals the dev runtime
+  consumes (which carry the time on the envelope only) now request their tenant's day and all-time rows instead of
+  returning nothing.
+delivers: ["AC3"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn27551-terminal-envelope-time"
+    statement: >-
+      A delegation terminal whose payload names no time takes the envelope's producer-recorded timestamp, and a
+      payload time still wins when there is one.
+    acceptance:
+      - id: "AC3"
+        statement: "AC3: the terminal trigger reads envelope_timestamp when the payload carries no emitted_at, and a test that fails on the unfixed handler passes on the fix -- falsifier: uv run pytest tests/nodes/node_metering_summary_refresh_compute -q"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn27551-terminal-envelope-time"
+    description: >-
+      The focused tests build the recorded dev wire shape (tenant_id and correlation_id in the payload, no time field,
+      time on the envelope) and hold that the trigger requests that envelope day, that a payload time wins over the
+      envelope, and that the handler is annotated so the runtime hands it the envelope. The first fails at the merge
+      base, where the handler returns None for such a terminal.
+    source: "manual"
+    binds_ac: ["AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_metering_summary_refresh_compute/test_metering_summary_refresh_producer.py -q --no-cov -p no:randomly"
+        cwd: "."
