@@ -17,6 +17,11 @@ from omnimarket.nodes.node_work_ledger_copy_effect.models import (
     ModelRowFacts,
     ModelSnapshotBundle,
 )
+from omnimarket.nodes.node_work_ledger_copy_effect.models.model_work_ledger_daily import (
+    ModelDailyManifest,
+    ModelDailyResult,
+    ModelTableFacts,
+)
 
 
 class CopyStepError(Exception):
@@ -98,3 +103,27 @@ class ProtocolTableRebuilder(Protocol):
 
 class ProtocolDrillReporter(Protocol):
     def report(self, result: ModelDrillResult) -> None: ...
+
+
+class ProtocolDailyDumper(Protocol):
+    def dump(self, run_id: str) -> ModelDailyManifest:
+        """Cut the ledger tables from the database in one snapshot, read the manifest from that same
+        snapshot and stream the dump to the store host. Raises ``CopyStepError`` on any failure."""
+
+
+class ProtocolDailyStore(Protocol):
+    def free_bytes(self) -> int: ...
+
+    def digest(self, run_id: str) -> tuple[str, int]:
+        """The sha256 and byte size of the dump as it lies on the store host."""
+
+    def prune(self, keep: int) -> tuple[str, ...]: ...
+
+
+class ProtocolDailyRestorer(Protocol):
+    def restore(self, run_id: str) -> tuple[ModelTableFacts, ...]:
+        """Restore the stored dump into a scratch database; read each table's count and newest row."""
+
+
+class ProtocolDailyReporter(Protocol):
+    def report(self, result: ModelDailyResult) -> None: ...

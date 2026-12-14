@@ -1,0 +1,331 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+"""The real seams of the daily database snapshot (OMN-27588).
+
+No database password exists for this unit. The dump runs inside the database container on the database
+host (the overlay's container engine ``exec`` into the container's own local login), and its bytes travel over that host's own
+ssh link to the store host. The only text sent to the database host is a script on its standard input,
+built here from names the overlay model validated; no credential is read, passed or written.
+"""
+
+from __future__ import annotations
+
+import re
+import shlex
+import subprocess
+from collections.abc import Mapping
+from datetime import UTC, datetime
+
+from omnimarket.nodes.node_work_ledger_copy_effect.adapters.adapters_real import (
+    Runner,
+    _first_line,
+    expand_home,
+    run_command,
+)
+from omnimarket.nodes.node_work_ledger_copy_effect.models import (
+    LEDGER_TABLES,
+    ModelDailyManifest,
+    ModelDailyOverlay,
+    ModelDailyResult,
+    ModelTableFacts,
+)
+from omnimarket.nodes.node_work_ledger_copy_effect.protocols import CopyStepError
+
+_SSH = ("ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10")
+_RUN_ID = re.compile(r"^[0-9]{8}T[0-9]{6}Z$")
+DUMP_NAME = "ledger_tables.dump"
+FUNCTIONS_NAME = "trigger_functions.sql"
+
+
+def _newest_sql(schema: str, table: str, order: str, key: str) -> str:
+    """One query: ``<table>|<row count>|<key of the newest row>`` as one line."""
+    desc = ", ".join(f"{col.strip()} desc" for col in order.split(","))
+    return (
+        f"select '{table}|' || (select count(*) from {schema}.{table}) || '|' || "
+        f"coalesce((select {key} from {schema}.{table} order by {desc} limit 1), '');"
+    )
+
+
+def _trigger_functions_sql(schema: str) -> str:
+    """One query: the definitions of the functions that triggers on the five ledger tables call."""
+    names = ", ".join(f"'{name}'" for name, _o, _k in LEDGER_TABLES)
+    return (
+        "select coalesce(string_agg(pg_get_functiondef(f.oid) || ';', E'\\n'), '') from pg_proc f where f.oid in "
+        "(select t.tgfoid from pg_trigger t join pg_class c on c.oid = t.tgrelid "
+        "join pg_namespace n on n.oid = c.relnamespace "
+        f"where n.nspname = '{schema}' and not t.tgisinternal and c.relname in ({names}));"
+    )
+
+
+def build_dump_script(overlay: ModelDailyOverlay, run_id: str) -> str:
+    """The script the database host runs: one exported database snapshot feeds both the manifest queries
+    and the dump, so the manifest describes exactly the rows the dump holds."""
+    if not _RUN_ID.match(run_id):
+        raise ValueError("run id is not a plain stamp")
+    s, t = overlay.source, overlay.store
+    eng = overlay.container_engine
+    psql = f"{eng} exec -i {s.container} psql -U {s.db_user} -d {s.database} -X -q -At -v ON_ERROR_STOP=1"
+    tables = " ".join(f"-t {s.schema_name}.{name}" for name, _o, _k in LEDGER_TABLES)
+    run_dir = f"{t.directory}/{run_id}"
+    lines = [
+        "set -euo pipefail",
+        f"coproc P {{ {psql}; }}",
+        'echo "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;" >&"${P[1]}"',
+        'echo "SELECT pg_export_snapshot();" >&"${P[1]}"',
+        'IFS= read -r -u "${P[0]}" SNAP',
+    ]
+    for name, order, key in LEDGER_TABLES:
+        query = _newest_sql(s.schema_name, name, order, key)
+        lines.append(f'echo {shlex.quote(query)} >&"${{P[1]}}"')
+        lines.append('IFS= read -r -u "${P[0]}" LINE; echo "MANIFEST|$LINE"')
+    lines += [
+        'T="$(mktemp -d)"',
+        "trap 'rm -rf \"$T\"' EXIT",
+        f'send() {{ ssh -o BatchMode=yes -o ConnectTimeout=10 {shlex.quote(t.ssh_target)} "$1"; }}',
+        f"remote={shlex.quote(f'mkdir -p {shlex.quote(run_dir)} && cat > {shlex.quote(run_dir + chr(47) + DUMP_NAME)}')}",
+        (
+            f'{eng} exec {s.container} pg_dump -U {s.db_user} -d {s.database} -Fc -Z 6 --snapshot="$SNAP" {tables} '
+            '| tee >(sha256sum | cut -d" " -f1 > "$T/sha") >(wc -c > "$T/n") '
+            '| send "$remote"'
+        ),
+        # pg_dump of named tables leaves out the functions their triggers call; the restore needs them
+        f"{eng} exec {s.container} psql -U {s.db_user} -d {s.database} -X -q -At -c {shlex.quote(_trigger_functions_sql(s.schema_name))} "
+        f"| send {shlex.quote(f'cat > {shlex.quote(run_dir + chr(47) + FUNCTIONS_NAME)}')}",
+        'for i in $(seq 1 100); do [ -s "$T/sha" ] && [ -s "$T/n" ] && break; sleep 0.1; done',
+        'echo "DUMP|$(cat "$T/sha")|$(tr -d " \\n" < "$T/n")"',
+        'echo "COMMIT;" >&"${P[1]}"',
+        'echo "\\q" >&"${P[1]}"',
+        'wait "$P_PID" || true',
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def parse_dump_output(run_id: str, out: str) -> ModelDailyManifest:
+    tables: list[ModelTableFacts] = []
+    sha = ""
+    size = 0
+    for line in out.splitlines():
+        parts = line.split("|", 3)
+        if parts[0] == "MANIFEST" and len(parts) == 4:
+            tables.append(
+                ModelTableFacts(
+                    table=parts[1], row_count=int(parts[2]), newest=parts[3].rstrip("|")
+                )
+            )
+        elif parts[0] == "DUMP" and len(parts) >= 3:
+            sha, size = parts[1], int(parts[2])
+    if len(tables) != len(LEDGER_TABLES) or not sha or size < 1:
+        raise CopyStepError(
+            "dump", f"the dump script printed {len(tables)} tables, digest {sha!r}"
+        )
+    return ModelDailyManifest(
+        run_id=run_id, tables=tuple(tables), dump_sha256=sha, dump_bytes=size
+    )
+
+
+class ContainerDumper:
+    def __init__(self, overlay: ModelDailyOverlay, run: Runner = run_command) -> None:
+        self._o = overlay
+        self._run = run
+
+    def dump(self, run_id: str) -> ModelDailyManifest:
+        script = build_dump_script(self._o, run_id)
+        done = self._run_stdin(script)
+        if done.returncode:
+            raise CopyStepError(
+                "dump",
+                f"dump script exit {done.returncode}: {_first_line(done.stderr)}",
+            )
+        try:
+            return parse_dump_output(run_id, done.stdout)
+        except ValueError as exc:
+            raise CopyStepError(
+                "dump", f"the dump script output could not be read: {exc}"
+            ) from exc
+
+    def _run_stdin(self, script: str) -> subprocess.CompletedProcess[str]:
+        argv = [*_SSH, self._o.source.ssh_target, "bash", "-s"]
+        try:
+            return subprocess.run(
+                argv,
+                input=script,
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=self._o.source.timeout_seconds,
+            )
+        except subprocess.TimeoutExpired:
+            return subprocess.CompletedProcess(argv, 124, "", "timed out")
+        except FileNotFoundError as exc:
+            return subprocess.CompletedProcess(argv, 127, "", str(exc))
+
+
+class StoreHost:
+    """Reads and prunes on the store host over ssh; no file crosses this machine."""
+
+    def __init__(self, overlay: ModelDailyOverlay, run: Runner = run_command) -> None:
+        self._t = overlay.store
+        self._timeout = overlay.timeout_seconds
+        self._run = run
+
+    def _must(self, command: str) -> str:
+        done = self._run([*_SSH, self._t.ssh_target, command], None, self._timeout)
+        if done.returncode:
+            raise CopyStepError(
+                "transfer", f"remote exit {done.returncode}: {_first_line(done.stderr)}"
+            )
+        return done.stdout
+
+    def free_bytes(self) -> int:
+        directory = shlex.quote(self._t.directory)
+        out = self._must(
+            f"mkdir -p {directory} && df -B1 --output=avail {directory} | tail -n 1"
+        )
+        try:
+            return int(out.strip())
+        except ValueError as exc:
+            raise CopyStepError("transfer", f"free space read {out.strip()!r}") from exc
+
+    def digest(self, run_id: str) -> tuple[str, int]:
+        path = shlex.quote(f"{self._t.directory}/{run_id}/{DUMP_NAME}")
+        out = self._must(
+            f'echo "$(sha256sum < {path} | cut -d" " -f1) $(stat -c %s {path})"'
+        ).split()
+        try:
+            return out[0], int(out[1])
+        except (IndexError, ValueError) as exc:
+            raise CopyStepError("transfer", f"digest read {out!r}") from exc
+
+    def prune(self, keep: int) -> tuple[str, ...]:
+        out = self._must(f"ls -1 {shlex.quote(self._t.directory)}")
+        runs = sorted(name for name in out.split() if _RUN_ID.match(name))
+        doomed = runs[:-keep] if len(runs) > keep else []
+        for name in doomed:
+            self._must(f"rm -rf {shlex.quote(self._t.directory + '/' + name)}")
+        return tuple(doomed)
+
+
+class ScratchRestorer:
+    """Restores the stored dump into a throwaway postgres container on the store host."""
+
+    def __init__(self, overlay: ModelDailyOverlay, run: Runner = run_command) -> None:
+        self._o = overlay
+        self._run = run
+
+    def _ssh(self, command: str) -> subprocess.CompletedProcess[str]:
+        return self._run(
+            [*_SSH, self._o.store.ssh_target, command],
+            None,
+            self._o.store.drill_timeout_seconds,
+        )
+
+    def _must(self, command: str) -> str:
+        done = self._ssh(command)
+        if done.returncode:
+            raise CopyStepError(
+                "drill", f"remote exit {done.returncode}: {_first_line(done.stderr)}"
+            )
+        return done.stdout
+
+    def restore(self, run_id: str) -> tuple[ModelTableFacts, ...]:
+        t, schema = self._o.store, self._o.source.schema_name
+        eng = self._o.container_engine
+        if not _RUN_ID.match(run_id):
+            raise CopyStepError("drill", "run id is not a plain stamp")
+        name, db = f"ledger-daily-drill-{run_id}", t.scratch_database
+        run_dir = f"{t.directory}/{run_id}"
+        psql = f"{eng} exec {name} psql -U postgres -d {db} -X -At -v ON_ERROR_STOP=1"
+        start = (
+            f"{eng} run -d --rm --name {name} --memory {shlex.quote(t.drill_memory_limit)} "
+            f"--tmpfs /var/lib/postgresql/data -e POSTGRES_HOST_AUTH_METHOD=trust "
+            f"-e POSTGRES_DB={db} -v {shlex.quote(run_dir)}:/in:ro {shlex.quote(t.drill_image)}"
+        )
+        wait = (
+            f"for i in $(seq 1 {t.drill_timeout_seconds}); do "
+            f"[ \"$({eng} logs {name} 2>&1 | grep -c 'ready to accept connections')\" -ge 2 ] && exit 0; "
+            f"sleep 1; done; exit 1"
+        )
+        queries = " ".join(
+            "-c " + shlex.quote(_newest_sql(schema, table, order, key).rstrip(";"))
+            for table, order, key in LEDGER_TABLES
+        )
+        try:
+            self._must(start)
+            self._must(wait)
+            self._must(f"{psql} -c {shlex.quote(f'create schema {schema}')}")
+            self._must(
+                f"{eng} exec -i {name} psql -U postgres -d {db} -X -q -v ON_ERROR_STOP=1 < "
+                f"{shlex.quote(run_dir + '/' + FUNCTIONS_NAME)}"
+            )
+            self._must(
+                f"{eng} exec {name} pg_restore -U postgres -d {db} --no-owner --no-privileges "
+                f"--exit-on-error /in/{DUMP_NAME}"
+            )
+            out = self._must(f"{psql} {queries}")
+            facts = []
+            for line in out.splitlines():
+                table, _, rest = line.partition("|")
+                count, _, newest = rest.partition("|")
+                facts.append(
+                    ModelTableFacts(table=table, row_count=int(count), newest=newest)
+                )
+            return tuple(facts)
+        except ValueError as exc:
+            raise CopyStepError(
+                "drill", f"a restore read could not be parsed: {exc}"
+            ) from exc
+        finally:
+            self._ssh(f"{eng} rm -f {name} >/dev/null 2>&1; true")
+
+
+class DailyReporter:
+    """One STATUS row per run through the configured ledger append command; an alert carries ``alert=raised``."""
+
+    def __init__(
+        self,
+        overlay: ModelDailyOverlay,
+        run: Runner = run_command,
+        environ: Mapping[str, str] | None = None,
+    ) -> None:
+        self._r = overlay.report
+        self._timeout = overlay.timeout_seconds
+        self._run = run
+        self._environ = environ
+
+    def row(self, result: ModelDailyResult, now: datetime) -> str:
+        detail = re.sub(r"\s*\|\s*|\s+", " ", result.detail).strip()[:240]
+        rows = next(
+            (t.row_count for t in result.restored if t.table == "work_ledger_rows"),
+            "none",
+        )
+        return " | ".join(
+            [
+                now.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "STATUS",
+                f"lane={self._r.lane}",
+                "src=ledger-daily-snapshot",
+                f"actor={self._r.actor}",
+                "model=none",
+                f"run={result.run_id}",
+                f"outcome={result.outcome.value}",
+                f"alert={'raised' if result.alert else 'none'}",
+                f"work_ledger_rows={rows}",
+                f"differences={len(result.mismatches)}",
+                detail,
+            ]
+        )
+
+    def report(self, result: ModelDailyResult) -> None:
+        done = self._run(
+            [
+                *map(expand_home, self._r.append_argv),
+                self.row(result, datetime.now(UTC)),
+            ],
+            self._environ,
+            self._timeout,
+        )
+        if done.returncode:
+            raise CopyStepError(
+                "report",
+                f"the ledger append exited {done.returncode}: {_first_line(done.stderr)}",
+            )

@@ -1,0 +1,27 @@
+# Synthetic values only. The real overlay is deployment data kept in the settings store and found at
+# <root>/node_work_ledger_copy_effect_daily/overlay.yaml under ONEX_SKILL_OVERLAY_ROOTS, or at the file
+# ONEX_LEDGER_DAILY_OVERLAY names. It holds host names, a container name and paths. It holds no password:
+# the dump runs inside the database container on the database host and streams over that host's own ssh.
+source:
+  ssh_target: db-host.example.invalid
+  container: example-postgres
+  database: example_database
+  db_user: example_user
+  schema_name: example_schema
+  timeout_seconds: 1800
+store:
+  # as the database host resolves it: the dump is streamed host to host
+  ssh_target: store-host.example.invalid
+  directory: /srv/ledger-daily
+  keep: 7
+  min_free_bytes: 21474836480
+  drill_image: postgres:16-alpine
+  drill_memory_limit: 4g
+  drill_timeout_seconds: 300
+  scratch_database: ledger_daily_drill
+report:
+  append_argv: [onex-ledger, --append]
+  lane: ledger-daily-snapshot
+  actor: node:node_work_ledger_copy_effect
+container_engine: docker
+timeout_seconds: 900

@@ -37,6 +37,9 @@ descriptor:
   runtime_profiles: [effects]
 runtime_dispatch:
   external_trigger: true
+  # OMN-27588: the daily database snapshot is the registry unit whose tick module is runtime_work_ledger_daily.
+  host_unit:
+    unit: work-ledger-daily-snapshot-systemd
 event_bus:
   subscribe_topics: []
   publish_topics: []
