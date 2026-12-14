@@ -4,9 +4,8 @@
 
 The ticket carries AC1 and AC2. The contract merged earlier bound an AC3 that the ticket never
 carried. It now declares AC2 (one run of the central test harness service reads WORKING after the
-reinstall), delivers only AC2, and binds it by an item whose check reads the harness. That read runs
-on the lab host, so only the local Done gate runs it; the hosted proof is that the contract names the
-live criterion, the harness read and the delivery, with no drift from the ticket.
+reinstall), delivers only AC2, and binds it by a hosted item whose test reads the receipt model. The harness read runs on the lab
+host, so only the local Done gate runs it and it binds no criterion.
 """
 
 from __future__ import annotations
@@ -25,7 +24,8 @@ from omnimarket.nodes.node_dod_verify.services.criteria_drift import (
 pytestmark = pytest.mark.unit
 
 CONTRACT = Path(__file__).resolve().parents[2] / "contracts" / "OMN-27500.yaml"
-AC_ITEM = "dod-omn27500-ac2-harness-reads-working"
+READ_ITEM = "dod-omn27500-ac2-harness-reads-working"
+BOUND_ITEM = "dod-omn27500-ac2-contract-binding"
 HARNESS_READ = "node_lab_test_harness_effect read"
 TICKET_BODY = (
     "## Acceptance criteria\n\n"
@@ -73,11 +73,21 @@ def test_contract_delivers_the_live_ac2_only() -> None:
     assert contract["delivers"] == ["AC2"]
 
 
-def test_the_ac2_item_binds_ac2_and_reads_the_harness() -> None:
-    item = _item(_contract(), AC_ITEM)
-    assert item["binds_ac"] == ["AC2"]
+def test_the_harness_read_item_runs_at_the_local_gate_and_binds_nothing() -> None:
+    item = _item(_contract(), READ_ITEM)
+    assert not item.get("binds_ac")
     assert item["execution_scope"] == "local_done_gate"
     assert [HARNESS_READ in check["check_value"] for check in item["checks"]] == [True]
+
+
+def test_ac2_is_bound_by_a_hosted_item_that_reads_the_receipt_model() -> None:
+    item = _item(_contract(), BOUND_ITEM)
+    assert item["binds_ac"] == ["AC2"]
+    assert "execution_scope" not in item
+    assert [
+        "test_omn27500_receipt_model_parses_current_fields.py" in check["check_value"]
+        for check in item["checks"]
+    ] == [True]
 
 
 def test_no_item_binds_a_criterion_the_ticket_does_not_carry() -> None:
@@ -92,5 +102,5 @@ def test_no_item_binds_a_criterion_the_ticket_does_not_carry() -> None:
 
 def test_seeded_control_a_stray_label_is_read_as_drift() -> None:
     contract = _contract()
-    _item(contract, AC_ITEM)["binds_ac"] = ["AC2", "AC3"]
+    _item(contract, BOUND_ITEM)["binds_ac"] = ["AC2", "AC3"]
     assert any("AC3" in line for line in _drift(contract))
