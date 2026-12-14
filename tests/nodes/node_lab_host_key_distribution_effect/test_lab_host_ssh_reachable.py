@@ -431,3 +431,31 @@ def test_transport_refuses_an_unsafe_alias_name_or_a_body_holding_a_marker() -> 
         )
     with pytest.raises(HostTransportError, match="nonempty"):
         transport.ensure_ssh_alias(local, "mac", "", apply=False)
+
+
+def test_declared_keys_read_a_named_key_file_instead_of_the_overlay(
+    tmp_path: Path,
+) -> None:
+    keys_file = tmp_path / "keys.yaml"
+    keys_file.write_text(
+        "keys:\n" + "".join(f'  - "{key}"\n' for key in KEYS), encoding="utf-8"
+    )
+    table_file = tmp_path / "table.yaml"
+    table_file.write_text(_table().model_dump_json(), encoding="utf-8")
+    fake = FakeTransport()
+    result = HandlerLabHostPublicKeysInstall(fake).handle(
+        ModelLabHostPublicKeysInstallRequest(
+            table_path=str(table_file), keys_path=str(keys_file), hosts=("mac",)
+        )
+    )
+    assert result.exit_code == 0
+    assert [line for _host, _file, line in fake.lines] == list(KEYS)
+    missing = HandlerLabHostPublicKeysInstall(fake).handle(
+        ModelLabHostPublicKeysInstallRequest(
+            table_path=str(table_file), keys_path=str(tmp_path / "none.yaml")
+        )
+    )
+    assert missing.exit_code == 2
+    with pytest.raises(SystemExit) as exc:
+        main(["--declared-ssh-aliases", "--keys", str(keys_file)])
+    assert exc.value.code == 2
