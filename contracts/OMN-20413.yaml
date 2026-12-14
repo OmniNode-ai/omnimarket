@@ -4,6 +4,7 @@ title: the deploy-gate check reads the cited ticket from the pull request title 
 summary: omnimarket's deploy-gate ran the pinned omniclaude deploy-gate action, which reads the cited ticket only from the pull request body, while repo-evidence / dod-verify reads it from the title. A runtime pull request whose title names its ticket and whose head carries that ticket's contracts/OMN-<n>.yaml with a deploy probe was refused with "cites no OMN-XXXX ticket". The workflow now runs the same validator, at the same omniclaude pin and in the same default report mode, with the title and the body.
 delivers:
   - AC9
+  - AC10
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -48,6 +49,11 @@ requirements:
     acceptance:
       - id: AC9
         statement: 'AC9: two consecutive blocked results at one head with the same red set produce zero further dispatches and one hold row, and a changed head or red set dispatches again -- falsifier: uv run pytest tests/unit/nodes/node_pr_landing_decision_compute/test_landing_blocked_head_hold.py -q fails at the merge base'
+  - id: req-omn20413-onex-module-run-quiet
+    statement: The onex launcher's module fallback prints no runpy RuntimeWarning, so a stderr-merged read of the command output stays valid JSON.
+    acceptance:
+      - id: AC10
+        statement: 'AC10: running the launcher argv emits no RuntimeWarning on stdout or stderr -- falsifier: uv run pytest tests/unit/handlers/test_onex_launcher_omn26961.py -q --no-cov -p no:randomly fails at the merge base'
 evidence_requirements:
   - kind: tests
     description: The deploy-gate run step hands the validator the title and the body, and the validator stays at its pin and mode.
@@ -160,8 +166,9 @@ dod_evidence:
   - id: dod-omn20413-onex-module-run-quiet
     description: The module fallback of the onex launcher prints no runpy warning beside the command's output, so a stderr-merged read of models list stays valid JSON.
     source: manual
-    execution_scope: local_done_gate
     checks:
-      - check_type: command
+      - check_type: test_passes
         check_value: env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/unit/handlers/test_onex_launcher_omn26961.py -q --no-cov -p no:randomly
         cwd: .
+    binds_ac:
+      - AC10
