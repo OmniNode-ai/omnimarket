@@ -8,7 +8,13 @@ summary: >-
   mcp_adapter block, typed request and result models and a thin handler that calls the service through a swappable client
   transport. It is one task of the epic and proves neither of the epic's own criteria, which need the lab receipt of the
   Cognee tool calls and the closing of every first-slice child.
-delivers: []
+delivers: [AC26808001]
+requirements:
+  - id: req-omn26808-generator
+    statement: "The generator renders one effect node from a sample MCP service description, with an mcp_adapter block, a default-destructive class and a handler that refuses an unlisted tool before any upstream call."
+    acceptance:
+      - id: AC26808001
+        statement: "AC26808001: the generator renders an effect node whose contract carries an mcp_adapter block with a class per tool, classing a tool with no reviewed class as destructive, and whose generated handler refuses an unlisted tool before any upstream call -- falsifier: uv run pytest tests/unit/nodes/node_mcp_adapter_generate_compute fails at the merge base, where the node does not exist."
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -26,6 +32,8 @@ dod_evidence:
       The generated package, contract block, default-destructive class, determinism and generated-handler refusal cases.
     source: "manual"
     execution_scope: "hosted_and_local"
+    binds_ac:
+      - AC26808001
     checks:
       - check_type: "command"
         check_value: "uv run --frozen pytest tests/unit/nodes/node_mcp_adapter_generate_compute -q --no-cov -n 0 -p no:randomly"
