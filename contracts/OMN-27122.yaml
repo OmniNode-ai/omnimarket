@@ -29,6 +29,14 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run pytest tests/nodes/node_bus_binding_reducer/test_bus_binding_degraded_identity_health.py -q --no-cov -k bus_binding_degraded_mechanized
         cwd: .
+  - id: dod-omn27122-ac1-retry-window
+    description: "AC1: a durable health read that times out is retried with backoff inside the contract's bound before the binding falls back; an episode that heals inside it writes no exception row and records one typed recovery event, a bus down past the bound writes exactly one row, and the two recorded episodes of 2026-12-13 replay with no row; these tests fail at the merge base."
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_bus_binding_reducer/test_bus_binding_degraded_retry_window.py -q --no-cov -k bus_binding_degraded_mechanized
+        cwd: .
   - id: dod-omn27122-integration-proof
     description: The pushed head ran the bus-binding suites, including the missing-identity health item and first-read replay tests, on a lab host and exited 0. Hosted CI cannot reach the lab, so only the local Done gate runs this unbound check.
     source: manual

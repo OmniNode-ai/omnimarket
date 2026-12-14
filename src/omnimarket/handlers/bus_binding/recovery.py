@@ -21,6 +21,7 @@ from omnimarket.models.bus_binding import (
     EnumBusBinding,
     EnumBusBindingState,
     ModelBusBindingDecision,
+    ModelBusBindingRecoveryEvent,
     ModelBusBindingSettlementPolicy,
 )
 from omnimarket.nodes.node_exception_queue_effect.container.container_exception_queue_effect import (
@@ -224,6 +225,30 @@ def escalation_bound_seconds() -> float:
     if not 0 < bound < float("inf"):
         raise ValueError("bus binding escalation bound must be finite and positive")
     return bound
+
+
+@dataclasses.dataclass(frozen=True)
+class HealthReadPolicy:
+    attempts: int
+    backoff_seconds: float
+
+
+def health_read_policy() -> HealthReadPolicy:
+    """The bounded retry of the durable health read, from the contract's recovery policy (OMN-27122)."""
+    declared = _contract()["recovery_policy"]
+    attempts = int(declared["health_read_attempts"])
+    backoff = float(declared["health_read_backoff_seconds"])
+    if attempts < 1 or not 0 <= backoff < float("inf"):
+        raise ValueError("bus binding health read bound must be finite and positive")
+    return HealthReadPolicy(attempts, backoff)
+
+
+def record_recovery_event(state_dir: Path, event: ModelBusBindingRecoveryEvent) -> None:
+    """Append the typed event of a binding that healed on its own; it is a record, never an exception row."""
+    path = state_dir / "bus-binding" / "recovery-events.jsonl"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as handle:
+        handle.write(event.model_dump_json() + "\n")
 
 
 def escalate_if_overdue(
