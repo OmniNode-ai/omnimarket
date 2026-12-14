@@ -96,6 +96,15 @@ def seq_cache_path(ledger: Path) -> Path:
     return ledger_lock_path(ledger).with_suffix(SEQ_CACHE_SUFFIX)
 
 
+def read_seq_cache(ledger: Path) -> tuple[int, int] | None:
+    """The last sequence the file judge gave and the file's size then, or None when it numbers nothing."""
+    try:
+        raw = json.loads(seq_cache_path(ledger).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None
+    return int(raw["ledger_seq"]), int(raw["offset"])
+
+
 def _split_rows(text: str) -> tuple[str, list[str]]:
     """The text before the first row of the action log, and each row with its continuation lines."""
     heading = _SECTION_HEADING.search(text)
@@ -402,6 +411,7 @@ __all__: list[str] = [
     "export_watermark_path",
     "ledger_lock_path",
     "read_export_watermark",
+    "read_seq_cache",
     "recorded_db_env_file",
     "write_export_watermark",
 ]

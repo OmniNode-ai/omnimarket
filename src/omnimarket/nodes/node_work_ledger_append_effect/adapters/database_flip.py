@@ -14,9 +14,11 @@ the serve where it is: on the file before the handover, on the database after it
 missing never starts a rollback.
 
 THE HANDOVER. After the in-flight file appends drain, every row of the live file must be in the
-database (the file judge's rows reach it through the emit journal, a few seconds behind). The handover
-waits for them (measured 2026-12-14: up to two and a half minutes under load) and refuses, staying on the
-file, when one is still missing at the deadline. Once every
+database. The file judge's rows reach it through the emit journal, which on 2026-12-14 ran ten minutes
+behind and had lost two rows to a restart, so the handover writes the rows that are still missing itself,
+each under the sequence the file judge gave it: the judge's cache holds the last one and the rows count
+back from it, and one row the database holds under another sequence refuses the handover. The journal's
+late copy of such a row changes nothing. Once every
 check has passed it makes the file read-only and writes the export watermark: from that write on the
 database is the authority on this host, whatever this process does next.
 
@@ -49,6 +51,7 @@ from pathlib import Path
 from typing import Any, Protocol
 from uuid import UUID
 
+from omnimarket.handlers.ledger_row_grammar import CANONICAL_TYPES
 from omnimarket.handlers.node_overlay_reader import (
     NodeOverlayNotFoundError,
     load_structured_overlay,
@@ -68,6 +71,7 @@ from omnimarket.nodes.node_work_ledger_append_effect.adapters.ledger_export impo
     PostgresExportRows,
     ProtocolExportRows,
     read_export_watermark,
+    read_seq_cache,
     recorded_db_env_file,
 )
 from omnimarket.nodes.node_work_ledger_append_effect.protocols.bus_ledger_store import (
@@ -88,6 +92,7 @@ DB_URL_ENV = "OMNINODE_INTERNAL_DB_URL"
 DB_ENV_FILE_ENV = "ONEX_WORK_LEDGER_DB_ENV_FILE"
 LEDGER_ID = "rolling-work-ledger"
 SOURCE = "work-ledger-serve"
+FILE_JUDGE_SOURCE = "onex-ledger"
 SCHEMA = "omninode_internal"
 # How far back a redelivered request is looked up by its req= cell, in sequences: a writer retries within
 # minutes, and the bound keeps the lookup on the sequence index (about a week of rows), never the row's stamp.
@@ -418,6 +423,54 @@ class PostgresLedgerStore:
         )
         return str(records[0]["row_id"]) if records else None
 
+    def sequences(self, row_ids: list[str]) -> dict[str, int | None]:
+        """The judge's sequence of each held row; None for one the projection numbered, or that has none."""
+        records = _run(
+            self._fetch(
+                f"SELECT row_id, ledger_seq, ledger_seq_provisional FROM {self._rows} "
+                "WHERE row_id = ANY($1::text[])",
+                row_ids,
+            )
+        )
+        return {
+            str(r["row_id"]): None
+            if r["ledger_seq"] is None or r["ledger_seq_provisional"]
+            else int(r["ledger_seq"])
+            for r in records
+        }
+
+    def place(self, rows: list[tuple[int | None, str]]) -> None:
+        """Write file rows under the sequences the file judge gave them, all or none."""
+        _run(self._place(rows))
+
+    async def _place(self, rows: list[tuple[int | None, str]]) -> None:
+        conn = await self._connect(self._dsn)
+        try:
+            async with conn.transaction():
+                await conn.execute(ADVISORY_LOCK, f"work-ledger:{self._ledger_id}")
+                now = datetime.now(UTC)
+                for seq, block in rows:
+                    result = fold_row(
+                        ModelWorkLedgerFoldRequest(
+                            raw_row=block,
+                            ledger_id=self._ledger_id,
+                            source=FILE_JUDGE_SOURCE,
+                            ledger_seq=seq,
+                        )
+                    )
+                    if not await persist_folded_row(
+                        conn,
+                        result,
+                        latest_row_types=self._latest_row_types,
+                        now=now,
+                        stats={"moved": 0},
+                    ):
+                        raise SequenceMismatchError(
+                            f"ledger_seq {seq} is held by another row than the file's"
+                        )
+        finally:
+            await conn.close()
+
     def missing_row_ids(self, row_ids: list[str]) -> list[str]:
         if not row_ids:
             return []
@@ -429,6 +482,55 @@ class PostgresLedgerStore:
         )
         held = {str(r["row_id"]) for r in records}
         return [row_id for row_id in row_ids if row_id not in held]
+
+
+class SequenceMismatchError(RuntimeError):
+    """The database numbers a row of the file otherwise than the file judge did."""
+
+
+class ProtocolFileRowTable(Protocol):
+    """What the handover needs of the database to bring in the file's last rows."""
+
+    def sequences(self, row_ids: list[str]) -> dict[str, int | None]: ...
+
+    def place(self, rows: list[tuple[int | None, str]]) -> None: ...
+
+    def missing_row_ids(self, row_ids: list[str]) -> list[str]: ...
+
+
+def place_missing_rows(store: ProtocolFileRowTable, ledger: Path, text: str) -> int:
+    """Write the file's rows the database lacks, under the file judge's own sequences; how many.
+
+    The file is drained: its last canonical row has the sequence the judge's cache holds, and the ones
+    before it count down from there. A held row must carry exactly that sequence, or one from before this
+    file began (the same text written twice, which the database holds once). 0 when the judge numbers
+    nothing, or when the cache is not the cache of this text."""
+    cache = read_seq_cache(ledger)
+    if cache is None or cache[1] != len(text.encode("utf-8")):
+        return 0
+    rows: dict[str, tuple[str, list[int]]] = {}
+    seq = cache[0]
+    for block in reversed(_blocks(text)):
+        row_id = hashlib.sha256(block.encode("utf-8")).hexdigest()
+        seqs = rows.setdefault(row_id, (block, []))[1]
+        if _row_type(block) in CANONICAL_TYPES:
+            seqs.append(seq)
+            seq -= 1
+    held = store.sequences(list(rows))
+    for row_id, (_, seqs) in rows.items():
+        have = held.get(row_id)
+        if have is not None and have > seq and have not in seqs:
+            raise SequenceMismatchError(
+                f"row {row_id[:12]} has ledger_seq {have} in the database and {seqs} in the file"
+            )
+    fresh = [
+        (min(seqs) if seqs else None, block)
+        for row_id, (block, seqs) in reversed(rows.items())
+        if row_id not in held
+    ]
+    if fresh:
+        store.place(fresh)
+    return len(fresh)
 
 
 class ProtocolJudgeWindow(JudgeHistory, Protocol):
@@ -467,12 +569,25 @@ def handover_check(
     *,
     wait_seconds: float,
     sleep: Callable[[float], None] = time.sleep,
+    ledger: Path | None = None,
 ) -> Callable[[str | None], str | None]:
-    """The flip's check: every row of the drained file is in the database before it takes over."""
+    """The flip's check: every row of the drained file is in the database before it takes over.
+
+    With ``ledger`` the rows still on their way are written first (:func:`place_missing_rows`)."""
 
     def check(text: str | None) -> str | None:
         if text is None:
             return None
+        if ledger is not None:
+            try:
+                placed = place_missing_rows(store, ledger, text)
+            except (
+                SequenceMismatchError,
+                LedgerStoreUnavailableError,
+                ValueError,
+            ) as exc:
+                return f"the file's last rows were not written to the database: {exc}"
+            logger.info("work-ledger handover: wrote %d rows of the file", placed)
         ids = file_row_ids(text)
         deadline = time.monotonic() + wait_seconds
         missing = store.missing_row_ids(ids)
@@ -612,7 +727,7 @@ class ServeModeFollower:
             flip = self._handler.flip_to_bus(
                 self._drain_timeout_s,
                 handover_check=handover_check(
-                    store, wait_seconds=self._handover_wait_s
+                    store, wait_seconds=self._handover_wait_s, ledger=self._ledger
                 ),
                 commit=partial(
                     exporter.take_over, db_env_file=env.get(DB_ENV_FILE_ENV, "").strip()
@@ -674,11 +789,13 @@ __all__: list[str] = [
     "SERVE_MODE_OVERLAY_ID",
     "PostgresLedgerStore",
     "ReducerBusJudge",
+    "SequenceMismatchError",
     "ServeModeFollower",
     "WorkLedgerDbConfigError",
     "file_row_ids",
     "handover_check",
     "load_serve_mode",
+    "place_missing_rows",
     "projection_latest_row_types",
     "resolve_db_url",
 ]

@@ -432,6 +432,65 @@ def test_two_writers_through_the_flip_lose_and_double_nothing(host: _Host) -> No
     assert seqs == list(range(2, 62))
 
 
+class _Held:
+    """The table's side of the catch-up: what it holds, and what was placed."""
+
+    def __init__(self, held: dict[str, int | None]) -> None:
+        self.held = {hashlib.sha256(k.encode()).hexdigest(): v for k, v in held.items()}
+        self.placed: list[tuple[int | None, str]] = []
+
+    def sequences(self, row_ids: list[str]) -> dict[str, int | None]:
+        return {r: self.held[r] for r in row_ids if r in self.held}
+
+    def place(self, rows: list[tuple[int | None, str]]) -> None:
+        self.placed += rows
+
+    def missing_row_ids(self, row_ids: list[str]) -> list[str]:
+        return [r for r in row_ids if r not in self.held]
+
+
+def _numbered(tmp_path: Path, last_seq: int, rows: list[str]) -> tuple[Path, str]:
+    ledger = tmp_path / "ledger.md"
+    text = HEADER + "".join(row + "\n" for row in rows)
+    ledger.write_text(text, encoding="utf-8")
+    cache = seq_cache_path(ledger)
+    cache.parent.mkdir()
+    cache.write_text(json.dumps({"ledger_seq": last_seq, "offset": len(text.encode())}))
+    return ledger, text
+
+
+def test_the_handover_writes_the_files_late_rows_under_the_judges_sequences(
+    tmp_path: Path,
+) -> None:
+    rows = [_row(0), _row(1), _row(2), _row(3), _row(1), _row(4)]  # 101 to 106
+    ledger, text = _numbered(tmp_path, 106, rows)
+    # Row 0 is also in an older file, and row 1 is twice in this one: the database holds each once.
+    table = _Held({_row(0): 40, _row(1): 102, _row(3): 104})
+
+    assert database_flip.place_missing_rows(table, ledger, text) == 2
+
+    assert table.placed == [(103, _row(2)), (106, _row(4))]
+
+
+def test_a_row_numbered_otherwise_refuses_the_handover(tmp_path: Path) -> None:
+    ledger, text = _numbered(tmp_path, 105, [_row(n) for n in range(5)])
+    table = _Held({_row(1): 103})
+
+    with pytest.raises(
+        database_flip.SequenceMismatchError, match="103 in the database"
+    ):
+        database_flip.place_missing_rows(table, ledger, text)
+
+    assert table.placed == []
+
+
+def test_rows_past_the_judges_cache_are_not_numbered_by_guess(tmp_path: Path) -> None:
+    ledger, text = _numbered(tmp_path, 105, [_row(n) for n in range(5)])
+    table = _Held({})
+    assert database_flip.place_missing_rows(table, ledger, text + _row(5) + "\n") == 0
+    assert table.placed == []
+
+
 class _Bus:
     def __init__(self) -> None:
         self.published: list[tuple[str, bytes]] = []
