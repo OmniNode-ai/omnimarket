@@ -43,6 +43,8 @@ output_model:
 
 runtime_dispatch:
   external_trigger: true
+  host_unit:
+    unit: round-fill
 
 event_bus:
   subscribe_topics: []
