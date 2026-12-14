@@ -459,3 +459,11 @@ def test_declared_keys_read_a_named_key_file_instead_of_the_overlay(
     with pytest.raises(SystemExit) as exc:
         main(["--declared-ssh-aliases", "--keys", str(keys_file)])
     assert exc.value.code == 2
+
+
+def test_the_host_row_model_refuses_an_unknown_column() -> None:
+    """The settings that name ssh_reachable merge after this model is on the dev branch: before it, the row is refused whole."""
+    with pytest.raises(ValueError, match="not_a_column"):
+        ModelLabHostRow.model_validate(
+            {"name": "x", "target": "x.example.invalid", "not_a_column": True}
+        )

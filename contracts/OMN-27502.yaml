@@ -17,6 +17,8 @@ requirements:
     statement: "AC3: placement does not change -- the row stays available false and model_serving false -- falsifier: the model test fails when ssh_reachable alters either"
   - id: AC4
     statement: "AC4: integrated: from each of four lab hosts the names of both inference-only Macs run hostname over ssh, after the installs ran from the launching Mac through the node's command -- falsifier: any of the eight reads prints Permission denied or a connection timeout"
+  - id: AC5
+    statement: "AC5: the settings that name the column merge only after this change is on dev, because the host row model refuses an unknown column -- falsifier: the pair is declared in the settings repository's pair list and the host table loads through the dev model only after the merge"
 evidence_requirements:
 - kind: tests
   description: The key distribution node tests pass at the pushed head.
@@ -61,6 +63,15 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_lab_host_key_distribution_effect -q -p no:randomly --no-cov
+    cwd: .
+- id: dod-omn27502-ac5
+  description: 'AC5: the host row model refuses a column it does not know, shown by the model test that builds a row with an unknown column and is refused; the pair itself is a line in the settings repository, checked by its own pairs check.'
+  source: manual
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_lab_host_key_distribution_effect/test_lab_host_ssh_reachable.py -q -p no:randomly --no-cov -k refuses_an_unknown_column
     cwd: .
 - id: dod-omn27502-integration-proof
   description: the key distribution tests run on a lab host at the pushed head, including the two that run the real script against a scratch home; hosted CI cannot reach the lab, so only the local Done gate runs this unbound check
