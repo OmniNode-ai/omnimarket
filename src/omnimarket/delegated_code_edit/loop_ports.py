@@ -67,6 +67,7 @@ from omnimarket.nodes.node_delegated_code_edit_orchestrator import (
     parse_turn_reply,
 )
 from omnimarket.nodes.node_delegated_code_edit_orchestrator.handlers.pin_receipt import (
+    delegate_run,
     pin_violation,
 )
 from omnimarket.nodes.node_delegation_rubric_check_compute.models import (
@@ -164,79 +165,6 @@ def check_fingerprint(exit_code: int | None, output: str) -> str:
     return hashlib.sha256(
         f"{exit_code}\0{_VOLATILE.sub('', output)}".encode()
     ).hexdigest()
-
-
-#: The text of a run or correlation id as the CLI writes it: a lowercase, hyphenated
-#: UUID. Anything else is never joined into a path.
-_UUID_TEXT = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
-
-#: The path of a run's receipt as the CLI's "delegate artifacts" line prints it.
-_ARTIFACTS_RECEIPT = re.compile(r"(?P<root>\S+)/runs/(?P<id>[^/\s]+)/receipt\.json")
-
-_NO_RUN_ID = "the delegate printed no verifiable run id"
-
-
-def _uuid_text(value: object) -> str:
-    """``value`` when it is the canonical text of a UUID, else an empty string."""
-    return value if isinstance(value, str) and _UUID_TEXT.fullmatch(value) else ""
-
-
-@dataclass(frozen=True)
-class _RunIdentity:
-    """The run a delegate call says it was: an id, a correlation id when it gave one,
-    or the reason it named no run that can be verified."""
-
-    run_id: str = ""
-    correlation_id: str = ""
-    problem: str = ""
-
-
-def _receipt_envelope(stdout: str) -> dict[str, object] | None:
-    """The one typed receipt line ``--json`` prints on stdout, or ``None``.
-
-    Only the last non-blank line is read, and only a JSON object that says it is a
-    delegate receipt counts: a line of another shape, or a run id the model wrote
-    into its own answer, is not the envelope.
-    """
-    for line in reversed(stdout.splitlines()):
-        if not line.strip():
-            continue
-        try:
-            payload = json.loads(line)
-        except (ValueError, RecursionError):
-            return None
-        if isinstance(payload, dict) and payload.get("skill_name") == "delegate":
-            return cast("dict[str, object]", payload)
-        return None
-    return None
-
-
-def _receipt_identity_problem(path: Path, run_id: str, correlation_id: str) -> str:
-    """Why the receipt on disk does not name this run, or an empty string.
-
-    The receipt is the one record the run wrote under its own id. It must exist,
-    be an object, and carry the same ``run_id`` (and the same ``correlation_id``
-    when the envelope gave one): an id that points at another run's receipt is
-    never taken for this run.
-    """
-    try:
-        raw = json.loads(path.read_text())
-    except (OSError, ValueError, UnicodeError, RecursionError):
-        return f"the delegate receipt {path} is missing or unreadable"
-    if not isinstance(raw, dict):
-        return f"the delegate receipt {path} is not an object"
-    named = raw.get("run_id")
-    if named != run_id:
-        return (
-            f"the delegate receipt {path} names run {str(named)[:80]!r}, "
-            f"not the run {run_id} the delegate printed"
-        )
-    if correlation_id and raw.get("correlation_id") != correlation_id:
-        return (
-            f"the delegate receipt {path} names correlation "
-            f"{str(raw.get('correlation_id'))[:80]!r}, not {correlation_id}"
-        )
-    return ""
 
 
 @dataclass(frozen=True)
@@ -749,54 +677,6 @@ class DelegatedCodeEditPorts:
             }
         )
 
-    def _run_identity(self, result: subprocess.CompletedProcess[str]) -> _RunIdentity:
-        """The run this delegate call names, from the CLI's own machine-readable output.
-
-        The id comes from the outer receipt envelope on stdout. When no envelope
-        was printed (a refusal raised while the arguments were parsed prints only
-        the artifacts line), it comes from the CLI's "delegate artifacts" line on
-        stderr, and only a line that names this state root. Nothing else is read:
-        not a JSON object the model wrote into its answer, not another JSON line,
-        and never the newest directory under ``runs/``.
-        """
-        envelope = _receipt_envelope(result.stdout)
-        if envelope is not None:
-            run_id = _uuid_text(envelope.get("run_id"))
-            if not run_id:
-                return _RunIdentity(
-                    problem=f"{_NO_RUN_ID}: its receipt envelope carries a malformed run id"
-                )
-            given = envelope.get("correlation_id")
-            correlation_id = _uuid_text(given)
-            if given is not None and not correlation_id:
-                return _RunIdentity(
-                    problem=(
-                        f"{_NO_RUN_ID}: its receipt envelope carries a malformed "
-                        "correlation id"
-                    )
-                )
-            return _RunIdentity(run_id=run_id, correlation_id=correlation_id)
-        root = self._state_root.resolve()
-        named = {
-            match.group("id")
-            for line in result.stderr.splitlines()
-            if line.startswith("delegate artifacts")
-            for match in _ARTIFACTS_RECEIPT.finditer(line)
-            if Path(match.group("root")).resolve() == root
-        }
-        if len(named) == 1 and _uuid_text(next(iter(named))):
-            return _RunIdentity(run_id=next(iter(named)))
-        if named:
-            return _RunIdentity(
-                problem=f"{_NO_RUN_ID}: its artifacts lines name no single run"
-            )
-        return _RunIdentity(
-            problem=(
-                f"{_NO_RUN_ID}: no receipt envelope on stdout and no artifacts "
-                "line for this state root on stderr"
-            )
-        )
-
     def _delegate_attempt(self, argv: list[str]) -> tuple[ModelTurnReply, str]:
         try:
             result = self._run_delegate(argv)
@@ -809,17 +689,12 @@ class DelegatedCodeEditPorts:
                 ),
                 "timed out",
             )
-        identity = self._run_identity(result)
-        run_id = identity.run_id
         # A path is built only from an id that is a UUID, and the receipt in it
         # must name this very run; an unverifiable run yields no text, no tokens
         # and no run id, whatever else is on disk.
+        verified = delegate_run(result.stdout, result.stderr, self._state_root)
+        run_id, problem = verified.run_id, verified.problem
         run_dir = self._state_root / "runs" / (run_id or "-")
-        problem = identity.problem
-        if run_id:
-            problem = _receipt_identity_problem(
-                run_dir / "receipt.json", run_id, identity.correlation_id
-            )
         if self._pin is not None and (
             result.returncode == 0
             or (bool(run_id) and (run_dir / "receipt.json").is_file())
