@@ -491,6 +491,14 @@ settable_settings:
     key: events_source.projection_row_limit
     path: events_source/projection_row_limit
     document_model: "omnimarket.nodes.node_delegation_events_defect_scan_effect.overlay:ModelDefectScanEffectOverlay"
+  # OMN-23331: the name of the variable that holds the projection read DSN; the defect scan's projection read refuses naming this key.
+  - overlay_id: delegation_eval_sources
+    loader_asserted: false
+    key: read_dsn_env
+    path: read_dsn_env
+    document_model: "omnimarket.handlers.delegation_eval_read_binding:ModelDelegationEvalSources"
+    # The store may hold no record of this overlay yet: the first set creates it from this document, validated by the model above.
+    first_document: {}
   # OMN-21344: the code budget overlay (per-class call budgets, sizing rules, local input ceilings). The packaged routing ladder takes each
   # local rung's input window from its ``input_ceilings`` and the delegation request path reads it from the store only, so a store with no
   # record of this overlay drops every local rung (tier ``local`` empty) and a placed backend naming ``local-coder`` is refused (OMN-19215).
