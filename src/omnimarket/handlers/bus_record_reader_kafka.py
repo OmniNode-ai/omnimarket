@@ -91,30 +91,33 @@ class ProtocolOffsetConsumer(Protocol):
 
 
 class _KafkaReadSession:
+    """Reads what the broker held when the read opened, partition after partition, and only then waits for more.
+
+    A client fetches partitions in whatever order their brokers answer. Taking them in one fixed order is what makes
+    the same position give the same records in the same order.
+    """
+
     def __init__(
         self, consumer: ProtocolOffsetConsumer, ends: Mapping[TopicPartition, int]
     ) -> None:
         self._consumer = consumer
         self._ends = dict(ends)
 
-    async def _behind(self) -> bool:
-        """True while a partition holds records, as of when the read opened, that no poll has returned."""
+    async def _first_behind(self) -> TopicPartition | None:
+        """The first partition holding records, as of when the read opened, that no poll has returned."""
         for partition, end in list(self._ends.items()):
-            if await self._consumer.position(partition) >= end:
-                del self._ends[partition]
-        return bool(self._ends)
+            if await self._consumer.position(partition) < end:
+                return partition
+            del self._ends[partition]
+        return None
 
-    async def poll(
-        self, *, max_records: int, wait_s: float
+    async def _fetch(
+        self, *partitions: TopicPartition, timeout_s: float, max_records: int
     ) -> tuple[ModelBusRecord, ...]:
-        # A fetch answers later than the call that starts it, so records the broker already holds are waited for even
-        # when the caller does not want to wait for new ones.
-        behind = await self._behind()
-        timeout_s = max(wait_s, _HELD_RECORDS_TIMEOUT_S) if behind else wait_s
         fetched = await self._consumer.getmany(
-            timeout_ms=int(timeout_s * 1000), max_records=max_records
+            *partitions, timeout_ms=int(timeout_s * 1000), max_records=max_records
         )
-        records = tuple(
+        return tuple(
             ModelBusRecord(
                 topic=strip_topic_namespace(partition.topic),
                 partition=partition.partition,
@@ -126,16 +129,35 @@ class _KafkaReadSession:
             for partition, items in fetched.items()
             for item in items
         )
-        if not records and behind and await self._behind():
-            raise BusReadUnavailableError(
-                "the broker holds records it did not return in time"
+
+    async def poll(
+        self, *, max_records: int, wait_s: float
+    ) -> tuple[ModelBusRecord, ...]:
+        held: list[ModelBusRecord] = []
+        while len(held) < max_records:
+            behind = await self._first_behind()
+            if behind is None:
+                break
+            # A fetch answers later than the call that starts it, so records the broker already holds are waited for
+            # even when the caller does not want to wait for new ones.
+            records = await self._fetch(
+                behind,
+                timeout_s=_HELD_RECORDS_TIMEOUT_S,
+                max_records=max_records - len(held),
             )
-        return records
+            if not records and await self._first_behind() == behind:
+                raise BusReadUnavailableError(
+                    "the broker holds records it did not return in time"
+                )
+            held.extend(records)
+        if held:
+            return tuple(held)
+        return await self._fetch(timeout_s=wait_s, max_records=max_records)
 
     async def drain(self) -> tuple[ModelBusRecord, ...]:
         """Every record up to the ends the read opened with."""
         found: list[ModelBusRecord] = []
-        while await self._behind():
+        while await self._first_behind() is not None:
             found.extend(await self.poll(max_records=_READ_SINCE_CHUNK, wait_s=0))
         return tuple(found)
 
@@ -215,7 +237,8 @@ class KafkaBusRecordReader:
                 return
             consumer.assign(partitions)
             begins = await consumer.beginning_offsets(partitions)
-            ends = await consumer.end_offsets(partitions)
+            end_at = await consumer.end_offsets(partitions)
+            ends = {partition: end_at[partition] for partition in partitions}
             for partition in partitions:
                 topic = strip_topic_namespace(partition.topic)
                 at = wanted.get((topic, partition.partition))
@@ -241,7 +264,8 @@ class KafkaBusRecordReader:
             if not partitions:
                 return ()
             consumer.assign(partitions)
-            ends = await consumer.end_offsets(partitions)
+            end_at = await consumer.end_offsets(partitions)
+            ends = {partition: end_at[partition] for partition in partitions}
             millis = int(since.timestamp() * 1000)
             starts = await consumer.offsets_for_times(dict.fromkeys(partitions, millis))
             for partition in partitions:

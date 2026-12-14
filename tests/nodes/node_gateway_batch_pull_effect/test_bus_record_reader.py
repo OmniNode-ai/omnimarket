@@ -113,7 +113,10 @@ class Consumer:
             return {}
         left = max_records or 10**6
         found = {}
-        for tp, offset in self.at.items():
+        # Partitions answer in an order of their own, not the one they were assigned in.
+        for tp, offset in sorted(self.at.items(), reverse=True):
+            if partitions and tp not in partitions:
+                continue
             first, values = self.broker.held[tp]
             taken = values[offset - first :][:left]
             if taken:
@@ -146,6 +149,16 @@ async def test_reads_from_the_position_and_from_the_oldest_where_there_is_none()
         (1, 4, b"d"),
     ]
     assert (broker.opened, broker.closed) == (1, 1)
+
+
+async def test_one_position_gives_one_order_whatever_order_the_partitions_answer_in() -> (
+    None
+):
+    held = {("t", n): (0, [f"{n}a".encode(), f"{n}b".encode()]) for n in range(3)}
+    reader = KafkaBusRecordReader(Broker(held).consumer)
+    async with reader.open(("t",), ()) as session:
+        page = await session.poll(max_records=5, wait_s=0)
+    assert [r.value for r in page] == [b"0a", b"0b", b"1a", b"1b", b"2a"]
 
 
 @pytest.mark.parametrize("offset", [3, 99])

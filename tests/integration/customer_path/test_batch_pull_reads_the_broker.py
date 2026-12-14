@@ -60,7 +60,7 @@ async def test_batch_pull_reads_the_runtimes_kafka_bus_from_a_cursor(
         rest = await pull(app, max_records=4, cursor=first.cursor)
         assert len(first.values) == 4
         assert sorted(first.values + rest.values) == sent
-        assert (await pull(app, cursor=rest.cursor)).body["records"] == []
+        assert (await pull(app, cursor=rest.cursor)).status == 204
 
         # AC2: a new container, reader and app give the same cursor the same records.
         assert (
