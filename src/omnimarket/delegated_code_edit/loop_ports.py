@@ -832,13 +832,15 @@ class DelegatedCodeEditPorts:
                     f"(delegate run {run_id or '?'})"
                 )
         if problem:
-            reason = (
-                f"onex delegate exited {result.returncode}: {result.stderr.rstrip()}"
-                if result.returncode != 0
-                else problem
-            )
-            if run_id and result.returncode != 0:
-                reason += f" | {problem}"
+            # The problem leads and the stderr keeps the end of the text, where a
+            # long failure puts its cause.
+            reason = problem
+            if result.returncode != 0:
+                exited = (
+                    f"onex delegate exited {result.returncode}: "
+                    f"{result.stderr.rstrip()}"
+                )
+                reason = f"{problem}; {exited}" if run_id else exited
             return ModelTurnReply(
                 run_id="", ok=False, invalid_reason=bound_error(reason)
             ), ""
