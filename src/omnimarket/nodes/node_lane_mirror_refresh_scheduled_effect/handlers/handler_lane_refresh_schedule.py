@@ -20,7 +20,7 @@ import yaml
 from omnibase_infra.runtime.models.model_runtime_tick import ModelRuntimeTick
 
 from omnimarket.handlers.delegation_eval_read_binding import build_tenant_row_query
-from omnimarket.nodes.node_lane_mirror_refresh_scheduled_effect.handlers.handler_lane_receipt_projection_read import (
+from omnimarket.nodes.node_lane_mirror_refresh_scheduled_effect.adapters.projection_lane_receipt_reader import (
     ProjectionLaneReceiptReader,
 )
 from omnimarket.nodes.node_lane_mirror_refresh_scheduled_effect.models.model_lane_refresh import (

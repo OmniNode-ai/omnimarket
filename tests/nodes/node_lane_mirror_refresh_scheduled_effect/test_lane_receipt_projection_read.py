@@ -10,12 +10,12 @@ from uuid import uuid4
 import pytest
 from omnibase_infra.runtime.models.model_runtime_tick import ModelRuntimeTick
 
-from omnimarket.nodes.node_lane_mirror_refresh_scheduled_effect.handlers.handler_lane_ground_state_line import (
-    HandlerLaneGroundStateLine,
-)
-from omnimarket.nodes.node_lane_mirror_refresh_scheduled_effect.handlers.handler_lane_receipt_projection_read import (
+from omnimarket.nodes.node_lane_mirror_refresh_scheduled_effect.adapters.projection_lane_receipt_reader import (
     LaneReceiptReadError,
     ProjectionLaneReceiptReader,
+)
+from omnimarket.nodes.node_lane_mirror_refresh_scheduled_effect.handlers.handler_lane_ground_state_line import (
+    HandlerLaneGroundStateLine,
 )
 from omnimarket.nodes.node_lane_mirror_refresh_scheduled_effect.handlers.handler_lane_refresh_schedule import (
     HandlerLaneRefreshTick,
