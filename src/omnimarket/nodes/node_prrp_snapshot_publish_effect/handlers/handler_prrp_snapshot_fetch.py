@@ -11,9 +11,11 @@ ahead or not a valid snapshot is refused and the file is left as it was, so the 
 
 from __future__ import annotations
 
+import argparse
 import json
 import os
-from collections.abc import Callable, Mapping
+import sys
+from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -104,3 +106,23 @@ class HandlerPrrpSnapshotFetch:
         return ModelPrrpSnapshotFetchResult(
             outcome="fetched", captured_at=model.captured_at
         )
+
+
+def fetch_main(argv: Sequence[str], handler: HandlerPrrpSnapshotFetch) -> int:
+    """``fetch``: fill the hook's snapshot file from the settings store when it is missing or stale (exit 1 on refusal)."""
+    parser = argparse.ArgumentParser(prog="onex-prrp-snapshot-publish fetch")
+    parser.add_argument("--destination", type=Path, required=True)
+    parser.add_argument("--max-age-hours", type=float, default=24.0)
+    args = parser.parse_args(argv)
+    result = handler.handle(
+        ModelPrrpSnapshotFetchRequest(
+            destination=args.destination, max_age_hours=args.max_age_hours
+        )
+    )
+    if result.outcome == "refused":
+        sys.stderr.write(f"prrp_variables_snapshot fetch: REFUSED {result.detail}\n")
+        return 1
+    sys.stdout.write(
+        f"prrp_variables_snapshot fetch: {result.outcome} captured_at={result.captured_at}\n"
+    )
+    return 0
