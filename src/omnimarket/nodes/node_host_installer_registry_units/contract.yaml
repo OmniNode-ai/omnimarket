@@ -2839,6 +2839,42 @@ units:
     environment_file: .config/onex/merged-change-runner-read.env
     evidence_file: .local/state/omni/temporal-worker/last-run.json
     state_directory: .onex_state/temporal-worker
+  # The Agent Hub relay (OMN-26583): one long-running service joins the loopback Agent Hub room to the agent message topic
+  # (`onex agent-message relay-agent-hub --interval`), restarted after RestartSec on failure so a broker that is down at start
+  # is retried. The pilot ran as a bounded hand command that ended and left the topic quiet; this unit is the declared owner.
+  # The hub address, token file, peer lane, thread and the registered relay sender (ONEX_LANE) are host-owned and live in the
+  # environment file with the dev lane login; a missing file or variable ends the run with exit 2 naming it, never a silent idle.
+  agent-message-relay-systemd:
+    platform: systemd
+    kind: registry_module_tick
+    service_type: simple
+    label: onex-agent-message-relay
+    template: templates/onex-registry-module-tick.service.tmpl
+    timer_template: templates/onex-registry-module-tick.timer.tmpl
+    schedule:
+      start_interval: 60
+      run_timeout_s: 2592000
+      run_at_load: true
+      description: at load and within 60 s of any exit
+    registry_project: omnimarket
+    tick_no_sync: true
+    interpreter_candidates:
+      - /usr/bin/python3.12
+      - /usr/bin/python3.13
+      - /usr/local/bin/python3.13
+    module: omnimarket.nodes.node_agent_message_client_effect.runtime_agent_hub_relay
+    entry_file: src/omnimarket/nodes/node_agent_message_client_effect/runtime_agent_hub_relay.py
+    probe_argv: ["--probe"]
+    project_path_override:
+      request_field: project_path
+      requires: clean git checkout that carries entry_file
+    environment:
+      OMNIBASE_PATH: "{registry_root}"
+      ONEX_WORKSPACE_CONFIG_ROOT: "{workspace_config_root}"
+      ONEX_AGENT_MESSAGE_BUS_LANE: dev
+    environment_file: .config/onex/agent-message-relay.env
+    evidence_file: .local/state/omni/agent-message-relay/last-run.json
+    state_directory: .onex_state/agent-message-relay
   # The machine principal grant audit of the dev lane's issuer (OMN-21622), a systemd timer in place of the never-installed hand unit.
   # The audit script, grants file, issuer container and role come from the node's overlay, never from this unit.
   principal-grant-audit-systemd:

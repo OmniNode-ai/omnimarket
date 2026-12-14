@@ -3,7 +3,7 @@ ticket_id: OMN-26583
 title: A command-line and an MCP client let any agent platform send and read agent messages, proven between a Claude lane and a Codex session
 summary: The node_agent_message_client_effect node provides onex agent-message send and read and a stdio MCP server with a send tool and a read tool, both calling the same two handlers; a Claude lane and a Codex session exchange a message through the topic on dev.
 is_seam_ticket: false
-delivers: [AC1]
+delivers: [AC1, AC3]
 interface_change: true
 interfaces_touched:
 - public_api
@@ -125,6 +125,15 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/cli/test_agent_hub_relay.py -q -m unit -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn26583-relay-declared-unit
+  binds_ac:
+  - AC3
+  description: 'The Agent Hub relay is a declared long-running unit of the host installer (agent-message-relay-systemd): it renders as Type=simple with Restart=on-failure running the relay module, its settings come from the host environment file, a missing variable ends the run with exit 2 naming it, and the probe reports the missing variables without a pass.'
+  source: manual
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_host_installer_registry_units/test_agent_message_relay_unit.py -q -m unit -n 0 --no-cov -p no:cacheprovider
     cwd: .
 - id: dod-omn26583-criteria-reaccept
   description: "Retires the bindings of criteria the live ticket no longer carries; the check is the one of dod-omn26583-ac1"
