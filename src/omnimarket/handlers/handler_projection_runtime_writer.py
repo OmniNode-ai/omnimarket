@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from typing import Any, ClassVar
 
+from omnimarket.handlers.delivery_timing import log_delivery_duration
 from omnimarket.handlers.runtime_delivery_host import RuntimeDeliveryHost
 from omnimarket.models.model_projection_request import ModelProjectionRequest
 from omnimarket.projection.runner import (
@@ -54,10 +55,23 @@ class RuntimeProjectionWriter:
             fallback_id=delivery.fallback_id
             or deterministic_correlation_id(topic, delivery.partition, delivery.offset),
         )
-        projected = self._host.deliver(
-            topic, self.event_payload(delivery.payload), meta
-        )
+        payload = self.event_payload(delivery.payload)
+        if self.acknowledge_before_delivery(topic, payload, meta):
+            # OMN-27557: answered before the host opens a pool or a producer.
+            return {"projected": True}
+        with log_delivery_duration(type(self).__name__, topic):
+            projected = self._host.deliver(topic, payload, meta)
         return {"projected": projected}
+
+    def acknowledge_before_delivery(
+        self, topic: str, data: dict[str, Any], meta: MessageMeta
+    ) -> bool:
+        """Whether this delivery is answered here, so no pool opens for it (OMN-27557).
+
+        False by default. A writer overrides it for a delivery it would only
+        skip, so that the skip costs no connection.
+        """
+        return False
 
     def event_payload(self, data: dict[str, Any]) -> dict[str, Any]:
         """Return the payload ``project_event`` receives, unchanged by default.

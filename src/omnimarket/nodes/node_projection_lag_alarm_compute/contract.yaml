@@ -1,0 +1,57 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_projection_lag_alarm_compute
+contract_version:
+  major: 0
+  minor: 1
+  patch: 0
+node_type: compute
+node_version:
+  major: 0
+  minor: 1
+  patch: 0
+description: >
+  The projection lag alarm's rule (OMN-27557). Given the lag readings of one consumer group on one topic,
+  the time of the check and the declared bound, it answers fire when the readings reach back to the sustained
+  window (30 minutes) and every reading in it is above the bound. A reading at or below the bound clears it;
+  a window the readings do not cover or a stale newest reading answers no fire with its cause. Pure: the time
+  of the check comes in the request; reading the group's lag from the broker belongs to the effect that
+  runs this on a schedule.
+handler:
+  module: omnimarket.nodes.node_projection_lag_alarm_compute.handlers.handler_projection_lag_alarm
+  class: HandlerProjectionLagAlarm
+  input_model: omnimarket.models.projection_lag.model_projection_lag_alarm.ModelProjectionLagAlarmRequest
+  output_model: omnimarket.models.projection_lag.model_projection_lag_alarm.ModelProjectionLagAlarmResult
+input_model:
+  name: ModelProjectionLagAlarmRequest
+  module: omnimarket.models.projection_lag.model_projection_lag_alarm
+  description: The lag readings of one group and topic, the time of the check and the bound.
+output_model:
+  name: ModelProjectionLagAlarmResult
+  module: omnimarket.models.projection_lag.model_projection_lag_alarm
+  description: Whether the alarm fires, its cause line and the figures behind it.
+# The declared bound and window of each watched group. The scheduled effect that reads the broker
+# builds the request from this block; the bound is not spelled in Python.
+alarm_policy:
+  sustained_minutes: 30
+  max_reading_age_minutes: 10
+  watched:
+    - consumer_group: omnimarket.node_projection_delegation
+      topic: onex.evt.omnimarket.delegate-skill-failed.v1
+      lag_bound_events: 1000
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+runtime_dispatch:
+  external_trigger: Direct Python invocation by a scheduled effect that reads the group's lag.
+  callers: []
+descriptor:
+  node_archetype: compute
+  purity: pure
+  idempotent: true
+  side_effects: []
+  runtime_profiles: []
+metadata:
+  ticket: OMN-27557
+  transport_type: local
+lifecycle: experimental
