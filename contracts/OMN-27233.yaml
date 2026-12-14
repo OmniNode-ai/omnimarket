@@ -1,0 +1,47 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-27233"
+title: "The ledger reconcile compute reads a hyphen and an underscore as one repository name"
+summary: "A cited handle such as sample_repo_name#1527 resolves to the clone directory sample-repo-name, so it reaches live verification instead of reading as an unrecognized repo alias. This change proves none of the ticket's own criteria; it delivers only the repo-spelling criterion of this contract."
+delivers: ["AC1"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn27233-reconcile-repo-spelling"
+    statement: "A cited handle resolves to one repository whichever way it spells the hyphen or underscore."
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: a handle spelled sample_repo_name resolves to the sample-repo-name clone and a handle spelled omnibase-infra to omnibase_infra, and an unknown name stays unresolved -- falsifier: uv run pytest tests/nodes/node_ledger_reconcile_compute/test_repo_spelling.py -q --no-cov"
+evidence_requirements:
+  - kind: "tests"
+    description: "The repo spelling tests and the existing ledger reconcile compute tests."
+    command: "uv run pytest tests/nodes/node_ledger_reconcile_compute -q --no-cov"
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn27233-reconcile-repo-spelling"
+    description: "resolve_repo returns the clone's own name for a hyphen or underscore spelling of it and None for an unknown name."
+    source: generated
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: "uv run pytest tests/nodes/node_ledger_reconcile_compute/test_repo_spelling.py -q --no-cov"
+        cwd: .
+    ac_bindings:
+      - label: "AC1"
+        criterion_hash: "d373aab3c34b0b35d0719668ab9306e4aabf527ee2aaa9d198a885349708749a"
+        proposed_by: "lane=q-deadclaims-1720c"
+  - id: "dod-omn27233-integration-proof"
+    description: >-
+      On a lab host, at the pushed sha, the ledger reconcile compute tests run (hosted CI holds no lab bus, so only the local
+      Done gate runs this unbound check). It binds no acceptance criterion; the Lab line of the pull request carries the reading.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-27233 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_ledger_reconcile_compute -q --no-cov"
+        cwd: "."
