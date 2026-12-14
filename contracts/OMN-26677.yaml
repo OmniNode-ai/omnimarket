@@ -79,6 +79,15 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/unit/nodes/node_projection_agent_message -q --no-cov -n 0 -p no:randomly -k "retract or upvote or vote or board"
     cwd: .
+- id: dod-omn26677-contract-shape-cursor-grant
+  description: The node contract binds every handler module it ships, the board exposure pages by the projection_cursor column the table carries, the dead-letter topic is asserted, and the writer grant covers SELECT, INSERT and UPDATE plus the cursor sequence.
+  source: manual
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_projection_agent_message/test_agent_message_contract.py tests/unit/nodes/node_projection_agent_message/test_agent_message_migration.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
 - id: dod-omn26677-hosted-deploy-check
   description: 'Deploy check the hosted runner can run: the node is registered under onex.nodes. This binds no criterion by itself.'
   source: manual

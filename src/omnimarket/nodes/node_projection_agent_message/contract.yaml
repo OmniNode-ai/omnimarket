@@ -92,6 +92,18 @@ broker_acl_grants:
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.agent-message-dlq.v1, operation: WRITE}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.agent-message-dlq.v1, operation: DESCRIBE}
 
+# The handler modules beside the runtime writer, bound so the canonical file shape check finds each one. Descriptive
+# bindings only; handler_routing above is what routes.
+agent_message_reads:
+  ingest:
+    handler:
+      name: HandlerAgentMessageIngest
+      module: omnimarket.nodes.node_projection_agent_message.handlers.handler_agent_message_ingest
+  tables:
+    handler:
+      name: insert_statement
+      module: omnimarket.nodes.node_projection_agent_message.handlers.handler_agent_message_tables
+
 # The generic projection API serves the table and holds its page in the shared Valkey (page_cache of
 # node_projection_query_api_effect); the factory floor page reads this route. A refused row has empty message
 # fields, so the page counts refused rows from the same read.
@@ -122,6 +134,8 @@ projection_api:
     - "sender_verified"
     - "vote_count"
     - "projected_at"
+    - "projection_cursor"
+  cursor_column: "projection_cursor"
   order_by: "projected_at DESC"
   freshness_column: "projected_at"
   limit: 500

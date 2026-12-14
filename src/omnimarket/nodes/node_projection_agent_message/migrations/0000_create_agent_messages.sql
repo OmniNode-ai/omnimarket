@@ -2,7 +2,7 @@
 -- Every statement can run twice. Every relation is schema-qualified. Nothing is dropped, renamed or rewritten.
 -- source_partition and source_offset are the record's place on the topic and the primary key, so a replay of a record is
 -- one row and the same offset on another partition is another row. The column names avoid SQL reserved words
--- (from, to, offset, partition).
+-- (from, to, offset, partition). projection_cursor is the one ascending key the projection API pages by.
 
 CREATE TABLE IF NOT EXISTS public.agent_messages (
     source_partition INTEGER NOT NULL,
@@ -22,6 +22,7 @@ CREATE TABLE IF NOT EXISTS public.agent_messages (
     broker_at TIMESTAMPTZ,
     sender_verified BOOLEAN NOT NULL DEFAULT FALSE,
     projected_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    projection_cursor BIGSERIAL,
     PRIMARY KEY (source_partition, source_offset),
     CONSTRAINT agent_messages_status_known CHECK (status IN ('ok', 'refused')),
     CONSTRAINT agent_messages_refusal_reason_matches_status CHECK (
@@ -41,6 +42,7 @@ CREATE INDEX IF NOT EXISTS idx_agent_messages_projected_at ON public.agent_messa
 CREATE OR REPLACE VIEW public.agent_message_board AS
 SELECT m.source_partition, m.source_offset, m.status, m.refusal_reason, m.refusal_detail, m.from_agent, m.to_agent,
        m.thread, m.kind, m.message_id, m.text, m.platform, m.sent_at, m.broker_at, m.sender_verified, m.projected_at,
+       m.projection_cursor,
        (SELECT COUNT(DISTINCT v.from_agent) FROM public.agent_messages v
          WHERE v.status = 'ok' AND v.kind = 'upvote' AND v.target_message_id = m.message_id) AS vote_count
 FROM public.agent_messages m

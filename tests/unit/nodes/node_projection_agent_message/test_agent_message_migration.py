@@ -60,7 +60,11 @@ def test_the_migration_destroys_nothing() -> None:
     for path in (CREATE, GRANT):
         for statement in _statements(path):
             upper = statement.upper()
-            for word in ("DROP ", "TRUNCATE", "DELETE ", "UPDATE ", "RENAME"):
+            # UPDATE is a privilege word in a GRANT and a destructive statement anywhere else.
+            words = ("DROP ", "TRUNCATE", "DELETE ", "RENAME")
+            if not upper.startswith("GRANT "):
+                words += ("UPDATE ",)
+            for word in words:
                 assert word not in upper, f"{path.name}: {statement[:80]}"
 
 
@@ -89,7 +93,8 @@ def test_the_columns_match_what_the_writer_binds_and_use_no_reserved_word() -> N
             break
         if line.strip():
             declared.append(line.split()[0])
-    assert declared == list(AGENT_MESSAGE_COLUMNS)
+    # projection_cursor is filled by its BIGSERIAL default, so the writer binds every column but it.
+    assert declared == [*AGENT_MESSAGE_COLUMNS, "projection_cursor"]
     assert not RESERVED & set(declared)
 
 
@@ -109,7 +114,10 @@ def test_the_grant_asserts_the_role_exists_and_grants_no_more_than_the_node_does
 ):
     text = GRANT.read_text()
     assert "tenant_projection_writer" in text
-    assert "GRANT SELECT, INSERT" in text
+    # The node declares the table write, which the topology derives as SELECT, INSERT and UPDATE; the BIGSERIAL
+    # projection_cursor default also needs USAGE on its sequence.
+    assert "GRANT SELECT, INSERT, UPDATE ON public.agent_messages" in text
+    assert "GRANT USAGE ON SEQUENCE public.agent_messages_projection_cursor_seq" in text
     assert "public.agent_messages" in text
     assert "DELETE" not in text.upper()
     assert "ALL PRIVILEGES" not in text.upper()

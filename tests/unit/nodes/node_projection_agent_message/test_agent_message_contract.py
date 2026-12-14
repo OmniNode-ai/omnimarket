@@ -59,3 +59,47 @@ def test_the_contract_declares_the_sender_proof_as_not_deployed() -> None:
     proof = _contract()["sender_proof"]
     assert isinstance(proof, dict)
     assert proof["deployed"] is False
+
+
+DLQ_TOPIC = "onex.evt.omnimarket.agent-message-dlq.v1"
+HANDLERS = "omnimarket.nodes.node_projection_agent_message.handlers"
+
+
+def test_the_dead_letter_topic_is_the_one_the_node_publishes() -> None:
+    event_bus = _contract()["event_bus"]
+    assert isinstance(event_bus, dict)
+    assert event_bus["publish_topics"] == [DLQ_TOPIC]
+    assert event_bus["dlq_topics"] == [DLQ_TOPIC]
+
+
+def _handler_modules(node: object) -> set[str]:
+    found: set[str] = set()
+    if isinstance(node, dict):
+        handler = node.get("handler")
+        if isinstance(handler, dict) and isinstance(handler.get("module"), str):
+            found.add(handler["module"])
+        for value in node.values():
+            found |= _handler_modules(value)
+    elif isinstance(node, list):
+        for value in node:
+            found |= _handler_modules(value)
+    return found
+
+
+def test_every_handler_module_of_the_node_is_bound_by_its_contract() -> None:
+    bound = _handler_modules(_contract())
+    on_disk = {
+        f"{HANDLERS}.{path.stem}" for path in (NODE / "handlers").glob("handler_*.py")
+    }
+    assert on_disk
+    assert on_disk <= bound
+
+
+def test_the_board_exposure_declares_a_cursor_column_the_table_carries() -> None:
+    topic_map = build_projection_topic_map()
+    served = [c for c in topic_map.values() if c.table == "agent_message_board"]
+    assert served[0].cursor_column == "projection_cursor"
+    assert "projection_cursor" in served[0].columns
+    create = (NODE / "migrations/0000_create_agent_messages.sql").read_text()
+    assert "projection_cursor BIGSERIAL" in create
+    assert "m.projection_cursor" in create

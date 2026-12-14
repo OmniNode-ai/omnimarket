@@ -1,4 +1,5 @@
--- The tenant projection writer needs SELECT and INSERT on the table this node writes. The cluster role is provisioned
+-- The node declares the table write, so the topology derives SELECT, INSERT and UPDATE for the tenant projection writer;
+-- the BIGSERIAL projection_cursor default also needs USAGE on its sequence, granted here by its static name. The cluster role is provisioned
 -- before node migrations run; a database without it refuses here instead of granting to nothing.
 DO $require_tenant_projection_writer$
 BEGIN
@@ -13,4 +14,5 @@ END
 $require_tenant_projection_writer$;
 
 GRANT USAGE ON SCHEMA public TO tenant_projection_writer;
-GRANT SELECT, INSERT ON public.agent_messages TO tenant_projection_writer;
+GRANT SELECT, INSERT, UPDATE ON public.agent_messages TO tenant_projection_writer;
+GRANT USAGE ON SEQUENCE public.agent_messages_projection_cursor_seq TO tenant_projection_writer;
