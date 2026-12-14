@@ -1,0 +1,120 @@
+"""The /docker tab's criteria the 2026-12-09 closer found unchecked (OMN-26689).
+
+AC1: no Python code in the setup node lists the Docker tab; only tui_design.yaml does.
+AC3: Start on a stopped stack runs ``onex stack start --json`` once.
+AC4: the tab reads the stack status again after Start.
+"""
+
+from __future__ import annotations
+
+import ast
+from pathlib import Path
+
+import pytest
+
+from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import tui_design
+from tests.unit.nodes.node_onex_setup_effect.test_onex_tui import (
+    _app,
+    _Runner,
+    _type,
+)
+
+pytestmark = pytest.mark.unit
+
+_NODE = (
+    Path(__file__).resolve().parents[4] / "src/omnimarket/nodes/node_onex_setup_effect"
+)
+_STATUS = ("stack", "status")
+_START = ("stack", "start", "--json")
+_STOPPED = (
+    '{"stack": [{"name": "postgres", "state": "exited"},'
+    ' {"name": "redpanda", "state": "exited"}]}'
+)
+# A literal that would list the tab from code: its slash command, its widget id
+# or its label.
+_TAB_LITERALS = frozenset({"/docker", "tab-docker", "Docker"})
+
+
+def _literals_listing_the_tab(source: str) -> list[tuple[int, str]]:
+    found = []
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Constant) and node.value in _TAB_LITERALS:
+            found.append((node.lineno, node.value))
+    return found
+
+
+def test_ac1_no_python_code_in_the_node_lists_the_docker_tab() -> None:
+    """AC1: '... with no other code listing it'. The design lists it."""
+    design = tui_design()
+    assert "Docker" in [spec.label.strip() for spec in design.tabs]
+    offenders = {
+        str(path.relative_to(_NODE)): hits
+        for path in sorted(_NODE.rglob("*.py"))
+        if (hits := _literals_listing_the_tab(path.read_text(encoding="utf-8")))
+    }
+    assert not offenders, offenders
+
+
+def test_ac1_the_scan_finds_a_hard_coded_entry() -> None:
+    """Positive control: the scan sees the entry it exists to forbid."""
+    planted = 'PALETTE = ["/model", "/docker"]\nTAB = "tab-docker"\n'
+    assert sorted(value for _, value in _literals_listing_the_tab(planted)) == [
+        "/docker",
+        "tab-docker",
+    ]
+
+
+async def _press_start(runner: _Runner):
+    app = _app(runner)
+    async with app.run_test(size=(120, 40)) as pilot:
+        await _type(pilot, "/docker")
+        await pilot.press("enter")
+        for _ in range(8):
+            await pilot.pause()
+        before = sum(1 for call in runner.calls if call[:2] == _STATUS)
+        await pilot.press("s")
+        starting = tui_design().docker.started
+        note = ""
+        # Start runs in a worker: wait until its own sentence replaces "starting".
+        for _ in range(200):
+            await pilot.pause()
+            note = str(app.screen.query_one("#xnote").render())
+            if note.strip() and starting not in note:
+                break
+        for _ in range(8):
+            await pilot.pause()
+        after = sum(1 for call in runner.calls if call[:2] == _STATUS)
+    return before, after, note
+
+
+async def test_ac3_start_on_a_stopped_stack_runs_onex_stack_start_once() -> None:
+    """AC3: Start sends exactly ``stack start --json`` once and asks for no path."""
+    runner = _Runner(
+        [],
+        by_command={_STATUS: _STOPPED, ("stack", "start"): '{"ok": true}'},
+    )
+    await _press_start(runner)
+    stack = [c for c in runner.calls if c[0] in ("stack", "setup") and c[:2] != _STATUS]
+    assert stack == [_START], stack
+
+
+async def test_ac4_the_tab_reads_the_status_again_after_start(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """AC4: '... refreshes it after Start'. The Stop half is in
+    test_tab_shows_each_services_state_and_refreshes_after_start_and_stop.
+    The page's 5-second poll (OMN-27473) is held off, so the read counted here
+    is the one Start itself makes, not the next poll."""
+    from omnimarket.nodes.node_onex_setup_effect import cli_tui
+
+    monkeypatch.setattr(cli_tui, "_DOCKER_POLL_S", 3600.0)
+    runner = _Runner(
+        [],
+        by_command={_STATUS: _STOPPED, ("stack", "start"): '{"ok": true}'},
+    )
+    before, after, _ = await _press_start(runner)
+    assert before >= 1
+    assert _START in runner.calls
+    start_at = runner.calls.index(_START)
+    assert any(call[:2] == _STATUS for call in runner.calls[start_at + 1 :])
+    assert after > before
