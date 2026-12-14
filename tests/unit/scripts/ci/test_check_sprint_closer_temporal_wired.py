@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from scripts.ci.check_sprint_closer_temporal_wired import (
+from omnimarket.validation.checker_node_ticket_closer_frozen import (
     find_freeze_violations,
     schedule_declared,
 )
@@ -110,4 +110,4 @@ class TestWiring:
         ci = yaml.safe_load((REPO / ".github/workflows/ci.yml").read_text())
         job = ci["jobs"]["sprint-closer-temporal-wired"]
         runs = " ".join(s.get("run", "") for s in job["steps"])
-        assert "scripts/ci/check_sprint_closer_temporal_wired.py" in runs
+        assert "omnimarket.validation.checker_node_ticket_closer_frozen" in runs

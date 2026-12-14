@@ -4314,7 +4314,7 @@ jobs:
           PYTHONPATH=src python -m omnimarket.validation.checker_sprint_closer_temporal_wired
       - name: Refuse new features on the node ticket closer while the schedule is declared (OMN-27518)
         run: |
-          python scripts/ci/check_sprint_closer_temporal_wired.py --base "origin/${{ github.base_ref || 'dev' }}"
+          PYTHONPATH=src python -m omnimarket.validation.checker_node_ticket_closer_frozen --base "origin/${{ github.base_ref || 'dev' }}"
 
   no-noncanonical-lifecycle-classes:
     name: no-noncanonical-lifecycle-classes

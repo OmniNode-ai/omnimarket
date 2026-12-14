@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
 """Refuse new features on the node ticket closer while the Temporal closer schedule is declared (OMN-27518).
@@ -10,7 +9,7 @@ for the wiring guard itself). While it is, a diff against the base that adds a f
 a class or a contract entry under the node closer package is refused; removals and edits of
 existing lines pass.
 
-Usage: check_sprint_closer_temporal_wired.py [--base REF]   (default origin/dev)
+Usage: python -m omnimarket.validation.checker_node_ticket_closer_frozen [--base REF]   (default origin/dev)
 """
 
 from __future__ import annotations
@@ -24,7 +23,7 @@ from typing import Any
 
 import yaml
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
+REPO_ROOT = Path(__file__).resolve().parents[3]
 UNITS = "src/omnimarket/nodes/node_temporal_health_alarm_effect/contract.yaml"
 NODE_CLOSER = "src/omnimarket/nodes/node_ticket_closer_scheduled_effect/"
 _FEATURE = re.compile(
