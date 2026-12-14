@@ -1,6 +1,7 @@
 """The /docker tab's criteria the 2026-12-09 closer found unchecked (OMN-26689).
 
 AC1: no Python code in the setup node lists the Docker tab; only tui_design.yaml does.
+AC2: a missing Docker and a stopped Docker each get their own cause and fix.
 AC3: Start on a stopped stack runs ``onex stack start --json`` once.
 AC4: the tab reads the stack status again after Start.
 """
@@ -8,6 +9,7 @@ AC4: the tab reads the stack status again after Start.
 from __future__ import annotations
 
 import ast
+import asyncio
 from pathlib import Path
 
 import pytest
@@ -65,6 +67,31 @@ def test_ac1_the_scan_finds_a_hard_coded_entry() -> None:
     ]
 
 
+class _RealStartRunner(_Runner):
+    """Runs the real ``onex stack start --json`` in-process, Docker probe included.
+
+    The shared helper skips ensure_docker; AC2 is about what it says. The test
+    fakes the engine probe and makes compose fail loudly, so no real Docker is
+    ever reached."""
+
+    async def capture(
+        self, argv: tuple[str, ...], stdin: str | None = None
+    ) -> tuple[int, str, str]:
+        if argv[:2] != ("stack", "start"):
+            return await super().capture(argv, stdin)
+        self.calls.append(argv)
+        self.stdins.append(stdin)
+        from click.testing import CliRunner
+
+        from omnimarket.nodes.node_onex_setup_effect import cli_stack
+
+        def invoke() -> tuple[int, str, str]:
+            result = CliRunner().invoke(cli_stack.stack_group, list(argv[1:]))
+            return result.exit_code, result.stdout, ""
+
+        return await asyncio.to_thread(invoke)
+
+
 async def _press_start(runner: _Runner):
     app = _app(runner)
     async with app.run_test(size=(120, 40)) as pilot:
@@ -86,6 +113,44 @@ async def _press_start(runner: _Runner):
             await pilot.pause()
         after = sum(1 for call in runner.calls if call[:2] == _STATUS)
     return before, after, note
+
+
+@pytest.mark.parametrize(
+    ("code", "said", "cause", "fix"),
+    [
+        (127, "docker: command not found", "Docker isn't installed,", "docker.com"),
+        (
+            1,
+            "Cannot connect to the Docker daemon at unix:///var/run/docker.sock."
+            " Is the docker daemon running?",
+            "Docker isn't running.",
+            "systemctl start docker",
+        ),
+    ],
+    ids=["not-installed", "daemon-down"],
+)
+async def test_ac2_start_names_its_own_cause_and_fix(
+    code: int, said: str, cause: str, fix: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """AC2: a missing Docker is named as not installed, a stopped one as not
+    running, and each sentence says what to do; Docker's own text is not shown."""
+    from omnimarket.nodes.node_onex_setup_effect import cli_stack
+
+    def engine(operation: str, timeout: int = 30) -> tuple[int, str, str]:
+        return code, said, ""
+
+    async def compose_reached(cmd):
+        raise AssertionError(f"compose was reached: {cmd}")
+
+    monkeypatch.setattr(cli_stack, "_engine", engine)
+    monkeypatch.setattr(cli_stack, "docker_can_quit", lambda: False)
+    monkeypatch.setattr(cli_stack, "run_compose", compose_reached)
+    runner = _RealStartRunner([], by_command={_STATUS: '{"stack": []}'})
+    _, _, note = await _press_start(runner)
+    assert cause in note
+    assert fix in note
+    assert said not in note
+    assert "\n" not in note.strip()
 
 
 async def test_ac3_start_on_a_stopped_stack_runs_onex_stack_start_once() -> None:
