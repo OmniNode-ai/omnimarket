@@ -21,6 +21,7 @@ from pydantic import (
     PrivateAttr,
     StringConstraints,
     field_validator,
+    model_validator,
 )
 
 NonBlank = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
@@ -78,6 +79,19 @@ class ModelPrincipalGrantAuditOverlay(_ModelOverlayDocument):
     ledger_file: NonBlank
     role: NonBlank
     timeout_seconds: Annotated[int, Field(gt=0, strict=True)]
+
+    @model_validator(mode="before")
+    @classmethod
+    def _accept_legacy_mount_target_key(cls, data: object) -> object:
+        """A document that still names ``overlay_mount_target`` carries the same value under ``overlay_source``."""
+        if (
+            isinstance(data, dict)
+            and "overlay_mount_target" in data
+            and "overlay_source" not in data
+        ):
+            data = dict(data)
+            data["overlay_source"] = data.pop("overlay_mount_target")
+        return data
 
 
 class ModelSharedCatalogLine(_ModelOverlayDocument):

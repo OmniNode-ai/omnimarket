@@ -132,3 +132,16 @@ def test_the_overlay_document_model_and_the_handler_read_the_same_keys() -> None
         f.name for f in fields(ModelPrincipalGrantAuditDeployment)
     }
     ModelPrincipalGrantAuditOverlay(**FULL)
+
+
+def test_a_document_naming_the_legacy_mount_target_key_still_loads() -> None:
+    from omnimarket.models.node_overlays.model_node_overlays import (
+        ModelPrincipalGrantAuditOverlay,
+    )
+
+    legacy = {k: v for k, v in FULL.items() if k != "overlay_source"}
+    legacy["overlay_mount_target"] = FULL["overlay_source"]
+    assert (
+        ModelPrincipalGrantAuditOverlay(**legacy).overlay_source
+        == FULL["overlay_source"]
+    )
