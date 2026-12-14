@@ -77,7 +77,7 @@ def test_the_contract_declares_the_scan_ssh_host() -> None:
         for row in contract()["settable_settings"]
         if row["overlay_id"] == OVERLAY_ID
     ]
-    assert keys == ["scan", KEY]
+    assert sorted(keys) == sorted(["scan", KEY, "events_source.projection_row_limit"])
 
 
 async def test_the_ssh_host_is_set_and_reads_back() -> None:

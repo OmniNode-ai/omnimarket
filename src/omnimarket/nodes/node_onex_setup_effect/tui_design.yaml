@@ -1232,6 +1232,9 @@ words:
   toast_failed: Failed
   toast_added: Added
   still_working: "still working… the tab closes or changes once this finishes"
+  action_stopped: "stopped."
+  # A job chip whose job Esc stops says so (OMN-26611 AC2).
+  job_stoppable: "{job} · esc cancel"
   tab_loading: "opening {tab}…"
   # The heavy rule under the open tab, and the footer line of each tab: the
   # first word of each part is its key, drawn bold (mockups pages 4 to 7).

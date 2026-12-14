@@ -381,6 +381,21 @@ def _paid_rung_size_band_rule_off(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def _bus_binding_backoff_does_not_sleep(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The bus binding's health-read backoff costs no wall time in tests (OMN-27122).
+
+    A fake bus that stays down is read ``health_read_attempts`` times with doubling sleeps between; the retry
+    window tests inject their own fake clock through ``open_bound_bus(sleep=...)``.
+    """
+    from omnimarket.handlers.bus_binding import select as bus_select
+
+    async def _no_sleep(_seconds: float) -> None:
+        return None
+
+    monkeypatch.setattr(bus_select, "backoff_sleep", _no_sleep)
+
+
+@pytest.fixture(autouse=True)
 def _ensure_bifrost_contract_path(monkeypatch: pytest.MonkeyPatch) -> None:
     """Bind BIFROST_CONTRACT_PATH to the canonical packaged file and clear
     BIFROST_OVERLAY_PATH, UNCONDITIONALLY (OMN-16435, tightening OMN-15628).

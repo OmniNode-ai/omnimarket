@@ -128,3 +128,12 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_ticket_closer_scheduled_effect/test_tick_budget_cursor.py -q --no-cov -m unit -p no:randomly
     cwd: .
+- id: dod-omn25487-closer-wiring-gate
+  description: 'AC4: a hosted gate (CI job Sprint Closer Temporal Wiring and a pre-commit hook) fails when the worker unit contract stops serving the closer task queue, the closer module is gone, or the closer CLI loses the worker, schedule or seen-running verb (RULING 2026-12-04T23:25:03Z).'
+  source: manual
+  binds_ac:
+  - AC4
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/unit/scripts/ci/test_sprint_closer_temporal_wiring.py -q --no-cov -m unit -p no:randomly
+    cwd: .

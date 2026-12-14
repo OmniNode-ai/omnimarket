@@ -51,6 +51,7 @@ from omnimarket.enums.enum_delegation_end_of_ladder_reason import (
     EnumDelegationEndOfLadderReason,
 )
 from omnimarket.enums.enum_delegation_failure_class import EnumDelegationFailureClass
+from omnimarket.enums.enum_delegation_stop_reason import EnumDelegationStopReason
 from omnimarket.enums.enum_provider_finish_reason import EnumProviderFinishReason
 from omnimarket.enums.enum_secret_source import EnumSecretSource
 from omnimarket.enums.enum_usage_source import EnumUsageSource
@@ -420,6 +421,26 @@ class ModelDelegateSkillAttemptRecord(BaseModel):
     def accept_forthcoming_keys(cls, data: Any) -> Any:
         """Decode an attempt from a producer one release ahead (OMN-19436)."""
         return _without_forthcoming_keys(data, _FORTHCOMING_ATTEMPT_KEYS)
+
+    @property
+    def stop_reason(self) -> EnumDelegationStopReason | None:
+        """Why this rung's answer ended, read from its finish reason and failure class.
+
+        Not a wire field: a pinned consumer refuses a key it does not know, so the
+        value is derived here and carried to the receipt only after a consumer that
+        accepts the key lands (the wire gate's consumer-first order).
+        """
+        failure = (self.failure_class or "").lower()
+        if "timeout" in failure or "timed_out" in failure:
+            return EnumDelegationStopReason.TIMEOUT
+        reason = self.finish_reason
+        if reason is None or reason == EnumProviderFinishReason.ABSENT:
+            return None
+        if reason == EnumProviderFinishReason.LENGTH:
+            return EnumDelegationStopReason.MAX_TOKENS
+        if reason == EnumProviderFinishReason.STOP:
+            return EnumDelegationStopReason.END_TURN
+        return EnumDelegationStopReason.OTHER
 
     @model_validator(mode="before")
     @classmethod

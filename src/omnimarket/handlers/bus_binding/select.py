@@ -60,6 +60,7 @@ from omnimarket.models.bus_binding import (
     EnumBusBindingState,
     ModelBusBindingDecision,
     ModelBusBindingOrder,
+    ModelBusBindingRecoveryEvent,
 )
 
 HEALTH_READ_TIMEOUT_S: Final[float] = 8.0
@@ -104,6 +105,10 @@ class BoundBus:
 
     bus: ProtocolLabRunBus
     decision: ModelBusBindingDecision
+
+
+async def backoff_sleep(seconds: float) -> None:
+    await asyncio.sleep(seconds)
 
 
 def _announce_stderr(text: str) -> None:
@@ -218,15 +223,55 @@ async def _health_read(
     return bus, ""
 
 
+async def _health_read_bounded(
+    stack: AsyncExitStack,
+    opener: OpenBus,
+    args: tuple[str, str | None, str | None, Path | None],
+    timeout_s: float,
+    sleep: Callable[[float], Awaitable[None]],
+) -> tuple[ProtocolLabRunBus | None, str, int]:
+    """The health read, retried with doubling backoff inside the contract's bound (OMN-27122).
+
+    A machine with no lane identity is not retried: waiting cannot issue one. Returns the bus or None, the last
+    failure and how many reads it took.
+    """
+    policy = recovery.health_read_policy()
+    delay = policy.backoff_seconds
+    reason = ""
+    for attempt in range(1, policy.attempts + 1):
+        durable, reason = await _health_read(stack, opener(*args), timeout_s)
+        if durable is not None:
+            return durable, "", attempt
+        if recovery.NO_IDENTITY in reason or attempt == policy.attempts:
+            return None, reason, attempt
+        await sleep(delay)
+        delay *= 2
+    return None, reason, policy.attempts
+
+
 async def _topic_probe(
-    durable: ProtocolLabRunBus, probe: TopicProbe, timeout_s: float
+    durable: ProtocolLabRunBus,
+    probe: TopicProbe,
+    timeout_s: float,
+    sleep: Callable[[float], Awaitable[None]],
 ) -> tuple[tuple[str, ...], str]:
-    """The required topics the broker does not know, or the reason the probe itself failed."""
-    try:
-        return tuple(await asyncio.wait_for(probe(durable), timeout_s)), ""
-    except _FAILURES as exc:
-        detail = str(exc).replace("\n", " ")[:160]
-        return (), f"{type(exc).__name__}: {detail}"
+    """The required topics the broker does not know, or the reason the probe itself failed.
+
+    A probe that fails is retried with the health read's bound and backoff before it counts as failed (OMN-27122).
+    """
+    policy = recovery.health_read_policy()
+    delay = policy.backoff_seconds
+    reason = ""
+    for attempt in range(1, policy.attempts + 1):
+        try:
+            return tuple(await asyncio.wait_for(probe(durable), timeout_s)), ""
+        except _FAILURES as exc:
+            detail = str(exc).replace("\n", " ")[:160]
+            reason = f"{type(exc).__name__}: {detail}"
+        if attempt < policy.attempts:
+            await sleep(delay)
+            delay *= 2
+    return (), reason
 
 
 @asynccontextmanager
@@ -247,6 +292,7 @@ async def open_bound_bus(
     settle: Settle | None = None,
     machine: Callable[[], str] = socket.gethostname,
     replay_send: outbox.Sender | None = None,
+    sleep: Callable[[float], Awaitable[None]] | None = None,
 ) -> AsyncIterator[BoundBus]:
     """Open the lane's bus under its declared fallback order.
 
@@ -304,16 +350,18 @@ async def open_bound_bus(
         settle_step: Settle = settle or exception_actor.settle_open_cases
         prior = read_state(directory, lane)
         async with AsyncExitStack() as stack:
-            durable, reason = await _health_read(
+            durable, reason, reads = await _health_read_bounded(
                 stack,
-                opener("kafka", lane, kafka_bootstrap, workspace_root),
+                opener,
+                ("kafka", lane, kafka_bootstrap, workspace_root),
                 timeout_s,
+                sleep or backoff_sleep,
             )
             pending = pending_outbox()
             absent: tuple[str, ...] = ()
             if durable is not None and missing_topics is not None:
                 absent, probe_failure = await _topic_probe(
-                    durable, missing_topics, timeout_s
+                    durable, missing_topics, timeout_s, sleep or backoff_sleep
                 )
                 if probe_failure:
                     durable, reason = None, probe_failure
@@ -343,8 +391,22 @@ async def open_bound_bus(
                     )
                 recovery.clear_missing_identity(directory, machine())
                 bound = BoundBus(durable, decision)
+                replay = outbox.DrainResult(0, 0, 0, pending, None)
                 if replay_send is not None and pending:
-                    await replay_outbox(bound, directory, replay_send)
+                    replay = await replay_outbox(bound, directory, replay_send)
+                if reads > 1 or prior is not EnumBusBindingState.HEALTHY:
+                    recovery.record_recovery_event(
+                        directory,
+                        ModelBusBindingRecoveryEvent(
+                            lane=lane,
+                            observed_at=stamp,
+                            attempts=reads,
+                            replayed=replay.replayed,
+                            duplicates=replay.duplicates,
+                            refused=replay.refused,
+                            remaining=replay.remaining,
+                        ),
+                    )
                 yield bound
                 recovery.resolve_if_recovered(directory, decision)
                 settle_step(directory, decision)

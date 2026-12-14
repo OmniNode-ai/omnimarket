@@ -2705,6 +2705,16 @@ repos:
         pass_filenames: false
         stages: [pre-commit]
 
+      # Temporal sprint closer wiring (OMN-25487, RULING 2026-12-04T23:25:03Z). SYNC with ci.yml job
+      # "sprint-closer-temporal-wired".
+      - id: sprint-closer-temporal-wired
+        name: Temporal sprint closer stays wired into the worker unit (OMN-25487)
+        language: system
+        entry: uv run python -m omnimarket.validation.checker_sprint_closer_temporal_wired
+        files: ^(src/omnimarket/nodes/node_temporal_health_alarm_effect/contract\.yaml|src/omnimarket/nodes/node_sprint_closer_effect/.*|src/omnimarket/validation/checker_sprint_closer_temporal_wired\.py)$
+        pass_filenames: false
+        stages: [pre-commit]
+
       # Skip-token rejection gate (OMN-11412 / OMN-10414)
       # Blocks [skip-*] bypass tokens in staged markdown/yaml/txt files.
       # There is no escape hatch (OMN-20074): a skip token is rejected whatever comment accompanies it.

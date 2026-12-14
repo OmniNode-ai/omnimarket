@@ -17,9 +17,11 @@ tools:
     repair: {kind: install}
     owner_fix: the host owner declares a node installer argv for the host in the toolchain overlay, or installs node
   pnpm:
+    # corepack ships with node: the installer enables the pnpm shim in the lane PATH directory and prepares the version the node
+    # repositories' packageManager field pins (pnpm@11.5.3), so no host overlay argv is typed on a host.
     probe: [pnpm, --version]
-    repair: {kind: install}
-    owner_fix: the host owner declares a pnpm installer argv for the host in the toolchain overlay, or installs pnpm
+    repair: {kind: corepack, pin: "pnpm@11.5.3"}
+    owner_fix: the host owner installs node (corepack ships with it), then the installer enables and prepares the pinned pnpm
   make:
     probe: [make, --version]
     repair: {kind: install}
@@ -42,6 +44,9 @@ tools:
     probe: [uvx, pyright, --version]
     repair: {kind: clear-empty-tree, path: .cache/pyright-python/nodeenv}
     owner_fix: pyright-python needs a node on the lane PATH or a working nodeenv under its cache; the host owner installs node, or removes the broken nodeenv
+# The tools every host's capacity advertisement probes, so placement finds them where a host has them. Which repository's lane
+# needs which of them is the lab hosts table's `repo_tools` (the settings store), not this file.
+advertised: [node, pnpm]
 hosts:
   h051: [onex, node, pnpm, make, jq, python, crush, pyright]
   h053: [onex, node, pnpm, make, jq, python, pyright]
