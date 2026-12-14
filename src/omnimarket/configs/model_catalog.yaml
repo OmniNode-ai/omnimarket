@@ -41,7 +41,6 @@ provider_listing:
 # If both sources omit the limit, use this operational request budget. The
 # model table still reports that the provider's output limit is unknown.
 output_budget:
-  providers: [reflection]
   fallback_tokens: 65536
 
 # ONEX provider id -> models.dev provider id, for the hosted providers /config

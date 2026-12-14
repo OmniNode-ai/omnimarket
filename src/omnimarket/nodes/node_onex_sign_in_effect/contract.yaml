@@ -84,6 +84,22 @@ dependencies:
     description: "httpx.Client used for every request to that environment's Keycloak realm."
     required: true
 
+# Settings (OMN-27282), read through handlers/sign_in_settings.py, never from a code literal.
+config:
+  sign_in:
+    # false: local commands (delegate to a local model, doctor, settings, ...) run with no
+    # person signed in. true: every command off the launcher's allow list refuses with
+    # "Sign in first: run onex login." until a person has signed in.
+    require_cloud_sign_in_for_local_commands: false
+    # OMN-27470. false: today's behaviour, the first-run sign-in screen and the setup sign-in step ask for an
+    # OmniNode account. true: a beta user installs and uses onex with local models and keys with no account; sign-in
+    # stays available and is asked for only when a cloud feature (cloud keys, the hosted dashboard) is turned on.
+    # The settings store's value (overlay node_onex_sign_in_effect) wins over this default.
+    account_optional_for_local_use: false
+    # The one environment variable `onex cloud delegate` reads an API key from, for CI and
+    # servers; the alternative is the machine credential stored by `onex auth login`.
+    cloud_delegate_api_key_env_var: ONEX_API_KEY
+
 descriptor:
   node_archetype: effect
   purity: effectful

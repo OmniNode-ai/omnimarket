@@ -93,6 +93,9 @@ class ModelLabPoolPlaceRequest(BaseModel):
     min_free_bytes: int = DEFAULT_MIN_FREE_BYTES
     need_tools: tuple[str, ...] = ()
     only_host: str | None = None
+    #: The unit declares it writes nothing on the host (OMN-27399). Together with ``only_host`` it passes a host that
+    #: is past its disk page mark; a writing unit, or a read-only unit not pinned to the host, is still refused there.
+    read_only: bool = False
     table: ModelLabHostsTable | None = None
     #: Hosts the drain verb (node_host_drain_effect, OMN-22905) has set draining: no new unit is placed on them.
     draining_hosts: tuple[str, ...] = ()

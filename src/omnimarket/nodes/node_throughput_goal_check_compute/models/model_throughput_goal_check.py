@@ -10,7 +10,7 @@ carries the ``GOAL`` line, the findings, the record the caller keeps and the cel
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -33,6 +33,16 @@ class ModelGoalFinding(BaseModel):
     loop: str
     why: str
     fix: str = ""
+
+
+class ModelPathStep(BaseModel):
+    """One step of the customer path on one environment, as the automatic checks read it (OMN-26999)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    environment: str = Field(min_length=1)
+    step: str = Field(min_length=1)
+    state: Literal["pass", "fail", "unread"]
 
 
 class ModelThroughputGoalCheckRequest(BaseModel):
@@ -70,6 +80,13 @@ class ModelThroughputGoalCheckRequest(BaseModel):
         default=None,
         description="The newest controller receipt's reasons (repo#n -> reason); None: unread.",
     )
+    path_steps: list[ModelPathStep] | None = Field(
+        default=None,
+        description=(
+            "The customer path's steps per environment (RULING 2026-12-11T15:50:46Z). Given, the GOAL line leads with "
+            "the step score and the merge count is velocity detail; None keeps the merge-count line."
+        ),
+    )
     merge_window_min: int = 60
     green_wait_min: int = 60
     wait_threshold: int = 10
@@ -96,6 +113,7 @@ __all__ = [
     "UNLISTED",
     "ModelGoalFinding",
     "ModelGoalScope",
+    "ModelPathStep",
     "ModelThroughputGoalCheckRequest",
     "ModelThroughputGoalCheckResult",
 ]

@@ -48,6 +48,7 @@ from omnimarket.nodes.node_dod_closeout_sweep_compute.handlers.closer_binding_ru
 from omnimarket.nodes.node_dod_closeout_sweep_compute.handlers.closer_completion_rules import (
     completion_rows,
     ground_state,
+    is_read_failure,
     read_receipts,
     zero_flip_alert,
     zero_flip_reading,
@@ -903,6 +904,7 @@ def bundle_scope(
             overlay,
             request.scope_examined or {},
             request.scope_now,
+            request.scope_refusals or (),
         )
     )
     # The producer's own contract (OMN-26223): a bundle the model refuses is never returned.
@@ -969,15 +971,19 @@ def judge_ticket(
     opened = decision is EnumTicketDecision.OPEN
     needs_amendment = any(u.amendment for u in unmet)
     sha = request.text_sha if needs_amendment else ""
+    signature = f"signature={comment_signature(unmet, sha)}" if opened else None
+    # OMN-20521: a refusal already commented with this signature is not commented again.
+    due = opened and signature != request.prior_signature
     return ModelDodCloseoutDecisionResult(
         kind=EnumCloseoutDecisionKind.DECIDE_TICKET,
         decision=decision,
         ticket_unmet=unmet,
         needs_amendment=needs_amendment,
-        signature=f"signature={comment_signature(unmet, sha)}" if opened else None,
+        signature=signature,
+        comment_due=due if opened else None,
         comment_text=(
             open_comment(request.ticket_id, request.run_key, unmet, sha)
-            if opened
+            if due
             else None
         ),
         ticked_description=ticked,
@@ -999,8 +1005,10 @@ def complete_run(
     assert request.clock_utc is not None
     assert request.ledger_rows is not None
     assert request.run_summary is not None
+    receipts = read_receipts(request.ledger_rows)
+    failure = is_read_failure(receipts, request.run_summary)
     rows, length, reason = completion_rows(
-        read_receipts(request.ledger_rows),
+        receipts,
         request.run_summary,
         request.clock_utc,
         request.report_ref,
@@ -1011,7 +1019,10 @@ def complete_run(
         completion_rows=rows,
         zero_flip_streak=length,
         top_deferral_reason=reason,
-        zero_flip_reading=zero_flip_reading(request.run_summary, request.clock_utc),
+        read_failure=failure,
+        zero_flip_reading=None
+        if failure
+        else zero_flip_reading(request.run_summary, request.clock_utc),
         zero_flip_alert=zero_flip_alert(
             request.run_summary,
             length,

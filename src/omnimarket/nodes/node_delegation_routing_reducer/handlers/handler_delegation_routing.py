@@ -72,7 +72,6 @@ from omnimarket.handlers.handler_capability_start import (
 )
 from omnimarket.handlers.handler_size_band_measurement import measure_size_band
 from omnimarket.handlers.routing.backend_placement import (
-    apply_backend_placements,
     lead_models,
     lead_refs_in,
     load_bound_bifrost_placements,
@@ -144,9 +143,6 @@ from omnimarket.models.delegation.credential_withheld_rung import (
 from omnimarket.models.delegation.model_delegation_backend_placement import (
     ModelPlacedDelegationBackend,
 )
-from omnimarket.models.delegation.model_delegation_routing_overlay import (
-    ModelDelegationRoutingOverlay,
-)
 from omnimarket.models.delegation.model_endpoint_load_snapshot import (
     ModelEndpointLoadSnapshot,
 )
@@ -160,9 +156,7 @@ from omnimarket.models.delegation.model_escalation_transitions import (
     ModelTaskClassTransitions,
 )
 from omnimarket.models.delegation.model_size_band import ModelSizeBand
-from omnimarket.models.delegation.wire.model_token_limits import (
-    DELEGATION_MAX_TOKENS_HARD_LIMIT as DELEGATION_MAX_TOKENS_HARD_LIMIT,
-)
+from omnimarket.models.delegation.wire import lane_overlay_files_allowed
 from omnimarket.nodes.node_delegation_orchestrator.models.model_delegation_request import (
     ModelDelegationRequest,
 )
@@ -175,7 +169,7 @@ from omnimarket.nodes.node_delegation_routing_reducer.handlers.tenant_overlay_de
 )
 from omnimarket.nodes.node_delegation_routing_reducer.models.model_delegation_config import (
     ModelDelegationConfig,
-    parse_delegation_config_yaml,
+    parse_placed_delegation_config,
 )
 from omnimarket.nodes.node_delegation_routing_reducer.models.model_dod_resolution import (
     ModelDodResolution,
@@ -627,13 +621,7 @@ _config: ModelDelegationConfig | None = None
 # backend the replacement contract withdrew.
 # OMN-23756: the routing overlay's paid rungs are part of the binding too, so a
 # switch flipped in the overlay reaches the ladder on the next load.
-_config_binding: (
-    tuple[
-        ModelDelegationConfig,
-        tuple[Path, Path | None, Path | None, ModelDelegationRoutingOverlay],
-    ]
-    | None
-) = None
+_config_binding: tuple[ModelDelegationConfig, tuple[object, ...]] | None = None
 # OMN-19215 AC4: the spread groups of the placements _get_config applied, bound
 # to the exact config object they were derived from. A config installed any
 # other way (a test assigning ``_config``) has no recorded groups and routes
@@ -664,6 +652,7 @@ def _get_config() -> ModelDelegationConfig:
         bifrost_binding.contract_path,
         bifrost_binding.overlay_path,
         routing_overlay,
+        lane_overlay_files_allowed(),
     )
     if _config is None or _config_binding is None or _config_binding[1] != binding_key:
         # OMN-16200: an unbound DELEGATION_ROUTING_TIERS_PATH resolves to the
@@ -698,7 +687,7 @@ def _get_config() -> ModelDelegationConfig:
         # OMN-23756: the overlay's paid tiers are placed after their anchor tier
         # once the switch is on; off, the ladder is the placed ladder unchanged.
         _config = apply_paid_rungs(
-            apply_backend_placements(parse_delegation_config_yaml(yaml_text), placed),
+            parse_placed_delegation_config(yaml_text, placed),
             routing_overlay.paid_rungs,
         )
         _config_spread_peers = (_config, spread_groups(placed))

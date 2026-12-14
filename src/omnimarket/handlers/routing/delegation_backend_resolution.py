@@ -50,6 +50,7 @@ from omnimarket.adapters.llm.bifrost.config_loader_bifrost_delegation import (
     validate_overlay_added_backends,
     warn_overlay_shadowed_authoritative_fields,
 )
+from omnimarket.handlers.routing.coding_plan_parking import park_coding_plan_backends
 from omnimarket.handlers.routing.customer_key_terminus import is_customer_attributed
 from omnimarket.handlers.routing.eval_arm_backends import append_eval_arm_backends
 from omnimarket.inference.delegation_config_provenance import (
@@ -208,6 +209,13 @@ class ModelResolvedDelegationBackend(BaseModel):
     credential_refs: tuple[str, ...] = Field(
         default=(),
         description="OMN-27099: ordered store key names; names only, never values.",
+    )
+    credential_workspace_ids: dict[str, str] = Field(
+        default_factory=dict,
+        description=(
+            "OMN-27099: workspace id of each ordered key, keyed by the key's store "
+            "name; sent as the anthropic-workspace-id header on that slot's calls."
+        ),
     )
     inference_protocol: Literal["openai_chat", "anthropic_messages"] = "openai_chat"
     inline_reasoning_terminator: str | None = Field(default=None, min_length=1)
@@ -392,7 +400,8 @@ def _merge_overlay(
     reject_backends_off_a_declared_provider_surface(
         merged, provider_rules, source=overlay_source
     )
-    return merged
+    # OMN-18925: GLM's Coding Plan is reachable only through Claude Code.
+    return park_coding_plan_backends(merged, source=overlay_source)
 
 
 def load_bifrost_backends_with_provenance(
@@ -873,6 +882,13 @@ def resolve_delegation_backend(
         credential_refs=tuple(
             str(ref) for ref in (backend.get("credential_refs") or ()) if str(ref)
         ),
+        credential_workspace_ids={
+            str(ref): str(workspace)
+            for ref, workspace in (
+                backend.get("credential_workspace_ids") or {}
+            ).items()
+            if str(ref) and str(workspace)
+        },
         inference_protocol=(
             "anthropic_messages"
             if backend.get("inference_protocol") == "anthropic_messages"

@@ -1463,6 +1463,7 @@ class HandlerLlmDelegationCall:
                     EnumLocalCredentialRefusalReason.CREDENTIAL_REJECTED,
                     detail_text=detail,
                     secret_source=secret_source,
+                    http_status=exc.response.status_code,
                 )
             if failure_class in (
                 EnumDelegationFailureClass.PROVIDER_BILLING,
@@ -2010,6 +2011,7 @@ class HandlerLlmDelegationCall:
         *,
         detail_text: str,
         secret_source: EnumSecretSource | None = None,
+        http_status: int | None = None,
     ) -> ModelLlmDelegationCallResult:
         """Build the typed, non-retryable credential refusal (OMN-18696).
 
@@ -2025,6 +2027,7 @@ class HandlerLlmDelegationCall:
             backend_ref=request.endpoint_ref,
             model_id=request.model_id,
             correlation_id=request.correlation_id,
+            http_status=http_status,
             detail=detail_text.strip()[:2000],
         )
         logger.error(

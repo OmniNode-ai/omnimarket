@@ -700,6 +700,35 @@ def _generated_fleet(rng: random.Random) -> dict[str, Any]:
                     [pr["head_sha"], pr["head_sha"], f"{97:040x}", None]
                 )
             }
+    # Merged-tree gate (OMN-21877): a stream of its own, so the streams above are unchanged.
+    tree_rng = random.Random("merged_tree" + repr(prs))
+    if tree_rng.random() < 0.3:
+        facts["policy"] = {
+            **facts.get("policy", {}),
+            "merged_tree_read_expected": tree_rng.random() < 0.5,
+        }
+        base = f"{98:040x}"
+        for pr in prs:
+            if tree_rng.random() < 0.3:
+                continue
+            tests = ["tests/test_handler_routing_boot_resolvable.py"]
+            tree: dict[str, Any] = {
+                "base_head": base,
+                "merge_base": f"{99:040x}",
+                "pr_files": ["src/omnimarket/nodes/node_a/contract.yaml"],
+                "base_files": tree_rng.choice(
+                    [["src/omnimarket/nodes/node_b/contract.yaml"], ["docs/x.md"]]
+                ),
+            }
+            kind = tree_rng.choice(["none", "pass", "fail", "other_base", "short"])
+            if kind != "none":
+                tree["check"] = {
+                    "head_sha": pr["head_sha"],
+                    "base_head": f"{97:040x}" if kind == "other_base" else base,
+                    "tests_run": [] if kind == "short" else tests,
+                    "verdict": "fail" if kind == "fail" else "pass",
+                }
+            pr["merged_tree"] = tree
     return facts
 
 

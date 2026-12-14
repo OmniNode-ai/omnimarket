@@ -10,7 +10,9 @@ to do with each result:
 * a credit, billing or auth refusal (401, 403, 402, or a 400 whose provider text
   names credit or billing): the next slot;
 * a 429: the same slot once more, then the next slot;
-* an absent credential (no value in the store for that name): the next slot;
+* an absent credential (no value in the store for that name): the next slot; when
+  EVERY slot is absent the request refuses ``credential_absent`` naming each
+  slot's key (a store miss, never a local file fallback, no provider call);
 * anything else (an outage, a bad request): returned as it is, because another
   key cannot change it;
 * every slot refused: ``credentials_exhausted``, after one pass and no loop.
@@ -20,7 +22,7 @@ Slot numbers and outcomes are recorded; a key value never is.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 
 from omnimarket.enums.enum_delegation_failure_class import EnumDelegationFailureClass
 from omnimarket.events.llm_delegation_call import ModelLlmDelegationCallRequest
@@ -42,6 +44,7 @@ _CREDENTIAL_CLASSES = frozenset(
     }
 )
 _BILLING_WORDS = ("credit", "billing")
+WORKSPACE_HEADER = "anthropic-workspace-id"
 
 
 def _is_throttle(result: ModelLlmDelegationCallResult) -> bool:
@@ -78,8 +81,18 @@ def run_across_credentials(
     tried: list[ModelCredentialSlotAttempt] = []
     last: ModelLlmDelegationCallResult | None = None
     for slot, ref in enumerate(request.credential_refs, start=1):
+        headers = dict(request.extra_headers)
+        workspace = request.credential_workspace_ids.get(ref)
+        if workspace:
+            headers[WORKSPACE_HEADER] = workspace
         slot_request = request.model_copy(
-            update={"secret_ref": ref, "api_key_env": None, "credential_refs": ()}
+            update={
+                "secret_ref": ref,
+                "api_key_env": None,
+                "credential_refs": (),
+                "credential_workspace_ids": {},
+                "extra_headers": headers,
+            }
         )
         for attempt in (1, 2):
             result = call_once(slot_request)
@@ -117,6 +130,8 @@ def run_across_credentials(
                 )
             )
             return result.model_copy(update={"credential_slots_tried": tuple(tried)})
+    if tried and all(a.outcome == "absent" for a in tried):
+        return _every_slot_absent(request, last, tried)
     summary = ", ".join(f"slot {a.slot} {a.outcome}" for a in tried) or "no slots"
     return (last or _empty(request)).model_copy(
         update={
@@ -138,3 +153,52 @@ def _empty(request: ModelLlmDelegationCallRequest) -> ModelLlmDelegationCallResu
     return ModelLlmDelegationCallResult(
         request_id=request.request_id, success=False, endpoint_healthy=True
     )
+
+
+def _every_slot_absent(
+    request: ModelLlmDelegationCallRequest,
+    last: ModelLlmDelegationCallResult | None,
+    tried: list[ModelCredentialSlotAttempt],
+) -> ModelLlmDelegationCallResult:
+    """The store holds no value for any slot: ``credential_absent`` naming each key."""
+    names = ", ".join(
+        f"slot {a.slot} {request.credential_refs[a.slot - 1]}" for a in tried
+    )
+    base = last or _empty(request)
+    return base.model_copy(
+        update={
+            "success": False,
+            "error_message": (
+                f"credential_absent: the secret store holds no value for {names}; "
+                "register a value for each name in the store, then run again"
+            ),
+            "credential_slot": None,
+            "credential_slots_tried": tuple(tried),
+        }
+    )
+
+
+def slot_receipt_fields(
+    credential_refs: Sequence[str], result: ModelLlmDelegationCallResult
+) -> dict[str, object]:
+    """The receipt's key-slot record: slot numbers and key NAMES, never a value.
+
+    Empty for a call that ran on a single key. ``credential_slot_ref`` is the name of
+    the slot that answered; ``credential_slots_tried`` names every slot in order.
+    """
+    if not result.credential_slots_tried:
+        return {}
+
+    def name(slot: int) -> str | None:
+        return credential_refs[slot - 1] if 0 < slot <= len(credential_refs) else None
+
+    return {
+        "credential_slot": result.credential_slot,
+        "credential_slot_ref": (
+            name(result.credential_slot) if result.credential_slot else None
+        ),
+        "credential_slots_tried": [
+            {"slot": a.slot, "ref": name(a.slot), "outcome": a.outcome}
+            for a in result.credential_slots_tried
+        ],
+    }

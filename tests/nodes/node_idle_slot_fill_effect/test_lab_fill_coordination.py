@@ -55,7 +55,6 @@ companion_repositories: []
 not_work_repositories: []
 document_repositories: []
 ticket_source:
-  adapter: in_memory
   assignee: u1
   labels: [launch]
   status_types: [unstarted, started]
@@ -77,6 +76,16 @@ def _env(tmp_path: Path, lock: str = "in_memory") -> dict[str, str]:
         OVERLAY.format(lock=lock), encoding="utf-8"
     )
     return {"ONEX_SKILL_OVERLAY_ROOTS": str(root), "OMNI_HOME": str(tmp_path)}
+
+
+@pytest.fixture(autouse=True)
+def _store_names_in_memory_adapter(monkeypatch: pytest.MonkeyPatch) -> None:
+    from omnimarket.handlers import lab_fill_ticket_source as source
+
+    # the settings store names the ticket adapter (OMN-26762); this stands in for it
+    monkeypatch.setattr(
+        source, "ticket_adapter_name", lambda _environ=None: "in_memory"
+    )
 
 
 async def test_lab_fill_coordination_dependency_clears_when_the_blocker_closes() -> (

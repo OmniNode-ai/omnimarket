@@ -155,7 +155,7 @@ def test_ac159_start_starts_docker_desktop_first_on_macos(
     )
 
 
-def test_ac159_start_waits_at_most_120_seconds_then_says_so(
+def test_ac159_start_waits_at_most_the_ceiling_then_says_so(
     docker: FakeDocker, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     monkeypatch.setattr(cli_stack.sys, "platform", "darwin")
@@ -177,7 +177,7 @@ def test_ac159_start_waits_at_most_120_seconds_then_says_so(
     )
     result = _invoke(["start"])
     assert result.exit_code != 0
-    assert 120 <= clock["t"] <= 125
+    assert cli_stack.DOCKER_WAIT_S <= clock["t"] <= cli_stack.DOCKER_WAIT_S + 5
     assert docker.compose_verbs() == []
     assert "Docker did not start" in result.output
     assert not any(leak in result.output for leak in LEAKS), result.output
@@ -187,7 +187,7 @@ def test_ac159_start_waits_at_most_120_seconds_then_says_so(
     assert "EADDRINUSE" in log
 
 
-def test_ac159_the_wait_never_passes_120_seconds_when_docker_hangs(
+def test_ac159_the_wait_never_passes_the_ceiling_when_docker_hangs(
     docker: FakeDocker, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Review w3-rev2 note 1: each Docker call has its own time limit (30 s for

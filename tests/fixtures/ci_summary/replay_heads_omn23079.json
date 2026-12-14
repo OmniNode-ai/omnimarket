@@ -7,7 +7,7 @@
     {
       "pr": 5375,
       "sha": "0b0c45e11276ab22ac5d8c90a83d50783d73e2c6",
-      "verdicts": {"pull_request:": {"exit": 0, "layers": [0, 0, 0], "report_sha256": "4bb531cd36cfe4f74661913afdc5136000a42199301a6ec80ad6b9cfbdb3ec5f"}, "merge_group:": {"exit": 0, "layers": [0, 0, 0], "report_sha256": "85b45a9695d31247df661d2dcdd4f08077d3bd4de070f5eb650aed64ef1fa3f5"}, "push:dev": {"exit": 1, "layers": [1, 0, 0], "report_sha256": "180212886ef29e617fcd34a80e47b7660997caa797d7f4b0a3708be9a61304c4"}},
+      "verdicts": {"pull_request:": {"exit": 0, "layers": [0, 0, 0], "report_sha256": "be409fdaaf8b036102c23f7c48a9bb4c161ed52ec4cd03dcb3218892e5f4f9a8"}, "merge_group:": {"exit": 0, "layers": [0, 0, 0], "report_sha256": "451e86535d1d2870d3f4d83aec233da6418d729de3fa79fc7b39708b934cc761"}, "push:dev": {"exit": 1, "layers": [1, 0, 0], "report_sha256": "fd4ad0e096594c0383461f5761ee3b5978b283d2bba1acf708c12971c8e1d02e"}},
       "check_runs": [
         {"name": "Latest Core Smoke", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T02:21:18Z", "started_at": "2026-11-08T02:21:18Z", "id": 128699999001},
         {"name": "Installed Wheel Imports", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T02:21:18Z", "started_at": "2026-11-08T02:21:18Z", "id": 128699999100},
@@ -45,6 +45,7 @@
         {"name": "E2E Workflow Runner (inmemory bus)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T02:24:32Z", "started_at": "2026-11-08T02:24:32Z", "id": 128602063470},
         {"name": "Ecosystem Integration Validation", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T02:21:30Z", "started_at": "2026-11-08T02:21:30Z", "id": 128601451841},
         {"name": "Effect Bypass Ratchet (OMN-24432)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T02:24:17Z", "started_at": "2026-11-08T02:24:17Z", "id": 128607209154},
+        {"name": "Overlay Root Read Ratchet (OMN-27463)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T02:24:17Z", "started_at": "2026-11-08T02:24:17Z", "id": 1286072091541},
         {"name": "Enforce validator-requirements.yaml (OMN-13291)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T02:21:41Z", "started_at": "2026-11-08T02:21:41Z", "id": 128601451294},
         {"name": "Event Chain Gate", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T02:23:47Z", "started_at": "2026-11-08T02:23:47Z", "id": 128601455629},
         {"name": "Event Registry Drift", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T02:24:15Z", "started_at": "2026-11-08T02:24:15Z", "id": 128601996481},
@@ -167,13 +168,14 @@
         {"name": "validate", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T02:24:12Z", "started_at": "2026-11-08T02:24:12Z", "id": 128602003493},
         {"name": "wheel-content-parity", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T02:21:38Z", "started_at": "2026-11-08T02:21:38Z", "id": 128601452464},
         {"name": "zone-filter / Zone Filter (docs-only check)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T02:23:58Z", "started_at": "2026-11-08T02:23:58Z", "id": 128601996610},
-        {"name": "Undeclared Read Check (OMN-26424)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T02:49:45Z", "started_at": "2026-11-08T02:49:45Z", "id": 128699990375}
+        {"name": "Undeclared Read Check (OMN-26424)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T02:49:45Z", "started_at": "2026-11-08T02:49:45Z", "id": 128699990375},
+        {"name": "Sprint Closer Temporal Wiring", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T02:49:45Z", "started_at": "2026-11-08T02:49:45Z", "id": 9000000000}
       ]
     },
     {
       "pr": 5382,
       "sha": "808536f285661b93bf3604681e0a282d550aa160",
-      "verdicts": {"pull_request:": {"exit": 2, "layers": [2, 2, 0], "report_sha256": "21594525ecda45a127b411de006a8bc9de8b283687a5c8a3d9c219649e62458b"}, "merge_group:": {"exit": 2, "layers": [2, 2, 0], "report_sha256": "32c2155684bf662e8b147f142501fce0a27ce753fb6deafb1357a05cafd5c320"}, "push:dev": {"exit": 1, "layers": [1, 2, 0], "report_sha256": "cf465614ba4d918eeb8b1d30e39e149db52fd18d923c6fe58a78bbe2b8b0d866"}},
+      "verdicts": {"pull_request:": {"exit": 2, "layers": [2, 2, 0], "report_sha256": "bd84f50761c9c09708304c010beaba44dc11fa38329db56c9dc0cd7794efcdd4"}, "merge_group:": {"exit": 2, "layers": [2, 2, 0], "report_sha256": "a4c07408c3a6e40e520e098feb14172ea91dce289bfd6209438d29d6297bae0a"}, "push:dev": {"exit": 1, "layers": [1, 2, 0], "report_sha256": "cda6a02a5942d7fdc44790e4bc4f45c15ad06db9fe7b51a23334551bbc64142d"}},
       "check_runs": [
         {"name": "Latest Core Smoke", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:51:48Z", "started_at": "2026-11-08T04:51:48Z", "id": 128699999002},
         {"name": "Installed Wheel Imports", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:51:48Z", "started_at": "2026-11-08T04:51:48Z", "id": 128699999101},
@@ -199,6 +201,7 @@
         {"name": "Direct Model Call Gate (OMN-20287)", "status": "in_progress", "conclusion": null, "completed_at": "2026-11-08T04:52:44Z", "started_at": "2026-11-08T04:52:44Z", "id": 128632595867},
         {"name": "Ecosystem Integration Validation", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:52:00Z", "started_at": "2026-11-08T04:52:00Z", "id": 128632428019},
         {"name": "Effect Bypass Ratchet (OMN-24432)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:52:17Z", "started_at": "2026-11-08T04:52:17Z", "id": 128632690990},
+        {"name": "Overlay Root Read Ratchet (OMN-27463)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:52:17Z", "started_at": "2026-11-08T04:52:17Z", "id": 1286326909901},
         {"name": "Enforce validator-requirements.yaml (OMN-13291)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:52:13Z", "started_at": "2026-11-08T04:52:13Z", "id": 128632427795},
         {"name": "Event Chain Gate", "status": "in_progress", "conclusion": null, "completed_at": "2026-11-08T04:52:43Z", "started_at": "2026-11-08T04:52:43Z", "id": 128632596067},
         {"name": "Git env scrub gate", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:52:23Z", "started_at": "2026-11-08T04:52:23Z", "id": 128632428212},
@@ -278,13 +281,14 @@
         {"name": "tests+coverage (shadow)", "status": "in_progress", "conclusion": null, "completed_at": "2026-11-08T04:51:52Z", "started_at": "2026-11-08T04:51:52Z", "id": 128632428141},
         {"name": "typecheck (shadow)", "status": "in_progress", "conclusion": null, "completed_at": "2026-11-08T04:51:52Z", "started_at": "2026-11-08T04:51:52Z", "id": 128632428314},
         {"name": "wheel-content-parity", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:52:11Z", "started_at": "2026-11-08T04:52:11Z", "id": 128632427445},
-        {"name": "Undeclared Read Check (OMN-26424)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:54:12Z", "started_at": "2026-11-08T04:54:12Z", "id": 128699990382}
+        {"name": "Undeclared Read Check (OMN-26424)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:54:12Z", "started_at": "2026-11-08T04:54:12Z", "id": 128699990382},
+        {"name": "Sprint Closer Temporal Wiring", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:54:12Z", "started_at": "2026-11-08T04:54:12Z", "id": 9000000001}
       ]
     },
     {
       "pr": 5383,
       "sha": "f0ff9238311b32bdc791e7b50cc4ae601507f927",
-      "verdicts": {"pull_request:": {"exit": 2, "layers": [2, 2, 0], "report_sha256": "cb5785594a6eae46b412bb822f534b17e2d5414ac418bc1f378135872ab0f9fd"}, "merge_group:": {"exit": 2, "layers": [2, 2, 0], "report_sha256": "262d08d42839b49b2d261fa05c8b33a0741eef4e8c3be5e48101bc9b2689bcbd"}, "push:dev": {"exit": 1, "layers": [1, 0, 0], "report_sha256": "f6854dfeacde7d806ffb3e717a68b3602b8476062616ef08cba506ef47138476"}},
+      "verdicts": {"pull_request:": {"exit": 2, "layers": [2, 2, 0], "report_sha256": "5dd336ea07d8ee8a0555f1c51d1fef9a4b72c3ff8c93a2731c3b3b6553a9bacd"}, "merge_group:": {"exit": 2, "layers": [2, 2, 0], "report_sha256": "8be7cda995bba5c20dfe82139cf506aac0cc7f89cea4f4a5209c7ea2b71f4669"}, "push:dev": {"exit": 1, "layers": [1, 0, 0], "report_sha256": "94e326c9c6ce9029803dcece551a22a2182713cf3003d03a362298718420de8a"}},
       "check_runs": [
         {"name": "Latest Core Smoke", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:45:43Z", "started_at": "2026-11-08T04:45:43Z", "id": 128699999003},
         {"name": "Installed Wheel Imports", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:45:43Z", "started_at": "2026-11-08T04:45:43Z", "id": 128699999102},
@@ -320,6 +324,7 @@
         {"name": "E2E Workflow Runner (inmemory bus)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:48:11Z", "started_at": "2026-11-08T04:48:11Z", "id": 128631606433},
         {"name": "Ecosystem Integration Validation", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:45:55Z", "started_at": "2026-11-08T04:45:55Z", "id": 128631227159},
         {"name": "Effect Bypass Ratchet (OMN-24432)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:47:54Z", "started_at": "2026-11-08T04:47:54Z", "id": 128631672678},
+        {"name": "Overlay Root Read Ratchet (OMN-27463)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:47:54Z", "started_at": "2026-11-08T04:47:54Z", "id": 1286316726781},
         {"name": "Enforce validator-requirements.yaml (OMN-13291)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:46:08Z", "started_at": "2026-11-08T04:46:08Z", "id": 128631227200},
         {"name": "Event Chain Gate", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:48:19Z", "started_at": "2026-11-08T04:48:19Z", "id": 128631229201},
         {"name": "Event Registry Drift", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:47:53Z", "started_at": "2026-11-08T04:47:53Z", "id": 128631545716},
@@ -419,13 +424,14 @@
         {"name": "validate", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:47:53Z", "started_at": "2026-11-08T04:47:53Z", "id": 128631555399},
         {"name": "wheel-content-parity", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:46:05Z", "started_at": "2026-11-08T04:46:05Z", "id": 128631227868},
         {"name": "zone-filter / Zone Filter (docs-only check)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:47:36Z", "started_at": "2026-11-08T04:47:36Z", "id": 128631545754},
-        {"name": "Undeclared Read Check (OMN-26424)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:53:52Z", "started_at": "2026-11-08T04:53:52Z", "id": 128699990383}
+        {"name": "Undeclared Read Check (OMN-26424)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:53:52Z", "started_at": "2026-11-08T04:53:52Z", "id": 128699990383},
+        {"name": "Sprint Closer Temporal Wiring", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:53:52Z", "started_at": "2026-11-08T04:53:52Z", "id": 9000000002}
       ]
     },
     {
       "pr": 5384,
       "sha": "6a0dde94e04bedeeec651f9a2f152b51e58f2cb7",
-      "verdicts": {"pull_request:": {"exit": 2, "layers": [2, 2, 0], "report_sha256": "a24c81bcb8310489254dd578fe4725d127db6be87075a0ea83d3355a2095d96b"}, "merge_group:": {"exit": 2, "layers": [2, 2, 0], "report_sha256": "01d9ee25b930ef3f7e072002baa74b7435071977baca8564bf4b12e856f269b7"}, "push:dev": {"exit": 2, "layers": [2, 2, 0], "report_sha256": "aa30e9d3980266a76eb145fa863c954ae607ba37ebd0290b90ff2f4f583dd98e"}},
+      "verdicts": {"pull_request:": {"exit": 2, "layers": [2, 2, 0], "report_sha256": "ae420aecba01cf255dbfdfb90fc1082a98ec13b5b6c8e521e5fc958d053fd4ff"}, "merge_group:": {"exit": 2, "layers": [2, 2, 0], "report_sha256": "742b4cc4212734b07b0e049e3cedf62e0899a633f245094a6f48c57dfc25dcab"}, "push:dev": {"exit": 2, "layers": [2, 2, 0], "report_sha256": "e43c91df93a4b37cdb5404420f8dc396ef4ca2e80270d4b22b0ab37eb193347b"}},
       "check_runs": [
         {"name": "Latest Core Smoke", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:53:03Z", "started_at": "2026-11-08T04:53:03Z", "id": 128699999004},
         {"name": "Installed Wheel Imports", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:53:03Z", "started_at": "2026-11-08T04:53:03Z", "id": 128699999103},
@@ -442,6 +448,7 @@
         {"name": "Deployment Fact Gate", "status": "in_progress", "conclusion": null, "completed_at": "2026-11-08T04:53:06Z", "started_at": "2026-11-08T04:53:06Z", "id": 128632667854},
         {"name": "Ecosystem Integration Validation", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:53:15Z", "started_at": "2026-11-08T04:53:15Z", "id": 128632667154},
         {"name": "Effect Bypass Ratchet (OMN-24432)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:53:26Z", "started_at": "2026-11-08T04:53:26Z", "id": 128632745571},
+        {"name": "Overlay Root Read Ratchet (OMN-27463)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:53:26Z", "started_at": "2026-11-08T04:53:26Z", "id": 1286327455711},
         {"name": "Enforce validator-requirements.yaml (OMN-13291)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:53:25Z", "started_at": "2026-11-08T04:53:25Z", "id": 128632667700},
         {"name": "Git env scrub gate", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:53:29Z", "started_at": "2026-11-08T04:53:29Z", "id": 128632667535},
         {"name": "Leaked Literals Gate", "status": "in_progress", "conclusion": null, "completed_at": "2026-11-08T04:53:07Z", "started_at": "2026-11-08T04:53:07Z", "id": 128632667251},
@@ -506,13 +513,14 @@
         {"name": "tests+coverage (shadow)", "status": "in_progress", "conclusion": null, "completed_at": "2026-11-08T04:53:06Z", "started_at": "2026-11-08T04:53:06Z", "id": 128632668111},
         {"name": "typecheck (shadow)", "status": "in_progress", "conclusion": null, "completed_at": "2026-11-08T04:53:06Z", "started_at": "2026-11-08T04:53:06Z", "id": 128632668117},
         {"name": "wheel-content-parity", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:53:26Z", "started_at": "2026-11-08T04:53:26Z", "id": 128632667805},
-        {"name": "Undeclared Read Check (OMN-26424)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:54:03Z", "started_at": "2026-11-08T04:54:03Z", "id": 128699990384}
+        {"name": "Undeclared Read Check (OMN-26424)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:54:03Z", "started_at": "2026-11-08T04:54:03Z", "id": 128699990384},
+        {"name": "Sprint Closer Temporal Wiring", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:54:03Z", "started_at": "2026-11-08T04:54:03Z", "id": 9000000003}
       ]
     },
     {
       "pr": 5385,
       "sha": "bb637ecedd986e136442d0112323b1bce505432a",
-      "verdicts": {"pull_request:": {"exit": 2, "layers": [2, 2, 0], "report_sha256": "b68fb457f8f10f830ad8ee551714313833c742345f2d46d0f6763d29f5e15d02"}, "merge_group:": {"exit": 2, "layers": [2, 2, 0], "report_sha256": "6e40bc0d77afebc04814f1201f5351383f7ef34065f85781fab0efb9a8ca7d9d"}, "push:dev": {"exit": 1, "layers": [1, 0, 0], "report_sha256": "b1d8c1ad8a198d50c406211753dcf882207f9f2ebf3b0442f864ac7754df5e49"}},
+      "verdicts": {"pull_request:": {"exit": 2, "layers": [2, 2, 0], "report_sha256": "ae09dce72752e516370c7ff9762347f48f277fb12f9c081615c5d693dba1fe9d"}, "merge_group:": {"exit": 2, "layers": [2, 2, 0], "report_sha256": "c72dab611828c73600a898b7b0e81057f00db522b2c819aac3f9a50bddf47eb1"}, "push:dev": {"exit": 1, "layers": [1, 0, 0], "report_sha256": "13d0f98e914de9d16e9dfb9805c831ba6fec3649955f18daa5a41597040e93fa"}},
       "check_runs": [
         {"name": "Latest Core Smoke", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:47:16Z", "started_at": "2026-11-08T04:47:16Z", "id": 128699999005},
         {"name": "Installed Wheel Imports", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:47:16Z", "started_at": "2026-11-08T04:47:16Z", "id": 128699999104},
@@ -548,6 +556,7 @@
         {"name": "E2E Workflow Runner (inmemory bus)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:50:44Z", "started_at": "2026-11-08T04:50:44Z", "id": 128632092916},
         {"name": "Ecosystem Integration Validation", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:47:29Z", "started_at": "2026-11-08T04:47:29Z", "id": 128631539945},
         {"name": "Effect Bypass Ratchet (OMN-24432)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:50:24Z", "started_at": "2026-11-08T04:50:24Z", "id": 128632148785},
+        {"name": "Overlay Root Read Ratchet (OMN-27463)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:50:24Z", "started_at": "2026-11-08T04:50:24Z", "id": 1286321487851},
         {"name": "Enforce validator-requirements.yaml (OMN-13291)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:47:38Z", "started_at": "2026-11-08T04:47:38Z", "id": 128631539668},
         {"name": "Event Chain Gate", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:50:47Z", "started_at": "2026-11-08T04:50:47Z", "id": 128631702579},
         {"name": "Event Registry Drift", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:50:19Z", "started_at": "2026-11-08T04:50:19Z", "id": 128632031773},
@@ -666,13 +675,14 @@
         {"name": "validate", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:50:25Z", "started_at": "2026-11-08T04:50:25Z", "id": 128632040674},
         {"name": "wheel-content-parity", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:47:42Z", "started_at": "2026-11-08T04:47:42Z", "id": 128631539977},
         {"name": "zone-filter / Zone Filter (docs-only check)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:50:06Z", "started_at": "2026-11-08T04:50:06Z", "id": 128632032012},
-        {"name": "Undeclared Read Check (OMN-26424)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:51:07Z", "started_at": "2026-11-08T04:51:07Z", "id": 128699990385}
+        {"name": "Undeclared Read Check (OMN-26424)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:51:07Z", "started_at": "2026-11-08T04:51:07Z", "id": 128699990385},
+        {"name": "Sprint Closer Temporal Wiring", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:51:07Z", "started_at": "2026-11-08T04:51:07Z", "id": 9000000004}
       ]
     },
     {
       "pr": 5386,
       "sha": "afcf58c713b910e950c14d4669b80d46011eeace",
-      "verdicts": {"pull_request:": {"exit": 1, "layers": [1, 0, 0], "report_sha256": "01a13cf4a0ccdd6b2e4eadf12077f36d4ec9472dde137fa3808f1b7a0bae0b09"}, "merge_group:": {"exit": 1, "layers": [1, 0, 0], "report_sha256": "1414d098906d0a09c4a5775ea1c8529429b2064b43be22eaf48cf603e7fc444c"}, "push:dev": {"exit": 1, "layers": [1, 0, 0], "report_sha256": "3c989f5cf6b9281f0f0e00b3900ad1f6c86ef0e837609ac6169b47177037b389"}},
+      "verdicts": {"pull_request:": {"exit": 1, "layers": [1, 0, 0], "report_sha256": "2a2c79329aa525ff095200c19b317b3669e671d6a95871a24ec97d6751288546"}, "merge_group:": {"exit": 1, "layers": [1, 0, 0], "report_sha256": "70d2690cb6e6e5b3be3b9b26c406e80d8cbd317e0bb4a53c3c38e931e6376722"}, "push:dev": {"exit": 1, "layers": [1, 0, 0], "report_sha256": "618ee6b5687400610247bfa89e5d4dcedb6d5594774ccb77947c881f2ee7fbe1"}},
       "check_runs": [
         {"name": "Latest Core Smoke", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T03:46:22Z", "started_at": "2026-11-08T03:46:22Z", "id": 128699999006},
         {"name": "Installed Wheel Imports", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T03:46:22Z", "started_at": "2026-11-08T03:46:22Z", "id": 128699999105},
@@ -710,6 +720,7 @@
         {"name": "E2E Workflow Runner (inmemory bus)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T03:49:15Z", "started_at": "2026-11-08T03:49:15Z", "id": 128619732342},
         {"name": "Ecosystem Integration Validation", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T03:46:35Z", "started_at": "2026-11-08T03:46:35Z", "id": 128619272184},
         {"name": "Effect Bypass Ratchet (OMN-24432)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T03:48:51Z", "started_at": "2026-11-08T03:48:51Z", "id": 128623711358},
+        {"name": "Overlay Root Read Ratchet (OMN-27463)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T03:48:51Z", "started_at": "2026-11-08T03:48:51Z", "id": 1286237113581},
         {"name": "Enable Auto-Merge", "status": "completed", "conclusion": "failure", "completed_at": "2026-11-08T03:48:30Z", "started_at": "2026-11-08T03:48:30Z", "id": 128619651448},
         {"name": "Enforce validator-requirements.yaml (OMN-13291)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T03:46:51Z", "started_at": "2026-11-08T03:46:51Z", "id": 128619271916},
         {"name": "Event Chain Gate", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T03:48:46Z", "started_at": "2026-11-08T03:48:46Z", "id": 128619274085},
@@ -831,13 +842,14 @@
         {"name": "validate", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T03:48:54Z", "started_at": "2026-11-08T03:48:54Z", "id": 128619674801},
         {"name": "wheel-content-parity", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T03:46:46Z", "started_at": "2026-11-08T03:46:46Z", "id": 128619272488},
         {"name": "zone-filter / Zone Filter (docs-only check)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T03:48:41Z", "started_at": "2026-11-08T03:48:41Z", "id": 128619656324},
-        {"name": "Undeclared Read Check (OMN-26424)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:14:28Z", "started_at": "2026-11-08T04:14:28Z", "id": 128699990386}
+        {"name": "Undeclared Read Check (OMN-26424)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:14:28Z", "started_at": "2026-11-08T04:14:28Z", "id": 128699990386},
+        {"name": "Sprint Closer Temporal Wiring", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:14:28Z", "started_at": "2026-11-08T04:14:28Z", "id": 9000000005}
       ]
     },
     {
       "pr": 5387,
       "sha": "3089a0191b93e6e73129090a539051d3f1893382",
-      "verdicts": {"pull_request:": {"exit": 1, "layers": [1, 1, 0], "report_sha256": "070747629229a4d9a5b32c7f24e5841406eba86b1712f1c554037d6474c11b2d"}, "merge_group:": {"exit": 1, "layers": [1, 1, 0], "report_sha256": "cbe5a32ed24f9891815f4de389c5ab5e834703f426769d736834eea0f4ef58d9"}, "push:dev": {"exit": 1, "layers": [1, 0, 0], "report_sha256": "e9fb5e5f7e8419b1020ca57c6b9b1970a1b7e485461f9aa38acc883d1135b9e5"}},
+      "verdicts": {"pull_request:": {"exit": 1, "layers": [1, 1, 0], "report_sha256": "44f7818b36e76518ecad39f5f1c82d0105427d3b0f7606c44219f047e0aea7a8"}, "merge_group:": {"exit": 1, "layers": [1, 1, 0], "report_sha256": "dc69228d6107b02200c8baadf04ea5db52a3e9e899bf505e864a103fe29b0b7f"}, "push:dev": {"exit": 1, "layers": [1, 0, 0], "report_sha256": "ad8387b911ed44f669ad8c08fbfcb26b01b7ac56d6e78501c9a5c06d45df957c"}},
       "check_runs": [
         {"name": "Latest Core Smoke", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T03:53:39Z", "started_at": "2026-11-08T03:53:39Z", "id": 128699999007},
         {"name": "Installed Wheel Imports", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T03:53:39Z", "started_at": "2026-11-08T03:53:39Z", "id": 128699999106},
@@ -875,6 +887,7 @@
         {"name": "E2E Workflow Runner (inmemory bus)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T03:57:46Z", "started_at": "2026-11-08T03:57:46Z", "id": 128621366035},
         {"name": "Ecosystem Integration Validation", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T03:53:50Z", "started_at": "2026-11-08T03:53:50Z", "id": 128620698714},
         {"name": "Effect Bypass Ratchet (OMN-24432)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T03:57:18Z", "started_at": "2026-11-08T03:57:18Z", "id": 128625468170},
+        {"name": "Overlay Root Read Ratchet (OMN-27463)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T03:57:18Z", "started_at": "2026-11-08T03:57:18Z", "id": 1286254681701},
         {"name": "Enable Auto-Merge", "status": "completed", "conclusion": "failure", "completed_at": "2026-11-08T03:57:02Z", "started_at": "2026-11-08T03:57:02Z", "id": 128621317444},
         {"name": "Enforce validator-requirements.yaml (OMN-13291)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T03:54:04Z", "started_at": "2026-11-08T03:54:04Z", "id": 128620698349},
         {"name": "Event Chain Gate", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T03:56:11Z", "started_at": "2026-11-08T03:56:11Z", "id": 128620700987},
@@ -997,13 +1010,14 @@
         {"name": "validate", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T03:57:11Z", "started_at": "2026-11-08T03:57:11Z", "id": 128621287735},
         {"name": "wheel-content-parity", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T03:54:09Z", "started_at": "2026-11-08T03:54:09Z", "id": 128620699196},
         {"name": "zone-filter / Zone Filter (docs-only check)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T03:57:07Z", "started_at": "2026-11-08T03:57:07Z", "id": 128621302082},
-        {"name": "Undeclared Read Check (OMN-26424)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:19:51Z", "started_at": "2026-11-08T04:19:51Z", "id": 128699990387}
+        {"name": "Undeclared Read Check (OMN-26424)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:19:51Z", "started_at": "2026-11-08T04:19:51Z", "id": 128699990387},
+        {"name": "Sprint Closer Temporal Wiring", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:19:51Z", "started_at": "2026-11-08T04:19:51Z", "id": 9000000006}
       ]
     },
     {
       "pr": 5388,
       "sha": "96516f0fb24f479eb24e1e72da4913afdc0b7c3d",
-      "verdicts": {"pull_request:": {"exit": 2, "layers": [2, 0, 0], "report_sha256": "af4881fe5b3871acaf857c2b97fd2f9ed24848152743bf8f26be67e326ef1274"}, "merge_group:": {"exit": 2, "layers": [2, 0, 0], "report_sha256": "94ddbb658b5f767d5a51f385b7722eb46f49aefe503f820e83fa5ec0e6cbe0a2"}, "push:dev": {"exit": 1, "layers": [1, 0, 0], "report_sha256": "0131661dfe9577e010a55c305371d077e8e183dfdd233433f52ad86c2cc6014b"}},
+      "verdicts": {"pull_request:": {"exit": 2, "layers": [2, 0, 0], "report_sha256": "50b2b741047661a18a545f6a4926f8a334d499ca2a8386097176995638645e6b"}, "merge_group:": {"exit": 2, "layers": [2, 0, 0], "report_sha256": "fc510a9fff6836f52b6003ccc7d0dbcfd2725e171fba4ebc761ee9b77f84940d"}, "push:dev": {"exit": 1, "layers": [1, 0, 0], "report_sha256": "7e5052e691fe37221dac26223e0f9bda50bd2ec0928857847fce2a8de019cf6c"}},
       "check_runs": [
         {"name": "Latest Core Smoke", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:11:26Z", "started_at": "2026-11-08T04:11:26Z", "id": 128699999008},
         {"name": "Installed Wheel Imports", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:11:26Z", "started_at": "2026-11-08T04:11:26Z", "id": 128699999107},
@@ -1040,6 +1054,7 @@
         {"name": "E2E Workflow Runner (inmemory bus)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:14:43Z", "started_at": "2026-11-08T04:14:43Z", "id": 128624865092},
         {"name": "Ecosystem Integration Validation", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:11:38Z", "started_at": "2026-11-08T04:11:38Z", "id": 128624301698},
         {"name": "Effect Bypass Ratchet (OMN-24432)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:14:15Z", "started_at": "2026-11-08T04:14:15Z", "id": 128628499897},
+        {"name": "Overlay Root Read Ratchet (OMN-27463)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:14:15Z", "started_at": "2026-11-08T04:14:15Z", "id": 1286284998971},
         {"name": "Enable Auto-Merge", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:13:58Z", "started_at": "2026-11-08T04:13:58Z", "id": 128624775082},
         {"name": "Enforce validator-requirements.yaml (OMN-13291)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:11:51Z", "started_at": "2026-11-08T04:11:51Z", "id": 128624301659},
         {"name": "Event Chain Gate", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:13:57Z", "started_at": "2026-11-08T04:13:57Z", "id": 128624303897},
@@ -1143,13 +1158,14 @@
         {"name": "validate", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:14:03Z", "started_at": "2026-11-08T04:14:03Z", "id": 128624761134},
         {"name": "wheel-content-parity", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:11:50Z", "started_at": "2026-11-08T04:11:50Z", "id": 128624301617},
         {"name": "zone-filter / Zone Filter (docs-only check)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:14:09Z", "started_at": "2026-11-08T04:14:09Z", "id": 128624794571},
-        {"name": "Undeclared Read Check (OMN-26424)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:36:30Z", "started_at": "2026-11-08T04:36:30Z", "id": 128699990388}
+        {"name": "Undeclared Read Check (OMN-26424)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:36:30Z", "started_at": "2026-11-08T04:36:30Z", "id": 128699990388},
+        {"name": "Sprint Closer Temporal Wiring", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:36:30Z", "started_at": "2026-11-08T04:36:30Z", "id": 9000000007}
       ]
     },
     {
       "pr": 5389,
       "sha": "331d81e5857a04e9cc89d3c497649bf0847070b7",
-      "verdicts": {"pull_request:": {"exit": 2, "layers": [2, 2, 0], "report_sha256": "a775eddc52d8888febe62516232891a33ad807b036325d91b55b53f08075918c"}, "merge_group:": {"exit": 2, "layers": [2, 2, 0], "report_sha256": "f60e155b4b52f635eee10e417dee8bc2371e7b4bf78314bfe4b17f34e0493468"}, "push:dev": {"exit": 1, "layers": [1, 2, 0], "report_sha256": "3d9e3b84b2273b0a22cb8179830c61764cdbe0cb797d79825777af8b96ea838f"}},
+      "verdicts": {"pull_request:": {"exit": 2, "layers": [2, 2, 0], "report_sha256": "64d7844d8aee2e9a43c314d6f75b255ba130571b6fb83d8cf9e66ead745e36dc"}, "merge_group:": {"exit": 2, "layers": [2, 2, 0], "report_sha256": "395035af7d502eae794ee7b53543abf83256498f62e6d7af49190ef4848954d9"}, "push:dev": {"exit": 1, "layers": [1, 2, 0], "report_sha256": "52edb3071f9a814cee05d4c3dfdf0c2e1d881a3ceb1083b2729a943a4c053fb2"}},
       "check_runs": [
         {"name": "Latest Core Smoke", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:53:45Z", "started_at": "2026-11-08T04:53:45Z", "id": 128699999009},
         {"name": "Installed Wheel Imports", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:53:45Z", "started_at": "2026-11-08T04:53:45Z", "id": 128699999108},
@@ -1175,6 +1191,7 @@
         {"name": "Direct Model Call Gate (OMN-20287)", "status": "in_progress", "conclusion": null, "completed_at": "2026-11-08T04:53:49Z", "started_at": "2026-11-08T04:53:49Z", "id": 128632804794},
         {"name": "Ecosystem Integration Validation", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:53:57Z", "started_at": "2026-11-08T04:53:57Z", "id": 128632802614},
         {"name": "Effect Bypass Ratchet (OMN-24432)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:54:10Z", "started_at": "2026-11-08T04:54:10Z", "id": 128632882920},
+        {"name": "Overlay Root Read Ratchet (OMN-27463)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:54:10Z", "started_at": "2026-11-08T04:54:10Z", "id": 1286328829201},
         {"name": "Enforce validator-requirements.yaml (OMN-13291)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:54:11Z", "started_at": "2026-11-08T04:54:11Z", "id": 128632803848},
         {"name": "Event Chain Gate", "status": "in_progress", "conclusion": null, "completed_at": "2026-11-08T04:53:48Z", "started_at": "2026-11-08T04:53:48Z", "id": 128632804751},
         {"name": "Git env scrub gate", "status": "in_progress", "conclusion": null, "completed_at": "2026-11-08T04:53:50Z", "started_at": "2026-11-08T04:53:50Z", "id": 128632803575},
@@ -1253,13 +1270,14 @@
         {"name": "tests+coverage (shadow)", "status": "in_progress", "conclusion": null, "completed_at": "2026-11-08T04:53:48Z", "started_at": "2026-11-08T04:53:48Z", "id": 128632804055},
         {"name": "typecheck (shadow)", "status": "in_progress", "conclusion": null, "completed_at": "2026-11-08T04:53:49Z", "started_at": "2026-11-08T04:53:49Z", "id": 128632804213},
         {"name": "wheel-content-parity", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:54:10Z", "started_at": "2026-11-08T04:54:10Z", "id": 128632802876},
-        {"name": "Undeclared Read Check (OMN-26424)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:54:11Z", "started_at": "2026-11-08T04:54:11Z", "id": 128699990389}
+        {"name": "Undeclared Read Check (OMN-26424)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:54:11Z", "started_at": "2026-11-08T04:54:11Z", "id": 128699990389},
+        {"name": "Sprint Closer Temporal Wiring", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:54:11Z", "started_at": "2026-11-08T04:54:11Z", "id": 9000000008}
       ]
     },
     {
       "pr": 5390,
       "sha": "bee0521217f19edf949d2199c84d76cd21689d90",
-      "verdicts": {"pull_request:": {"exit": 1, "layers": [1, 1, 0], "report_sha256": "a7be2fde8733437099dcbeb6ad48625bf119f9922da41a89e879c8391c814e01"}, "merge_group:": {"exit": 1, "layers": [1, 1, 0], "report_sha256": "255594ab384e66a1c3525e0a972c5e33f8593f0ac20ba474b1e77e76af684b9f"}, "push:dev": {"exit": 1, "layers": [1, 0, 0], "report_sha256": "8ea05c0bd87effd1ae83b213708887452f22fc189b3d9547d3aac78a5f63ac54"}},
+      "verdicts": {"pull_request:": {"exit": 1, "layers": [1, 1, 0], "report_sha256": "4a957b5f22d1776d4badd32cc457482ca9853bf05e4021d1175c9c364dd36653"}, "merge_group:": {"exit": 1, "layers": [1, 1, 0], "report_sha256": "54e2145b53b59d354cb8748c0a0b8d2d0b07a7cc03a7165f57fe1eee9777227f"}, "push:dev": {"exit": 1, "layers": [1, 0, 0], "report_sha256": "ed87a94d69ebdfc94ce479f98e255a1fd34cc537c5a67f96720be9874ab87f34"}},
       "check_runs": [
         {"name": "Latest Core Smoke", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:20:55Z", "started_at": "2026-11-08T04:20:55Z", "id": 128699999010},
         {"name": "Installed Wheel Imports", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:20:55Z", "started_at": "2026-11-08T04:20:55Z", "id": 128699999109},
@@ -1296,6 +1314,7 @@
         {"name": "E2E Workflow Runner (inmemory bus)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:26:02Z", "started_at": "2026-11-08T04:26:02Z", "id": 128627181065},
         {"name": "Ecosystem Integration Validation", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:23:11Z", "started_at": "2026-11-08T04:23:11Z", "id": 128626260424},
         {"name": "Effect Bypass Ratchet (OMN-24432)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:25:30Z", "started_at": "2026-11-08T04:25:30Z", "id": 128629438510},
+        {"name": "Overlay Root Read Ratchet (OMN-27463)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:25:30Z", "started_at": "2026-11-08T04:25:30Z", "id": 1286294385101},
         {"name": "Enable Auto-Merge", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:25:17Z", "started_at": "2026-11-08T04:25:17Z", "id": 128627094285},
         {"name": "Enforce validator-requirements.yaml (OMN-13291)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:23:22Z", "started_at": "2026-11-08T04:23:22Z", "id": 128626260478},
         {"name": "Event Chain Gate", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:25:10Z", "started_at": "2026-11-08T04:25:10Z", "id": 128626262149},
@@ -1415,13 +1434,14 @@
         {"name": "validate", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:25:28Z", "started_at": "2026-11-08T04:25:28Z", "id": 128627099604},
         {"name": "wheel-content-parity", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:23:25Z", "started_at": "2026-11-08T04:23:25Z", "id": 128626260186},
         {"name": "zone-filter / Zone Filter (docs-only check)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:25:24Z", "started_at": "2026-11-08T04:25:24Z", "id": 128627105051},
-        {"name": "Undeclared Read Check (OMN-26424)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:39:05Z", "started_at": "2026-11-08T04:39:05Z", "id": 128699990390}
+        {"name": "Undeclared Read Check (OMN-26424)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:39:05Z", "started_at": "2026-11-08T04:39:05Z", "id": 128699990390},
+        {"name": "Sprint Closer Temporal Wiring", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:39:05Z", "started_at": "2026-11-08T04:39:05Z", "id": 9000000009}
       ]
     },
     {
       "pr": 5391,
       "sha": "7101e23cf733189b1ff5e1d20a85192a3cff366e",
-      "verdicts": {"pull_request:": {"exit": 1, "layers": [1, 2, 0], "report_sha256": "04fa31071362a48eb0db9e10cab66bb5e7e83a3906be5f9f8dbc47de20d81d84"}, "merge_group:": {"exit": 1, "layers": [1, 2, 0], "report_sha256": "53a4ff7a3f5debb31a83ae3175e001a877fae0a1c27eac85a5791a044bb07d5d"}, "push:dev": {"exit": 1, "layers": [1, 2, 0], "report_sha256": "aab5e05e28176d52ad449d9b42d9ca5dc96d1b80caf1c789f3041d139c5a3c5c"}},
+      "verdicts": {"pull_request:": {"exit": 1, "layers": [1, 2, 0], "report_sha256": "7697f7365c0eb6b9a61e431afab876df3158a5c5924fd435187210b924636e82"}, "merge_group:": {"exit": 1, "layers": [1, 2, 0], "report_sha256": "1f83a06938f333dabbbaa15185a2baf22b06dc9908f190a9aef9b6ca2b23f669"}, "push:dev": {"exit": 1, "layers": [1, 2, 0], "report_sha256": "e0671ac8d9f79903d44b2a2ea995fa6ed9150ac64c8390f82d4cae811e8a773b"}},
       "check_runs": [
         {"name": "Latest Core Smoke", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:39:44Z", "started_at": "2026-11-08T04:39:44Z", "id": 128699999011},
         {"name": "Installed Wheel Imports", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:39:44Z", "started_at": "2026-11-08T04:39:44Z", "id": 128699999110},
@@ -1458,6 +1478,7 @@
         {"name": "E2E Workflow Runner (inmemory bus)", "status": "completed", "conclusion": "skipped", "completed_at": "2026-11-08T04:41:19Z", "started_at": "2026-11-08T04:41:19Z", "id": 128630366006},
         {"name": "Ecosystem Integration Validation", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:39:55Z", "started_at": "2026-11-08T04:39:55Z", "id": 128630055483},
         {"name": "Effect Bypass Ratchet (OMN-24432)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:41:22Z", "started_at": "2026-11-08T04:41:22Z", "id": 128630366547},
+        {"name": "Overlay Root Read Ratchet (OMN-27463)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:41:22Z", "started_at": "2026-11-08T04:41:22Z", "id": 1286303665471},
         {"name": "Enable Auto-Merge", "status": "completed", "conclusion": "skipped", "completed_at": "2026-11-08T04:40:59Z", "started_at": "2026-11-08T04:40:59Z", "id": 128630299003},
         {"name": "Enforce validator-requirements.yaml (OMN-13291)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:40:10Z", "started_at": "2026-11-08T04:40:10Z", "id": 128630055621},
         {"name": "Event Chain Gate", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:41:59Z", "started_at": "2026-11-08T04:41:59Z", "id": 128630057166},
@@ -1560,13 +1581,14 @@
         {"name": "validate", "status": "completed", "conclusion": "skipped", "completed_at": "2026-11-08T04:40:52Z", "started_at": "2026-11-08T04:40:52Z", "id": 128630277378},
         {"name": "wheel-content-parity", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:40:06Z", "started_at": "2026-11-08T04:40:06Z", "id": 128630054798},
         {"name": "zone-filter / Zone Filter (docs-only check)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:41:19Z", "started_at": "2026-11-08T04:41:19Z", "id": 128630287848},
-        {"name": "Undeclared Read Check (OMN-26424)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:42:12Z", "started_at": "2026-11-08T04:42:12Z", "id": 128699990391}
+        {"name": "Undeclared Read Check (OMN-26424)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:42:12Z", "started_at": "2026-11-08T04:42:12Z", "id": 128699990391},
+        {"name": "Sprint Closer Temporal Wiring", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:42:12Z", "started_at": "2026-11-08T04:42:12Z", "id": 9000000010}
       ]
     },
     {
       "pr": 5392,
       "sha": "36ef6b9dd813cfdfd272f87ad177c8dee69e3ae3",
-      "verdicts": {"pull_request:": {"exit": 1, "layers": [1, 2, 0], "report_sha256": "110abe02df6150b146ebe79382f222ae81e5975ee1e395836ffc26ec12eb3e98"}, "merge_group:": {"exit": 1, "layers": [1, 2, 0], "report_sha256": "1082915079350478bb58fc1e0706d863ac4e0a8f1efbcf8a33a45dc8cfb93a3d"}, "push:dev": {"exit": 1, "layers": [1, 2, 0], "report_sha256": "a4006565ea43da6b9d2805c7c76b9960f57acf2fad0d7393a93dcb4455ef261a"}},
+      "verdicts": {"pull_request:": {"exit": 1, "layers": [1, 2, 0], "report_sha256": "380fd89a16c1721f2ca91a505142e1eb46a2ef709b2a82c871f1f62cfe003791"}, "merge_group:": {"exit": 1, "layers": [1, 2, 0], "report_sha256": "b441cfb822fc907f5793bc91d78aa04e73804b07b27d328040e043d250bf61e7"}, "push:dev": {"exit": 1, "layers": [1, 2, 0], "report_sha256": "c9d469942ab5052cd21dfc29bb655e23f62a81f4fb0f2b47e8aac64a7dff7d03"}},
       "check_runs": [
         {"name": "Latest Core Smoke", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:44:30Z", "started_at": "2026-11-08T04:44:30Z", "id": 128699999012},
         {"name": "Installed Wheel Imports", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:44:30Z", "started_at": "2026-11-08T04:44:30Z", "id": 128699999111},
@@ -1603,6 +1625,7 @@
         {"name": "E2E Workflow Runner (inmemory bus)", "status": "completed", "conclusion": "skipped", "completed_at": "2026-11-08T04:46:37Z", "started_at": "2026-11-08T04:46:37Z", "id": 128631410513},
         {"name": "Ecosystem Integration Validation", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:44:50Z", "started_at": "2026-11-08T04:44:50Z", "id": 128630984631},
         {"name": "Effect Bypass Ratchet (OMN-24432)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:47:00Z", "started_at": "2026-11-08T04:47:00Z", "id": 128631411123},
+        {"name": "Overlay Root Read Ratchet (OMN-27463)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:47:00Z", "started_at": "2026-11-08T04:47:00Z", "id": 1286314111231},
         {"name": "Enable Auto-Merge", "status": "completed", "conclusion": "skipped", "completed_at": "2026-11-08T04:46:20Z", "started_at": "2026-11-08T04:46:20Z", "id": 128631353883},
         {"name": "Enforce validator-requirements.yaml (OMN-13291)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:44:56Z", "started_at": "2026-11-08T04:44:56Z", "id": 128630984051},
         {"name": "Event Chain Gate", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:46:59Z", "started_at": "2026-11-08T04:46:59Z", "id": 128630986256},
@@ -1705,7 +1728,8 @@
         {"name": "validate", "status": "completed", "conclusion": "skipped", "completed_at": "2026-11-08T04:46:25Z", "started_at": "2026-11-08T04:46:25Z", "id": 128631369003},
         {"name": "wheel-content-parity", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:45:00Z", "started_at": "2026-11-08T04:45:00Z", "id": 128630984846},
         {"name": "zone-filter / Zone Filter (docs-only check)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:46:37Z", "started_at": "2026-11-08T04:46:37Z", "id": 128631351276},
-        {"name": "Undeclared Read Check (OMN-26424)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:48:11Z", "started_at": "2026-11-08T04:48:11Z", "id": 128699990392}
+        {"name": "Undeclared Read Check (OMN-26424)", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:48:11Z", "started_at": "2026-11-08T04:48:11Z", "id": 128699990392},
+        {"name": "Sprint Closer Temporal Wiring", "status": "completed", "conclusion": "success", "completed_at": "2026-11-08T04:48:11Z", "started_at": "2026-11-08T04:48:11Z", "id": 9000000011}
       ]
     }
   ]

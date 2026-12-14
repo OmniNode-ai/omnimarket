@@ -104,6 +104,16 @@ def test_an_added_undeclared_repository_variable_is_refused() -> None:
     ]
 
 
+def test_a_bare_if_expression_read_of_an_undeclared_variable_is_refused() -> None:
+    """ci.yml reads its flags as `if: vars.NAME == 'true'` with no `${{ }}`; that form is a read too."""
+    result = judge(
+        diff(".github/workflows/ci.yml", "        if: vars.UNDECLARED_FLAG == 'true'")
+    )
+    assert [(r.name, r.kind) for r in result.undeclared] == [
+        ("UNDECLARED_FLAG", EnumReadKind.REPO_VARIABLE)
+    ]
+
+
 def test_an_added_undeclared_build_argument_is_refused() -> None:
     result = judge(diff("docker/Dockerfile.runtime", "ARG UNDECLARED_ARG="))
     assert [(r.name, r.kind) for r in result.undeclared] == [
