@@ -155,6 +155,12 @@
           ]
         },
         {
+          "name": "Sprint Closer Temporal Wiring",
+          "note": [
+            "sprint-closer-temporal-wired — needs repo-evidence-preflight, if: always() (OMN-25487)"
+          ]
+        },
+        {
           "name": "Workflow Module Resolution",
           "note": [
             "workflow-module-refs — needs occ-preflight, no if:"
