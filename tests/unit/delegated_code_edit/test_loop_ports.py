@@ -540,6 +540,9 @@ def test_a_failed_in_process_retry_names_both_causes(
             )
         if retry_timeout:
             raise subprocess.TimeoutExpired(argv, 900)
+        run_dir = tmp_path / "state" / "runs" / run_id
+        run_dir.mkdir(parents=True)
+        _write_receipt(run_dir, {})
         return subprocess.CompletedProcess(
             argv,
             1,
@@ -854,7 +857,7 @@ def test_delegate_failure_keeps_the_head_and_tail_of_long_stderr(
             run_dir.mkdir(parents=True)
             _write_receipt(run_dir, {"failure_reason": "receipt failure"})
         return subprocess.CompletedProcess(
-            argv, 1, _envelope_line(run_id), stderr + " \n"
+            argv, 1, _envelope_line(run_id) if has_receipt else "", stderr + " \n"
         )
 
     reply = _ports(tmp_path, runner).delegate(_request(tree), "P", RESPONSE_CONTRACT, 1)
