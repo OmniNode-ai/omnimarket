@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 from datetime import UTC, datetime
 from hashlib import sha256
+from typing import cast
 from uuid import UUID
 
 import pytest
@@ -30,6 +31,9 @@ from omnimarket.nodes.node_workflow_gateway_effect.models.model_workflow_http im
 )
 from omnimarket.nodes.node_workflow_gateway_effect.models.model_workflow_store import (
     ModelWorkflowRow,
+)
+from omnimarket.nodes.node_workflow_gateway_effect.protocols.protocol_workflow_store import (
+    ProtocolWorkflowStore,
 )
 from tests.nodes.node_workflow_gateway_effect.fakes import SKILL_TOPIC
 
@@ -131,7 +135,9 @@ class _OneRowStore:
 
 
 async def _status_body(row: ModelWorkflowRow) -> dict[str, object]:
-    handler = HandlerWorkflowStatusRead(store=_OneRowStore(row))  # type: ignore[arg-type]
+    handler = HandlerWorkflowStatusRead(
+        store=cast(ProtocolWorkflowStore, _OneRowStore(row))
+    )
     caller = ModelWorkflowCaller(
         tenant_id=row.tenant_id, principal_id="p", authenticated_user_id="u"
     )
@@ -139,7 +145,7 @@ async def _status_body(row: ModelWorkflowRow) -> dict[str, object]:
         ModelWorkflowStatusCommand(caller=caller, workflow_id=str(row.workflow_id))
     )
     assert response.status_code == 200
-    return response.body
+    return dict(response.body)
 
 
 def test_receipt_of_a_completed_workflow_carries_the_split_and_the_cost_key() -> None:
