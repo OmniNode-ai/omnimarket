@@ -12,6 +12,9 @@ against (OMN-14534 / OMN-9263 precedent).
 
 from __future__ import annotations
 
+import hashlib
+import json
+from collections.abc import Mapping
 from typing import Any, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -31,6 +34,18 @@ MAX_CACHE_BREAKPOINTS = 4
 _CREDENTIAL_HEADERS = frozenset(
     {"authorization", "x-api-key", "api-key", "proxy-authorization", "cookie"}
 )
+
+
+def provider_payload_sha256(payload: Mapping[str, object]) -> str:
+    """Hash all provider-bound JSON, preserving nulls and order within lists."""
+    raw = json.dumps(
+        payload,
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
+        allow_nan=False,
+    )
+    return hashlib.sha256(raw.encode()).hexdigest()
 
 
 class ModelLlmDelegationCallRequest(BaseModel):
@@ -76,6 +91,12 @@ class ModelLlmDelegationCallRequest(BaseModel):
 
     prompt_hash: str
     """SHA-256 of prompt. Stored in events for correlation and deduplication."""
+
+    expected_payload_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    """Opt in to a pinned single request. Before sending, require a confirmed
+    served model and an exact digest of the assembled provider JSON, including
+    messages, tools, sampling options and response format.
+    """
 
     system_prompt: str = ""
     """Optional system message prepended to the chat-completions message set.

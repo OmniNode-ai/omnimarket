@@ -12,9 +12,6 @@ from __future__ import annotations
 
 import pytest
 
-from omnimarket.models.code_eval_trial import (
-    ModelScoreAnsweredMessage,
-)
 from omnimarket.models.enum_code_score import (
     EnumCodeScoreSource,
     EnumCodeScoreVerdict,
@@ -25,6 +22,7 @@ from omnimarket.nodes.node_code_eval_trial_reducer.handlers import (
 from tests.nodes.node_code_eval_trial_orchestrator.support import (
     Run,
     accepted_unit,
+    answered_score,
     pass_controls_only,
     run_message,
     settings,
@@ -54,7 +52,7 @@ def score(
     verdict=EnumCodeScoreVerdict.PASS,
     source=None,
 ):
-    return ModelScoreAnsweredMessage(
+    return answered_score(
         task_key=task,
         model_arm=arm,
         try_ordinal=ordinal,
