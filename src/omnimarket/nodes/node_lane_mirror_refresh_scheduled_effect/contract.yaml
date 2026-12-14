@@ -24,6 +24,7 @@ schedule:
   window_local: "06:30-08:00"
   timezone: "UTC"
   min_interval_hours: 20
+  receipts_table: "lane_mirror_receipts"
   retry:
     max_attempts: 5
     base_seconds: 60

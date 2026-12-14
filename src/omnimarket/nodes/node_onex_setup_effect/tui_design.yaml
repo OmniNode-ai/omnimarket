@@ -576,6 +576,7 @@ words:
   settings_store_unreachable: "onex CLI could not read the settings store. Run onex doctor to check the bus and the store, then try again."
   settings_bootstrap_unnamed: "onex CLI does not know the host's bootstrap file. Name it with --bootstrap-file or ONEX_BOOTSTRAP_FILE, or set bootstrap_file in the node_settings_store_provision_effect overlay."
   settings_bootstrap_unreadable: "onex CLI could not use the host's bootstrap file. Check that it is there, readable, and holds only binding names, then try again."
+  settings_seed_write_unconfirmed: "The store did not show the setting {overlay} within {seconds} seconds. The write was published and the store may still apply it. Run onex settings list to check, then run the seed again if it is missing."
   settings_seed_failed: "onex CLI could not seed the settings store. Run onex doctor to check the bus and the store, then run the seed again."
   settings_intake_missing: "The intake file has no value for {binding}. Add a {binding}= line to the intake file, then run the command again."
   settings_intake_unreadable: "onex CLI could not read the intake file you named. Check that it is there and readable, then try again."
@@ -707,7 +708,7 @@ words:
     Needs Docker running.
   # AC78
   docker_problem: "✗ {reason}"
-  docker_unavailable: "Docker isn't running. Start Docker, or get it at docker.com, then press s."
+  docker_unavailable: "Docker isn't running, so start Docker (or get it at docker.com) and press s."
   docker_permission: |-
     Docker refused access.
     Ask for access to Docker.
@@ -724,7 +725,8 @@ words:
   stack_docker_starting: "Starting Docker. This can take a minute."
   stack_docker_launch_failed: "Docker isn't responding, so start Docker Desktop, OrbStack or Colima and run onex stack start."
   docker_launch_failed: "Docker isn't responding, so start Docker Desktop, OrbStack or Colima and press s."
-  stack_docker_timeout: "Docker did not start within 2 minutes. Start Docker, then try again."
+  stack_docker_timeout: "Docker did not start within 10 minutes. Start Docker, then try again."
+  stack_docker_waiting: "Waiting for Docker ({seconds} s). It is ready when it answers."
   stack_no_compose: "Docker Compose is missing. Install it from https://docs.docker.com/compose/install/, then try again."
   stack_start_failed: "The stack did not start. Try again."
   stack_restart_failed: "The stack did not restart. Try again."

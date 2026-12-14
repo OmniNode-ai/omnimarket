@@ -15,6 +15,9 @@ from __future__ import annotations
 
 import argparse
 import sys
+from pathlib import Path
+
+import yaml
 
 from omnimarket.handlers.overlay_documents_reader import (
     load_node_contracts,
@@ -25,6 +28,7 @@ from omnimarket.nodes.node_undeclared_read_check_compute.handlers import (
     HandlerUndeclaredReadCheck,
 )
 from omnimarket.nodes.node_undeclared_read_check_compute.handlers.handler_undeclared_read_check import (
+    SCOPE_PREFIXES,
     node_directory,
 )
 from omnimarket.nodes.node_undeclared_read_check_compute.models import (
@@ -35,6 +39,102 @@ EXIT_OK = 0
 EXIT_REFUSED = 1
 EXIT_USAGE = 2
 EXIT_UNREAD = 3
+
+
+def _tree_files(repo_root: str) -> list[str]:
+    """Repository-relative paths of every file the check scopes, sorted."""
+    root = Path(repo_root)
+    found: set[str] = set()
+    for top in SCOPE_PREFIXES:
+        base = root / top
+        if base.is_dir():
+            found.update(
+                str(p.relative_to(root)) for p in base.rglob("*") if p.is_file()
+            )
+    found.update(
+        str(p.relative_to(root)) for p in root.glob("Dockerfile*") if p.is_file()
+    )
+    return sorted(found)
+
+
+def tree_diff(repo_root: str) -> str:
+    """One unified diff that adds every line of every scoped file, so the diff check judges the whole tree."""
+    parts: list[str] = []
+    for path in _tree_files(repo_root):
+        try:
+            lines = (Path(repo_root) / path).read_text().splitlines()
+        except (UnicodeDecodeError, OSError):
+            continue
+        if not lines:
+            continue
+        body = "".join(f"+{line}\n" for line in lines)
+        parts.append(
+            f"diff --git a/{path} b/{path}\n--- /dev/null\n+++ b/{path}\n@@ -0,0 +1,{len(lines)} @@\n{body}"
+        )
+    return "".join(parts)
+
+
+def _ceiling(path: str) -> int:
+    """The declared ceiling: how many undeclared reads the tree may still hold."""
+    document = yaml.safe_load(read_text_file(path))
+    value = (
+        document["ceiling"]["undeclared_reads"] if isinstance(document, dict) else None
+    )
+    if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+        raise ValueError(
+            f"{path}: ceiling.undeclared_reads must be a non-negative integer"
+        )
+    return value
+
+
+def tree_main(ceiling_path: str, repo_root: str, roots: list[str]) -> int:
+    """Judge the whole tree against the count ceiling of reads that are undeclared today (a count, not a list of exceptions)."""
+    diff_text = tree_diff(repo_root)
+    handler = HandlerUndeclaredReadCheck()
+    first = handler.handle(
+        ModelUndeclaredReadCheckRequest(diff_text=diff_text, overlay_documents={})
+    )
+    result = handler.handle(
+        ModelUndeclaredReadCheckRequest(
+            diff_text=diff_text,
+            overlay_documents=load_overlay_documents(roots),
+            contract_documents=load_node_contracts(
+                repo_root,
+                {
+                    node
+                    for read in first.reads
+                    if (node := node_directory(read.path)) is not None
+                },
+            ),
+        )
+    )
+    if not result.register_present and result.undeclared:
+        sys.stderr.write(
+            "undeclared-read-check: UNREAD, no declared_settings register was found under "
+            f"{roots or 'any overlay root (none given)'}\n"
+        )
+        return EXIT_UNREAD
+    ceiling = _ceiling(ceiling_path)
+    distinct = {(r.path, r.kind.value, r.name): r for r in result.undeclared}
+    count = len(distinct)
+    if count > ceiling:
+        for read in distinct.values():
+            sys.stderr.write(
+                f"undeclared-read-check: {read.path}:{read.line} reads {read.kind.value} {read.name}: no overlay or own node contract.yaml declares it\n"
+            )
+        sys.stderr.write(
+            f"undeclared-read-check: REFUSED, the tree holds {count} undeclared read(s), the ceiling is {ceiling}; declare the new read, the ceiling never rises\n"
+        )
+        return EXIT_REFUSED
+    if count < ceiling:
+        sys.stderr.write(
+            f"undeclared-read-check: STALE, the tree holds {count} undeclared read(s) and the ceiling is {ceiling}; lower ceiling.undeclared_reads to {count} (it only falls)\n"
+        )
+        return EXIT_REFUSED
+    sys.stdout.write(
+        f"undeclared-read-check: tree holds {count} undeclared read(s), at the ceiling\n"
+    )
+    return EXIT_OK
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -53,8 +153,15 @@ def main(argv: list[str] | None = None) -> int:
         default=".",
         help="the repository root holding the nodes whose contract.yaml may declare an env read",
     )
+    parser.add_argument(
+        "--tree-ceiling",
+        default="",
+        help="judge the whole tree against this count-ceiling yaml (ceiling.undeclared_reads) instead of a diff",
+    )
     args = parser.parse_args(argv)
     roots = [part for value in args.overlays_root for part in value.split(":") if part]
+    if args.tree_ceiling:
+        return tree_main(args.tree_ceiling, args.repo_root, roots)
     if args.diff_file == "-":
         diff_text = sys.stdin.read()
     else:
