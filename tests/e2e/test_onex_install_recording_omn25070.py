@@ -3,7 +3,8 @@
 """OMN-25070 AC35: one recorded run of the customer install, step by step.
 
 In an empty HOME the test runs the install line, ``onex``, ``onex update``,
-``onex uninstall --dry-run``, ``onex uninstall`` and the install line again,
+the onex TUI's ``/update`` command, ``onex uninstall --dry-run``,
+``onex uninstall`` and the install line again,
 and writes each step's argv, exit code, output and time to the JSON file named
 by ``ONEX_TEST_AC35_RESULT``. The "under 90 s" clause moved to 0.0.5, so the times
 are recorded and never asserted on.
@@ -12,9 +13,14 @@ Since amendment 8 every command but ``--version`` needs a sign-in, so a test
 sign-in is stored with the installed onex's own store after the first install,
 the way ``tests/ci/test_omninode_onex_install_sh_omn25070.py`` does it.
 
+The ``/update`` step starts the installed onex TUI headless (Textual's test
+driver, in the installed Python), types ``/update`` and presses Enter, answers
+"n" if it asks to update, and records every line the TUI wrote in answer.
+
 Failure modes each assertion catches: an install line that exits non-zero, an
 installed onex that cannot print its version, a test sign-in that could not be
-stored (every later step would then only show the refusal), a ``--dry-run``
+stored (every later step would then only show the refusal), a TUI whose
+``/update`` cannot start or writes no answer, a ``--dry-run``
 that removed onex, and a second install that fails after an uninstall. The
 result file is written before any assertion, so a red run still leaves its
 record.
@@ -72,6 +78,54 @@ StoreSignInSession(onex_home=Path(sys.argv[1])).save(
         access_expires_at=datetime.now(UTC) + timedelta(hours=1),
     )
 )
+"""
+
+
+# Types /update into the installed onex TUI, headless, and prints as JSON whether
+# it asked to update (answered "n", so nothing changes) and every line it wrote.
+_TUI_UPDATE = """
+import asyncio
+import json
+import sys
+
+from omnimarket.nodes.node_onex_setup_effect import cli_tui
+from omnimarket.nodes.node_onex_setup_effect.handlers.handler_onex_command import (
+    HandlerOnexCommand,
+)
+
+
+async def main():
+    app = cli_tui.OnexTui(runner=HandlerOnexCommand())
+    writes = []
+    original = app._write
+
+    def spy(renderable, *args, **kwargs):
+        writes.append(str(getattr(renderable, "plain", renderable)))
+        return original(renderable, *args, **kwargs)
+
+    app._write = spy
+    asked = False
+    async with app.run_test(size=(140, 45)) as pilot:
+        await pilot.pause(8.0)
+        before = len(writes)
+        for key in "/update":
+            await pilot.press({"/": "slash"}.get(key, key))
+        await pilot.press("enter")
+        for _ in range(240):
+            await pilot.pause(0.5)
+            if isinstance(app.screen, cli_tui.UpdateScreen):
+                asked = True
+                await pilot.press("n")
+                continue
+            running = [w for w in app.workers if w.group == "update" and not w.is_finished]
+            if len(writes) > before and not running:
+                break
+        answer = writes[before:]
+    print(json.dumps({"asked": asked, "wrote": answer}))
+    return 0 if len(answer) > 1 else 1
+
+
+sys.exit(asyncio.run(main()))
 """
 
 
@@ -168,7 +222,7 @@ def _install(url: str, env: dict[str, str], home: Path, name: str) -> dict[str, 
 @pytest.mark.e2e
 @pytest.mark.release_proof
 def test_install_recording_ac35(tmp_path: Path) -> None:
-    """Install, onex, update, dry-run uninstall, uninstall, install again."""
+    """Install, onex, update, /update, dry-run uninstall, uninstall, install again."""
     target = os.environ.get("ONEX_TEST_AC35_RESULT")
     if not target:
         pytest.skip(
@@ -206,6 +260,14 @@ def test_install_recording_ac35(tmp_path: Path) -> None:
     )
     steps.append(_step("onex", [str(onex)], env, cwd=home, timeout=120))
     steps.append(_step("onex_update", [str(onex), "update", "--yes"], env, cwd=home))
+    tui_update = _step(
+        "onex_tui_update",
+        [str(tool_python), "-c", _TUI_UPDATE],
+        env,
+        cwd=home,
+        timeout=300,
+    )
+    steps.append(tui_update)
     steps.append(
         _step(
             "onex_uninstall_dry_run",
@@ -239,6 +301,7 @@ def test_install_recording_ac35(tmp_path: Path) -> None:
     assert by_name["store_test_sign_in"]["returncode"] == 0, by_name[
         "store_test_sign_in"
     ]["stderr"]
+    assert tui_update["returncode"] == 0, (tui_update["stdout"], tui_update["stderr"])
     assert kept_by_dry_run, "onex uninstall --dry-run removed onex"
     assert by_name["install_again"]["returncode"] == 0, by_name["install_again"][
         "stderr"
