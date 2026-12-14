@@ -1503,13 +1503,18 @@ def _slow_job(
     spot: Callable[[], Static | None],
     *,
     chip: bool = True,
+    stoppable: bool = False,
 ) -> SlowJob:
     """The spinner and job chip of what runs on ``screen`` from now (AC27).
-    ``chip=False`` when the spot's own words already say what it waits on."""
+    ``chip=False`` when the spot's own words already say what it waits on;
+    ``stoppable`` when Esc stops it, which its chip then says (OMN-26611 AC2)."""
     design = tui_design()
+    words = _say(label)
+    if stoppable:
+        words = _say("job_stoppable", job=words)
     return SlowJob(
         screen,
-        _say(label),
+        words,
         spot=spot,
         frames=_spinner_frames(),
         frame_seconds=design.activity.frame_seconds,
@@ -1907,6 +1912,10 @@ class _TabbedScreen(ModalScreen[_ResultT]):
     #: The id of the line this tab shows its notes and outcomes in.
     NOTE: ClassVar[str] = ""
     _busy: bool = False
+    #: Whether Esc may stop the running action (a read or a test, never a save).
+    _stoppable: bool = False
+    #: The running action's worker, for Esc to stop.
+    _action: Worker[None] | None = None
 
     def on_resize(self) -> None:
         if self.query("#too-small"):
@@ -2030,8 +2039,16 @@ class _TabbedScreen(ModalScreen[_ResultT]):
         self._close()
 
     def _close(self) -> None:
-        """Esc or Cancel closes the tab, except while its action is running."""
+        """Esc or Cancel closes the tab. While a read or a test runs, Esc stops
+        it and the tab stays open; while a save runs, it keeps running."""
         if self._busy:
+            action = self._action
+            if self._stoppable and action is not None:
+                # Once stopped, a second Esc waits for it to unwind.
+                self._stoppable = False
+                action.cancel()
+                self._note(_say("action_stopped"), "warning")
+                return
             self._note(_say("still_working"), "warning")
             return
         self.dismiss(cast(_ResultT, None))
@@ -2096,21 +2113,34 @@ class _TabbedScreen(ModalScreen[_ResultT]):
         *,
         job: str = "job_working",
         spot: Callable[[], Static | None] | None = None,
+        stoppable: bool = False,
     ) -> None:
         """Run an action while the tab stays open, then show how it went and
         what is set up now (OMN-23413: only Esc closes a tab). With ``spot``,
         words that already say what runs, the spinner sits there alone: no
-        "working" note and no chip (operator 2026-12-05: one busy sign)."""
+        "working" note and no chip (operator 2026-12-05: one busy sign).
+        ``stoppable`` is for a read or a test: Esc stops it and the tab stays
+        open. A save is never stoppable: stopped part-way it could leave the
+        setup half written (OMN-26611 amendment 4)."""
         app = self.app
         if self._busy or not isinstance(app, OnexTui):
             return
         self._busy = True
+        self._stoppable = stoppable
         self._note("" if spot else _say("working_note"))
 
         async def go() -> None:
-            slow = _slow_job(self, job, spot or self._note_widget, chip=spot is None)
+            slow = _slow_job(
+                self,
+                job,
+                spot or self._note_widget,
+                chip=spot is None,
+                stoppable=stoppable,
+            )
             try:
                 outcome = await action(app)
+                # The action has ended; Esc must not stop the read that shows it.
+                self._stoppable = False
                 try:
                     self._selection = await app.load_selection()
                     self._show_selection()
@@ -2135,8 +2165,10 @@ class _TabbedScreen(ModalScreen[_ResultT]):
             finally:
                 slow.stop()
                 self._busy = False
+                self._stoppable = False
+                self._action = None
 
-        self.run_worker(go(), exclusive=True, group="tab-action")
+        self._action = self.run_worker(go(), exclusive=True, group="tab-action")
 
     _selection: ModelTuiSelection
 
@@ -3516,7 +3548,9 @@ class ProvidersScreen(_TabbedScreen[None]):
             return
         self._note(_say("testing_provider", provider=_label(provider)))
         self._run(
-            lambda app: app.test_provider(provider, every=True), job="job_testing"
+            lambda app: app.test_provider(provider, every=True),
+            job="job_testing",
+            stoppable=True,
         )
 
     def action_remove(self) -> None:
@@ -6924,7 +6958,9 @@ class ModelPickScreen(_TabbedScreen[None]):
             return
         provider, label = entry.provider, _label(entry.provider)
 
-        self._run(lambda app: app.test_models_of(provider), job="job_testing")
+        self._run(
+            lambda app: app.test_models_of(provider), job="job_testing", stoppable=True
+        )
         self._note(_say("model_testing", provider=label))
 
     @on(ModelTable.Chosen)
