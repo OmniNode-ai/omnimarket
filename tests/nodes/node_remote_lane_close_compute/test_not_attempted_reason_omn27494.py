@@ -97,3 +97,21 @@ def test_not_attempted_parity_every_regex_takes_the_same_reasons(
 
 def test_not_attempted_parity_admission_reason_list_names_it() -> None:
     assert "not-attempted:<why>" in admission.DELEGATION_REASONS
+
+
+def test_not_attempted_contract_focused_test_runs_on_the_hosted_runner() -> None:
+    """The hosted dod-verify skips ``local_done_gate`` items; the pytest check must carry the hosted scope."""
+    import pathlib
+
+    import yaml
+
+    contract = yaml.safe_load(
+        (pathlib.Path(__file__).parents[3] / "contracts" / "OMN-27494.yaml").read_text()
+    )
+    item = next(
+        i
+        for i in contract["dod_evidence"]
+        if i["id"] == "dod-omn27494-not-attempted-keeps-outcome"
+    )
+    assert item["execution_scope"] == "hosted_and_local"
+    assert item["checks"][0]["check_value"].startswith("uv run --frozen pytest ")
