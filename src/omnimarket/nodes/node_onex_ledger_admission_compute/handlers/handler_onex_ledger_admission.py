@@ -37,9 +37,10 @@ DELEGATION_REASONS = (
     "route-refused:<status>",
     "route-unavailable:<run id>",
     "read-only-lane",
+    "not-attempted:<why>",
 )
 DELEGATION_REASON_RE = re.compile(
-    r"no-text-or-code|read-only-lane|route-refused:[A-Za-z0-9._-]+|route-unavailable:[A-Za-z0-9._:-]+"
+    r"no-text-or-code|read-only-lane|not-attempted:[A-Za-z0-9._-]+|route-refused:[A-Za-z0-9._-]+|route-unavailable:[A-Za-z0-9._:-]+"
 )
 # The runner's own reason when a lane's final text has no valid DELEGATION line. It never closes a
 # lane as done: only with outcome=rejected-no-delegation, or failed for a lane that also failed.

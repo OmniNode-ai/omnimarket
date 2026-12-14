@@ -93,3 +93,12 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/unit/nodes/node_overlay_setting_set/test_setting_set_defect_scan_projection_limit.py -q -n 0 --no-cov
     cwd: .
+- id: dod-omn23331-projection-dsn-from-store
+  description: The projection read binding names its DSN variable from the settings store (delegation_eval_sources.read_dsn_env), a store with no record refuses naming that one key, the defect scan's projection reason carries the key (rows-read-projection-unconfigured:delegation_eval_sources.read_dsn_env), and the key is a declared setting of node_overlay_setting_set_effect.
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/unit/handlers/test_delegation_eval_read_binding_store_omn23331.py tests/unit/nodes/node_overlay_setting_set/test_setting_set_delegation_eval_read_dsn_env.py -q -n 0 --no-cov
+    cwd: .
