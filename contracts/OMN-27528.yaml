@@ -1,0 +1,41 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-27528"
+title: "A failed ledger point read names its cause, a read the bus limit ended counts as a slow open-claims read, and the friction tick budgets the page latency it measures"
+summary: >-
+  The ledger read command exits 1 for a refusal, its own bus time limit and an answer over the node's byte bound alike, and
+  the point read kept only the exit code, so the pool snapshot read lanes_unread read-command-exit-1 with no cause and the
+  friction rollup's smaller-page retry never saw the bound text. The point read now keeps the command's Error line, a read the
+  bus limit ended is a slow read the last good open claims cover, and the friction tick's page timeout and time budget fit the
+  measured 29 s to 48 s page.
+delivers: ["AC3"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn27528-read-cause-named"
+    statement: >-
+      A failed ledger point read carries the cause the read command printed, the pool snapshot treats a bus time limit as a slow
+      read, and the friction tick's budget covers the page latency measured on the Mac unit.
+    acceptance:
+      - id: "AC3"
+        statement: "AC3: a failed point read names its stderr cause and a bus time limit refusal is a timed out open-claims read -- falsifier: uv run pytest tests/unit/nodes/node_work_ledger_reader_effect/test_reader_request_deadline_omn26609.py tests/nodes/node_lane_host_pool_snapshot_effect/test_open_claims_lanes_source.py -q -k 'omn27528 or bus_limit or not_a_timeout' fails at the merge base and passes on the change"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn27528-read-cause"
+    description: >-
+      The focused tests feed a failing read command's stderr to the point read and hold that the cause stays on the answer's
+      error, that an answer over the bound reaches the friction tick's smaller-page retry, and that the open-claims source
+      raises the timed out error for a TimeoutError refusal and the plain source error for any other refusal. They fail at the
+      merge base, where the point read keeps only the exit code.
+    source: "manual"
+    binds_ac: ["AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_work_ledger_reader_effect/test_reader_request_deadline_omn26609.py tests/nodes/node_lane_host_pool_snapshot_effect/test_open_claims_lanes_source.py -q --no-cov -p no:randomly -k 'omn27528 or bus_limit or not_a_timeout'"
+        cwd: "."
