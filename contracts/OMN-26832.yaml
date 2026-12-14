@@ -5,6 +5,7 @@ schema_version: "1.0.0"
 ticket_id: OMN-26832
 title: "The lane work projection row for a workflow is read on the dev bus and proven by a golden chain test"
 summary: The projection writer folds the whole transition record the orchestrator publishes (the receipt nested under its receipt key), and a golden chain test walks the orchestrator's published records to projection rows.
+delivers: [AC1]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
