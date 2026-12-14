@@ -25,9 +25,9 @@ dod_evidence:
     description: >-
       The generated package, contract block, default-destructive class, determinism and generated-handler refusal cases.
     source: "manual"
-    execution_scope: "local_done_gate"
+    execution_scope: "hosted_and_local"
     checks:
-      - check_type: "test_passes"
+      - check_type: "command"
         check_value: "uv run --frozen pytest tests/unit/nodes/node_mcp_adapter_generate_compute -q --no-cov -n 0 -p no:randomly"
         cwd: "."
   - id: "dod-omn26808-integration-proof"
