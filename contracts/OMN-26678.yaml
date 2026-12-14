@@ -2,6 +2,7 @@ schema_version: 1.0.0
 ticket_id: OMN-26678
 title: The build-time delegation checks write their result where the runtime can write, and refuse by name when they cannot
 summary: The build delegation checks node (node_build_delegation_checks) takes its state root from the runtime's declared environment (ONEX_STATE_DIR, then ONEX_STATE_ROOT) and the overlay's relative history path, refuses a build by name when that root cannot be written (no PermissionError traceback), and records one result row per check on a writable root.
+delivers: [AC1, AC2]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
