@@ -74,7 +74,7 @@ class ModelPrincipalGrantAuditOverlay(_ModelOverlayDocument):
     script: NonBlank
     grants_file: NonBlank
     issuer_container: NonBlank
-    overlay_mount_target: NonBlank
+    overlay_source: NonBlank
     ledger_file: NonBlank
     role: NonBlank
     timeout_seconds: Annotated[int, Field(gt=0, strict=True)]

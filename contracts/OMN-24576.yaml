@@ -2,6 +2,8 @@ schema_version: 1.0.0
 ticket_id: OMN-24576
 title: Install the machine principal grant audit timer on the lab host
 summary: The machine principal grant audit of the dev lane's issuer was declared in the host drift record and in the automation liveness overlay and never installed, because no declared installer carried it. The marketplace now has a node that runs the existing audit from a timer tick, reading every path, container name, role and bound from its overlay, and the host installer registry declares the unit that installs it.
+delivers:
+- AC2
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -61,6 +63,15 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_host_installer_registry_units/test_principal_grant_audit_unit.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn-24576-ac2-model-keys
+  description: 'The overlay document model and the handler reader name the same eight keys, and a document with overlay_source loads through the model: the model held overlay_mount_target while the handler read overlay_source, so the lab host unit exited 3 with overlay_refused (OMN-24576 follow-up).'
+  source: manual
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_principal_grant_audit_effect/test_overlay.py::test_the_overlay_document_model_and_the_handler_read_the_same_keys tests/unit/models/test_node_overlay_documents_omn22478.py -q --no-cov -n 0 -p no:randomly
     cwd: .
 - id: dod-omn-24576-integration-proof
   description: The pushed head's tests ran on a lab host and exited 0. Hosted CI cannot reach the lab, so only the local Done gate runs this unbound check; the install and one tick on h201 are read there after merge.
