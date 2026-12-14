@@ -160,7 +160,7 @@ dod_evidence:
   - id: dod-omn20413-onex-module-run-quiet
     description: The module fallback of the onex launcher prints no runpy warning beside the command's output, so a stderr-merged read of models list stays valid JSON.
     source: manual
-    execution_scope: local_done_gate
+    execution_scope: hosted_and_local
     checks:
       - check_type: command
         check_value: env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/unit/handlers/test_onex_launcher_omn26961.py -q --no-cov -p no:randomly
