@@ -16,6 +16,11 @@ requirements:
   acceptance:
   - id: AC2
     statement: 'AC2: on a tab, any read or test that runs 0.4 seconds or more shows the busy chip (spinner, what it is doing, "esc cancel") within 0.4 seconds plus one frame, and Esc stops it: the chip goes, the note says it stopped, the onex run behind it ends, and the tab stays open; a save shows the busy chip without "esc cancel" and Esc lets it finish -- falsifier: uv run pytest -q tests/unit/nodes/node_onex_setup_effect/test_tab_esc_stops_omn26611.py (fails on dev, where the chip has no "esc cancel" and Esc says still working), with the busy chip''s timing in test_onex_tui_timing_omn26611.py -k busy_chip.'
+- id: req-omn26611-ac3
+  statement: The /model table shows within 1 second after start-up even when the provider takes 3 seconds, filled from the start-up read, and refreshes in the background (amendment 1).
+  acceptance:
+  - id: AC3
+    statement: 'AC3: the /model table shows within 1 second after start-up even when the provider takes 3 seconds, filled from the start-up read, and refreshes in the background -- falsifier: uv run pytest -q tests/unit/nodes/node_onex_setup_effect/test_model_tab_refreshes_omn26611.py, which fails if the table waits for the provider, or if a model the provider lists after start-up never appears without a key pressed (its control, with the tab''s refresh switched off, shows the new model never appears).'
 - id: req-omn26611-ac5
   statement: Before and after timings for the four tabs, measured on an Apple Silicon Mac with the branch build, are recorded on the ticket.
   acceptance:
@@ -53,6 +58,15 @@ dod_evidence:
     cwd: .
   - check_type: test_passes
     check_value: uv run pytest -q tests/unit/nodes/node_onex_setup_effect/test_onex_command_cancel.py -k cancelling_a_captured_run
+    cwd: .
+- id: dod-omn26611-ac3
+  description: 'AC3: the /model table opens within 1 second from the start-up read with a 3-second provider, then reads the setup again in the background and shows a model the provider listed after start-up, with no key pressed; the control switches the tab''s refresh off and the new model never appears.'
+  source: manual
+  binds_ac:
+  - AC3
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest -q tests/unit/nodes/node_onex_setup_effect/test_model_tab_refreshes_omn26611.py --no-cov
     cwd: .
 - id: dod-omn26611-ac5
   description: 'AC5: the AC1 timing test measures the shown and filled time of each tab, the after times
