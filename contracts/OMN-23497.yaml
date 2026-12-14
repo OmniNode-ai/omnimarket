@@ -92,7 +92,7 @@ dod_evidence:
   - AC1
   checks:
   - check_type: command
-    check_value: "! grep -q 'id: AC4' contracts/OMN-23497.yaml"
+    check_value: "! grep -q 'id: AC[4]' contracts/OMN-23497.yaml"
     cwd: .
   supersedes_ac_binding:
     - item: "dod-omn23497-optional-surface-tests"
