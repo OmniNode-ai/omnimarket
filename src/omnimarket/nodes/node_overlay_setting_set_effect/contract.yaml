@@ -677,6 +677,10 @@ config:
   group_prefix: node_overlay_setting_set_effect.live
   # The store's reply to a write is waited for this long; with none, the same write id is published again (the store applies it once).
   reply_timeout_s: 30
+  # OMN-27421: the seed's write waits this long for the store's table to show the record it published, polling at the
+  # interval below; a snapshot refresh can itself take up to read_max_window_s, so the ceiling is declared, not coded.
+  write_agree_wait_s: 240
+  write_agree_poll_s: 1
   # A write built on a revision another set had replaced is built again on what the store then holds, up to this many attempts.
   max_attempts: 5
 snapshot_read:

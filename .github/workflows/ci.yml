@@ -5016,7 +5016,7 @@ jobs:
       - name: Sync the environment
         run: uv sync --locked
       - name: The planted undeclared reads turn the check red
-        run: uv run pytest tests/test_undeclared_read_check.py -q --no-cov -p no:cacheprovider
+        run: uv run pytest tests/test_undeclared_read_check.py tests/test_undeclared_read_tree_ceiling.py -q --no-cov -p no:cacheprovider
       - name: This pull request adds no read of a setting that no overlay declares
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
@@ -5027,6 +5027,13 @@ jobs:
           git diff -U0 --no-color --no-renames "$base"...HEAD > change.diff
           uv run python -m omnimarket.nodes.node_undeclared_read_check_compute.runtime_undeclared_read_check \
             --diff-file change.diff \
+            --overlays-root "$OVERLAYS_CHECKOUT/$OVERLAYS_DOCUMENTS_DIR"
+      # OMN-26424: the whole tree against the count ceiling of the reads that are undeclared today. A count above the ceiling is
+      # refused (the ceiling never rises) and a count below it is refused too until the ceiling is lowered (it only falls).
+      - name: The tree holds no undeclared read beyond the count ceiling
+        run: |
+          uv run python -m omnimarket.nodes.node_undeclared_read_check_compute.runtime_undeclared_read_check \
+            --tree-ceiling .onex_ratchets/undeclared_read_ceiling.yaml \
             --overlays-root "$OVERLAYS_CHECKOUT/$OVERLAYS_DOCUMENTS_DIR"
       # OMN-24537: the overlay-before-code gate. A node contract declares the overlay rows it depends on
       # (metadata.declared_dependencies); omnibase_core's depends-on validator refuses the node when a declared row is
