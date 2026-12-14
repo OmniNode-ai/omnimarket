@@ -19,6 +19,10 @@ from zoneinfo import ZoneInfo
 import yaml
 from omnibase_infra.runtime.models.model_runtime_tick import ModelRuntimeTick
 
+from omnimarket.handlers.delegation_eval_read_binding import build_tenant_row_query
+from omnimarket.nodes.node_lane_mirror_refresh_scheduled_effect.handlers.handler_lane_receipt_projection_read import (
+    ProjectionLaneReceiptReader,
+)
 from omnimarket.nodes.node_lane_mirror_refresh_scheduled_effect.models.model_lane_refresh import (
     EnumReceiptState,
     EnumRefreshDecision,
@@ -30,6 +34,7 @@ from omnimarket.nodes.node_lane_mirror_refresh_scheduled_effect.models.model_lan
 from omnimarket.nodes.node_lane_mirror_refresh_scheduled_effect.models.model_lane_refresh_tick_request import (
     ModelLaneRefreshDecisionRequest,
 )
+from omnimarket.protocols.protocol_tenant_row_query import ProtocolTenantRowQuery
 
 _OK = (EnumReceiptState.GATED_OK, EnumReceiptState.NO_MOVE)
 
@@ -55,6 +60,7 @@ def load_schedule() -> ModelRefreshSchedule:
         retry_max_attempts=raw["retry"]["max_attempts"],
         retry_base_seconds=raw["retry"]["base_seconds"],
         retry_reasons=tuple(raw["retry"]["transient_reasons"]),
+        receipts_table=raw["receipts_table"],
     )
 
 
@@ -149,9 +155,14 @@ class HandlerLaneRefreshSchedule:
 DEFAULT_LANE_ID = "shared"
 
 
-def _unbound_receipts(lane_id: str) -> tuple[ModelLaneReceipt, ...]:
-    raise RuntimeError(
-        f"lane {lane_id}: no projection-route receipt reader is bound to the lane refresh tick"
+def _projection_receipts(lane_id: str) -> tuple[ModelLaneReceipt, ...]:
+    """The live binding: the tenant-bound read-only projection reader over the receipts table the contract names."""
+
+    def open_reader() -> ProtocolTenantRowQuery:
+        return build_tenant_row_query(None)
+
+    return ProjectionLaneReceiptReader(open_reader, load_schedule().receipts_table)(
+        lane_id
     )
 
 
@@ -166,7 +177,7 @@ class HandlerLaneRefreshTick:
         schedule: ModelRefreshSchedule | None = None,
     ) -> None:
         self._lane_id = lane_id
-        self._read = read_receipts or _unbound_receipts
+        self._read = read_receipts or _projection_receipts
         self._decider = HandlerLaneRefreshSchedule(schedule)
 
     def handle(self, request: ModelRuntimeTick) -> ModelLaneRefreshCommand | None:
