@@ -73,5 +73,32 @@ runtime_dispatch:
   on_demand:
     command: onex agent-message send | read | serve-mcp, which build the handlers in process and print their typed results
     owner: OmniNode Platform Team
+# The relay unit (runtime_agent_hub_relay, run by the host installer's agent-message-relay-systemd unit) reads these.
+# The four with an empty default are required: the run ends with exit 2 naming each one that is empty.
+env_dependencies:
+  ONEX_AGENT_HUB_URL:
+    required: true
+    default: ""
+    description: "The Agent Hub on this host; loopback only, for example http://127.0.0.1:18790."
+  ONEX_AGENT_HUB_TOKEN_FILE:
+    required: true
+    default: ""
+    description: "Path of the hub's token file; read, never printed."
+  ONEX_AGENT_HUB_BUS_TO:
+    required: true
+    default: ""
+    description: "The lane the room's messages go to on the agent message topic."
+  ONEX_AGENT_HUB_THREAD:
+    required: true
+    default: ""
+    description: "The relay's conversation on the topic."
+  ONEX_AGENT_HUB_INTERVAL:
+    required: false
+    default: "5"
+    description: "Seconds between relay passes."
+  ONEX_AGENT_MESSAGE_BUS_LANE:
+    required: false
+    default: "dev"
+    description: "The bus lane the relay sends and reads on."
 metadata:
   transport_type: local

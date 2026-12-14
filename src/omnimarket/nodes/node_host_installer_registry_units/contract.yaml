@@ -740,7 +740,7 @@ units:
       request_field: project_path
       requires: clean git checkout that carries entry_file
     environment:
-      ONEX_LEDGER_BUS_READ_COMMAND: "{registry_root}/omnibase_infra/.venv/bin/python -m omnibase_core.cli.cli_commands ledger query --stdin"
+      ONEX_LEDGER_BUS_READ_COMMAND: "{registry_root}/.onex-dispatch-venv/bin/python -m omnibase_core.cli.cli_commands ledger query --stdin"
       # The onex in that venv hides its internal command groups, `ledger` among them, unless this is on (OMN-26578).
       ONEX_CLI_SHOW_ALL_COMMANDS: "1"
       ONEX_WORKSPACE_CONFIG_ROOT: "{workspace_config_root}"
@@ -778,12 +778,16 @@ units:
       - ONEX_SKILL_OVERLAY_ROOTS
     # OMN-23323: an overlay root is never a worktree; the installer refuses one, in a default or an override.
     environment_refuse_worktree_paths: [ONEX_SKILL_OVERLAY_ROOTS]
+    # OMN-26412: the tick reads MSG rows through this command. The unit once declared the interpreter of a venv a lab host does not
+    # provision (omnibase_infra/.venv on a lab host), and ran 1405 ticks in 24 h to exit 1. An install refuses while the first word is not an
+    # executable file on the host, so the unit fails once, at install, naming the variable.
+    executable_environment: [ONEX_LEDGER_BUS_READ_COMMAND]
     environment:
       # OMN-26424: the lanes this tick places run the commit checks, among them the undeclared-read check, which reads the
       # declared_settings register under these roots and answers UNREAD (exit 3) without them. The clone is the one the
       # host's own lab_hosts row declares ({overlays_root}), so no host's path is written here.
       ONEX_SKILL_OVERLAY_ROOTS: "{overlays_root}"
-      ONEX_LEDGER_BUS_READ_COMMAND: "{registry_root}/omnibase_infra/.venv/bin/python -m omnibase_core.cli.cli_commands ledger query --stdin"
+      ONEX_LEDGER_BUS_READ_COMMAND: "{registry_root}/.onex-dispatch-venv/bin/python -m omnibase_core.cli.cli_commands ledger query --stdin"
       # The onex in that venv hides its internal command groups, `ledger` among them, unless this is on (OMN-26578).
       ONEX_CLI_SHOW_ALL_COMMANDS: "1"
       ONEX_WORKSPACE_CONFIG_ROOT: "{workspace_config_root}"
@@ -2399,6 +2403,10 @@ units:
       description: every 60 s and at load
     # A pass reads the advertisements, the lane claims and the far token pools at once and ends in under 50 s (the longest read is the bound).
     run_timeout_s: 50
+    # Not Background (OMN-23664, as OMN-22699). Measured 2026-12-13 on the launching Mac at load 13 to 30 on 24 cores: the interpreter
+    # imported the snapshot module in 33 to 35 s as this unit's tick under the Background clamp (user time 2 s; the rest is waiting on
+    # I/O) and in 7 s in the foreground, so the 50 s run limit killed every pass before its first read and nothing was written.
+    process_type: Standard
     registry_project: omnimarket
     tick_no_sync: true
     interpreter_candidates:
@@ -2839,6 +2847,42 @@ units:
     environment_file: .config/onex/merged-change-runner-read.env
     evidence_file: .local/state/omni/temporal-worker/last-run.json
     state_directory: .onex_state/temporal-worker
+  # The Agent Hub relay (OMN-26583): one long-running service joins the loopback Agent Hub room to the agent message topic
+  # (`onex agent-message relay-agent-hub --interval`), restarted after RestartSec on failure so a broker that is down at start
+  # is retried. The pilot ran as a bounded hand command that ended and left the topic quiet; this unit is the declared owner.
+  # The hub address, token file, peer lane, thread and the registered relay sender (ONEX_LANE) are host-owned and live in the
+  # environment file with the dev lane login; a missing file or variable ends the run with exit 2 naming it, never a silent idle.
+  agent-message-relay-systemd:
+    platform: systemd
+    kind: registry_module_tick
+    service_type: simple
+    label: onex-agent-message-relay
+    template: templates/onex-registry-module-tick.service.tmpl
+    timer_template: templates/onex-registry-module-tick.timer.tmpl
+    schedule:
+      start_interval: 60
+      run_timeout_s: 2592000
+      run_at_load: true
+      description: at load and within 60 s of any exit
+    registry_project: omnimarket
+    tick_no_sync: true
+    interpreter_candidates:
+      - /usr/bin/python3.12
+      - /usr/bin/python3.13
+      - /usr/local/bin/python3.13
+    module: omnimarket.nodes.node_agent_message_client_effect.runtime_agent_hub_relay
+    entry_file: src/omnimarket/nodes/node_agent_message_client_effect/runtime_agent_hub_relay.py
+    probe_argv: ["--probe"]
+    project_path_override:
+      request_field: project_path
+      requires: clean git checkout that carries entry_file
+    environment:
+      OMNIBASE_PATH: "{registry_root}"
+      ONEX_WORKSPACE_CONFIG_ROOT: "{workspace_config_root}"
+      ONEX_AGENT_MESSAGE_BUS_LANE: dev
+    environment_file: .config/onex/agent-message-relay.env
+    evidence_file: .local/state/omni/agent-message-relay/last-run.json
+    state_directory: .onex_state/agent-message-relay
   # The machine principal grant audit of the dev lane's issuer (OMN-21622), a systemd timer in place of the never-installed hand unit.
   # The audit script, grants file, issuer container and role come from the node's overlay, never from this unit.
   principal-grant-audit-systemd:

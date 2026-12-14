@@ -95,7 +95,6 @@ from omnimarket.models.delegation.wire.model_routing_decision import (
 )
 from omnimarket.models.delegation.wire.model_token_limits import (
     DELEGATION_DEFAULT_MAX_TOKENS,
-    DELEGATION_MAX_TOKENS_HARD_LIMIT,
 )
 
 
@@ -198,7 +197,6 @@ def parse_delegation_config_yaml(yaml_text: str) -> ModelDelegationConfig:
 
 __all__: list[str] = [
     "DELEGATION_DEFAULT_MAX_TOKENS",
-    "DELEGATION_MAX_TOKENS_HARD_LIMIT",
     "MAX_WORDS_PER_SENTENCE_RE",
     "SUPPORTED_ACCEPTANCE_CRITERIA",
     "TASK_DELEGATED_TOPIC_V1",

@@ -684,6 +684,15 @@ class HandlerRegistryUnits:
                     raise ValueError(
                         f"{name} is unset: supply the unit's declared request input or export it before installing"
                     )
+            # OMN-26412: a command the unit's tick runs names an interpreter this host must hold; refuse the install
+            # once, here, and not at every tick.
+            for name in unit.get("executable_environment") or []:
+                value = filled.get(str(name), "")
+                if not read_command_executable(value):
+                    raise ValueError(
+                        f"{name} {value!r}: its first word is not an executable file on this host; "
+                        "provision that interpreter or declare another before installing"
+                    )
         return filled
 
     @staticmethod
