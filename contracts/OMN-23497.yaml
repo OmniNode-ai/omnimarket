@@ -92,7 +92,7 @@ dod_evidence:
   - AC1
   checks:
   - check_type: command
-    check_value: "grep -q 'retired_by: .q-aw7746-2015cryn' contracts/OMN-23497.yaml && uv run --frozen pytest tests/nodes/node_secret_reading_effect/test_secret_reading_optional_surface.py -k status_row -q --no-cov -n 0 -p no:randomly"
+    check_value: "grep -q 'retired_by: .q-aw7746-2015cryn' contracts/OMN-23497.yaml && uv run pytest tests/nodes/node_secret_reading_effect/test_secret_reading_optional_surface.py -k status_row -q --no-cov -n 0 -p no:randomly"
     cwd: .
   supersedes_ac_binding:
     - item: "dod-omn23497-optional-surface-tests"
