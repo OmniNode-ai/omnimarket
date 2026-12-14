@@ -46,7 +46,7 @@ dod_evidence:
         check_value: uv run --frozen pytest tests/nodes/node_lane_mirror_refresh_scheduled_effect/test_lane_receipt_projection_read.py -q --no-cov -n 0 -p no:randomly
         cwd: .
   - id: dod-omn17541-window-first-live-binding
-    description: 'The tick reads no receipts outside the contract window, the live reader opens over the projection read binding and never the delegation eval reader, and a runtime with no such binding refuses at registration.'
+    description: 'The tick reads no receipts outside the contract window, the live reader opens over the projection read binding and never the delegation eval reader, and a runtime with no such binding still registers and fails typed at read time inside the window.'
     source: manual
     binds_ac: [AC7]
     checks:

@@ -191,15 +191,7 @@ class HandlerLaneRefreshTick:
         schedule: ModelRefreshSchedule | None = None,
     ) -> None:
         self._lane_id = lane_id
-        if read_receipts is None:
-            # Refuse at registration a live binding that cannot open, instead of failing per tick.
-            if resolve_projection_read_binding() is None:
-                raise LaneReceiptBindingError(
-                    "lane refresh: this runtime has no projection read binding "
-                    "(OMNIMARKET_PROJECTION_READ_BINDING_OVERLAY or a runtime projection overlay)"
-                )
-            read_receipts = _projection_receipts
-        self._read = read_receipts
+        self._read = read_receipts or _projection_receipts
         self._schedule = schedule or load_schedule()
         self._decider = HandlerLaneRefreshSchedule(self._schedule)
 

@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""The tick checks its window before reading, binds the read to the projection read binding, and refuses at registration (OMN-17541)."""
+"""The tick checks its window before reading, binds the read to the projection read binding, and fails typed at read time without a binding (OMN-17541)."""
 
 from __future__ import annotations
 
@@ -11,6 +11,9 @@ import pytest
 from omnibase_infra.runtime.models.model_runtime_tick import ModelRuntimeTick
 from pydantic import SecretStr
 
+from omnimarket.nodes.node_lane_mirror_refresh_scheduled_effect.adapters.projection_lane_receipt_reader import (
+    LaneReceiptReadError,
+)
 from omnimarket.nodes.node_lane_mirror_refresh_scheduled_effect.handlers import (
     handler_lane_refresh_schedule as mod,
 )
@@ -82,9 +85,14 @@ def test_the_live_reader_opens_over_the_projection_read_binding(
     assert type(reader).__name__ == "PostgresReadDatabaseAdapter"
 
 
-def test_registration_refuses_a_live_binding_that_cannot_open(
+def test_construction_succeeds_and_a_read_in_the_window_fails_typed_without_a_binding(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(mod, "resolve_projection_read_binding", lambda: None)
-    with pytest.raises(mod.LaneReceiptBindingError, match="projection read binding"):
-        mod.HandlerLaneRefreshTick()
+    handler = mod.HandlerLaneRefreshTick()
+    assert handler.handle(tick(DAY.replace(hour=12))) is None
+    with pytest.raises(
+        LaneReceiptReadError, match="unopenable-LaneReceiptBindingError"
+    ) as raised:
+        handler.handle(tick(DAY.replace(hour=6, minute=40)))
+    assert isinstance(raised.value.__cause__, mod.LaneReceiptBindingError)
