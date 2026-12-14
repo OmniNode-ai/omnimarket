@@ -28,7 +28,8 @@ THE ROLLBACK. Set back to ``file``, the serve fences, drains, writes the rows th
 file judge its sequence back, makes the file writable and removes the watermark; then the file judge is back.
 
 CONFIGURATION, fail-fast: ``OMNINODE_INTERNAL_DB_URL``, or ``ONEX_WORK_LEDGER_DB_ENV_FILE`` naming a
-KEY=VALUE file (read, never sourced) that holds it. The DSN is never printed.
+KEY=VALUE file (read, never sourced) that holds it, or, on a ledger the database owns, the file the
+handover recorded beside it. The DSN is never printed.
 """
 
 from __future__ import annotations
@@ -43,6 +44,7 @@ import re
 import time
 from collections.abc import Awaitable, Callable, Coroutine, Mapping
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 from typing import Any, Protocol
 from uuid import UUID
@@ -66,6 +68,7 @@ from omnimarket.nodes.node_work_ledger_append_effect.adapters.ledger_export impo
     PostgresExportRows,
     ProtocolExportRows,
     read_export_watermark,
+    recorded_db_env_file,
 )
 from omnimarket.nodes.node_work_ledger_append_effect.protocols.bus_ledger_store import (
     LedgerStoreUnavailableError,
@@ -120,12 +123,16 @@ def load_serve_mode(
         return ModelWorkLedgerServeModeOverlay()
 
 
-def resolve_db_url(environ: Mapping[str, str] | None = None) -> str:
+def resolve_db_url(
+    environ: Mapping[str, str] | None = None, *, ledger: Path | None = None
+) -> str:
     env = os.environ if environ is None else environ
     direct = env.get(DB_URL_ENV, "").strip()
     if direct:
         return direct
     named = env.get(DB_ENV_FILE_ENV, "").strip()
+    if not named and ledger is not None:
+        named = recorded_db_env_file(ledger)
     if not named:
         raise WorkLedgerDbConfigError(
             f"neither {DB_URL_ENV} nor {DB_ENV_FILE_ENV} is set: the serve has no database (no default)"
@@ -536,7 +543,7 @@ class ServeModeFollower:
 
         if self._store is None:
             store = PostgresLedgerStore(
-                resolve_db_url(self._environ),
+                resolve_db_url(self._environ, ledger=self._ledger),
                 latest_row_types=projection_latest_row_types(),
                 window_hours=window_hours,
             )
@@ -551,7 +558,7 @@ class ServeModeFollower:
         if self._ledger is None:
             raise WorkLedgerDbConfigError("the serve follows no ledger file")
         rows = self._export_rows or PostgresExportRows(
-            resolve_db_url(self._environ), connect=_connect
+            resolve_db_url(self._environ, ledger=self._ledger), connect=_connect
         )
         return LedgerExporter(rows, self._ledger)
 
@@ -596,6 +603,7 @@ class ServeModeFollower:
             wanted.append_mode is EnumLedgerAppendMode.BUS
             and current is EnumLedgerAppendMode.FILE
         ):
+            env = os.environ if self._environ is None else self._environ
             try:
                 store = self._bind(wanted.judge_window_hours)
                 exporter = self._exporter()
@@ -606,7 +614,9 @@ class ServeModeFollower:
                 handover_check=handover_check(
                     store, wait_seconds=self._handover_wait_s
                 ),
-                commit=exporter.take_over,
+                commit=partial(
+                    exporter.take_over, db_env_file=env.get(DB_ENV_FILE_ENV, "").strip()
+                ),
             )
             return (
                 f"flip to database: flipped={flip.flipped} mode={flip.mode} "

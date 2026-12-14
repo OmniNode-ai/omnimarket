@@ -232,7 +232,7 @@ def test_a_refused_handover_leaves_the_file_writable_and_unmarked(host: _Host) -
 def test_a_handover_whose_mark_cannot_be_written_stays_on_the_file(
     host: _Host, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def broken(self: LedgerExporter, seq: int) -> None:
+    def broken(self: LedgerExporter, seq: int, **_: str) -> None:
         raise OSError("disk full")
 
     monkeypatch.setattr(LedgerExporter, "take_over", broken)
@@ -356,6 +356,27 @@ def test_a_setting_that_goes_missing_keeps_the_database(host: _Host) -> None:
 
     assert host.serve.mode is EnumLedgerAppendMode.BUS
     assert read_export_watermark(host.ledger) == 1
+
+
+def test_a_unit_rendered_again_without_the_database_still_finds_it(
+    host: _Host, tmp_path: Path
+) -> None:
+    """The drift fix re-rendered the ledger host's unit on 2026-12-14; a setting it drops is on disk."""
+    held = tmp_path / "db.env"
+    held.write_text("OMNINODE_INTERNAL_DB_URL=postgresql://scratch@localhost/x\n")
+    host.follower._environ = {
+        **(host.follower._environ or {}),
+        "ONEX_WORK_LEDGER_DB_ENV_FILE": str(held),
+    }
+    _flipped(host)
+
+    found = database_flip.resolve_db_url({}, ledger=host.ledger)
+
+    assert found == "postgresql://scratch@localhost/x"
+    host.set_mode("file")
+    assert "restored=True" in host.follower.apply_once()
+    with pytest.raises(database_flip.WorkLedgerDbConfigError):
+        database_flip.resolve_db_url({}, ledger=host.ledger)
 
 
 def test_a_rollback_with_the_database_down_is_refused(host: _Host) -> None:

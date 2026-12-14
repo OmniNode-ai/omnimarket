@@ -46,6 +46,8 @@ import click
 LOCK_DIRNAME = ".ledger_locks"
 LOCK_SUFFIX = ".flock"
 WATERMARK_SUFFIX = ".export-seq"
+# Beside the watermark: the path of the KEY=VALUE file that names the database, never its value.
+DB_RECORD_SUFFIX = ".export-db"
 EXPORT_MODE = 0o400
 WRITABLE_MODE = 0o644
 PAGE_ROWS = 5000
@@ -104,6 +106,19 @@ def _split_rows(text: str) -> tuple[str, list[str]]:
         return text, []
     ends = [*starts[1:], len(text)]
     return text[: starts[0]], [text[a:b] for a, b in zip(starts, ends, strict=True)]
+
+
+def export_db_record_path(ledger: Path) -> Path:
+    target = ledger.resolve()
+    return target.with_name(target.name + DB_RECORD_SUFFIX)
+
+
+def recorded_db_env_file(ledger: Path) -> str:
+    """The env file the handover recorded for this ledger's database, or empty."""
+    try:
+        return export_db_record_path(ledger).read_text(encoding="utf-8").strip()
+    except FileNotFoundError:
+        return ""
 
 
 def read_export_watermark(ledger: Path) -> int | None:
@@ -230,9 +245,12 @@ class LedgerExporter:
         with self._locked() as held:
             return self._append_page(EXPORT_MODE) if held else 0
 
-    def take_over(self, fence_seq: int) -> None:
+    def take_over(self, fence_seq: int, *, db_env_file: str = "") -> None:
         """Make the database the authority on disk: the file read-only, then the watermark at ``fence_seq``.
 
+        ``db_env_file``, the path the serve read the database's address from, is recorded beside the file:
+        a unit rendered again without it would leave a serve that can take no row (the host's drift fix
+        rendered the ledger host's unit again on 2026-12-14).
         The caller holds the serve's fence and has checked that the file's last row is the row at
         ``fence_seq``. The watermark goes last, because its presence is the authority."""
         with self._locked() as held:
@@ -241,6 +259,10 @@ class LedgerExporter:
                     f"the ledger lock was busy for {self._lock_wait_s:g}s"
                 )
             os.chmod(self.target, EXPORT_MODE)
+            if db_env_file:
+                _write_atomic(
+                    export_db_record_path(self._ledger), f"{db_env_file}\n", 0o600
+                )
             self.init_watermark(fence_seq)
 
     def hand_back(self) -> int:
@@ -266,6 +288,7 @@ class LedgerExporter:
             self._write_seq_cache(head)
             os.chmod(self.target, WRITABLE_MODE)
             self.watermark_path.unlink()
+            export_db_record_path(self._ledger).unlink(missing_ok=True)
             return written
 
     def _append_page(self, mode: int) -> int:
@@ -375,9 +398,11 @@ __all__: list[str] = [
     "LedgerExporter",
     "PostgresExportRows",
     "ProtocolExportRows",
+    "export_db_record_path",
     "export_watermark_path",
     "ledger_lock_path",
     "read_export_watermark",
+    "recorded_db_env_file",
     "write_export_watermark",
 ]
 
@@ -410,7 +435,9 @@ def export_command(ledger: Path, interval_s: float, once: bool) -> None:
     )
     log = logging.getLogger("omnimarket.work_ledger_export")
     try:
-        exporter = LedgerExporter(PostgresExportRows(resolve_db_url()), ledger)
+        exporter = LedgerExporter(
+            PostgresExportRows(resolve_db_url(ledger=ledger)), ledger
+        )
     except WorkLedgerDbConfigError as exc:
         click.echo(f"export: {exc}", err=True)
         sys.exit(78)
