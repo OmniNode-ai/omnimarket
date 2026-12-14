@@ -2,6 +2,7 @@ schema_version: 1.0.0
 ticket_id: OMN-26768
 title: The hourly secret reading unit reads the host's own overlay document
 summary: "The registry unit for the hourly secret reading pins ONEX_SECRET_READING_OVERLAY_ID to node_secret_reading_effect_<ledger host>, filled from the install's ledger host name, so the pool host reads its own document and not the default one (the join J5 document of the operator's Mac). The install is refused without a ledger host name."
+delivers: [AC1]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -32,11 +33,9 @@ dod_evidence:
     check_value: uv run --frozen pytest tests/nodes/node_host_installer_registry_units/test_secret_reading_unit.py -q --no-cov -p no:randomly
     cwd: .
 - id: dod-omn26768-integration-proof
-  description: The runtime half is read from the ledger after the declared install on the pool host; hosted CI cannot reach it.
+  description: On a lab host, at the pushed sha, the secret reading unit tests pass outside the lane's own tree. It binds no acceptance criterion; AC2 is read from the ledger after the install and stays unbound.
   source: manual
   execution_scope: local_done_gate
-  binds_ac:
-  - AC2
   checks:
   - check_type: command
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26768 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_host_installer_registry_units/test_secret_reading_unit.py -q --no-cov -n 0 -p no:randomly
