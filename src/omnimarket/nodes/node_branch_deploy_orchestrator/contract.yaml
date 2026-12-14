@@ -143,6 +143,13 @@ broker_acl_grants:
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.host-install-step.v1, operation: DESCRIBE}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.branch-deploy-completed.v1, operation: WRITE}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.branch-deploy-completed.v1, operation: DESCRIBE}
+  # The lane-side entry (OMN-24027): the lane principal writes the request and reads the terminal event of its own deploy.
+  - principal: "${ONEX_ACL_BRANCH_DEPLOY_CALLER_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.branch-deploy-requested.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.branch-deploy-requested.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.branch-deploy-completed.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.branch-deploy-completed.v1, operation: DESCRIBE}
 state_io:
   database: "omnibase_infra"
   table: "branch_deploy_state"
