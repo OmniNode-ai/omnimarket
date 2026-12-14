@@ -27,6 +27,14 @@ dod_evidence:
       - check_type: command
         check_value: 'env -u PYTHONPATH OMNIBASE_PATH="$OMNI_HOME" ONEX_SKILL_OVERLAY_ROOTS="$OMNI_HOME/.onex_state/installed-units/lab-test-harness/overlays-aee1df8" "$OMNI_HOME/.onex_state/installed-units/lab-test-harness/omnimarket/.venv/bin/python" -m omnimarket.nodes.node_lab_test_harness_effect read'
         cwd: .
+  - id: dod-omn27500-ac2-contract-binding
+    description: "AC2: the hosted proxy for the lab read. The contract declares the live AC2, delivers only AC2 and binds it to the harness read item, with no drift from the ticket's criteria. The test fails at the merge base, whose contract binds an AC3 the ticket never carried. The WORKING reading itself is the local Done gate's, run by the item above."
+    source: manual
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/ci/test_omn27500_contract_binds_live_criteria.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
   - id: dod-omn27500-integration-proof
     description: On a lab host, at the pushed sha, the units-key setter tests pass outside the lane's own tree. It binds no acceptance criterion.
     source: manual
