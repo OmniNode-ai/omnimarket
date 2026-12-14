@@ -194,3 +194,16 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/nodes/node_lab_placement_compute/test_repo_toolchain_requirement_omn20266.py -q --no-cov -n 0 -p no:randomly"
         cwd: "${OMNI_HOME}/omnimarket"
+  - id: "dod-omn20266-host-capability-declares-callers"
+    description: >-
+      The host capability compute node declares runtime_dispatch.callers (the lane toolchain and lane reader provisioners and the lane
+      host pool snapshot, each a file that exists and names the node), and the repository's trigger declaration check finds no finding
+      over its contract. The repair-kind change to its lane toolchain table puts the node in the check's changed set, which refuses a
+      contract that names no trigger. Hosted check with no broker or lab access; it proves the declaration only, not the toolchain
+      need. The test fails at the merge base, where the contract declares no trigger.
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/nodes/node_trigger_declaration_check_effect/test_host_capability_trigger_omn20266.py -q --no-cov -n 0 -p no:randomly"
+        cwd: "${OMNI_HOME}/omnimarket"
