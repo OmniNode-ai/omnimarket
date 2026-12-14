@@ -1,0 +1,56 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-27596"
+title: "The delegated code-edit loop asks every onex delegate call for --json and takes the run id only from the receipt envelope"
+summary: >-
+  The delegated code-edit loop ran onex delegate in its default human form, where stdout is the model's answer and the
+  run id is printed nowhere a program can read. A successful pinned run was reported as having printed no run id, no edit
+  was applied and no tokens were counted. The loop now asks for --json on every delegate call, takes the run id only from
+  the outer receipt envelope (or from the CLI's own artifacts line naming this state root when no envelope was printed),
+  requires a canonical UUID before it builds a path, and requires receipt.json to name the same run and correlation.
+delivers: ["AC1", "AC2", "AC3", "AC4", "AC5"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn27596-delegate-json-receipt"
+    statement: >-
+      A turn of the delegated code-edit loop is attributed to a run only when the run id comes from the delegate's own
+      machine-readable envelope and the receipt on disk names that run.
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: every delegate argv the loop builds, including the deployed-lane retry and the in-process fallback, carries --json -- falsifier: uv run pytest tests/unit/delegated_code_edit/test_loop_ports.py -q -k json, red on the current loop_ports.py"
+      - id: "AC2"
+        statement: "AC2: a successful pinned turn against a fake delegate that answers differently with and without --json applies its actions and counts that turn's tokens from its receipt -- falsifier: uv run pytest tests/unit/delegated_code_edit/test_loop_ports.py -q -k pinned, red on the current loop_ports.py"
+      - id: "AC3"
+        statement: "AC3: a run id that is absent, malformed, path-like, taken from the model's inner JSON or from an unrelated JSON line is never accepted, and a pinned turn raises the pin violation -- falsifier: uv run pytest tests/unit/delegated_code_edit/test_loop_ports.py -q -k run_id, red on the current loop_ports.py"
+      - id: "AC4"
+        statement: "AC4: a receipt whose run_id or correlation_id differs from the envelope, a wrong backend and a wrong host are refused, and the loop never continues past a missing or mismatched receipt -- falsifier: uv run pytest tests/unit/delegated_code_edit/test_loop_ports.py -q -k receipt, red on the current loop_ports.py"
+      - id: "AC5"
+        statement: "AC5: the delegated code-edit unit tests and the orchestrator node tests pass on the fix -- falsifier: uv run pytest tests/unit/delegated_code_edit tests/nodes/node_delegated_code_edit_orchestrator -q"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn27596-json-receipt"
+    description: >-
+      The delegate argv carries --json on every call and the run id is verified against the receipt on disk; the new
+      tests fail at the merge base, where the loop reads the human form.
+    source: "manual"
+    binds_ac: ["AC1", "AC2", "AC3", "AC4"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/delegated_code_edit/test_loop_ports.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27596-suites"
+    description: >-
+      The delegated code-edit tests and the orchestrator node tests pass together.
+    source: "manual"
+    binds_ac: ["AC5"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/delegated_code_edit tests/nodes/node_delegated_code_edit_orchestrator -q --no-cov -p no:randomly"
+        cwd: "."
