@@ -485,6 +485,12 @@ settable_settings:
     key: events_source.ssh_host
     path: events_source/ssh_host
     document_model: "omnimarket.nodes.node_delegation_events_defect_scan_effect.overlay:ModelDefectScanEffectOverlay"
+  # OMN-23331: the row limit that switches the scan to the projection reader (no ssh host key); unset keeps the ssh bootstrap route.
+  - overlay_id: node_delegation_events_defect_scan_effect
+    loader_asserted: false
+    key: events_source.projection_row_limit
+    path: events_source/projection_row_limit
+    document_model: "omnimarket.nodes.node_delegation_events_defect_scan_effect.overlay:ModelDefectScanEffectOverlay"
   # OMN-21344: the code budget overlay (per-class call budgets, sizing rules, local input ceilings). The packaged routing ladder takes each
   # local rung's input window from its ``input_ceilings`` and the delegation request path reads it from the store only, so a store with no
   # record of this overlay drops every local rung (tier ``local`` empty) and a placed backend naming ``local-coder`` is refused (OMN-19215).
@@ -677,6 +683,10 @@ config:
   group_prefix: node_overlay_setting_set_effect.live
   # The store's reply to a write is waited for this long; with none, the same write id is published again (the store applies it once).
   reply_timeout_s: 30
+  # OMN-27421: the seed's write waits this long for the store's table to show the record it published, polling at the
+  # interval below; a snapshot refresh can itself take up to read_max_window_s, so the ceiling is declared, not coded.
+  write_agree_wait_s: 240
+  write_agree_poll_s: 1
   # A write built on a revision another set had replaced is built again on what the store then holds, up to this many attempts.
   max_attempts: 5
 snapshot_read:

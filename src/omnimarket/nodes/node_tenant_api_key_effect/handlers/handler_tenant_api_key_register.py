@@ -10,10 +10,10 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Final
 
-from omnimarket.handlers.node_overlay_reader import (
-    NodeOverlayError,
-    load_structured_overlay,
+from omnimarket.handlers.overlay_store.customer_path_settings import (
+    load_store_setting,
 )
+from omnimarket.handlers.overlay_store.overlay_errors import NodeOverlayError
 from omnimarket.models.overlay_documents.model_tenant_api_key_overlay import (
     ModelTenantApiKeyOverlay,
 )
@@ -71,9 +71,7 @@ class HandlerTenantApiKeyRegister:
     def _overlay_document(self) -> ModelTenantApiKeyOverlay | None:
         if self._overlay is None:
             try:
-                self._overlay = load_structured_overlay(
-                    NODE_NAME, ModelTenantApiKeyOverlay
-                )
+                self._overlay = load_store_setting(NODE_NAME, ModelTenantApiKeyOverlay)
             except NodeOverlayError:
                 return None
         return self._overlay

@@ -41,6 +41,7 @@ from omnibase_infra.errors import RuntimeHostError
 from omnimarket.delegated_test_loop.lab_run_bus import ProtocolLabRunBus, event_type_for
 from omnimarket.handlers.host_capacity_overlay import load_host_capacity_limits
 from omnimarket.handlers.node_overlay_reader import NodeOverlayError
+from omnimarket.models.lane_toolchain import load_lane_toolchain_table
 from omnimarket.models.model_host_capacity import (
     ModelHostCapacityLimits,
     ModelHostCapacityReading,
@@ -106,7 +107,9 @@ class HandlerHostCapacityAdvertiseEffect:
     def handle(
         self, request: ModelHostCapacityProbeRequest
     ) -> ModelHostCapacityAdvertisement:
-        reading = self._reader.read(list(request.tools))
+        # The declared advertised tools (node and pnpm) are always probed, whatever the host overlay's probe list names (OMN-20266).
+        declared = load_lane_toolchain_table().advertised
+        reading = self._reader.read(sorted({*request.tools, *declared}))
         tools = set(reading.tools)
         if self._watermark(request.host_name) == "page":
             tools.add(DISK_WATERMARK_PAGE_TOOL)

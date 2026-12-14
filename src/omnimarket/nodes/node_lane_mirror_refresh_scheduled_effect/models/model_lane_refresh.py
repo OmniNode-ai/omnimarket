@@ -47,6 +47,7 @@ class ModelRefreshSchedule(BaseModel):
     retry_max_attempts: int = Field(..., ge=1)
     retry_base_seconds: int = Field(..., ge=1)
     retry_reasons: tuple[str, ...]
+    receipts_table: str = Field(..., min_length=1)
 
     @model_validator(mode="after")
     def _window_ordered(self) -> ModelRefreshSchedule:

@@ -576,6 +576,7 @@ words:
   settings_store_unreachable: "onex CLI could not read the settings store. Run onex doctor to check the bus and the store, then try again."
   settings_bootstrap_unnamed: "onex CLI does not know the host's bootstrap file. Name it with --bootstrap-file or ONEX_BOOTSTRAP_FILE, or set bootstrap_file in the node_settings_store_provision_effect overlay."
   settings_bootstrap_unreadable: "onex CLI could not use the host's bootstrap file. Check that it is there, readable, and holds only binding names, then try again."
+  settings_seed_write_unconfirmed: "The store did not show the setting {overlay} within {seconds} seconds. The write was published and the store may still apply it. Run onex settings list to check, then run the seed again if it is missing."
   settings_seed_failed: "onex CLI could not seed the settings store. Run onex doctor to check the bus and the store, then run the seed again."
   settings_intake_missing: "The intake file has no value for {binding}. Add a {binding}= line to the intake file, then run the command again."
   settings_intake_unreadable: "onex CLI could not read the intake file you named. Check that it is there and readable, then try again."
@@ -1231,6 +1232,9 @@ words:
   toast_failed: Failed
   toast_added: Added
   still_working: "still working… the tab closes or changes once this finishes"
+  action_stopped: "stopped."
+  # A job chip whose job Esc stops says so (OMN-26611 AC2).
+  job_stoppable: "{job} · esc cancel"
   tab_loading: "opening {tab}…"
   # The heavy rule under the open tab, and the footer line of each tab: the
   # first word of each part is its key, drawn bold (mockups pages 4 to 7).

@@ -361,6 +361,11 @@ runtime_dispatch:
   # The port path's gate decision, in the shape the bus orchestrator's gate
   # result uses; published only on runs this node's in-process port serves.
   quality_gate_result_event: onex.evt.omnibase-infra.quality-gate-result.v1
+  # OMN-27504: the skill's time budget is declared once, in
+  # configs/delegation_limits.v1.yaml (delegate_skill.time_budget_seconds), and
+  # this value mirrors it; a test holds the two equal. max_timeout_ms is the
+  # bus join window only, never a cap on a call: a call's own timeout follows
+  # from the model and the requested output.
   default_timeout_ms: 300000
   max_timeout_ms: 900000
 

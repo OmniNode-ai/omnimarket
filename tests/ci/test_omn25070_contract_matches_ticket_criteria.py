@@ -17,6 +17,9 @@ change that finishes each, so they are left out of this fixture until then.
 
 Amended 2026-12-13: AC34 (onex uninstall, delivered in omnimarket#7536) is pinned by hash in
 the record of dod-omn25070-ac34-onex-uninstall.
+
+Amended 2026-12-14: AC35 (the recording) is pinned by hash in the record of
+dod-omn25070-ac35-recording.
 """
 
 from __future__ import annotations
@@ -39,6 +42,7 @@ GONE = ("AC8", "AC9", "AC12", "AC15")
 NEW_ITEM = "dod-omn25070-live-criteria-pinned"
 INSTALLER_ITEM = "dod-omn25070-installer-opencode"
 UNINSTALL_ITEM = "dod-omn25070-ac34-onex-uninstall"
+RECORDING_ITEM = "dod-omn25070-ac35-recording"
 
 AC1 = (
     "AC1: the guide's install line, run as printed (with its `--no-build`) into an empty HOME with no "
@@ -187,12 +191,21 @@ AC34 = (
     "onex_uninstall (new), in an empty HOME with a pip-installed onex and a hand-written PATH "
     "line as controls that must stay"
 )
+# AC35, as the live ticket carries it (read 2026-12-14).
+AC35 = (
+    "AC35: One recorded run in an empty home on an Apple Silicon Mac and on Linux x86_64 goes "
+    "through install, onex, onex update, /update, onex uninstall --dry-run, onex uninstall and "
+    "install again, saving the screens and the time of each step as a file anyone can run again; "
+    "a fresh install takes under 90 s on the operator's Mac network. -- falsifier: the recording "
+    "script exits 0 and writes its result file, run three times"
+)
 TICKET_BODY = (
     "## Acceptance criteria\n\n"
     + f"- [ ] {AC1}\n"
     + "".join(f"- [ ] {text}\n" for text in OTHER.values())
     + "".join(f"- [ ] {text}\n" for text in INSTALLER.values())
     + f"- [ ] {AC34}\n"
+    + f"- [ ] {AC35}\n"
     + "".join(f"- [ ] {text}\n" for text in SIGN_IN.values())
     + f"- [ ] {AC6}\n\n## Amendments\n\n* {AC7}\n"
 )
@@ -317,3 +330,10 @@ def test_ac34_is_pinned_to_its_live_text() -> None:
     records = {r["label"]: r["criterion_hash"] for r in item["ac_bindings"]}
     assert records == {"AC34": criterion_hash(AC34)}
     assert item["binds_ac"] == ["AC34"]
+
+
+def test_ac35_is_pinned_to_its_live_text() -> None:
+    item = next(i for i in _items(_contract()) if i["id"] == RECORDING_ITEM)
+    records = {r["label"]: r["criterion_hash"] for r in item["ac_bindings"]}
+    assert records == {"AC35": criterion_hash(AC35)}
+    assert item["binds_ac"] == ["AC35"]
