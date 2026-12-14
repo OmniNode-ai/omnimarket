@@ -17,6 +17,11 @@ from omnimarket.handlers.ledger_rows_via_node import (
     read_ledger_rows_via_node,
     window_hours_covering,
 )
+from omnimarket.nodes.node_hourly_tick_effect.handlers.handler_hourly_tick_store import (
+    STORE_LOOKBACK_HOURS,
+    LedgerTickStore,
+    is_tick_row,
+)
 from omnimarket.nodes.node_hourly_tick_effect.models.model_hourly_tick import (
     ModelHourlyTickRequest,
     ModelHourlyTickResult,
@@ -152,6 +157,50 @@ def facts_from_tail(tail: list[str], limit: int) -> str:
     )
 
 
+def probe_ledger(
+    request: ModelHourlyTickRequest, read_rows: LedgerRowsRead | None = None
+) -> tuple[ModelTickState, LedgerTickStore]:
+    """The window, read from ledger rows alone; a host that never ticked reads one hour back."""
+    now = request.now or datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    read = read_rows or read_ledger_rows_via_node
+    ledger = list(read(LEDGER_READER, STORE_LOOKBACK_HOURS))
+    timestamped = [
+        line for line in ledger if len(line) >= 20 and TS.fullmatch(line[:20])
+    ]
+    if not timestamped:
+        raise ValueError("hourly-tick: the ledger read returned no rows")
+    store = LedgerTickStore(ledger)
+    first = (
+        datetime.strptime(now, "%Y-%m-%dT%H:%M:%SZ") - timedelta(hours=1)
+    ).strftime("%Y-%m-%dT%H:%M:%SZ")
+    prev = store.last_checkpoint() or first
+    since = store.sweep_pointer() or prev
+    # The tick's own rows are its state, not the window's work: the file store never counted them.
+    work = [line for line in timestamped if not is_tick_row(line)]
+    rows = [line for line in work if prev < line[:20] <= now]
+    terminal = [line for line in rows if "| TERMINAL |" in line]
+    lanes: set[str] = set()
+    for line in terminal:
+        for field in line.split("|"):
+            if match := re.match(r"^lane=[A-Za-z0-9_.:-]+", field.strip()):
+                lanes.add(match.group())
+                break
+    recent = [line for line in work if line[:20] <= now][-request.tail_lines :]
+    state = ModelTickState(
+        now=now,
+        prev=prev,
+        sweep_since=since,
+        rows=len(rows),
+        terminal=len(terminal),
+        lanes=",".join(sorted(lanes)),
+        ledger_total=sum(
+            bool(re.match(r"^\d{4}-\d{2}-\d{2}T", line)) for line in ledger
+        ),
+        tail=[line.strip()[:400] for line in recent],
+    )
+    return state, store
+
+
 def probe(
     root: Path,
     request: ModelHourlyTickRequest,
@@ -244,6 +293,7 @@ class HandlerHourlyTick:
         readbacks: dict[str, str | None] = dict.fromkeys(
             ("checkpoint", "pointer", "completion", "result")
         )
+        store: LedgerTickStore | None = None
         snapshot_path = (
             root / ".onex_state/hourly-tick/prepared" / f"{request.correlation_id}.json"
         )
@@ -266,20 +316,35 @@ class HandlerHourlyTick:
             )
             readbacks.update(prepared.readbacks)
             state = prepared.state
+            if request.state_store == "ledger":
+                store = LedgerTickStore([])
         else:
-            state = probe(root, request, self.read_rows)
+            if request.state_store == "ledger":
+                state, store = probe_ledger(request, self.read_rows)
+            else:
+                state = probe(root, request, self.read_rows)
         if state is None:
             raise ValueError("hourly-tick: record requires prepared state")
         facts = request.facts or facts_from_tail(state.tail, request.tail_lines)
         skipped = request.skip_sweep or request.dry_run
         if request.operation == "prepare" and not request.dry_run:
-            readbacks["checkpoint"] = append_readback(
-                root / request.checkpoint_file, checkpoint_line(state)
-            )
-            if skipped:
-                readbacks["pointer"] = write_pointer(
-                    root / request.sweep_state_file, state.now
+            if store is not None:
+                line = checkpoint_line(state)
+                readbacks["checkpoint"] = (
+                    f"LEDGER-ROW: {store.record_checkpoint(state.now, line, state.sweep_since)}"
                 )
+                if skipped:
+                    readbacks["pointer"] = (
+                        f"LEDGER-ROW: {store.record_pointer(state.now)}"
+                    )
+            else:
+                readbacks["checkpoint"] = append_readback(
+                    root / request.checkpoint_file, checkpoint_line(state)
+                )
+                if skipped:
+                    readbacks["pointer"] = write_pointer(
+                        root / request.sweep_state_file, state.now
+                    )
             snapshot_path.parent.mkdir(parents=True, exist_ok=True)
             temporary_snapshot = snapshot_path.with_suffix(".json.tmp")
             temporary_snapshot.write_text(
@@ -305,16 +370,28 @@ class HandlerHourlyTick:
             )
             phase = "degraded" if outcome["phase"] == "degraded" else "completed"
             if not request.dry_run:
-                if request.operation == "record":
+                failed_read = request.sweep is not None and request.sweep.failed
+                if request.operation == "record" and store is not None:
+                    readbacks["pointer"] = (
+                        f"READBACK: {state.sweep_since}"
+                        if failed_read
+                        else f"LEDGER-ROW: {store.record_pointer(state.now)}"
+                    )
+                elif request.operation == "record":
                     pointer = root / request.sweep_state_file
                     readbacks["pointer"] = (
                         f"READBACK: {pointer.read_text().strip()}"
-                        if request.sweep is not None and request.sweep.failed
+                        if failed_read
                         else write_pointer(pointer, state.now)
                     )
-                readbacks["completion"] = append_readback(
-                    root / request.checkpoint_file, done
-                )
+                if store is not None:
+                    readbacks["completion"] = (
+                        f"LEDGER-ROW: {store.record_completion(state.now, done)}"
+                    )
+                else:
+                    readbacks["completion"] = append_readback(
+                        root / request.checkpoint_file, done
+                    )
                 if request.fire_id:
                     directory = root / ".onex_state/morning-workflows/results"
                     directory.mkdir(parents=True, exist_ok=True)
