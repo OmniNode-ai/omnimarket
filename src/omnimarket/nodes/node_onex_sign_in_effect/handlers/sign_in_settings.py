@@ -23,6 +23,7 @@ __all__ = [
     "CONTRACT_PATH",
     "OVERLAY_ID",
     "account_optional_for_local_use",
+    "browser_login_required",
     "read_sign_in_settings",
 ]
 
@@ -58,3 +59,15 @@ def account_optional_for_local_use() -> bool:
         ).account_optional_for_local_use
     except Exception:  # fail closed: the account stays asked for
         return False
+
+
+def browser_login_required() -> bool:
+    """Whether signing in needs a browser (OMN-26044); the contract's ``require_browser_login``.
+
+    False (the contract's default): an API key is a complete sign-in and nothing opens a browser. A contract
+    that cannot be read fails closed to true, the browser path as it was, never a silent skip of the sign-in.
+    """
+    try:
+        return read_sign_in_settings().require_browser_login
+    except Exception:  # fail closed: the sign-in stays as it was
+        return True

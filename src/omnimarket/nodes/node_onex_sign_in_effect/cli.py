@@ -4,6 +4,7 @@
 
     onex login                 sign in to the chosen environment (browser, or a code)
     onex login --no-browser    sign in with a short code typed on a web page
+    onex login --api-key-stdin sign in with an OmniNode API key, no browser (OMN-26044)
     onex logout                sign out of the chosen environment
     onex settings              the signed-in account, the environment, the dashboard
     onex settings --environment dev|staging|prod
@@ -36,6 +37,13 @@ from omnibase_core.enums.enum_core_error_code import EnumCoreErrorCode
 from omnibase_core.errors.model_onex_error import ModelOnexError
 from packaging.version import InvalidVersion, Version
 
+from omnimarket.nodes.node_onex_sign_in_effect.handlers.api_key_sign_in import (
+    BROWSER_REQUIRED,
+    api_key_sign_in_present,
+    key_from_environment,
+    key_from_stdin,
+    sign_in_with_api_key,
+)
 from omnimarket.nodes.node_onex_sign_in_effect.handlers.handler_onex_sign_in import (
     HandlerOnexSignIn,
     open_sign_in_client,
@@ -46,6 +54,9 @@ from omnimarket.nodes.node_onex_sign_in_effect.handlers.sign_in_environments imp
 )
 from omnimarket.nodes.node_onex_sign_in_effect.handlers.sign_in_session_store import (
     StoreSignInSession,
+)
+from omnimarket.nodes.node_onex_sign_in_effect.handlers.sign_in_settings import (
+    browser_login_required,
 )
 from omnimarket.nodes.node_onex_sign_in_effect.models.model_sign_in_environment import (
     ModelSignInEnvironment,
@@ -86,6 +97,9 @@ _REPLACED_BY_LOGIN: Final = frozenset(
 )
 _RUN_LOGIN: Final[str] = "Not signed in. Run onex login first."
 _NEXT_SIGN_IN: Final[str] = "Run onex login to sign in."
+_NO_KEY_ON_STDIN: Final[str] = (
+    "no API key on stdin. Pipe it, e.g.: printf '%s' \"$ONXK\" | onex login --api-key-stdin"
+)
 
 
 #: `onex login` with no connection: the onex TUI's sentence, with the command;
@@ -188,6 +202,10 @@ def sign_in_required() -> bool:
     )
 
     if account_optional_for_local_use():
+        return False
+    if (
+        api_key_sign_in_present()
+    ):  # OMN-26044: a key is a complete sign-in unless the contract needs a browser
         return False
     try:
         version = Version(metadata.version(_ONEX_PACKAGE))
@@ -320,12 +338,27 @@ def _refreshed(
     hidden=True,
     help="Seconds to wait for the browser sign-in.",
 )
+@click.option(
+    "--api-key-stdin",
+    "api_key_stdin",
+    is_flag=True,
+    default=False,
+    help="Sign in with an OmniNode API key piped on stdin. No browser is opened.",
+)
 def login_command(
-    no_browser: bool, with_code: bool, again: bool, timeout_seconds: float
+    no_browser: bool,
+    with_code: bool,
+    again: bool,
+    timeout_seconds: float,
+    api_key_stdin: bool,
 ) -> None:
-    """Sign in to OmniNode in your browser, or with a code over ssh."""
+    """Sign in to OmniNode with an API key (no browser), or with a code, or in your browser."""
     store = _store()
     environment = _current_environment(store)
+    if _key_sign_in(environment, api_key_stdin=api_key_stdin):
+        return
+    # OMN-26044: a browser only when the contract requires one, and never with no terminal on stdin.
+    no_browser = no_browser or not browser_login_required() or not _stdin_is_terminal()
     with _http() as client:
         service = HandlerOnexSignIn(environment=environment, http=client)
         try:
@@ -414,6 +447,41 @@ def login_command(
     ):
         _revoke_replaced(environment, existing)
     click.echo(f"Signed in to {environment.display_name} as {session.email}.")
+
+
+def _stdin_is_terminal() -> bool:
+    """Whether a person is typing at this command; a piped or closed stdin is no one."""
+    try:
+        return sys.stdin.isatty()
+    except (AttributeError, ValueError):
+        return False
+
+
+def _key_sign_in(environment: ModelSignInEnvironment, *, api_key_stdin: bool) -> bool:
+    """Sign in with an API key when the contract lets a key sign in (OMN-26044); True when it did.
+
+    The key is the one piped with ``--api-key-stdin`` or the one in the variable the contract names. With the
+    contract requiring a browser, a piped key is refused and a key in the variable is ignored.
+    """
+    if browser_login_required():
+        if api_key_stdin:
+            raise click.ClickException(BROWSER_REQUIRED)
+        return False
+    key = key_from_stdin(sys.stdin) if api_key_stdin else key_from_environment()
+    if key is None:
+        if api_key_stdin:
+            raise click.ClickException(_NO_KEY_ON_STDIN)
+        return False
+    try:
+        tenant = sign_in_with_api_key(
+            api_key=key, base_url=environment.gateway, onex_home=_onex_home()
+        )
+    except ModelOnexError as exc:
+        raise click.ClickException(_login_words(exc)) from exc
+    click.echo(
+        f"Signed in to {environment.display_name} with an API key for tenant '{tenant}'."
+    )
+    return True
 
 
 def _say_kept(kept: Path | None) -> None:
