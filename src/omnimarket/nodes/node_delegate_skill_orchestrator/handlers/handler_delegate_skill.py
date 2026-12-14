@@ -90,6 +90,7 @@ from omnimarket.models.delegation.wire.model_delegate_skill_request import (
     ModelDelegateSkillRequest,
 )
 from omnimarket.models.delegation.wire.model_delegate_skill_response import (
+    NOT_AN_EXHAUSTED_LADDER,
     ModelDelegateSkillAttemptRecord,
     ModelDelegateSkillCompleted,
     ModelDelegateSkillFailed,
@@ -169,14 +170,7 @@ _TERMINAL_STATUSES = frozenset({"completed", "failed", "timeout"})
 #: out (its dispatch deadline or a call's own timeout), that the runtime cut
 #: off, that was refused before dispatch, or that nothing ever terminated did
 #: not exhaust the developer's chosen models, so it keeps its own cause.
-_NOT_AN_EXHAUSTED_LADDER = frozenset(
-    {
-        EnumDelegationTerminalFailureCause.TIMEOUT,
-        EnumDelegationTerminalFailureCause.RUNTIME_SHUTDOWN,
-        EnumDelegationTerminalFailureCause.NO_TERMINAL,
-        EnumDelegationTerminalFailureCause.REFUSED_BEFORE_DISPATCH,
-    }
-)
+_NOT_AN_EXHAUSTED_LADDER = NOT_AN_EXHAUSTED_LADDER
 RETURNED_TO_CALLER_MESSAGE = (
     "no model you chose finished the task; do the task in this session"
 )

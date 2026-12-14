@@ -1626,6 +1626,40 @@ _RATE_LIMITED_CLASS = EnumDelegationFailureClass.RATE_LIMITED.value
 _UNREACHABLE_CLASS = EnumDelegationFailureClass.MODEL_UNAVAILABLE.value
 
 
+#: Causes that stop a run without the ladder having been exhausted: such a run
+#: is not handed back to its caller (OMN-21264).
+NOT_AN_EXHAUSTED_LADDER = frozenset(
+    {
+        EnumDelegationTerminalFailureCause.TIMEOUT,
+        EnumDelegationTerminalFailureCause.RUNTIME_SHUTDOWN,
+        EnumDelegationTerminalFailureCause.NO_TERMINAL,
+        EnumDelegationTerminalFailureCause.REFUSED_BEFORE_DISPATCH,
+    }
+)
+
+
+def ladder_is_handed_back(
+    attempts: Sequence[ModelDelegateSkillAttemptRecord],
+    *,
+    failed: bool,
+    error_message: str = "",
+) -> bool:
+    """True when a failed run with a recorded ladder goes back to its caller.
+
+    One rule for the receipt the caller reads (``_response_from_result``) and
+    the row the local port stores (OMN-26690): the run failed, it recorded at
+    least one attempt, no attempt passed the quality gate and the ladder's own
+    cause is not one that stops a run before the ladder is exhausted.
+    """
+    return (
+        failed
+        and bool(attempts)
+        and not any(attempt.quality_gate_passed for attempt in attempts)
+        and resolve_terminal_failure_cause(attempts, error_message=error_message)
+        not in NOT_AN_EXHAUSTED_LADDER
+    )
+
+
 def resolve_end_of_ladder_reason(
     attempts: Sequence[ModelDelegateSkillAttemptRecord],
     *,
@@ -1881,6 +1915,7 @@ def delegate_skill_terminal_from_response(
 __all__ = [
     "CALLER_LANE_WIRE_KEY",
     "ESCALATION_LIMIT_PORT_REASON",
+    "NOT_AN_EXHAUSTED_LADDER",
     "SESSION_ID_WIRE_KEY",
     "TICKET_ID_WIRE_KEY",
     "ModelDelegateSkillAttemptRecord",
@@ -1892,6 +1927,7 @@ __all__ = [
     "delegate_skill_succeeded",
     "delegate_skill_terminal_from_response",
     "failed_acceptance_reason",
+    "ladder_is_handed_back",
     "resolve_end_of_ladder_reason",
     "resolve_terminal_failure_cause",
 ]

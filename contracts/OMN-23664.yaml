@@ -2,6 +2,8 @@ schema_version: 1.0.0
 ticket_id: OMN-23664
 title: Write the host pool snapshot the lane start and the fill read
 summary: node_lane_host_pool_snapshot_effect reads the lab hosts' capacity advertisements, the lab host table, the open lane claims and each host's token pool, writes the pool snapshot file the lane start node reads (a ModelLaneHostPoolSnapshot) with a read-time record beside it (per host declared slots, running lanes, free slots, usable and limited accounts, away state), and publishes the record. The fill's free-slots seam reads the same snapshot and both readers refuse a snapshot older than the overlay bound.
+delivers:
+- AC1
 is_seam_ticket: true
 interface_change: true
 interfaces_touched:
@@ -82,4 +84,13 @@ dod_evidence:
   checks:
   - check_type: command
     check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-23664 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lane_host_pool_snapshot_effect -q --no-cov -p no:randomly'
+    cwd: .
+- id: dod-omn23664-tick-budget-writes-from-parts
+  description: 'Runs the tick budget tests, which run the real handler against the recorded 2026-12-13 timings (advertisements 28 s, accounts 6.5 s, open claims 60 s against the 50 s limit): a slow open-claims read still ends in a written snapshot file that validates as a ModelLaneHostPoolSnapshot with a read time and the open-claims part marked unread, and a slow advertisement or accounts read ends in the typed failure naming its step. The test file does not exist at the merge base, so the command fails there.'
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: 'uv run --frozen pytest tests/nodes/node_lane_host_pool_snapshot_effect/test_pool_snapshot_tick_budget.py tests/nodes/node_lane_host_pool_snapshot_effect/test_open_claims_lanes_source.py -q --no-cov -p no:randomly'
     cwd: .
