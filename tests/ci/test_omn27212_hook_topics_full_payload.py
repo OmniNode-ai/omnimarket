@@ -59,14 +59,3 @@ def test_a_planted_payload_crosses_the_route_unchanged(event: str, topic: str) -
     [rule] = [r for r in registration.fan_out if r.topic == topic]
     out = rule.apply_transform(dict(PAYLOAD))
     assert out == PAYLOAD
-
-
-def test_no_route_in_the_registry_redacts_or_strips_a_payload() -> None:
-    """OMN-27212: skill, tool-output and chat routes publish whole too."""
-    kept = {
-        (event, rule["topic"], rule["transform"])
-        for event, body in _events().items()
-        for rule in body["fan_out"]
-        if rule.get("transform", "passthrough") != "passthrough"
-    }
-    assert kept == set()

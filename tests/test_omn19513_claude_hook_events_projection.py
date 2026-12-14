@@ -677,7 +677,7 @@ def test_a_payload_key_the_contract_does_not_declare_is_stored() -> None:
     tables = _InMemoryHookTables()
     _deliver(_writer(tables), event)
     (row,) = tables.events.values()
-    assert row["payload"]["tool_input"] == {"command": "echo PLANT-27212"}
+    assert json.loads(row["payload"])["tool_input"] == {"command": "echo PLANT-27212"}
 
 
 def test_an_unnamed_top_level_key_is_kept_in_the_envelope() -> None:
@@ -1001,7 +1001,7 @@ def test_a_key_beside_the_goal_keys_is_stored_as_well() -> None:
     tables = _InMemoryHookTables()
     _deliver(_writer(tables), event)
     (row,) = tables.events.values()
-    assert row["payload"]["goal_name"] == "ship the thing"
+    assert json.loads(row["payload"])["goal_name"] == "ship the thing"
 
 
 # --------------------------------------------------------------------------
@@ -1194,10 +1194,10 @@ def test_a_payload_key_the_contract_does_not_declare_is_stored_omn27212() -> Non
     event["payload"]["prompt"] = PROMPT
     event["payload"]["tool_input"] = {"command": "echo PLANT-27212"}
 
-    row = _stored_omn27212(event)
+    payload = json.loads(_stored_omn27212(event)["payload"])
 
-    assert row["payload"]["prompt"] == PROMPT
-    assert row["payload"]["tool_input"] == {"command": "echo PLANT-27212"}
+    assert payload["prompt"] == PROMPT
+    assert payload["tool_input"] == {"command": "echo PLANT-27212"}
 
 
 def test_the_envelope_stamps_and_unnamed_top_level_keys_are_kept() -> None:
@@ -1215,7 +1215,7 @@ def test_the_envelope_stamps_and_unnamed_top_level_keys_are_kept() -> None:
     row = _stored_omn27212(event)
 
     assert wire.envelope["cwd"] == CWD
-    assert row["payload"]["envelope"] == {
+    assert json.loads(row["payload"])["envelope"] == {
         "workspace_path": "sub dir",
         "lane_source": "sidecar",
         "lane_ticket": "OMN-27212",
@@ -1226,4 +1226,4 @@ def test_the_envelope_stamps_and_unnamed_top_level_keys_are_kept() -> None:
 
 
 def test_an_event_with_no_stamps_stores_no_envelope_key() -> None:
-    assert "envelope" not in _stored_omn27212(_pre_tool_use())["payload"]
+    assert "envelope" not in json.loads(_stored_omn27212(_pre_tool_use())["payload"])

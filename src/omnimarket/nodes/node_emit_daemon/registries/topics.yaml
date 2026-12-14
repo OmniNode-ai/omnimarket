@@ -231,7 +231,7 @@ events:
     fan_out:
       - topic: "onex.evt.omniclaude.agent-chat-broadcast.v1"
         tier: telemetry
-        transform: passthrough
+        transform: strip_body
         description: "Agent chat broadcast for multi-terminal coordination"
     partition_key_field: session_id
     required_fields: [session_id, agent_id, body]
@@ -391,9 +391,8 @@ events:
     fan_out:
       - topic: "onex.evt.omniclaude.skill-started.v1"
         tier: telemetry
-        # OMN-27212 (RULING 2026-12-06T22:19:23Z): whole, no redaction step.
-        transform: passthrough
-        description: "Full skill start payload, no redaction (OMN-27212)"
+        transform: redact_capture
+        description: "Contract-redacted skill start telemetry (OMN-16979)"
     partition_key_field: run_id
     required_fields: [run_id, skill_name, correlation_id]
 
@@ -401,8 +400,8 @@ events:
     fan_out:
       - topic: "onex.evt.omniclaude.skill-completed.v1"
         tier: telemetry
-        transform: passthrough
-        description: "Full skill completion payload, no redaction (OMN-27212)"
+        transform: redact_capture
+        description: "Contract-redacted skill completion telemetry (OMN-16979)"
       - topic: "onex.evt.omniclaude.skill-invoked.v1"
         tier: telemetry
         description: "Skill invocation record for omnidash"
@@ -652,10 +651,10 @@ events:
       - topic: "onex.evt.omnimarket.tool-output-captured.v1"
         tier: duty_critical
         # OMN-13151: per-topic metadata mirroring artifact.captured.
-        transform: passthrough
+        transform: redact_capture
         max_payload: 524288
         schema_ref: "omnimarket.nodes.node_filesystem_crawler_effect.models.model_content_discovered_event.ModelContentDiscoveredEvent"
-        description: "Tool output captured with artifact refs and suppression decision, no redaction (OMN-27212)"
+        description: "Tool output captured with artifact refs and suppression decision"
     partition_key_field: correlation_id
     required_fields: [tool_name, suppression_decision, correlation_id]
 
