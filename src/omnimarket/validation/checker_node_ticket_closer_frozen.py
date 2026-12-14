@@ -14,7 +14,6 @@ Usage: python -m omnimarket.validation.checker_node_ticket_closer_frozen [--base
 
 from __future__ import annotations
 
-import argparse
 import re
 import subprocess
 import sys
@@ -63,11 +62,15 @@ def find_freeze_violations(diff: str, *, schedule_is_declared: bool) -> list[str
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--base", default="origin/dev")
-    args = parser.parse_args(argv)
+    args_in = list(sys.argv[1:] if argv is None else argv)
+    base = "origin/dev"
+    if args_in[:1] == ["--base"] and len(args_in) == 2:
+        base = args_in[1]
+    elif args_in:
+        sys.stderr.write("usage: checker_node_ticket_closer_frozen [--base REF]\n")
+        return 2
     diff = subprocess.run(
-        ["git", "diff", f"{args.base}...HEAD", "--", NODE_CLOSER],
+        ["git", "diff", f"{base}...HEAD", "--", NODE_CLOSER],
         cwd=REPO_ROOT,
         capture_output=True,
         text=True,
