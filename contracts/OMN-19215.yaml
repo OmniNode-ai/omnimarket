@@ -63,5 +63,5 @@ dod_evidence:
     execution_scope: local_done_gate
     checks:
       - check_type: command
-        check_value: uv run onex lab-work run --bus-lane dev --omnibase-path "${OMNI_HOME:?}" --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-19215 --kind test -- uv run --frozen pytest tests/unit/routing/test_lane_placement_unoffered_rung_omn19215.py -q --no-cov
+        check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --omnibase-path "${OMNI_HOME:?}" --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-19215 --kind test -- uv run --frozen pytest tests/unit/routing/test_lane_placement_unoffered_rung_omn19215.py -q --no-cov
         cwd: .
