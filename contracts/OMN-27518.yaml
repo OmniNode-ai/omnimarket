@@ -1,0 +1,37 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-27518"
+title: "A check refuses new work on the node ticket closer once the Temporal closer schedule runs, and the schedule reads one open ticket per tick"
+summary: >-
+  scripts/ci/check_sprint_closer_temporal_wired.py refuses a diff that adds a file, function, class or contract entry
+  to the node ticket closer while the worker unit contract declares the Temporal sprint closer, and runs in CI and
+  pre-commit.
+delivers: ["AC2"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn27518-node-closer-frozen"
+    statement: >-
+      A change adding a feature to the node ticket closer is refused while the Temporal schedule is declared.
+    acceptance:
+      - id: "AC2"
+        statement: "AC2: the check script check_sprint_closer_temporal_wired.py exists in omnimarket, runs in CI and refuses a change that adds a feature to the node ticket closer while the schedule runs -- falsifier: uv run pytest on the check's sample fixtures"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn27518-freeze-fixtures"
+    description: >-
+      The focused test file holds a refused fixture (a diff adding a function or a file to the node ticket closer) and
+      accepted fixtures (a removal, a change to another node, a repo with no declared schedule), and checks that CI and
+      pre-commit run the script.
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/scripts/ci/test_check_sprint_closer_temporal_wired.py -q --no-cov -p no:randomly"
+        cwd: "."

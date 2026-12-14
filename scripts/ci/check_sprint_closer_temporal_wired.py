@@ -1,0 +1,89 @@
+#!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+"""Refuse new features on the node ticket closer while the Temporal closer schedule is declared (OMN-27518).
+
+RULING 2026-12-04T23:25:03Z: the Temporal closer replaces the node ticket closer, so work goes
+into the Temporal closer, not the node closer. The schedule is "declared" when the worker unit
+contract serves the ``sprint-closer`` entry (see ``omnimarket.validation.checker_sprint_closer_temporal_wired``
+for the wiring guard itself). While it is, a diff against the base that adds a file, a function,
+a class or a contract entry under the node closer package is refused; removals and edits of
+existing lines pass.
+
+Usage: check_sprint_closer_temporal_wired.py [--base REF]   (default origin/dev)
+"""
+
+from __future__ import annotations
+
+import argparse
+import re
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+UNITS = "src/omnimarket/nodes/node_temporal_health_alarm_effect/contract.yaml"
+NODE_CLOSER = "src/omnimarket/nodes/node_ticket_closer_scheduled_effect/"
+_FEATURE = re.compile(
+    r"^\+\s*(?:async\s+def |def |class |- name:|- topic:|topic:|subscribe_topics:|publish_topics:)"
+)
+
+
+def schedule_declared(root: Path) -> bool:
+    """True when the worker unit contract serves the Temporal sprint closer."""
+    units = root / UNITS
+    if not units.is_file():
+        return False
+    data: Any = yaml.safe_load(units.read_text())
+    served = (data.get("worker") or {}).get("also_serves") or []
+    return any(e.get("name") == "sprint-closer" for e in served)
+
+
+def find_freeze_violations(diff: str, *, schedule_is_declared: bool) -> list[str]:
+    """Return one line per feature the diff adds to the node closer."""
+    if not schedule_is_declared:
+        return []
+    out: list[str] = []
+    current = ""
+    for line in diff.splitlines():
+        if line.startswith("+++ "):
+            current = line[6:] if line.startswith("+++ b/") else ""
+        elif line.startswith("diff --git "):
+            current = line.split(" b/", 1)[-1]
+        elif current.startswith(NODE_CLOSER) and "/tests/" not in current:
+            if line.startswith("--- /dev/null"):
+                out.append(f"{current}: new file added to the node ticket closer")
+            elif _FEATURE.match(line):
+                out.append(
+                    f"{current}: adds `{line[1:].strip()}` to the node ticket closer"
+                )
+    return out
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--base", default="origin/dev")
+    args = parser.parse_args(argv)
+    diff = subprocess.run(
+        ["git", "diff", f"{args.base}...HEAD", "--", NODE_CLOSER],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    violations = find_freeze_violations(
+        diff, schedule_is_declared=schedule_declared(REPO_ROOT)
+    )
+    for v in violations:
+        sys.stderr.write(
+            f"NODE-TICKET-CLOSER-FROZEN: {v}; the Temporal closer schedule is declared, "
+            "build the feature in node_sprint_closer_effect instead\n"
+        )
+    return 1 if violations else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
