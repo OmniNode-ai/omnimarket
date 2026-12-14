@@ -62,6 +62,9 @@ runtime_dispatch:
     --declared-host-keys for the declared host keys, --declared-ssh-aliases for the
     rendered ssh aliases, or python -m
     omnimarket.nodes.node_lab_host_key_distribution_effect.
+  on_demand:
+    command: onex-host-key-distribution --declared-keys | --declared-host-keys | --declared-ssh-aliases, run from the launching host
+    owner: OmniNode Platform Team
 descriptor:
   node_archetype: effect
   purity: effectful

@@ -80,3 +80,12 @@ dod_evidence:
   checks:
   - check_type: command
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27502 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lab_host_key_distribution_effect -q --no-cov -p no:randomly
+- id: dod-omn27502-trigger-declaration
+  description: the key distribution node declares the command that runs it, so the node trigger declaration check passes on its contract; the test runs the check on the real contract and fails when the on-demand declaration is removed
+  source: manual
+  binds_ac:
+  - AC4
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_lab_host_key_distribution_effect/test_lab_host_key_distribution_trigger.py -q -p no:randomly --no-cov
+    cwd: .
