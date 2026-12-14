@@ -31,6 +31,12 @@ handler_routing:
         module: omnimarket.nodes.node_prrp_snapshot_publish_effect.handlers.handler_prrp_snapshot_publish
       input_model: omnimarket.nodes.node_prrp_snapshot_publish_effect.models.model_prrp_snapshot_publish_request.ModelPrrpSnapshotPublishRequest
       output_model: omnimarket.nodes.node_prrp_snapshot_publish_effect.models.model_prrp_snapshot_publish_result.ModelPrrpSnapshotPublishResult
+    - operation: fetch
+      handler:
+        name: HandlerPrrpSnapshotFetch
+        module: omnimarket.nodes.node_prrp_snapshot_publish_effect.handlers.handler_prrp_snapshot_fetch
+      input_model: omnimarket.nodes.node_prrp_snapshot_publish_effect.models.model_prrp_snapshot_fetch.ModelPrrpSnapshotFetchRequest
+      output_model: omnimarket.nodes.node_prrp_snapshot_publish_effect.models.model_prrp_snapshot_fetch.ModelPrrpSnapshotFetchResult
 
 descriptor:
   node_archetype: effect
