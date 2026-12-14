@@ -92,3 +92,15 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/unit/nodes/node_work_ledger_query_effect/test_reader_concurrency.py -q --no-cov"
         cwd: "."
+  - id: "dod-omn27462-migration-vendored-0015"
+    description: >-
+      The work ledger pr subject migration is numbered 0015 and byte-identical to the copy the pinned omnibase_infra
+      release vendors, so the Sibling Release Compatibility Gate finds it in the pinned release; the pr subject
+      column it adds is what the AC2 narrowing reads.
+    source: "manual"
+    execution_scope: "hosted_and_local"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/ci/test_work_ledger_pr_subject_migration_name_omn27462.py -q --no-cov"
+        cwd: "."
