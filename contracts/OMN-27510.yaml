@@ -1,0 +1,36 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-27510"
+title: "The ticks that read the PR watcher's state file have a Linux unit, so they run where the watcher is served"
+summary: >-
+  job-log-filler, review-gate-context-probe and landing-join-j8 were declared for launchd only, so they ran on the operator
+  Mac beside the PR watcher serve. The serve moved to a lab host, and these three read the file it writes. Each now has a
+  systemd sibling with the same module, probe, environment, evidence file and interval.
+delivers: ["AC1"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn27510-state-readers-on-lab"
+    statement: >-
+      A tick that reads the PR watcher's state file runs on the lab host that writes it.
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: each of the three ticks has a systemd unit that mirrors its launchd unit and reads <registry>/.claude_scratch/pr-watcher/state.json -- falsifier: uv run pytest tests/nodes/node_host_installer_registry_units/test_landing_systemd_units.py -q --no-cov -p no:randomly -k state_reader fails at the merge base and passes on the change"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn27510-state-readers-systemd"
+    description: >-
+      The parametrized golden test loads each systemd unit beside its launchd sibling and compares the shared fields; it
+      fails at the merge base, where the three systemd units are absent.
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_host_installer_registry_units/test_landing_systemd_units.py -q --no-cov -p no:randomly -k state_reader"
+        cwd: "."
