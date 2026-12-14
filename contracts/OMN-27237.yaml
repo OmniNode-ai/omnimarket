@@ -1,0 +1,28 @@
+schema_version: 1.0.0
+ticket_id: OMN-27237
+title: Lab runtime tiers - the soak reader counts continuous healthy hours of a release's digests (plan T3 AC2)
+summary: A pure compute node, node_lab_soak_reader_compute, reads the observations of the reserved soak slot and reports continuous healthy hours, resetting on an unhealthy container, a red check, a change of the slot's digests, a telemetry gap or a stale observation. It is one piece of plan task T3; the lab tag workflow, the slot lease and the promotion command are separate changes, and the ruling's own mechanism criterion stays open.
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+- id: req-omn27237-soak-reader
+  statement: The soak hours of a release's digests count only time after the last unhealthy container, red check, change of digests, telemetry gap or stale observation.
+  acceptance:
+  - id: AC1
+    statement: 'AC1: a resolved, wired mechanism enforces RULING 2026-12-10T18:24:08Z lane=orchestrator-31d9-swarm, linked to it by a CORRECTION row carrying mechanism=<repo path> -- falsifier: `python3 plugins/omni/skills/queue-status/scripts/ruling_mechanisms.py` no longer lists 2026-12-10T18:24:08Z as unmechanized'
+evidence_requirements:
+- kind: tests
+  description: The soak reader tests pass.
+  command: uv run pytest tests/nodes/node_lab_soak_reader_compute -q
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+- id: dod-omn27237-soak-reader
+  description: One unhealthy minute, a 6-minute telemetry gap, a stale green reading and a change of the slot digests each report hours counted only after the break, and an unbroken soak reports its full span. This pull request does not bind AC1, which needs the wired promotion path.
+  source: manual
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_lab_soak_reader_compute/test_lab_soak_reader.py -q

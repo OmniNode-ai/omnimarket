@@ -1,0 +1,63 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_lab_soak_reader_compute
+contract_version: {major: 1, minor: 0, patch: 0}
+node_type: compute
+node_version: {major: 1, minor: 0, patch: 0}
+
+description: >
+  OMN-27237 (plan T3 AC2). Reads the observations of the reserved soak slot and reports the
+  continuous healthy hours of a candidate release's digests. The clock resets on any unhealthy
+  container, red check, change of the slot's digests, telemetry gap over telemetry_gap_seconds,
+  and an observation older than observation_max_age_seconds counts no hours. It starts nothing
+  and writes nothing.
+
+input_model: omnimarket.nodes.node_lab_soak_reader_compute.models.model_lab_soak_reader.ModelLabSoakReaderRequest
+output_model: omnimarket.nodes.node_lab_soak_reader_compute.models.model_lab_soak_reader.ModelLabSoakReaderResult
+
+handler_routing:
+  routing_strategy: payload_type_match
+  handlers:
+    - handler:
+        name: HandlerLabSoakReader
+        module: omnimarket.nodes.node_lab_soak_reader_compute.handlers.handler_lab_soak_reader
+      event_model:
+        name: ModelLabSoakReaderRequest
+        module: omnimarket.nodes.node_lab_soak_reader_compute.models.model_lab_soak_reader
+
+handler:
+  module: omnimarket.nodes.node_lab_soak_reader_compute.handlers.handler_lab_soak_reader
+  class: HandlerLabSoakReader
+  input_model: omnimarket.nodes.node_lab_soak_reader_compute.models.model_lab_soak_reader.ModelLabSoakReaderRequest
+
+descriptor:
+  node_archetype: compute
+  purity: pure
+  idempotent: true
+  timeout_ms: 5000
+  runtime_profiles: [main]
+
+terminal_event: onex.evt.omnimarket.lab-soak-reader-computed.v1
+
+event_bus:
+  subscribe_topics:
+    - onex.cmd.omnimarket.lab-soak-reader-requested.v1
+  publish_topics:
+    - onex.evt.omnimarket.lab-soak-reader-computed.v1
+
+runtime_dispatch:
+  command_topic: onex.cmd.omnimarket.lab-soak-reader-requested.v1
+
+# OMN-27237 -- SINK: the promoter reads the result over its receipt, no node subscribes.
+externally_consumed_topics:
+  - onex.evt.omnimarket.lab-soak-reader-computed.v1
+
+dod_evidence:
+  - test: tests/nodes/node_lab_soak_reader_compute/test_lab_soak_reader.py
+    description: "An unhealthy minute, a 6-minute telemetry gap, a stale green reading and a change of the slot digests each report hours counted only after the break"
+
+metadata:
+  transport_type: kafka
+  description: "Pure compute node: continuous healthy soak hours of a release's digests"
+  author: "OmniNode Platform Team"
+  created: "2026-12-13"
