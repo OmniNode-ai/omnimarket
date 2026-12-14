@@ -1784,13 +1784,13 @@ class _FakeDelegate:
 
 
 def _pinned_ports(
-    tmp_path: Path, runner: object, *, pinned: bool = True
+    tmp_path: Path, runner: _FakeDelegate, *, pinned: bool = True
 ) -> DelegatedCodeEditPorts:
     return DelegatedCodeEditPorts(
         onex=Path("/bin/onex"),
         state_root=tmp_path / "state",
         delegate_flags=deployed_lane_delegate_flags("dev"),
-        run_delegate=runner,  # type: ignore[arg-type]
+        run_delegate=runner,
         pin=_PIN if pinned else None,
     )
 
