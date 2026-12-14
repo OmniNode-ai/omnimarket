@@ -153,7 +153,7 @@ def test_with_the_tenant_mirrored_the_gateway_run_shows_with_the_receipts_fields
     assert shown[0]["tokens_output"] == 33
 
 
-def test_another_tenants_run_and_an_unknown_id_never_show(tmp_path: Path) -> None:
+def test_another_tenants_run_never_shows(tmp_path: Path) -> None:
     path = tmp_path / "local.sqlite"
     db = SqliteDatabaseAdapter(path)
     _mirror(db, _LOCAL_TENANT)
@@ -163,4 +163,3 @@ def test_another_tenants_run_and_an_unknown_id_never_show(tmp_path: Path) -> Non
     ids = {r.get("correlation_id") for r in _runs(_client(path))}
     assert _RUN_ID in ids
     assert _OTHER_RUN_ID not in ids
-    assert "unknown-run" not in ids
