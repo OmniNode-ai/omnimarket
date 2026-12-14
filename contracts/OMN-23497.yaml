@@ -64,9 +64,8 @@ dod_evidence:
       The secret reading row names the store's own reason for a consumer it could not resolve (consumer_detail), and reads
       planted_dummy=unreadable when the dummy's own surface was not readable, while a dummy that was read and not found still
       reads missed. A good reading names no detail. The tests fail at the merge base, where the probe carries no detail and the
-      row has only found or missed. It binds no acceptance criterion, so only the local Done gate runs it.
+      row has only found or missed. It binds no acceptance criterion; the hosted gate runs it.
     source: "manual"
-    execution_scope: "local_done_gate"
     checks:
       - check_type: "command"
         check_value: "uv run --frozen pytest tests/nodes/node_secret_reading_effect/test_secret_reading_failure_named.py -q --no-cov -p no:randomly"
