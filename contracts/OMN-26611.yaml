@@ -51,6 +51,9 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest -q tests/unit/nodes/node_onex_setup_effect/test_tab_esc_stops_omn26611.py
     cwd: .
+  - check_type: test_passes
+    check_value: uv run pytest -q tests/unit/nodes/node_onex_setup_effect/test_onex_command_cancel.py -k cancelling_a_captured_run
+    cwd: .
 - id: dod-omn26611-ac5
   description: 'AC5: the AC1 timing test measures the shown and filled time of each tab, the after times
     AC5 records; the Mac measurement and its readback are checked at the local Done gate.'

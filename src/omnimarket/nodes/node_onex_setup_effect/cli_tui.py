@@ -1511,7 +1511,7 @@ def _slow_job(
     design = tui_design()
     words = _say(label)
     if stoppable:
-        words = f"{words} · {_say('gate_wait_cancel')}"
+        words = _say("job_stoppable", job=words)
     return SlowJob(
         screen,
         words,
@@ -2044,6 +2044,8 @@ class _TabbedScreen(ModalScreen[_ResultT]):
         if self._busy:
             action = self._action
             if self._stoppable and action is not None:
+                # Once stopped, a second Esc waits for it to unwind.
+                self._stoppable = False
                 action.cancel()
                 self._note(_say("action_stopped"), "warning")
                 return
@@ -2137,6 +2139,8 @@ class _TabbedScreen(ModalScreen[_ResultT]):
             )
             try:
                 outcome = await action(app)
+                # The action has ended; Esc must not stop the read that shows it.
+                self._stoppable = False
                 try:
                     self._selection = await app.load_selection()
                     self._show_selection()

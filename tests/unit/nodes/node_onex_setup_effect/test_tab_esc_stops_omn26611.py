@@ -38,11 +38,17 @@ def _notes(the_app: cli_tui.OnexTui) -> list[str]:
     return [str(n.message) for n in the_app._notifications]
 
 
-async def test_esc_stops_a_running_model_test_and_the_tab_stays() -> None:
+@pytest.mark.parametrize(
+    ("tab", "screen"),
+    [("model", cli_tui.ModelPickScreen), ("config", cli_tui.ProvidersScreen)],
+)
+async def test_esc_stops_a_running_test_and_the_tab_stays(
+    tab: str, screen: type
+) -> None:
     the_app = _feedback_app(fail=False)
     async with the_app.run_test(size=(120, 34), notifications=True) as pilot:
         await sup.start(pilot)
-        await sup.command(pilot, "model")
+        await sup.command(pilot, tab)
         cast(sup.Backend, the_app._runner).delay = _ACTION_SECONDS
         loop = asyncio.get_running_loop()
         pressed = loop.time()
@@ -56,12 +62,14 @@ async def test_esc_stops_a_running_model_test_and_the_tab_stays() -> None:
         assert "esc cancel" in _chip_text(the_app), _chip_text(the_app)
         await pilot.press("escape")
         await pilot.pause(0.3)
-        assert isinstance(the_app.screen, cli_tui.ModelPickScreen), "Esc closed the tab"
+        assert isinstance(the_app.screen, screen), "Esc closed the tab"
         assert not the_app.screen.query("#job-chip"), "the chip stayed after Esc"
+        note = the_app.screen.query_one(the_app.screen.NOTE)
+        stopped = cli_tui._say("action_stopped")
+        assert stopped in sup.text_in(the_app, note), "no stopped note"
+        before = len(_notes(the_app))
         await pilot.pause(_ACTION_SECONDS + 0.5)
-        assert not any("Tested every model" in note for note in _notes(the_app)), (
-            _notes(the_app)
-        )
+        assert len(_notes(the_app)) == before, _notes(the_app)
 
 
 async def test_a_save_offers_no_esc_cancel_and_esc_lets_it_finish() -> None:
