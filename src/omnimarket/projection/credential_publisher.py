@@ -269,6 +269,14 @@ class ModelCredentialRegisteredEvent(BaseModel):
     workspace_id: str | None = Field(
         default=None, pattern=ANTHROPIC_WORKSPACE_ID_PATTERN
     )
+    # OMN-26992 AC16. The key slot this key fills and the revision the
+    # credential writer committed for it, so key use picks the slot's newest
+    # revision even while the replaced key's revocation is still on its way.
+    # Set by the server-side writer, never by the customer's request; optional
+    # for the same reason as above, and a key without them is chosen as before.
+    key_slot: str | None = Field(default=None, min_length=1, max_length=200)
+    member_id: str | None = Field(default=None, min_length=1, max_length=200)
+    winner_revision: int | None = Field(default=None, strict=True, gt=0)
 
 
 class ModelCredentialRevokedEvent(BaseModel):
@@ -585,6 +593,9 @@ async def register_inference_credential(
     model_discoverer: Callable[
         ..., Awaitable[ModelByokModelDiscovery]
     ] = discover_byok_model,
+    key_slot: str | None = None,
+    member_id: str | None = None,
+    winner_revision: int | None = None,
 ) -> ModelInferenceCredentialResponse:
     """Perform the value->ref exchange and thin-publish credential-registered.
 
@@ -681,6 +692,10 @@ async def register_inference_credential(
         expires_at=request.expires_at,
         bound_host=request.bound_host,
         workspace_id=request.workspace_id,
+        # OMN-26992 AC16: from the server-side writer only, never the request.
+        key_slot=key_slot,
+        member_id=member_id,
+        winner_revision=winner_revision,
     )
     envelope: ModelEventEnvelope[
         ModelCredentialRegisteredEvent | ModelCredentialRevokedEvent
