@@ -187,3 +187,19 @@ def test_the_command_line_carries_the_issuer_upstream() -> None:
         "/tmp/home",
     )
     assert request.serve_upstreams == {"principal-issuer": ISSUER_UPSTREAM}
+
+
+def test_serve_front_handler_passes_the_url_authority_scan() -> None:
+    """The URL Authority Gate reads the handler: no unannotated loopback literal (OMN-25549)."""
+    from omnibase_core.validation.validator_url_authority import scan_source
+
+    handler = (
+        Path(__file__).resolve().parents[3]
+        / "src/omnimarket/nodes/node_host_installer_registry_units/handlers/serve_front_unit.py"
+    )
+    found = scan_source(
+        "omnimarket",
+        "omnimarket/src/omnimarket/nodes/node_host_installer_registry_units/handlers/serve_front_unit.py",
+        handler.read_text(encoding="utf-8"),
+    )
+    assert found == []

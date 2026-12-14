@@ -30,7 +30,7 @@ def _front_target(
     if "target" in front:
         return str(front["target"])
     if "upstream_port" in front:
-        return f"http://127.0.0.1:{int(front['upstream_port'])}{front['set_path']}"
+        return f"http://127.0.0.1:{int(front['upstream_port'])}{front['set_path']}"  # url-authority-ok: a tailscale serve upstream is the host's own loopback runtime port, declared by the unit's upstream_port
     key = str(front.get("target_input", ""))
     if key not in serve_upstreams:
         raise ValueError(
