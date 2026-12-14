@@ -1,0 +1,71 @@
+schema_version: 1.0.0
+ticket_id: OMN-27502
+title: The lab hosts reach the two inference-only Macs by name, with the declared keys and a rendered alias
+summary: The lab host row gains the optional column ssh_reachable. An out-of-placement row (available false) that declares it still takes the declared public keys in authorized_keys and the declared host keys in known_hosts, and a new --declared-ssh-aliases install of node_lab_host_key_distribution_effect renders one managed Host block per such row at the top of every destination's ssh config, so the name resolves to the row's lab address and not to a hand-set entry that names a host that no longer answers. Placement is still decided by available alone.
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+- id: req-omn27502-ssh-reachable
+  statement: A row that takes no placement but is reached over ssh by the lab hosts takes the ssh-side installs and has its alias rendered on every lab host.
+  acceptance:
+  - id: AC1
+    statement: "AC1: the declared public key install and the declared host key install reach an available false row that declares ssh_reachable, and skip one that does not -- falsifier: the focused test fails when the install ignores the column"
+  - id: AC2
+    statement: "AC2: the alias install writes one managed Host block per ssh_reachable row at the top of each destination's ssh config, so ssh resolves the name to the row's address even when a hand-set entry of the same name sits below it, and a second run changes nothing -- falsifier: the test that reads the scratch config back with ssh -G fails when the block is appended at the end or rewritten on every run"
+  - id: AC3
+    statement: "AC3: placement does not change -- the row stays available false and model_serving false -- falsifier: the model test fails when ssh_reachable alters either"
+  - id: AC4
+    statement: "AC4: integrated: from each of four lab hosts the names of both inference-only Macs run hostname over ssh, after the installs ran from the launching Mac through the node's command -- falsifier: any of the eight reads prints Permission denied or a connection timeout"
+evidence_requirements:
+- kind: tests
+  description: The key distribution node tests pass at the pushed head.
+  command: uv run pytest tests/nodes/node_lab_host_key_distribution_effect -q -p no:randomly --no-cov
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+- id: dod-omn27502-ac1
+  description: 'AC1: the install tests pass at the head, including the unavailable row that does not declare the column and stays skipped.'
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_lab_host_key_distribution_effect/test_lab_host_ssh_reachable.py -q -p no:randomly --no-cov -k "declared_keys or declared_host_keys"
+    cwd: .
+- id: dod-omn27502-ac2
+  description: 'AC2: the alias tests pass at the head, including the two that run the real script against a scratch home and read the result back with ssh -G.'
+  source: manual
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_lab_host_key_distribution_effect/test_lab_host_ssh_reachable.py -q -p no:randomly --no-cov -k "alias or real_script"
+    cwd: .
+- id: dod-omn27502-ac3
+  description: 'AC3: the model test shows the column defaults false and leaves available and model_serving alone.'
+  source: manual
+  binds_ac:
+  - AC3
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_lab_host_key_distribution_effect/test_lab_host_ssh_reachable.py -q -p no:randomly --no-cov -k leaves_placement_alone
+    cwd: .
+- id: dod-omn27502-ac4
+  description: 'hosted proxy for AC4: the real-script tests above stand in for the hosts; the eight hostname reads (four lab hosts to two Macs) are posted as a pull request comment naming the head, after the paired settings change is on the launching Mac.'
+  source: manual
+  binds_ac:
+  - AC4
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_lab_host_key_distribution_effect -q -p no:randomly --no-cov
+    cwd: .
+- id: dod-omn27502-integration-proof
+  description: the key distribution tests run on a lab host at the pushed head, including the two that run the real script against a scratch home; hosted CI cannot reach the lab, so only the local Done gate runs this unbound check
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27502 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lab_host_key_distribution_effect -q --no-cov -p no:randomly

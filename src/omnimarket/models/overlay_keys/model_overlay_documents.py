@@ -159,6 +159,11 @@ class ModelLabHostRow(_ModelOverlayBase):
     # table require one desired-publisher.
     tart: bool = False
     available: bool = True
+    # An out-of-placement row (``available: false``) the other lab hosts still reach over ssh (OMN-27502): an inference-only Mac takes
+    # no lane, no probe and no unit, yet every lab host ssh's it by name. ``true`` keeps the installs of
+    # node_lab_host_key_distribution_effect (the declared public keys in authorized_keys, the declared host keys in known_hosts and the
+    # rendered ssh alias) reaching it; placement stays decided by ``available`` alone. Omitted: an unavailable row takes no ssh install, as before.
+    ssh_reachable: bool = False
     roles: (
         tuple[Literal["lab-proof", "lab", "launcher", "desired-publisher"], ...] | None
     ) = None
@@ -314,6 +319,11 @@ class ModelLabHostRow(_ModelOverlayBase):
         if len(set(self.host_keys)) != len(self.host_keys):
             raise ValueError(f"lab host {self.name!r}: host_keys repeats a public key")
         return self
+
+    @property
+    def takes_ssh_installs(self) -> bool:
+        """Whether the ssh-side installs (declared keys, declared host keys, ssh aliases) reach the row: placed, or declared ``ssh_reachable``."""
+        return self.available or self.ssh_reachable
 
 
 class ModelUnitNeedsRule(_ModelOverlayBase):

@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""Install the declared public key set into authorized_keys on every available pool host."""
+"""Install the declared public key set into authorized_keys on every available pool host and every unavailable one that declares ssh_reachable."""
 
 from __future__ import annotations
 
@@ -111,7 +111,7 @@ class HandlerLabHostPublicKeysInstall:
         request: ModelLabHostPublicKeysInstallRequest,
         transport: ProtocolHostKeyTransport,
     ) -> ModelHostInstallResult:
-        if not host.available:
+        if not host.takes_ssh_installs:
             return ModelHostInstallResult(
                 host=host.name,
                 status=EnumHostInstallStatus.SKIPPED,

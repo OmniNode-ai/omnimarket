@@ -41,7 +41,7 @@ class EnumHostInstallStatus(StrEnum):
 
 
 class ModelLabHostPublicKeysInstallRequest(BaseModel):
-    """Install the declared key set on every available pool host, or on the named hosts."""
+    """Install the declared key set on every available or ssh_reachable pool host, or on the named hosts."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
