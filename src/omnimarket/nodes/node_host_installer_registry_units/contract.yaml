@@ -740,7 +740,7 @@ units:
       request_field: project_path
       requires: clean git checkout that carries entry_file
     environment:
-      ONEX_LEDGER_BUS_READ_COMMAND: "{registry_root}/omnibase_infra/.venv/bin/python -m omnibase_core.cli.cli_commands ledger query --stdin"
+      ONEX_LEDGER_BUS_READ_COMMAND: "{registry_root}/.onex-dispatch-venv/bin/python -m omnibase_core.cli.cli_commands ledger query --stdin"
       # The onex in that venv hides its internal command groups, `ledger` among them, unless this is on (OMN-26578).
       ONEX_CLI_SHOW_ALL_COMMANDS: "1"
       ONEX_WORKSPACE_CONFIG_ROOT: "{workspace_config_root}"
@@ -778,12 +778,16 @@ units:
       - ONEX_SKILL_OVERLAY_ROOTS
     # OMN-23323: an overlay root is never a worktree; the installer refuses one, in a default or an override.
     environment_refuse_worktree_paths: [ONEX_SKILL_OVERLAY_ROOTS]
+    # OMN-26412: the tick reads MSG rows through this command. The unit once declared the interpreter of a venv a lab host does not
+    # provision (omnibase_infra/.venv on a lab host), and ran 1405 ticks in 24 h to exit 1. An install refuses while the first word is not an
+    # executable file on the host, so the unit fails once, at install, naming the variable.
+    executable_environment: [ONEX_LEDGER_BUS_READ_COMMAND]
     environment:
       # OMN-26424: the lanes this tick places run the commit checks, among them the undeclared-read check, which reads the
       # declared_settings register under these roots and answers UNREAD (exit 3) without them. The clone is the one the
       # host's own lab_hosts row declares ({overlays_root}), so no host's path is written here.
       ONEX_SKILL_OVERLAY_ROOTS: "{overlays_root}"
-      ONEX_LEDGER_BUS_READ_COMMAND: "{registry_root}/omnibase_infra/.venv/bin/python -m omnibase_core.cli.cli_commands ledger query --stdin"
+      ONEX_LEDGER_BUS_READ_COMMAND: "{registry_root}/.onex-dispatch-venv/bin/python -m omnibase_core.cli.cli_commands ledger query --stdin"
       # The onex in that venv hides its internal command groups, `ledger` among them, unless this is on (OMN-26578).
       ONEX_CLI_SHOW_ALL_COMMANDS: "1"
       ONEX_WORKSPACE_CONFIG_ROOT: "{workspace_config_root}"
