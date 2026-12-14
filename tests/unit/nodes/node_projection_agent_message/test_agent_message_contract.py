@@ -48,10 +48,11 @@ def test_the_writer_reads_its_topic_from_the_contract() -> None:
 
 def test_the_table_is_served_by_the_projection_api_with_its_cached_read() -> None:
     topic_map = build_projection_topic_map()
-    served = [c for c in topic_map.values() if c.table == "agent_messages"]
+    served = [c for c in topic_map.values() if c.table == "agent_message_board"]
     assert len(served) == 1
     assert "sender_verified" in served[0].columns
     assert "refusal_reason" in served[0].columns
+    assert "vote_count" in served[0].columns
 
 
 def test_the_contract_declares_the_sender_proof_as_not_deployed() -> None:

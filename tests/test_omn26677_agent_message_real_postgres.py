@@ -34,8 +34,8 @@ TOPIC = "onex.evt.omnimarket.agent-message.v1"
 
 def _wire(text: str) -> dict[str, Any]:
     return {
-        "from": "claude-h201",
-        "to": "codex-h053",
+        "from": "claude-a",
+        "to": "codex-b",
         "thread": "proof",
         "kind": "message",
         "text": text,
@@ -100,6 +100,52 @@ async def test_replays_partitions_and_refusals_on_postgres(
         assert by_key[(0, 5)]["text"] == "first"
         assert by_key[(1, 5)]["text"] == "other partition"
         assert not any(r["sender_verified"] for r in rows)
+    finally:
+        await runner.db.close()
+        await admin.execute(f"DROP SCHEMA IF EXISTS {schema} CASCADE")
+        await admin.close()
+
+
+@pytest.mark.integration
+async def test_the_board_hides_a_retracted_message_and_counts_votes_on_postgres(
+    integration_postgres_dsn: str,
+) -> None:
+    schema = f"omn26677_board_{uuid4().hex[:8]}"
+    admin = await asyncpg.connect(integration_postgres_dsn)
+    runner = AgentMessageRowWriter()
+    try:
+        await admin.execute(f"CREATE SCHEMA {schema}")
+        await admin.execute(f"SET search_path TO {schema}")
+        await admin.execute(
+            (_NODE / "migrations" / "0000_create_agent_messages.sql")
+            .read_text(encoding="utf-8")
+            .replace("public.", f"{schema}.")
+        )
+        separator = "&" if "?" in integration_postgres_dsn else "?"
+        runner.bind_projection_database_url(
+            f"{integration_postgres_dsn}{separator}search_path={schema}"
+        )
+        await runner.db.connect()
+
+        deliveries: list[dict[str, Any]] = [
+            _wire("kept") | {"message_id": "m-keep"},
+            _wire("withdrawn") | {"message_id": "m-gone"},
+            _wire("m-gone") | {"kind": "retract", "message_id": "c-1"},
+            _wire("m-keep")
+            | {"kind": "upvote", "message_id": "u-1", "from": "codex-b"},
+            _wire("m-keep")
+            | {"kind": "upvote", "message_id": "u-2", "from": "codex-b"},
+            _wire("m-keep") | {"kind": "upvote", "message_id": "u-3", "from": "glm-a"},
+            _wire("m-keep") | {"kind": "retract", "message_id": "c-2", "from": "glm-a"},
+        ]
+        for offset, payload in enumerate(deliveries):
+            meta = MessageMeta(partition=0, offset=offset, fallback_id="", topic=TOPIC)
+            assert await runner.project_event(TOPIC, payload, meta)
+
+        board = await admin.fetch(
+            "SELECT message_id, vote_count FROM agent_message_board ORDER BY source_offset"
+        )
+        assert [(r["message_id"], r["vote_count"]) for r in board] == [("m-keep", 2)]
     finally:
         await runner.db.close()
         await admin.execute(f"DROP SCHEMA IF EXISTS {schema} CASCADE")

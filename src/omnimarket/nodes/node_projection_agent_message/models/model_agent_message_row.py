@@ -40,6 +40,14 @@ class ModelAgentMessageRow(BaseModel):
     to_agent: str | None = None
     thread: str | None = None
     kind: str | None = None
+    message_id: str | None = Field(
+        default=None,
+        description="The id the sender chose; what a retract or upvote names.",
+    )
+    target_message_id: str | None = Field(
+        default=None,
+        description="For a retract or upvote: the message id it names (carried in its text); None otherwise.",
+    )
     platform: str | None = None
     text: str | None = None
     sent_at: AwareDatetime | None = None

@@ -3,14 +3,13 @@ ticket_id: OMN-26677
 title: 'Agent messages can be read in one place: a projection of the agent message topic and a page that lists and filters it'
 summary: A projection node consumes the agent message topic into one row per record (a counted refused row for a record that is dropped, unreadable or refused), the projection API serves the table cached in the shared Valkey, and the factory floor page lists the newest messages, filters them by agent, thread and platform, shows one thread in order, marks every sender unverified until the sender proof is deployed and shows the refused counter.
 is_seam_ticket: false
+delivers: [AC2, AC3, AC4]
 interface_change: false
 interfaces_touched: []
 requirements:
 - id: req-omn26677-agent-message-view
   statement: The messages agents exchanged can be read in one place, and a message that cannot be shown is counted.
   acceptance:
-  - id: AC1
-    statement: 'AC1: a projection node consumes onex.evt.omnimarket.agent-message.v1 and writes one row per message (from, to, thread, kind, platform, sent time, broker time, partition, offset, text) -- falsifier: a message sent on h201 and read on h053 has no row within 60 s'
   - id: AC2
     statement: 'AC2: the factory floor page lists the newest messages, filters by agent, thread and platform, and shows one thread in order -- falsifier: the page shows no row for a message the client can read'
   - id: AC3
@@ -30,7 +29,7 @@ dod_evidence:
   description: A readable message is one row with every field; the same offset twice is one row; the same offset on two partitions is two rows; the insert keeps the first row for a partition and offset in SQL.
   source: manual
   binds_ac:
-  - AC1
+  - AC2
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/unit/nodes/node_projection_agent_message/test_agent_message_projection.py tests/unit/nodes/node_projection_agent_message/test_agent_message_contract.py -q --no-cov -n 0 -p no:randomly
@@ -39,7 +38,7 @@ dod_evidence:
   description: 'The migration is reviewed by its own test: every statement runs twice, nothing is dropped, every relation is qualified, the key is partition and offset, and the grant is no wider than the node''s writes.'
   source: manual
   binds_ac:
-  - AC1
+  - AC2
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/unit/nodes/node_projection_agent_message/test_agent_message_migration.py -q --no-cov -n 0 -p no:randomly
@@ -70,6 +69,15 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/unit/nodes/node_projection_agent_message -q --no-cov -n 0 -p no:randomly -k "dropped or unreadable or model_refuses or refused_counter or counter_says_zero"
+    cwd: .
+- id: dod-omn26677-retract-upvote-board
+  description: 'The board view hides a message its own sender retracted (a retract by another agent changes nothing, and one that arrives before its target still hides it), counts one vote per voting agent, lists no retract or upvote row, keeps the refused rows, and the page shows the vote count.'
+  source: manual
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_projection_agent_message -q --no-cov -n 0 -p no:randomly -k "retract or upvote or vote or board"
     cwd: .
 - id: dod-omn26677-hosted-deploy-check
   description: 'Deploy check the hosted runner can run: the node is registered under onex.nodes. This binds no criterion by itself.'

@@ -82,8 +82,8 @@ def _row(offset: int, **over: Any) -> dict[str, Any]:
         "status": "ok",
         "refusal_reason": None,
         "refusal_detail": None,
-        "from_agent": "claude-h201",
-        "to_agent": "codex-h053",
+        "from_agent": "claude-a",
+        "to_agent": "codex-b",
         "thread": "proof-2217",
         "kind": "message",
         "platform": "claude",
@@ -280,3 +280,18 @@ def test_message_text_is_escaped() -> None:
     body = _body(_draw([_row(1, text="<img src=x onerror=1>")])["shots"][0])
     assert "<img" not in body
     assert "&lt;img" in body
+
+
+def test_a_message_shows_its_vote_count_and_a_message_with_none_shows_no_count() -> (
+    None
+):
+    rows = [_row(1, vote_count=2), _row(2, vote_count=0), _row(3, vote_count=1)]
+    body = _body(_draw(rows)["shots"][0])
+    assert "2 votes" in body
+    assert "0 votes" not in body
+
+
+def test_a_message_with_one_vote_says_vote_not_votes() -> None:
+    body = _body(_draw([_row(1, vote_count=1)])["shots"][0])
+    assert "1 vote" in body
+    assert "1 votes" not in body

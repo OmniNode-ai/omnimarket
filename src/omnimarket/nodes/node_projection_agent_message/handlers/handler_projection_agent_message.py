@@ -35,10 +35,18 @@ _WIRE_FIELDS: Final[tuple[str, ...]] = (
     "platform",
 )
 MAX_EXCERPT_CHARS: Final[int] = 2000
+# The kinds that act on another message. The shared message model's kind enum may not carry them yet, so they are read as a
+# plain message and the kind is put back; the target is the message id the control's text names.
+CONTROL_KINDS: Final[frozenset[str]] = frozenset({"retract", "upvote"})
 
 
 def _now() -> datetime:
     return datetime.now(UTC)
+
+
+def _message_id(inner: dict[str, object]) -> str | None:
+    value = inner.get("message_id")
+    return value.strip()[:200] or None if isinstance(value, str) else None
 
 
 class HandlerProjectionAgentMessage:
@@ -101,10 +109,12 @@ class HandlerProjectionAgentMessage:
                 EnumAgentMessageRefusalReason.UNREADABLE,
                 detail="the payload is not a JSON object",
             )
+        wire = {key: inner[key] for key in _WIRE_FIELDS if key in inner}
+        control_kind = wire["kind"] if wire.get("kind") in CONTROL_KINDS else None
+        if control_kind is not None:
+            wire["kind"] = "message"
         try:
-            message = ModelAgentMessage.model_validate(
-                {key: inner[key] for key in _WIRE_FIELDS if key in inner}
-            )
+            message = ModelAgentMessage.model_validate(wire)
         except ValidationError as exc:
             detail = "; ".join(
                 f"{'.'.join(str(p) for p in err['loc']) or 'message'}: {err['msg']}"
@@ -120,7 +130,9 @@ class HandlerProjectionAgentMessage:
             from_agent=message.sender,
             to_agent=message.to,
             thread=message.thread,
-            kind=message.kind.value,
+            kind=str(control_kind) if control_kind else message.kind.value,
+            message_id=_message_id(inner),
+            target_message_id=message.text if control_kind else None,
             platform=message.platform.value,
             text=message.text,
             sent_at=message.sent_at,

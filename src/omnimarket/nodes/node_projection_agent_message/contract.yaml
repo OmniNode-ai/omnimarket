@@ -102,7 +102,7 @@ projection_api:
     kafka_config:
       "cleanup.policy": "compact"
   key_grain: "mutable"
-  table: "agent_messages"
+  table: "agent_message_board"
   schema: "public"
   columns:
     - "source_partition"
@@ -114,11 +114,13 @@ projection_api:
     - "to_agent"
     - "thread"
     - "kind"
+    - "message_id"
     - "platform"
     - "text"
     - "sent_at"
     - "broker_at"
     - "sender_verified"
+    - "vote_count"
     - "projected_at"
   order_by: "projected_at DESC"
   freshness_column: "projected_at"

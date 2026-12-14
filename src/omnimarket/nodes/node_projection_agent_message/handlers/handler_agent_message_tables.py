@@ -16,6 +16,8 @@ AGENT_MESSAGE_COLUMNS: Final[tuple[str, ...]] = (
     "to_agent",
     "thread",
     "kind",
+    "message_id",
+    "target_message_id",
     "platform",
     "text",
     "sent_at",

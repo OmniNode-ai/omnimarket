@@ -47,8 +47,8 @@ def _wire(text: str, thread: str = "proof-2217") -> dict[str, object]:
     """The wire form of a message, dumped from the shared message model the sender node publishes."""
     message = ModelAgentMessage.model_validate(
         {
-            "from": "claude-h201",
-            "to": "codex-h053",
+            "from": "claude-a",
+            "to": "codex-b",
             "thread": thread,
             "kind": EnumAgentMessageKind.MESSAGE,
             "text": text,

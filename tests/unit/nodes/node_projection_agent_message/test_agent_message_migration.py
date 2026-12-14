@@ -51,7 +51,7 @@ def test_the_migrations_are_where_the_contract_says() -> None:
 def test_every_statement_can_run_twice() -> None:
     for statement in _statements(CREATE):
         assert re.match(
-            r"(CREATE TABLE IF NOT EXISTS|CREATE INDEX IF NOT EXISTS|ALTER TABLE public\.agent_messages ADD COLUMN IF NOT EXISTS)",
+            r"(CREATE TABLE IF NOT EXISTS|CREATE INDEX IF NOT EXISTS|CREATE OR REPLACE VIEW|ALTER TABLE public\.agent_messages ADD COLUMN IF NOT EXISTS)",
             statement,
         ), statement
 

@@ -39,8 +39,8 @@ BROKER_TIME = datetime(2026, 11, 24, 22, 17, 5, tzinfo=UTC)
 
 def _wire(**over: object) -> dict[str, object]:
     base: dict[str, object] = {
-        "from": "claude-h201",
-        "to": "codex-h053",
+        "from": "claude-a",
+        "to": "codex-b",
         "thread": "proof-2217",
         "kind": "message",
         "text": "synthetic proof message",
@@ -105,8 +105,8 @@ def test_a_readable_message_is_one_row_with_every_field() -> None:
     assert row.status is EnumAgentMessageRowStatus.OK
     assert row.refusal_reason is None
     assert (row.from_agent, row.to_agent, row.thread) == (
-        "claude-h201",
-        "codex-h053",
+        "claude-a",
+        "codex-b",
         "proof-2217",
     )
     assert (row.kind, row.platform) == ("message", "claude")
@@ -121,7 +121,7 @@ def test_the_enveloped_wire_form_is_read_like_the_bare_one() -> None:
         _delivery({"payload": {**_wire(), "event_id": "abc"}}, offset=1)
     )
     assert row.status is EnumAgentMessageRowStatus.OK
-    assert row.from_agent == "claude-h201"
+    assert row.from_agent == "claude-a"
 
 
 def test_a_claimed_sender_is_never_marked_verified_before_the_proof_is_deployed() -> (
@@ -228,3 +228,133 @@ def test_the_insert_keeps_the_first_row_for_a_partition_and_offset_in_sql() -> N
         "SELECT source_partition, source_offset, text FROM agent_messages ORDER BY 1, 2"
     ).fetchall()
     assert stored == [(0, 5, "a"), (1, 5, "c")]
+
+
+# --- retract and upvote (OMN-26677): a control message names its target by message id in its text ----------------------
+
+
+def _board_db() -> sqlite3.Connection:
+    """The agent_messages table and the board view, built from the migration on SQLite."""
+    import re
+    from pathlib import Path
+
+    node = (
+        Path(__file__).resolve().parents[4]
+        / "src/omnimarket/nodes/node_projection_agent_message/migrations"
+    )
+    text = re.sub(
+        r"--[^\n]*", "", (node / "0000_create_agent_messages.sql").read_text()
+    )
+    text = (
+        text.replace("public.", "")
+        .replace("CREATE OR REPLACE VIEW", "CREATE VIEW")
+        .replace("TIMESTAMPTZ", "TEXT")
+        .replace("VARCHAR(200)", "TEXT")
+        .replace("VARCHAR(16)", "TEXT")
+        .replace("BIGINT", "INTEGER")
+        .replace("DEFAULT NOW()", "DEFAULT ''")
+    )
+    conn = sqlite3.connect(":memory:")
+    conn.executescript(text)
+    return conn
+
+
+def _put(conn: sqlite3.Connection, row: ModelAgentMessageRow) -> None:
+    sql = (
+        insert_statement().replace("RETURNING source_offset", "").replace("public.", "")
+    )
+    import re
+
+    conn.execute(
+        re.sub(r"\$\d+", "?", sql),
+        [
+            v.isoformat()
+            if isinstance(v, datetime)
+            else (v.value if hasattr(v, "value") else v)
+            for v in (getattr(row, c) for c in AGENT_MESSAGE_COLUMNS)
+        ],
+    )
+
+
+def _board(conn: sqlite3.Connection) -> dict[str, tuple[str, int]]:
+    cursor = conn.execute(
+        "SELECT message_id, thread, vote_count FROM agent_message_board WHERE status = 'ok'"
+    )
+    return {r[0]: (r[1], r[2]) for r in cursor.fetchall()}
+
+
+@pytest.mark.parametrize("kind", ["retract", "upvote"])
+def test_a_retract_or_upvote_is_a_readable_row_that_names_its_target(
+    kind: str,
+) -> None:
+    row = HandlerProjectionAgentMessage().handle(
+        _delivery(_wire(kind=kind, text="m-1", message_id="c-1"))
+    )
+    assert row.status is EnumAgentMessageRowStatus.OK
+    assert row.kind == kind
+    assert row.message_id == "c-1"
+    assert row.target_message_id == "m-1"
+
+
+def test_a_plain_message_keeps_its_message_id_and_has_no_target() -> None:
+    row = HandlerProjectionAgentMessage().handle(_delivery(_wire(message_id="m-1")))
+    assert row.message_id == "m-1"
+    assert row.target_message_id is None
+
+
+def test_a_kind_outside_the_known_set_is_still_refused() -> None:
+    row = HandlerProjectionAgentMessage().handle(_delivery(_wire(kind="shout")))
+    assert row.status is EnumAgentMessageRowStatus.REFUSED
+
+
+def test_a_message_retracted_by_its_sender_is_hidden_and_by_another_agent_is_not() -> (
+    None
+):
+    handler = HandlerProjectionAgentMessage()
+    conn = _board_db()
+    stream = [
+        _wire(message_id="m-1", text="mine"),
+        _wire(message_id="m-2", text="also mine"),
+        _wire(message_id="c-1", kind="retract", text="m-1"),
+        _wire(message_id="c-2", kind="retract", text="m-2", **{"from": "codex-b"}),
+    ]
+    for offset, wire in enumerate(stream):
+        _put(conn, handler.handle(_delivery(wire, offset=offset)))
+    assert set(_board(conn)) == {"m-2"}
+
+
+def test_a_vote_count_is_one_per_voting_agent_and_control_rows_are_not_listed() -> None:
+    handler = HandlerProjectionAgentMessage()
+    conn = _board_db()
+    stream = [
+        _wire(message_id="m-1"),
+        _wire(message_id="u-1", kind="upvote", text="m-1", **{"from": "codex-b"}),
+        _wire(message_id="u-2", kind="upvote", text="m-1", **{"from": "codex-b"}),
+        _wire(message_id="u-3", kind="upvote", text="m-1", **{"from": "glm-a"}),
+    ]
+    for offset, wire in enumerate(stream):
+        _put(conn, handler.handle(_delivery(wire, offset=offset)))
+    assert _board(conn) == {"m-1": ("proof-2217", 2)}
+
+
+def test_a_retract_that_arrives_before_its_target_still_hides_it() -> None:
+    handler = HandlerProjectionAgentMessage()
+    conn = _board_db()
+    _put(
+        conn,
+        handler.handle(
+            _delivery(_wire(message_id="c-1", kind="retract", text="m-1"), offset=0)
+        ),
+    )
+    _put(conn, handler.handle(_delivery(_wire(message_id="m-1"), offset=1)))
+    assert _board(conn) == {}
+
+
+def test_a_refused_row_stays_on_the_board_so_the_count_survives() -> None:
+    handler = HandlerProjectionAgentMessage()
+    conn = _board_db()
+    _put(conn, handler.handle(_delivery(None, offset=0)))
+    rows = conn.execute(
+        "SELECT refusal_reason FROM agent_message_board WHERE status = 'refused'"
+    ).fetchall()
+    assert rows == [("dropped",)]
