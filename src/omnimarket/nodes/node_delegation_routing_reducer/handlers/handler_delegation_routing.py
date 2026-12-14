@@ -143,9 +143,6 @@ from omnimarket.models.delegation.credential_withheld_rung import (
 from omnimarket.models.delegation.model_delegation_backend_placement import (
     ModelPlacedDelegationBackend,
 )
-from omnimarket.models.delegation.model_delegation_routing_overlay import (
-    ModelDelegationRoutingOverlay,
-)
 from omnimarket.models.delegation.model_endpoint_load_snapshot import (
     ModelEndpointLoadSnapshot,
 )
@@ -624,13 +621,7 @@ _config: ModelDelegationConfig | None = None
 # backend the replacement contract withdrew.
 # OMN-23756: the routing overlay's paid rungs are part of the binding too, so a
 # switch flipped in the overlay reaches the ladder on the next load.
-_config_binding: (
-    tuple[
-        ModelDelegationConfig,
-        tuple[Path, Path | None, Path | None, ModelDelegationRoutingOverlay, bool],
-    ]
-    | None
-) = None
+_config_binding: tuple[ModelDelegationConfig, tuple[object, ...]] | None = None
 # OMN-19215 AC4: the spread groups of the placements _get_config applied, bound
 # to the exact config object they were derived from. A config installed any
 # other way (a test assigning ``_config``) has no recorded groups and routes
