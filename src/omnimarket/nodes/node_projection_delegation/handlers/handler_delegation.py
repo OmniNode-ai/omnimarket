@@ -39,7 +39,6 @@ from omnimarket.models.delegation.wire.model_delegate_skill_terminal_projection 
     ModelDelegateSkillTerminalProjection,
     ModelDelegationEventProjectionRow,
     ModelTaskDelegatedSavingsSource,
-    terminal_event_time,
 )
 from omnimarket.models.delegation.wire.model_quality_gate import ModelQualityGateResult
 from omnimarket.models.model_projection_derived_write import ModelProjectionDerivedWrite
@@ -884,11 +883,7 @@ class DelegationProjectionRunner(CoalescingProjectionBase):
             self._topic_delegate_skill_completed,
             self._topic_delegate_skill_failed,
         }:
-            ok = await self._project_delegate_skill_terminal(
-                data,
-                meta,
-                is_failed_topic=topic == self._topic_delegate_skill_failed,
-            )
+            ok = await self._project_delegate_skill_terminal(data, meta)
         elif topic in {
             self._topic_delegation_completed,
             self._topic_delegation_failed,
@@ -1898,11 +1893,7 @@ class DelegationProjectionRunner(CoalescingProjectionBase):
         return await self._project_typed_event_async(event, meta)
 
     async def _project_delegate_skill_terminal(
-        self,
-        data: dict[str, Any],
-        meta: MessageMeta,
-        *,
-        is_failed_topic: bool = False,
+        self, data: dict[str, Any], meta: MessageMeta
     ) -> bool:
         if is_boundary_failure_terminal(data):
             # OMN-18389: the runtime's answer to a command it refused before any
@@ -1916,19 +1907,6 @@ class DelegationProjectionRunner(CoalescingProjectionBase):
             )
             return True
         try:
-            # OMN-27552: a failed terminal with neither a payload time nor an
-            # envelope time is un-timed. Stamping the wall clock would make a
-            # terminal drained days late read as a fresh refusal, so it goes to
-            # the contract DLQ and writes no row.
-            if is_failed_topic and terminal_event_time(data) is None:
-                return await self._route_malformed_to_dlq(
-                    data,
-                    "failed delegate-skill terminal carries no authoritative "
-                    "event time (OMN-27552): no payload timestamp and no "
-                    "envelope_timestamp; refusing rather than stamping the "
-                    "projection's own wall clock",
-                    meta,
-                )
             terminal = ModelDelegateSkillTerminalProjection.from_payload(data)
         except ValidationError as exc:
             return await self._route_malformed_to_dlq(

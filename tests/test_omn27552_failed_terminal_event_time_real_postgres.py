@@ -6,7 +6,7 @@ Runs on the disposable lane the verdict/terminal ordering proof provisions
 (INTEGRATION_POSTGRES_* connection settings). A failed delegate-skill terminal
 with no payload timestamp and the runtime-kernel's injected
 ``_envelope_timestamp`` must land with ``timestamp`` equal to that envelope
-time, never the write time; the same terminal with no time at all writes no row.
+time, never the write time.
 """
 
 from __future__ import annotations
@@ -27,7 +27,6 @@ from omnimarket.nodes.node_projection_delegation.handlers.handler_delegation imp
 )
 from omnimarket.projection.runner import MessageMeta
 from tests.test_omn18565_ordering_independent_verdict_terminal_rls import (
-    _fetch_row,
     _Lane,
     _provision,
     _row_count,
@@ -82,18 +81,19 @@ async def test_failed_terminal_row_timestamp_is_the_envelope_time(
         ).model_dump(mode="json", exclude_none=True)
         return {**wire, "tenant_id": slug}
 
-    timed, untimed = str(uuid4()), str(uuid4())
+    timed = str(uuid4())
     try:
         payload = failed(timed) | {"_envelope_timestamp": _ENVELOPE_TIME.isoformat()}
         meta = MessageMeta(partition=0, offset=1, fallback_id=timed)
         assert await runner.project_event(topic, payload, meta) is True
         assert _row_count(lane.admin, timed) == 1
-        row = _fetch_row(lane.admin, timed)
-        assert row is not None
-        assert row["timestamp"] == _ENVELOPE_TIME
-
-        meta = MessageMeta(partition=0, offset=2, fallback_id=untimed)
-        assert await runner.project_event(topic, failed(untimed), meta) is True
-        assert _row_count(lane.admin, untimed) == 0
+        with lane.admin.cursor() as cur:
+            cur.execute(
+                "SELECT timestamp FROM delegation_events WHERE correlation_id = %s",
+                (timed,),
+            )
+            stored = cur.fetchone()
+        assert stored is not None
+        assert stored[0] == _ENVELOPE_TIME
     finally:
         await pool.close()

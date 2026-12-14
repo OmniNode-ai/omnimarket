@@ -6,8 +6,7 @@ THE DEFECT (OMN-27552): the failed terminal payload carries no timestamp field.
 ``from_payload`` read the envelope time only from a whole ``_envelope`` mapping,
 but the runtime-kernel pod injects it as ``_envelope_timestamp`` (OMN-18326), so
 the row fell back to the projection's wall clock. A terminal drained days late
-therefore read as a fresh refusal. Neither a payload time nor an envelope time
-means the event is un-timed: it goes to the contract DLQ and writes no row.
+therefore read as a fresh refusal.
 """
 
 from __future__ import annotations
@@ -48,18 +47,16 @@ def _failed_terminal() -> dict[str, Any]:
     return {**wire, "tenant_id": PROJECTION_TENANT_SLUG}
 
 
-def _run(payload: dict[str, Any]) -> tuple[AsyncMock, AsyncMock]:
+def _run(payload: dict[str, Any]) -> AsyncMock:
     runner = DelegationProjectionRunner()
     db = AsyncMock()
     db.execute = AsyncMock(return_value=[])
     mock_tenant_registry(db)
     runner._db = cast("Any", db)
-    dlq = AsyncMock(return_value=True)
-    runner._route_malformed_to_dlq = dlq  # type: ignore[method-assign]
     topic = runner._topic_delegate_skill_failed
     meta = MessageMeta(partition=0, offset=1, fallback_id=payload["correlation_id"])
     assert asyncio.run(runner.project_event(topic, payload, meta)) is True
-    return db, dlq
+    return db
 
 
 def _insert_timestamp(db: AsyncMock) -> object:
@@ -78,16 +75,15 @@ def _insert_timestamp(db: AsyncMock) -> object:
 
 def test_envelope_timestamp_kernel_injected_stamps_the_row() -> None:
     payload = _failed_terminal() | {"_envelope_timestamp": _ENVELOPE_TIME.isoformat()}
-    db, dlq = _run(payload)
+    db = _run(payload)
     assert _insert_timestamp(db) == _ENVELOPE_TIME
-    dlq.assert_not_awaited()
 
 
 def test_envelope_timestamp_runner_seam_stamps_the_row() -> None:
     payload = _failed_terminal() | {
         "_envelope": {"envelope_timestamp": _ENVELOPE_TIME.isoformat()}
     }
-    db, _ = _run(payload)
+    db = _run(payload)
     assert _insert_timestamp(db) == _ENVELOPE_TIME
 
 
@@ -97,16 +93,5 @@ def test_envelope_timestamp_never_overrides_payload_timestamp() -> None:
         "timestamp": own.isoformat(),
         "_envelope_timestamp": _ENVELOPE_TIME.isoformat(),
     }
-    db, _ = _run(payload)
+    db = _run(payload)
     assert _insert_timestamp(db) == own
-
-
-def test_no_event_time_goes_to_dlq_and_writes_no_row() -> None:
-    db, dlq = _run(_failed_terminal())
-    dlq.assert_awaited_once()
-    assert "no authoritative event time" in dlq.await_args.args[1]
-    assert not [
-        c
-        for c in db.execute.await_args_list
-        if str(c.args[0]).strip().startswith("INSERT INTO delegation_events")
-    ]
