@@ -42,7 +42,7 @@ class StepRead[T]:
         self._monotonic = monotonic
         self._started = monotonic()
         self._done = threading.Event()
-        self._value: T | None = None
+        self._values: list[T] = []
         self._error: BaseException | None = None
         self._read = read
         threading.Thread(
@@ -51,7 +51,7 @@ class StepRead[T]:
 
     def _run(self) -> None:
         try:
-            self._value = self._read()
+            self._values.append(self._read())
         except BaseException as exc:  # carried to the waiting pass, which re-raises it
             self._error = exc
         finally:
@@ -70,7 +70,7 @@ class StepRead[T]:
             )
         if self._error is not None:
             raise self._error
-        return self._value  # type: ignore[return-value]
+        return self._values[0]
 
 
 def run_bounded(step: str, run: Callable[[], object], *, wait_seconds: float) -> bool:

@@ -19,6 +19,7 @@ import json
 import time
 from datetime import datetime, timedelta
 from pathlib import Path
+from typing import Any, cast
 
 import pytest
 from omnibase_spi.contracts.services import (
@@ -401,7 +402,7 @@ def test_failing_control_the_floor_reads_an_open_claims_unread_host_as_an_unread
             )
 
     with pytest.raises(FloorFillUnreadableError, match="open-claims-unread"):
-        SnapshotFloorPool(FromRecord(), "claude_sonnet").free_slots()  # type: ignore[arg-type]
+        SnapshotFloorPool(cast("Any", FromRecord()), "claude_sonnet").free_slots()
 
 
 def test_golden_the_budget_runs_from_the_process_start_not_the_handler_start() -> None:
