@@ -181,3 +181,16 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/unit/contracts/test_host_introspection_declares_on_demand_trigger_omn20266.py -q --no-cov -n 0 -p no:randomly"
         cwd: "${OMNI_HOME}/omnimarket"
+  - id: "dod-omn20266-ac2-placement-honours-repo-toolchain"
+    description: >-
+      The lab hosts table document declares the tools a node repository's lane needs (repo_tools); pool placement and the lab fill dispatch plan place such a unit only on a host whose capacity
+      advertisement carries each tool and refuse it by name otherwise, the advertisement always probes the declared node and pnpm, and
+      the host installer installs pnpm through corepack pinned to the packageManager version. Covers the toolchain need of AC2
+      only; the venv revision and pytest needs, the per-host probe record (AC1) and the queue-status line (AC3) stay open. The
+      test file is absent at the merge base, so the command fails there.
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/nodes/node_lab_placement_compute/test_repo_toolchain_requirement_omn20266.py -q --no-cov -n 0 -p no:randomly"
+        cwd: "${OMNI_HOME}/omnimarket"

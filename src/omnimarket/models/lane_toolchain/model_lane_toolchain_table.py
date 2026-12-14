@@ -10,12 +10,14 @@ neither holds a tool or host name as a literal.
 
 from __future__ import annotations
 
+import re
+from importlib import resources
 from typing import Literal, Self
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-RepairKind = Literal["lane-link", "clear-empty-tree", "install"]
+RepairKind = Literal["lane-link", "clear-empty-tree", "install", "corepack"]
 
 
 class ModelToolchainRepair(BaseModel):
@@ -24,6 +26,8 @@ class ModelToolchainRepair(BaseModel):
     ``lane-link``: link ``<lane_bin_dir>/<tool>`` at ``target``, relative to the host's registry root.
     ``clear-empty-tree``: remove ``path`` (relative to the host's home) when the tree holds no file, so the tool recreates it.
     ``install``: run the argv the host overlay declares for the tool.
+    ``corepack``: enable the tool's shim in the lane PATH directory and prepare ``pin`` (``<manager>@<version>``, the version the
+    repositories' ``packageManager`` field names), so the installer needs no argv of the host overlay.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -31,13 +35,18 @@ class ModelToolchainRepair(BaseModel):
     kind: RepairKind
     target: str | None = None
     path: str | None = None
+    pin: str | None = None
 
     @model_validator(mode="after")
     def _kind_has_its_field(self) -> Self:
+        if self.kind == "corepack" and not re.fullmatch(
+            r"[a-z][a-z0-9-]*@\d+\.\d+\.\d+", self.pin or ""
+        ):
+            raise ValueError("repair kind 'corepack' needs a pin like pnpm@11.5.3")
         needed = {"lane-link": self.target, "clear-empty-tree": self.path}.get(
             self.kind
         )
-        if self.kind != "install" and not needed:
+        if self.kind in ("lane-link", "clear-empty-tree") and not needed:
             raise ValueError(f"repair kind {self.kind!r} needs its target or path")
         for value in (self.target, self.path):
             if value and (value.startswith(("/", "~")) or ".." in value):
@@ -60,6 +69,16 @@ class ModelLaneToolchainTable(BaseModel):
     tools: dict[str, ModelToolchainTool]
     # Host name -> the tools its lanes need, in install order.
     hosts: dict[str, tuple[str, ...]]
+    # The tools every host's capacity advertisement probes whatever the host overlay's own probe list names, so a unit that
+    # needs one (the lab hosts table's ``repo_tools``) finds it advertised where the host has it.
+    advertised: tuple[str, ...] = ()
+
+    @model_validator(mode="after")
+    def _advertised_names_declared_tools(self) -> Self:
+        unknown = [n for n in self.advertised if n not in self.tools]
+        if unknown:
+            raise ValueError(f"advertised names undeclared tools: {unknown}")
+        return self
 
     @model_validator(mode="after")
     def _hosts_name_declared_tools(self) -> Self:
@@ -75,3 +94,13 @@ class ModelLaneToolchainTable(BaseModel):
     def from_yaml_text(cls, text: str) -> Self:
         """The table of its text (the caller reads the file)."""
         return cls.model_validate(yaml.safe_load(text) or {})
+
+
+def load_lane_toolchain_table() -> ModelLaneToolchainTable:
+    """The committed lane toolchain table (``node_host_capability_compute/lane_toolchain.yaml``), read as package data."""
+    text = (
+        resources.files("omnimarket.nodes.node_host_capability_compute")
+        .joinpath("lane_toolchain.yaml")
+        .read_text(encoding="utf-8")
+    )
+    return ModelLaneToolchainTable.from_yaml_text(text)
