@@ -40,6 +40,7 @@ from omnimarket.nodes.node_metering_summary_compute.models.model_metering_summar
     ModelMeteringSummaryRequest,
     ModelMeteringWindow,
 )
+from omnimarket.nodes.node_projection_delegation.handlers import byok_actual_cost
 from omnimarket.nodes.node_projection_delegation.handlers.handler_projection_delegation import (
     ModelTaskDelegatedEvent,
     _canonical_result_to_task_delegated_payload,
@@ -50,6 +51,27 @@ pytestmark = pytest.mark.unit
 
 OPENROUTER = "https://openrouter.ai/api/v1/chat/completions"
 CREATED = datetime(2026, 12, 14, 18, 0, tzinfo=UTC)
+
+
+#: models.dev's USD per 1M (input, output) for the two models, as the shipped price list read on
+#: 2026-12-05 carries them; the test suite never reads the live list.
+_MODELS_DEV_PRICES = {
+    "openai/gpt-4o-mini": (Decimal("0.15"), Decimal("0.6")),
+    "google/gemini-2.5-flash-lite": (Decimal("0.1"), Decimal("0.4")),
+}
+
+
+@pytest.fixture(autouse=True)
+def _models_dev_prices(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        byok_actual_cost,
+        "models_dev_price_with_read_time",
+        lambda _provider, model: (
+            (_MODELS_DEV_PRICES[model], "2026-12-05T23:45:02+00:00")
+            if model in _MODELS_DEV_PRICES
+            else None
+        ),
+    )
 
 
 def _terminal(*, model: str, prompt: int, completion: int) -> dict[str, object]:
