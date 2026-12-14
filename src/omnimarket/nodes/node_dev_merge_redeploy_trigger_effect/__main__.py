@@ -13,6 +13,7 @@ import asyncio
 import contextlib
 import inspect
 import logging
+import os
 import signal
 import sys
 from pathlib import Path
@@ -53,6 +54,12 @@ from omnimarket.nodes.node_dev_merge_redeploy_trigger_effect.handlers.handler_de
 from omnimarket.nodes.node_dev_merge_redeploy_trigger_effect.handlers.handler_dev_merge_redeploy_verify import (
     HandlerDevMergeRedeployVerify,
 )
+from omnimarket.nodes.node_dev_merge_redeploy_trigger_effect.handlers.handler_dev_merge_watcher_feed import (
+    HandlerDevMergeWatcherFeed,
+)
+from omnimarket.nodes.node_dev_merge_redeploy_trigger_effect.models import (
+    ModelWatcherMergeFeedRequest,
+)
 
 
 def _opener_arguments(
@@ -71,6 +78,26 @@ def _opener_arguments(
 EXIT_USAGE = 64
 EXIT_BUS = 69
 EXIT_OVERLAY = 78
+
+
+async def _feed_loop(
+    feed: HandlerDevMergeWatcherFeed, state_path: Path, interval: float
+) -> None:
+    """Read the watcher's merges every ``interval`` seconds; a failed read is logged and retried."""
+    request = ModelWatcherMergeFeedRequest(state_path=state_path)
+    while True:
+        try:
+            result = await feed.handle(request)
+            if result.pr_merged_published or result.build_requested:
+                logging.getLogger(__name__).info("watcher feed: %s", result)
+        except (OSError, ValueError) as exc:
+            logging.getLogger(__name__).warning(
+                "watcher feed: read of %s failed: %s: %s",
+                state_path,
+                type(exc).__name__,
+                exc,
+            )
+        await asyncio.sleep(interval)
 
 
 @click.group("dev-merge-redeploy")
@@ -171,6 +198,21 @@ def serve_command(
                 events, trigger, verify, policy, host_name=host_name, deploy_bus=deploy
             )
             await host.start()
+            feed_task: asyncio.Task[None] | None = None
+            if policy.merge_feed is not None:
+                feed_task = asyncio.create_task(
+                    _feed_loop(
+                        HandlerDevMergeWatcherFeed(
+                            bus=events,
+                            topics=host.topics,
+                            sent_path=Path(
+                                os.path.expandvars(policy.merge_feed.sent_file)
+                            ),
+                        ),
+                        Path(os.path.expandvars(policy.merge_feed.watcher_state)),
+                        policy.merge_feed.interval_seconds,
+                    )
+                )
             click.echo(
                 f"serving {host.topics.merged} in {policy.mode.value} mode for "
                 f"{[r.repo for r in policy.repos]}",
@@ -179,6 +221,10 @@ def serve_command(
             try:
                 await stop.wait()
             finally:
+                if feed_task is not None:
+                    feed_task.cancel()
+                    with contextlib.suppress(asyncio.CancelledError):
+                        await feed_task
                 await host.stop()
 
     try:

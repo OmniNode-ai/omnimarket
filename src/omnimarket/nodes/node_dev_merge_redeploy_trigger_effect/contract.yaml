@@ -62,6 +62,7 @@ runtime_dispatch:
   subscribe_topic: "onex.evt.omnimarket.repo-merged.v1"
   start_command_topic: "onex.cmd.omnimarket.redeploy-start.v1"
   completed_topic: "onex.evt.omnimarket.redeploy-completed.v1"
+  pr_merged_topic: "onex.evt.github.pr-merged.v1"
   terminal_events:
     success: "onex.evt.omnimarket.dev-merge-redeploy-receipt.v1"
 consumed_events:
@@ -78,6 +79,9 @@ published_events:
   - event_type: ModelRedeployStartCommand
     topic: onex.cmd.omnimarket.redeploy-start.v1
     description: "The command node_redeploy_orchestrator consumes, one per merge that reaches the lane."
+  - event_type: ModelPrMergedEvent
+    topic: onex.evt.github.pr-merged.v1
+    description: "One per merge the PR watcher read, with the deterministic id of omnimarket.events.github; published by the watcher feed (OMN-27597), which starts no build, replacing the Actions publisher a public repository cannot run."
   - event_type: ModelDevMergeRedeployReceipt
     topic: onex.evt.omnimarket.dev-merge-redeploy-receipt.v1
     description: "One per merge read: declined, failed, verified, behind or deadline missed."
