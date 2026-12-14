@@ -4256,7 +4256,7 @@ jobs:
       - name: Check the Temporal sprint closer stays wired into the worker unit (OMN-25487)
         run: |
           python -m pip install pyyaml
-          python scripts/ci/check_sprint_closer_temporal_wired.py
+          PYTHONPATH=src python -m omnimarket.validation.checker_sprint_closer_temporal_wired
 
   no-noncanonical-lifecycle-classes:
     name: no-noncanonical-lifecycle-classes

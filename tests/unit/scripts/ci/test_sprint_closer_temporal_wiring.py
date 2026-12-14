@@ -3,7 +3,7 @@
 """Gate test: the Temporal sprint closer stays wired into the worker unit (OMN-25487).
 
 RULING 2026-12-04T23:25:03Z: the Temporal closer replaces the ticket closer. The gate
-``scripts/ci/check_sprint_closer_temporal_wired.py`` fails when the worker unit contract
+``omnimarket.validation.checker_sprint_closer_temporal_wired`` fails when the worker unit contract
 stops serving the closer's task queue, when the closer's module is gone, or when its CLI
 loses the worker/schedule/seen-running verbs the schedule and the signal run depend on.
 """
@@ -17,7 +17,7 @@ from typing import Any
 import pytest
 import yaml
 
-from scripts.ci.check_sprint_closer_temporal_wired import find_violations
+from omnimarket.validation.checker_sprint_closer_temporal_wired import find_violations
 from scripts.ci.ci_summary_gate import STRICT_GATE_JOBS
 
 REPO = Path(__file__).resolve().parents[4]
@@ -98,5 +98,5 @@ class TestGateWiring:
     def test_ci_job_runs_checker_and_is_strict(self) -> None:
         job = self._ci()["jobs"]["sprint-closer-temporal-wired"]
         runs = " ".join(s.get("run", "") for s in job["steps"])
-        assert "scripts/ci/check_sprint_closer_temporal_wired.py" in runs
+        assert "omnimarket.validation.checker_sprint_closer_temporal_wired" in runs
         assert job["name"] in STRICT_GATE_JOBS

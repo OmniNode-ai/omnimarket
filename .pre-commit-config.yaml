@@ -2710,8 +2710,8 @@ repos:
       - id: sprint-closer-temporal-wired
         name: Temporal sprint closer stays wired into the worker unit (OMN-25487)
         language: system
-        entry: uv run python scripts/ci/check_sprint_closer_temporal_wired.py
-        files: ^(src/omnimarket/nodes/node_temporal_health_alarm_effect/contract\.yaml|src/omnimarket/nodes/node_sprint_closer_effect/.*|scripts/ci/check_sprint_closer_temporal_wired\.py)$
+        entry: uv run python -m omnimarket.validation.checker_sprint_closer_temporal_wired
+        files: ^(src/omnimarket/nodes/node_temporal_health_alarm_effect/contract\.yaml|src/omnimarket/nodes/node_sprint_closer_effect/.*|src/omnimarket/validation/checker_sprint_closer_temporal_wired\.py)$
         pass_filenames: false
         stages: [pre-commit]
 

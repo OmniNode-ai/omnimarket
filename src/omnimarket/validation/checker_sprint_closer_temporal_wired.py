@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
 """Temporal sprint closer wiring guard (OMN-25487).
@@ -25,7 +24,7 @@ from typing import Any
 
 import yaml
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
+REPO_ROOT = Path(__file__).resolve().parents[3]
 UNITS = "src/omnimarket/nodes/node_temporal_health_alarm_effect/contract.yaml"
 CLI = "src/omnimarket/nodes/node_sprint_closer_effect/runtime_sprint_closer.py"
 MODULE = "omnimarket.nodes.node_sprint_closer_effect"
@@ -69,7 +68,7 @@ def find_violations(root: Path) -> list[str]:
 def main() -> int:
     violations = find_violations(REPO_ROOT)
     for v in violations:
-        print(f"SPRINT-CLOSER-TEMPORAL-WIRING: {v}", file=sys.stderr)
+        sys.stderr.write(f"SPRINT-CLOSER-TEMPORAL-WIRING: {v}\n")
     return 1 if violations else 0
 
 
