@@ -199,6 +199,15 @@ AC35 = (
     "a fresh install takes under 90 s on the operator's Mac network. -- falsifier: the recording "
     "script exits 0 and writes its result file, run three times"
 )
+
+# AC42, as the contract's requirement carries it (amendment 2026-12-13).
+AC42 = (
+    "AC42 (amendment 2026-12-13): the publisher's tick writes the trimmed schema-1 snapshot "
+    "(runner label variables only) under the declared overlay prrp_variables_snapshot, and the "
+    "fetch step replaces a stale or missing local file with a fresh store record and refuses a "
+    "stale record -- falsifier: uv run --frozen pytest tests/nodes/node_prrp_snapshot_publish_effect "
+    "-q --no-cov, which fails on dev, where the overlay, the model and the fetch step do not exist."
+)
 TICKET_BODY = (
     "## Acceptance criteria\n\n"
     + f"- [ ] {AC1}\n"
@@ -206,6 +215,7 @@ TICKET_BODY = (
     + "".join(f"- [ ] {text}\n" for text in INSTALLER.values())
     + f"- [ ] {AC34}\n"
     + f"- [ ] {AC35}\n"
+    + f"- [ ] {AC42}\n"
     + "".join(f"- [ ] {text}\n" for text in SIGN_IN.values())
     + f"- [ ] {AC6}\n\n## Amendments\n\n* {AC7}\n"
 )
