@@ -1,0 +1,61 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-27555"
+title: "A core pin move in omnimarket is refused in CI when a declared sibling repository cannot resolve with it"
+summary: >-
+  A tests/ci check reads the omnibase-core and omninode-memory pins in pyproject.toml and refuses a core pin that no
+  recorded omnimemory dev tag locks, with a negative control that moves only the core pin, and a second check that holds
+  every REQUIRED row of .github/required-checks.yaml at the merge base.
+delivers: ["AC1", "AC2", "AC3"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn27555-sibling-pin-resolves"
+    statement: >-
+      A change that moves the omnibase-core pin to a tag the omnimemory pin cannot resolve with fails in CI, and a pair
+      that resolves passes.
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: a CI check in omnimarket fails a change that moves the omnibase-core pin to a tag a declared sibling (omnimemory) cannot resolve with, and passes when both resolve -- falsifier: uv run pytest tests/ci -q -k sibling_pin_resolves"
+      - id: "AC2"
+        statement: "AC2: the negative control, a pin move the sibling refuses, is a test that fails when the check is removed -- falsifier: uv run pytest tests/ci -q -k sibling_pin_negative_control"
+      - id: "AC3"
+        statement: "AC3: the declared required checks list every check it listed at the merge base -- falsifier: uv run pytest tests/ci -q -k required_checks_not_weakened"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn27555-sibling-pin-resolves"
+    description: >-
+      The committed core and omnimemory pins resolve together, and a copy of pyproject.toml with the core tag moved to
+      the newest omnimemory row's core tag is refused naming "move both pins in one change".
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/ci/test_sibling_core_pin_memory_omn27555.py -q --no-cov -p no:randomly -k sibling_pin_resolves"
+        cwd: "."
+  - id: "dod-omn27555-sibling-pin-negative-control"
+    description: >-
+      The control moves only the core pin and asserts the check names the conflict; with the check made to return no
+      conflicts it fails (shown on the lab).
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/ci/test_sibling_core_pin_memory_omn27555.py -q --no-cov -p no:randomly -k sibling_pin_negative_control"
+        cwd: "."
+  - id: "dod-omn27555-required-checks-not-weakened"
+    description: >-
+      Every REQUIRED row of .github/required-checks.yaml at the merge base is still present, and a control drops one row
+      and sees it missing.
+    source: "manual"
+    binds_ac: ["AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/ci/test_sibling_core_pin_memory_omn27555.py -q --no-cov -p no:randomly -k required_checks_not_weakened"
+        cwd: "."

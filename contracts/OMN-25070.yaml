@@ -172,6 +172,19 @@ requirements:
           https://dev.omninode.ai/install.sh | bash -s -- --uninstall does the same when onex is broken -- falsifier:
           uv run --frozen pytest -q --no-cov tests/nodes/node_onex_uninstall_effect, and the installer's --uninstall
           tests in tests/e2e/test_setup_packaged_journey.py
+  - id: req-omn25070-recording
+    statement: >-
+      Amendment 6 (2026-12-08), the recording: three recorded runs on each platform of the whole customer
+      path in an empty home, with each step's time, kept as files the contract reads.
+    acceptance:
+      - id: AC35
+        statement: >-
+          AC35: one recorded run in an empty home on an Apple Silicon Mac and on Linux x86_64 goes through
+          install, onex, onex update, /update, onex uninstall --dry-run, onex uninstall and install again,
+          saving the screens and the time of each step as a file anyone can run again; a fresh install takes
+          under 90 s on the operator's Mac network -- falsifier: the recording script exits 0 and writes its
+          result file, run three times; uv run --frozen pytest -q --no-cov
+          tests/contracts/test_omn25070_ac35_recordings.py reads the six records
 evidence_requirements:
   - kind: tests
     description: The package tests; the opt-in install check runs with ONEX_TEST_ONEX_WHEEL set.
@@ -213,6 +226,10 @@ context:
     dod-omn25070-ac34-onex-uninstall:
       - label: AC34
         criterion_hash: cc49a5b5f0580a25a06fc0c64b692baf57d8df21da9d44c90c5be1fcbfd91df3
+        proposed_by: claude-a96f41d7
+    dod-omn25070-ac35-recording:
+      - label: AC35
+        criterion_hash: 76e9051d7187fbd948c66eca25c88119d6dcce663441324c8bea5eae0cf2b2f8
         proposed_by: claude-a96f41d7
     dod-omn25070-live-criteria-pinned:
       - label: AC1
@@ -500,6 +517,24 @@ dod_evidence:
         cwd: ${OMNI_HOME}/omnimarket
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/e2e/test_setup_packaged_journey.py -q --no-cov -k onex_uninstall_from_the_install_line
+        cwd: ${OMNI_HOME}/omnimarket
+      - check_type: test_passes
+        check_value: uv run --frozen pytest -q --no-cov tests/ci/test_omn25070_contract_matches_ticket_criteria.py
+        cwd: ${OMNI_HOME}/omnimarket
+  - id: dod-omn25070-ac35-recording
+    description: 'AC35, the recording (amendment 6). tests/e2e/test_onex_install_recording_omn25070.py runs
+      install, onex, onex update, the onex TUI''s /update, onex uninstall --dry-run, onex uninstall and install
+      again in an empty home and writes each step''s output and time to a result file. It was run three times
+      on an Apple Silicon Mac and three times on Linux x86_64 on 2026-12-14; the six result files, with temporary
+      home paths and the inline test scripts replaced, are under contracts/evidence/OMN-25070/ac35/. The first
+      check reads them: three runs per platform, every step exiting 0 with its time, /update answered, and each
+      Mac fresh install under 90 s; it fails at the merge base, which has no records. The second reads no drift
+      between this pin and the live criterion.'
+    source: manual
+    binds_ac: [AC35]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest -q --no-cov tests/contracts/test_omn25070_ac35_recordings.py
         cwd: ${OMNI_HOME}/omnimarket
       - check_type: test_passes
         check_value: uv run --frozen pytest -q --no-cov tests/ci/test_omn25070_contract_matches_ticket_criteria.py

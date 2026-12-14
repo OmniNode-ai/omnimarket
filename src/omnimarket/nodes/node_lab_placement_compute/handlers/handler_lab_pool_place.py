@@ -146,7 +146,12 @@ class HandlerLabPoolPlace:
                 detail=str(exc),
             )
         table_verdicts = judged.by_host()
-        need = frozenset(request.need_tools)
+        # OMN-20266: a repo's declared toolchain (node and pnpm for the node repos) is a need of every unit in it, so such a line
+        # places only on a host whose advertisement carries each tool and is otherwise refused by name.
+        repo_tools = (
+            document.repo_tools.get(repo_name(request.repo), ()) if request.repo else ()
+        )
+        need = frozenset(request.need_tools) | frozenset(repo_tools)
         verdicts: list[ModelHostVerdict] = []
         eligible: list[ModelHostCapacityAdvertisement] = []
         fresh_seen = False
@@ -207,7 +212,12 @@ class HandlerLabPoolPlace:
                     )
                 elif not need <= set(ad.tools):
                     tools_refused = True
-                    reason = f"missing tools {sorted(need - set(ad.tools))}"
+                    missing = sorted(need - set(ad.tools))
+                    reason = f"missing tools {missing}" + (
+                        f" ({repo_name(request.repo)} needs {sorted(repo_tools)}: the lab hosts table repo_tools)"
+                        if set(missing) & set(repo_tools)
+                        else ""
+                    )
                 else:
                     bar = (
                         int(table.min_free_gb * 1024**3)
