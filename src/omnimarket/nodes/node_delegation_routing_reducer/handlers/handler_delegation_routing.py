@@ -159,6 +159,7 @@ from omnimarket.models.delegation.model_escalation_transitions import (
     ModelTaskClassTransitions,
 )
 from omnimarket.models.delegation.model_size_band import ModelSizeBand
+from omnimarket.models.delegation.wire import lane_overlay_files_allowed
 from omnimarket.nodes.node_delegation_orchestrator.models.model_delegation_request import (
     ModelDelegationRequest,
 )
@@ -626,7 +627,7 @@ _config: ModelDelegationConfig | None = None
 _config_binding: (
     tuple[
         ModelDelegationConfig,
-        tuple[Path, Path | None, Path | None, ModelDelegationRoutingOverlay],
+        tuple[Path, Path | None, Path | None, ModelDelegationRoutingOverlay, bool],
     ]
     | None
 ) = None
@@ -660,6 +661,7 @@ def _get_config() -> ModelDelegationConfig:
         bifrost_binding.contract_path,
         bifrost_binding.overlay_path,
         routing_overlay,
+        lane_overlay_files_allowed(),
     )
     if _config is None or _config_binding is None or _config_binding[1] != binding_key:
         # OMN-16200: an unbound DELEGATION_ROUTING_TIERS_PATH resolves to the

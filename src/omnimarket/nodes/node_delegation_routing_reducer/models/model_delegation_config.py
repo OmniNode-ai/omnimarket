@@ -11,33 +11,10 @@ from omnimarket.models.delegation.model_delegation_backend_placement import (
 )
 from omnimarket.models.delegation.wire import (
     ModelDelegationConfig,
+    lane_overlay_files_allowed,
     parse_delegation_config_yaml,
     parse_delegation_config_yaml_reporting_unoffered,
 )
-
-# OMN-19215: the lane delegate path (the in-process ``onex delegate`` caller)
-# reads the code budget overlay files for a packaged local rung's window; the
-# customer runtime keeps the store-only read (OMN-27465).
-_lane_overlay_files: bool = False
-
-
-def allow_lane_overlay_files() -> None:
-    """Let this process read overlay files for the packaged local rungs' windows."""
-    global _lane_overlay_files
-    if _lane_overlay_files:
-        return
-    _lane_overlay_files = True
-    # The loaded ladder was parsed store-only; drop it so the next read reparses.
-    from omnimarket.nodes.node_delegation_routing_reducer.handlers import (
-        handler_delegation_routing,
-    )
-
-    handler_delegation_routing._config = None  # noqa: SLF001
-
-
-def lane_overlay_files_allowed() -> bool:
-    """Whether :func:`allow_lane_overlay_files` was called in this process."""
-    return _lane_overlay_files
 
 
 def parse_placed_delegation_config(
@@ -45,15 +22,13 @@ def parse_placed_delegation_config(
 ) -> ModelDelegationConfig:
     """Parse the ladder for this process and mirror the placed backends into it."""
     parsed, unoffered = parse_delegation_config_yaml_reporting_unoffered(
-        yaml_text, files=_lane_overlay_files
+        yaml_text, files=lane_overlay_files_allowed()
     )
     return apply_backend_placements(parsed, placed, unoffered_rungs=unoffered)
 
 
 __all__: list[str] = [
     "ModelDelegationConfig",
-    "allow_lane_overlay_files",
-    "lane_overlay_files_allowed",
     "parse_delegation_config_yaml",
     "parse_delegation_config_yaml_reporting_unoffered",
     "parse_placed_delegation_config",

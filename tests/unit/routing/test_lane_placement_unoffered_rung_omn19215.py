@@ -23,6 +23,7 @@ from omnibase_infra.errors import ProtocolConfigurationError
 
 from omnimarket.handlers.overlay_store import declared_source
 from omnimarket.handlers.routing.backend_placement import apply_backend_placements
+from omnimarket.models.delegation import wire
 from omnimarket.models.delegation.model_delegation_backend_placement import (
     ModelDelegationBackendPlacement,
     ModelPlacedDelegationBackend,
@@ -33,9 +34,6 @@ from omnimarket.models.delegation.wire import (
 )
 from omnimarket.nodes.node_delegate_skill_orchestrator.ports.port_selection import (
     select_delegation_dispatch_port,
-)
-from omnimarket.nodes.node_delegation_routing_reducer.models import (
-    model_delegation_config as routing,
 )
 from tests.node_overlay_support import isolate_from_host_overlay_store
 
@@ -151,8 +149,8 @@ def test_lane_read_with_files_offers_both_rungs(
 def test_in_process_delegate_caller_reads_files_and_the_customer_runtime_does_not(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(routing, "_lane_overlay_files", False)
+    monkeypatch.setattr(wire, "_lane_overlay_files", False)
 
-    assert routing.lane_overlay_files_allowed() is False
+    assert wire.lane_overlay_files_allowed() is False
     select_delegation_dispatch_port(None)
-    assert routing.lane_overlay_files_allowed() is True
+    assert wire.lane_overlay_files_allowed() is True

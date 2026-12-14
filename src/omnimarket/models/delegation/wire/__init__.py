@@ -115,6 +115,23 @@ def _parse_tier_cost(raw_cost: object) -> ModelTierCost | None:
     )
 
 
+# OMN-19215: the lane delegate path (the in-process ``onex delegate`` caller)
+# reads the code budget overlay files for a packaged local rung's window; the
+# customer runtime keeps the store-only read (OMN-27465).
+_lane_overlay_files: bool = False
+
+
+def allow_lane_overlay_files() -> None:
+    """Let this process read overlay files for the packaged local rungs' windows."""
+    global _lane_overlay_files
+    _lane_overlay_files = True
+
+
+def lane_overlay_files_allowed() -> bool:
+    """Whether :func:`allow_lane_overlay_files` was called in this process."""
+    return _lane_overlay_files
+
+
 def parse_delegation_config_yaml(yaml_text: str) -> ModelDelegationConfig:
     """Parse routing_tiers.yaml into the canonical delegation config DTO."""
     return parse_delegation_config_yaml_reporting_unoffered(yaml_text)[0]
@@ -261,6 +278,8 @@ __all__: list[str] = [
     "ModelTaskDelegatedEvent",
     "ModelTierCost",
     "ModelTierModel",
+    "allow_lane_overlay_files",
+    "lane_overlay_files_allowed",
     "parse_delegation_config_yaml",
     "parse_delegation_config_yaml_reporting_unoffered",
     "validate_acceptance_criteria",
