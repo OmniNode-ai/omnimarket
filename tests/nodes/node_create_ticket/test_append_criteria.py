@@ -171,7 +171,9 @@ def test_request_must_carry_label_and_a_line_that_starts_with_it() -> None:
 
 def test_readback_missing_the_line_fails_closed() -> None:
     class _Lossy(_Tracker):
-        async def update_issue(self, issue_id, updates):  # type: ignore[no-untyped-def]
+        async def update_issue(
+            self, issue_id: str, updates: dict[str, str]
+        ) -> SimpleNamespace:
             self.updates.append((issue_id, updates))
             return self._issue(issue_id)
 
