@@ -29,3 +29,13 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/nodes/node_morning_ground_state_orchestrator/test_phase_lab_work.py -q --no-cov"
         cwd: "."
+  - id: "dod-omn18954-integration-proof"
+    description: >-
+      On a lab host, at the pushed sha, the morning ground-state node tests run. A hosted runner holds no lab bus, so only the
+      local Done gate runs this check. It binds no acceptance criterion; the Lab line of the pull request carries the reading.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-18954 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_morning_ground_state_orchestrator -q --no-cov"
+        cwd: "."
