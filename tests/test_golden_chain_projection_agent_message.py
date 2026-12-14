@@ -155,7 +155,9 @@ def test_a_refused_record_is_routed_to_the_contract_declared_dead_letter_topic()
     ok = [d for d in _stream() if d.offset == 0 and d.partition == 0]
     routed = [handler.dlq_envelope(d, handler.handle(d)) for d in refused]
     assert all(r is not None and r[0] == dlq_topics[0] for r in routed)
-    record = json.loads(routed[1][1])  # type: ignore[index]
+    routed_second = routed[1]
+    assert routed_second is not None
+    record = json.loads(routed_second[1])
     assert record["partition"] == 0
     assert record["offset"] == 3
     assert record["refusal_reason"] == "unreadable"
