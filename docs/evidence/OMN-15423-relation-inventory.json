@@ -9200,6 +9200,7 @@
       "readers": [
         "node_automation_liveness_overlay_check_effect",
         "node_branch_deploy_command_effect",
+        "node_branch_deploy_orchestrator",
         "node_claude_token_pool_effect",
         "node_delegation_check_probe_effect",
         "node_delegation_check_regression_effect",
@@ -9212,6 +9213,7 @@
         "node_floor_projection_read_effect",
         "node_floor_simple_effect",
         "node_gateway_batch_ingest_effect",
+        "node_gateway_batch_pull_effect",
         "node_gateway_command_door_effect",
         "node_gateway_workflow_terminal_effect",
         "node_goal_scope_admission_compute",

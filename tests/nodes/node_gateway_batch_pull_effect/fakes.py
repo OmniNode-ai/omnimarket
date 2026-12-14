@@ -53,8 +53,8 @@ SLUGS = {T1: "a", T2: "b"}
 class Bus:
     """The event bus as the cloud writes to it; it outlives every door built over it."""
 
-    def __init__(self) -> None:
-        self.event_bus = EventBusInmemory(environment="test", group="test")
+    def __init__(self, event_bus: Any = None) -> None:
+        self.event_bus = event_bus or EventBusInmemory(environment="test", group="test")
 
     async def start(self) -> Bus:
         await self.event_bus.start()
