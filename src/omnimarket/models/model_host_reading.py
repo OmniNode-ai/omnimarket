@@ -83,6 +83,11 @@ class ModelCanaryHostReading(BaseModel):
     ending: EnumCanaryEnding
     free_disk_gb: float | None = None
     slots: int | None = None
+    #: The host's own load, available memory and hottest thermal zone as the canary read them;
+    #: ``None`` when the host gave none (never zero).
+    load1: float | None = None
+    mem_avail_gb: float | None = None
+    max_temp_c: float | None = None
     #: The placement's refusal as one token, for a host that ended busy or parked; else empty.
     refusal: str = ""
     #: Token-safe reasons this host fails the reading; empty when it passes.
