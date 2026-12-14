@@ -34,6 +34,18 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/nodes/node_host_drift_owner_dispatch_effect/test_stopped_episode_reopen.py -q --no-cov"
         cwd: "."
+  - id: "dod-omn27384-fingerprint-reopen"
+    description: >-
+      A stopped episode reopens on a changed fingerprint (cause key plus the sorted upper-case and backticked names, with
+      digits, times, uuids and sizes removed), never on prose that differs only in times and request ids; a missing
+      OPERATOR-CONSENT parks the cause with one message. Fails at the merge base (prose compare reopens every pass).
+    source: "manual"
+    execution_scope: "hosted_and_local"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_host_drift_owner_dispatch_effect/test_stopped_episode_reopen.py -q --no-cov -k 'same_names or changed_name_set or operator_consent'"
+        cwd: "."
   - id: "dod-omn27384-integration-proof"
     description: >-
       On a lab host, at the pushed sha, the host drift owner dispatch tests run (hosted CI holds no lab bus, so only the
