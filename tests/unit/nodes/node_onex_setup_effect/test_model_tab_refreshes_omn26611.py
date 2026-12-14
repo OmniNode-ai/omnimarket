@@ -9,7 +9,7 @@ the new model; with no key pressed, the tab reads the setup again in the
 background and the new model appears when the provider answers.
 
 Failure modes each test catches: the tab waits for the provider before showing
-anything (the 1-second check); the tab never reads again, so a model added or a
+anything (the answered-before-shown check); the tab never reads again, so a model added or a
 test failed since start-up never shows until the user asks (the refresh check);
 a refresh check that cannot fail (the control, with the tab's refresh switched
 off, keeps the old list).
@@ -36,7 +36,6 @@ from tests.unit.nodes.node_onex_setup_effect.test_onex_tui_local_servers import 
 pytestmark = pytest.mark.unit
 
 _PROVIDER_SECONDS = 3.0
-_TABLE_SECONDS = 1.0
 _NEW_MODEL = "fresh-model:latest"
 
 
@@ -82,8 +81,10 @@ def _table_text(app: cli_tui.OnexTui) -> str | None:
     )
 
 
-async def _scenario() -> tuple[float, str, str | None]:
-    """Seconds to the first shown table, its text, and the text once the
+async def _scenario() -> tuple[int, str, str | None]:
+    """Provider answers finished when the first table showed (1 is the start-up
+    read alone: the table did not wait for the slow provider; a count of wall
+    seconds would measure the runner's load instead), its text, and the text once the
     provider's second answer has had time to land (None if never shown)."""
     runner = _SlowProvider([], by_command={("models", "list"): _rows()})
     app = _servers_app(runner)
@@ -101,7 +102,7 @@ async def _scenario() -> tuple[float, str, str | None]:
         while (first := _table_text(app)) is None:
             assert time.monotonic() - opened < _PROVIDER_SECONDS + 5.0, "no table"
             await pilot.pause(0.05)
-        shown = time.monotonic() - opened
+        answered_when_shown = runner.finished
         # No key is pressed from here: only the tab's own background read can
         # bring the new model in.
         deadline = time.monotonic() + _PROVIDER_SECONDS + 5.0
@@ -111,14 +112,14 @@ async def _scenario() -> tuple[float, str, str | None]:
             if later is not None and _NEW_MODEL in later:
                 break
             await pilot.pause(0.1)
-        return shown, first, later
+        return answered_when_shown, first, later
 
 
 async def test_the_model_table_opens_from_start_up_and_refreshes_in_the_background() -> (
     None
 ):
-    shown, first, later = await _scenario()
-    assert shown < _TABLE_SECONDS, f"table after {shown:.2f}s with a 3 s provider"
+    answered, first, later = await _scenario()
+    assert answered == 1, f"table waited for the provider ({answered} answers in)"
     assert _NEW_MODEL not in first, "the first table did not come from start-up"
     assert later is not None, "the table went away"
     assert _NEW_MODEL in later, (
@@ -136,7 +137,7 @@ async def test_control_without_the_tabs_refresh_the_new_model_never_shows(
         return None
 
     monkeypatch.setattr(cli_tui.OnexTui, "_refresh_tab", no_refresh)
-    shown, _first, later = await _scenario()
-    assert shown < _TABLE_SECONDS, f"table after {shown:.2f}s"
+    answered, _first, later = await _scenario()
+    assert answered == 1, f"table waited for the provider ({answered} answers in)"
     assert later is not None, "the table went away"
     assert _NEW_MODEL not in later, later
