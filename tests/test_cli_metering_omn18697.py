@@ -81,7 +81,8 @@ def db(tmp_path: Path) -> Path:
             (
                 "b",
                 (now - timedelta(hours=2)).isoformat(),
-                "Qwen3.8-27B",
+                # OMN-24615 AC3: a priced paid model, so the recorded cost is spend.
+                "gpt-4o-mini",
                 2000,
                 500,
                 0.002,
@@ -102,6 +103,15 @@ def db(tmp_path: Path) -> Path:
     conn.close()
     # OMN-17427: metering keys its summary on the install's own minted identity.
     tenant = str(mint_local_tenant_identity(db_path=path).tenant_uuid)
+    # OMN-26413: metering reads one tenant's rows; these runs are the install's own.
+    conn = sqlite3.connect(path)
+    if "tenant_id" not in {
+        c[1] for c in conn.execute("PRAGMA table_info(delegation_events)")
+    }:
+        conn.execute("ALTER TABLE delegation_events ADD COLUMN tenant_id TEXT")
+    conn.execute("UPDATE delegation_events SET tenant_id = ?", (tenant,))
+    conn.commit()
+    conn.close()
     # OMN-19977: the rows the end of each `onex delegate` refreshes; the CLI
     # only reads them. Today's row is named so `--window today` has one even
     # when the runs above fall on yesterday's UTC date.
@@ -256,7 +266,10 @@ class TestRefusals:
             metering_command, ["--db", str(tmp_path / "absent.sqlite")]
         )
         assert result.exit_code != 0
-        assert "no local delegation evidence database" in result.output
+        assert (
+            "onex has no delegation records yet, so there is nothing to report. "
+            "Run onex delegate once to create them, then try again."
+        ) in result.output
 
     def test_an_unresolvable_baseline_prints_no_savings_figure(self, db: Path) -> None:
         output = _run(db, "--baseline", "no-such-model-in-the-manifest")

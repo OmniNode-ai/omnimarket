@@ -23,6 +23,9 @@ from omnimarket.enums.enum_anthropic_stop_reason import EnumAnthropicStopReason
 from omnimarket.enums.enum_provider_finish_reason import EnumProviderFinishReason
 from omnimarket.enums.enum_secret_source import EnumSecretSource
 from omnimarket.events.llm_delegation_call import ModelLlmDelegationCallRequest
+from omnimarket.handlers.routing.byok_provider_backends import (
+    resolve_byok_provider_backend,
+)
 from omnimarket.models.delegation.prompt_text_block import (
     ModelPromptMessage,
     ModelPromptTextBlock,
@@ -38,7 +41,6 @@ from omnimarket.nodes.node_review_response_parser_compute.handlers.handler_compa
     parse_compact_strict,
 )
 from omnimarket.review.response_parser import EnumParseFailureKind
-from omnimarket.routing.byok_provider_backends import resolve_byok_provider_backend
 
 pytestmark = pytest.mark.unit
 
@@ -389,20 +391,26 @@ class TestStopReasonReachesTheParser:
 
 
 class TestCallsNamingNoPlanKeepTheCompatibilityRow:
-    def test_catalogue_resolves_the_compatibility_row_without_a_plan(self) -> None:
+    # Amended 2026-12-07 (OMN-26620, Amendment 23 item 13, AC125): a new Anthropic
+    # key uses the native Messages API, so naming no plan resolves the native row;
+    # the OpenAI-compatible row is still served when the plan 'api' is named.
+    def test_catalogue_resolves_the_native_row_without_a_plan(self) -> None:
         default = resolve_byok_provider_backend("anthropic")
+        compatibility = resolve_byok_provider_backend("anthropic", "api")
         native = resolve_byok_provider_backend("anthropic", "api_native")
         assert default is not None
+        assert compatibility is not None
         assert native is not None
-        assert default.plan == "api"
+        assert default.plan == "api_native"
         assert default.default_plan is True
-        assert default.endpoint_url == _CHAT_URL
-        assert default.inference_protocol == "openai_chat"
-        assert native.plan == "api_native"
-        assert native.default_plan is False
-        assert native.endpoint_url == _NATIVE_URL
-        assert native.inference_protocol == "anthropic_messages"
-        assert native.backend_id != default.backend_id
+        assert default.endpoint_url == _NATIVE_URL
+        assert default.inference_protocol == "anthropic_messages"
+        assert default.backend_id == native.backend_id
+        assert compatibility.plan == "api"
+        assert compatibility.default_plan is False
+        assert compatibility.endpoint_url == _CHAT_URL
+        assert compatibility.inference_protocol == "openai_chat"
+        assert compatibility.backend_id != default.backend_id
 
     def test_a_call_naming_no_protocol_posts_the_chat_shape_with_a_bearer(
         self, api: RecordedMessagesApi, monkeypatch: pytest.MonkeyPatch
@@ -518,6 +526,7 @@ class TestGatewayServesTheNativeCallEndToEnd:
         )
         from omnimarket.nodes.node_claude_review_gateway_effect.models.model_claude_review_gateway import (
             ModelClaudeReviewGatewayRequest,
+            ModelReviewGatewayOverlay,
         )
 
         ref = "cred_house_anthropic_key-a"
@@ -542,6 +551,14 @@ class TestGatewayServesTheNativeCallEndToEnd:
             async def get_secret(self, key: str) -> str | None:
                 return _KEY
 
+        class Events:
+            async def publish(
+                self, topic: str, key: bytes | None, value: bytes
+            ) -> None:
+                raise AssertionError(
+                    "a successful review emitted a key-state transition"
+                )
+
         gateway = ClaudeReviewGateway(
             ModelClaudeReviewGatewayRequest(
                 host="h201",
@@ -553,6 +570,8 @@ class TestGatewayServesTheNativeCallEndToEnd:
             key_values=Values(),
             call=effect.HandlerLlmDelegationCall(),
             endpoint_url=_NATIVE_URL,
+            overlay=ModelReviewGatewayOverlay(key_set_aside_ttl_seconds=17),
+            event_bus=Events(),
         )
         marker = BLOCK_BOUNDARY_MARKER
 

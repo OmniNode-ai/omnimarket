@@ -36,6 +36,9 @@ from uuid import uuid4
 import pytest
 
 from omnimarket.enums.enum_delegation_failure_class import EnumDelegationFailureClass
+from omnimarket.handlers.routing.delegation_backend_resolution import (
+    ModelResolvedDelegationBackend,
+)
 from omnimarket.nodes.node_delegate_skill_orchestrator.ports import (
     port_local_delegation_dispatch as port_mod,
 )
@@ -45,9 +48,6 @@ from omnimarket.nodes.node_delegate_skill_orchestrator.ports.port_local_delegati
 from omnimarket.nodes.node_llm_delegation_call_effect import (
     ModelLlmDelegationCallRequest,
     ModelLlmDelegationCallResult,
-)
-from omnimarket.routing.delegation_backend_resolution import (
-    ModelResolvedDelegationBackend,
 )
 
 # --- Deterministic in-memory tier ladder ----------------------------------------
@@ -116,6 +116,7 @@ def _install_ladder(
         roi_overlay=None,
         excluded_backend_refs=frozenset(),
         correlation_id=None,
+        **_kw,
     ):
         try:
             idx = _LADDER.index(current)
@@ -154,7 +155,7 @@ def _install_ladder(
     monkeypatch.setattr(
         port_mod,
         "sibling_backend_available_in_tier",
-        lambda _tier, _task_type, _excluded: None,
+        lambda *_a, **_k: None,
     )
     monkeypatch.setattr(
         port_mod,
@@ -206,6 +207,8 @@ class _PerTierEffect:
             request_id=request.request_id,
             success=True,
             content=content,
+            # OMN-18079: the provider reports the model that served the call.
+            served_model_id=request.model_id,
             tokens_in=11,
             tokens_out=22,
             latency_ms=5,

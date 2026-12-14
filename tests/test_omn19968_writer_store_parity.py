@@ -69,6 +69,7 @@ from omnimarket.projection.postgres_sync_database import PostgresSyncProjectionA
 from omnimarket.projection.protocol_database import ProtocolProjectionAttestedWrite
 from omnimarket.projection.runner import MessageMeta
 from omnimarket.projection.sqlite_database import SqliteDatabaseAdapter
+from tests.helpers.isolated_schema_sql import for_isolated_schema
 from tests.test_omn15359_ac3_replay_real_postgres import local_postgres  # noqa: F401
 from tests.test_omn16316_real_postgres_tenant_credentials_write_path import (
     TOPIC_REGISTERED,
@@ -314,7 +315,9 @@ async def test_writer_rows_equal_on_sqlite_and_postgres(
     async with _provisioned(pg) as (admin, schema):
         await _mirror_infra_usage_source_state(admin, schema)
         for migration in _LLM_COST_MIGRATIONS:
-            await admin.execute(migration.read_text(encoding="utf-8"))
+            await admin.execute(
+                for_isolated_schema(migration.read_text(encoding="utf-8"))
+            )
         postgres = PostgresSyncProjectionAdapter(_dsn(pg, schema))
         writer(postgres)
         pg_rows = _normalize(postgres.query(table))
@@ -400,6 +403,11 @@ _USAGE_MEASURED_MIGRATION = (
 _USAGE_TIER_MIGRATION = (
     _NODES
     / "node_projection_usage_by_model_day/migrations/0003_usage_by_model_day_tier_share.sql"
+)
+# OMN-25861: the two nullable backend columns.
+_USAGE_BACKENDS_MIGRATION = (
+    _NODES
+    / "node_projection_usage_by_model_day/migrations/0004_usage_by_model_day_backends.sql"
 )
 _METERING_MIGRATIONS = (
     _NODES
@@ -556,7 +564,7 @@ async def test_store_neutral_rows_equal_on_sqlite_and_postgres(
         # The migration names ``public.``; keep the proof inside the throwaway schema.
         for migration in migrations:
             await admin.execute(
-                migration.read_text(encoding="utf-8")
+                for_isolated_schema(migration.read_text(encoding="utf-8"))
                 .replace("public.", f"{schema}.")
                 # A create migration may grant the cluster-scoped dashboard
                 # reader, which a throwaway database does not have.
@@ -624,7 +632,9 @@ async def test_store_neutral_rows_equal_on_sqlite_and_postgres(
 # migrations, and the SQLite leg drives the store functions. Timestamps are wall
 # clock on both stores, so they are compared by presence, not value.
 
-_CRED_TENANT = "omn19968-byok-tenant"
+# OMN-26594: the projection resolves a slug through tenant_registry_mirror, which
+# this schema lacks; a UUID is written as given.
+_CRED_TENANT = "6e2a9f40-7b1c-4d58-9c3e-1f0a5b7d8e34"
 _CRED_TABLES = (CREDENTIALS_TABLE, OVERLAY_TABLE)
 _CRED_CLOCK_COLUMNS = frozenset({"created_at", "updated_at", "revoked_at"})
 
@@ -817,3 +827,90 @@ async def test_tenant_credentials_rows_equal_sqlite_and_the_real_postgres_runner
         }
 
     assert sqlite_rows == pg_rows
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_the_store_writes_backends_only_once_postgres_has_them(
+    pg: _Postgres,
+) -> None:
+    """OMN-25861: an overlay-bound local install writes usage through this adapter to a lane database.
+
+    Before 0004 reaches that database the store must still store the call, naming neither new column (the producer
+    would otherwise drop every usage call with a logged warning). 0004's two ALTERs can commit separately, so with
+    only the calls column the call keeps its backend and the row names no backends; once 0004 is whole, the call keeps
+    its backend and the row serves its backends.
+    """
+    fold = HandlerProjectionUsageByModelDay()
+
+    def call(call_id: str, model: str) -> Any:
+        return fold.handle(
+            _event(CALLS[0]).model_copy(
+                update={
+                    "call_id": call_id,
+                    "model_name": model,
+                    "backend": "byok-reflection",
+                }
+            )
+        )
+
+    async with _provisioned(pg) as (admin, schema):
+
+        async def migrate(*paths: Path) -> None:
+            for migration in paths:
+                await admin.execute(
+                    for_isolated_schema(migration.read_text(encoding="utf-8"))
+                    .replace("public.", f"{schema}.")
+                    .replace("TO app_dashboard", "TO CURRENT_USER")
+                )
+
+        await migrate(
+            _USAGE_MIGRATION, _USAGE_MEASURED_MIGRATION, _USAGE_TIER_MIGRATION
+        )
+        postgres = PostgresSyncProjectionAdapter(_dsn(pg, schema))
+        assert not postgres.has_column("usage_by_model_day_calls", "backend")
+        assert apply_usage_call(call("before-0004", "model-before"), postgres)
+        (before,) = postgres.query("usage_by_model_day_calls")
+        assert "backend" not in before
+
+        sql = "\n".join(
+            line
+            for line in _USAGE_BACKENDS_MIGRATION.read_text(
+                encoding="utf-8"
+            ).splitlines()
+            if not line.lstrip().startswith("--")
+        )
+        (calls_alter,) = [s for s in sql.split(";") if "usage_by_model_day_calls" in s]
+        await admin.execute(
+            for_isolated_schema(calls_alter + ";").replace("public.", f"{schema}.")
+        )
+        assert postgres.has_column("usage_by_model_day_calls", "backend")
+        assert not postgres.has_column("usage_by_model_day", "backends")
+        assert apply_usage_call(call("half-0004", "model-half"), postgres)
+        (half,) = [
+            r
+            for r in postgres.query("usage_by_model_day")
+            if r["model_id"] == "model-half"
+        ]
+        assert "backends" not in half
+
+        await migrate(_USAGE_BACKENDS_MIGRATION)
+        assert postgres.has_column("usage_by_model_day_calls", "backend")
+        assert postgres.has_column("usage_by_model_day", "backends")
+        assert apply_usage_call(call("with-0004", "model-after"), postgres)
+        calls = {
+            str(r["call_id"]): r["backend"]
+            for r in postgres.query("usage_by_model_day_calls")
+        }
+        assert calls == {
+            "before-0004": None,
+            "half-0004": "byok-reflection",
+            "with-0004": "byok-reflection",
+        }
+        rows = {
+            str(r["model_id"]): r["backends"]
+            for r in postgres.query("usage_by_model_day")
+        }
+        assert rows["model-after"] == ["byok-reflection"]
+        assert rows["model-before"] is None
+        assert rows["model-half"] is None

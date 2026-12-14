@@ -20,6 +20,11 @@ import pytest
 from click.testing import CliRunner
 
 from omnimarket.cli.cli_secret import models_group, secret_group
+from omnimarket.handlers.routing import byok_model_discovery
+from omnimarket.handlers.routing.byok_provider_backends import (
+    resolve_byok_provider_backend,
+)
+from omnimarket.handlers.routing.local_byok_route import resolve_pinned_byok_route
 from omnimarket.inference.local_byok_credential_adapter import (
     LocalByokCredentialStore,
     resolve_local_byok_credential_model,
@@ -32,9 +37,6 @@ from omnimarket.nodes.node_local_secret_store_effect.handlers.handler_local_secr
 from omnimarket.nodes.node_local_secret_store_effect.models.model_local_secret_request import (
     ModelLocalSecretRequest,
 )
-from omnimarket.routing import byok_model_discovery
-from omnimarket.routing.byok_provider_backends import resolve_byok_provider_backend
-from omnimarket.routing.local_byok_route import resolve_pinned_byok_route
 
 pytestmark = pytest.mark.unit
 
@@ -186,7 +188,29 @@ def test_adding_a_model_with_no_key_stored_names_how_to_add_one() -> None:
     assert "onex models add openrouter" in done.output
 
 
-def test_add_with_two_models_stores_the_key_with_the_list_in_order() -> None:
+def _tests_pass(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, model: str) -> None:
+    """The pinned test answers on ``model``; a failed add would save nothing."""
+
+    def run(backend_id: str, model_named: str | None = None) -> tuple[int, str, str]:
+        receipt = tmp_path / model.replace("/", "-") / "receipt.json"
+        receipt.parent.mkdir(exist_ok=True)
+        receipt.write_text(
+            json.dumps({"status": "success", "backend_id": backend_id, "model": model})
+        )
+        return 0, "", f"receipt: {receipt}"
+
+    monkeypatch.setattr(
+        "omnimarket.nodes.node_model_setup_effect.handlers."
+        "handler_model_setup.run_pinned_delegation",
+        run,
+    )
+
+
+def test_add_with_two_models_stores_the_key_with_the_list_in_order(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # OMN-26620 AC52: only a model whose test passes is saved.
+    _tests_pass(monkeypatch, tmp_path, _B)
     done = _models("add", "openrouter", "--model", _B, "--model", _A, stdin=_KEY)
     assert _stored() == (_B, _A), done.output
     assert asyncio.run(LocalByokCredentialStore().get_secret(_REF)) == _KEY

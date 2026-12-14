@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import importlib
 import json
+import os
 from pathlib import Path
 
 import yaml
@@ -34,6 +35,7 @@ def row(cls="lab-fill-backlog-empty", key="host-a", decision=False, **kw):
         "evidence": "MISSING lab-fill-backlog | 14 free slots",
         "tried": "filled from the pillar backlog; it was spent",
         "proposed_fix": "queue the M4 board reds",
+        "ticket": "OMN-30003",
         **kw,
     }
     return models.ModelExceptionRow(cls=cls, key=key, decision=decision, **fields)
@@ -107,15 +109,20 @@ def test_the_second_occurrence_of_a_class_dispatches_one_mechanize_lane_through_
     tmp_path,
 ):
     runner, seen = fake_runner(tmp_path)
-    emit(tmp_path, row(key="host-a"), runner)
-    second = emit(tmp_path, row(key="host-b"), runner, now="2026-10-19T00:50:00Z")
+    emit(tmp_path, row(key="host-a", ticket="OMN-30003"), runner)
+    second = emit(
+        tmp_path,
+        row(key="host-b", ticket="OMN-30003"),
+        runner,
+        now="2026-10-19T00:50:00Z",
+    )
     assert second.occurrence == 2
     assert second.mechanize == "sent:mechanize-lab-fill-backlog-empty"
     argv = [json.loads(line) for line in seen.read_text().splitlines()]
     assert len(argv) == 1
     assert argv[0][:2] == ["run", "--detach"]
     assert argv[0][argv[0].index("--lane") + 1] == "mechanize-lab-fill-backlog-empty"
-    assert argv[0][argv[0].index("--ticket") + 1] == "OMN-17427"
+    assert argv[0][argv[0].index("--ticket") + 1] == "OMN-30003"
     assert argv[0][argv[0].index("--parent") + 1] == "orchestrator-bb1a"
     brief = Path(argv[0][argv[0].index("--brief") + 1]).read_text()
     for needed in (
@@ -133,6 +140,92 @@ def test_the_second_occurrence_of_a_class_dispatches_one_mechanize_lane_through_
         "already:mechanize-lab-fill-backlog-empty",
     )
     assert len(seen.read_text().splitlines()) == 1
+
+
+def _mechanize_argv(tmp_path, ticket_text: str | None) -> list[str]:
+    runner, seen = fake_runner(tmp_path)
+    request = models.ModelExceptionEmitRequest(
+        tmp_path / "q",
+        row(key="host-a"),
+        "2026-10-19T00:30:00Z",
+        runner,
+        "orchestrator-bb1a",
+        **({} if ticket_text is None else {"ticket_text": ticket_text}),
+    )
+    emit_handler = create_handler_exception_emit()
+    emit_handler.handle(request)
+    second = emit_handler.handle(
+        models.ModelExceptionEmitRequest(
+            tmp_path / "q",
+            row(key="host-b"),
+            "2026-10-19T00:40:00Z",
+            runner,
+            "orchestrator-bb1a",
+            **({} if ticket_text is None else {"ticket_text": ticket_text}),
+        )
+    )
+    assert second.mechanize == "sent:mechanize-lab-fill-backlog-empty"
+    return json.loads(seen.read_text().splitlines()[0])
+
+
+def test_the_mechanize_lane_passes_the_class_its_ticket_names(tmp_path):
+    argv = _mechanize_argv(tmp_path, "Title: x\n\nClass: factory-fix\n")
+    assert argv[argv.index("--priority-class") + 1] == "factory-fix"
+
+
+def test_a_mechanize_ticket_without_a_class_line_passes_no_class_and_none_is_fixed(
+    tmp_path,
+):
+    # negative controls: no ticket text, no Class line and a class the contract does not list pass nothing
+    for index, text in enumerate((None, "Title: x\n", "Class: process-fix\n")):
+        (tmp_path / f"case{index}").mkdir()
+        argv = _mechanize_argv(tmp_path / f"case{index}", text)
+        assert "--priority-class" not in argv
+    assert "process-fix" not in Path(handler.__file__).read_text()
+
+
+def test_the_cli_reads_the_class_from_the_ticket_text_file(tmp_path):
+    runner, seen = fake_runner(tmp_path)
+    text = tmp_path / "ticket.txt"
+    text.write_text("Title: x\nClass: factory-unblock\n")
+    cli = create_handler_exception_cli()
+    env_before = os.environ.get("ONEX_EXCEPTION_RUNNER")
+    os.environ["ONEX_EXCEPTION_RUNNER"] = str(runner)
+    try:
+        for key in ("host-a", "host-b"):
+            result = cli.handle(
+                models.ModelExceptionCliRequest(
+                    [
+                        "emit",
+                        "--state-dir",
+                        str(tmp_path / "q"),
+                        "--class",
+                        "lab-fill-backlog-empty",
+                        "--key",
+                        key,
+                        "--source",
+                        "throughput_tick",
+                        "--evidence",
+                        "e",
+                        "--tried",
+                        "t",
+                        "--proposed-fix",
+                        "f",
+                        "--ticket",
+                        "OMN-30003",
+                        "--ticket-text-file",
+                        str(text),
+                    ]
+                )
+            )
+            assert result.code == 0
+    finally:
+        if env_before is None:
+            os.environ.pop("ONEX_EXCEPTION_RUNNER")
+        else:
+            os.environ["ONEX_EXCEPTION_RUNNER"] = env_before
+    argv = json.loads(seen.read_text().splitlines()[0])
+    assert argv[argv.index("--priority-class") + 1] == "factory-unblock"
 
 
 def test_a_refused_dispatch_is_retried_by_the_next_occurrence_and_shows_as_missing(
@@ -217,12 +310,15 @@ def test_the_contract_names_the_handlers_and_their_topics():
         "read": "HandlerExceptionQueueRead",
         "stop_event": "HandlerStopEvent",
         "open_stops": "HandlerOpenStops",
+        "sync_ledger_holds": "HandlerAndonLedgerHolds",
     }
     assert contract["event_bus"]["subscribe_topics"] == [
-        contract["runtime_dispatch"]["command_topic"]
+        contract["runtime_dispatch"]["command_topic"],
+        "onex.cmd.omnimarket.andon-ledger-holds-requested.v1",
     ]
     for h in contract["handler_routing"]["handlers"]:
-        assert hasattr(handler, h["handler"]["name"])
+        module = importlib.import_module(h["handler"]["module"])
+        assert hasattr(module, h["handler"]["name"])
 
 
 def test_the_cli_handler_emits_lists_and_resolves_through_the_node(
@@ -242,6 +338,8 @@ def test_the_cli_handler_emits_lists_and_resolves_through_the_node(
         "t",
         "--proposed-fix",
         "p",
+        "--ticket",
+        "OMN-30003",
         "--parent",
         "orchestrator-test",
     ]
@@ -309,3 +407,54 @@ def test_an_unreadable_queue_is_a_line_not_a_crash_of_the_read(tmp_path):
     (tmp_path / "q").mkdir()
     (tmp_path / "q" / handler.QUEUE_FILE).write_text("{not json\n")
     assert read(tmp_path).line.startswith("exceptions unreadable: ")
+
+
+def _ticket_of(seen: Path) -> str:
+    argv = [json.loads(line) for line in seen.read_text().splitlines()]
+    assert len(argv) == 1
+    return argv[0][argv[0].index("--ticket") + 1]
+
+
+def test_a_mechanize_lane_runs_under_the_ticket_its_class_rows_carry(tmp_path):
+    runner, seen = fake_runner(tmp_path)
+    emit(tmp_path, row(key="host-a", ticket="OMN-30001"), runner)
+    second = emit(
+        tmp_path,
+        row(key="host-b", ticket="OMN-30001"),
+        runner,
+        now="2026-10-19T00:50:00Z",
+    )
+    assert second.mechanize == "sent:mechanize-lab-fill-backlog-empty"
+    assert _ticket_of(seen) == "OMN-30001"
+    brief = (
+        tmp_path / "q" / "briefs" / "mechanize-lab-fill-backlog-empty.md"
+    ).read_text()
+    assert "OMN-30001" in brief
+    assert "OMN-17427" not in brief.split("Authority:")[0]
+
+
+def test_a_class_without_a_row_ticket_reuses_the_ticket_recorded_in_its_state(
+    tmp_path,
+):
+    runner, seen = fake_runner(tmp_path)
+    q = tmp_path / "q"
+    q.mkdir()
+    (q / handler.MECHANIZE_FILE).write_text(
+        json.dumps({"lab-fill-backlog-empty": {"ticket": "OMN-30002", "sent": False}})
+    )
+    emit(tmp_path, row(key="host-a", ticket=""), runner)
+    emit(tmp_path, row(key="host-b", ticket=""), runner, now="2026-10-19T00:50:00Z")
+    assert _ticket_of(seen) == "OMN-30002"
+    record = json.loads((q / handler.MECHANIZE_FILE).read_text())
+    assert record["lab-fill-backlog-empty"]["ticket"] == "OMN-30002"
+    assert record["lab-fill-backlog-empty"]["sent"] is True
+
+
+def test_a_class_with_no_ticket_anywhere_is_never_sent_under_the_umbrella(tmp_path):
+    runner, seen = fake_runner(tmp_path)
+    emit(tmp_path, row(key="host-a", ticket=""), runner)
+    second = emit(
+        tmp_path, row(key="host-b", ticket=""), runner, now="2026-10-19T00:50:00Z"
+    )
+    assert second.mechanize.startswith("unsent:no-ticket")
+    assert not seen.exists()

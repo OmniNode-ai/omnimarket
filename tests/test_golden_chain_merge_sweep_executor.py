@@ -17,17 +17,23 @@ from uuid import UUID
 
 import pytest
 
+from omnimarket.handlers.scm.handler_gateway_read_client import (
+    HandlerGatewayReadClient,
+)
+from omnimarket.models.merge_sweep.enum_pr_track import EnumPRTrack
+from omnimarket.models.merge_sweep.model_classified_pr import ModelClassifiedPR
+from omnimarket.models.merge_sweep.model_merge_sweep_result import ModelMergeSweepResult
+from omnimarket.models.merge_sweep.model_pr_info import ModelPRInfo
+from omnimarket.models.model_github_gateway_io import (
+    GithubGatewayResult,
+    ModelGithubGatewayRequest,
+    ModelMergedPrResult,
+)
 from omnimarket.nodes.node_ci_rerun_effect.handlers.handler_ci_rerun import (
     HandlerCiRerunEffect,
 )
 from omnimarket.nodes.node_merge_sweep_auto_merge_arm_effect.handlers.handler_auto_merge_arm import (
     HandlerAutoMergeArmEffect,
-)
-from omnimarket.nodes.node_merge_sweep_compute.handlers.handler_merge_sweep import (
-    EnumPRTrack,
-    ModelClassifiedPR,
-    ModelMergeSweepResult,
-    ModelPRInfo,
 )
 from omnimarket.nodes.node_merge_sweep_state_reducer.handlers.handler_sweep_state import (
     HandlerMergeSweepStateReducer,
@@ -201,7 +207,20 @@ async def test_golden_chain_3_prs_full_pipeline() -> None:
             proc.communicate = AsyncMock(return_value=(b"{}", b""))
         return proc
 
-    orchestrator = HandlerTriageOrchestrator()
+    def _gateway_route(request: ModelGithubGatewayRequest) -> GithubGatewayResult:
+        return ModelMergedPrResult(
+            repo=request.repo,
+            pr_number=request.pr_number or 0,
+            state="open",
+            merged=False,
+            head_sha=f"sha{request.pr_number}abc",
+            head_ref=f"feat/{request.pr_number}",
+            base_ref="main",
+        )
+
+    orchestrator = HandlerTriageOrchestrator(
+        gateway=HandlerGatewayReadClient(route=_gateway_route)
+    )
     with patch("asyncio.create_subprocess_exec", side_effect=_orch_subprocess):
         orch_output = await orchestrator.handle(request)
 

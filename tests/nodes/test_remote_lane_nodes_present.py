@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 import yaml
+from pydantic import BaseModel
 
 pytestmark = pytest.mark.unit
 
@@ -33,24 +34,27 @@ def node_files():
         path
         for name in NODES
         for path in (ROOT / "src/omnimarket/nodes" / name).rglob("*")
-        if path.is_file() and path.suffix in {".py", ".yaml"}
+        if path.is_file()
+        and path.suffix in {".py", ".yaml"}
+        and "tests" not in path.relative_to(ROOT / "src/omnimarket/nodes" / name).parts
     ]
 
 
 def test_43_moved_files_plus_eleven_metadata_files():
     files = node_files()
-    assert len(files) == 56
+    assert len(files) == 59
     assert sum(path.name == "metadata.yaml" for path in files) == 11
     for name in NODES:
         root = ROOT / "src/omnimarket/nodes" / name
         assert (root / "contract.yaml").is_file()
         assert (root / "__init__.py").is_file()
-        assert len(list((root / "handlers").glob("handler_*.py"))) == 1
+        expected = 2 if name == "node_dispatch_brief_shape_compute" else 1
+        assert len(list((root / "handlers").glob("handler_*.py"))) == expected
 
 
 def test_moved_files_do_not_name_the_old_registry_variable():
     files = node_files()
-    assert len(files) == 56
+    assert len(files) == 59
     legacy_name = "OMNI" + "_HOME"
     assert not [
         str(path.relative_to(ROOT)) for path in files if legacy_name in path.read_text()
@@ -65,8 +69,11 @@ def test_contract_models_are_frozen_and_handler_is_typed(name):
     for field in ("input_model", "output_model"):
         spec = contract[field]
         model = getattr(importlib.import_module(spec["module"]), spec["name"])
-        assert is_dataclass(model)
-        assert model.__dataclass_params__.frozen
+        if is_dataclass(model):
+            assert model.__dataclass_params__.frozen
+        else:
+            assert issubclass(model, BaseModel)
+            assert model.model_config.get("frozen") is True
     spec = contract["handler"]
     handler = getattr(importlib.import_module(spec["module"]), spec["class"])
     assert handler.handle.__annotations__["request"]

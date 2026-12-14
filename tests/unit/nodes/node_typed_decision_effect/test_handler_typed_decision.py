@@ -23,7 +23,9 @@ import yaml
 from omnibase_spi.protocols.services import ProtocolSecretStore
 
 from omnimarket.config.service_endpoints import GITHUB_REST_URL
-from omnimarket.inference.local_byok_credential_adapter import is_local_store_only_ref
+from omnimarket.nodes.node_secret_store_effect.handlers.delegation_key_store import (
+    is_node_resolved_ref,
+)
 from omnimarket.nodes.node_typed_decision_effect.handlers.handler_typed_decision import (
     HandlerTypedDecision,
 )
@@ -96,6 +98,12 @@ def _digest(name: str) -> str:
     return "sha256:" + hashlib.sha256(name.lower().encode("utf-8")).hexdigest()
 
 
+def _empty_overlay_root(tmp: Path) -> Path:
+    root = tmp / "empty-overlay-roots"
+    root.mkdir(exist_ok=True)
+    return root
+
+
 def _handler(
     recorder: _Recorder, *, key: str | None = _FAKE_KEY, tmp: Path
 ) -> HandlerTypedDecision:
@@ -106,6 +114,9 @@ def _handler(
         bifrost_config_path=_BIFROST,
         bifrost_overlay_path=tmp / "no-overlay.yaml",
         refused_repositories=(_digest(_REFUSED_NAME),),
+        # The engine switch is a host overlay; a host that carries one (engine:
+        # local) must not turn these Jev-backend tests into local-engine calls.
+        overlay_environ={"ONEX_SKILL_OVERLAY_ROOTS": str(_empty_overlay_root(tmp))},
     )
 
 
@@ -152,7 +163,7 @@ def test_the_backend_is_declared_by_reference_and_resolves_local_store_only() ->
     assert _BACKEND["provider"] == "typesafe"
     assert _BACKEND["tier"] == "typed_decision"
     assert "api_key_env" not in _BACKEND
-    assert is_local_store_only_ref(_BACKEND["secret_ref"])
+    assert is_node_resolved_ref(_BACKEND["secret_ref"])
 
 
 @pytest.mark.unit
@@ -262,6 +273,9 @@ def test_the_contract_refuses_by_digest_and_has_no_public_requirement(
         ),
         bifrost_config_path=_BIFROST,
         bifrost_overlay_path=tmp_path / "no-overlay.yaml",
+        overlay_environ={
+            "ONEX_SKILL_OVERLAY_ROOTS": str(_empty_overlay_root(tmp_path))
+        },
     )
     # The contract's own list is loaded: a synthetic name is admitted by it.
     assert (

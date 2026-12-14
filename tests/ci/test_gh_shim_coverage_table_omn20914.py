@@ -35,6 +35,7 @@ import yaml
 
 from omnimarket.handlers.scm.handler_scm_dispatch import SCM_VERBS
 from omnimarket.models.scm import EnumScmNode, ModelScmVerb
+from tests.ci.lint_jobs import lint_steps
 
 pytestmark = pytest.mark.unit
 
@@ -53,7 +54,7 @@ _SHIM_CLAUSE = re.compile(r"replaces gh ([a-z]+) ([a-z]+)\.")
 # must still be served exactly once and match a one-line, explicit HTTP request.
 _API_CLAUSE = re.compile(
     r"  - name: ([a-z_]+)\n    description: [^\n]*replaces "
-    r'(gh api (?:--method (?:POST|PATCH|PUT|DELETE) /repos/[^\s".]+|graphql [a-z][A-Za-z]+))\.'
+    r'(gh api (?:--method (?:POST|PATCH|PUT|DELETE|GET) /(?:repos|orgs)/[^\s".]+|graphql [a-z][A-Za-z]+))\.'
 )
 
 
@@ -152,20 +153,28 @@ def shim_coverage_violations(
     return violations
 
 
+#: The verbs declared outside the dispatch module (a baselined file that only shrinks) count as its table.
+_DECLARED_OUTSIDE = _DISPATCH.parent / "scm_status_write_verbs.py"
+
+
 def _real() -> tuple[str, str]:
-    return _CONTRACT.read_text("utf-8"), _DISPATCH.read_text("utf-8")
+    return _CONTRACT.read_text("utf-8"), (
+        _DISPATCH.read_text("utf-8") + "\n" + _DECLARED_OUTSIDE.read_text("utf-8")
+    )
 
 
 def test_the_shim_reads_every_write_operation_the_repo_serves() -> None:
     contract_text, dispatch_text = _real()
     assert shim_coverage_violations(contract_text, dispatch_text, SCM_VERBS) == []
-    # Positive control: all six native CLI writes remain covered by the shim.
+    # Positive control: all eight native CLI writes remain covered by the shim.
     assert sorted(_shim_table(contract_text)) == [
         "pr_close",
         "pr_comment",
         "pr_create",
         "pr_edit",
         "pr_ready",
+        "repo_variable_get",
+        "repo_variable_set",
         "workflow_dispatch",
     ]
 
@@ -271,7 +280,7 @@ def test_the_lint_job_and_the_hook_run_this_check(target: str) -> None:
     workflow = yaml.safe_load(
         (_ROOT / ".github" / "workflows" / "ci.yml").read_text("utf-8")
     )
-    runs = [str(step.get("run", "")) for step in workflow["jobs"]["lint"]["steps"]]
+    runs = [str(step.get("run", "")) for step in lint_steps(workflow)]
     assert any(target in run and "pytest" in run for run in runs)
 
 
@@ -305,7 +314,9 @@ def test_api_write_replacement_drift_is_refused(old: str, new: str) -> None:
     )
 
 
-@pytest.mark.parametrize("operation", ["check_run_create", "pr_thread_reply"])
+@pytest.mark.parametrize(
+    "operation", ["check_run_create", "pr_thread_reply", "pr_review_post"]
+)
 def test_api_write_requires_exactly_one_served_operation(operation: str) -> None:
     contract_text, dispatch_text = _real()
     removed = [spec for spec in SCM_VERBS if spec.operation != operation]

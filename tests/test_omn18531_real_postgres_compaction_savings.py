@@ -21,9 +21,15 @@ from uuid import uuid4
 
 import pytest
 
+from omnimarket.models.model_projection_delivery_context_error import (
+    ProjectionDeliveryContextMissingError,
+)
 from omnimarket.nodes.node_projection_savings.handlers.handler_compaction_savings import (
     COMPACTION_MOD_MODEL,
     COMPACTION_TASK_TYPE,
+)
+from omnimarket.nodes.node_projection_savings.handlers.handler_runtime_writer import (
+    SavingsProjectionWriter,
 )
 from omnimarket.projection.runner import MessageMeta
 from omnimarket.projection.tenant_isolation import HOUSE_TENANT_UUID
@@ -107,3 +113,85 @@ async def test_real_postgres_mod_answered_compaction_is_a_savings_row() -> None:
     assert len(surfaced) == 1
     assert Decimal(str(surfaced[0]["cumulative_savings_usd"])) == Decimal("0.2")
     assert surfaced[0]["session_count"] == 1
+
+
+@pytest.mark.integration
+async def test_real_postgres_ignored_hook_event_is_lossless_to_skip() -> None:
+    """OMN-23043: the writer's early skip of a non-PostCompact hook event loses nothing.
+
+    The runtime writer passes such an event over before it opens any binding. The
+    real runner is the reference: it returns True for the same event and leaves
+    ``savings_estimates`` untouched, so the skip is its own result reached sooner.
+    """
+    if not os.environ.get(
+        "INTEGRATION_POSTGRES_PASSWORD", os.environ.get("POSTGRES_PASSWORD")
+    ):
+        pytest.skip("no INTEGRATION_POSTGRES_PASSWORD -- skipping OMN-23043 test")
+    ignored = _post_compact(summary_length=0)
+    ignored["hook_event_name"] = "PreToolUse"
+    meta = MessageMeta(
+        partition=0,
+        offset=0,
+        fallback_id=str(ignored["event_id"]),
+        topic=HOOK_EVENT_TOPIC,
+    )
+    async with _provisioned_runner() as (runner, admin_conn):
+        assert await runner.project_event(HOOK_EVENT_TOPIC, dict(ignored), meta)
+        rows_after_runner = await admin_conn.fetch("SELECT 1 FROM savings_estimates")
+        skipped = SavingsProjectionWriter().handle(
+            {
+                "_topic": HOOK_EVENT_TOPIC,
+                "_partition": 0,
+                "_offset": 0,
+                **ignored,
+            }
+        )
+        rows_after_writer = await admin_conn.fetch("SELECT 1 FROM savings_estimates")
+
+    assert skipped == {"projected": True}
+    assert rows_after_runner == [] == rows_after_writer
+
+
+def test_ignored_hook_event_is_skipped_in_the_savings_writer_handle() -> None:
+    """OMN-23043: the savings writer skips an ignored hook event before any setup."""
+    writer = SavingsProjectionWriter()
+    topic = "onex.evt.omniclaude.hook-event.v1"
+    out = writer.handle(
+        {
+            "_topic": topic,
+            "_partition": 0,
+            "_offset": 0,
+            "hook_event_name": "PreToolUse",
+        }
+    )
+    assert out == {"projected": True}
+
+
+@pytest.mark.integration
+async def test_partition_missing_delivery_context_real_postgres_refusal_writes_no_row() -> (
+    None
+):
+    if not os.environ.get(
+        "INTEGRATION_POSTGRES_PASSWORD", os.environ.get("POSTGRES_PASSWORD")
+    ):
+        pytest.skip(
+            "no INTEGRATION_POSTGRES_PASSWORD -- skipping delivery-context test"
+        )
+    event = _post_compact(summary_length=0)
+    event["event_id"] = str(uuid4())
+    async with _provisioned_runner() as (runner, admin_conn):
+        with pytest.raises(ProjectionDeliveryContextMissingError) as refused:
+            SavingsProjectionWriter().handle({"_topic": HOOK_EVENT_TOPIC, **event})
+        rows_after_refusal = await admin_conn.fetch("SELECT 1 FROM savings_estimates")
+        meta = MessageMeta(
+            partition=0,
+            offset=0,
+            fallback_id=str(event["event_id"]),
+            topic=HOOK_EVENT_TOPIC,
+        )
+        assert await runner.project_event(HOOK_EVENT_TOPIC, dict(event), meta)
+        rows_after_control = await admin_conn.fetch("SELECT 1 FROM savings_estimates")
+
+    assert refused.value.missing_keys == ("_partition", "_offset")
+    assert rows_after_refusal == []
+    assert len(rows_after_control) == 1

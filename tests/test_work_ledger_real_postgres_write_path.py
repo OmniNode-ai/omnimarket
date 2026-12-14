@@ -26,6 +26,7 @@ import os
 import sys
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote_plus
@@ -134,7 +135,18 @@ async def _migrated(
 ) -> AsyncIterator[tuple[WorkLedgerProjectionWriter, asyncpg.Connection, str]]:
     connection = await _connect_or_skip()
     schema = f"omn19513_{uuid4().hex[:12]}"
-    names = ("_INSERT_ROW", "_OPEN_ENTITY", "_CLOSE_ENTITY")
+    names = (
+        "_INSERT_ROW",
+        "_OPEN_ENTITY",
+        "_CLOSE_ENTITY",
+        "_SEQ_HOLDER",
+        "_INSERT_SEQ_CONFLICT",
+        "_UPSERT_LATEST",
+        "_HELD_SEQ",
+        "_NEXT_SEQ",
+        "_HOLDER_IS_PROVISIONAL",
+        "_MOVE_PROVISIONAL",
+    )
     originals = {n: getattr(writer_module, n) for n in names}
     try:
         await connection.execute(f"CREATE SCHEMA {schema}")
@@ -143,6 +155,24 @@ async def _migrated(
         )
         await connection.execute(
             (MIGRATION.parent / "0003_work_ledger_seq.sql")
+            .read_text()
+            .replace("omninode_internal.", f"{schema}.")
+        )
+        # 0010 grants the runtime role, which the throwaway schema lacks, so only 0009 is applied.
+        await connection.execute(
+            (MIGRATION.parent / "0009_work_ledger_seq_unique.sql")
+            .read_text()
+            .replace("omninode_internal.", f"{schema}.")
+        )
+        # OMN-24634: the provisional-sequence flag the writer's insert and move statements name.
+        await connection.execute(
+            (MIGRATION.parent / "0013_work_ledger_seq_provisional.sql")
+            .read_text()
+            .replace("omninode_internal.", f"{schema}.")
+        )
+        # OMN-23694: the newest-row-per-subject table; its grant (0012) names the runtime role, so only 0011 is applied.
+        await connection.execute(
+            (MIGRATION.parent / "0011_work_ledger_latest.sql")
             .read_text()
             .replace("omninode_internal.", f"{schema}.")
         )
@@ -287,6 +317,55 @@ async def test_ledger_seq_replay_fills_null_and_never_overwrites() -> None:
         )
 
 
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_accepted_row_topic_bootstrap_row_gains_its_sequence_from_the_live_twin() -> (
+    None
+):
+    """OMN-25630: the accepted-row topic's bootstrap row and its sequenced live twin are one log row on a real table."""
+    from omnimarket.events.model_ledger_row_event import work_ledger_row_id
+    from omnimarket.models.model_work_ledger_accepted_row import (
+        EnumAcceptedRowSource,
+        ModelAcceptedRowEvent,
+    )
+    from omnimarket.nodes.node_projection_work_ledger.contract_topics import (
+        TOPIC_ACCEPTED_ROW,
+    )
+
+    def event(source: EnumAcceptedRowSource, seq: int | None) -> dict[str, Any]:
+        return ModelAcceptedRowEvent(
+            ledger_id="rolling-work-ledger",
+            row_id=work_ledger_row_id(CLAIM),
+            raw_row=CLAIM,
+            source=source,
+            ledger_seq=seq,
+            legacy_ordinal=1 if seq is None else None,
+        ).model_dump(mode="json")
+
+    async with _migrated() as (writer, connection, schema):
+        for source, seq, expected in (
+            (EnumAcceptedRowSource.BOOTSTRAP, None, None),
+            (EnumAcceptedRowSource.BOOTSTRAP, None, None),  # a replayed bootstrap row
+            (EnumAcceptedRowSource.LIVE, 7, 7),  # the live twin carries the sequence
+            (EnumAcceptedRowSource.LIVE, 7, 7),  # its redelivery
+        ):
+            await writer.project_event(
+                TOPIC_ACCEPTED_ROW, event(source, seq), _meta(TOPIC_ACCEPTED_ROW)
+            )
+            stored = await connection.fetchval(
+                f"SELECT ledger_seq FROM {schema}.work_ledger_rows"
+            )
+            assert stored == expected
+        assert (
+            await connection.fetchval(f"SELECT count(*) FROM {schema}.work_ledger_rows")
+            == 1
+        )
+        entity = await connection.fetchval(
+            f"SELECT entity_key FROM {schema}.work_ledger_state"
+        )
+        assert entity == "claim:alpha"
+
+
 @pytest.mark.asyncio
 async def test_ledger_seq_window_presence_includes_rows_outside_window(
     monkeypatch: pytest.MonkeyPatch,
@@ -302,6 +381,8 @@ async def test_ledger_seq_window_presence_includes_rows_outside_window(
     )
 
     async with _migrated() as (_writer, connection, schema):
+        # Rows written before 0009 can still hold a duplicate seq; drop the index so the reader sees one.
+        await connection.execute(f"DROP INDEX {schema}.uq_work_ledger_rows_seq")
         # The window spans seqs 2..5; seq 3 exists outside its timestamp bounds.
         # Seq 4 is missing, seq 5 is duplicated, and an unsequenced row is newest.
         for row_id, seq, timestamp in (
@@ -345,6 +426,113 @@ async def test_ledger_seq_window_presence_includes_rows_outside_window(
         assert report.newest_row_ts == datetime(2026, 10, 8, 3, tzinfo=UTC)
 
 
+def _claim_n(n: int) -> str:
+    return f"2026-11-15T10:{n:02d}:00Z | CLAIM | lane=alpha{n} | ticket=OMN-{n} | est ~1 lane-hours; displaces x; (OMN-{n}) | work"
+
+
+async def _live(writer: WorkLedgerProjectionWriter, n: int, seq: int | None) -> None:
+    topic = EnumLedgerRowType.CLAIM.topic
+    await writer.project_event(
+        topic,
+        {"raw_row": _claim_n(n), "ledger_seq": seq, "source": "onex-ledger"},
+        _meta(topic),
+    )
+
+
+async def _seq_of(connection: asyncpg.Connection, schema: str, n: int) -> int | None:
+    return await connection.fetchval(
+        f"SELECT ledger_seq FROM {schema}.work_ledger_rows WHERE raw_row = $1",
+        _claim_n(n),
+    )
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_provisional_rows_keep_their_arrival_order_over_three_judge_rows() -> (
+    None
+):
+    """Review of omnimarket#6306, finding 3, on the real unique index and the real move statement."""
+    async with _migrated() as (writer, connection, schema):
+        for n in (1, 2, 3):
+            await _live(writer, n, n)  # the judge's rows 1-3
+        await _live(writer, 7, None)  # provisional a: 4
+        await _live(writer, 8, None)  # provisional b: 5
+        for n in (4, 5, 6):
+            await _live(writer, n, n)  # the judge's rows 4-6, each stating a number
+            a, b = (
+                await _seq_of(connection, schema, 7),
+                await _seq_of(connection, schema, 8),
+            )
+            assert a is not None
+            assert b is not None
+            assert a < b, f"order lost after judge {n}: a={a} b={b}"
+        judged = [await _seq_of(connection, schema, n) for n in (1, 2, 3, 4, 5, 6)]
+        assert judged == [1, 2, 3, 4, 5, 6]
+        conflicts = await connection.fetchval(
+            f"SELECT count(*) FROM {schema}.work_ledger_seq_conflicts"
+        )
+        assert conflicts == 0
+        assert writer.provisional_rows_moved >= 2
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_provisional_rows_moved_leaves_the_row_being_written_out_on_real_postgres() -> (
+    None
+):
+    """Third review of omnimarket#6306, finding 4: provisional rows at 1 and 2, the judge accepts the second as 1."""
+    async with _migrated() as (writer, connection, schema):
+        await _live(writer, 7, None)  # provisional 1
+        await _live(writer, 8, None)  # provisional 2
+        await _live(writer, 8, 1)  # the judge accepts the second row as 1
+        assert await _seq_of(connection, schema, 8) == 1
+        assert await _seq_of(connection, schema, 7) == 3
+        conflicts = await connection.fetchval(
+            f"SELECT count(*) FROM {schema}.work_ledger_seq_conflicts"
+        )
+        assert conflicts == 0
+        assert writer.provisional_rows_moved == 1  # one row moved, not two
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_provisional_row_is_unsequenced_to_the_gap_check_and_the_parity_split(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Review of omnimarket#6306, finding 2, on a real table: judge 1-3, judge 4 lost, a live row takes 4, judge 5."""
+    from omnimarket.handlers.work_ledger_seq_gap import PostgresWorkLedgerSeqReader
+    from omnimarket.nodes.node_projection_work_ledger.parity_unsequenced import (
+        SELECT_UNSEQUENCED,
+    )
+
+    async with _migrated() as (writer, connection, schema):
+        for n in (1, 2, 3):
+            await _live(writer, n, n)
+        await _live(writer, 7, None)  # takes 4, provisional
+        assert await _seq_of(connection, schema, 7) == 4
+        await _live(writer, 5, 5)  # judge 5 arrives, judge 4 never did
+        monkeypatch.setenv("WORK_LEDGER_SEQ_INTEGRATION_DSN", _dsn())
+        facts = PostgresWorkLedgerSeqReader(
+            "WORK_LEDGER_SEQ_INTEGRATION_DSN", f"{schema}.work_ledger_rows"
+        ).read_gap_facts(
+            ledger_id="rolling-work-ledger", from_seq=1, since=None, until=None
+        )
+        assert facts.gaps == ((4, 4),)
+        assert facts.rows_with_seq == 4
+        assert facts.rows_without_seq == 1
+        assert facts.max_seq == 5
+        rows = await connection.fetch(
+            SELECT_UNSEQUENCED.replace("omninode_internal.", f"{schema}."),
+            datetime(2026, 11, 15, tzinfo=UTC),
+            datetime(2026, 11, 16, tzinfo=UTC),
+        )
+        provisional_id = await connection.fetchval(
+            f"SELECT row_id FROM {schema}.work_ledger_rows WHERE raw_row = $1",
+            _claim_n(7),
+        )
+        assert [r["row_id"] for r in rows] == [provisional_id]
+
+
 RULING = '2026-10-01T09:00:00Z | RULING | lane=orch | ticket=OMN-1 | kind=decision | "use the lab" | first answer'
 SUPERSEDING = '2026-10-01T10:00:00Z | RULING | lane=orch | ticket=OMN-1 | kind=decision | supersedes=2026-10-01T09:00:00Z | "use the pool" | replaces it'
 CORRECTION = "2026-10-01T09:10:00Z | CORRECTION | lane=orch | ticket=OMN-1 | corrects=2026-10-01T09:00:00Z | operator_span=0:11 | the quoted cell holds framing"
@@ -383,3 +571,115 @@ async def test_the_closure_read_back_from_the_tables_is_order_independent() -> N
         assert len(ruling["superseded_by"]) == 1
         assert len(ruling["corrected_by"]) == 1
         assert closure["ruling:2026-10-01T10:00:00Z:orch"]["is_open"] is True
+
+
+LATEST_ROWS = (
+    (EnumLedgerRowType.CLAIM, CLAIM),
+    (
+        EnumLedgerRowType.TERMINAL,
+        TERMINAL.replace("friction=none |", "friction=none | outcome=done |"),
+    ),
+    (EnumLedgerRowType.CLAIM, CLAIM_LATER),
+)
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_latest_keeps_the_newest_row_per_subject_and_type_in_any_order() -> None:
+    """OMN-23694: the writer's upsert binds against the migration and keeps the newest row per key, in SQL."""
+    async with _migrated() as (writer, connection, schema):
+        for row_type, raw in reversed(LATEST_ROWS):
+            await _project(writer, row_type, raw)
+        rows = await connection.fetch(
+            f"SELECT subject_kind, subject, row_type, ticket, outcome FROM {schema}.work_ledger_latest"
+            " ORDER BY subject_kind, subject, row_type"
+        )
+        got = [tuple(r) for r in rows]
+        assert ("lane", "alpha", "CLAIM", "OMN-2", None) in got
+        assert ("lane", "alpha", "TERMINAL", "OMN-1", "done") in got
+        assert ("ticket", "OMN-1", "CLAIM", "OMN-1", None) in got
+        assert ("ticket", "OMN-1", "TERMINAL", "OMN-1", "done") in got
+        assert ("ticket", "OMN-2", "CLAIM", "OMN-2", None) in got
+        assert len(got) == 5
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_latest_backfill_of_the_migration_equals_the_writers_state() -> None:
+    """The migration's backfill over rows already held gives the state the writer's upserts give (cells included)."""
+    async with _migrated() as (writer, connection, schema):
+        for row_type, raw in LATEST_ROWS:
+            await _project(writer, row_type, raw)
+        written = [
+            tuple(r)
+            for r in await connection.fetch(
+                f"SELECT subject_kind, subject, row_type, row_id, at, lane, ticket, pr, outcome, to_cell"
+                f" FROM {schema}.work_ledger_latest ORDER BY 1, 2, 3"
+            )
+        ]
+        await connection.execute(f"DELETE FROM {schema}.work_ledger_latest")
+        await connection.execute(
+            (MIGRATION.parent / "0011_work_ledger_latest.sql")
+            .read_text()
+            .replace("omninode_internal.", f"{schema}.")
+        )
+        backfilled = [
+            tuple(r)
+            for r in await connection.fetch(
+                f"SELECT subject_kind, subject, row_type, row_id, at, lane, ticket, pr, outcome, to_cell"
+                f" FROM {schema}.work_ledger_latest ORDER BY 1, 2, 3"
+            )
+        ]
+        assert written
+        assert backfilled == written
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_the_serve_database_writer_sequences_rows_and_their_state() -> None:
+    """OMN-19609: on the database the serve lands each request with the next ledger_seq and its state,
+    through the projection's own persistence, and finds it again by its req= cell."""
+    import asyncio
+    from uuid import UUID
+
+    from omnimarket.nodes.node_work_ledger_append_effect.adapters.database_flip import (
+        PostgresLedgerStore,
+        file_row_ids,
+        projection_latest_row_types,
+    )
+
+    async with _migrated() as (_writer, connection, schema):
+        await connection.execute(
+            f"INSERT INTO {schema}.work_ledger_rows (row_id, ledger_id, row_ts, row_type, raw_row, "
+            "source, projected_at, ledger_seq) VALUES ('seed', 'rolling-work-ledger', now(), 'STATUS', "
+            "'seed', 'onex-ledger', now(), 41)"
+        )
+        store = PostgresLedgerStore(
+            _dsn(),
+            latest_row_types=projection_latest_row_types(),
+            window_hours=24,
+            schema=schema,
+        )
+        first = UUID("00000000-0000-4000-8000-0000000000a1")
+        claim = f"{CLAIM} | req={first}"
+        landed = await asyncio.to_thread(store.append, first, 1, claim + "\n")
+        assert landed.ledger_seqs == (42,)
+        state = await connection.fetchrow(
+            f"SELECT entity_key, is_open FROM {schema}.work_ledger_state"
+        )
+        assert state is not None
+        assert state["entity_key"] == "claim:alpha"
+        assert state["is_open"] is True
+        second = UUID("00000000-0000-4000-8000-0000000000a2")
+        terminal = f"{TERMINAL} | req={second}\n{HOLD} | req={second}"
+        again = await asyncio.to_thread(store.append, second, 2, terminal + "\n")
+        assert again.ledger_seqs == (43, 44)
+        held = await asyncio.to_thread(store.lookup, first)
+        assert held is not None
+        assert held.ledger_seqs == (42,)
+        assert await asyncio.to_thread(store.lookup, UUID(int=7)) is None
+        assert await asyncio.to_thread(store.missing_row_ids, file_row_ids(claim)) == []
+        source = await connection.fetchval(
+            f"SELECT source FROM {schema}.work_ledger_rows WHERE ledger_seq = 42"
+        )
+        assert source == "work-ledger-serve"

@@ -14,7 +14,14 @@ from click.testing import CliRunner
 
 from omnimarket.cli import cli_secret
 from omnimarket.events.topics import CREDENTIAL_REGISTERED_TOPIC_V1
+from omnimarket.handlers.routing import byok_model_discovery
+from omnimarket.handlers.routing.byok_plan_detection import ModelByokPlanDetection
+from omnimarket.handlers.routing.byok_provider_backends import (
+    ByokPlanNotPermittedError,
+    require_byok_plan_permitted,
+)
 from omnimarket.inference.local_byok_credential_adapter import LocalByokCredentialStore
+from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import tui_design
 from omnimarket.nodes.node_projection_tenant_credentials.handlers.handler_tenant_credentials_store import (
     CREDENTIALS_TABLE,
     apply_credential_registered,
@@ -26,12 +33,6 @@ from omnimarket.projection.credential_publisher import (
     register_inference_credential,
 )
 from omnimarket.projection.sqlite_database import SqliteDatabaseAdapter
-from omnimarket.routing import byok_model_discovery
-from omnimarket.routing.byok_plan_detection import ModelByokPlanDetection
-from omnimarket.routing.byok_provider_backends import (
-    ByokPlanNotPermittedError,
-    require_byok_plan_permitted,
-)
 
 # OMN-21217: hosted intake requires an explicit customer model choice.
 pytestmark = pytest.mark.unit
@@ -137,6 +138,9 @@ def test_command_exposes_no_secret_value_or_lane_parameter() -> None:
         "host",
         "workspace_id",
         "store_choice",
+        "secret_environment",
+        "base_url",
+        "connection_id",
     }
     assert all(not getattr(parameter, "envvar", None) for parameter in command.params)
 
@@ -260,8 +264,12 @@ def test_provider_outside_customer_catalogue_is_refused(
 def test_publisher_refusals_become_click_errors(
     intake: tuple[LocalByokCredentialStore, FakeBus],
     monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
     error: Exception,
 ) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setattr(Path, "home", classmethod(lambda _cls: tmp_path))
+
     async def refuse(*args: Any, **kwargs: Any) -> None:
         raise error
 
@@ -281,7 +289,13 @@ def test_publisher_refusals_become_click_errors(
         input=f"{_VALUE}\n",
     )
     assert result.exit_code == 1
-    assert result.output.strip() == f"Error: {error}"
+    # A credential store error's text is kept for support; the person reads one onex sentence.
+    shown = (
+        str(tui_design().words["cli_failed_try_doctor"])
+        if isinstance(error, CredentialStoreError)
+        else str(error)
+    )
+    assert result.output.strip() == f"Error: {shown}"
     assert _VALUE not in result.output
 
 
@@ -422,7 +436,7 @@ def test_register_tenant_key_anthropic_expires_reaches_the_catalog(
         *, url: str, extra_headers: dict[str, str], **_kwargs: Any
     ) -> dict[str, Any]:
         calls.append(url)
-        assert url == "https://api.anthropic.com/v1/models"
+        assert url == "https://api.anthropic.com/v1/models?limit=1000"
         assert extra_headers["x-api-key"] == _VALUE
         assert "Authorization" not in extra_headers
         return {"data": [{"id": "claude-haiku-5-5"}]}

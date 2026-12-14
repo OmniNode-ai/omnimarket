@@ -41,6 +41,9 @@ import pytest
 import yaml
 
 from omnimarket.enums.enum_delegation_failure_class import EnumDelegationFailureClass
+from omnimarket.handlers.routing.delegation_backend_resolution import (
+    resolve_delegation_backend as _real_resolve_delegation_backend,
+)
 from omnimarket.nodes.node_delegate_skill_orchestrator.ports import (
     port_local_delegation_dispatch as port_mod,
 )
@@ -75,10 +78,8 @@ from omnimarket.nodes.node_llm_delegation_call_effect import (
     ModelLlmDelegationCallRequest,
     ModelLlmDelegationCallResult,
 )
-from omnimarket.routing.delegation_backend_resolution import (
-    resolve_delegation_backend as _real_resolve_delegation_backend,
-)
 from tests.fixtures.task_class_transitions import with_declared_transitions
+from tests.node_overlay_support import isolate_from_host_overlay_store
 
 pytestmark = pytest.mark.unit
 
@@ -185,6 +186,7 @@ def _fixture_env(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> Generator[None, None, None]:
     """Bind the real routing authority to the fixture YAML above (OMN-13640 shape)."""
+    isolate_from_host_overlay_store(monkeypatch, tmp_path)
     tiers_path = tmp_path / "routing_tiers.yaml"
     tiers_path.write_text(_ROUTING_TIERS_YAML)
     bifrost_path = tmp_path / "bifrost_delegation.yaml"

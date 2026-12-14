@@ -45,6 +45,9 @@ from uuid import uuid4
 import pytest
 
 from omnimarket.enums.enum_delegation_failure_class import EnumDelegationFailureClass
+from omnimarket.handlers.routing.delegation_backend_resolution import (
+    ModelResolvedDelegationBackend,
+)
 from omnimarket.nodes.node_delegate_skill_orchestrator.ports import (
     port_local_delegation_dispatch as port_mod,
 )
@@ -57,9 +60,6 @@ from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.handler_qual
 from omnimarket.nodes.node_llm_delegation_call_effect import (
     ModelLlmDelegationCallRequest,
     ModelLlmDelegationCallResult,
-)
-from omnimarket.routing.delegation_backend_resolution import (
-    ModelResolvedDelegationBackend,
 )
 
 pytestmark = pytest.mark.unit
@@ -134,7 +134,7 @@ def _install_ladder(monkeypatch: pytest.MonkeyPatch, *, max_escalations: int) ->
         port_mod, "tier_for_backend", lambda backend_id: _BACKEND_TIER.get(backend_id)
     )
     monkeypatch.setattr(
-        port_mod, "sibling_backend_available_in_tier", lambda _t, _tt, _x: None
+        port_mod, "sibling_backend_available_in_tier", lambda *_a, **_k: None
     )
     monkeypatch.setattr(
         port_mod, "resolve_task_class_max_escalations", lambda _t: max_escalations

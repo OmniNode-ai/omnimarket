@@ -29,14 +29,14 @@ from uuid import uuid4
 import pytest
 from omnibase_infra.utils.util_error_sanitization import sanitize_error_message
 
-from omnimarket.routing.customer_key_terminus import (
+from omnimarket.handlers.routing.customer_key_terminus import (
     CUSTOMER_KEY_REMEDIATION,
     CustomerKeyRefusedError,
     EnumCustomerKeyRefusalReason,
     EnumDelegationSurface,
     ModelCustomerKeyRefusal,
 )
-from omnimarket.routing.delegation_backend_resolution import (
+from omnimarket.handlers.routing.delegation_backend_resolution import (
     ModelResolvedDelegationBackend,
     refuse_undeclared_local_model,
 )
@@ -82,7 +82,9 @@ def test_the_customer_local_boundary_line_is_local_and_survives_the_sanitizer(
     sanitized = sanitize_error_message(exc)
 
     assert "[REDACTED" not in sanitized
-    assert "on this machine" in sanitized
+    # Amended 2026-12-07 (OMN-26620, Amendment 23): onex says "this computer",
+    # not "this machine", in every customer-facing line.
+    assert "on this computer" in sanitized
     assert "local model" in sanitized
     assert _CLOUD_ENDPOINT not in sanitized
     assert "Register a provider key for this tenant" not in sanitized
@@ -100,9 +102,11 @@ def test_for_missing_key_on_customer_local_carries_the_local_remedy() -> None:
     assert _CLOUD_ENDPOINT not in str(exc)
 
 
-@pytest.mark.parametrize("reason", list(EnumCustomerKeyRefusalReason))
+@pytest.mark.parametrize(
+    "reason", [EnumCustomerKeyRefusalReason.NO_PROVIDER_KEY_REGISTERED]
+)
 def test_the_cloud_surface_is_unchanged(reason: EnumCustomerKeyRefusalReason) -> None:
-    """M4.5 owns cloud wording; this change must not move it."""
+    """M4.5 owns cloud wording for a missing key; the other reasons name themselves."""
     refusal = _refusal(EnumDelegationSurface.CLOUD, reason)
 
     assert refusal.remediation == CUSTOMER_KEY_REMEDIATION
@@ -149,6 +153,8 @@ def test_the_no_local_model_refusal_also_offers_a_provider_key() -> None:
     sanitized = sanitize_error_message(exc_info.value)
     assert "[REDACTED" not in sanitized
     assert "No local model is declared" in sanitized
-    assert "register your own provider key on this machine" in sanitized
+    # Amended 2026-12-07 (OMN-26620, Amendment 23): onex says "this computer",
+    # not "this machine", in every customer-facing line.
+    assert "register your own provider key on this computer" in sanitized
     assert _CLOUD_ENDPOINT not in sanitized
     assert "truncated" not in sanitized

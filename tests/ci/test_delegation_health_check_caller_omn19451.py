@@ -2,8 +2,9 @@
 # SPDX-License-Identifier: MIT
 """OMN-19451 -- enforce the omnimarket delegation-health reusable caller.
 
-The caller must always produce the CI Summary context and pin the infra owner
-of the verdict sources and implementation. Replay infra's own fixtures in a
+The caller runs on a schedule and on push to dev (OMN-25514, a signal in no
+required list) and pins the infra owner of the verdict sources and
+implementation. Replay infra's own fixtures in a
 subprocess so its ``scripts`` and ``tests`` packages cannot collide with ours.
 Missing callers, invalid pins, and unreadable upstream files fail loudly.
 """
@@ -59,7 +60,7 @@ import contextlib
 import importlib
 import json
 import sys
-from datetime import datetime, tzinfo
+from datetime import datetime, timedelta, tzinfo
 from io import StringIO
 from pathlib import Path
 
@@ -83,7 +84,28 @@ class FrozenDatetime(datetime):
         return infra_test.NOW
 
 
-infra_test._replay(ReplayShim(), scenario["red"])
+if "runs" in scenario:
+    # OMN-22820: newest-first run rows for every verdict source, each stamped
+    # relative to the owner's frozen clock.
+    rows = [
+        {
+            **infra_test._run(row["id"], conclusion=row["conclusion"], repo="x/y"),
+            "created_at": (
+                infra_test.NOW - timedelta(hours=row["hours_ago"])
+            ).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "run_started_at": (
+                infra_test.NOW - timedelta(hours=row["hours_ago"])
+            ).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            **{key: row[key] for key in ("event", "display_title") if key in row},
+        }
+        for row in scenario["runs"]
+    ]
+    lab_pass_receipt = importlib.import_module("scripts.ci.lab_pass_receipt")
+    lab_pass_receipt._gh_api = lambda _path: json.dumps(
+        {"workflow_runs": rows}
+    ).encode()
+else:
+    infra_test._replay(ReplayShim(), scenario["red"])
 dh.datetime = FrozenDatetime
 record_path = tree / "record.json"
 record_path.unlink(missing_ok=True)
@@ -179,13 +201,20 @@ def infra_tree(tmp_path_factory: pytest.TempPathFactory) -> Path:
 def _run_check(
     tree: Path,
     *,
-    red: dict[str, int],
+    red: dict[str, int] | None = None,
+    runs: list[dict[str, object]] | None = None,
     changed_files: list[str],
     labels: list[str],
 ) -> tuple[int, str, dict[str, object]]:
-    scenario = json.dumps(
-        {"red": red, "changed_files": changed_files, "labels": labels}
-    )
+    scenario_map: dict[str, object] = {
+        "changed_files": changed_files,
+        "labels": labels,
+    }
+    if runs is not None:
+        scenario_map["runs"] = runs
+    else:
+        scenario_map["red"] = red or {}
+    scenario = json.dumps(scenario_map)
     env = os.environ.copy()
     env.pop("PYTHONPATH", None)
     completed = subprocess.run(
@@ -235,14 +264,15 @@ def test_caller_pins_an_immutable_infra_dev_merge_tag() -> None:
     _infra_pin()
 
 
-def test_caller_runs_for_pr_labels_and_merge_queue_without_filters() -> None:
+def test_caller_runs_on_a_schedule_and_push_to_dev_only() -> None:
+    """OMN-25514 (S1-B): no pull_request or merge_group run, so no head carries the row."""
     triggers = _triggers(_workflow(CALLER_PATH))
-    assert "merge_group" in triggers
-    pull_request = _mapping(triggers["pull_request"])
-    types = pull_request["types"]
-    assert isinstance(types, list), types
-    assert {"labeled", "unlabeled"} <= set(types)
-    assert not {"paths", "paths-ignore", "branches"}.intersection(pull_request)
+    assert set(triggers) == {"schedule", "push"}, triggers
+    assert triggers["push"] == {"branches": ["dev"]}
+    schedule = triggers["schedule"]
+    assert isinstance(schedule, list), schedule
+    assert schedule, schedule
+    assert all("cron" in _mapping(entry) for entry in schedule), schedule
 
 
 def test_caller_passes_both_app_secrets() -> None:
@@ -258,11 +288,13 @@ def test_caller_concurrency_separates_refs() -> None:
     assert "github.ref" in group, group
 
 
-def test_ci_summary_enforces_the_context_without_an_exemption() -> None:
+def test_ci_summary_requires_the_context_nowhere() -> None:
+    """OMN-25514: a dev signal, admitted by a dated exclusion, never required."""
     gate = importlib.import_module("scripts.ci.ci_summary_gate")
-    assert CONTEXT in gate.EXPECTED_EXTERNAL_CONTEXTS
+    assert CONTEXT not in gate.EXPECTED_EXTERNAL_CONTEXTS
+    assert CONTEXT not in gate.EXTERNAL_CONTEXT_PRODUCERS
     gate_tests = importlib.import_module("tests.unit.scripts.ci.test_ci_summary_gate")
-    assert (WORKFLOW_FILE, JOB_ID) not in gate_tests.EXEMPT_CONTEXTS
+    assert (WORKFLOW_FILE, JOB_ID) in gate_tests.EXEMPT_CONTEXTS
 
 
 def test_omnimarket_does_not_fork_infra_sources() -> None:
@@ -277,6 +309,15 @@ def test_pinned_reusable_produces_the_registered_context(infra_tree: Path) -> No
     assert inner["name"] == "Delegation Health Check"
     (caller_job_id,) = _mapping(_workflow(CALLER_PATH)["jobs"])
     assert f"{caller_job_id} / {inner['name']}" == CONTEXT
+
+
+def test_pinned_reusable_reads_every_verdict_on_push_and_schedule(
+    infra_tree: Path,
+) -> None:
+    """OMN-25514: the pin must serve the events the caller now runs on."""
+    text = (infra_tree / REUSABLE_PATH).read_text(encoding="utf-8")
+    assert "push|schedule)" in text
+    assert 'labels="runtime_change"' in text
 
 
 def test_pinned_reusable_has_exactly_the_repo_key_input(infra_tree: Path) -> None:
@@ -391,3 +432,62 @@ def test_runtime_change_label_cannot_admit_a_red(infra_tree: Path) -> None:
     )
     assert code == 1, stdout
     assert record["admitted_by"] == []
+
+
+# Section 4 (OMN-22820): a cancelled verdict run is no verdict at the pin.
+CANCELLED_RUN_ID = 42288463416
+
+
+def _verdict_runs(*newest_first: tuple[int, str, float]) -> list[dict[str, object]]:
+    return [
+        {"id": run_id, "conclusion": conclusion, "hours_ago": hours_ago}
+        for run_id, conclusion, hours_ago in newest_first
+    ]
+
+
+def test_cancelled_newest_verdict_run_does_not_block_a_runtime_change(
+    infra_tree: Path,
+) -> None:
+    code, stdout, record = _run_check(
+        infra_tree,
+        runs=_verdict_runs(
+            (CANCELLED_RUN_ID, "cancelled", 1.0), (900002, "success", 2.0)
+        ),
+        changed_files=RUNTIME_FILES,
+        labels=[],
+    )
+    assert record["runtime_affecting"] is True, record
+    assert code == 0, stdout
+    assert record["red_runs"] == [], record
+    assert "other(s) ignored" in stdout, stdout
+
+
+def test_completed_failure_behind_a_cancelled_run_still_blocks(
+    infra_tree: Path,
+) -> None:
+    """Failing control for the cancelled-run fix: no verdict is not a pass."""
+    code, stdout, record = _run_check(
+        infra_tree,
+        runs=_verdict_runs(
+            (CANCELLED_RUN_ID, "cancelled", 1.0),
+            (900003, "failure", 2.0),
+            (900002, "success", 3.0),
+        ),
+        changed_files=RUNTIME_FILES,
+        labels=[],
+    )
+    assert code == 1, stdout
+    assert {
+        entry["run_id"] for entry in cast("list[dict[str, str]]", record["red_runs"])
+    } == {"900003"}, record
+
+
+def test_only_cancelled_verdict_runs_are_refused_not_passed(infra_tree: Path) -> None:
+    code, stdout, _ = _run_check(
+        infra_tree,
+        runs=_verdict_runs((CANCELLED_RUN_ID, "cancelled", 1.0)),
+        changed_files=RUNTIME_FILES,
+        labels=[],
+    )
+    assert code == 1, stdout
+    assert "an absent measurement is not a pass" in stdout, stdout

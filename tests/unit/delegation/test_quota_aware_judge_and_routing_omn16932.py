@@ -279,11 +279,11 @@ class TestJudgeSkipsAQuotaDeadProvider:
         """
         import httpx
 
+        from omnimarket.handlers.routing.delegation_backend_resolution import (
+            ModelResolvedDelegationBackend,
+        )
         from omnimarket.nodes.node_delegation_quality_gate_reducer.judge.adapter_routing_resolved_judge import (
             RoutingResolvedJudgeInferenceAdapter,
-        )
-        from omnimarket.routing.delegation_backend_resolution import (
-            ModelResolvedDelegationBackend,
         )
 
         emitted: list[ModelProviderQuotaObserved] = []
@@ -335,11 +335,11 @@ class TestJudgeSkipsAQuotaDeadProvider:
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """A block the projection holds keeps the judge from calling at all."""
+        from omnimarket.handlers.routing.delegation_backend_resolution import (
+            ModelResolvedDelegationBackend,
+        )
         from omnimarket.nodes.node_delegation_quality_gate_reducer.judge import (
             adapter_routing_resolved_judge as judge_mod,
-        )
-        from omnimarket.routing.delegation_backend_resolution import (
-            ModelResolvedDelegationBackend,
         )
 
         backend = ModelResolvedDelegationBackend(
@@ -465,7 +465,9 @@ class TestEscalationCannotTargetAQuotaDeadProvider:
         # Without this the post-cap assertion could pass vacuously on a ladder
         # that never offered ``cheap_cloud`` in the first place.
         assert (
-            next_eligible_tier("local", frozenset(), task_type="code_generation")
+            next_eligible_tier(
+                "local", frozenset(), task_type="code_generation", prompt=""
+            )
             == "cheap_cloud"
         )
 
@@ -482,6 +484,7 @@ class TestEscalationCannotTargetAQuotaDeadProvider:
                 frozenset(),
                 task_type="code_generation",
                 excluded_backend_refs=blocked,
+                prompt="",
             )
             is None
         )
@@ -491,6 +494,7 @@ class TestEscalationCannotTargetAQuotaDeadProvider:
                 frozenset(),
                 task_type="code_generation",
                 excluded_backend_refs=blocked,
+                prompt="",
             )
             is None
         )

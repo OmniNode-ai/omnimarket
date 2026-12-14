@@ -118,8 +118,10 @@ def _content_record(content: str, **extra: Any) -> dict[str, Any]:
 
 
 @pytest.mark.unit
-def test_content_captured_routes_raw_on_session_id() -> None:
-    """OMN-19513 RULING 2026-10-15T04:24:42Z: content crosses untransformed."""
+def test_content_captured_routes_passthrough_on_session_id() -> None:
+    """OMN-27005 (RULING 2026-12-06T22:19:23Z): the content topic's fan-out is
+    passthrough, so the full payload is published with no redaction step while
+    session_id stays the partition key."""
     registry_path = (
         default_contract_path().parents[2]
         / "node_emit_daemon"

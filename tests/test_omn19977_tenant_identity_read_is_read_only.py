@@ -113,10 +113,13 @@ def test_identity_reader_connection_refuses_writes(
     store = tmp_path / "delegation.sqlite"
     minted = uuid4()
     _older_store(store, identity_value=str(minted), with_table=True)
-    real_connect = sqlite3.connect
+    # OMN-25070: the reader opens through connect_existing_for_read, which may
+    # roll back a killed writer's journal but refuses every statement that
+    # would change the store; probe the connection it hands the reader.
+    real_connect = tenant_identity_module.connect_existing_for_read
     refused_writes = 0
 
-    def connect_and_probe(*args: object, **kwargs: object) -> sqlite3.Connection:
+    def connect_and_probe(*args: Path, **kwargs: float) -> sqlite3.Connection:
         nonlocal refused_writes
         connection = real_connect(*args, **kwargs)
         try:
@@ -130,7 +133,9 @@ def test_identity_reader_connection_refuses_writes(
             pytest.fail("tenant identity reader opened a writable SQLite connection")
         return connection
 
-    monkeypatch.setattr(tenant_identity_module.sqlite3, "connect", connect_and_probe)
+    monkeypatch.setattr(
+        tenant_identity_module, "connect_existing_for_read", connect_and_probe
+    )
 
     identity = read_local_tenant_identity(db_path=store)
 
@@ -188,5 +193,7 @@ def test_onex_metering_on_an_older_store_without_identity_does_not_write(
     result = CliRunner().invoke(metering_command, ["--db", str(store)])
 
     assert result.exit_code != 0
-    assert "identity_absent" in result.output
+    # Amended 2026-12-08 (OMN-26620 amendment 25, AC168): the refusal says one plain sentence,
+    # not the reason code; the reason is in the error's .refusal.
+    assert "has no tenant identity yet" in result.output
     assert _fingerprint(store) == before

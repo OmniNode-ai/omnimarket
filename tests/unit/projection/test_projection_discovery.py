@@ -1020,7 +1020,32 @@ class TestOmn15800ExposureParity:
         # 79 after OMN-21217: onex.evt.omnimarket.tenant-credential-state.v1
         # and onex.evt.omnimarket.tenant-routing-overlay-state.v1, the
         # credential and routing overlay registries' compacted sources.
-        assert len(topic_map) == 79
+        # 80 after OMN-19486: onex.snapshot.projection.pr-state.v1, the
+        # pr_state rows the `onex pr-state` read surface judges.
+        # 81 after OMN-19991: onex.snapshot.projection.local-alerts.v1, one
+        # row per local alert per tenant, code and subject.
+        # 82 after OMN-22020: onex.snapshot.projection.view-seam-readings.v1,
+        # the seam reducer's compacted readings.
+        # 83 after OMN-21970: onex.snapshot.projection.delegation.daily.v1, one
+        # row per tenant per UTC day of runs and tokens, with no row cap.
+        # 84 after OMN-19986: onex.snapshot.projection.local-identity.v1, the
+        # install's tenant identity and its mint time for the API Keys page.
+        # 85 after OMN-25104: onex.snapshot.projection.done-items.v1, one row
+        # per done ticket behind the dashboard's Done figure, bus-backed with
+        # its writer in the same change.
+        # 86 after OMN-25103: onex.snapshot.projection.floor-integration-rows.v1,
+        # the newest integration pass behind the dashboard's Running figure,
+        # bus-backed with its writer in the same change.
+        # 88 after OMN-26708: onex.snapshot.projection.lane-work.workflow.v1 and
+        # onex.snapshot.projection.lane-work.terminal.v1, the lane work
+        # projection's two exposures, bus-backed with its writer in the same change.
+        # 89 after OMN-24286: onex.snapshot.projection.eval.experiment-results.v1,
+        # the experiment-results projection's one exposure, bus-backed with its
+        # writer in the same change.
+        assert len(topic_map) == 89
+        assert "onex.snapshot.projection.done-items.v1" in topic_map
+        assert "onex.snapshot.projection.floor-integration-rows.v1" in topic_map
+        assert "onex.snapshot.projection.eval.experiment-results.v1" in topic_map
         for liveness_topic in (
             "onex.snapshot.projection.automation-liveness.v1",
             "onex.snapshot.projection.automation-liveness-runs.v1",

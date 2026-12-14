@@ -33,6 +33,7 @@ from typing import Any
 
 import pytest
 
+from omnimarket.handlers.routing import delegation_backend_resolution
 from omnimarket.inference.task_class_authority import (
     resolve_task_class_output_contract,
 )
@@ -49,7 +50,6 @@ from omnimarket.nodes.node_llm_delegation_call_effect import (
     ModelLlmDelegationCallRequest,
     ModelLlmDelegationCallResult,
 )
-from omnimarket.routing import delegation_backend_resolution
 
 # OMN-7942: the request this chain constructs now CONVEYS the task class's
 # declared response contract to the model -- for a markdown class that is an
@@ -113,6 +113,8 @@ class _RecordingEffect:
             request_id=request.request_id,
             success=True,
             content=_GOOD_DOC,
+            # OMN-18079: the provider reports the model that served the call.
+            served_model_id=request.model_id,
             tokens_in=11,
             tokens_out=22,
             latency_ms=5,

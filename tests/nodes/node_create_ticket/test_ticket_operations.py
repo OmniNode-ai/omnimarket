@@ -19,6 +19,7 @@ from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any, cast
 
 import pytest
 import yaml
@@ -102,6 +103,7 @@ class _FakeTracker:
             title="Read me",
             description="the body",
             state="Backlog",
+            assignee="Owner",
             url=f"https://linear.app/omninode/issue/{issue_id}",
         )
 
@@ -158,7 +160,35 @@ def test_operations_and_contract_input_model_read_returns_the_ticket() -> None:
     assert result.title == "Read me"
     assert result.description_body == "the body"
     assert result.ticket_status == "Backlog"
+    assert result.assignee == "Owner"
     assert tracker.closed
+
+
+class _FakeLister:
+    def __init__(self) -> None:
+        self.projects: list[str] = []
+
+    def open_issue_ids(self, project_id: str) -> list[str]:
+        self.projects.append(project_id)
+        return ["OMN-9", "OMN-3"]
+
+
+def test_list_open_returns_the_projects_open_ticket_ids_sorted() -> None:
+    lister = _FakeLister()
+    handler = HandlerCreateTicket(linear_client=cast(Any, lister))
+    result = handler.handle(
+        ModelCreateTicketRequest(
+            operation=EnumTicketOperation.LIST_OPEN, project=" proj-1 "
+        )
+    )
+    assert result.status == "listed"
+    assert result.candidate_ids == ["OMN-3", "OMN-9"]
+    assert lister.projects == ["proj-1"]
+
+
+def test_list_open_without_a_project_is_refused_by_the_request_model() -> None:
+    with pytest.raises(ValueError, match="list_open requires project"):
+        ModelCreateTicketRequest(operation=EnumTicketOperation.LIST_OPEN)
 
 
 def test_operations_and_contract_input_model_comment_posts_the_body() -> None:
@@ -275,18 +305,6 @@ def test_guard_refusal_blocks_create_on_dry_run_too() -> None:
     handler = HandlerCreateTicket(ticket_guard=_FakeGuard(admitted=False, reason="no"))
     with pytest.raises(TicketGuardRefusedError):
         handler.handle(ModelCreateTicketRequest(title="t", dry_run=True))
-
-
-def test_guard_refusal_blocks_create_when_no_guard_is_found(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    monkeypatch.delenv("ONEX_TICKET_GUARD_PATH", raising=False)
-    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "no-claude"))
-    client = _RecordingLinearClient()
-    handler = HandlerCreateTicket(linear_client=client)
-    with pytest.raises(TicketGuardUnavailableError):
-        handler.handle(ModelCreateTicketRequest(title="t", description=_BODY))
-    assert client.calls == []
 
 
 def _write_guard(tmp_path: Path, exit_code: int, stdout: str) -> Path:

@@ -214,4 +214,78 @@ def test_contract_names_the_shared_models_and_handler() -> None:
     assert (
         raw["input_model"]["module"] == "omnimarket.models.model_lane_container_budget"
     )
-    assert raw["event_bus"]["publish_topics"] == []
+    assert raw["event_bus"]["subscribe_topics"] == [
+        "onex.cmd.omnimarket.lane-container-budget-requested.v1"
+    ]
+    assert raw["event_bus"]["publish_topics"] == [
+        "onex.evt.omnimarket.lane-container-budget-judged.v1"
+    ]
+    assert raw["runtime_dispatch"]["command_topic"] == (
+        "onex.cmd.omnimarket.lane-container-budget-requested.v1"
+    )
+    assert raw["terminal_event"] == (
+        "onex.evt.omnimarket.lane-container-budget-judged.v1"
+    )
+
+
+def test_the_declared_target_rides_with_the_lane_reading_and_the_budget_still_judges() -> (
+    None
+):
+    """The target is where the lane is going; the verdict is still the count against the budget."""
+    with_target = ModelLaneContainerBudgetDeclaration(
+        host=HOST,
+        lane="alpha",
+        compose_project="alpha",
+        application_container_budget=3,
+        application_container_target=1,
+        infrastructure_markers=INFRASTRUCTURE,
+    )
+    verdict = judge(over_budget_fixture(), with_target)
+    (lane,) = [row for row in verdict.lanes if row.lane == "alpha"]
+    assert lane.target == 1
+    unread = judge("", with_target, read_error="ssh refused")
+    assert [row.target for row in unread.lanes] == [1]
+    assert (
+        judge(over_budget_fixture(), declaration("alpha", "alpha", 3)).lanes[0].target
+        is None
+    )
+
+
+def test_slack_is_the_budget_above_the_live_count() -> None:
+    for budget, expected in ((7, 4), (3, 0), (2, 0)):
+        verdict = judge(
+            over_budget_fixture(), declaration("alpha", "proj-alpha", budget)
+        )
+        assert verdict.lanes[0].slack == expected, budget
+
+
+def test_closing_check_names_a_lane_whose_budget_sits_above_its_live_count() -> None:
+    handler = HandlerLaneContainerBudget()
+    wide = judge(over_budget_fixture(), declaration("alpha", "proj-alpha", 19))
+    assert handler.closing_check(wide) == (wide.lanes[0],)
+    assert wide.lanes[0].slack == 16
+    tight = judge(over_budget_fixture(), declaration("alpha", "proj-alpha", 3))
+    assert handler.closing_check(tight) == ()
+
+
+def test_closing_check_names_a_lane_running_more_than_its_budget() -> None:
+    handler = HandlerLaneContainerBudget()
+    over = judge(over_budget_fixture(), declaration("alpha", "proj-alpha", 2))
+    assert over.lanes[0].observed == 3
+    assert over.lanes[0].slack == 0
+    assert handler.closing_check(over) == (over.lanes[0],)
+
+
+def test_closing_check_names_a_lane_that_was_not_read() -> None:
+    handler = HandlerLaneContainerBudget()
+    verdict = judge("", declaration("alpha", "proj-alpha", 3))
+    assert handler.closing_check(verdict) == (verdict.lanes[0],)
+    assert verdict.lanes[0].slack is None
+
+
+def test_slack_changes_no_status_and_adds_no_alarm() -> None:
+    verdict = judge(over_budget_fixture(), declaration("alpha", "proj-alpha", 19))
+
+    assert verdict.status == "PASS"
+    assert verdict.failed is False
+    assert verdict.alarms == ()

@@ -59,6 +59,7 @@ import pytest
 import yaml
 
 from omnimarket.enums.enum_delegation_failure_class import EnumDelegationFailureClass
+from omnimarket.handlers.routing.routing_tiers_path import resolve_routing_tiers_path
 from omnimarket.inference.local_byok_credential_adapter import (
     LOCAL_CREDENTIAL_TABLE,
     register_local_byok_credential,
@@ -79,7 +80,6 @@ from omnimarket.models.delegation.wire.model_named_test_run_request import (
 from omnimarket.nodes.node_delegate_skill_orchestrator.ports import (
     port_local_delegation_dispatch,
 )
-from omnimarket.routing.routing_tiers_path import resolve_routing_tiers_path
 from tests.chains.local import harness as local_chain_harness
 from tests.chains.local.harness import (
     BYOK_BACKEND_ID,
@@ -287,7 +287,13 @@ def _assert_refusal_names_what_the_customer_needs(
     assert refusal.backend_ref == backend_ref
     assert refusal.remediation
     assert refusal.remediation in refusal.message
-    assert credential_ref in refusal.message
+    if reason is EnumLocalCredentialRefusalReason.CREDENTIAL_REJECTED:
+        # OMN-18925: the rejected-key line crosses the receipt sanitizer, which
+        # withholds a message naming the reference; the typed field carries it.
+        assert credential_ref not in refusal.message
+        assert "key_rejected" in refusal.message
+    else:
+        assert credential_ref in refusal.message
     assert refusal.retryable is False
     return refusal
 
@@ -379,7 +385,8 @@ async def test_error_chain_a_rejected_key_is_typed_and_does_not_climb(
         backend_ref=provider_stub.completions_url,
     )
     # The provider's own words reach the customer, attributed to the provider.
-    assert "Incorrect API key provided." in refusal.message
+    # Amended 2026-12-06 (OMN-26620 Amendment 23, operator ruling 2026-12-06): onex shows only its own plain line.
+    assert "Incorrect API key provided." not in refusal.message
 
     # The value WAS presented -- that is what distinguishes a rejection from an
     # absence -- and it was the customer's.
@@ -485,11 +492,9 @@ async def test_error_chain_a_provider_outage_is_not_a_credential_refusal(
     assert response.attempts[0].failure_class == (
         EnumDelegationFailureClass.MODEL_UNAVAILABLE.value
     )
-    assert next_rung_provider.authorizations != [], (
-        "a retryable failure must climb; if it does not, the no-climb "
-        "assertions in the two credential chains prove nothing"
-    )
-    assert response.escalation_count >= 1
-    # Name the rung it climbed to, so the control reports WHICH successor
-    # answered rather than only that something did.
-    assert response.attempts[-1].backend_id in declared_successor_backend_ids()
+    # OMN-23413 AC22: the registered key is the only selected model, so the
+    # house successor rungs are never offered; an outage ends on the key.
+    # TODO(OMN-23413): restore a climb control within the selection (a second
+    # selected responder), so the no-climb assertions in the two credential
+    # chains are again shown to be more than "nothing was selected after".
+    assert next_rung_provider.authorizations == []

@@ -36,6 +36,16 @@ from omnimarket.enums.enum_delegation_failure_class import (
 from omnimarket.enums.enum_secret_source import EnumSecretSource
 from omnimarket.events.llm_delegation_call import ModelLlmDelegationCallRequest
 from omnimarket.handlers.openai_compatible_endpoint import stored_base_url
+from omnimarket.handlers.routing.byok_model_discovery import BYOK_MODEL_NOT_CHOSEN
+from omnimarket.handlers.routing.byok_provider_backends import BYOK_MODEL_UNRESOLVED
+from omnimarket.handlers.routing.delegation_backend_resolution import (
+    ModelResolvedDelegationBackend,
+)
+from omnimarket.handlers.routing.local_byok_route import (
+    next_chosen_model_byok_route,
+    resolve_pinned_byok_route,
+    substitute_any_registered_byok_route,
+)
 from omnimarket.inference.local_byok_credential_adapter import (
     LocalByokCredentialStore,
     resolve_local_byok_credential_models,
@@ -44,16 +54,6 @@ from omnimarket.nodes.node_llm_delegation_call_effect.handlers import (
     handler_llm_delegation_call as effect,
 )
 from omnimarket.nodes.node_llm_delegation_call_effect.handlers import transport
-from omnimarket.routing.byok_model_discovery import BYOK_MODEL_NOT_CHOSEN
-from omnimarket.routing.byok_provider_backends import BYOK_MODEL_UNRESOLVED
-from omnimarket.routing.delegation_backend_resolution import (
-    ModelResolvedDelegationBackend,
-)
-from omnimarket.routing.local_byok_route import (
-    next_chosen_model_byok_route,
-    resolve_pinned_byok_route,
-    substitute_any_registered_byok_route,
-)
 from omnimarket.tenant_credential_ref import is_tenant_credential_ref
 
 pytestmark = pytest.mark.unit
@@ -229,7 +229,9 @@ def test_the_key_is_never_taken_as_an_argument(
     )
 
     assert done.exit_code != 0
-    assert "No such option" in done.output
+    # --key is a flag (OMN-23413): the key comes from stdin or a hidden prompt,
+    # so a value written after it is refused as an extra argument.
+    assert "unexpected extra argument" in done.output
     assert _stored_key() is None
 
 
@@ -254,7 +256,8 @@ def test_a_key_the_endpoint_refuses_is_refused_and_nothing_is_stored(
     done = _add(server, _FIRST, key="sk-synthetic-omn21263-wrong-key")
 
     assert done.exit_code != 0
-    assert "PROVIDER_AUTH_FAILED" in done.output
+    # Amended 2026-12-06 (OMN-26620 Amendment 23, item 1): a refused key is one plain line by the provider's label; no typed code and no provider text.
+    assert "OpenAI-compatible refused this key. Nothing was saved." in done.output
     assert "wrong-key" not in done.output
     assert _stored_key() is None
     assert stored_base_url(_PROVIDER) is None
@@ -283,7 +286,10 @@ def test_a_model_the_endpoint_does_not_list_is_refused_at_registration(
     done = _add(server, _FIRST, "not-served-here")
 
     assert done.exit_code != 0
-    assert "BYOK_MODEL_NOT_LISTED" in done.output
+    # Amended 2026-12-06 (OMN-26620 Amendment 23, item 1): a person sees onex's own
+    # plain line, never the internal code BYOK_MODEL_NOT_LISTED.
+    assert "does not list not-served-here" in done.output
+    assert "BYOK_MODEL_NOT_LISTED" not in done.output
     assert "not-served-here" in done.output
     assert _stored_key() is None
     assert resolve_local_byok_credential_models(_PROVIDER) == ()
@@ -347,7 +353,10 @@ def test_a_key_with_no_chosen_model_is_refused_at_registration(
     done = _add(server)
 
     assert done.exit_code != 0
-    assert BYOK_MODEL_NOT_CHOSEN in done.output
+    # Amended 2026-12-06 (OMN-26620 Amendment 23, item 1): the onex CLI says this in plain words,
+    # never the internal code; the code stays on the delegation machine channel.
+    assert BYOK_MODEL_NOT_CHOSEN not in done.output
+    assert "needs you to choose the model your key runs" in done.output
     assert _stored_key() is None
     assert seen.authorizations == []
     assert delegations.pinned == []
@@ -412,8 +421,11 @@ def test_list_reorder_and_remove_handle_the_endpoint(
 ) -> None:
     # A failed test keeps the key stored but leaves it not the last usable
     # model, so the whole-key removal below is not refused for that reason.
+    # OMN-26620 AC52: a failed add saves nothing, so the add passes and the
+    # later test is the one that fails.
+    assert _add(server, _FIRST, _SECOND).exit_code == 0
     delegations.fail = True
-    _add(server, _FIRST, _SECOND)
+    assert _models("test", _PROVIDER, key=None).exit_code == 1
     assert _stored_key() == _KEY
 
     listed = _models("list", key=None)

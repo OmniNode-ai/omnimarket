@@ -67,8 +67,9 @@ def db(tmp_path: Path) -> Path:
         (
             "fresh-real",
             (_NOW - timedelta(hours=2)).timestamp(),
-            "Qwen3.8-27B",
-            "Qwen3.8-27B",
+            # OMN-24615 AC3: a priced paid model, so the recorded cost is spend.
+            "gpt-4o-mini",
+            "gpt-4o-mini",
             "classify",
             200,
             100,
@@ -205,14 +206,23 @@ class TestUnavailableStoreIsNotAnEmptyOne:
     """ "Nothing ran here" and "the store is broken" are different answers."""
 
     def test_a_missing_database_refuses(self, tmp_path: Path) -> None:
-        with pytest.raises(MeteringRecordsUnavailableError, match="no local"):
+        # Amended 2026-12-08 (OMN-26620 amendment 25, AC168): the error says one plain onex
+        # sentence; the database path is in .detail, not in the message.
+        with pytest.raises(
+            MeteringRecordsUnavailableError, match="no delegation records yet"
+        ):
             read_metering_records(db_path=tmp_path / "absent.sqlite")
 
     def test_a_database_without_the_table_refuses(self, tmp_path: Path) -> None:
         path = tmp_path / "empty.sqlite"
         sqlite3.connect(path).close()
-        with pytest.raises(MeteringRecordsUnavailableError, match="delegation_events"):
+        # Amended 2026-12-08 (OMN-26620 amendment 25, AC168): SQLite's words are in .detail.
+        with pytest.raises(
+            MeteringRecordsUnavailableError,
+            match="could not read its delegation records",
+        ) as raised:
             read_metering_records(db_path=path)
+        assert "delegation_events" in raised.value.detail
 
     def test_an_empty_table_is_an_empty_tuple(self, tmp_path: Path) -> None:
         path = tmp_path / "fresh.sqlite"

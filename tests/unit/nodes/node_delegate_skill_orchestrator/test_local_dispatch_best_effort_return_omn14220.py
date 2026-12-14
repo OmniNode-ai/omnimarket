@@ -21,6 +21,9 @@ from uuid import uuid4
 
 import pytest
 
+from omnimarket.handlers.routing.delegation_backend_resolution import (
+    ModelResolvedDelegationBackend,
+)
 from omnimarket.nodes.node_delegate_skill_orchestrator.ports import (
     port_local_delegation_dispatch as port_mod,
 )
@@ -30,9 +33,6 @@ from omnimarket.nodes.node_delegate_skill_orchestrator.ports.port_local_delegati
 from omnimarket.nodes.node_llm_delegation_call_effect import (
     ModelLlmDelegationCallRequest,
     ModelLlmDelegationCallResult,
-)
-from omnimarket.routing.delegation_backend_resolution import (
-    ModelResolvedDelegationBackend,
 )
 
 _LADDER: tuple[str, ...] = ("local", "cheap_cloud")
@@ -68,6 +68,7 @@ def _install_ladder(monkeypatch: pytest.MonkeyPatch) -> None:
         roi_overlay=None,
         excluded_backend_refs=frozenset(),
         correlation_id=None,
+        **_kw,
     ):
         try:
             idx = _LADDER.index(current)
@@ -79,9 +80,14 @@ def _install_ladder(monkeypatch: pytest.MonkeyPatch) -> None:
         return None
 
     def fake_first_eligible_tier(
-        _task_type, *, roi_overlay=None, correlation_id=None, quota_state=None
+        _task_type,
+        *,
+        roi_overlay=None,
+        correlation_id=None,
+        quota_state=None,
+        **_kw,
     ):
-        del roi_overlay, correlation_id, quota_state
+        del roi_overlay, correlation_id, quota_state, _kw
         return "local"
 
     monkeypatch.setattr(port_mod, "resolve_delegation_backend", fake_resolve)
@@ -103,7 +109,7 @@ def _install_ladder(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         port_mod,
         "sibling_backend_available_in_tier",
-        lambda _tier, _task_type, _excluded: None,
+        lambda *_a, **_k: None,
     )
     monkeypatch.setattr(port_mod, "resolve_task_class_max_escalations", lambda _t: 1)
 

@@ -26,6 +26,9 @@ import pytest
 import yaml
 from pydantic import ValidationError
 
+from omnimarket.handlers.routing.task_class_contract_path import (
+    TASK_CLASS_CONTRACT_PACKAGED_DEFAULT_PATH,
+)
 from omnimarket.models.delegation.wire.model_named_test_run import ModelNamedTestRun
 from omnimarket.models.delegation.wire.model_quality_gate import (
     UNVERIFIED_NO_EXECUTED_CHECK,
@@ -37,9 +40,6 @@ from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.handler_qual
 )
 from omnimarket.nodes.node_delegation_quality_gate_reducer.models.model_quality_gate_input import (
     ModelQualityGateInput,
-)
-from omnimarket.routing.task_class_contract_path import (
-    TASK_CLASS_CONTRACT_PACKAGED_DEFAULT_PATH,
 )
 
 _CHECK = "passes_existing_tests"
@@ -181,6 +181,12 @@ _EVIDENCE: tuple[tuple[str, str, ModelNamedTestRun], ...] = (
         "AC1: test_parse passes (3 passed).",
         "=== ACCEPTANCE CRITERIA ===\nAC1: The parser works.\n"
         "=== LANE REPORT ===\ntest_parse: 3 passed.\n",
+        _run(),
+    ),
+    # OMN-26777: causes_grounded is evaluated only where the input asks for a cause.
+    (
+        "The cause is unknown: the input does not say why the build failed.",
+        "Why did the build fail?",
         _run(),
     ),
     # OMN-19401: the unit marker is evaluated only where the prompt says the repo

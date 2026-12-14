@@ -51,12 +51,16 @@ from omnimarket.nodes.node_event_emit_effect.handlers.handler_event_emit_effect 
 from omnimarket.nodes.node_event_emit_effect.models.model_emit_request import (
     ModelEmitRequest,
 )
+from omnimarket.nodes.node_event_emit_effect.models.model_emit_result import (
+    ModelEmitResult,
+)
 from omnimarket.nodes.node_event_emit_effect.spool.spool_outbox import SpoolOutbox
 from omnimarket.nodes.node_event_emit_effect.spool.topic_resolver import (
     default_registry_path,
     resolve_event_type,
     resolve_partition_key_field,
 )
+from tests.helpers.work_ledger_open_gate import OPEN_JUDGE_GATE
 
 pytestmark = pytest.mark.unit
 
@@ -147,20 +151,23 @@ def _work_ledger_producer_payloads() -> dict[str, dict[str, Any]]:
         def handle(self, request: ModelEmitRequest) -> Any:
             assert isinstance(request.payload, dict)
             payloads[request.event_type] = dict(request.payload)
-            raise ValueError("captured")
+            return ModelEmitResult(
+                event_id=request.event_id or "captured", published=True
+            )
 
-    producer = HandlerWorkLedgerEmit(emitter=_Capture())
+    producer = HandlerWorkLedgerEmit(judge_gate=OPEN_JUDGE_GATE, emitter=_Capture())
     records = records_for_all_ledger_row_types()
     index = {record.event.event_id: record.event for record in records}
     for record in records:
         row = render_ledger_row(record.event, index)
-        producer.handle(ModelWorkLedgerEmitRequest(row=row))
+        # A judged row (one with a ledger_seq) also publishes the accepted-row event (OMN-25630).
+        producer.handle(ModelWorkLedgerEmitRequest(row=row, ledger_seq=1))
         producer.handle(
             ModelWorkLedgerEmitRequest(
                 row=row, event=record.event, provenance_kind="typed"
             )
         )
-    assert len(payloads) == 22
+    assert len(payloads) == 23
     return payloads
 
 
@@ -239,8 +246,22 @@ def test_shadow_parity_is_byte_identical_for_every_event_type(
     # OMN-21112 registers the two compaction commands and six receipt events,
     # each held byte-identical across both paths by the same assertion: 95 -> 103.
     # OMN-21320 registers delegation.run_step, held byte-identical by the same
-    # assertion: 103 -> 104.
-    assert len(event_types) == 104, (
+    # assertion: 103 -> 104. OMN-22016 registers additive.miss, the miss record
+    # of an additive call, held byte-identical by the same assertion: 104 -> 105.
+    # OMN-23213 registers the C32 probe's local-auth-boundary-probe-completed
+    # run event, held byte-identical by the same assertion: 105 -> 106.
+    # OMN-23642 registers the lab proof judge's lab-proof-judge-use-recorded
+    # event, held byte-identical by the same assertion: 106 -> 107.
+    # OMN-25093 registers the host job claim run event, held byte-identical
+    # by the same assertion: 107 -> 108.
+    # The agent message node registers its agent.message event, held
+    # byte-identical by the same assertion: 108 -> 109. OMN-26043 registers
+    # the delegation check probe's run event, held byte-identical by the same
+    # assertion: 109 -> 110. OMN-26318 registers the ledger-file census daily
+    # record event, held byte-identical by the same assertion: 110 -> 111.
+    # OMN-26905 registers delegation.harness.attempt.recorded, held
+    # byte-identical by the same assertion: 114 -> 115.
+    assert len(event_types) == 115, (
         f"registry drifted to {len(event_types)} event types; update the "
         "expected parity count deliberately, do not auto-follow it"
     )
@@ -280,7 +301,17 @@ def test_shadow_parity_is_byte_identical_for_every_event_type(
     # out to exactly one topic.
     # 98 -> 106: OMN-21112's eight compaction events each fan out to exactly one topic.
     # 106 -> 107: OMN-21320's delegation.run_step fans out to exactly one topic.
-    assert total_old == total_new == 107
+    # 107 -> 108: OMN-22016's additive.miss fans out to exactly one topic.
+    # 108 -> 109: OMN-23213's c32.auth_boundary_probe.completed fans out to exactly one topic.
+    # 109 -> 110: OMN-23642's lab-proof-judge-use-recorded fans out to exactly one topic.
+    # 110 -> 111: OMN-25093's host_job_claim.run_completed fans out to exactly one topic.
+    # 111 -> 112: agent.message fans out to exactly one topic.
+    # 112 -> 113: OMN-26043's delegation_check.probe.completed fans out to exactly one topic.
+    # 113 -> 114: OMN-26318's ledger_file_census.daily_record fans out to exactly one topic.
+    # 114 -> 116: OMN-19966's two probe run events each fan out to exactly one topic.
+    # 116 -> 117: OMN-25630's work.ledger.row_accepted fans out to exactly one topic.
+    # 117 -> 118: OMN-26905's delegation.harness.attempt.recorded fans out to exactly one topic.
+    assert total_old == total_new == 118
     enriched = sum(
         1
         for msgs in new_by_event.values()
@@ -291,7 +322,7 @@ def test_shadow_parity_is_byte_identical_for_every_event_type(
     keyed = sum(1 for msgs in new_by_event.values() for m in msgs if m.key is not None)
     # 65 -> 70: every published record is unconditionally enriched, so this
     # count tracks total_new exactly (OMN-17019 C9 registry growth).
-    assert enriched == 107, f"only {enriched}/107 new-path messages were enriched"
+    assert enriched == 118, f"only {enriched}/118 new-path messages were enriched"
     # 2 of the 67 registered events declare no partition_key_field; the daemon
     # publishes those with a null key, so 68 is the correct non-null count.
     # All five OMN-17019 obligation kinds declare partition_key_field:
@@ -313,7 +344,17 @@ def test_shadow_parity_is_byte_identical_for_every_event_type(
     # (session_id, or invocation_id for compaction.package).
     # 103 -> 104: OMN-21320's delegation.run_step declares partition_key_field
     # correlation_id.
-    assert keyed == 104, f"only {keyed}/104 new-path messages carried a partition key"
+    # 104 -> 105: OMN-22016's additive.miss declares partition_key_field profile.
+    # 105 -> 106: OMN-23213's c32.auth_boundary_probe.completed declares partition_key_field criterion.
+    # 106 -> 107: OMN-23642's lab-proof-judge-use-recorded is published keyed.
+    # 107 -> 108: OMN-25093's host_job_claim.run_completed is published keyed (host).
+    # 108 -> 109: agent.message is published keyed (thread).
+    # 109 -> 110: OMN-26043's delegation_check.probe.completed is published keyed (criterion).
+    # 110 -> 111: OMN-26318's ledger_file_census.daily_record is published keyed (host).
+    # 111 -> 113: OMN-19966 publishes the C30 and C31 probe run events keyed (criterion).
+    # 113 -> 114: OMN-25630's work.ledger.row_accepted is published keyed (ledger_id).
+    # 114 -> 115: OMN-26905's delegation.harness.attempt.recorded is published keyed (request_id).
+    assert keyed == 115, f"only {keyed}/115 new-path messages carried a partition key"
 
 
 # ---------------------------------------------------------------------------
@@ -495,10 +536,10 @@ def test_every_registered_event_partition_key_field_resolves() -> None:
 
 
 def test_fan_out_topics_carry_different_payloads(tmp_path: Path) -> None:
-    """prompt.submitted's evt topic is strip_prompt'd; its cmd topic is not.
+    """prompt.submitted fans out to two topics, each with its own payload copy.
 
-    A single shared payload for both topics -- the pre-OMN-16048 shape --
-    cannot represent this.
+    Since OMN-27212 neither is redacted; each topic still gets its own
+    enriched copy.
     """
     handler, adapter = _handler(tmp_path)
     handler.handle(
@@ -518,19 +559,9 @@ def test_fan_out_topics_carry_different_payloads(tmp_path: Path) -> None:
     assert isinstance(evt, dict)
 
     assert cmd["prompt"] == "hello world"  # untransformed rule
-    assert "prompt" not in evt  # dropped: never_capture
-    # OMN-17209 replaced strip_prompt here with the contract-resolved
-    # redact_capture. The two properties this test exists for are unchanged --
-    # the two fan-out topics of one event carry DIFFERENT payloads, and the
-    # prompt does not reach the observability topic. Two things did change,
-    # both declared in contracts/capture_redaction.yaml: prompt_preview is now
-    # reduced to its shape rather than truncated to 100 chars (OMN-16019 named
-    # the preview as the residual disclosure surface), and prompt_length is
-    # still derived from the dropped prompt, now via a declared derivation
-    # rather than a hardcoded branch inside the transform.
-    assert evt["prompt_length"] == len("hello world")
-    assert evt["prompt_preview"] == {"type": "str", "length": len("hello")}
-    assert evt["redaction_state"] == "redacted"
+    # OMN-27212: the evt topic carries the full payload too, no redaction.
+    assert evt["prompt"] == "hello world"
+    assert evt["prompt_preview"] == "hello"
 
 
 def test_strip_body_transform_matches_daemon() -> None:
@@ -580,9 +611,8 @@ def test_transform_registry_covers_every_declared_registry_transform() -> None:
 
 def test_resolved_topics_carry_their_transform_name() -> None:
     topics = {t.topic: t.transform_name for t in resolve_event_type("prompt.submitted")}
-    # OMN-17209: strip_prompt on this rule was superseded by the
-    # contract-resolved redact_capture (contracts/capture_redaction.yaml).
-    assert topics["onex.evt.omniclaude.prompt-submitted.v1"] == "redact_capture"
+    # OMN-27212: no redaction on the hook topics; the route is passthrough.
+    assert topics["onex.evt.omniclaude.prompt-submitted.v1"] == "passthrough"
 
 
 # ---------------------------------------------------------------------------

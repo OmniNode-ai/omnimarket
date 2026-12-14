@@ -115,6 +115,8 @@ task_classes:
       # from the heuristic total -- every score below is unchanged by its
       # addition, which is the intended meaning of an unevaluated check.
       - identifiers_grounded
+      # OMN-26777: mirrors the shipped contract; also recorded SKIPPED here.
+      - causes_grounded
 
 cases:
   # ---- document (prose) ----

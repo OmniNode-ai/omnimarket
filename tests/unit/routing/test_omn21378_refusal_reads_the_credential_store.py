@@ -18,12 +18,12 @@ import pytest
 from omnibase_infra.errors import ProtocolConfigurationError
 from omnibase_infra.utils.util_error_sanitization import sanitize_error_message
 
-from omnimarket.inference.local_byok_credential_adapter import (
-    register_local_byok_credential,
-)
-from omnimarket.routing.delegation_backend_resolution import (
+from omnimarket.handlers.routing.delegation_backend_resolution import (
     ModelResolvedDelegationBackend,
     refuse_undeclared_local_model,
+)
+from omnimarket.inference.local_byok_credential_adapter import (
+    register_local_byok_credential,
 )
 
 pytestmark = pytest.mark.unit
@@ -123,5 +123,5 @@ def test_a_key_that_failed_its_last_test_is_named_as_skipped(
     message = _refusal()
 
     assert "failed its last test (gemini)" in message
-    assert "onex models test" in message
+    assert "test it again with onex models test, then retry" in message
     assert "bifrost_overrides.yaml" not in message

@@ -5,9 +5,10 @@
 
 hook record carrying a planted fake credential
   -> the emit effect's fan-out transform for onex.cmd.omniintelligence.content-captured.v1
-     (passthrough: OMN-19513, RULING 2026-10-15T04:24:42Z, raw on the bus)
+     (redact_capture: OMN-24062 replaced OMN-19513's raw passthrough, so
+     credential-shaped spans are scrubbed in place before publish)
   -> node_projection_session_content's writer (the runtime's projection entry)
-  -> one row, the text stored raw, the credential included
+  -> one row, the text stored scrubbed, the credential replaced by its marker
   -> the runtime's terminal event is gated on rows_upserted >= 1
 """
 
@@ -19,7 +20,9 @@ from typing import Any
 import pytest
 import yaml
 
-from omnimarket.nodes.node_emit_daemon.event_registry import TRANSFORM_REGISTRY
+from omnimarket.nodes.node_emit_daemon.event_registry import (
+    TRANSFORM_REGISTRY,
+)
 from omnimarket.nodes.node_event_emit_effect.spool.topic_resolver import (
     resolve_event_type,
 )
@@ -54,6 +57,9 @@ class _RecordingDb:
 def test_golden_chain_hook_record_to_session_content_row() -> None:
     (target,) = resolve_event_type("content.captured")
     assert target.transform_name == "passthrough"
+    # OMN-27005 (RULING 2026-12-06T22:19:23Z): the full payload is captured with
+    # no redaction step, so the record the projection folds is the record the
+    # hook journalled.
     transform = TRANSFORM_REGISTRY[target.transform_name]
 
     hook_record: dict[str, Any] = {
@@ -70,7 +76,7 @@ def test_golden_chain_hook_record_to_session_content_row() -> None:
         "emitted_at": "2026-09-25T12:00:00+00:00",
     }
     published = transform(hook_record)
-    assert published == hook_record
+    assert published["content"] == "token is " + PLANTED + " and the build passed"
 
     writer = SessionContentProjectionWriter()
     db = _RecordingDb()
