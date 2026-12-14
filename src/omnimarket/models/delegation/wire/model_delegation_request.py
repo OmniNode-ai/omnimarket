@@ -15,7 +15,6 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from omnimarket.models.delegation.wire.model_budget import ModelBudgetLimits
 from omnimarket.models.delegation.wire.model_token_limits import (
     DELEGATION_DEFAULT_MAX_TOKENS,
-    DELEGATION_MAX_TOKENS_HARD_LIMIT,
 )
 
 EnumQualityContractMode = Literal["extend_task_class", "replace_task_class"]
@@ -134,8 +133,10 @@ class ModelDelegationRequest(BaseModel):
     max_tokens: int = Field(
         default=DELEGATION_DEFAULT_MAX_TOKENS,
         gt=0,
-        le=DELEGATION_MAX_TOKENS_HARD_LIMIT,
-        description="Maximum tokens for the LLM response.",
+        description=(
+            "Maximum tokens for the LLM response. No ceiling here: the selected "
+            "model's own documented maximum output is applied at routing."
+        ),
     )
     emitted_at: datetime = Field(
         ...,
@@ -187,7 +188,6 @@ class ModelDelegationRequest(BaseModel):
 
 __all__: list[str] = [
     "DELEGATION_DEFAULT_MAX_TOKENS",
-    "DELEGATION_MAX_TOKENS_HARD_LIMIT",
     "MAX_WORDS_PER_SENTENCE_RE",
     "SUPPORTED_ACCEPTANCE_CRITERIA",
     "EnumQualityContractMode",
