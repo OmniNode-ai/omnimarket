@@ -19,6 +19,7 @@ import pytest
 from omnimarket.models.ci_red_triage import ci_red_owner_run_id
 from omnimarket.nodes.node_pr_landing_decision_compute.models.model_landing_facts import (
     ModelLandingBusOwner,
+    ModelLandingFacts,
 )
 from omnimarket.nodes.node_pr_landing_snapshot_effect.handlers.handler_pr_landing_snapshot import (
     HandlerPrLandingSnapshot,
@@ -38,8 +39,15 @@ from omnimarket.nodes.node_pr_landing_snapshot_effect.models.model_landing_snaps
     EnumSnapshotFailureReason,
     EnumSnapshotStatus,
     ModelLandingSnapshotRequest,
+    ModelLandingSnapshotResult,
+)
+from omnimarket.nodes.node_pr_landing_snapshot_effect.protocols.protocol_landing_snapshot import (
+    ProtocolLandingBusOwnerSource,
 )
 from omnimarket.projection.pr_ledger_projection import PR_LEDGER_PROJECTION_TABLE
+from omnimarket.protocols.protocol_projection_database_sync import (
+    ProtocolProjectionDatabaseSync,
+)
 from tests.nodes.node_pr_landing_snapshot_effect.snapshot_inputs import (
     FIRST,
     FIXED_ID,
@@ -65,7 +73,7 @@ def _claim(repo: str, number: int, **fields: object) -> dict[str, object]:
     }
 
 
-class FakeLedgerDatabase:
+class FakeLedgerDatabase(ProtocolProjectionDatabaseSync):
     """Answers ``query`` over a fixed row list, by the equality filters given."""
 
     def __init__(self, rows: list[dict[str, object]], *, fail: bool = False) -> None:
@@ -73,8 +81,17 @@ class FakeLedgerDatabase:
         self._fail = fail
         self.queries: list[dict[str, object]] = []
 
+    def upsert(self, table: str, conflict_key: str, row: dict[str, object]) -> bool:
+        raise NotImplementedError("the snapshot step only reads the claim projection")
+
     def query(
-        self, table: str, filters: dict[str, object] | None = None, **_: object
+        self,
+        table: str,
+        filters: dict[str, object] | None = None,
+        *,
+        order_by: str | None = None,
+        descending: bool = False,
+        limit: int | None = None,
     ) -> list[dict[str, object]]:
         assert table == PR_LEDGER_PROJECTION_TABLE
         if self._fail:
@@ -93,14 +110,16 @@ def _first_pr() -> tuple[str, int]:
     return repo, int(number)
 
 
-def _handle(source: object | None) -> object:
+def _handle(
+    source: ProtocolLandingBusOwnerSource | None,
+) -> ModelLandingSnapshotResult:
     handler = HandlerPrLandingSnapshot(
         overlay=overlay(),
         facts_source=facts_source(),
         write_source=write_source(),
         recorder=InMemoryLandingTickRecorder(),
         publisher=InMemoryLandingSnapshotPublisher(),
-        bus_owner_source=source,  # type: ignore[arg-type]
+        bus_owner_source=source,
     )
     return handler.handle(
         ModelLandingSnapshotRequest(correlation_id=FIXED_ID, tick=FIRST)
@@ -110,10 +129,10 @@ def _handle(source: object | None) -> object:
 def test_a_live_claim_row_fills_bus_owners_in_the_recorded_facts() -> None:
     repo, number = _first_pr()
     db = FakeLedgerDatabase([_claim(repo, number)])
-    result = _handle(ProjectionLandingBusOwnerSource(db, now=lambda: NOW))  # type: ignore[attr-defined]
-    assert result.status is EnumSnapshotStatus.RECORDED  # type: ignore[attr-defined]
-    assert result.record is not None  # type: ignore[attr-defined]
-    assert result.record.facts.bus_owners == (  # type: ignore[attr-defined]
+    result = _handle(ProjectionLandingBusOwnerSource(db, now=lambda: NOW))
+    assert result.status is EnumSnapshotStatus.RECORDED
+    assert result.record is not None
+    assert result.record.facts.bus_owners == (
         ModelLandingBusOwner(repo=repo, pr_number=number, owner_key=KEY),
     )
     assert {q["pr_number"] for q in db.queries} >= {number}
@@ -127,23 +146,23 @@ def test_an_expired_claim_and_a_decision_row_own_nothing() -> None:
             _claim(repo, number, evidence="decision=x start=withheld"),
         ]
     )
-    result = _handle(ProjectionLandingBusOwnerSource(db, now=lambda: NOW))  # type: ignore[attr-defined]
-    assert result.record is not None  # type: ignore[attr-defined]
-    assert result.record.facts.bus_owners == ()  # type: ignore[attr-defined]
+    result = _handle(ProjectionLandingBusOwnerSource(db, now=lambda: NOW))
+    assert result.record is not None
+    assert result.record.facts.bus_owners == ()
 
 
 def test_an_unwired_source_leaves_bus_owners_empty() -> None:
     result = _handle(None)
-    assert result.record is not None  # type: ignore[attr-defined]
-    assert result.record.facts.bus_owners == ()  # type: ignore[attr-defined]
+    assert result.record is not None
+    assert result.record.facts.bus_owners == ()
 
 
 def test_an_unreadable_projection_fails_the_tick_never_reads_as_no_owner() -> None:
     db = FakeLedgerDatabase([], fail=True)
-    result = _handle(ProjectionLandingBusOwnerSource(db, now=lambda: NOW))  # type: ignore[attr-defined]
-    assert result.status is EnumSnapshotStatus.FAILED  # type: ignore[attr-defined]
-    assert result.failure_reason is EnumSnapshotFailureReason.BUS_OWNERS_UNREAD  # type: ignore[attr-defined]
-    assert result.record is None  # type: ignore[attr-defined]
+    result = _handle(ProjectionLandingBusOwnerSource(db, now=lambda: NOW))
+    assert result.status is EnumSnapshotStatus.FAILED
+    assert result.failure_reason is EnumSnapshotFailureReason.BUS_OWNERS_UNREAD
+    assert result.record is None
 
 
 def test_an_unreadable_lease_fails_the_tick() -> None:
@@ -160,11 +179,7 @@ def test_the_in_memory_source_returns_what_it_was_given() -> None:
     assert InMemoryLandingBusOwnerSource((owner,)).read_bus_owners(()) == (owner,)
 
 
-def _red_pr_facts() -> object:
-    from omnimarket.nodes.node_pr_landing_decision_compute.models.model_landing_facts import (
-        ModelLandingFacts,
-    )
-
+def _red_pr_facts() -> ModelLandingFacts:
     return ModelLandingFacts.model_validate(
         {
             "tick": FIRST,
@@ -203,12 +218,12 @@ def _dispatches_after_snapshot(rows: list[dict[str, object]]) -> list[str]:
 
     handler = HandlerPrLandingSnapshot(
         overlay=overlay(),
-        facts_source=InMemoryLandingFactsSource({FIRST: _red_pr_facts()}),  # type: ignore[arg-type]
+        facts_source=InMemoryLandingFactsSource({FIRST: _red_pr_facts()}),
         write_source=InMemoryLandingWriteFactsSource(()),
         recorder=InMemoryLandingTickRecorder(),
         publisher=InMemoryLandingSnapshotPublisher(),
         bus_owner_source=ProjectionLandingBusOwnerSource(
-            FakeLedgerDatabase(rows),  # type: ignore[arg-type]
+            FakeLedgerDatabase(rows),
             now=lambda: NOW,
         ),
     )
