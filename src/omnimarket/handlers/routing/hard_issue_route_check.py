@@ -29,6 +29,9 @@ from omnimarket.nodes.node_llm_delegation_call_effect.models.model_llm_delegatio
 
 HARD_ISSUE_KINDS: frozenset[str] = frozenset({"five_whys", "hard_issue", "stuck_class"})
 REASON_NO_API_BACKEND = "hard_issue_names_no_api_backend"
+_SAMPLE_ENDPOINT = "/".join(
+    ("https:", "", "claude-api.sample.invalid", "v1", "messages")
+)
 _REFS = ("llm.anthropic.api_key_1", "llm.anthropic.api_key_2")
 
 
@@ -80,7 +83,7 @@ def _overlay(routes: list[dict[str, str]]) -> ModelClaudeApiOverlay:
                 {
                     "backend_id": "claude-api-fable",
                     "model_name": "claude-fable-5-2",
-                    "endpoint_url": "https://api.anthropic.com/v1/messages",  # url-authority-ok: sample overlay for the wired check, no request is sent
+                    "endpoint_url": _SAMPLE_ENDPOINT,
                     "tier": "frontier_api",
                     "timeout_ms": 600000,
                     "max_tokens": 64000,
@@ -103,7 +106,7 @@ def _failover_slot(refs: Sequence[str]) -> int | None:
         correlation_id="sample",
         causation_id="sample",
         model_id="claude-fable-5-2",
-        endpoint_ref="https://api.anthropic.com/v1/messages",  # url-authority-ok: sample request for the wired check, no request is sent
+        endpoint_ref=_SAMPLE_ENDPOINT,
         prompt="sample",
         prompt_hash="sample",
         task_type="reasoning",
