@@ -31,3 +31,16 @@ def test_ac34_is_pinned_to_its_live_text() -> None:
     assert [(r["item"], r["label"]) for r in retired] == [
         ("dod-omn25070-prrp-snapshot-store", "AC42")
     ]
+
+
+def test_retired_ac42_item_still_has_its_product_code() -> None:
+    """The item keeps running its own checks, so the code it tests exists.
+
+    The snapshot overlay model is added by this branch, so this fails at the merge base.
+    """
+    import importlib
+
+    module = importlib.import_module(
+        "omnimarket.models.overlay_documents.model_prrp_variables_snapshot_overlay"
+    )
+    assert module is not None

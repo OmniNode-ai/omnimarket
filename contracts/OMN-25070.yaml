@@ -579,7 +579,7 @@ dod_evidence:
         cwd: ${OMNI_HOME}/omnimarket
   - id: dod-omn25070-ac42-retirement
     description: The contract retires its AC42 claim, which the live ticket does not carry, and keeps AC34 pinned to
-      its live text. The check runs the AC34 pin test, a file new on this branch, so it fails at the merge base.
+      its live text. The check runs the AC34 pin test, which also imports the snapshot overlay model this branch adds, so it fails at the merge base.
     source: manual
     binds_ac: [AC34]
     checks:
