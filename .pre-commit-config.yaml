@@ -1093,13 +1093,14 @@ repos:
 
       # OMN-17427: lints every contract and Python file (~23s) on every commit;
       # the ci.yml topic-naming-lint job runs the same scans with the same baseline
-      # on every PR, so it runs once per push here.
+      # on every PR. OMN-26925: 172 s of a one-file preflight on a loaded lab host,
+      # so it runs in CI only (a strict CI Summary row).
       - id: topic-naming-lint
         name: Topic Naming Lint
         language: system
         entry: bash scripts/validation/run_topic_lint.sh
         pass_filenames: false
-        stages: [pre-push]
+        stages: [manual]
 
       # Same falsifiers as the required lint job in ci.yml.
       - id: view-seam-graph-declared
