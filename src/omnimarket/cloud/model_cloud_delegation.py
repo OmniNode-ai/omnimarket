@@ -155,6 +155,12 @@ class ModelCloudDelegationReceipt(BaseModel):
         default=None, validation_alias=AliasChoices("route_provider", "provider")
     )
     result_content: str | None
+    # OMN-27553: the usage split and the billed cost, as new fields only. Defaulted so
+    # a receipt from a gateway that predates them still parses; ``cost_usd`` is None
+    # when the gateway had no price for the serving tier, never 0.
+    prompt_tokens: int | None = None
+    completion_tokens: int | None = None
+    cost_usd: float | None = None
     # OMN-18196 / OMN-18079: the provenance of the call that answered.
     #
     # ``credential_source`` is the one fact that distinguishes a run on the

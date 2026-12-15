@@ -99,6 +99,10 @@ from omnibase_infra.gateway.models.model_gateway_api_key import (
 from pydantic import SecretStr
 
 from omnimarket.cli.choice_from_authority import ChoiceFromAuthority
+from omnimarket.cloud.cloud_run_local_record import (
+    UNKNOWN_TASK_TYPE,
+    CloudRunNotRecordableError,
+)
 from omnimarket.cloud.completion_bound import read_declared_completion_bound
 from omnimarket.cloud.migrate_legacy_cloud_block import (
     migrate_legacy_cloud_block,
@@ -378,6 +382,46 @@ def _transport_factory_from_context(ctx: click.Context) -> Any:
     if isinstance(ctx.obj, dict) and "transport_factory" in ctx.obj:
         return ctx.obj["transport_factory"]
     return TransportCloudDelegation
+
+
+def _record_on_local_dashboard(
+    ctx: click.Context,
+    receipt: ModelCloudDelegationReceipt,
+    *,
+    task_type: str,
+    endpoint_url: str,
+) -> None:
+    """Add the run to the local ``onex dashboard`` Runs page (OMN-26622 AC2).
+
+    The run has already succeeded and its files are saved, so a local store that
+    cannot be written is said in one line and never fails the command. Only a local
+    SQLite store is written; a projection binding that names a deployed database is
+    not this client's to write into.
+    """
+    from omnimarket.cloud.cloud_run_local_record import record_cloud_run_locally
+    from omnimarket.nodes.node_delegate_skill_orchestrator.ports.evidence_db_resolution import (
+        resolve_local_delegation_evidence_db,
+    )
+    from omnimarket.projection.sqlite_database import SqliteDatabaseAdapter
+
+    try:
+        if isinstance(ctx.obj, dict) and "local_evidence_db" in ctx.obj:
+            db = ctx.obj["local_evidence_db"]
+        else:
+            db = resolve_local_delegation_evidence_db()
+        if not isinstance(db, SqliteDatabaseAdapter):
+            return
+        record_cloud_run_locally(
+            receipt, task_type=task_type, endpoint_url=endpoint_url, db=db
+        )
+    except CloudRunNotRecordableError as exc:
+        click.echo(f"    note: not added to the local dashboard: {exc}", err=True)
+    except Exception as exc:  # the run itself succeeded; say so and go on
+        click.echo(
+            f"    note: not added to the local dashboard ({type(exc).__name__}); "
+            f"onex cloud receipt {receipt.workflow_id} adds it later",
+            err=True,
+        )
 
 
 @click.group("cloud")
@@ -802,6 +846,10 @@ def cloud_delegate(
         err=True,
     )
 
+    _record_on_local_dashboard(
+        ctx, receipt, task_type=task_type, endpoint_url=resolved_base_url
+    )
+
     # OMN-18295: which declared quality rules were applied and what each one
     # decided, on a completed run as well as a failed one.
     for line in _rule_evaluation_lines(receipt):
@@ -958,6 +1006,12 @@ def cloud_receipt(
         click.echo(f"  result: {result_path}", err=True)
 
     click.echo(f" receipt: {receipt_path}", err=True)
+    _record_on_local_dashboard(
+        ctx,
+        receipt,
+        task_type=UNKNOWN_TASK_TYPE,
+        endpoint_url=resolved_base_url,
+    )
     click.echo(
         f"   model: {receipt.terminal_model_used} "
         f"({receipt.terminal_total_tokens} tokens, "
