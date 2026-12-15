@@ -49,7 +49,8 @@ WATERMARK_SUFFIX = ".export-seq"
 # Beside the watermark: the path of the KEY=VALUE file that names the database, never its value.
 DB_RECORD_SUFFIX = ".export-db"
 EXPORT_MODE = 0o400
-WRITABLE_MODE = 0o644
+# Owner and group only: the ledger holds operator rows, so it is never world-readable.
+WRITABLE_MODE = 0o640
 PAGE_ROWS = 5000
 ROLL_MAX_ROWS = 3000
 ROLL_MAX_BYTES = 3_000_000
