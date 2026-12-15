@@ -31,6 +31,7 @@ from omnimarket.handlers.node_overlay_reader import (
     NodeOverlayError,
     load_structured_overlay,
 )
+from omnimarket.handlers.process_environment import process_environment
 from omnimarket.handlers.tick_unit_arguments import (
     add_tick_arguments,
     write_tick_heartbeat,
@@ -131,7 +132,9 @@ def run_once(
         recorder=recorder,
         publisher=publisher_,
         controller_source=controller,
-        bus_owner_source=build_bus_owner_source(overlay, now=now),
+        bus_owner_source=build_bus_owner_source(
+            overlay, env=process_environment(), now=now
+        ),
         liveness_read=liveness_read,
     ).handle(request)
     line: dict[str, object] = {

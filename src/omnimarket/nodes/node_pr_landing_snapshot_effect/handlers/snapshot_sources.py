@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import json
 import os
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -510,12 +510,13 @@ class UnboundLandingBusOwnerSource:
 def build_bus_owner_source(
     overlay: ModelSnapshotOverlay,
     *,
+    env: Mapping[str, str],
     now: Callable[[], datetime] = lambda: datetime.now(UTC),
 ) -> ProtocolLandingBusOwnerSource | None:
     """The claim projection reader when the overlay names its DSN variable, else None (no deference)."""
     if not overlay.bus_owner_dsn_env:
         return None
-    dsn = os.environ.get(overlay.bus_owner_dsn_env, "").strip()
+    dsn = env.get(overlay.bus_owner_dsn_env, "").strip()
     if not dsn:
         return UnboundLandingBusOwnerSource(f"{overlay.bus_owner_dsn_env} unset")
     from omnimarket.projection.postgres_read_database import (

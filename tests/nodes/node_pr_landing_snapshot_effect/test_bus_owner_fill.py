@@ -34,12 +34,17 @@ from omnimarket.nodes.node_pr_landing_snapshot_effect.handlers.snapshot_ports im
 )
 from omnimarket.nodes.node_pr_landing_snapshot_effect.handlers.snapshot_sources import (
     ProjectionLandingBusOwnerSource,
+    UnboundLandingBusOwnerSource,
+    build_bus_owner_source,
 )
 from omnimarket.nodes.node_pr_landing_snapshot_effect.models.model_landing_snapshot import (
     EnumSnapshotFailureReason,
     EnumSnapshotStatus,
     ModelLandingSnapshotRequest,
     ModelLandingSnapshotResult,
+)
+from omnimarket.nodes.node_pr_landing_snapshot_effect.models.model_snapshot_overlay import (
+    ModelSnapshotOverlay,
 )
 from omnimarket.nodes.node_pr_landing_snapshot_effect.protocols.protocol_landing_snapshot import (
     ProtocolLandingBusOwnerSource,
@@ -155,6 +160,24 @@ def test_an_unwired_source_leaves_bus_owners_empty() -> None:
     result = _handle(None)
     assert result.record is not None
     assert result.record.facts.bus_owners == ()
+
+
+def _overlay_with_dsn_env(name: str | None) -> ModelSnapshotOverlay:
+    return ModelSnapshotOverlay(
+        backend="inmemory",
+        record_topic="t",
+        failed_topic="f",
+        floor_piece=9,
+        bus_owner_dsn_env=name,
+    )
+
+
+def test_the_builder_reads_the_dsn_variable_from_the_injected_env_only() -> None:
+    assert build_bus_owner_source(_overlay_with_dsn_env(None), env={}) is None
+    unbound = build_bus_owner_source(_overlay_with_dsn_env("CLAIMS_DSN"), env={})
+    assert isinstance(unbound, UnboundLandingBusOwnerSource)
+    with pytest.raises(SnapshotSourceError, match="CLAIMS_DSN unset"):
+        unbound.read_bus_owners((("OmniNode-ai/omnimarket", 1),))
 
 
 def test_an_unreadable_projection_fails_the_tick_never_reads_as_no_owner() -> None:
