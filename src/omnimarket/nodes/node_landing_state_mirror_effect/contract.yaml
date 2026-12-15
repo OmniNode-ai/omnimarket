@@ -1,0 +1,64 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_landing_state_mirror_effect
+lifecycle: experimental
+node_type: EFFECT_GENERIC
+runtime_profiles: []
+contract_version: {major: 1, minor: 0, patch: 0}
+node_version: "1.0.0"
+description: >-
+  One pull of the lab landing controller's state files (OMN-27594) to the path the Mac readers of the landing
+  controller read: one ssh read of the lab copy (which declared files exist, their sizes, an anchor hash of each
+  append-only file), then rsync of the new bytes of ticks.jsonl, decisions.jsonl and cost.jsonl, and of state.json and
+  installed-revision.json whole. It refuses while a Mac landing controller agent is loaded (one writer of one state),
+  and refuses an append-only file whose lab copy is shorter than the local one or differs before its end. The lab
+  copy is named by the declared setting ONEX_LANDING_STATE_SOURCE (no default). Exit codes: 0 pulled or skipped on a
+  held lock, 1 a read or pull failed, 2 refused for a missing or malformed setting, 3 a Mac controller is loaded,
+  4 a diverged file.
+input_model:
+  name: ModelLandingStateMirrorRequest
+  module: omnimarket.nodes.node_landing_state_mirror_effect.models.model_landing_state_mirror
+output_model:
+  name: ModelLandingStateMirrorResult
+  module: omnimarket.nodes.node_landing_state_mirror_effect.models.model_landing_state_mirror
+handler:
+  module: omnimarket.nodes.node_landing_state_mirror_effect.handlers.handler_landing_state_mirror
+  class: HandlerLandingStateMirror
+  input_model: omnimarket.nodes.node_landing_state_mirror_effect.models.model_landing_state_mirror.ModelLandingStateMirrorRequest
+  output_model: omnimarket.nodes.node_landing_state_mirror_effect.models.model_landing_state_mirror.ModelLandingStateMirrorResult
+handler_routing:
+  routing_strategy: operation_match
+  default_handler: omnimarket.nodes.node_landing_state_mirror_effect.handlers.handler_landing_state_mirror:HandlerLandingStateMirror
+  handlers:
+    - operation: mirror_landing_state
+      handler:
+        name: HandlerLandingStateMirror
+        module: omnimarket.nodes.node_landing_state_mirror_effect.handlers.handler_landing_state_mirror
+descriptor:
+  node_archetype: effect
+  purity: effectful
+  idempotent: true
+  timeout_ms: 300000
+  runtime_profiles: []
+inputs:
+  source: {type: str, required: true, description: "The lab copy, '<ssh host>:<directory>' (ONEX_LANDING_STATE_SOURCE)."}
+  destination: {type: str, required: true, description: Directory the Mac readers read.}
+  controller_loaded: {type: bool, required: true, description: Whether a Mac landing controller agent is loaded.}
+outputs:
+  exit_code: {type: int}
+  reason: {type: str}
+  lab_tick: {type: int}
+  files: {type: dict}
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+runtime_dispatch:
+  external_trigger: The landing-state-mirror launchd unit runs the node's runtime_landing_state_mirror module every 60 s (the unit is declared in the host installer registry units contract).
+  host_unit:
+    unit: landing-state-mirror
+metadata:
+  transport_type: local
+  description: Scheduled pull of the lab landing controller's state to the Mac readers' path
+  author: OmniNode Team
+  created: "2026-12-15"
+  related_tickets: [OMN-27594]
