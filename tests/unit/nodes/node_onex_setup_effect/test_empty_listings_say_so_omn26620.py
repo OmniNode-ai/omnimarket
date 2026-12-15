@@ -52,7 +52,11 @@ def test_empty_listings_say_so(monkeypatch: pytest.MonkeyPatch) -> None:
 @pytest.mark.parametrize(
     ("code", "error", "words"),
     [
-        (127, "docker: command not found", "Docker is not running or not installed."),
+        (
+            127,
+            "docker: command not found",
+            "Docker isn't running or isn't installed, so start Docker or get it at docker.com and try again.",
+        ),
         (1, "permission denied while connecting", "Docker refused access."),
         (1, "something else", "The self-hosted stack has no services yet."),
     ],
