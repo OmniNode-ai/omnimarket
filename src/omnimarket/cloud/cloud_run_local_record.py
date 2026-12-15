@@ -75,6 +75,13 @@ def record_cloud_run_locally(
         return False
     tenant = resolve_local_deployment_tenant_id(None)
     ensure_install_identity_mirrored(db)
+    # The writer stores a zero cost on an unpriced tier as NULL (Not measured). A
+    # receipt cost of None must stay that way, but a cost the gateway measured as
+    # exactly 0.0 is a measurement: with no serving tier named the writer keeps the
+    # terminal's own cost verbatim, so it stays 0. A positive cost is trusted on the
+    # tenant overlay tier.
+    cost = receipt.cost_usd if receipt.cost_usd is not None else 0.0
+    tier = "" if receipt.cost_usd == 0.0 else TENANT_OVERLAY_TIER_NAME
     result = ModelDelegationResult(
         correlation_id=receipt.correlation_id,
         task_type=task_type,
@@ -90,9 +97,9 @@ def record_cloud_run_locally(
         prompt_tokens=receipt.prompt_tokens,
         completion_tokens=receipt.completion_tokens,
         total_tokens=receipt.prompt_tokens + receipt.completion_tokens,
-        cost_tier_name=TENANT_OVERLAY_TIER_NAME,
-        cumulative_attempt_cost=receipt.cost_usd or 0.0,
-        final_attempt_cost=receipt.cost_usd or 0.0,
+        cost_tier_name=tier,
+        cumulative_attempt_cost=cost,
+        final_attempt_cost=cost,
         fallback_to_claude=False,
         tenant_id=str(tenant),
     )

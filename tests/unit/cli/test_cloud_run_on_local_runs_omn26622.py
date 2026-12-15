@@ -17,6 +17,7 @@ that cannot be written failing a run that succeeded.
 
 from __future__ import annotations
 
+import uuid
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
@@ -192,14 +193,53 @@ def test_a_cloud_runs_cost_is_unknown_never_zero(tmp_path: Path) -> None:
     assert shown[0]["cost_usd"] is None, shown[0]
 
 
+def _row_count(store: Path) -> int:
+    with SqliteDatabaseAdapter(store)._connect() as conn:
+        return int(conn.execute("SELECT count(*) FROM delegation_events").fetchone()[0])
+
+
 def test_fetching_the_receipt_again_adds_no_second_row(tmp_path: Path) -> None:
+    # The second fetch returns the SAME run (its id pinned to the first one's), so a
+    # duplicate row for it would be visible. A factory that mints a new id per call
+    # could never show one.
     store = tmp_path / "local.sqlite"
     factory, made = _factory(receipt=_usage())
     assert _delegate(tmp_path, factory, store).exit_code == 0
-    run_id = _run_id(made)
-    again = _fetch_receipt(tmp_path, factory, store)
+    run = uuid.UUID(_run_id(made))
+    assert _row_count(store) == 1
+    same_run, _ = _factory(receipt=_usage(), receipt_correlation_id=run)
+    again = _fetch_receipt(tmp_path, same_run, store)
     assert again.exit_code == 0, again.output
-    assert len([r for r in _runs(store) if r.get("correlation_id") == run_id]) == 1
+    assert _row_count(store) == 1
+    rows = [r for r in _runs(store) if r.get("correlation_id") == str(run)]
+    assert len(rows) == 1
+    # ``receipt`` knows no task type; it must not overwrite the one ``delegate`` set.
+    assert rows[0]["task_type"] == "summarization", rows[0]
+
+
+def test_a_measured_zero_cost_stays_zero_not_unknown(tmp_path: Path) -> None:
+    # A gateway that priced the run at exactly 0.0 measured it; only a missing
+    # cost reads Not measured. The two must not be the same row.
+    store = tmp_path / "local.sqlite"
+    factory, made = _factory(receipt=_usage(cost=0.0))
+    assert _delegate(tmp_path, factory, store).exit_code == 0
+    shown = [r for r in _runs(store) if r.get("correlation_id") == _run_id(made)]
+    assert len(shown) == 1
+    assert shown[0]["cost_usd"] == 0.0, shown[0]
+    assert shown[0]["cost_usd"] is not None
+
+
+def test_a_split_that_does_not_add_up_to_the_total_is_not_written(
+    tmp_path: Path,
+) -> None:
+    # _usage's receipt has total 99; 1 + 39 does not add up to it.
+    store = tmp_path / "local.sqlite"
+    factory, _made = _factory(receipt=_usage(prompt=1, completion=39))
+    result = _delegate(tmp_path, factory, store)
+    assert result.exit_code == 0, result.output
+    if store.exists():
+        assert _row_count(store) == 0
+    assert "does not add up" in result.stderr
 
 
 def test_onex_cloud_receipt_adds_a_run_the_local_store_missed(tmp_path: Path) -> None:
