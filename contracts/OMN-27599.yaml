@@ -1,0 +1,44 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-27599"
+title: "A delegation sent to the cloud is answered by a model on the user's own connected machine, and the receipt names that model"
+summary: >-
+  Step 1: when the chosen backend is a model on one of the tenant's own runtimes (the tenant's model list, injected as
+  ProtocolUserRuntimeModels), the routing dispatcher publishes the delegation inference request through the injected
+  bus addressed to that runtime in the canonical destination header, which the cloud pull door serves from. The
+  answering machine, the receipt and the offline error (the receipt half of AC1, AC2, AC3, AC4) are not delivered here.
+delivers: ["AC1"]
+is_seam_ticket: false
+interface_change: true
+interfaces_touched: ["public_api"]
+requirements:
+  - id: "req-omn27599-destination"
+    statement: >-
+      A delegation routed to a model on the user's own runtime is published addressed to that runtime and to no other.
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: a delegation that names a model served by one of the user's connected machines is answered by that machine, and the receipt names the model, the machine and the tokens -- falsifier: uv run pytest tests -q -k delegation_answered_by_own_machine fails at the merge base and passes on the change"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn27599-request-addressed-to-own-runtime"
+    description: "A request routed to a user-local model carries destination on the in-memory bus, the pull reader returns it for that runtime only, and a model off the user's list carries none; the tests do not exist at the merge base."
+    source: "manual"
+    execution_scope: "hosted_and_local"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/delegation/test_user_runtime_destination_omn27599.py -k delegation_answered_by_own_machine -q --no-cov"
+        cwd: "."
+  - id: "dod-omn27599-integration-proof"
+    description: "On a lab host at the pushed sha, the destination suite and the routing dispatcher suite run together; only the local Done gate runs this unbound check."
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-27599 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/delegation/test_user_runtime_destination_omn27599.py tests/unit/delegation/test_dispatcher_event_bus.py -q --no-cov"
+        cwd: "."
