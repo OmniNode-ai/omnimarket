@@ -32,6 +32,9 @@ handler_routing:
         module: omnimarket.nodes.node_lab_rollout_decision_compute.handlers.handler_lab_rollout_decision
       event_model: omnimarket.models.lab_rollout.model_lab_rollout_decision.ModelLabRolloutDecisionRequest
       event_type: lab-rollout.decide
+      operation: lab_rollout.decide
+      message_category: command
+      topic: onex.cmd.omnimarket.lab-rollout-decide.v1
 
 input_model:
   name: ModelLabRolloutDecisionRequest
@@ -59,6 +62,11 @@ event_bus:
     - onex.cmd.omnimarket.lab-rollout-decide.v1
   publish_topics:
     - onex.evt.omnimarket.lab-rollout-decided.v1
+
+runtime_dispatch:
+  command_topic: "onex.cmd.omnimarket.lab-rollout-decide.v1"
+  terminal_events:
+    success: "onex.evt.omnimarket.lab-rollout-decided.v1"
 
 broker_acl_grants:
   - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"

@@ -205,3 +205,17 @@ def test_contract_declares_compute_node_type_and_handler_class() -> None:
     loaded = yaml.safe_load(CONTRACT.read_text(encoding="utf-8"))
     assert loaded["node_type"] == "compute"
     assert loaded["handler"]["class"] == "HandlerLabRolloutDecision"
+
+
+def test_command_topic_routes_to_the_handler_and_result_event_is_published() -> None:
+    """The subscribed command topic has a routing entry and the decided event is published."""
+    loaded = yaml.safe_load(CONTRACT.read_text(encoding="utf-8"))
+    route = loaded["handler_routing"]["handlers"][0]
+    assert route["topic"] == "onex.cmd.omnimarket.lab-rollout-decide.v1"
+    assert route["message_category"] == "command"
+    assert route["topic"] in loaded["event_bus"]["subscribe_topics"]
+    assert (
+        "onex.evt.omnimarket.lab-rollout-decided.v1"
+        in loaded["event_bus"]["publish_topics"]
+    )
+    assert loaded["terminal_event"] == "onex.evt.omnimarket.lab-rollout-decided.v1"
