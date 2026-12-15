@@ -40,18 +40,22 @@ _PARAGRAPHS = (
 DELEGATED = {
     "greeting": "hi",
     "general question": "what is machine learning?",
-    "names a path": "Fix the bug in src/app.py",
     "paragraphs": _PARAGRAPHS,
     "control word": "continue",
     "approval": "yes go ahead",
-    "command": "run git status and tell me what changed",
-    "ticket": "what is left on OMN-26620?",
-    "host": "why is the server at 192.0.2.10 slow today?",
     "refers back": "do that again for the other one",
     "image": "[Image #1] what is wrong in this picture?",
     "too long": "Explain how a hash map works. " + "word " * 2_000,
     "format character": "what is the​ gateway?",
     "not typed by the user": "<task-notification>done</task-notification>",
+}
+
+#: Needs the machine (OMN-27560): kept with Claude, the rule names why.
+MACHINE = {
+    "names a path": ("Fix the bug in src/app.py", "names_path"),
+    "command": ("run git status and tell me what changed", "names_command"),
+    "ticket": ("what is left on OMN-26620?", "names_ticket"),
+    "host": ("why is the server at 192.0.2.10 slow today?", "names_machine"),
 }
 
 STAYS = {
@@ -128,3 +132,17 @@ def test_a_prompt_no_process_can_take_is_not_started_not_raised(
     onex.chmod(0o700)
     ran = HandlerDelegateCli(onex).run(["delegate", "a\x00b"], 5.0)
     assert ran.state is EnumDelegateCliState.NOT_STARTED
+
+
+@pytest.mark.parametrize(("prompt", "rule"), MACHINE.values(), ids=MACHINE)
+def test_a_prompt_that_needs_the_machine_stays_and_is_counted_kept(
+    prompt: str, rule: str
+) -> None:
+    cli = _Cli()
+    result = build_prompt_handler(cli).handle(
+        ModelPromptDelegateRequest(prompt=prompt, session_id="all")
+    )
+    assert cli.calls == []
+    assert result.outcome is EnumPromptDelegateOutcome.NOT_SELF_CONTAINED
+    assert result.rule == rule
+    assert _logged() == [("claude", rule)]

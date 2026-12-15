@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import contextlib
 import io
+import json
 import os
 import signal
 import sys
@@ -44,6 +45,28 @@ def _log(line: str) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         with path.open("a", encoding="utf-8", errors="backslashreplace") as log:
             log.write(f"[{datetime.now(UTC):%Y-%m-%dT%H:%M:%SZ}] [hook] {line}\n")
+
+
+def _count_failure(payload: str, cause: str) -> None:
+    """Add the given-up prompt to the per-day counter; a counter that fails changes nothing."""
+    with contextlib.suppress(Exception):
+        from omnimarket.nodes.node_hook_delegate_effect.routing_log import (
+            record_hook_failure,
+        )
+
+        fields = json.loads(payload)
+        if (
+            isinstance(fields, dict)
+            and fields.get("hook_event_name") == "UserPromptSubmit"
+        ):
+            record_hook_failure(
+                session_id=str(
+                    fields.get("session_id")
+                    or os.environ.get("CLAUDE_CODE_SESSION_ID", "")
+                ),
+                prompt=str(fields.get("prompt") or ""),
+                cause=cause,
+            )
 
 
 def _limit() -> float:
@@ -83,6 +106,7 @@ def _answer(payload: str, limit: float) -> str:
 def delegation_hook_command() -> None:
     """Answer one Claude Code UserPromptSubmit hook event."""
     output = ""
+    payload = ""
     try:
         # The limit starts before stdin is read: an input pipe left open must
         # not hold the prompt past it.
@@ -104,9 +128,13 @@ def delegation_hook_command() -> None:
         ):
             output = _answer(payload, limit)
     except _TimeLimit:
+        signal.setitimer(signal.ITIMER_REAL, 0)
         _log("pass time_limit")
+        _count_failure(payload, "time_limit")
     except Exception as error:  # the type only: a message can quote the prompt
+        signal.setitimer(signal.ITIMER_REAL, 0)
         _log(f"pass error:{type(error).__name__}")
+        _count_failure(payload, "error")
     finally:
         signal.setitimer(signal.ITIMER_REAL, 0)
     if output:

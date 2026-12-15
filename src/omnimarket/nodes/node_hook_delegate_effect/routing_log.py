@@ -91,3 +91,41 @@ def routing_counts() -> RoutingCounts:
         "misroute_candidates": by_outcome["declined"]
         + by_outcome["returned_to_claude"],
     }
+
+
+#: The reason code of a hook that gave up and passed the prompt through.
+HOOK_FAILED = "hook_failed"
+
+
+def record_hook_failure(*, session_id: str, prompt: str, cause: str) -> None:
+    """Count a prompt the hook gave up on. It reached Claude unchanged, so the row says "claude"."""
+    record_routing_decision(
+        session_id=session_id,
+        prompt=prompt,
+        route="claude",
+        reason_code=HOOK_FAILED,
+        rule=cause,
+    )
+
+
+def daily_counts() -> dict[str, dict[str, int]]:
+    """Per UTC day: prompts routed to the delegation model, kept, and failed (passed through)."""
+    days: dict[str, dict[str, int]] = {}
+    path = default_evidence_db_path()
+    if path.exists():
+        with closing(connect_existing_for_read(path)) as conn:
+            if conn.execute("PRAGMA table_info(hook_routing_decisions)").fetchone():
+                for day, route, reason, count in conn.execute(
+                    "SELECT substr(recorded_at, 1, 10), route, reason_code, COUNT(*) "
+                    "FROM hook_routing_decisions GROUP BY 1, route, reason_code ORDER BY 1"
+                ):
+                    key = (
+                        "failed"
+                        if reason == HOOK_FAILED
+                        else "routed"
+                        if route == "delegated"
+                        else "kept"
+                    )
+                    entry = days.setdefault(day, {"routed": 0, "kept": 0, "failed": 0})
+                    entry[key] += count
+    return days

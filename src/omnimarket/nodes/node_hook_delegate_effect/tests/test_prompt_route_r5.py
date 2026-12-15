@@ -75,9 +75,8 @@ def test_material_after_a_line_break_still_delegates(prompt: str) -> None:
 def test_a_pasted_credential_is_kept_by_the_sensitivity_gate_not_route(
     prompt: str,
 ) -> None:
-    """route() no longer keeps it (OMN-26620); the hook's sensitivity gate,
-    which runs before the prompt handler, still does."""
-    assert route(prompt) == (None, "delegation_on")
+    """route() does not look for a credential (OMN-26620); the hook's
+    sensitivity gate, which runs before the prompt handler, keeps it."""
     assert SensitivityGate().check(prompt).is_sensitive
 
 

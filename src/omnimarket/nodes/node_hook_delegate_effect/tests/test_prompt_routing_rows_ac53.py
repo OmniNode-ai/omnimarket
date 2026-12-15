@@ -136,7 +136,7 @@ _FOUR = [
         "answered",
     ),
     (
-        "what does src/omnimarket/cli.py do?",
+        "why do the tides change?",
         "delegated",
         "self_contained",
         "delegation_on",
@@ -399,7 +399,7 @@ def test_a_broken_stderr_never_breaks_the_prompt(
     "prompt",
     [
         "Explain this text: a mutex has a single owner, while a semaphore only counts available permits.",
-        "what does src/omnimarket/cli.py do?",
+        "why do the tides change?",
     ],
     ids=["self_contained", "must_stay"],
 )
@@ -423,7 +423,7 @@ def test_a_paused_prompt_is_logged_paused_without_classifying_it(
     "prompt",
     [
         "Explain this text: a mutex has a single owner, while a semaphore only counts available permits.",
-        "what does src/omnimarket/cli.py do?",
+        "why do the tides change?",
     ],
     ids=["self_contained", "must_stay"],
 )

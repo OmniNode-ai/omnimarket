@@ -1,0 +1,47 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-27560"
+title: "Every prompt the delegation hook routes to the delegation model is self-contained, read from its routing log"
+summary: >-
+  The prompt hook keeps a prompt that names a local file path, a command, a ticket, a host or the person's own files
+  with Claude, routes a self-contained text prompt, passes a prompt through when the hook runs out of time or fails,
+  and counts routed, kept and failed for each day.
+delivers: ["AC2"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn27560-no-routed-path"
+    statement: >-
+      A prompt that names a local file path is never routed to the delegation model.
+    acceptance:
+      - id: "AC2"
+        statement: "AC2: no routed prompt read a local file path -- falsifier: one routed prompt whose text names a local file path"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn27560-path-prompt-kept"
+    description: >-
+      A prompt naming a local file path or needing the session's files is kept with Claude and no model is called; a
+      self-contained text prompt is routed; a time limit or a failed runner passes the prompt through and counts as
+      failed; the daily counter shows routed, kept and failed.
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_hook_delegate_effect/test_hook_routing_counter_omn27560.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27560-integration-proof"
+    description: >-
+      On a lab host, at the pushed sha, run the hook's routing, failure and daily counter tests. It binds no acceptance
+      criterion; the Lab line of the pull request carries the reading.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-27560 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_hook_delegate_effect/test_hook_routing_counter_omn27560.py -q --no-cov"
+        cwd: "."

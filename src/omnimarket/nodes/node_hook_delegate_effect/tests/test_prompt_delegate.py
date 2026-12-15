@@ -183,7 +183,6 @@ def test_absent_or_invalid_correlation_is_not_invented(correlation: object) -> N
         "why yellow answer text",
         "one command for all permission and do it in the best way",
         "can you approve the pending deployment",
-        "give me permission to push this branch",
         "generate a YES approval id for the pending change",
     ],
 )
@@ -470,7 +469,6 @@ def test_some_prompts_go_to_claude_without_delegating(
         "hello there, how are you today?",
         "[Image #1] why is this red?",
         "what is in [Image #12]",
-        '<cross-session-message from="uds:/tmp/x.sock">status is on</cross-session-message>',
         '<agent-message from="a1">report</agent-message>',
         "<task-notification>\n<task-id>x</task-id>",
         "[SYSTEM NOTIFICATION - NOT USER INPUT]\nA background task finished.",
@@ -482,18 +480,13 @@ def test_some_prompts_go_to_claude_without_delegating(
         "stop",
         "fix all",
         "check and do",
-        "i mean onex cli/tui we can enable disable hooks - one or two or both in all possible ways",
         "beta crital i removed it's not needed",
         "I already removed the beta-critical label",
         "We have changed the plan; use the new one",
         "Fix the prompt interception and report back",
         "Please check the PR and its comments",
-        "now edit my file",
         "and run the tests",
-        "Help me fix the workspace hooks",
-        "I want you to close PR6134",
         "Can you update the hook configuration for me?",
-        "Close example-repo#2048 because it is obsolete",
     ],
 )
 def test_prompts_the_old_checks_kept_are_delegated(prompt: str) -> None:
@@ -584,3 +577,33 @@ def test_the_history_given_to_claude_is_bounded() -> None:
     assert 0 < len(context) <= HISTORY_CHARS
     assert "question number 9" in context  # the newest exchange is kept
     assert "question number 0" not in context
+
+
+@pytest.mark.parametrize(
+    ("prompt", "rule"),
+    [
+        ("give me permission to push this branch", "names_local"),
+        (
+            '<cross-session-message from="uds:/tmp/x.sock">status is on</cross-session-message>',
+            "names_path",
+        ),
+        (
+            "i mean onex cli/tui we can enable disable hooks - one or two or both in all possible ways",
+            "names_command",
+        ),
+        ("now edit my file", "names_local"),
+        ("Help me fix the workspace hooks", "names_local"),
+        ("I want you to close PR6134", "names_ticket"),
+        ("Close example-repo#2048 because it is obsolete", "names_ticket"),
+    ],
+)
+def test_a_prompt_that_needs_the_machine_stays_with_claude(
+    prompt: str, rule: str
+) -> None:
+    """OMN-27560: a local path, a command, a ticket or the person's own files
+    are kept with Claude, and no model is called."""
+    cli = _Cli(_doc(_ANSWER, "r-kept"))
+    result = _ask(cli, prompt)
+    assert result.outcome is EnumPromptDelegateOutcome.NOT_SELF_CONTAINED
+    assert result.rule == rule
+    assert cli.calls == []

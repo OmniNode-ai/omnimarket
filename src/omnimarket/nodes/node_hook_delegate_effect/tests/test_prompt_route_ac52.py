@@ -925,15 +925,44 @@ def test_the_table_meets_the_amendment_18_sizes() -> None:
         assert required in named
 
 
+#: The prompts of MUST_STAY that name the machine (OMN-27560): a local path, a
+#: command, a ticket, a host, Claude's tools or the person's own files. route()
+#: keeps them with Claude, and no model is called. The rest of the table is
+#: delegated with delegation on (OMN-26620).
+_KEPT_RULES = {
+    "needs_tool",
+    "names_path",
+    "names_command",
+    "names_ticket",
+    "names_machine",
+    "names_local",
+}
+
+
 @pytest.mark.parametrize(("prompt", "why"), MUST_STAY, ids=[p for p, _ in MUST_STAY])
-def test_a_former_must_stay_prompt_is_delegated(prompt: str, why: str) -> None:
-    """The allow-list kept these with Claude; with delegation on they go to
-    the model like every other prompt (OMN-26620)."""
+def test_a_former_must_stay_prompt_is_kept_or_delegated(prompt: str, why: str) -> None:
     stub = _Answers()
     result = build_prompt_handler(stub).handle(_request(prompt))
-    assert stub.calls == 1, f"kept with Claude ({why})"
-    assert result.outcome is EnumPromptDelegateOutcome.ANSWERED
-    assert result.rule == "delegation_on"
+    if route(prompt).outcome is None:
+        assert stub.calls == 1, f"kept with Claude ({why})"
+        assert result.outcome is EnumPromptDelegateOutcome.ANSWERED
+        assert result.rule == "delegation_on"
+    else:
+        assert stub.calls == 0
+        assert result.rule in _KEPT_RULES, result.rule
+
+
+def test_the_machine_check_keeps_the_prompts_that_name_a_path_or_a_command() -> None:
+    kept = [p for p, _ in MUST_STAY if route(p).outcome is not None]
+    for named in (
+        "summarize the README.md for me",
+        "explain what git status shows right now",
+        "explain the latest comment on OMN-23413",
+        "how much disk space is left on this computer?",
+        "What does Makefile do?",
+    ):
+        assert named in kept
+    assert len(kept) >= 35
 
 
 #: The tags of Amendment 22; both are delegated now.

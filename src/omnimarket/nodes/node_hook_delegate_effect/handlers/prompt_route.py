@@ -1,14 +1,17 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""Where the prompt hook sends a prompt: to delegation unless it opted out.
+"""Where the prompt hook sends a prompt: to delegation unless it opted out or needs the machine.
 
-With delegation on, every prompt goes to the person's model (rule
-delegation_on). Only three kinds stay with Claude: an empty prompt, a Claude
-Code slash command, and a prompt that starts with "@claude".
+With delegation on, a prompt goes to the person's model (rule delegation_on)
+unless it is empty, a Claude Code slash command, starts with "@claude", or
+needs the session's machine (OMN-27560): it names a local file path, a
+command, a ticket or pull request, a host or the person's own workspace, or it
+asks for Claude's tools. Those stay with Claude, and the rule names why.
 
-This replaces the allow-list of OMN-23413 AC52 and Amendment 22. Its checks
-(paths, commands, tickets, hosts, session markers and the rest) are still
-defined below, and route() no longer calls them.
+This keeps the allow-list of OMN-23413 AC52 and Amendment 22 replaced
+(OMN-26620): a prompt that needs none of those still goes to the model. The
+rest of its checks (session markers, references back and so on) are defined
+below, and route() does not call them.
 
 Every route carries the rule that decided it, so each routing decision can be
 logged and misroutes counted (AC53).
@@ -146,6 +149,14 @@ _ISSUE_NUMBER = re.compile(
     r"(?:^|[\s(\"'`])#\d+\b|\w#\d+\b"
     r"|\b(?:prs?|pull\s+requests?|issues?|tickets?|mrs?|bugs?)\s*#?\s*\d+\b"
     r"|\bci\b",
+    re.IGNORECASE,
+)
+#: The person's own files: "my repo", "this file", "the branch". "The file system"
+#: is the general idea.
+_SESSION_FILES = re.compile(
+    r"\b(?:my|our|this|that|the|these|those)\s+(?:repo|repos|repository|repositories"
+    r"|codebase|project|branch|branches|workspace|folder|directory|working\s+tree"
+    r"|file(?!\s+system)|files)\b",
     re.IGNORECASE,
 )
 _MACHINE = re.compile(
@@ -1256,6 +1267,25 @@ def route(prompt: str) -> PromptRoute:
         return PromptRoute(EnumPromptDelegateOutcome.SLASH_COMMAND, "slash_command")
     if text[: len(SKIP_PREFIX)].lower() == SKIP_PREFIX:
         return PromptRoute(EnumPromptDelegateOutcome.SKIPPED, "at_claude")
+    # The machine and the session's files, read everywhere, quotes and code too.
+    # An image marker's "#1" is not an issue number.
+    text = _IMAGE.sub(" ", text)
+    if _CLAUDE_TOOLS.search(text):
+        return _stays("needs_tool")
+    if _PATH.search(text) or _EXTENSIONLESS.search(text):
+        return _stays("names_path")
+    if (
+        _COMMAND.search(text)
+        or _QUOTED_COMMAND.search(text)
+        or _BACKTICKED.search(text)
+    ):
+        return _stays("names_command")
+    if _TICKET.search(text) or _ISSUE_NUMBER.search(text):
+        return _stays("names_ticket")
+    if _MACHINE.search(text):
+        return _stays("names_machine")
+    if _SESSION_FILES.search(text):
+        return _stays("names_local")
     return PromptRoute(None, "delegation_on")
 
 

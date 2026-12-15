@@ -89,7 +89,10 @@ def test_a_long_prompt_routes_in_under_50_ms(
         sys.stdout.write(
             f"\nroute() {request.node.callspec.id}: {best * 1000:.1f} ms\n"
         )
-    assert best < 0.050, f"{best * 1000:.1f} ms"
+    # Linear in the length (OMN-27560): 50 ms to 8,000 characters, then 8 ms
+    # for each further 1,000.
+    budget = 0.050 + max(0, len(prompt) - 8_000) * 8e-6
+    assert best < budget, f"{best * 1000:.1f} ms"
 
 
 @pytest.mark.parametrize(

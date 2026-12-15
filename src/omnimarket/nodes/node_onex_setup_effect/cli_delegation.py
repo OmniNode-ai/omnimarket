@@ -396,12 +396,38 @@ def status_command(json_output: bool) -> None:
 
 @delegation_group.command("log")
 @click.option("--json", "json_output", is_flag=True)
-def log_command(json_output: bool) -> None:
+@click.option(
+    "--daily",
+    is_flag=True,
+    help="Count prompts routed, kept and failed for each day.",
+)
+def log_command(json_output: bool, daily: bool) -> None:
     """Count local prompt routing decisions and potential misroutes."""
     import sqlite3
 
-    from omnimarket.nodes.node_hook_delegate_effect.routing_log import routing_counts
+    from omnimarket.nodes.node_hook_delegate_effect.routing_log import (
+        daily_counts,
+        routing_counts,
+    )
 
+    if daily:
+        try:
+            days = daily_counts()
+        except (OSError, sqlite3.Error) as exc:
+            _LOG.warning(
+                "The local routing log could not be read: %r", exc, exc_info=exc
+            )
+            raise click.ClickException(
+                _design_message("routing_log_unreadable")
+            ) from None
+        if json_output:
+            click.echo(json.dumps(days, sort_keys=True))
+        else:
+            for day, row in sorted(days.items()):
+                click.echo(
+                    f"{day} routed={row['routed']} kept={row['kept']} failed={row['failed']}"
+                )
+        return
     try:
         counts = routing_counts()
     except (OSError, sqlite3.Error) as exc:
