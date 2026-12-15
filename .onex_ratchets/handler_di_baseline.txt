@@ -529,6 +529,7 @@ src/omnimarket/nodes/node_delegation_failure_explanation_compute/handlers/handle
 src/omnimarket/nodes/node_delegation_gate_eval_compute/handlers/handler_delegation_gate_eval.py 1
 src/omnimarket/nodes/node_delegation_health_compute/handlers/handler_delegation_health.py 3
 src/omnimarket/nodes/node_delegation_health_compute/models/model_delegation_health.py 4
+src/omnimarket/nodes/node_delegation_health_compute/runtime_local_rung_ruling_tick.py 3
 src/omnimarket/nodes/node_delegation_orchestrator/contract_topics.py 1
 src/omnimarket/nodes/node_delegation_orchestrator/dispatchers/dispatcher_delegation_request.py 1
 src/omnimarket/nodes/node_delegation_orchestrator/dispatchers/dispatcher_delegation_workflow.py 1
@@ -986,6 +987,7 @@ src/omnimarket/nodes/node_install_canary_effect/__init__.py 4
 src/omnimarket/nodes/node_install_canary_effect/handlers/handler_install_canary.py 3
 src/omnimarket/nodes/node_install_only_preserve_effect/node.py 3
 src/omnimarket/nodes/node_install_only_preserve_effect/runtime_install_only_preserve.py 1
+src/omnimarket/nodes/node_install_probe_spec_compute/handlers/handler_install_probe_spec.py 1
 src/omnimarket/nodes/node_install_request_acl_compute/handlers/handler_install_request_acl.py 1
 src/omnimarket/nodes/node_install_request_effect/handlers/handler_install_request.py 4
 src/omnimarket/nodes/node_install_request_effect/runtime_install_request.py 1
@@ -1096,15 +1098,18 @@ src/omnimarket/nodes/node_lab_fill_receipt_table_compute/models/enum_lane_state.
 src/omnimarket/nodes/node_lab_fill_receipt_table_compute/runtime_lab_fill_receipt_table_cli.py 1
 src/omnimarket/nodes/node_lab_fill_selection_compute/handlers/handler_lane_resend.py 1
 src/omnimarket/nodes/node_lab_fill_temporal_effect/handlers/handler_lab_fill_run.py 1
+src/omnimarket/nodes/node_lab_fill_temporal_effect/handlers/lane_queue.py 2
+src/omnimarket/nodes/node_lab_fill_temporal_effect/handlers/placement_verdict.py 3
 src/omnimarket/nodes/node_lab_fill_temporal_effect/runtime_lab_fill_temporal.py 2
+src/omnimarket/nodes/node_lab_fill_temporal_effect/runtime_lane_queue_fill.py 1
 src/omnimarket/nodes/node_lab_first_routing_check_compute/models/model_lab_first_routing_check.py 1
 src/omnimarket/nodes/node_lab_history_archive_effect/handlers/handler_lab_history_archive.py 3
 src/omnimarket/nodes/node_lab_history_archive_effect/models.py 2
-src/omnimarket/nodes/node_lab_host_key_distribution_effect/handlers/handler_lab_host_declared_host_keys_install.py 2
+src/omnimarket/nodes/node_lab_host_key_distribution_effect/handlers/handler_lab_host_declared_host_keys_install.py 4
 src/omnimarket/nodes/node_lab_host_key_distribution_effect/handlers/handler_lab_host_key_distribution.py 2
 src/omnimarket/nodes/node_lab_host_key_distribution_effect/handlers/handler_lab_host_public_keys_install.py 2
 src/omnimarket/nodes/node_lab_host_key_distribution_effect/node.py 1
-src/omnimarket/nodes/node_lab_host_key_distribution_effect/runtime_lab_host_key_distribution.py 3
+src/omnimarket/nodes/node_lab_host_key_distribution_effect/runtime_lab_host_key_distribution.py 4
 src/omnimarket/nodes/node_lab_host_repair_dispatch_effect/handlers/handler_host_repair_dispatch.py 4
 src/omnimarket/nodes/node_lab_host_repair_dispatch_effect/node.py 3
 src/omnimarket/nodes/node_lab_host_repair_dispatch_effect/runtime_host_repair_dispatch.py 1
@@ -1171,7 +1176,8 @@ src/omnimarket/nodes/node_landing_policy_compute/node.py 1
 src/omnimarket/nodes/node_landing_private_reads_effect/handlers/handler_landing_private_reads.py 3
 src/omnimarket/nodes/node_landing_private_reads_effect/runtime_private_reads.py 1
 src/omnimarket/nodes/node_landing_proof_gate_compute/handlers/handler_landing_proof_gate.py 1
-src/omnimarket/nodes/node_landing_temporal_workflow/runtime_landing_temporal.py 2
+src/omnimarket/nodes/node_landing_temporal_workflow/handlers/handler_landing_shadow_compare.py 1
+src/omnimarket/nodes/node_landing_temporal_workflow/runtime_landing_temporal.py 3
 src/omnimarket/nodes/node_landing_tick_bounds_compute/handlers/handler_landing_tick_bounds.py 1
 src/omnimarket/nodes/node_landing_tick_speed_effect/__init__.py 1
 src/omnimarket/nodes/node_landing_tlc_receipt_effect/handlers/handler_landing_tlc_gate.py 5
@@ -1318,6 +1324,8 @@ src/omnimarket/nodes/node_local_dashboard_serve_effect/handlers/handler_local_da
 src/omnimarket/nodes/node_local_dashboard_serve_effect/money.py 1
 src/omnimarket/nodes/node_local_done_gate_receipt_store_effect/handlers/handler_local_done_gate_receipt_store.py 1
 src/omnimarket/nodes/node_local_environment_observe_effect/handlers/handler_local_environment_observe.py 3
+src/omnimarket/nodes/node_local_file_bus_read_scan_effect/runtime_local_file_bus_read_scan.py 1
+src/omnimarket/nodes/node_local_file_bus_read_scan_scheduled_effect/handlers/handler_local_file_bus_read_scan_scheduled.py 2
 src/omnimarket/nodes/node_local_supervisor/handlers/handler_local_supervisor.py 1
 src/omnimarket/nodes/node_local_supervisor/models/model_local_supervisor_request.py 2
 src/omnimarket/nodes/node_log_persistence_effect/handlers/handler_log_persistence_effect.py 4
@@ -1372,6 +1380,7 @@ src/omnimarket/nodes/node_model_overlay_write_effect/handlers/handler_models_ove
 src/omnimarket/nodes/node_model_router/handlers/handler_model_router.py 5
 src/omnimarket/nodes/node_model_setup_effect/cli_catalog.py 1
 src/omnimarket/nodes/node_model_setup_effect/cli_connections.py 5
+src/omnimarket/nodes/node_model_setup_effect/handlers/delegate_receipt.py 1
 src/omnimarket/nodes/node_model_setup_effect/handlers/handler_endpoint_connections.py 3
 src/omnimarket/nodes/node_model_setup_effect/handlers/handler_model_setup.py 7
 src/omnimarket/nodes/node_morning_friction_sweep_orchestrator/handlers/handler_friction_phase_bus.py 4
@@ -2152,8 +2161,10 @@ src/omnimarket/nodes/node_work_ledger_append_effect/adapters/row_event_journal.p
 src/omnimarket/nodes/node_work_ledger_append_effect/handlers/handler_work_ledger_append_effect.py 12
 src/omnimarket/nodes/node_work_ledger_append_effect/handlers/handler_work_ledger_join_j5.py 7
 src/omnimarket/nodes/node_work_ledger_append_effect/handlers/handler_work_ledger_join_j5_run.py 2
-src/omnimarket/nodes/node_work_ledger_append_effect/local_serve.py 1
+src/omnimarket/nodes/node_work_ledger_append_effect/local_serve.py 2
 src/omnimarket/nodes/node_work_ledger_copy_effect/adapters/adapters_snapshot.py 1
+src/omnimarket/nodes/node_work_ledger_copy_effect/handlers/handler_work_ledger_daily.py 2
+src/omnimarket/nodes/node_work_ledger_copy_effect/models/model_work_ledger_daily.py 1
 src/omnimarket/nodes/node_work_ledger_copy_effect/models/model_work_ledger_snapshot.py 4
 src/omnimarket/nodes/node_work_ledger_copy_effect/schedule.py 1
 src/omnimarket/nodes/node_work_ledger_emit_effect/handlers/handler_work_ledger_emit.py 4
