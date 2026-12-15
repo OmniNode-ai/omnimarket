@@ -47,6 +47,10 @@ externally_consumed_topics:
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.boot-hotload-prove-running-requested.v1
   external_trigger: Direct Python invocation, or the requested command, with the runtime's /ready body and parse counts.
+  # A person or lane runs it from a request file holding the /ready body; nothing on the bus starts it on a schedule.
+  on_demand:
+    command: uv run onex node node_boot_hotload_prove_running_compute --input <request.json> --output readings
+    owner: OmniNode Platform Team
 descriptor:
   node_archetype: compute
   purity: pure

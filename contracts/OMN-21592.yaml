@@ -38,10 +38,10 @@ dod_evidence:
         cwd: "."
   - id: "dod-omn21592-integration-proof-boot-hotload"
     description: >-
-      On the lab, the dev runtime's /ready body (the address in ONEX_RUNTIME_READY_URL) is read through the node's runner and prints five readings. It reads the live runtime, so a pull request runner cannot pass it; only the local Done gate runs it and it binds no acceptance criterion.
+      On the lab, the dev runtime's /ready body (the address in ONEX_RUNTIME_READY_URL) is read through the node's onex runner and prints five readings. It reads the live runtime, so a pull request runner cannot pass it; only the local Done gate runs it and it binds no acceptance criterion.
     source: "manual"
     execution_scope: "local_done_gate"
     checks:
       - check_type: "command"
-        check_value: "bash -c 'curl -s -m 10 \"$ONEX_RUNTIME_READY_URL\" | uv run --frozen python -m omnimarket.nodes.node_boot_hotload_prove_running_compute --target dev | grep -q W150'"
+        check_value: "bash -c 'curl -s -m 10 \"$ONEX_RUNTIME_READY_URL\" | python3 -c \"import json,sys;print(json.dumps({\\\"target\\\":\\\"dev\\\",\\\"read_at\\\":\\\"2026-12-15T00:00:00Z\\\",\\\"ready\\\":json.load(sys.stdin)}))\" > /tmp/boot_hotload_req.json && uv run --frozen onex node node_boot_hotload_prove_running_compute --input /tmp/boot_hotload_req.json --output readings | grep -q W150'"
         cwd: "."

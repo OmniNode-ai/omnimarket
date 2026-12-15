@@ -41,24 +41,34 @@ def test_the_read_event_is_the_terminal_and_the_published_topic() -> None:
     assert contract["terminal_event"] == event
 
 
-def test_the_runner_reads_a_ready_body_on_stdin_and_prints_five_readings(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    import io
+def test_the_read_event_topic_is_the_declared_name() -> None:
+    contract = _contract()
+
+    assert (
+        contract["terminal_event"]
+        == "onex.evt.omnimarket.boot-hotload-prove-running-read.v1"
+    )
+
+
+def test_the_handler_reads_a_ready_body_and_returns_five_readings() -> None:
     import json
 
-    from omnimarket.nodes.node_boot_hotload_prove_running_compute.__main__ import main
+    from omnimarket.models.boot_hotload.model_boot_hotload import (
+        ModelBootHotloadRequest,
+    )
+    from omnimarket.nodes.node_boot_hotload_prove_running_compute.handlers.handler_boot_hotload_prove_running import (
+        HandlerBootHotloadProveRunning,
+    )
 
     fixture = Path(__file__).parent / "fixtures" / "dev_runtime_ready_2026-12-15.json"
-    monkeypatch.setattr("sys.stdin", io.StringIO(fixture.read_text()))
+    request = ModelBootHotloadRequest(
+        target="dev",
+        read_at="2026-12-15T00:00:00Z",
+        ready=json.loads(fixture.read_text()),
+        parse_counts=None,
+    )
 
-    assert main(["--target", "dev"]) == 0
-    printed = json.loads(capsys.readouterr().out)
-    assert [i["item"] for i in printed["items"]] == [
-        "W138",
-        "W139",
-        "W140",
-        "W141",
-        "W150",
-    ]
-    assert {i["verdict"] for i in printed["items"]} == {"NOT_RUNNING"}
+    result = HandlerBootHotloadProveRunning().handle(request)
+
+    assert [i.item for i in result.items] == ["W138", "W139", "W140", "W141", "W150"]
+    assert {i.verdict for i in result.items} == {"NOT_RUNNING"}
