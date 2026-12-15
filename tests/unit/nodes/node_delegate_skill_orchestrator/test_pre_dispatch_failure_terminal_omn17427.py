@@ -62,7 +62,6 @@ async def test_real_handler_terminal_reaches_the_waiter_on_its_declared_topic(
     router = build_topic_router_from_contract(yaml.safe_load(contract.read_text()))
     handler = workflow_module.HandlerDelegationWorkflow(workflows={})
     original = Path.read_text
-    load_task_class_authority.cache_clear()  # read once per revision (OMN-27598)
 
     def unreadable(path: Path, *args: object, **kwargs: object) -> str:
         if path.name == "task_class_contracts.v1.yaml":
@@ -83,6 +82,9 @@ async def test_real_handler_terminal_reaches_the_waiter_on_its_declared_topic(
         # incident. The outer consumer must still resolve its execution budget.
         with monkeypatch.context() as fault:
             fault.setattr(Path, "read_text", unreadable)
+            # The outer consumer reads the authority outside the fault and keeps it for the revision (OMN-27598);
+            # the descriptor-exhausted inner runtime reads it fresh, so drop what the outer read kept.
+            load_task_class_authority.cache_clear()
             events = await handler.handle(request)
         for event in events:
             topic = router[type(event).__name__]
