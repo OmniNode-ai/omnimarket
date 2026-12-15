@@ -10,6 +10,9 @@ Verbs:
 * ``decide``: a step command. Serves one tick through the landing bus tick node (node_pr_landing_bus_tick_effect): its
   overlay, its lease, its facts record and its decision node. It answers the tick's status and actions. A repeat
   delivery of the same step key answers what the first delivery recorded and serves no second tick.
+* ``shadow``: run the landing shadow, at least six ticks over one recorded snapshot, and print how many decisions
+  match the live decide function and each one that differs. It has no act step.
+* ``shadow-tick``: a step command of the shadow. One tick's shadow decision compared with the live one.
 * ``act``: a step command. Runs the declared act command for one action at most once: an intent mark is written before
   the command starts and a done mark after it finishes, so a redelivery after a worker died runs nothing again.
 
@@ -38,6 +41,14 @@ import yaml
 from omnimarket.handlers.process_environment import process_environment
 from omnimarket.nodes.node_landing_temporal_workflow.handlers.handler_landing_pass_act_guard import (
     HandlerLandingPassActGuard,
+)
+from omnimarket.nodes.node_landing_temporal_workflow.handlers.handler_landing_shadow_compare import (
+    HandlerLandingShadowCompare,
+)
+from omnimarket.nodes.node_landing_temporal_workflow.models.model_landing_shadow import (
+    ModelLandingShadowPlan,
+    ModelLandingShadowStepInput,
+    ModelLandingShadowTickRequest,
 )
 from omnimarket.nodes.node_landing_temporal_workflow.models.model_landing_temporal import (
     EnumLandingPassActOutcome,
@@ -269,6 +280,28 @@ def cmd_act(cfg: dict[str, Any], environ: Mapping[str, str]) -> int:
     return answer(EnumLandingPassActOutcome.ACTED, proc.stdout.strip()[-300:])
 
 
+def cmd_shadow_tick(environ: Mapping[str, str]) -> int:
+    """A step command: one tick of the shadow. It reads the recorded snapshot and acts on nothing.
+
+    The snapshot file is JSON: the controller's facts, or ``{"facts": <facts>, "live_actions": ["<kind>:<subject>"]}``
+    when the live controller's own decision for that snapshot was recorded.
+    """
+    step = ModelLandingShadowStepInput.model_validate_json(sys.stdin.read())
+    raw = json.loads(Path(step.snapshot_path).read_text(encoding="utf-8"))
+    recorded = raw.get("live_actions") if "facts" in raw else None
+    facts = raw.get("facts", raw)
+    answer = HandlerLandingShadowCompare().handle(
+        ModelLandingShadowTickRequest(
+            tick=step.tick,
+            facts_json=json.dumps(facts),
+            fair_share=step.fair_share,
+            live_actions=None if recorded is None else tuple(str(a) for a in recorded),
+        )
+    )
+    sys.stdout.write(answer.model_dump_json() + "\n")
+    return 0
+
+
 async def _connect(target_host: str, namespace: str) -> Any:
     from temporalio.client import Client
 
@@ -281,15 +314,18 @@ async def run_worker(target_host: str, namespace: str, task_queue: str) -> None:
     from omnimarket.nodes.node_landing_temporal_workflow.handlers.temporal_landing_pass import (
         LandingPassStepActivity,
         LandingPassWorkflow,
+        LandingShadowStepActivity,
+        LandingShadowWorkflow,
     )
 
     client = await _connect(target_host, namespace)
     await Worker(
         client,
         task_queue=task_queue,
-        workflows=[LandingPassWorkflow],
+        workflows=[LandingPassWorkflow, LandingShadowWorkflow],
         activities=[
-            LandingPassStepActivity(dict(process_environment())).landing_pass_step
+            LandingPassStepActivity(dict(process_environment())).landing_pass_step,
+            LandingShadowStepActivity(dict(process_environment())).landing_shadow_step,
         ],
     ).run()
 
@@ -315,6 +351,39 @@ async def start_one(
     return out
 
 
+async def shadow_one(
+    target_host: str,
+    namespace: str,
+    task_queue: str,
+    workflow_id: str,
+    snapshot: str,
+    ticks: int,
+    fair_share: bool,
+) -> dict[str, Any]:
+    """Run one shadow of ``ticks`` ticks over the recorded snapshot and answer its report."""
+    from omnimarket.nodes.node_landing_temporal_workflow.handlers.temporal_landing_pass import (
+        start_shadow,
+    )
+
+    client = await _connect(target_host, namespace)
+    plan = ModelLandingShadowPlan(
+        step=_argv(["{python}", "-m", NODE, "shadow-tick"]),
+        snapshot_path=str(Path(snapshot).resolve()),
+        ticks=ticks,
+        fair_share=fair_share,
+    )
+    started = await start_shadow(
+        client, plan, workflow_id=workflow_id, task_queue=task_queue
+    )
+    out: dict[str, Any] = started.model_dump()
+    if started.started:
+        result = await client.get_workflow_handle(
+            workflow_id, run_id=started.run_id
+        ).result()
+        out["report"] = json.loads(str(result))
+    return out
+
+
 def main(argv: list[str] | None = None) -> int:
     cfg = contract_config()
     ap = argparse.ArgumentParser(prog=NODE)
@@ -326,7 +395,15 @@ def main(argv: list[str] | None = None) -> int:
         p.add_argument("--task-queue", default=cfg["task_queue"])
     sub.choices["start"].add_argument("--workflow-id", default=cfg["workflow_id"])
     sub.choices["start"].add_argument("--wait", action="store_true")
-    for verb in ("decide", "act"):
+    shadow = sub.add_parser("shadow")
+    shadow.add_argument("--target-host", required=True)
+    shadow.add_argument("--namespace", default=cfg["namespace"])
+    shadow.add_argument("--task-queue", default=cfg["task_queue"])
+    shadow.add_argument("--workflow-id", default="onex-landing-shadow")
+    shadow.add_argument("--snapshot", required=True)
+    shadow.add_argument("--ticks", type=int, default=6)
+    shadow.add_argument("--fair-share", action="store_true")
+    for verb in ("decide", "act", "shadow-tick"):
         sub.add_parser(verb)
     args = ap.parse_args(argv)
 
@@ -334,6 +411,22 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_decide(cfg, process_environment())
     if args.verb == "act":
         return cmd_act(cfg, process_environment())
+    if args.verb == "shadow-tick":
+        return cmd_shadow_tick(process_environment())
+    if args.verb == "shadow":
+        shadowed = asyncio.run(
+            shadow_one(
+                args.target_host,
+                args.namespace,
+                args.task_queue,
+                args.workflow_id,
+                args.snapshot,
+                args.ticks,
+                args.fair_share,
+            )
+        )
+        sys.stdout.write(json.dumps(shadowed, sort_keys=True) + "\n")
+        return 0 if shadowed.get("started") else 75
     if args.verb == "worker":
         asyncio.run(run_worker(args.target_host, args.namespace, args.task_queue))
         return 0

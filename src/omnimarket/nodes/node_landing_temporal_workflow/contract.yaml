@@ -15,6 +15,10 @@ description: >-
   command at most once per action (an intent mark before it, a done mark after), so a pass whose worker dies is taken
   up by the next worker and no merge runs twice. The workflow body orders the steps; it holds no landing logic. While
   act_enabled is false or act_argv is empty the pass only decides.
+
+  The landing shadow is a second workflow of this node: at least six ticks over one recorded snapshot, each tick the
+  shadow decision (the bus tick node's decider) compared with the live decide function, and a report of how many
+  decisions match and each one that differs. It has no act step and acts on nothing.
 input_model:
   name: ModelLandingPassActGuardRequest
   module: omnimarket.nodes.node_landing_temporal_workflow.models.model_landing_temporal
@@ -45,6 +49,10 @@ handler_routing:
       handler:
         name: HandlerLandingPassActGuard
         module: omnimarket.nodes.node_landing_temporal_workflow.handlers.handler_landing_pass_act_guard
+    - operation: shadow_compare
+      handler:
+        name: HandlerLandingShadowCompare
+        module: omnimarket.nodes.node_landing_temporal_workflow.handlers.handler_landing_shadow_compare
 # The decide step's bus traffic is the bus tick node's own (its contract declares the topics); this node publishes none.
 event_bus:
   subscribe_topics: []
