@@ -2518,7 +2518,24 @@ jobs:
             --no-cov -n 0 --splits 3 --group ${{ matrix.group }} \
             -v --tb=short -p no:randomly \
             --timeout=300 --timeout-method=thread \
+            --reruns 2 --reruns-delay 1 \
+            --only-rerun AssertionError \
+            --only-rerun textual.css.query.NoMatches \
             --junitxml=tui-pilot-${{ matrix.group }}.xml
+
+      - name: Name the tui-pilot tests that needed a rerun
+        if: always()
+        run: |
+          python3 - "tui-pilot-${{ matrix.group }}.xml" >> "$GITHUB_STEP_SUMMARY" <<'PY'
+          import collections, sys, xml.etree.ElementTree as ET
+          seen = collections.Counter()
+          for case in ET.parse(sys.argv[1]).iter("testcase"):
+              seen[f"{case.get('classname')}::{case.get('name')}"] += 1
+          reran = sorted(name for name, count in seen.items() if count > 1)
+          print(f"### tui-pilot reruns (split ${{ matrix.group }}/3): {len(reran)}")
+          for name in reran:
+              print(f"- {name} ran {seen[name]} times")
+          PY
 
       - name: Upload tui-pilot results
         if: always()

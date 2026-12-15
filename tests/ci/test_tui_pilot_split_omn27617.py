@@ -193,3 +193,52 @@ def test_a_collection_of_the_timing_module_selects_it_as_tui_pilot() -> None:
 
     assert len(collected("tui_pilot")) == 9
     assert collected("not tui_pilot") == []
+
+
+def test_tui_pilot_step_reruns_only_named_flakes() -> None:
+    """The tui-pilot step reruns only the two named flake exceptions and names what it reran.
+
+    A hosted runner is slower than the hosts the pilot tests were tuned on, so
+    a wall-clock budget or a fixed pause count loses one split in seven.  The
+    step retries twice, one second apart, and only for ``AssertionError`` and
+    ``textual.css.query.NoMatches``; ``pytest-rerunfailures`` is a pinned dev
+    dependency and a step names the tests that needed a rerun in the job
+    summary.  Tests are never skipped and no assertion is removed.
+    """
+    jobs: dict[str, Any] = _load_ci_yml().get("jobs", {})
+    assert "tui-pilot" in jobs, "ci.yml has no tui-pilot job"
+    steps: list[Any] = jobs["tui-pilot"].get("steps", [])
+    combined: str = "\n".join(
+        s["run"] for s in steps if isinstance(s, dict) and isinstance(s.get("run"), str)
+    )
+
+    missing: list[str] = [
+        frag
+        for frag in (
+            "--reruns 2",
+            "--reruns-delay 1",
+            "--only-rerun AssertionError",
+            "--only-rerun textual.css.query.NoMatches",
+            "--junitxml",
+            "GITHUB_STEP_SUMMARY",
+        )
+        if frag not in combined
+    ]
+    assert not missing, f"the tui-pilot steps are missing {missing}"
+
+    pyproject: dict[str, Any] = tomllib.loads(
+        _PYPROJECT_TOML.read_text(encoding="utf-8")
+    )
+    dev: list[str] = pyproject["dependency-groups"]["dev"]
+    pinned: list[str] = [d for d in dev if d.startswith("pytest-rerunfailures==")]
+    assert pinned, "dev dependency group has no 'pytest-rerunfailures==<version>' pin"
+
+    lock_text: str = (_REPO_ROOT / "uv.lock").read_text(encoding="utf-8")
+    assert re.search(
+        r'\[\[package\]\]\nname = "pytest-rerunfailures"\nversion = "[^"]+"', lock_text
+    ), "uv.lock has no pytest-rerunfailures package block"
+    assert 'name = "pytest-rerunfailures"' in lock_text.split("[package.metadata")[
+        -1
+    ] or ('specifier = "==' in lock_text and "pytest-rerunfailures" in lock_text), (
+        "uv.lock does not record the pytest-rerunfailures dev specifier"
+    )

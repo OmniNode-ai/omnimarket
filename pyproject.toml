@@ -2392,6 +2392,7 @@ dev = [
     "types-jsonschema>=4.25.1.20251222",
     # OMN-24901: node_prove_running_workflow defines a Temporal workflow; strict mypy and its tests need the SDK.
     "temporalio>=1.35.0,<2.0.0",
+    "pytest-rerunfailures==16.7",
 ]
 
 [tool.coverage.run]

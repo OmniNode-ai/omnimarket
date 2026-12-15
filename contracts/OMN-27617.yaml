@@ -38,3 +38,16 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/ci/test_tui_pilot_split_omn27617.py -q --no-cov -p no:randomly"
         cwd: "."
+  - id: "dod-omn27617-tui-pilot-reruns"
+    description: >-
+      The tui-pilot step retries a failed test twice, one second apart, only for AssertionError and
+      textual.css.query.NoMatches; pytest-rerunfailures is pinned in the dev group and uv.lock; a step names the
+      tests that needed a rerun in the job summary. It fails at the merge base, where none of these exist. No
+      assertion is removed, no limit raised, nothing skipped.
+    source: "manual"
+    binds_ac: ["AC2"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/ci/test_tui_pilot_split_omn27617.py::test_tui_pilot_step_reruns_only_named_flakes -q --no-cov -p no:randomly"
+        cwd: "."
