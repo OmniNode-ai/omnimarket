@@ -224,6 +224,7 @@ def _stand_in_onex() -> click.Group:
 
 
 _TABS = ("config", "model", "delegation", "dashboard")
+_REFRESH_ATTR = "load_selection"
 
 
 class _Counting(HandlerOnexCommand):
@@ -289,7 +290,7 @@ async def _open_held(name: str) -> list[str]:
             events.append("refresh_done")
             return result
 
-        cli_tui.OnexTui.load_selection = held  # type: ignore[method-assign]
+        setattr(cli_tui.OnexTui, _REFRESH_ATTR, held)
         try:
             await _type(pilot, f"/{name}")
             await pilot.press("enter")
@@ -307,7 +308,7 @@ async def _open_held(name: str) -> list[str]:
                 assert time.monotonic() - guard < 60, "the refresh never finished"
                 await pilot.pause(0.02)
         finally:
-            cli_tui.OnexTui.load_selection = original  # type: ignore[method-assign]
+            setattr(cli_tui.OnexTui, _REFRESH_ATTR, original)
     return events
 
 
