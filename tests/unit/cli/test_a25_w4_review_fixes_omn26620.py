@@ -149,7 +149,9 @@ def _apply_with_uv_failing(
     home: Path, monkeypatch: pytest.MonkeyPatch, still_installed: str | None
 ) -> str:
     handler = _handler(home)
-    monkeypatch.setattr(handler, "_uv", lambda: "/usr/bin/uv")
+    # A uv that cannot start, so no real uv runs here (the handler starts uv with Popen).
+    missing_uv = str(home / "no-such-uv")
+    monkeypatch.setattr(handler, "_uv", lambda: missing_uv)
     monkeypatch.setattr(handler, "_added_requirements", lambda: [])
     monkeypatch.setattr(handler, "_dashboard_running", lambda: False)
     monkeypatch.setattr(handler, "_uv_dirs", lambda: {})

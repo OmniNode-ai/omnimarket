@@ -59,10 +59,10 @@ descriptor:
 inputs:
   operation:
     type: str
-    description: "create (default), read, comment, transition, clear_project, repair_project or list_open"
+    description: "create (default), read, comment, transition, clear_project, repair_project, list_open or append_criteria"
     required: false
     default: "create"
-    allowed_values: ["create", "read", "comment", "transition", "clear_project", "repair_project", "list_open"]
+    allowed_values: ["create", "read", "comment", "transition", "clear_project", "repair_project", "list_open", "append_criteria"]
   title:
     type: str
     description: "Ticket title (create)"
@@ -103,6 +103,14 @@ inputs:
   project:
     type: str
     description: "REFUSED on a create when non-empty: new tickets are created in the Backlog with no project (operator ruling 2026-09-30T14:30:05Z, OMN-17427); list_open takes the project id whose open tickets it lists"
+    required: false
+  criterion_label:
+    type: str
+    description: "Criterion label such as AC3 (append_criteria)"
+    required: false
+  criterion_line:
+    type: str
+    description: "One criterion line appended exactly as given, '- [ ] AC3: text -- falsifier: text' (append_criteria)"
     required: false
   day:
     type: str

@@ -131,11 +131,13 @@ def _replay(causes: list[dict[str, str]], ticks: int) -> list[ModelLandingDecisi
 def test_failing_control_without_the_named_cause_every_nothing_to_fix_gets_a_new_worker() -> (
     None
 ):
-    """The controller as it ran from 12:15Z: a worker, its nothing_to_fix, the next worker."""
+    """From 12:15Z the controller sent a worker, took its nothing_to_fix, then sent the next worker.
+
+    Superseded by the blocked-head hold: that result now holds the head, so one worker and no more.
+    """
     decisions = _replay(causes=[], ticks=4)
     sent = [len(_dispatches(d)) for d in decisions]
-    assert sent[0] == 1
-    assert sum(sent) >= 2, sent
+    assert sent == [1, 0, 0, 0]
 
 
 @pytest.mark.unit

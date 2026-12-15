@@ -15,6 +15,7 @@ lane, retried the same way. A request that does not write delivers nothing and k
 from __future__ import annotations
 
 import re
+import threading
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -39,8 +40,10 @@ from omnimarket.nodes.node_lab_alarm_deliver_effect.overlay import (
 )
 from omnimarket.nodes.node_lab_alarm_deliver_effect.protocols import (
     LedgerAppendError,
+    LedgerReadError,
     ProtocolAlarmChannel,
     ProtocolAlarmLedger,
+    ProtocolAlarmLedgerReader,
     ProtocolDeliveryStateStore,
 )
 
@@ -143,14 +146,26 @@ class HandlerLabAlarmDeliver:
         ledger: ProtocolAlarmLedger,
         state: ProtocolDeliveryStateStore,
         clock: Callable[[], datetime],
+        ledger_reader: ProtocolAlarmLedgerReader | None = None,
     ) -> None:
         self._overlay = overlay
+        # The ledger is the episode memory of last resort: a FRICTION row of the same class, condition and
+        # subject inside the dedupe window is never appended again, whatever the state store holds.
+        self._ledger_reader = ledger_reader
+        # One request at a time per process: the state read-modify-write and the read-then-append are one step.
+        self._lock = threading.Lock()
         self._channel = channel
         self._ledger = ledger
         self._state = state
         self._clock = clock
 
     def handle(
+        self, request: ModelLabAlarmDeliveryRequest
+    ) -> ModelLabAlarmDeliveryResult:
+        with self._lock:
+            return self._handle(request)
+
+    def _handle(
         self, request: ModelLabAlarmDeliveryRequest
     ) -> ModelLabAlarmDeliveryResult:
         if not request.write:
@@ -372,9 +387,27 @@ class HandlerLabAlarmDeliver:
         self, key: str, entry: Mapping[str, str], now: datetime
     ) -> tuple[EnumDeliveryStep, str, str]:
         settings = self._overlay.ledger
-        request_id = str(
-            uuid5(UUID(settings.request_namespace), f"{key}|{entry['raised_at']}")
-        )
+        # One id per subject per dedupe-window bucket, not per raise: two processes that both read an empty
+        # window still send the same id, and the ledger answers the second one duplicate.
+        raised = datetime.strptime(entry["raised_at"], _STAMP).replace(tzinfo=UTC)
+        bucket = int(raised.timestamp()) // (settings.dedupe_window_minutes * 60)
+        request_id = str(uuid5(UUID(settings.request_namespace), f"{key}|{bucket}"))
+        if self._ledger_reader is not None:
+            try:
+                present = self._ledger_reader.has_friction_since(
+                    friction_class=settings.friction_class,
+                    condition=_cell(entry["condition"]),
+                    subject=_cell(entry["subject"]),
+                    since=now - timedelta(minutes=settings.dedupe_window_minutes),
+                )
+            except LedgerReadError as exc:
+                return (
+                    EnumDeliveryStep.FAILED,
+                    request_id,
+                    f"ledger-read: {str(exc)[:_FAILURE_LIMIT]}",
+                )
+            if present:
+                return EnumDeliveryStep.SUPPRESSED, request_id, ""
         row = render_ledger_row(
             condition=entry["condition"],
             subject=entry["subject"],

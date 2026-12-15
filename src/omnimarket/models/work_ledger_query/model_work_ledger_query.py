@@ -23,13 +23,15 @@ from omnimarket.models.work_ledger_query.model_work_ledger_latest import (
     ModelWorkLedgerLatestEntry,
 )
 from omnimarket.models.work_ledger_query.model_work_ledger_refusal import (
+    ModelWorkLedgerFullReadRefusal,
     ModelWorkLedgerRefusal,
+    ModelWorkLedgerRowBoundRefusal,
     ModelWorkLedgerStateRefusal,
 )
 
 _LANE = r"^[A-Za-z0-9][A-Za-z0-9_.:-]*$"
 _TICKET = r"^OMN-\d+$"
-_PR = r"^[A-Za-z0-9_.-]+#\d+$"
+_PR = r"^[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)?#\d+$"
 
 
 class EnumWorkLedgerQueryKind(StrEnum):
@@ -352,7 +354,10 @@ class ModelWorkLedgerQueryResult(BaseModel):
     # A direct ruling lookup whose table or index is missing refuses with ``missing_state`` (OMN-18645).
     refusal: (
         Annotated[
-            ModelWorkLedgerRefusal | ModelWorkLedgerStateRefusal,
+            ModelWorkLedgerRefusal
+            | ModelWorkLedgerStateRefusal
+            | ModelWorkLedgerFullReadRefusal
+            | ModelWorkLedgerRowBoundRefusal,
             Field(discriminator="code"),
         ]
         | None

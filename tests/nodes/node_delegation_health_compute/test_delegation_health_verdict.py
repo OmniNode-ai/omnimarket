@@ -39,7 +39,10 @@ Verdict = EnumDelegationHealthVerdict
 
 
 def recorded() -> dict[str, Any]:
-    return dict(json.loads(FIXTURE.read_text())["request"])
+    payload = dict(json.loads(FIXTURE.read_text())["request"])
+    # The caller names the ruled local model it read from the store; the recording's own rung is that model here.
+    payload["required_local_model"] = "Qwen3.8-27B"
+    return payload
 
 
 def run(
@@ -295,7 +298,10 @@ def test_not_judged_expected_rungs_with_no_lanes_running() -> None:
     payload["outcomes"]["causes"] = []
     verdict = run(payload)
     assert verdict.verdict is Verdict.OK
-    assert verdict.not_judged == ("expected rungs: no lanes running",)
+    assert verdict.not_judged == (
+        "agent calls: the caller read no hook events",
+        "expected rungs: no lanes running",
+    )
 
 
 def test_rung_findings_pin_only_and_harness_use_the_shared_evidence() -> None:

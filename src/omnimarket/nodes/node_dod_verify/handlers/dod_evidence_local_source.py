@@ -98,6 +98,7 @@ _STATE_CACHE: dict[tuple[str, float], dict[str, Any]] = {}
 # PR the gateway cannot read costs one timeout, not one per item.
 _SCM_CACHE: dict[tuple[str, int], dict[str, Any] | None] = {}
 
+_REGISTRY_OWNER = "OmniNode-ai"
 _ORIGIN_URL_RE = re.compile(r"[:/]([\w.-]+)/([\w.-]+?)(?:\.git)?/?$")
 
 
@@ -730,6 +731,29 @@ class DodEvidenceLocalSource:
             if repo is not None and canonical_clone(repo) == clone:
                 found.append(repo)
         return found
+
+    def registry_repositories(self) -> list[str] | None:
+        """``owner/name`` of every repository in the PR watcher's registry list
+        (its ``repos`` table), sorted, whether or not this process holds a clone.
+
+        The watcher's list is the registry of product repositories the runtime
+        is told about; a clone under ``$OMNI_HOME`` is only what one image
+        happens to carry. ``None`` when the watcher state is unreadable.
+        """
+        state = self._state()
+        repos = state.get("repos") if isinstance(state, dict) else None
+        if not isinstance(repos, dict) or not repos:
+            return None
+        return sorted(
+            f"{_REGISTRY_OWNER}/{name}"
+            for name in repos
+            if isinstance(name, str) and name and name != _GOVERNANCE_REPO_NAME
+        )
+
+    def default_branch_name(self, repo: str) -> str:
+        """The default branch of ``repo`` per the watcher's registry list, else the
+        clone's ``origin/HEAD``; ``""`` when neither names one."""
+        return self._default_branch(repo)
 
     def default_branch_contract(
         self, repo: str, ticket_id: str

@@ -453,6 +453,7 @@ _AC3_DECLARABLE_EXPOSURES = frozenset(
         # `latest_projection_updated_at` from its first commit.
         "node_projection_delegation::delegation_events#2",
         "node_projection_delegation::projection_delegation_daily#12",
+        "node_projection_delegation::projection_delegation_quality_weekly#13",
         # OMN-25104: done_items declares `cursor_column: ticket`, its primary
         # key, from its first commit.
         "node_projection_done_items::done_items#0",
@@ -464,6 +465,9 @@ _AC3_DECLARABLE_EXPOSURES = frozenset(
         # from their first commit.
         "node_projection_lane_work::lane_work_workflow#0",
         "node_projection_lane_work::lane_work_workflow#1",
+        # OMN-24286: the experiment-results exposure declares
+        # `cursor_column: projection_cursor` from its first commit.
+        "node_projection_experiment_result::experiment_arm_results#0",
     }
 )
 # 65 as of OMN-18769: runner_fleet_liveness (OMN-18768) and lab_lane_health
@@ -509,7 +513,12 @@ _AC3_DECLARABLE_EXPOSURES = frozenset(
 # 88 as of OMN-26708: the two lane-work exposures declare `cursor_column:
 # workflow_id`, their primary key, in the same change as the exposures, so the
 # measured backlog is unmoved.
-_AC3_TOTAL_EXPOSURES = 88
+# 89 as of OMN-24286: experiment_arm_results declares its cursor in the same
+# change as the exposure, so the measured backlog is unmoved.
+# 90 as of OMN-26623: delegation.quality-weekly.v1 declares cursor_column
+# latest_projection_updated_at in its first commit, so it joins the DECLARED side
+# and never enters the baseline; the measured gap is unchanged at 54.
+_AC3_TOTAL_EXPOSURES = 90
 _AC3_MEASURED_GAP = 54
 
 

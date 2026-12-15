@@ -12,6 +12,8 @@ bus_lane: dev
 workspace_root: $OMNIBASE_PATH
 advertisement_max_age_seconds: 120
 snapshot_max_age_seconds: 180
+# open_claims_last_good_max_age_seconds: how long the last good open claims stand in for a timed-out open-claims read (default 900), counted from when they were read.
+open_claims_last_good_max_age_seconds: 900
 cores_per_lane: 2
 engines:
   - claude_opus

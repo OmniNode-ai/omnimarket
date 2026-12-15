@@ -31,6 +31,7 @@ from omnimarket.delegated_test_loop.lab_run_bus import (
     ProtocolFocusedRunHandler,
     ProtocolLabRunBus,
 )
+from omnimarket.handlers.bus_binding import environment_login
 from omnimarket.handlers.bus_connect.errors import LabRunBusError as LabRunBusError
 from omnimarket.handlers.bus_connect.open_kafka import open_kafka_bus
 from omnimarket.handlers.bus_connect.policy import (
@@ -53,16 +54,12 @@ def bound_lane_principal() -> str:
     Valid only inside ``open_lab_run_bus(bus="kafka", ...)``, which binds the
     lane transport for the life of the connection.
     """
-    from omnibase_infra.event_bus.lane_client_transport_binding import (
-        bound_lane_client_transport,
-    )
-
-    transport = bound_lane_client_transport()
-    if transport is None or not transport.sasl_username:
+    login = environment_login.named_login()
+    if not login:
         raise LabRunBusError(
             "this lane resolves no broker login: the writer identity is the broker principal"
         )
-    return transport.sasl_username
+    return login
 
 
 @contextlib.asynccontextmanager
@@ -115,16 +112,17 @@ async def open_lab_run_bus(
     # OMN-26027: each address starts inside the declared deadline, the lane's declared second
     # address is tried after it, and a failure is a typed BusConnectError (a LabRunBusError).
     policy = load_connect_policy(declared_in, lane_id)
-    async with open_kafka_bus(
-        bootstrap=bootstrap,
-        transport=transport,
-        fallbacks=load_broker_fallbacks(
-            declared_in, lane_id, policy.default_broker_fallbacks
-        ),
-        policy=policy,
-        make_bus=EventBusKafka.from_bootstrap,
-    ) as kafka:
-        yield kafka
+    with environment_login.environment_login_scope(transport is None):
+        async with open_kafka_bus(
+            bootstrap=bootstrap,
+            transport=transport,
+            fallbacks=load_broker_fallbacks(
+                declared_in, lane_id, policy.default_broker_fallbacks
+            ),
+            policy=policy,
+            make_bus=EventBusKafka.from_bootstrap,
+        ) as kafka:
+            yield kafka
 
 
 class LabRunBridge:

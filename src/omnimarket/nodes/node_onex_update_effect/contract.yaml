@@ -4,7 +4,8 @@
 #
 # `onex update`: updates the uv-installed customer package omninode-onex in place. It reads the installed version from
 # the tool environment and the latest release from the package index, shows what changes, runs uv tool install with
-# --no-build, checks the new onex starts and restarts a dashboard that was running. It never writes ~/.onex.
+# --no-build, checks the new onex starts and restarts a dashboard that was running. In ~/.onex it writes only install.log
+# (uv's lines and the package changes), never settings or login.
 name: node_onex_update_effect
 contract_name: node_onex_update_effect
 node_name: node_onex_update_effect
@@ -22,7 +23,7 @@ description: >
 handler:
   module: omnimarket.nodes.node_onex_update_effect.handlers.handler_onex_update
   class: HandlerOnexUpdate
-  input_model: omnimarket.nodes.node_onex_update_effect.models.model_onex_update.ModelOnexUpdateRequest
+  input_model: omnimarket.models.onex_update.ModelOnexUpdateRequest
   output_model: omnimarket.nodes.node_onex_update_effect.models.model_onex_update.ModelOnexUpdateResult
 
 handler_routing:
@@ -32,7 +33,7 @@ handler_routing:
       handler:
         name: HandlerOnexUpdate
         module: omnimarket.nodes.node_onex_update_effect.handlers.handler_onex_update
-      input_model: omnimarket.nodes.node_onex_update_effect.models.model_onex_update.ModelOnexUpdateRequest
+      input_model: omnimarket.models.onex_update.ModelOnexUpdateRequest
       output_model: omnimarket.nodes.node_onex_update_effect.models.model_onex_update.ModelOnexUpdateResult
 
 # Run on the customer's machine from `onex update`, never over the bus.
@@ -54,12 +55,26 @@ descriptor:
 
 input_model:
   name: ModelOnexUpdateRequest
-  module: omnimarket.nodes.node_onex_update_effect.models.model_onex_update
+  module: omnimarket.models.onex_update
   description: The index to read, an optional target version and wheel directory, and whether to install.
 output_model:
   name: ModelOnexUpdateResult
   module: omnimarket.nodes.node_onex_update_effect.models.model_onex_update
   description: The plan, whether it was installed and what happened to a running dashboard.
+
+env_dependencies:
+  TERM:
+    required: false
+    default: ""
+    description: "The terminal's kind. TERM=dumb cannot show a question, so onex update asks nothing there. Unset: a terminal is assumed when stdin and stdout are one."
+  CI:
+    required: false
+    default: ""
+    description: "Set by continuous-integration runners. When set, onex update shows no live progress line. Unset: live progress when stdout is a terminal."
+  NO_COLOR:
+    required: false
+    default: ""
+    description: "The no-colour convention. When set, onex update writes no colour. Unset: colour when the progress line is live."
 
 metadata:
   transport_type: http

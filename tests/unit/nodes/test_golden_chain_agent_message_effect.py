@@ -143,6 +143,8 @@ def test_a_node_with_no_declared_broker_answers_broker_not_declared(
     """The production binding, with an empty workspace: no overlay declares the node's broker."""
     monkeypatch.delenv("ONEX_EMIT_EFFECT_SPOOL_ONLY", raising=False)
     monkeypatch.delenv("KAFKA_BOOTSTRAP_SERVERS", raising=False)
+    # A runner that mounts the workspace config (lab hosts, CI) names the real overlay here; an empty workspace declares none.
+    monkeypatch.delenv("ONEX_WORKSPACE_CONFIG_ROOT", raising=False)
     monkeypatch.setenv("ONEX_EMIT_EFFECT_SPOOL_DIR", str(tmp_path / "spool"))
     monkeypatch.setenv("OMNIBASE_PATH", str(tmp_path / "empty-workspace"))
     monkeypatch.setenv("OMNI_HOME", str(tmp_path / "empty-workspace"))

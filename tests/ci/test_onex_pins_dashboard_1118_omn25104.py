@@ -47,4 +47,6 @@ def test_onex_ships_under_a_new_version_and_its_installer_matches() -> None:
     version = str(_project()["version"])
     assert Version(version) > LAST_RELEASE_WITH_DASHBOARD_1117, version
     installer = json.loads((PACKAGE / "installer.json").read_text(encoding="utf-8"))
-    assert installer["version"] == version, installer["version"]
+    # Amended 2026-12-08 (OMN-25070 amendment 6): the installer pins no version;
+    # it installs the package index's latest, so any release matches it.
+    assert "version" not in installer, installer

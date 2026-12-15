@@ -39,6 +39,8 @@ OBSERVED_RE = re.compile(r"(?<![\w-])observed=(.*?)(?=\s\|\s|$)")
 LAB_LINE_RE = re.compile(r"(?im)^\W*lab\b.*$")
 HEAD_RE = re.compile(r"\bhead=([0-9a-f]{7,40})(?![0-9A-Za-z])")
 STATUS_SOURCE = "status"
+# Workflows, actions and scripts under .github run inside CI, never on a host: their required checks are their proof.
+CI_ONLY_PREFIX = ".github/"
 
 # (installed revision, live head) -> (verdict, why): "yes" when the head is the revision or in its history, "no" when the
 # revision does not contain it, "unread" when it could not be read. The pure node takes the answers in the request.
@@ -53,12 +55,13 @@ def install_files(
     files: Iterable[str], repo: str, declaration: ModelInstallDeclaration
 ) -> tuple[str, ...]:
     """The changed files that change what runs on a host: a declared path (or the repository's own), no excluded
-    file, no prod path."""
+    file, no prod path, and nothing under .github/ (it runs in CI, not on a host)."""
     patterns = (*declaration.paths, *declaration.repo_paths.get(repo, ()))
     return tuple(
         name
         for name in files
-        if not match(name, declaration.excluded_paths)
+        if not name.startswith(CI_ONLY_PREFIX)
+        and not match(name, declaration.excluded_paths)
         and not match(name, declaration.prod_paths)
         and match(name, patterns)
     )

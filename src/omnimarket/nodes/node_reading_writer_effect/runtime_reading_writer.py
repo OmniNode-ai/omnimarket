@@ -45,6 +45,7 @@ from omnimarket.nodes.node_reading_writer_effect.adapters.ledger_adapters import
     LedgerRouteError,
     build_appender,
     build_row_source,
+    process_environment,
 )
 from omnimarket.nodes.node_reading_writer_effect.handlers.handler_reading_writer import (
     HandlerReadingWriter,
@@ -52,6 +53,10 @@ from omnimarket.nodes.node_reading_writer_effect.handlers.handler_reading_writer
 )
 from omnimarket.nodes.node_reading_writer_effect.handlers.handler_relation_map_reading import (
     HandlerRelationMapReading,
+)
+from omnimarket.nodes.node_reading_writer_effect.handlers.route_check import (
+    mis_wired_sources,
+    read_command_binary_absent,
 )
 from omnimarket.nodes.node_reading_writer_effect.handlers.schedule import (
     ReadingScheduler,
@@ -85,9 +90,15 @@ def _landing_source(overlay: ModelReadingOverlay) -> ProtocolLandingSource | Non
 
 def _run_window(arguments: argparse.Namespace, write: bool) -> int:
     overlay = load_overlay()
+    absent = read_command_binary_absent(overlay, process_environment())
+    if absent is not None:
+        sys.stderr.write(f"read-command-binary-absent:{absent}\n")
+        return 3
     source = build_row_source(overlay.ledger_read)
     appender = build_appender(overlay.ledger_append, overlay.publish.lane)
     now = datetime.now(UTC)
+    for finding in mis_wired_sources(overlay, source, now):
+        sys.stderr.write(f"{finding}\n")
     start = (
         _stamp_arg(arguments.window_start)
         if arguments.window_start
@@ -193,7 +204,11 @@ def _schedule(arguments: Sequence[str]) -> int:
         schedule=load_schedule(), overlay=load_overlay(), home=Path.home()
     )
     if args.verb == "check":
-        result = scheduler.check()
+        try:
+            row_source = build_row_source(scheduler.overlay.ledger_read)
+        except LedgerRouteError:
+            row_source = None  # the route's variables are the unit's, not this shell's
+        result = scheduler.check(source=row_source, now=datetime.now(UTC))
     elif args.verb == "install":
         if not args.workspace_root:
             raise ValueError("OMNI_HOME is not set and --workspace-root was not passed")

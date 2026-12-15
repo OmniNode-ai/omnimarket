@@ -1,0 +1,91 @@
+---
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# ONEX Node Contract - Delegation Bus Probe Trigger (OMN-26043)
+#
+# Operator ruling 2026-12-09T22:06:48Z: work moves onto the event bus so any machine that can serve a request picks it up. The
+# delegation chain canaries were CI jobs that called lab ports over HTTP from a runner. This node replaces that leg: on the
+# dev runtime's tick it publishes one ordinary delegation request on the bus; the delegation nodes of any capable host serve it
+# and node_delegation_bus_probe_judge_effect reads the terminal back into the board probe results projection.
+name: node_delegation_bus_probe_trigger_effect
+contract_name: node_delegation_bus_probe_trigger_effect
+node_name: node_delegation_bus_probe_trigger_effect
+contract_version: {major: 0, minor: 1, patch: 0}
+node_version: {major: 0, minor: 1, patch: 0}
+node_type: effect
+lifecycle: experimental
+runtime_profiles: [effects]
+
+description: >
+  EFFECT: on the runtime tick, once per probe_interval_seconds, publish one delegation request (the probe's fixed prompt) to
+  the delegation request topic. The request's correlation id encodes its issue time so the judge needs no stored state. No
+  host, port or model is named.
+
+handler:
+  module: omnimarket.nodes.node_delegation_bus_probe_trigger_effect.handlers.handler_delegation_bus_probe_trigger
+  class: HandlerDelegationBusProbeTrigger
+  input_model: omnibase_infra.runtime.models.model_runtime_tick.ModelRuntimeTick
+  output_model: omnimarket.models.delegation.wire.model_delegation_request.ModelDelegationRequest
+
+handler_routing:
+  routing_strategy: operation_match
+  handlers:
+    - operation: delegation_bus_probe.trigger
+      handler:
+        name: HandlerDelegationBusProbeTrigger
+        module: omnimarket.nodes.node_delegation_bus_probe_trigger_effect.handlers.handler_delegation_bus_probe_trigger
+      handler_module: omnimarket.nodes.node_delegation_bus_probe_trigger_effect.handlers.handler_delegation_bus_probe_trigger
+      event_model: omnibase_infra.runtime.models.model_runtime_tick.ModelRuntimeTick
+      event_type: platform.runtime-tick
+
+input_model:
+  name: ModelRuntimeTick
+  module: omnibase_infra.runtime.models.model_runtime_tick
+  description: The runtime scheduler's tick.
+output_model:
+  name: ModelDelegationRequest
+  module: omnimarket.models.delegation.wire.model_delegation_request
+  description: The delegation request the probe publishes.
+
+descriptor:
+  node_archetype: effect
+  purity: impure
+  idempotent: true
+  timeout_ms: 5000
+  runtime_profiles: [effects]
+  side_effects: [bus-publish]
+
+probe_schedule:
+  probe_interval_seconds: 900
+  task_type: document
+  prompt: "Reply with exactly the word: pong"
+
+input_subscriptions:
+  - topic: "onex.intent.platform.runtime-tick.v1"
+    operation: "delegation_bus_probe.trigger"
+
+terminal_event: onex.cmd.omnibase-infra.delegation-request.v1
+
+event_bus:
+  subscribe_topics:
+    - "onex.intent.platform.runtime-tick.v1"
+  publish_topics:
+    - "onex.cmd.omnibase-infra.delegation-request.v1"
+
+dod_evidence:
+  PYTEST:
+    description: "the tick publishes one delegation request per interval and is throttled between"
+    command: "uv run pytest tests/test_delegation_bus_probe.py -q"
+    pass_criteria: "all trigger, judge and wiring tests pass"
+
+broker_acl_grants:
+  - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnibase-infra.delegation-request.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnibase-infra.delegation-request.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.intent.platform.runtime-tick.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.intent.platform.runtime-tick.v1, operation: DESCRIBE}
+
+metadata:
+  ticket: OMN-26043
+  transport_type: kafka

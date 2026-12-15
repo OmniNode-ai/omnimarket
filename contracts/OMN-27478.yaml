@@ -1,0 +1,46 @@
+schema_version: 1.0.0
+ticket_id: OMN-27478
+title: "The fill's empty-queue branch derives queue lines from live sources"
+summary: "A queue backfill compute node and an append effect node derive typed queue lines from beta readiness reds, sprint tickets, unmechanized rulings and repeated exception classes when the fill finds its queue empty, and print TICKET-FEED-UNREAD or SOURCE-UNREAD instead of QUEUE-EMPTY when a source is unread. It delivers no acceptance criterion of the ticket (delivers is empty; the test item names AC1 only because the hook requires a listed label): AC1 needs a CORRECTION row linking a wired mechanism, written after the fill calls this node."
+delivers: []
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn27478-queue-backfill
+    statement: A resolved, wired mechanism enforces the ruling that the queue never waits on the orchestrator writing lines.
+    acceptance:
+      - id: AC1
+        statement: "AC1: a resolved, wired mechanism enforces RULING 2026-12-12T16:58:31Z lane=orchestrator-31d9-swarm, linked to it by a CORRECTION row carrying mechanism=<repo path> -- falsifier: `python3 plugins/omni/skills/queue-status/scripts/ruling_mechanisms.py` no longer lists 2026-12-12T16:58:31Z as unmechanized"
+evidence_requirements:
+  - kind: tests
+    description: The backfill compute and effect tests pass at the pushed head.
+    command: uv run --frozen pytest tests/test_queue_backfill_compute.py tests/test_queue_backfill_effect.py -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn27478-backfill-tests
+    description: 'The tests read the recorded ruling mechanism JSON, the snapshot failure and a live CLAIM: an unread ticket feed prints TICKET-FEED-UNREAD and never QUEUE-EMPTY, a ticket a live CLAIM holds is skipped, and an emptied queue file receives at least ten valid four-cell lines.'
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/test_queue_backfill_compute.py tests/test_queue_backfill_effect.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn27478-integration-proof
+    description: On a lab host, at the pushed sha, the backfill tests run through the lab work unit. It binds no acceptance criterion; the Lab line of the PR carries the reading of the effect run against an emptied queue file.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27478 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/test_queue_backfill_compute.py tests/test_queue_backfill_effect.py -q --no-cov -n 0 -p no:randomly
+  - id: dod-omn27478-trigger-declared
+    description: Each queue backfill node declares a trigger the trigger declaration check accepts, so the check reports no refusal for either node.
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/contracts/test_queue_backfill_nodes_declare_triggers_omn27478.py -q --no-cov -n 0 -p no:randomly
+        cwd: .

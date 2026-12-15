@@ -190,13 +190,13 @@ def test_missing_bus_config_names_its_fix(monkeypatch):
     [
         ("read", ["OMN-20570"], 60.0),
         ("comment", ["OMN-20570", "--body", "x"], 60.0),
-        ("transition", ["OMN-20570", "--state", "Done"], 330.0),
+        ("transition", ["OMN-20570", "--state", "Done"], 570.0),
     ],
 )
 def test_default_wait_covers_the_done_gate_verifier_run(
     monkeypatch, operation, args, expected
 ):
-    """A Done transition runs a verifier of up to 300 s; the default wait outlasts it."""
+    """A Done transition runs a verifier of up to 540 s (done_write_verify_seconds, OMN-26927); the default wait outlasts it."""
     waits: list[float] = []
 
     class Caller:

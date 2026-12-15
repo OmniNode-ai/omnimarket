@@ -55,6 +55,7 @@ from omnimarket.nodes.node_lab_alarm_deliver_effect.handlers.handler_lab_alarm_d
     HandlerLabAlarmDeliver,
 )
 from omnimarket.nodes.node_lab_alarm_deliver_effect.overlay import ModelDeliveryOverlay
+from omnimarket.nodes.node_lab_alarm_deliver_effect.protocols import LedgerAppendError
 
 pytestmark = pytest.mark.unit
 
@@ -374,6 +375,38 @@ def test_alarm_digest_send_with_no_slack_timestamp_is_scored_failed_with_a_reaso
     sent = rig.digest.handle(ModelAlarmDigestCommand(correlation_id="d2"))
     assert sent.outcome is EnumAlarmDigestOutcome.SENT
     assert len(rig.channel.posts) == 1
+
+
+def test_alarm_digest_second_run_the_same_day_is_not_refused_by_the_ledger_as_a_request_id_collision() -> (
+    None
+):
+    """Recorded on h053: ``status-row: ledger refused: request id ... already belongs to different rows or principal``.
+
+    The status row's request id is keyed on the day while the row carried the run's own stamp, so a second run the same
+    day sent different rows under one id and the ledger refused it, exiting the unit 2.
+    """
+    rig = _Rig()
+    seen: dict[str, str] = {}
+    inner = rig.ledger
+
+    class _StrictLedger:
+        def append(self, *, request_id: str, row: str) -> str:
+            if seen.setdefault(request_id, row) != row:
+                raise LedgerAppendError(
+                    f"request id {request_id} already belongs to different rows or principal"
+                )
+            return inner.append(request_id=request_id, row=row)
+
+    digest: Any = rig.digest
+    digest._ledger = _StrictLedger()
+    rig.clock.now = datetime(2026, 11, 17, 0, 5, tzinfo=UTC)
+    first = rig.digest.handle(ModelAlarmDigestCommand(correlation_id="s1"))
+    rig.clock.now = datetime(2026, 11, 17, 7, 31, tzinfo=UTC)
+    second = rig.digest.handle(ModelAlarmDigestCommand(correlation_id="s2"))
+    assert first.status_row != "failed"
+    assert second.status_row != "failed"
+    assert second.outcome is not EnumAlarmDigestOutcome.FAILED
+    assert first.status_request_id == second.status_request_id
 
 
 def test_alarm_digest_probe_sends_nothing_and_keeps_nothing() -> None:

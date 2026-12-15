@@ -12,6 +12,11 @@ requirements:
     acceptance:
       - id: AC1
         statement: 'AC1: the prefix-hash movement cases pass and the different-hash, short-hash and different-release cases still read DID_NOT_MOVE -- falsifier: uv run --frozen pytest tests/test_host_reconcile_compute.py -q --no-cov -n 0 -p no:randomly -k versions_match_abbreviated_hash'
+  - id: req-omn19998-lab-proof-record
+    statement: A Lab proof record the writer emits for a head is accepted by the parser at that head, and prose Lab bodies and hand-edited records are refused.
+    acceptance:
+      - id: AC2
+        statement: 'AC2: the writer output for a head is accepted at that head; the five prose Lab bodies, a renamed field, a short head, a missing host and a FAIL status are refused -- falsifier: uv run --frozen pytest tests/test_lab_proof_record.py -q --no-cov -n 0 -p no:randomly'
   - id: req-omn19998-tui-debug-drawer
     statement: The onex setup screen shows a running delegation's steps, the status line and the receipt attempts in a debug drawer opened by F2 or /debug.
     acceptance:
@@ -184,6 +189,11 @@ requirements:
     statement: The delegated model on the in-process delegate path and the setup screen is offered read-only list_dir and read_file tools rooted at the folder onex runs from, so a request to read a file in that folder is answered from the file.
   - id: req-omn19998-scheduled-templates-never-sync-canonical-venv
     statement: The retention launchd and systemd templates run uv with --no-sync against the canonical clone, so a daily retention tick no longer rewrites omnibase_core under the landing controller's goal-rule loader.
+  - id: req-omn19998-landing-tick-bus-lease
+    statement: One landing tick is served from a bus request by whichever host takes the tick's lease, and reads and writes the controller state as records on the bus.
+    acceptance:
+      - id: AC2
+        statement: 'AC2: of two hosts that read one request exactly one serves the tick and the other writes nothing; a tick whose host died is retaken after its lease deadline and not before; the next tick on another host decides from the state the first recorded on the bus; a holder past its deadline cannot record state over the tick that replaced it -- falsifier: uv run --frozen pytest tests/nodes/node_pr_landing_bus_tick_effect -q --no-cov -n 0 -p no:randomly -m "not kafka"'
 evidence_requirements:
   - kind: tests
     description: The apply creates the externally consumed publish topics of a contract, including the tenant key revoke completed topic.
@@ -1921,6 +1931,22 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_host_installer_registry_units/test_start_check_never_syncs_canonical_venv.py -q --no-cov -n 0 -p no:randomly
         cwd: .
+  - id: dod-omn19998-lab-proof-record
+    description: The writer's own output for a head is accepted by the parser; the five prose Lab bodies deferred at tick 13230, a record with a missing, renamed or short-head field, and a FAIL status are refused; the writer refuses each missing field. The record is core's ModelDodReceipt carrying host, known_good and known_bad. The live post and read-back are on the pull request's Lab comment.
+    source: manual
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/test_lab_proof_record.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn19998-lab-proof-record-integration-proof
+    description: "On a lab host, the lab proof record node writes a record for the checked-out head and its own parser accepts it at that head, through the node's command line at the pinned omnibase_core. Hosted CI places nothing on a lab host, so only the local Done gate runs this unbound check. It fails when the writer's output does not carry the head it was given."
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: 'uv run onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-19998 -- bash -c ''H=$(git rev-parse HEAD); uv run --frozen python -m omnimarket.nodes.node_lab_proof_record_compute write --lane dod-integration-proof-19998 --ticket OMN-19998 --head "$H" --host lab --command "write then check" --observed "record written" --known-good "writer output accepted at its head" --known-bad "another head refused" | uv run --frozen python -m omnimarket.nodes.node_lab_proof_record_compute check --head "$H"'''
+        cwd: .
   - id: dod-omn19998-scheduled-templates-no-canonical-sync
     description: The retention plist and service templates run uv with --no-sync. With the template change reverted the three template cases fail; the positive control and the detector control pass either way. The lab line on the pull request carries the host and sha. This scoped proof does not assert the controller timer criteria or the identity of the live writer.
     source: manual
@@ -1944,4 +1970,20 @@ dod_evidence:
     checks:
       - check_type: command
         check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-19998-reaper --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lab_stack_reaper_effect/test_lab_stack_reaper_effect.py -q --no-cov
+        cwd: .
+  - id: dod-omn19998-landing-tick-bus-lease
+    description: Runs two or more hosts of node_pr_landing_bus_tick_effect against one topic log and no file. One request is served by exactly one host; two hosts that read one lease table get one lease; a tick whose host died is retaken after its deadline and not before; the next tick on another host decides from the state record the first wrote; a holder past its deadline and a lease topic past its retention never write state under a reused or replaced epoch. With the node absent the three files fail at collection. This scoped proof asserts the lease and the bus-held state of the new tick, not the launchd controller's lock or its G-ACT gate.
+    source: manual
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_pr_landing_bus_tick_effect -q --no-cov -n 0 -p no:randomly -m 'not kafka'
+        cwd: .
+  - id: dod-omn19998-landing-tick-bus-lease-lab-proof
+    description: Run the landing bus tick tests on a lab host at the pushed head, the two-hosts-on-one-broker case included (it starts its own scratch broker). Hosted CI cannot reach the lab, so only the local Done gate runs this unbound check.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-19998-landbus --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_pr_landing_bus_tick_effect -q --no-cov
         cwd: .

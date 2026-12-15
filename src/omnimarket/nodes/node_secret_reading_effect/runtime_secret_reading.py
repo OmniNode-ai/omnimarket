@@ -154,10 +154,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         if arguments and arguments[0] == "schedule":
             return _schedule(arguments[1:])
         parser = argparse.ArgumentParser(prog=NODE_NAME, description=__doc__)
-        parser.add_argument("verb", choices=("read", "probe"))
+        parser.add_argument("verb", choices=("read", "probe", "overlay-check"))
         parser.add_argument("--consumer", action="append")
         parser.add_argument("--correlation-id")
         args = parser.parse_args(arguments)
+        if args.verb == "overlay-check":
+            # The installer's start check: the overlay loads; no key is read and nothing is written.
+            load_overlay()
+            sys.stdout.write("PROBE ok\n")
+            return 0
         return _run(args, write=args.verb == "read")
     except (NodeOverlayError, LedgerRouteError, ValidationError, ValueError) as exc:
         sys.stderr.write(f"INDETERMINATE {type(exc).__name__}: {exc}\n")

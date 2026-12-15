@@ -80,6 +80,9 @@ from omnimarket.models.secret_store.model_secret_resolution_error import (
     SecretResolutionError,
 )
 from omnimarket.nodes.contract_topics import contract_secret_ref
+from omnimarket.nodes.node_create_ticket.handlers.core_ticket_criteria import (
+    insert_criterion,
+)
 from omnimarket.nodes.node_create_ticket.handlers.core_ticket_draft import (
     DraftIssueCreateRefusedError,
     DraftTicketCreate,
@@ -849,6 +852,8 @@ class HandlerCreateTicket:
             return self._list_open(request)
         if request.operation is EnumTicketOperation.TRANSITION:
             return self._transition(request)
+        if request.operation is EnumTicketOperation.APPEND_CRITERIA:
+            return self._append_criteria(request)
         if request.operation in (
             EnumTicketOperation.CLEAR_PROJECT,
             EnumTicketOperation.REPAIR_PROJECT,
@@ -914,6 +919,68 @@ class HandlerCreateTicket:
             ticket_status=new_state,
             guard_path=decision.guard_path,
         )
+
+    def _append_criteria(
+        self, request: ModelCreateTicketRequest
+    ) -> ModelCreateTicketResult:
+        """Append one labelled criterion line under the criteria section (OMN-26918).
+
+        Idempotent when label and line are present; refuses a label that exists
+        with different text; no existing line is rewritten.
+        """
+        ticket_id = str(request.ticket_id)
+        line = request.criterion_line
+        tracker = self._get_tracker()
+
+        async def _get() -> Any:
+            try:
+                return await tracker.get_issue(ticket_id)
+            finally:
+                await tracker.close()
+
+        current = str(_run_coroutine(_get).description or "")
+        status, updated = insert_criterion(current, request.criterion_label, line)
+
+        def result(
+            outcome: str, codes: list[str] | None = None, body: str = ""
+        ) -> ModelCreateTicketResult:
+            return ModelCreateTicketResult(
+                status=outcome,
+                operation=EnumTicketOperation.APPEND_CRITERIA,
+                ticket_id=ticket_id,
+                team=request.team,
+                finding_codes=codes or [],
+                description_body=body,
+                dry_run=request.dry_run,
+            )
+
+        if status == "conflict":
+            return result("error", ["criterion_label_conflict"], current)
+        if status == "unchanged":
+            return result("criteria_unchanged", body=current)
+        if request.dry_run:
+            return result("dry_run", body=updated)
+        self._assert_lane_actor("append_criteria")
+
+        # The read helper closed its tracker; the write opens its own (OMN-27662).
+        write_tracker = self._get_tracker()
+
+        async def _write() -> Any:
+            try:
+                return await write_tracker.update_issue(
+                    ticket_id, {"description": updated}
+                )
+            finally:
+                await write_tracker.close()
+
+        issue = _run_coroutine(_write)
+        written = str(getattr(issue, "description", "") or "")
+        if line not in written.split("\n"):
+            raise RuntimeError(
+                f"node_create_ticket: Linear's readback of {ticket_id} lacks the "
+                "appended criterion; refusing to report status='criteria_appended'."
+            )
+        return result("criteria_appended", body=written)
 
     def _read(self, request: ModelCreateTicketRequest) -> ModelCreateTicketResult:
         ticket_id = str(request.ticket_id)

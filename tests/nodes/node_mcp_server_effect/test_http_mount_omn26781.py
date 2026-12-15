@@ -85,6 +85,7 @@ def _row(
                 command_topic="onex.cmd.x.v1",
                 completed_topic="onex.evt.x-done.v1",
                 failed_topic="onex.evt.x-failed.v1",
+                access_class="read",
             ),
         ),
     )

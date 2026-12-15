@@ -321,8 +321,6 @@ not_routing_resolution_sites:
     reason: the registry of models an A/B compare calls side by side, from the node overlay or a pinned file (OMN-19184); the compare harness names its own subjects and selects no route for delegated work
   - site: "src/omnimarket/nodes/node_lab_fill_effect/models/model_lab_fill_merged_history.py:find_node_overlay(NODE_NAME)"
     reason: reads the extra_repos of the lab fill overlay, the private clone names the merged-history read also covers; it chooses no backend, model, tier or provider
-  - site: "src/omnimarket/handlers/delegation_eval_read_binding.py:resolve_setting(OVERLAY_ID)"
-    reason: the name of the environment variable that holds the read connection string for the delegation eval label and event tables; a database address for tenant-scoped reads, and it chooses no backend, model, tier or provider
   - site: "src/omnimarket/nodes/node_lease_receipt_reducer/overlay.py:find_node_overlay(NODE_NAME)"
     reason: finds the lease overlay file to read which lease kinds exist, their key patterns, admitted callers and ttl bounds; it chooses no backend, model, tier or provider
   - site: "src/omnimarket/nodes/node_hook_cloud_send_effect/adapters/adapter_settings_source.py:find_node_overlay(overlay_id)"
@@ -330,6 +328,8 @@ not_routing_resolution_sites:
   - site: "src/omnimarket/nodes/node_cause_ticket_unresolved_effect/handler.py:find_node_overlay('lane_dispatch')"
     reason: finds the lane_dispatch overlay file to read its standing_tickets map (the open ticket a merge sweep diagnose lane runs under when no pull request or session names one); it chooses no backend, model, tier or provider
 not_routing_configs:
+  - path: src/omnimarket/configs/delegation_limits.v1.yaml
+    reason: the output-timeout rule (base and per-1000-token seconds) and the delegate skill time budget; it sizes how long a call may run and chooses no backend, model, tier or provider
   - path: src/omnimarket/configs/model_catalog.yaml
     reason: what the onex TUI's model table shows (the models.dev catalogue address and cache, provider id map, capability columns, context fields, and how long a local server's answer is remembered); it displays models and chooses no backend, model, tier or provider (OMN-23413)
   - path: src/omnimarket/configs/extraction_rung_windows.v1.yaml

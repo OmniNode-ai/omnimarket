@@ -39,7 +39,7 @@ from omnimarket.nodes.node_lab_alarm_deliver_effect.adapters.inmemory_adapters i
 )
 from omnimarket.nodes.node_lab_alarm_deliver_effect.adapters.runtime_adapters import (
     BusLedger,
-    ChannelFromLibrary,
+    ChannelFromSlackApi,
     FileDeliveryState,
 )
 from omnimarket.nodes.node_lab_alarm_deliver_effect.handlers.handler_lab_alarm_deliver import (
@@ -80,9 +80,7 @@ def _runtime_parts(
 ) -> _Parts:
     state_path = Path(overlay.state_path)
     return _Parts(
-        ChannelFromLibrary(
-            Path(overlay.channel.library_path), overlay.channel.timeout_seconds
-        ),
+        ChannelFromSlackApi(overlay.channel.timeout_seconds),
         BusLedger(
             overlay.ledger.bus_lane,
             Path(overlay.ledger.workspace_root),

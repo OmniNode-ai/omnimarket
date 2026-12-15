@@ -1,0 +1,69 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-27078"
+title: "overlay store refresh: an operator setting on a removed list row does not recreate the row"
+summary: >-
+  A refresh drops an operator-set path that goes through a named list row the overlay home no longer holds, so
+  the removed row is not recreated as a partial row that the overlay's readers refuse.
+delivers: ["AC1", "AC2"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn27078-refresh-drops-removed-row"
+    statement: >-
+      A refresh keeps an operator value only where the repository still holds the list row it sits on.
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: refresh_document returns no row for a removed list row and drops its operator path -- falsifier: the refreshed document holds a row with a name and one setting and no other field"
+  - id: "req-omn27078-write-refuses-partial-host-row"
+    statement: >-
+      Every write of the lab_hosts overlay carries host rows that each have a name and a target.
+    acceptance:
+      - id: "AC2"
+        statement: "AC2: a lab_hosts write whose hosts hold a row with no name or no target is refused with nothing stored -- falsifier: such a write is accepted by the store"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn27078-removed-row-not-recreated"
+    description: >-
+      The removal test fails at the merge base (the row is recreated) and passes with the change; the held-row control passes on both.
+    source: "manual"
+    execution_scope: "hosted_and_local"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/handlers/overlay_store/test_refresh_drops_removed_list_item_omn27078.py -q --no-cov"
+        cwd: "."
+  - id: "dod-omn27078-integration-proof-store-write"
+    description: >-
+      The pushed head ran the removed-row refresh test and the setting-survives-refresh test on a lab host through the lab work runner and exited 0. Hosted CI cannot reach the lab, so only the local Done gate runs this unbound check.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27078 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/handlers/overlay_store tests/unit/nodes/node_overlay_setting_set/test_setting_survives_refresh.py -q --no-cov'
+        cwd: "."
+  - id: "dod-omn27078-partial-host-row-refused"
+    description: >-
+      The write-refusal test fails at the merge base (the partial rows are accepted) and passes with the change; a table of whole rows and another overlay are still written.
+    source: "manual"
+    execution_scope: "hosted_and_local"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/models/test_overlay_store_write_lab_hosts_rows_omn27078.py -q --no-cov"
+        cwd: "."
+  - id: "dod-omn27078-integration-proof-lab-host-write"
+    description: >-
+      Every store write is built as a ModelOverlayStoreWrite, the model the operator-value rule and both stores pass through; the write-refusal tests and the store's own tests pass with the check in place.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "test_passes"
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27078-write --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/models/test_overlay_store_write_lab_hosts_rows_omn27078.py tests/unit/nodes/node_overlay_store tests/unit/nodes/node_overlay_setting_set -q --no-cov'
+        cwd: "."

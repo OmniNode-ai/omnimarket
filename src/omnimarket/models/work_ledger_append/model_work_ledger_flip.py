@@ -40,6 +40,9 @@ class ModelFlipResult(BaseModel):
     in_flight_at_start: int = Field(ge=0)
     # sha256 of the file's text when the flip drained: the file must read the same at a rollback.
     file_sha256: str | None = None
+    # The highest ledger_seq committed once nothing was in flight; the outbox drained through it.
+    fence_seq: int | None = None
+    outbox_drained: int = Field(default=0, ge=0)
 
 
 class ModelRollbackResult(BaseModel):

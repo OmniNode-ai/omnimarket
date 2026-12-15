@@ -9,7 +9,8 @@ h200's plugin tree carried eight hot-patched files and the landing controller ra
 Every one was an open item in a file on the operator host, and none of it reached the tick.
 
 WHAT IS DECIDED. Each open item of the fold whose kind is something a merge deploys (the omni
-plugin, a dispatch venv, an installed controller, a serve checkout, an installed launchd lib) and that has been open
+plugin, a dispatch venv, an installed controller, a serve checkout, an installed launchd lib,
+an installed host unit's pinned tree) and that has been open
 for longer than ``bound_minutes`` (60) is one MISSING finding, named
 ``running-vs-merged:<surface>``, with the command that brings that surface to main. Clones, disks,
 units and plist content are host drift too, but not merged code a deploy carries, so host-drift's
@@ -290,6 +291,16 @@ def _surface(
             f"on {host}: the host-drift advance-serve action reruns the node installer of {name} "
             "with --advance (it fetches the serve checkout's ref, syncs the venv and restarts the "
             "unit); read why it has not run in the sync hub's state",
+        )
+    if item.kind == "installed-unit":
+        # A unit's pinned tree (installed-units/<unit>/omnimarket, written with
+        # omnimarket.install-record.json) whose install-record commit differs from the host clone's
+        # declared ref in the unit's node paths runs code older than merged main (OMN-23497).
+        return (
+            f"installed-unit:{host}:{name}",
+            f"on {host}: onex-host-install-units {name} --install "
+            "(node_host_installer_registry_units; it rewrites the pinned tree at the clone's "
+            "declared ref and its omnimarket.install-record.json), then read the unit's next run",
         )
     if item.kind == "launchd-plist" and any(
         marker in item.observed for marker in LIB_MARKERS

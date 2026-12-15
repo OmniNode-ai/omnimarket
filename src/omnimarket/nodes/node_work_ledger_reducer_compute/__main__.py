@@ -17,14 +17,12 @@ from typing import TextIO
 
 import click
 
-from omnimarket.nodes.node_work_ledger_reducer_compute.logic.work_ledger_judge import (
-    judge_row,
-)
 from omnimarket.nodes.node_work_ledger_reducer_compute.logic.work_ledger_shadow_judge import (
     JudgeFn,
 )
 from omnimarket.nodes.node_work_ledger_reducer_compute.logic.work_ledger_window_replay import (
     WorkLedgerWindowReplay,
+    replay_judge,
 )
 from omnimarket.nodes.node_work_ledger_reducer_compute.logic.work_ledger_window_sources import (
     accepted_rows,
@@ -54,7 +52,7 @@ def planted_judge(row_type: str) -> JudgeFn:
                 rule=PLANTED_RULE,
                 reason=PLANTED_RULE,
             )
-        return judge_row(row, existing, ledger_name)
+        return replay_judge(row, existing, ledger_name)
 
     return judge
 

@@ -32,6 +32,18 @@ class ModelLabFillWorkSource(BaseModel):
         return self
 
 
+class ModelLabFillProjectionSource(BaseModel):
+    """A bus source: the snapshot topic of a projection, the bound on its pass's ``as_of`` and the read window."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    topic: str = Field(min_length=1)
+    max_age_seconds: int = Field(ge=1)
+    read_window_s: float = Field(gt=0, le=120)
+    bus_lane: str | None = None
+    kafka_bootstrap: str | None = None
+
+
 class ModelLabFillWatcherSource(BaseModel):
     """The PR watcher's state file: where it is and the bounds of its two stamps (last tick and last full resync)."""
 
@@ -48,22 +60,27 @@ class ModelLabFillWatcherSource(BaseModel):
 
 
 class ModelLabFillWorkSources(BaseModel):
-    """The three sources in goal order: NOT RUNNING ledger lines, red goal pull requests, open goal tickets."""
+    """The three sources in goal order: NOT RUNNING rows of the integration projection, red goal pull requests, open goal tickets."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    integration_ledger: ModelLabFillWorkSource | None
+    integration_rows: ModelLabFillProjectionSource | None = None
+    # Retired: the ledger file of one host. The key still loads so an overlay that has not yet moved to integration_rows
+    # stays a document this model reads (the declared documents on their main branch are checked against this tree); the tick refuses the pass naming
+    # integration_rows while it is declared, and nothing reads the file.
+    integration_ledger: ModelLabFillWorkSource | None = None
     pr_watcher: ModelLabFillWatcherSource | None
     goal_tickets: ModelLabFillWorkSource | None
 
     @model_validator(mode="after")
     def _one_is_declared(self) -> ModelLabFillWorkSources:
-        if not (self.integration_ledger or self.pr_watcher or self.goal_tickets):
+        if not (self.integration_rows or self.pr_watcher or self.goal_tickets):
             raise ValueError("work_sources must declare at least one source")
         return self
 
 
 __all__ = [
+    "ModelLabFillProjectionSource",
     "ModelLabFillWatcherSource",
     "ModelLabFillWorkSource",
     "ModelLabFillWorkSources",

@@ -90,6 +90,10 @@ def reading_from_state(
 class DodVerifyReader:
     """The real backend verifier: one ``HandlerDodVerify`` run, read as a closer reading."""
 
+    # OMN-25856: every call the collector makes clamps to the open dispatch budget, so the closer hands each
+    # verify a share of the tick instead of assuming the slowest ticket's cost for the next one.
+    honours_dispatch_budget = True
+
     def __init__(self, handler: HandlerDodVerify | None = None) -> None:
         self._handler = handler if handler is not None else HandlerDodVerify()
 

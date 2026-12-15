@@ -613,6 +613,16 @@ jobs:
           echo "OK: No node-level topics.py files found."
       - name: ONCP node metadata dependency scope
         run: uv run python scripts/ci/check_node_metadata_dependencies.py
+      # OMN-27154: no new lab machinery or lab host name in this public repository.
+      # Judges only what the pull request adds against its base; the self-tests run
+      # beside it so a clean pass is never vacuous. SYNC with pre-commit hook 'lab-boundary'.
+      - name: Lab boundary gate (OMN-27154)
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: uv run python -m omnimarket.nodes.node_public_boundary_check_compute --base-ref "$BASE_SHA"
+      - name: Lab boundary gate self-tests (OMN-27154)
+        run: uv run pytest tests/ci/test_public_boundary_check_omn27154.py -q -n 0 -p no:randomly --no-cov
       # OMN-14762 (F-18): keep the authoritative coverage-json invocation
       # (pytest-cov, config-driven) aligned with the shadow aggregator's
       # `coverage json -i` so a missing C-extension source can never red one gate
@@ -1117,6 +1127,17 @@ jobs:
         run: uv python install 3.12
       - name: Install dependencies
         run: uv sync --locked
+      # OMN-20032: a new or changed dod_evidence item must bind a criterion the contract lists
+      # (repo-evidence dod-verify refuses it otherwise, after the PR is open). Check-only; the
+      # self-tests run beside it so a clean pass is never vacuous. SYNC with pre-commit hook
+      # 'dod-evidence-binds-listed-criterion'.
+      - name: dod_evidence items bind a listed criterion (OMN-20032)
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: uv run python -m omnimarket.nodes.node_dod_evidence_binds_check_compute --base-ref "$BASE_SHA"
+      - name: dod_evidence binds check self-tests (OMN-20032)
+        run: uv run pytest tests/ci/test_check_dod_evidence_binds_omn20032.py tests/ci/test_dod_evidence_binds_wiring_omn20032.py -q -n 0 -p no:randomly --no-cov
       - name: Node auto-wiring and dispatch-id limits gate (OMN-17427)
         run: uv run pytest tests/unit/contracts/test_every_node_auto_wires_in_process_omn17427.py -q -p no:randomly
       - name: Patch apply dispatch node (OMN-17427)
@@ -1173,6 +1194,11 @@ jobs:
       # 'migration-base-before-view'.
       - name: Migration base-before-view gate
         run: uv run python scripts/ci/check_migration_base_before_view.py
+      # OMN-24286: a node migration that enables row level security must create
+      # its own policy in the same file (omnibase_infra Rule A). SYNC with
+      # pre-commit hook 'node-migration-rls-policy'.
+      - name: Node migration RLS policy gate
+        run: uv run python -m omnimarket.nodes.node_migration_rls_policy_check_compute.runtime_migration_rls_policy_check
       # OMN-12959: FSM terminal-state invariant. Watchdog topic literals
       # (workflow-timeout/unroutable/stalled) may only live in the canonical
       # omnimarket.events.topics registry (omnimarket.events.watchdog imports
@@ -1380,6 +1406,14 @@ jobs:
             --mode identity --branch "$HEAD_REF" --body-file /tmp/pr_body.txt \
             --commit-range "${BASE_SHA}..${HEAD_SHA}"
 
+      # OMN-25728: the pin-supersede rule (an older open pin update closes naming
+      # its successor; one pinning a newer package version stays) was merged with
+      # no required job naming it. Runs inside lint-group-6, which `lint` and so
+      # the required "CI Summary" rollup aggregate. SYNC with pre-commit hook
+      # 'pin-supersede-rule'.
+      - name: Pin supersede rule - src/omnimarket/nodes/node_dev_tag_pin_mover_compute/handlers/handler_dev_tag_pin_supersede.py (OMN-25728)
+        run: uv run pytest tests/nodes/node_dev_tag_pin_mover_compute/test_pin_supersede_omn25728.py tests/ci/test_pin_supersede_wired_omn25728.py -q --no-cov -p no:randomly
+
   lint:
     needs:
       - lint-group-1
@@ -1448,7 +1482,7 @@ jobs:
       # It is not the integration-guard job: that job already runs 313-509 s and
       # would become the slowest job of the run once the shards drop below it.
       - name: Collect the whole tree once (OMN-19684)
-        run: uv run pytest tests/ --collect-only -q -m "not kafka and not release_proof" -p no:cacheprovider > collected.txt
+        run: uv run pytest tests/ --collect-only -q -m "not kafka and not release_proof and not tui_pilot" -p no:cacheprovider > collected.txt
       - name: Prove the shard plans partition the collected files (OMN-19684)
         run: python3 scripts/ci/merge_test_durations.py verify --splits 20 --collected collected.txt
 
@@ -1633,7 +1667,7 @@ jobs:
       - name: Install dependencies
         run: uv sync --locked
       - name: Collect the whole tree once
-        run: uv run pytest tests/ --collect-only -q -m "not kafka and not release_proof" -p no:cacheprovider
+        run: uv run pytest tests/ --collect-only -q -m "not kafka and not release_proof and not tui_pilot" -p no:cacheprovider
 
   test:
     name: Tests (Split ${{ matrix.split }}/${{ needs.detect-changes.outputs.split_count }})
@@ -1684,7 +1718,7 @@ jobs:
         ports:
           - 5432/tcp
         options: >-
-          --health-cmd pg_isready
+          --health-cmd "pg_isready -U postgres"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
@@ -1822,7 +1856,7 @@ jobs:
             --splits ${{ needs.detect-changes.outputs.split_count }} \
             --group ${{ matrix.split }} \
             --cov=src --cov-report= \
-            -v --tb=short -m "not kafka and not release_proof" \
+            -v --tb=short -m "not kafka and not release_proof and not tui_pilot" \
             --timeout=300 --timeout-method=thread \
             --junitxml=junit-${{ matrix.split }}.xml 2>&1 \
             | tee "$RUNNER_TEMP/pytest-${{ matrix.split }}.log" || rc=$?
@@ -1866,7 +1900,7 @@ jobs:
             --clean-durations \
             --durations-path .test_durations.${{ matrix.split }} \
             --cov=src --cov-report= \
-            -v --tb=short -m "not kafka and not release_proof" \
+            -v --tb=short -m "not kafka and not release_proof and not tui_pilot" \
             --timeout=300 --timeout-method=thread \
             --junitxml=junit-${{ matrix.split }}.xml 2>&1 \
             | tee "$RUNNER_TEMP/pytest-${{ matrix.split }}.log" || rc=$?
@@ -2261,7 +2295,7 @@ jobs:
         ports:
           - 5432/tcp
         options: >-
-          --health-cmd pg_isready
+          --health-cmd "pg_isready -U postgres"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
@@ -2447,6 +2481,51 @@ jobs:
         with:
           name: release-proof-results
           path: release-proof.xml
+          retention-days: 7
+
+  # OMN-27617: the Textual pilot tests the folder's conftest marks `tui_pilot`. The Tests
+  # splits deselect them (`not tui_pilot`): under `--cov=src` on a shard they read 1.4 to
+  # 2.6 s against the one-second limits of the timing tests, and without coverage the same
+  # tests read 0.2 to 0.3 s on a lab host (the PR body carries both readings). They run here
+  # without coverage, one process, in three groups. No postgres service: no pilot test
+  # opens a database.
+  tui-pilot:
+    name: TUI Pilot (OMN-27617) (Split ${{ matrix.group }}/3)
+    needs: [repo-evidence-preflight, zone-filter]
+    if: needs.repo-evidence-preflight.result == 'success' && (github.event_name == 'merge_group' || needs.zone-filter.outputs.docs_only != 'true') && !(github.event_name == 'push' && github.ref == 'refs/heads/dev')
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+      - name: Clone omnibase_core
+        run: git clone --depth=1 --branch "$(awk -v p=omnibase-core '$0=="name = \""p"\""{f=1;next} f&&/^version = /{v=$3;gsub(/"/,"",v);next} f&&/^source = /{t="";if(match($0,/[?&]tag=[^&#"]+/))t=substr($0,RSTART+5,RLENGTH-5);if(t=="")t="v" v;print t;exit}' uv.lock)" https://github.com/OmniNode-ai/omnibase_core.git ../omnibase_core
+      - name: Clone omnimemory
+        run: git clone --depth=1 --branch "$(awk -v p=omninode-memory '$0=="name = \""p"\""{f=1;next} f&&/^version = /{v=$3;gsub(/"/,"",v);next} f&&/^source = /{t="";if(match($0,/[?&]tag=[^&#"]+/))t=substr($0,RSTART+5,RLENGTH-5);if(t=="")t="v" v;print t;exit}' uv.lock)" https://github.com/OmniNode-ai/omnimemory.git ../omnimemory
+      - name: Install uv
+        uses: astral-sh/setup-uv@38f3f104447c67c051c4a08e39b64a148898af3a  # v4
+        with:
+          version: ${{ env.UV_VERSION }}
+      - name: Set up Python 3.12
+        run: uv python install 3.12
+      - name: Install dependencies
+        run: uv sync --locked
+      - name: Run tui_pilot-marked tests
+        run: |
+          uv run pytest tests/unit/nodes/node_onex_setup_effect -m "tui_pilot" \
+            --no-cov -n 0 --splits 3 --group ${{ matrix.group }} \
+            -v --tb=short -p no:randomly \
+            --timeout=300 --timeout-method=thread \
+            --junitxml=tui-pilot-${{ matrix.group }}.xml
+
+      - name: Upload tui-pilot results
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: tui-pilot-results-${{ matrix.group }}
+          path: tui-pilot-${{ matrix.group }}.xml
           retention-days: 7
 
   topic-naming-lint:
@@ -2736,6 +2815,102 @@ jobs:
             echo "no base revision on this event; checking the tree against the baseline only"
           fi
           uv run python -m omnimarket.nodes.node_effect_bypass_scan_effect check "${args[@]}"
+
+  # OMN-27463: overlay root read ratchet, BLOCKING (RULING 2026-12-11T22:33:08Z). Refuses a source file under src/
+  # that reads an overlay root or its resolver and is beyond the count ceiling in .onex_ratchets/overlay_root_read_ceiling.yaml, a
+  # baseline path that no longer reads one, and a baseline above the merge base's copy. SYNC with pre-commit hook
+  # `overlay-root-read-ratchet`: same module, same baseline.
+  overlay-root-read-ratchet:
+    name: Overlay Root Read Ratchet (OMN-27463)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6
+        with:
+          fetch-depth: 0
+      - name: Install uv
+        uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78  # v7
+        with:
+          version: ${{ env.UV_VERSION }}
+      - name: Set up Python 3.12
+        run: uv python install 3.12
+      - name: Install dependencies
+        run: uv sync --locked
+      - name: Positive control (the ratchet refuses an added file and a grown baseline)
+        run: |
+          uv run pytest tests/ci/test_omn27463_config_ratchets.py -q -k overlay_root_read_ratchet
+      - name: Refuse a new overlay root read and baseline growth
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          MQ_BASE: ${{ github.event.merge_group.base_sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          args=(check --root . --baseline .onex_ratchets/overlay_root_read_ceiling.yaml)
+          base="${PR_BASE:-${MQ_BASE:-${PUSH_BEFORE:-}}}"
+          if [ -n "$base" ] && git cat-file -e "${base}^{commit}" 2>/dev/null; then
+            base="$(git merge-base "$base" HEAD)"
+            if git cat-file -e "${base}:.onex_ratchets/overlay_root_read_ceiling.yaml" 2>/dev/null; then
+              git show "${base}:.onex_ratchets/overlay_root_read_ceiling.yaml" > "$RUNNER_TEMP/overlay_root_read_base.yaml"
+              args+=(--base-baseline "$RUNNER_TEMP/overlay_root_read_base.yaml")
+            else
+              echo "the merge base carries no baseline file; checking the tree against the baseline only"
+            fi
+          else
+            echo "no base revision on this event; checking the tree against the baseline only"
+          fi
+          uv run python -m omnimarket.nodes.node_overlay_root_read_ratchet_effect.runtime_overlay_root_read_ratchet "${args[@]}"
+
+  # OMN-26316: local-file bus-read scan, BLOCKING (RULING 2026-12-09T22:06:48Z). Refuses a source file under src/ that reads or
+  # writes a local file where a bus read exists (work ledger file, exception queue file, lane receipts, dispatch queue file) and is not
+  # on the committed list, a listed file that no longer does, and a list above the merge base's copy. SYNC with pre-commit hook
+  # `local-file-bus-read-scan`: same module, same list.
+  local-file-bus-read-scan:
+    name: Local File Bus Read Scan (OMN-26316)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6
+        with:
+          fetch-depth: 0
+      - name: Install uv
+        uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78  # v7
+        with:
+          version: ${{ env.UV_VERSION }}
+      - name: Set up Python 3.12
+        run: uv python install 3.12
+      - name: Install dependencies
+        run: uv sync --locked
+      - name: Positive control (the scan refuses an added file and a grown list)
+        run: |
+          uv run pytest tests/ci/test_omn26316_local_file_bus_read_scan.py -q
+      - name: Refuse a new local-file reader and list growth
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          MQ_BASE: ${{ github.event.merge_group.base_sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          args=(check --root . --baseline src/omnimarket/nodes/node_local_file_bus_read_scan_effect/ratchet.txt)
+          base="${PR_BASE:-${MQ_BASE:-${PUSH_BEFORE:-}}}"
+          if [ -n "$base" ] && git cat-file -e "${base}^{commit}" 2>/dev/null; then
+            base="$(git merge-base "$base" HEAD)"
+            if git cat-file -e "${base}:src/omnimarket/nodes/node_local_file_bus_read_scan_effect/ratchet.txt" 2>/dev/null; then
+              git show "${base}:src/omnimarket/nodes/node_local_file_bus_read_scan_effect/ratchet.txt" > "$RUNNER_TEMP/local_file_bus_read_base.txt"
+              args+=(--base-baseline "$RUNNER_TEMP/local_file_bus_read_base.txt")
+            else
+              echo "the merge base carries no baseline file; checking the tree against the baseline only"
+            fi
+          else
+            echo "no base revision on this event; checking the tree against the baseline only"
+          fi
+          uv run python -m omnimarket.nodes.node_local_file_bus_read_scan_effect.runtime_local_file_bus_read_scan "${args[@]}"
 
   # OMN-26770: release-identity compares versions on release refs and release PRs.
   # A branch and a feature PR can change packaged source at the published version.
@@ -3083,6 +3258,44 @@ jobs:
           OMNI_HOME: ${{ github.workspace }}
         run: |
           "$RUNNER_TEMP/smoke-venv/bin/python" tests/ci/latest_core_smoke.py
+
+  # ============================================================================
+  # INSTALLED WHEEL IMPORTS (OMN-27052)
+  # Builds THIS head's wheel, installs only that wheel into a clean venv and, from
+  # an empty directory, imports every module the wheel ships; refuses a
+  # module-level import of a bare name that is not standard library, a shipped
+  # package or a declared dependency. omnibase_infra#6597 added a sibling-module
+  # import that passed ruff, mypy and pytest and raised ModuleNotFoundError once
+  # installed. Strict CI Summary gate (ci_summary_rules.json). Other registry
+  # repositories call installed-wheel-imports-reusable.yml (keep them in sync).
+  # ============================================================================
+  installed-wheel-imports:
+    needs: repo-evidence-preflight
+    if: always()
+    name: Installed Wheel Imports
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
+        with:
+          persist-credentials: false
+      - name: Install uv
+        uses: astral-sh/setup-uv@38f3f104447c67c051c4a08e39b64a148898af3a # v4
+        with:
+          version: ${{ env.UV_VERSION }}
+      - name: Build the check's own environment (no lockfile)
+        run: |
+          uv venv --python 3.12 "$RUNNER_TEMP/check-venv"
+          uv pip install --python "$RUNNER_TEMP/check-venv/bin/python" -e .
+      - name: Build this head's wheel and install it alone
+        run: |
+          uv build --wheel --out-dir "$RUNNER_TEMP/dist"
+          uv venv --python 3.12 "$RUNNER_TEMP/clean-venv"
+          uv pip install --python "$RUNNER_TEMP/clean-venv/bin/python" "$RUNNER_TEMP"/dist/*.whl
+      - name: Import every packaged module from the installed wheel
+        run: |
+          "$RUNNER_TEMP/check-venv/bin/python" -m omnimarket.nodes.node_installed_wheel_import_check_effect.runtime_installed_wheel_import_check \
+            --root "$PWD" --wheel "$(ls "$RUNNER_TEMP"/dist/*.whl)" --venv-python "$RUNNER_TEMP/clean-venv/bin/python"
 
   # ============================================================================
   # CUSTOMER CLEAN-INSTALL DELEGATE GATE (OMN-16200, M4 C13/C17)
@@ -4130,6 +4343,27 @@ jobs:
       - name: Check workflow module references (OMN-14176)
         run: python scripts/ci/check_workflow_module_refs.py
 
+  sprint-closer-temporal-wired:
+    needs: repo-evidence-preflight
+    if: always()
+    name: Sprint Closer Temporal Wiring
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          fetch-depth: 0
+      - name: Set up Python 3.12
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5
+        with:
+          python-version: "3.12"
+      - name: Check the Temporal sprint closer stays wired into the worker unit (OMN-25487)
+        run: |
+          python -m pip install pyyaml
+          PYTHONPATH=src python -m omnimarket.validation.checker_sprint_closer_temporal_wired
+      - name: Refuse new features on the node ticket closer while the schedule is declared (OMN-27518)
+        run: |
+          PYTHONPATH=src python -m omnimarket.validation.checker_node_ticket_closer_frozen --base "origin/${{ github.base_ref || 'dev' }}"
+
   no-noncanonical-lifecycle-classes:
     name: no-noncanonical-lifecycle-classes
     # OMN-14350: non-canonical lifecycle-class ratchet. Unconditional (no needs/if)
@@ -4806,7 +5040,7 @@ jobs:
       - name: Sync the environment
         run: uv sync --locked
       - name: The planted breaks turn the check red (a required key missing from a document is refused)
-        run: uv run pytest tests/unit/nodes/node_overlay_main_load_check_effect tests/nodes/node_overlay_main_load_check_effect tests/unit/contracts/test_node_overlay_exists_on_overlays_main.py -q --no-cov -p no:cacheprovider
+        run: uv run pytest tests/unit/nodes/node_overlay_main_load_check_effect tests/nodes/node_overlay_main_load_check_effect tests/unit/contracts/test_node_overlay_exists_on_overlays_main.py tests/unit/nodes/node_overlay_main_load_check_effect/test_http_mount_overlay_check.py -q --no-cov -p no:cacheprovider
       - name: Every overlays-main document loads through this pull request's node models
         run: |
           uv run python -m omnimarket.nodes.node_overlay_main_load_check_effect \
@@ -4844,6 +5078,18 @@ jobs:
             --overlays-root "$OVERLAYS_CHECKOUT/$OVERLAYS_DOCUMENTS_DIR" \
             --pair-head-sha "$PR_HEAD_SHA" \
             --overlays-checkout "$OVERLAYS_CHECKOUT"
+      # OMN-26490: the added-nodes check above passed node_auth_provision_effect (omnimarket 7424) because its example holds only settings store
+      # references, yet its http app loads the overlay with no default, so the overlay repository main without the file left dev answering 503 to every
+      # request. This is a separate check: for each node contract the pull request adds or changes, an http_mount whose factory calls
+      # load_overlay or load_structured_overlay with no default needs <overlay repo>/<node>/overlay.yaml on the overlay repository main, or a merged overlay-repo
+      # pull request in the body that added it. It widens nothing above; settings values stay in the settings store.
+      - name: http_mount nodes that load an overlay with no default have it on the overlay repository main (OMN-26490)
+        if: github.event_name == 'pull_request'
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: |
+          export OVERLAY_DOCUMENTS_ROOT="$OVERLAYS_CHECKOUT/$OVERLAYS_DOCUMENTS_DIR" OVERLAY_CHECKOUT_ROOT="$OVERLAYS_CHECKOUT"
+          uv run python -m omnimarket.nodes.node_overlay_main_load_check_effect http-mounts --base-ref HEAD^1
 
   # OMN-26424: every setting a lane, host, CI job or image build reads is declared in overlays, and a change that ADDS a read of a
   # setting no overlay declares is refused. The decision is node_undeclared_read_check_compute's: it judges the added lines of this
@@ -4892,7 +5138,7 @@ jobs:
       - name: Sync the environment
         run: uv sync --locked
       - name: The planted undeclared reads turn the check red
-        run: uv run pytest tests/test_undeclared_read_check.py -q --no-cov -p no:cacheprovider
+        run: uv run pytest tests/test_undeclared_read_check.py tests/test_undeclared_read_tree_ceiling.py -q --no-cov -p no:cacheprovider
       - name: This pull request adds no read of a setting that no overlay declares
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
@@ -4903,6 +5149,13 @@ jobs:
           git diff -U0 --no-color --no-renames "$base"...HEAD > change.diff
           uv run python -m omnimarket.nodes.node_undeclared_read_check_compute.runtime_undeclared_read_check \
             --diff-file change.diff \
+            --overlays-root "$OVERLAYS_CHECKOUT/$OVERLAYS_DOCUMENTS_DIR"
+      # OMN-26424: the whole tree against the count ceiling of the reads that are undeclared today. A count above the ceiling is
+      # refused (the ceiling never rises) and a count below it is refused too until the ceiling is lowered (it only falls).
+      - name: The tree holds no undeclared read beyond the count ceiling
+        run: |
+          uv run python -m omnimarket.nodes.node_undeclared_read_check_compute.runtime_undeclared_read_check \
+            --tree-ceiling .onex_ratchets/undeclared_read_ceiling.yaml \
             --overlays-root "$OVERLAYS_CHECKOUT/$OVERLAYS_DOCUMENTS_DIR"
       # OMN-24537: the overlay-before-code gate. A node contract declares the overlay rows it depends on
       # (metadata.declared_dependencies); omnibase_core's depends-on validator refuses the node when a declared row is

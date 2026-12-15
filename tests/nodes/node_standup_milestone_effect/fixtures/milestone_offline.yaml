@@ -1,0 +1,10 @@
+# A declared milestone that reads nothing outside the test (OMN-26999). The URL is never fetched: the tests replace the fetch.
+overlay_version: 1
+name: Offline test milestone
+milestone_key: offline-test
+summary: A milestone with one step, for tests.
+blocking_work_kind: linear_issue_roots
+blocking_work_ref: OMN-1
+date_source: ledger_ruling
+steps:
+- {"id": "up", "name": "The service is up", "checks": [{"id": "health", "kind": "http", "url": "http://offline.invalid/health", "expect_json": [{"path": "ok", "equals": true}], "covers": "the service answers its health page"}]}

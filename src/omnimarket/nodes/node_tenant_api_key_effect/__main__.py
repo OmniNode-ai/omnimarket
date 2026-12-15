@@ -23,7 +23,7 @@ from omnimarket.handlers.bus_binding.node_broker import (
     NodeBrokerResolutionError,
     resolve_dialable_broker,
 )
-from omnimarket.handlers.node_overlay_reader import NodeOverlayError
+from omnimarket.handlers.overlay_store.overlay_errors import NodeOverlayError
 from omnimarket.models.bus_binding.model_node_broker import ModelNodeBroker
 from omnimarket.nodes.node_tenant_api_key_effect.handlers.contract_settings import (
     CONTRACT_PATH,

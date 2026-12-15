@@ -45,8 +45,14 @@ handler:
   class: "HandlerFloorFillCommand"
   input_model: "omnimarket.nodes.node_floor_fill_orchestrator.models.ModelFloorFillCommandRequest"
   output_model: "omnimarket.nodes.node_floor_fill_orchestrator.models.ModelFloorFillEntryResult"
-# No handler_routing: HandlerFloorFillCommand takes its seams (config, orchestrator, runner) in its constructor, so it
-# is not boot-resolvable or dispatched by the runtime. It is built and run by the runtime module (the census node's form).
+# HandlerFloorFillCommand and HandlerFloorFillWorkQueue take their seams (config, orchestrator, runner, the conditional
+# store) in their constructors, so neither is boot-resolvable or dispatched by the runtime; the runtime modules build and
+# run them (the census node's form). handler_routing.default_handler names the work queue handler so the contract binds
+# every handler module of the node; the empty handlers list routes nothing to it.
+handler_routing:
+  routing_strategy: operation_match
+  default_handler: omnimarket.nodes.node_floor_fill_orchestrator.handlers.handler_floor_fill_work_queue:HandlerFloorFillWorkQueue
+  handlers: []
 event_bus:
   subscribe_topics: []
   publish_topics: []
@@ -98,6 +104,16 @@ schedule:
     ledger_append_command: ONEX_LEDGER_BUS_APPEND_COMMAND
     workspace_config_root: ONEX_WORKSPACE_CONFIG_ROOT
     overlay_roots: ONEX_SKILL_OVERLAY_ROOTS
+  # The live profile's six seam keys the overlay may leave out: the install fills each absent one from here, so a unit
+  # installed from an overlay root that carries none of them still binds its pool, brake, stop and ticket seams. A path
+  # is relative to the registry root the install runs against; a key the overlay sets wins.
+  live_seam_defaults:
+    pool_snapshot_path: .onex_state/lane-host-pool-snapshot/pool.json
+    pool_record_suffix: .read-at.json
+    pool_snapshot_max_age_seconds: 180
+    pool_engine: claude_sonnet
+    mint_timeout_seconds: 30.0
+    andon_state_dir: .onex_state/exception-queue
 
 overlay:
   example: "overlay.example.yaml"

@@ -117,6 +117,7 @@ from omnimarket.models.delegation.local_credential_refusal import (
     ModelLocalCredentialRefusal,
 )
 from omnimarket.models.model_catalog_entry import ModelCatalogEntry
+from omnimarket.models.provider_payload_digest import provider_payload_sha256
 from omnimarket.nodes.contract_topics import (
     contract_publish_topics,
     contract_subscribe_topics,
@@ -124,6 +125,9 @@ from omnimarket.nodes.contract_topics import (
 from omnimarket.nodes.node_llm_delegation_call_effect.handlers import (
     anthropic_messages,
     transport,
+)
+from omnimarket.nodes.node_llm_delegation_call_effect.handlers.credential_failover import (
+    run_across_credentials,
 )
 from omnimarket.nodes.node_llm_delegation_call_effect.handlers.read_only_file_tools import (
     ReadOnlyFileTools,
@@ -883,6 +887,14 @@ class HandlerLlmDelegationCall:
         same customer route asking its own provider which model it offers. A
         house route (house-shaped reference) is never touched.
         """
+        if request.credential_refs:
+            # OMN-27099: ordered keys for one backend, tried inside this request.
+            return run_across_credentials(
+                request,
+                lambda slot_request: self._execute_call_attempts(
+                    slot_request, endpoint_url, event_publisher
+                ),
+            )
         byok = self._customer_byok_row(request, endpoint_url)
         if byok is None:
             return self._execute_call_once(request, endpoint_url, event_publisher)
@@ -1238,10 +1250,25 @@ class HandlerLlmDelegationCall:
             # The native endpoint has no GET /v1/models next to ``/v1/messages`` to
             # reconcile against; its reply names the model that served it instead,
             # read below.
-            served_ids = (
-                None if native else _served_ids_for_call(endpoint_url, outbound_headers)
-            )
-            if served_ids is not None and request.model_id not in served_ids:
+            if request.expected_payload_sha256 is not None:
+                # A pinned call needs fresh inventory. A cached match can survive
+                # a server restart or an unreadable model list.
+                served_ids = (
+                    None
+                    if native or secrets_from_headers(outbound_headers)
+                    else transport.probe_served_models(endpoint_url)
+                )
+            else:
+                served_ids = (
+                    None
+                    if native
+                    else _served_ids_for_call(endpoint_url, outbound_headers)
+                )
+            if (
+                request.expected_payload_sha256 is None
+                and served_ids is not None
+                and request.model_id not in served_ids
+            ):
                 # Reconcile a possible model replacement before refusing the call.
                 # An unreadable refresh retains the known mismatch evidence.
                 served_ids = (
@@ -1301,6 +1328,13 @@ class HandlerLlmDelegationCall:
             # OMN-13170: thread the contract-resolved per-backend timeout so large
             # generations are not capped by a hardcoded transport default.
             def _post(body: dict[str, Any]) -> transport.ModelTransportResponse:
+                if request.expected_payload_sha256 is not None:
+                    if served_model_id is None:
+                        raise ValueError("pinned request has no served-model evidence")
+                    if provider_payload_sha256(body) != request.expected_payload_sha256:
+                        raise ValueError(
+                            "provider payload differs from the pinned request"
+                        )
                 return transport.post_chat_completion(
                     endpoint_url=endpoint_url,
                     payload=body,
@@ -1452,6 +1486,7 @@ class HandlerLlmDelegationCall:
                     EnumLocalCredentialRefusalReason.CREDENTIAL_REJECTED,
                     detail_text=detail,
                     secret_source=secret_source,
+                    http_status=exc.response.status_code,
                 )
             if failure_class in (
                 EnumDelegationFailureClass.PROVIDER_BILLING,
@@ -1999,6 +2034,7 @@ class HandlerLlmDelegationCall:
         *,
         detail_text: str,
         secret_source: EnumSecretSource | None = None,
+        http_status: int | None = None,
     ) -> ModelLlmDelegationCallResult:
         """Build the typed, non-retryable credential refusal (OMN-18696).
 
@@ -2014,6 +2050,7 @@ class HandlerLlmDelegationCall:
             backend_ref=request.endpoint_ref,
             model_id=request.model_id,
             correlation_id=request.correlation_id,
+            http_status=http_status,
             detail=detail_text.strip()[:2000],
         )
         logger.error(

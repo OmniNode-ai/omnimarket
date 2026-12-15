@@ -12,6 +12,7 @@ Failure modes:
 
 from __future__ import annotations
 
+import asyncio
 import json
 
 import pytest
@@ -158,6 +159,19 @@ async def test_no_seven_days_on_delegation(size: tuple[int, int]) -> None:
         assert screen_lines(the_app)[-1].rstrip().endswith("esc back · ? keys")
 
 
+async def _scrolled_within(
+    the_app, pilot, selector: str, seconds: float = 10.0
+) -> float:
+    """The widget's scroll offset once it moves, however loaded the runner is (a
+    one-shot read after a fixed settle saw 0.0 on a starved runner)."""
+    deadline = asyncio.get_running_loop().time() + seconds
+    while True:
+        offset = the_app.screen.query_one(selector).scroll_y
+        if offset > 0 or asyncio.get_running_loop().time() >= deadline:
+            return offset
+        await pilot.pause(0.1)
+
+
 async def test_compact_recent_tasks_scroll_after_switching(monkeypatch):
     restart = "Restart Claude Code, or run /reload-plugins, to apply this."
     store = _Store(selection().entries, enabled=True)
@@ -203,12 +217,12 @@ async def test_compact_recent_tasks_scroll_after_switching(monkeypatch):
         await settle(pilot)
         await pilot.wait_for_scheduled_animations()
         assert "Models ▸" in screen_text(the_app), screen_text(the_app)
-        assert the_app.screen.query_one("#dsays").scroll_y > 0
+        assert await _scrolled_within(the_app, pilot, "#dsays") > 0
         await pilot.press("pageup", "down", "end")
         await settle(pilot)
         await pilot.wait_for_scheduled_animations()
         assert usage().recent[-1].title in screen_text(the_app)
-        assert the_app.screen.query_one("#recent").scroll_y > 0
+        assert await _scrolled_within(the_app, pilot, "#recent") > 0
 
 
 async def test_compact_today_draws_one_share_bar():

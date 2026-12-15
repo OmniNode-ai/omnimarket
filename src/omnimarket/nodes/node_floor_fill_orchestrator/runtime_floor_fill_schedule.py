@@ -102,8 +102,11 @@ def run_schedule(
                 return ModelFloorFillScheduleResult(
                     exit_code=1, stderr=f"{', '.join(error.keys) or error}\n"
                 )
+    schedule = schedule or load_floor_fill_schedule()
+    if live is not None and args.verb == "install" and args.workspace_root:
+        live = schedule.live_seam_defaults.filled(live, Path(args.workspace_root))
     handler = FloorFillScheduler(
-        schedule=schedule or load_floor_fill_schedule(),
+        schedule=schedule,
         config=config,
         hosts=hosts,
         home=home,

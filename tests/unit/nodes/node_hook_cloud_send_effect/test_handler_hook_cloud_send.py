@@ -344,3 +344,24 @@ def test_a_file_token_reference_cannot_leave_the_home(tmp_path: Path) -> None:
     assert token.token("file:door.env#DOOR_TOKEN") == "held"
     with pytest.raises(IngestTokenUnavailableError, match="under the home"):
         token.token(f"file:{outside}#DOOR_TOKEN")
+
+
+def test_a_tick_past_its_hard_deadline_starts_no_cycle(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from omnimarket.nodes.node_hook_cloud_send_effect import (
+        runtime_hook_cloud_send_tick as tick,
+    )
+
+    _spool_events(tmp_path, 2)
+    handler, spool, _, _ = _handler(tmp_path, _status(202))
+    now = [1000.0]
+    monkeypatch.setattr(tick.time, "monotonic", lambda: now[0])
+    source = HookCloudSettingsSource(
+        lambda: _direct().model_dump(mode="json"), lambda: None
+    )
+    summary = tick.run_tick(
+        tmp_path, 200.0, hard_deadline=900.0, source=source, handler=handler
+    )
+    assert summary["cycles"] == 0
+    assert spool.depth() == 2

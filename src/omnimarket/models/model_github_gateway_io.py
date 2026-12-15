@@ -308,9 +308,12 @@ class ModelGithubGatewayRequest(BaseModel):
         ):
             raise ValueError("artifact_id is read only by the artifacts operation.")
         if self.operation is EnumGithubGatewayOperation.REPO_FILE:
-            if self.head_sha is None or self.file_path is None:
+            if self.file_path is None or (self.head_sha is None) == (
+                self.branch is None
+            ):
                 raise ValueError(
-                    "operation 'repo_file' requires head_sha and file_path to be set."
+                    "operation 'repo_file' requires file_path and exactly one of "
+                    "head_sha and branch to be set."
                 )
             if self.file_path.startswith("/") or ".." in self.file_path.split("/"):
                 raise ValueError(
@@ -335,6 +338,16 @@ class ModelGithubGatewayRequest(BaseModel):
             and self.step is None
         ):
             raise ValueError("length_bytes needs offset_bytes or step.")
+        if (
+            self.length_bytes is not None
+            and self.step is not None
+            and self.offset_bytes is None
+            and "tail_bytes" in self.model_fields_set
+        ):
+            raise ValueError(
+                "a step read takes tail_bytes (its last bytes) or length_bytes "
+                "(its first bytes), not both."
+            )
         return self
 
 
@@ -402,6 +415,7 @@ class ModelOpenPrSummary(BaseModel):
     is_draft: bool
     merge_state_status: str
     review_decision: str | None = None
+    head_ref: str
 
 
 class ModelOpenPrsResult(BaseModel):

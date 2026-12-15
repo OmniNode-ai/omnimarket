@@ -1,6 +1,5 @@
 {
   "package": "omninode-onex",
-  "version": "0.0.3",
   "python": "3.12",
   "launchers": ["onex"],
   "uv_version": "0.13.8",
@@ -11,6 +10,9 @@
     "x86_64-unknown-linux-gnu": "5acfd9177cfecf0bf87578f059728215ccc884388988f55f7a65041b57387d91",
     "aarch64-unknown-linux-gnu": "74f2f5c6024d397481db228db8fc25eed420db192243f88438c118e7e013e585"
   },
-  "uv_download_base_url": "https://github.com/astral-sh/uv/releases/download",
+  "uv_download_base_url": "https://releases.astral.sh/github/uv/releases/download",
+  "index_url": "https://pypi.org/pypi",
+  "docs_url": "https://dev.omninode.ai/docs",
+  "install_url": "https://dev.omninode.ai/install.sh",
   "support_url": "https://omninode.ai"
 }

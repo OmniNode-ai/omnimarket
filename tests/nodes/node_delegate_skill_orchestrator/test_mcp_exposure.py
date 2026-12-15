@@ -22,6 +22,7 @@ from omnimarket.nodes.node_mcp_server_effect.handlers.handler_mcp_tools_list imp
 )
 from omnimarket.nodes.node_mcp_server_effect.models.model_mcp_tools_list import (
     EnumMcpRegistrationState,
+    ModelMcpGrant,
     ModelMcpRegistryRow,
     ModelMcpToolEntry,
     ModelMcpToolsListRequest,
@@ -46,14 +47,8 @@ def _resolve(dotted: str) -> object:
 
 def _entries() -> list[ModelMcpToolEntry]:
     mcp = _contract()["mcp"]
-    # The registry entry mirrors the fields the server reads; the access class is the contract's own
-    # (core#2412, OMN-26811) and is asserted below.
-    return [
-        ModelMcpToolEntry.model_validate(
-            {key: value for key, value in raw.items() if key != "access_class"}
-        )
-        for raw in mcp["tools"]
-    ]
+    # The registry entry mirrors the fields the server reads, the contract's own access class included.
+    return [ModelMcpToolEntry.model_validate(raw) for raw in mcp["tools"]]
 
 
 def test_delegate_tool_declares_an_access_class() -> None:
@@ -102,7 +97,12 @@ def test_tools_list_lists_delegate_from_the_contract_entry() -> None:
                 )
             ]
 
-    result = HandlerMcpToolsList(_Reader()).handle(ModelMcpToolsListRequest())
+    # delegate is a write tool: it is listed only to a caller whose grant names it.
+    result = HandlerMcpToolsList(_Reader()).handle(
+        ModelMcpToolsListRequest(
+            grant=ModelMcpGrant(tool_names=frozenset({"delegate"}))
+        )
+    )
     assert [(t.tool_name, t.node_name) for t in result.tools] == [
         ("delegate", NODE_NAME)
     ]

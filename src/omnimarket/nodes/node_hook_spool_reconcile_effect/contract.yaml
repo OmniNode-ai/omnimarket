@@ -50,6 +50,10 @@ terminal_event: onex.evt.omnimarket.hook-spool-reconcile-completed.v1
 
 runtime_dispatch:
   external_trigger: true
+  # The spool is this host's own hook-emit journal, so a host timer runs a pass: the unit of the host installer registry whose
+  # tick module is this node's runtime_hook_spool_reconcile (OMN-27495).
+  host_unit:
+    unit: hook-spool-reconcile-systemd
 
 topics:
   hook_spool_reconcile_requested: onex.cmd.omnimarket.hook-spool-reconcile-requested.v1

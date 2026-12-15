@@ -15,6 +15,10 @@ from uuid import UUID
 
 import pytest
 import yaml
+from omnibase_core.models.events.model_event_envelope import ModelEventEnvelope
+from omnibase_infra.runtime.auto_wiring.handler_wiring import (
+    _handler_declares_typed_event_envelope,
+)
 from omnibase_infra.runtime.models.model_runtime_tick import ModelRuntimeTick
 
 from omnimarket.models.model_metering_summary_refresh_requested import (
@@ -152,3 +156,54 @@ def test_the_schedule_is_declared_in_the_contract() -> None:
     block = contract["config"]["metering_summary_refresh"]["schedule"]
     assert schedule_config().interval_seconds == block["interval_seconds"]
     assert block["interval_seconds"] <= 3600
+
+
+def _terminal_envelope(
+    payload: dict[str, object], envelope_timestamp: datetime
+) -> ModelEventEnvelope[object]:
+    return ModelEventEnvelope[object](
+        payload=payload,
+        correlation_id=UUID(int=7),
+        envelope_timestamp=envelope_timestamp,
+        event_type="omnibase-infra.delegation-completed",
+    )
+
+
+def test_terminal_without_a_payload_time_reads_the_envelope_timestamp() -> None:
+    # The recorded dev wire shape (OMN-27551): the delegation-completed and
+    # delegation-failed payloads carry tenant_id and correlation_id but no
+    # emitted_at, emittedAt or timestamp. The time is on the envelope only.
+    at = datetime(2026, 12, 14, 14, 51, 14, tzinfo=UTC)
+    out = HandlerMeteringSummaryRefreshOnTerminal().handle(
+        _terminal_envelope(
+            {"correlation_id": "c-9", "tenant_id": _TENANT, "model_used": "qwen"}, at
+        )
+    )
+    assert out == ModelMeteringSummaryRefreshRequested(
+        refresh_id="delegation-terminal-c-9",
+        reason=EnumMeteringRefreshReason.DELEGATION_TERMINAL,
+        tenant_ids=(_TENANT,),
+        days=frozenset({date(2026, 12, 14)}),
+        requested_at=at,
+    )
+
+
+def test_payload_time_wins_over_the_envelope_timestamp() -> None:
+    emitted = datetime(2026, 12, 13, 23, 0, tzinfo=UTC)
+    out = HandlerMeteringSummaryRefreshOnTerminal().handle(
+        _terminal_envelope(
+            {"correlation_id": "c-10", "tenant_id": _TENANT, "emitted_at": emitted},
+            datetime(2026, 12, 14, 1, 0, tzinfo=UTC),
+        )
+    )
+    assert out is not None
+    assert out.days == frozenset({date(2026, 12, 13)})
+    assert out.requested_at == emitted
+
+
+def test_the_runtime_hands_the_terminal_handler_its_envelope() -> None:
+    # The auto-wiring validates a bare payload model and drops the envelope; only
+    # a handle() annotated with ModelEventEnvelope receives the envelope time.
+    assert _handler_declares_typed_event_envelope(
+        HandlerMeteringSummaryRefreshOnTerminal().handle
+    )

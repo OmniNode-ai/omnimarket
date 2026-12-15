@@ -18,10 +18,10 @@ customer_paths:
 - metering
 baseline: .onex_ratchets/direct_model_call_baseline.yaml
 counts:
-  files: 47
+  files: 49
   real_direct_call: 9
   declared_route: 24
-  mention: 14
+  mention: 16
 rows:
 - path: src/omnimarket/cli/cli_ab_compare_suite.py
   class: real_direct_call
@@ -218,6 +218,16 @@ rows:
   class: mention
   kind: field_description
   note: A comment says the base URL excludes the chat path.
+- path: src/omnimarket/nodes/node_onex_install_canary_effect/handlers/canary_stages.py
+  class: mention
+  kind: test_stub
+  note: Points the installed onex at the canary's own loopback model server through a chat-route URL;
+    the delegation it checks goes through onex delegate, and it calls no model.
+- path: src/omnimarket/nodes/node_onex_install_canary_effect/runtime_canary_stub_model.py
+  class: mention
+  kind: test_stub
+  note: The canary's loopback model server answers requests on the chat route with a fixed reply;
+    it sends none.
 - path: src/omnimarket/nodes/node_onex_setup_effect/cli_tui.py
   class: declared_route
   sends_via: 'none: looks up a stored test result by the connection URL plus the chat route'

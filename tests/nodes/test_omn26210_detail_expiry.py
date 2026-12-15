@@ -2,9 +2,9 @@
 # SPDX-License-Identifier: MIT
 """detail_expiry: ledger detail files expire after the declared days; one a ledger row cites stays.
 
-Driven through the contract's own ``ledger-detail`` entry (its keep_days and reference_paths), with
-the registry root and home pointed at a temporary tree. The row that cites a detail may sit in the
-live ledger or in a rolled archive of it, because the ledger rolls and a roll is still a ledger.
+Driven through the contract's own ``ledger-detail`` entry (its keep_days and rows reader), with
+the registry root and home pointed at a temporary tree. The row that cites a detail may be recent or
+old, because the bus rows loader answers the whole span the aged units cover.
 """
 
 from __future__ import annotations
@@ -69,24 +69,18 @@ def test_detail_expiry_removes_old_uncited_and_keeps_old_cited_including_in_a_ro
     cited_live = _old(detail / "query.BBBBBB", "cited live\n", days=9)
     cited_rolled = _old(detail / "query.CCCCCC", "cited in a roll\n", days=9)
     young = _old(detail / "query.DDDDDD", "young\n", days=1)
-    # The reference files come from the entry's own declared reference_paths: the live ledger is
-    # the one path with no glob, a roll is the declared archive glob with its star filled in.
-    declared = [Path(os.path.expandvars(p)) for p in _entry().reference_paths]
-    live_ref = next(p for p in declared if "*" not in p.name and "tracking" in p.parts)
-    roll_glob = next(p for p in declared if "archive" in p.parts and "*" in p.name)
-    roll_ref = roll_glob.with_name(roll_glob.name.replace("*", "2026-11-14-split"))
-    live_ref.parent.mkdir(parents=True)
-    live_ref.write_text(
-        f"2026-11-19T00:00:00Z | STATUS | detail={cited_live}\n", encoding="utf-8"
-    )
-    roll_ref.parent.mkdir(parents=True)
-    roll_ref.write_text(
-        f"2026-11-14T00:00:00Z | STATUS | detail={cited_rolled}\n", encoding="utf-8"
-    )
+
+    # The rows that cite a detail come from the bus rows loader, rolled history included.
+    def rows(reader: str, since: dt.datetime, until: dt.datetime | None = None):
+        return (
+            f"2026-11-19T00:00:00Z | STATUS | detail={cited_live}",
+            f"2026-11-14T00:00:00Z | STATUS | detail={cited_rolled}",
+        )
+
     archive = tmp_path / "archive-root"
     archive.mkdir()
     monkeypatch.setattr(mod, "_has_marker", lambda *_: True)
-    result = NodeFileRetention().handle(
+    result = NodeFileRetention(rows_reader=rows).handle(
         FileRetentionRequest(
             entries=[_entry()],
             now=NOW,

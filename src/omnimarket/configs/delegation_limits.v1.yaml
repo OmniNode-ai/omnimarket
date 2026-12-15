@@ -1,0 +1,19 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+#
+# delegation_limits.v1.yaml: the declared settings behind a delegation call's
+# time budgets. Output length is not set here: each model's own documented
+# maximum output (model_catalog.yaml, via the provider's list and models.dev)
+# is the only output cap, and a backend row or a request may ask for less.
+# A backend row's optional `timeout_ms` overrides the scaled value below.
+
+# The call timeout follows from the requested output:
+#   timeout_seconds = base_seconds + max_tokens / 1000 * seconds_per_thousand_tokens
+output_timeout:
+  base_seconds: 60
+  seconds_per_thousand_tokens: 20
+
+# The delegate skill's time budget, once, for every caller. The skill text in
+# omniclaude points here and states no number of its own.
+delegate_skill:
+  time_budget_seconds: 300

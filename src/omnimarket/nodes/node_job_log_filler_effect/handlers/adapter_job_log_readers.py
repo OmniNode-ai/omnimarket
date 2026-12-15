@@ -48,7 +48,13 @@ from omnimarket.nodes.node_job_log_filler_effect.protocols.protocol_job_log_read
 
 
 def _request(
-    repo: str, job_id: int, *, cache_only: bool, tail_bytes: int
+    repo: str,
+    job_id: int,
+    *,
+    cache_only: bool,
+    tail_bytes: int,
+    offset_bytes: int | None = None,
+    length_bytes: int | None = None,
 ) -> ModelGithubGatewayRequest:
     return ModelGithubGatewayRequest(
         operation=EnumGithubGatewayOperation.JOB_LOG_TAIL,
@@ -56,6 +62,8 @@ def _request(
         job_id=job_id,
         cache_only=cache_only,
         tail_bytes=tail_bytes,
+        offset_bytes=offset_bytes,
+        length_bytes=length_bytes,
     )
 
 
@@ -95,6 +103,8 @@ class InMemoryJobLogReader:
         *,
         cache_only: bool,
         tail_bytes: int | None = None,
+        offset_bytes: int | None = None,
+        length_bytes: int | None = None,
     ) -> ModelJobLogTailResult:
         transport = None if cache_only else self._factory()
         cache = JobLogCacheTransport(self._root, transport, ttl_seconds=self._ttl)
@@ -105,6 +115,8 @@ class InMemoryJobLogReader:
                     job_id,
                     cache_only=cache_only,
                     tail_bytes=tail_bytes or self._tail,
+                    offset_bytes=offset_bytes,
+                    length_bytes=length_bytes,
                 )
             )
         except GitHubTransportError as exc:
@@ -146,6 +158,8 @@ class BusJobLogReader:
         *,
         cache_only: bool,
         tail_bytes: int | None = None,
+        offset_bytes: int | None = None,
+        length_bytes: int | None = None,
     ) -> ModelJobLogTailResult:
         # read_over_bus takes the lane from this variable, which the profile names.
         os.environ[GATEWAY_BUS_LANE_ENV] = self._lane
@@ -156,6 +170,8 @@ class BusJobLogReader:
                     job_id,
                     cache_only=cache_only,
                     tail_bytes=tail_bytes or self._tail,
+                    offset_bytes=offset_bytes,
+                    length_bytes=length_bytes,
                 ),
                 timeout_s=self._timeout,
             )

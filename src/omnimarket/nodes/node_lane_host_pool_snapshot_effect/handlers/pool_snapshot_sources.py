@@ -33,6 +33,7 @@ from omnimarket.models.model_point_query import ModelPointQuery
 from omnimarket.models.model_reading import ModelLedgerEvidenceRow
 from omnimarket.models.overlay_keys import ModelLabHostRow
 from omnimarket.nodes.node_lane_host_pool_snapshot_effect.handlers.snapshot_errors import (
+    PoolSnapshotReadTimedOutError,
     PoolSnapshotSourceError,
 )
 from omnimarket.nodes.node_lane_host_pool_snapshot_effect.models.model_pool_snapshot import (
@@ -231,9 +232,15 @@ class LedgerOpenClaimsLanesSource:
                 ModelPointQuery(query="open-claims", claims_since=since, cursor=cursor)
             )
             if answer.error is not None:
-                raise PoolSnapshotSourceError(
-                    f"ledger open claims unread: {answer.error}"
+                # A read the subprocess limit ended (TimeoutExpired) and one the read command ended on its own bus limit
+                # (``Work-ledger read refused (TimeoutError)``, exit 1) are both a slow read, which the last good claims cover (OMN-27528).
+                error_type = (
+                    PoolSnapshotReadTimedOutError
+                    if "TimeoutExpired" in answer.error
+                    or "TimeoutError" in answer.error
+                    else PoolSnapshotSourceError
                 )
+                raise error_type(f"ledger open claims unread: {answer.error}")
             for line in answer.lines:
                 found = _OPEN_CLAIM_LINE.match(line)
                 if found is None or found["host"] == "none" or found["lane"] in counted:

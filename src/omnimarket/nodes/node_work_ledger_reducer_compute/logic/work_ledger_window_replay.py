@@ -13,9 +13,16 @@ The judge is injected, so a deliberately altered guard can be shown to make the 
 
 from __future__ import annotations
 
+import re
 from datetime import UTC, datetime, timedelta
 
-from omnimarket.handlers.ledger_row_grammar import ID_ROW_TYPES, Row, parse_row
+from omnimarket.handlers.ledger_host_reads import without_host_reads
+from omnimarket.handlers.ledger_row_grammar import (
+    ID_ROW_TYPES,
+    STAMP,
+    Row,
+    parse_row,
+)
 from omnimarket.nodes.node_work_ledger_reducer_compute.logic.work_ledger_judge import (
     judge_row,
     rule_of,
@@ -37,6 +44,17 @@ from omnimarket.nodes.node_work_ledger_reducer_compute.models.model_work_ledger_
 
 _ACCEPT = ModelJudgeVerdict(verdict=EnumJudgeVerdict.ACCEPT)
 _STAMP_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
+_CITED_RULING_RE = re.compile(rf"^{STAMP}")
+
+
+def replay_judge(row: str, existing: str, ledger_name: str) -> ModelJudgeVerdict:
+    """The live judge with the judging host's disk reads off: a replay judges the ledger as of the row.
+
+    The worktree path check (OMN-20148) and the delegation receipt check (OMN-20015) read the disk of
+    the host that judges. A replay on another day or host answers for that disk, not for the row.
+    """
+    with without_host_reads():
+        return judge_row(row, existing, ledger_name)
 
 
 def _stamp_time(stamp: str) -> datetime:
@@ -60,6 +78,7 @@ class _StateIndex:
         self._hold_id_at: dict[int, str] = {}
         self._releases_of: dict[str, list[int]] = {}
         self._claims_by_lane: dict[str, list[int]] = {}
+        self._rulings_by_stamp: dict[str, list[int]] = {}
         self._friction_by_lane: dict[str, list[int]] = {}
 
     def add(self, line: str) -> None:
@@ -78,6 +97,8 @@ class _StateIndex:
                 self._hold_id_at[position] = hold_id
         elif row.row_type == "RELEASE" and (target := row.token("re")):
             self._releases_of.setdefault(target, []).append(position)
+        elif row.row_type == "RULING":
+            self._rulings_by_stamp.setdefault(row.stamp, []).append(position)
         elif row.row_type == "CLAIM" and (lane := row.token("lane")):
             self._claims_by_lane.setdefault(lane, []).append(position)
         elif row.row_type == "FRICTION" and (lane := row.token("lane")):
@@ -91,6 +112,10 @@ class _StateIndex:
             for position in self._holds_by_surface.get(surface.strip(), ()):
                 found.add(position)
                 found.update(self._releases_of.get(self._hold_id_at[position], ()))
+        for cited in row.fields.get("ruling", []):
+            for item in cited.split(","):
+                if match := _CITED_RULING_RE.match(item.strip()):
+                    found.update(self._rulings_by_stamp.get(match.group(0), ()))
         if row.row_type == "TERMINAL" and (lane := row.token("lane")):
             found.update(self._claims_by_lane.get(lane, ()))
             # The friction guard (OMN-18274) asks for the lane's FRICTION row a TERMINAL names.
@@ -111,7 +136,7 @@ class _StateIndex:
 
 
 class WorkLedgerWindowReplay:
-    def __init__(self, judge: JudgeFn = judge_row) -> None:
+    def __init__(self, judge: JudgeFn = replay_judge) -> None:
         self._judge = judge
 
     def handle(self, request: ModelWindowReplayRequest) -> ModelWindowReplayResult:
@@ -219,4 +244,4 @@ class WorkLedgerWindowReplay:
         )
 
 
-__all__: list[str] = ["WorkLedgerWindowReplay", "recorded_refusal"]
+__all__: list[str] = ["WorkLedgerWindowReplay", "recorded_refusal", "replay_judge"]

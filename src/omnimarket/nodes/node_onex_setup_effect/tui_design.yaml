@@ -116,12 +116,25 @@ shortcuts:
   - {path: [resume], action: resume, help: "Go back to a past task and read its answer."}
   - {path: [settings], action: settings, help: "Your account, look and notifications."}
   - {path: [theme], action: themes, help: Pick a colour theme with a live preview.}
+  # /update runs onex update's own handler (OMN-25070 amendment 6, AC33).
+  - {path: [update], action: update, help: "Update onex; settings and login stay."}
   - {path: [login], action: login, help: "Sign in to OmniNode in your browser, or with a code."}
   - {path: [logout], action: logout, help: Sign out of OmniNode on this computer.}
   - {path: [debug], action: debug, help: "Show or hide the debug drawer: the running task's log lines and steps (also F2)."}
   - {path: [clear], action: clear, help: Clear the output.}
   - {path: [help], action: help, help: Show keys and how commands work.}
   - {path: [quit], action: quit, help: Leave the TUI.}
+
+# Commands the TUI runs inside itself instead of starting a new onex program
+# (OMN-26611; each start cost 2.3 to 3.2 s). Short reads and setup changes only:
+# a command that waits on a model or the network, serves, prompts or is fed text
+# on stdin stays a separate process, so Esc still ends it and everything it started.
+in_process:
+  - [models, list]
+  - [models, connections]
+  - [delegation, status]
+  - [dashboard, status]
+  - [metering]
 
 # The only commands the / palette lists and the TUI runs, in this order: the
 # shortcuts above and one CLI command (/doctor). /settings, /login and /logout
@@ -136,6 +149,7 @@ customer_commands:
   - [resume]
   - [settings]
   - [theme]
+  - [update]
   - [login]
   - [logout]
   - [clear]
@@ -518,14 +532,20 @@ docker:
   title: Self-hosted stack
   panel_padding: [1, 2]
   status: [stack, status, --json]
-  stop: [stack, stop]
+  stop: [stack, stop, --json]
+  # Amendment 24 (AC161): every /docker key runs one of these onex stack commands.
+  start: [stack, start, --json]
+  stop_docker: [stack, stop, --docker, --yes, --json]
+  restart: [stack, restart, --json]
+  logs: [stack, logs]
+  reset: [stack, reset, --yes, --json]
   # AC78
   names: {postgres: Database, redpanda: Event bus}
   started: "The stack is starting."
   stopped: "The stack is stopped."
   failed: |-
     The stack did not start.
-    Open Docker Desktop.
+    Start Docker.
     Press s to retry.
 
 # /config, /model and /delegation are three tabs of one place: Tab and
@@ -556,6 +576,7 @@ words:
   settings_store_unreachable: "onex CLI could not read the settings store. Run onex doctor to check the bus and the store, then try again."
   settings_bootstrap_unnamed: "onex CLI does not know the host's bootstrap file. Name it with --bootstrap-file or ONEX_BOOTSTRAP_FILE, or set bootstrap_file in the node_settings_store_provision_effect overlay."
   settings_bootstrap_unreadable: "onex CLI could not use the host's bootstrap file. Check that it is there, readable, and holds only binding names, then try again."
+  settings_seed_write_unconfirmed: "The store did not show the setting {overlay} within {seconds} seconds. The write was published and the store may still apply it. Run onex settings list to check, then run the seed again if it is missing."
   settings_seed_failed: "onex CLI could not seed the settings store. Run onex doctor to check the bus and the store, then run the seed again."
   settings_intake_missing: "The intake file has no value for {binding}. Add a {binding}= line to the intake file, then run the command again."
   settings_intake_unreadable: "onex CLI could not read the intake file you named. Check that it is there and readable, then try again."
@@ -621,6 +642,7 @@ words:
   update_target_unread: "Could not read onex {target} from the package index. Check the version and your connection, then run onex update again. Nothing was changed."
   update_install_failed_kept: "uv could not install onex {target}, and onex {now} is still installed. Check your connection, then run onex update again."
   update_install_failed_gone: "uv could not install onex {target}, and no onex is installed now. Run the installer again: {line}"
+  update_details_log: "Details: ~/.onex/{log}"
   update_added_package_unsupported: "The package {package} was added to onex from a local or git source, which an update would lose. Remove it first, then add it again after the update."
   update_socks_proxy: "onex update cannot use your SOCKS proxy, and nothing was changed. Unset the variable that sets it (ALL_PROXY, all_proxy, HTTPS_PROXY or https_proxy), or update with the installer: {line}"
   update_uv_too_old: "The uv on your PATH is older than {minimum}. Run the installer to update onex: {line}"
@@ -686,15 +708,60 @@ words:
     Needs Docker running.
   # AC78
   docker_problem: "✗ {reason}"
-  docker_unavailable: "Docker isn't running. Open Docker Desktop, or get it at docker.com, then press s."
+  docker_unavailable: "Docker isn't running, so start Docker (or get it at docker.com) and press s."
+  docker_missing: "Docker isn't installed, so get it at docker.com and press s."
   docker_permission: |-
     Docker refused access.
     Ask for access to Docker.
     Press s to retry.
   docker_impaired: "✗ Not working: service not ready"
   docker_starting: "○ Starting"
-  docker_unreadable: "Couldn't read the stack. Open Docker Desktop, then press s to retry."
-  docker_stop_failed: "The stack did not stop. Open Docker Desktop, then press s to retry."
+  docker_unreadable: "Couldn't read the stack. Start Docker, then press s to retry."
+  docker_stop_failed: "The stack did not stop. Start Docker, then press s to retry."
+  # Amendment 24 (AC159-AC164): the onex stack commands and the /docker keys.
+  stack_docker_missing: "Docker isn't installed. Get it at https://www.docker.com/get-started, then try again."
+  stack_docker_permission: "Docker refused access. Ask for access to Docker, then try again."
+  stack_docker_off: "Docker isn't running. Start Docker, then try again."
+  stack_docker_start_linux: "Docker isn't running, so start it with sudo systemctl start docker and try again."
+  stack_docker_starting: "Starting Docker. This can take a minute."
+  stack_docker_launch_failed: "Docker isn't responding, so start Docker Desktop, OrbStack or Colima and run onex stack start."
+  docker_launch_failed: "Docker isn't responding, so start Docker Desktop, OrbStack or Colima and press s."
+  stack_docker_timeout: "Docker did not start within 10 minutes. Start Docker, then try again."
+  stack_docker_waiting: "Waiting for Docker ({seconds} s). It is ready when it answers."
+  stack_no_compose: "Docker Compose is missing. Install it from https://docs.docker.com/compose/install/, then try again."
+  stack_start_failed: "The stack did not start. Try again."
+  stack_restart_failed: "The stack did not restart. Try again."
+  stack_restarted: "The stack restarted."
+  stack_logs_failed: "Couldn't read the service log. Check the stack is running, then try again."
+  stack_logs_empty: "No log lines yet."
+  # onex stack status: no services, or why the stack could not be read (review w3-rev2 note 2).
+  stack_status_no_services: "The self-hosted stack has no services yet. Start it from /docker in onex."
+  stack_status_unavailable: "Docker isn't running or isn't installed, so start Docker or get it at docker.com and try again."
+  stack_status_permission: "Docker refused access. Check your permission to use Docker."
+  stack_status_unreadable: "The stack could not be read. Run docker compose version to check Docker."
+  stack_reset_warning: "This removes the task history and events kept on this computer. It cannot be undone."
+  stack_reset_prompt: "Type reset to remove them"
+  stack_reset_kept: "Nothing was removed."
+  stack_reset_failed: "The stack's data was not removed. Try again."
+  stack_reset_done: "The stack's data is removed. The next start begins empty."
+  stack_docker_quit_question: "Quitting Docker also stops every other container on this computer. Quit Docker?"
+  stack_docker_quit_question_names: "Quitting Docker also stops these other containers: {names}. Quit Docker?"
+  stack_docker_quit_question_none: "No other containers are running. Quit Docker?"
+  stack_docker_quit_more: " and {count} more"
+  stack_docker_quit_kept: "Nothing was stopped."
+  stack_docker_quit_linux: "To stop Docker too, run sudo systemctl stop docker."
+  stack_docker_quit_failed: "Docker did not quit. Quit it from the Docker menu."
+  stack_docker_quit_done: "Docker is quitting."
+  button_quit_docker: "Also quit Docker"
+  docker_quit_note: "Also quit Docker stops every other container on this computer too."
+  docker_quit_note_names: "Also quit Docker stops these other containers too: {names}."
+  docker_quit_note_none: "No other containers are running."
+  docker_restart_failed: "The stack did not restart. Start Docker, then press ctrl+r to retry."
+  docker_reset_failed: "The stack's data was not removed. Press delete to retry."
+  docker_logs_title: "Service logs"
+  docker_logs_failed: "Couldn't read this log. Docker may not be running."
+  docker_reset_title: "Remove the stack's data?"
+  docker_reset_say: "Type reset and press enter, or esc to keep it."
   docker_running: "● Running"
   docker_running_since: "● Running since {time}"
   docker_stopped: "○ Stopped"
@@ -716,6 +783,7 @@ words:
   docker_use_redpanda: "events"
   docker_engine_ok: "● Docker is running"
   docker_engine_off: "○ Docker isn't running"
+  docker_engine_missing: "○ Docker isn't installed"
   docker_engine_denied: "✗ Docker refused access"
   docker_last_start: "Last start"
   docker_last_none: "None yet in this session."
@@ -726,6 +794,8 @@ words:
   # Why a start failed, said by onex with its fix; docker's own text is never shown (f35).
   docker_cause_port: "Port {port} is already in use. Stop the program using it, then start again."
   docker_cause_port_any: "A port the stack needs is already in use. Stop the program using it, then start again."
+  docker_cause_helper: "Docker needs its sign-in helper to download images, so add your Docker app's command-line tools to PATH and press s."
+  stack_cause_helper: "Docker needs its sign-in helper to download images, so add your Docker app's command-line tools to PATH and run onex stack start."
   docker_cause_disk: "Your disk is full. Free some space, then start again."
   docker_cause_network: "Docker could not download the stack. Check your internet connection, then start again."
   docker_cause_limit: "Docker Hub is limiting downloads. Wait a few minutes, then start again."
@@ -1014,6 +1084,8 @@ words:
   hint_delegation_tasks_no_models: "enter open task · esc back · ? keys"
   hint_dashboard_running: "enter open in browser · s stop · r refresh · esc back · ? keys"
   hint_dashboard_stopped: "s start · r refresh · esc back · ? keys"
+  # Amendment 24 (AC161, operator 2026-12-08): the hint line stays; ctrl+r, l and
+  # delete are listed on the ? keys page (AC29 allows five hints).
   hint_docker_stopped: "s start · r refresh · enter show log · esc back · ? keys"
   hint_docker_running: "s stop · r refresh · enter show log · esc back · ? keys"
   hint_settings: "esc back · ? keys"
@@ -1078,6 +1150,8 @@ words:
   job_saving: "saving"
   job_removing: "removing"
   job_docker_start: "starting"
+  job_docker_restart: "restarting"
+  job_docker_reset: "removing the data"
   job_docker_stop: "stopping"
   docker_step_check: "Check Docker"
   docker_step_start: "Start the services"
@@ -1165,6 +1239,9 @@ words:
   toast_failed: Failed
   toast_added: Added
   still_working: "still working… the tab closes or changes once this finishes"
+  action_stopped: "stopped."
+  # A job chip whose job Esc stops says so (OMN-26611 AC2).
+  job_stoppable: "{job} · esc cancel"
   tab_loading: "opening {tab}…"
   # The heavy rule under the open tab, and the footer line of each tab: the
   # first word of each part is its key, drawn bold (mockups pages 4 to 7).
@@ -1497,6 +1574,8 @@ words:
   logout_unconfirmed: You are signed out on this computer, but the sign-in server did not confirm it. Check your connection before you sign in again.
   logout_failed_again: The sign-out failed again. Type /quit, then run onex logout in your terminal to see why.
   signing_in: Signing in
+  # The step the busy sign names while a palette command runs (OMN-26611, AC2).
+  step_command: "Running {command}"
   name_cut: "{shown}…"
   signing_out: Signing out
   signing_out_line: "{frame} {verb}…"
@@ -1587,6 +1666,29 @@ words:
   delegation_failed: "delegation failed: {reason}"
   no_answer: "no answer"
   task_running: "a task is still running: esc or ctrl+c cancels it"
+  # /update and the daily notice (OMN-25070 amendment 6, AC33): the words of
+  # onex update and the installer.
+  update_available: "onex {version} is available. Type /update to update."
+  update_installed: "Installed version: onex {version}."
+  # The question reads as the mock-up's terminal line: "Update to onex X? [Y/n]",
+  # Y and n being the two keys (Enter is Y); the answer stays in the output.
+  update_question: "Update to onex {version}? ["
+  update_key_yes: "Y"
+  update_key_no: "/n"
+  update_key_close: "]"
+  update_answered_yes: "Update to onex {version}? [Y/n] y"
+  update_answered_no: "Update to onex {version}? [Y/n] n"
+  update_not_now: "Nothing was changed."
+  update_updating: "Updating onex to version: {version}"
+  # One bar, redrawn in place while uv runs; it only moves forward.
+  update_bar_cell: "■"
+  update_bar_label: " {percent}%"
+  update_done: "Updated to onex {version}. Your settings and login stay."
+  update_current: "Version {version} already installed"
+  update_ahead: "onex {installed} is newer than {target}; nothing was changed."
+  update_restart: "Restart onex to use it."
+  update_restart_now: "[R] Restart now"
+  update_restart_later: "[L] Later"
   task_cancelled: "cancelled after {seconds}s"
   unreadable_command: "could not read that command: {error}"
   exit_code: "exit {code}"
@@ -1605,6 +1707,8 @@ words:
   claude_state_unread: "Not ready. Delegation's state could not be read. Reopen this tab to try again."
   claude_installed: "Ready to connect. Turning it on adds the onex plugin."
   claude_signed_out: "Claude Code is not signed in. Open Claude Code and sign in, then turn this on."
+  claude_sign_in_needed: "Claude Code needs you to sign in again. Open Claude Code, sign in again, then turn this on."
+  claude_keychain_locked: "Claude Code cannot save its login because the keychain is locked. Unlock your keychain, sign in again in Claude Code, then turn this on."
   claude_missing: "Not ready. Claude Code is not installed. Install it yourself from claude.com/claude-code, then turn this on."
   claude_unknown: "Not ready. Claude Code could not be reached. Open Claude Code and try again."
   # The card under an answer (operator's design, 2026-12-01).
@@ -1801,6 +1905,9 @@ keys:
     page: docker
     rows:
       - ["s", "start or stop the stack"]
+      - ["ctrl+r", "restart the services"]
+      - ["l", "show each service's log"]
+      - ["delete", "remove the stack's data"]
       - ["enter", "show the last start log"]
       - ["r", "refresh the stack status"]
   - title: Settings
@@ -1971,6 +2078,10 @@ icons:
       nerd: "\uf1fc"
       fallback: "◐"
       ascii: "t"
+    cmd_update:
+      nerd: "\uf019"
+      fallback: "↓"
+      ascii: "u"
     cmd_login:
       nerd: "\uf090"
       fallback: "→"
@@ -2040,7 +2151,7 @@ palette:
   more: "↓ {count} more"
   themes_title: Themes
   themes_help: Pick a colour theme
-  icon_commands: [config, model, delegation, dashboard, docker, doctor, resume, settings, theme, login, logout, clear, help, quit]
+  icon_commands: [config, model, delegation, dashboard, docker, doctor, resume, settings, theme, update, login, logout, clear, help, quit]
   hints:
     config: providers, keys and models
     model: pick the model to try first
@@ -2051,6 +2162,7 @@ palette:
     resume: go back to a past task
     settings: account, look and notifications
     theme: pick a colour theme
+    update: update onex
     login: sign in to OmniNode
     logout: sign out of OmniNode
     clear: clear the screen
@@ -2153,6 +2265,8 @@ messages:
   # D8 (PR 7450): each Claude Code setup problem names an onex command to run.
   claude_not_installed: "Claude Code is not installed. Install it yourself (claude.com/claude-code), then run onex delegation on again."
   claude_signed_out: "Sign in to Claude Code yourself, then run onex delegation on again. Your login settings were not changed."
+  claude_sign_in_needed: "Sign in to Claude Code again yourself, then run onex delegation on again. Your login settings were not changed."
+  claude_keychain_locked: "Claude Code cannot save its login because the keychain is locked. Unlock your keychain, sign in to Claude Code again, then run onex delegation on again. Your saved passwords were not changed."
   claude_plugins_both: "Both onex plugins are set up in Claude Code. Remove the one you do not use with /plugin in Claude Code, then run onex delegation on again. Your other plugins are not changed."
   claude_plugin_twice: "Claude Code lists the onex plugin more than once. Remove the extra copy with /plugin in Claude Code, then run onex delegation on again."
   claude_plugin_stale: "The onex plugin in Claude Code is out of date. Run onex update, then run onex delegation on again."
@@ -2167,6 +2281,21 @@ messages:
 # and code, and the test checks onex has them. Older entries name commands onex no
 # longer has in plain words, never as markers.
 changelog:
+  - version: "0.0.5"
+    summary: Fixes for onex uninstall, on the latest OmniNode releases.
+    changes:
+      - "onex uninstall also switches off the Claude Code plugin when it was installed under its older name."
+      - "In a basic terminal, onex uninstall prints plain lines."
+      - "onex now installs omnibase-infra 0.38.105 and omnimarket 0.4.348."
+  - version: "0.0.4"
+    summary: Install, update and remove onex in one line, and run your own stack in Docker.
+    changes:
+      - "A new one-line installer with a progress bar. It always installs the latest onex, and every detail goes to ~/.onex/install.log."
+      - "onex update brings onex up to date in place and keeps your settings. Inside the onex TUI, [[cmd:/update]] does the same."
+      - "onex uninstall removes onex. Add --all to remove your settings and sign-in too, or --dry-run to see what would go first."
+      - "onex stack runs your own OmniNode stack in Docker: start, stop, restart, status, logs and reset. The [[cmd:/docker]] page does the same."
+      - "Your stack's data stays across restarts, onex starts Docker for you when it is not running, and reset asks you to type reset first."
+      - "When a command fails, onex says what went wrong in one plain sentence with how to fix it."
   - version: "0.0.3"
     summary: A new layout for the onex TUI, and every page reworked.
     changes:

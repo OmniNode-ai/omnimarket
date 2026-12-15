@@ -51,12 +51,16 @@ async def test_docker_is_in_the_palette_and_the_tab_bar_from_the_design(
 @pytest.mark.parametrize(
     ("stderr", "cause"),
     [
-        ("docker: command not found", "Docker isn't running."),
+        ("docker: command not found", "Docker isn't running,"),
         (
             "Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?",
-            "Docker isn't running.",
+            "Docker isn't running,",
         ),
     ],
+    # Both are compose failing after the engine probe passed (Docker went away
+    # between the two), so both say "isn't running". A Docker missing at the
+    # probe is AC2's not-installed case in test_onex_tui_docker_bindings_omn26689.py.
+    ids=["compose-not-found-after-the-probe", "compose-daemon-down"],
 )
 async def test_start_names_the_cause_without_raw_error_text(
     stderr: str, cause: str, monkeypatch: pytest.MonkeyPatch
@@ -150,7 +154,7 @@ async def test_tab_shows_each_services_state_and_refreshes_after_start_and_stop(
         shown = str(app.screen.query_one("#docker-services").render())
         for row in (
             "Database  ● Ready",
-            "Event bus  ○ Not tested",
+            "Event bus  ○ Starting",
             "Worker  ○ Stopped",
         ):
             name, state = row.split("  ", 1)
@@ -162,14 +166,14 @@ async def test_tab_shows_each_services_state_and_refreshes_after_start_and_stop(
         await pilot.press("x")
         for _ in range(8):
             await pilot.pause()
-        assert ("stack", "stop") not in runner.calls
+        assert ("stack", "stop", "--json") not in runner.calls
         await pilot.press("s")
         for _ in range(8):
             await pilot.pause()
         await pilot.press("tab", "enter")  # AC40: stopping asks first
         for _ in range(8):
             await pilot.pause()
-        assert ("stack", "stop") in runner.calls
+        assert ("stack", "stop", "--json") in runner.calls
         after_stop = sum(1 for call in runner.calls if call[:2] == status)
         assert after_stop > reads
         # Start runs Compose itself; test_docker_omn26620 proves it, mocked.

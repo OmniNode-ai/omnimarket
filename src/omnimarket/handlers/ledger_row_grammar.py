@@ -44,6 +44,7 @@ from omnimarket.handlers import ledger_claim_contract as claim_contract
 from omnimarket.handlers import ledger_running_path_cell as running_path_cell
 from omnimarket.handlers import ledger_worktree_cell as worktree_cell
 from omnimarket.handlers.ledger_accounting_cells import accounting_cells
+from omnimarket.handlers.ledger_host_reads import host_reads_enabled
 
 __all__ = [
     "CANONICAL_TYPES",
@@ -922,7 +923,7 @@ def _delegation_shape_reason(line: str) -> str | None:
 def _undisposed_receipt_reason(line: str) -> str | None:
     """Refuse named successful delegation receipts that have no disposition."""
     row = _governed_terminal_row(line)
-    if row is None:
+    if row is None or not host_reads_enabled():
         return None
     home = os.environ.get("OMNI_HOME")
     lane = row.token("lane")

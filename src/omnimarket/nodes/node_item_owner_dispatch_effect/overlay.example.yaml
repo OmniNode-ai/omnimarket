@@ -63,3 +63,14 @@ brief:
     seams: "SEAMS: name every topic, contract or model your change shares and add the test that fails when either side changes shape."
     runtime: "RUNTIME: work is done only when observed running where it runs; name the host, the revision and the receipt."
     delegation: "DELEG: drafts go through the delegation step first; end with a DELEGATION line carrying every run id."
+temporal:
+  schedule_id: example-item-owner
+  interval_minutes: 15
+  task_queue: example-item-owner
+  child_prefix: example-item-owner-
+  step_timeout_seconds: 900
+  step_max_attempts: 2
+  steps:
+    plan: ["{python}", -m, omnimarket.nodes.node_item_owner_dispatch_effect, plan, --omni-home, "{registry_root}"]
+    place: ["{python}", -m, omnimarket.nodes.node_item_owner_dispatch_effect, place, --omni-home, "{registry_root}"]
+    read: ["{python}", -m, omnimarket.nodes.node_item_owner_dispatch_effect, read, --omni-home, "{registry_root}"]

@@ -13,6 +13,13 @@ class _Frozen(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
 
+class ModelProfileOverlayClone(_Frozen):
+    """The host's overlay clone, which must sit at the tip of its branch with no edit to a tracked file."""
+
+    path: str = Field(description="absolute path of the overlay clone on the host")
+    ref: str = "main"
+
+
 class ModelProfileClone(_Frozen):
     """One canonical clone the host carries."""
 
@@ -116,6 +123,7 @@ class ModelHostProfile(_Frozen):
         description="systemd units the host carries besides its liveness units",
     )
     clones: tuple[ModelProfileClone, ...]
+    overlay_clone: ModelProfileOverlayClone | None = None
     prepush: ModelProfilePrepush | None = None
     liveness: ModelProfileLiveness | None = None
 
@@ -179,6 +187,9 @@ class EnumDriftKind(StrEnum):
     MISSING_PREPUSH_ROW = "missing_prepush_row"
     MISSING_LIVENESS_ROW = "missing_liveness_row"
     MISSING_UNIT = "missing_unit"
+    OVERLAY_CLONE_BEHIND = "overlay_clone_behind"
+    OVERLAY_CLONE_DIRTY = "overlay_clone_dirty"
+    OVERLAY_CLONE_UNMEASURED = "overlay_clone_unmeasured"
     UNDECLARED_UNIT = "undeclared_unit"
 
 
@@ -204,6 +215,15 @@ class ModelHostMeasurement(_Frozen):
         default=(), description="native ids found in the declared liveness rows target"
     )
     units: tuple[str, ...] = Field(description="systemd unit names the host carries")
+    overlay_clone_measured: bool = Field(
+        default=False, description="the overlay clone's state was read"
+    )
+    overlay_clone_behind: int = Field(
+        default=0, description="commits the overlay clone lacks against origin/<ref>"
+    )
+    overlay_clone_dirty: bool = Field(
+        default=False, description="a tracked file of the overlay clone is edited"
+    )
 
 
 class ModelDriftFinding(_Frozen):

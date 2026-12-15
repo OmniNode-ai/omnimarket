@@ -41,6 +41,7 @@ from omnibase_infra.errors import RuntimeHostError
 from omnimarket.delegated_test_loop.lab_run_bus import ProtocolLabRunBus, event_type_for
 from omnimarket.handlers.host_capacity_overlay import load_host_capacity_limits
 from omnimarket.handlers.node_overlay_reader import NodeOverlayError
+from omnimarket.models.lane_toolchain import load_lane_toolchain_table
 from omnimarket.models.model_host_capacity import (
     ModelHostCapacityLimits,
     ModelHostCapacityReading,
@@ -59,7 +60,9 @@ from omnimarket.nodes.node_lab_work_unit_effect.protocols.local_host_reader impo
     HostReading,
     LocalHostReader,
     ProtocolHostReader,
+    default_registry_root,
     default_run_root,
+    read_clone_tools,
     read_run_root_writable,
     tools_for_drain_and_lanes,
 )
@@ -84,12 +87,14 @@ class HandlerHostCapacityAdvertiseEffect:
         limits: Callable[[], ModelHostCapacityLimits] = load_host_capacity_limits,
         watermark: Callable[[str], str | None] | None = None,
         run_root: Callable[[], Path] = default_run_root,
+        registry_root: Callable[[], Path | None] = default_registry_root,
     ) -> None:
         self._reader = reader or LocalHostReader()
         self._now = now
         self._limits = limits
         self._watermark = watermark or _watermark_level
         self._run_root = run_root
+        self._registry_root = registry_root
 
     @property
     def handler_type(self) -> Literal["NODE_HANDLER"]:
@@ -102,13 +107,16 @@ class HandlerHostCapacityAdvertiseEffect:
     def handle(
         self, request: ModelHostCapacityProbeRequest
     ) -> ModelHostCapacityAdvertisement:
-        reading = self._reader.read(list(request.tools))
+        # The declared advertised tools (node and pnpm) are always probed, whatever the host overlay's probe list names (OMN-20266).
+        declared = load_lane_toolchain_table().advertised
+        reading = self._reader.read(sorted({*request.tools, *declared}))
         tools = set(reading.tools)
         if self._watermark(request.host_name) == "page":
             tools.add(DISK_WATERMARK_PAGE_TOOL)
         writable = read_run_root_writable(self._run_root())
         if writable is not None:
             tools.add(f"{RUN_ROOT_WRITABLE_TOOL_PREFIX}{str(writable).lower()}")
+        tools.update(read_clone_tools(self._registry_root()))
         tools.update(
             tools_for_drain_and_lanes(request.draining_until, request.running_lanes)
         )
@@ -127,6 +135,8 @@ class HandlerHostCapacityAdvertiseEffect:
             mem_total_bytes=reading.mem_total_bytes,
             swap_in_kb_s=reading.swap_in_kb_s,
             swap_out_kb_s=reading.swap_out_kb_s,
+            cpu_psi_avg60=reading.cpu_psi_avg60,
+            io_psi_avg60=reading.io_psi_avg60,
             slot_cap_record=record,
             capacity_refusal=refusal,
         )
@@ -168,6 +178,8 @@ class HandlerHostCapacityAdvertiseEffect:
                     swap_out_kb_s=reading.swap_out_kb_s,
                     load_one_minute=reading.load1,
                     running_lanes=request.running_units,
+                    cpu_psi_avg60=reading.cpu_psi_avg60,
+                    io_psi_avg60=reading.io_psi_avg60,
                 ),
                 limits=limits,
             )

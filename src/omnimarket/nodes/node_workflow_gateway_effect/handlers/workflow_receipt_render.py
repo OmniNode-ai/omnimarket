@@ -21,6 +21,7 @@ from omnimarket.nodes.node_workflow_gateway_effect.models.model_workflow_envelop
 from omnimarket.nodes.node_workflow_gateway_effect.models.model_workflow_store import (
     ModelWorkflowRow,
 )
+from omnimarket.pricing import compute_tier_cost_usd, resolve_tier_cost
 
 _TERMINAL_STATUSES = frozenset({"completed", "failed"})
 
@@ -40,6 +41,35 @@ def decode_rule_evaluations(raw: object) -> tuple[ModelQualityRuleEvaluation, ..
     return tuple(ModelQualityRuleEvaluation.model_validate(item) for item in raw)
 
 
+def priced_cost(row: ModelWorkflowRow) -> tuple[float | None, str]:
+    """Cost of one terminal row from the serving tier's declared price, or None.
+
+    Derived at read time from the typed cost model and the measured tokens; it is not
+    stored and is outside both pinned hashes. A row with no stored usage split prices
+    its total as prompt tokens, as it always has; a stored split prices each side.
+    """
+    if row.terminal_route is None:
+        return None, "no_cost_model"
+    split_known = (
+        row.terminal_prompt_tokens is not None
+        and row.terminal_completion_tokens is not None
+    )
+    priced = compute_tier_cost_usd(
+        cost=resolve_tier_cost(row.terminal_route),
+        prompt_tokens=(
+            int(row.terminal_prompt_tokens or 0)
+            if split_known
+            else int(row.terminal_total_tokens or 0)
+        ),
+        completion_tokens=int(row.terminal_completion_tokens or 0)
+        if split_known
+        else 0,
+    )
+    if priced.measurement_source == "no_cost_model":
+        return None, priced.measurement_source
+    return priced.cash_cost_usd, priced.measurement_source
+
+
 def render_workflow_receipt(
     row: ModelWorkflowRow, runner_identity: str
 ) -> ModelWorkflowReceipt:
@@ -55,6 +85,7 @@ def render_workflow_receipt(
             )
 
     rule_evaluations = decode_rule_evaluations(row.terminal_rule_evaluations)
+    cost_usd, cost_source = priced_cost(row)
     # The two payload shapes below are byte-pinned: omnibase_infra's receipt replay
     # verifier mirrors terminal_event_payload exactly, and the projection hash keeps
     # the hosted gateway's key set so a receipt rendered here matches one rendered
@@ -107,6 +138,10 @@ def render_workflow_receipt(
         route=row.terminal_route,
         provider=row.terminal_provider,
         credential_source=row.terminal_credential_source,
+        prompt_tokens=row.terminal_prompt_tokens,
+        completion_tokens=row.terminal_completion_tokens,
+        cost_usd=cost_usd,
+        cost_measurement_source=cost_source,
         result_content=row.result_content,
         terminal_failure_class=row.terminal_failure_class,
         terminal_failure_code=row.terminal_failure_code,
@@ -124,5 +159,6 @@ def render_workflow_receipt(
 __all__: list[str] = [
     "WorkflowReceiptNotTerminalError",
     "decode_rule_evaluations",
+    "priced_cost",
     "render_workflow_receipt",
 ]

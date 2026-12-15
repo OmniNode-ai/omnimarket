@@ -14,6 +14,7 @@ from datetime import timedelta
 
 from temporalio import activity, workflow
 from temporalio.common import RetryPolicy
+from temporalio.exceptions import ActivityError, TimeoutError, TimeoutType
 
 with workflow.unsafe.imports_passed_through():
     from omnimarket.models.temporal_run_bounds import ACTIVITY_SCHEDULE_TO_START
@@ -72,20 +73,34 @@ class ProveRunningWorkflow:
                 last_reading=last,
                 batch_id=plan.batch_id,
             )
-            return str(
-                await workflow.execute_activity(
-                    ACTIVITY_NAME,
-                    args=[list(argv), step_input.model_dump_json()],
-                    start_to_close_timeout=timedelta(seconds=plan.step_timeout_seconds),
-                    schedule_to_start_timeout=ACTIVITY_SCHEDULE_TO_START,
-                    heartbeat_timeout=timedelta(seconds=60),
-                    retry_policy=RetryPolicy(
-                        maximum_attempts=plan.step_max_attempts,
-                        initial_interval=timedelta(seconds=5),
-                        backoff_coefficient=2.0,
-                    ),
-                )
-            )
+            while True:
+                try:
+                    return str(
+                        await workflow.execute_activity(
+                            ACTIVITY_NAME,
+                            args=[list(argv), step_input.model_dump_json()],
+                            start_to_close_timeout=timedelta(
+                                seconds=plan.step_timeout_seconds
+                            ),
+                            schedule_to_start_timeout=ACTIVITY_SCHEDULE_TO_START,
+                            heartbeat_timeout=timedelta(seconds=60),
+                            retry_policy=RetryPolicy(
+                                maximum_attempts=plan.step_max_attempts,
+                                initial_interval=timedelta(seconds=5),
+                                backoff_coefficient=2.0,
+                            ),
+                        )
+                    )
+                except ActivityError as exc:
+                    # A step still waiting for a slot is queued behind the worker's declared activity cap, not failed:
+                    # schedule it again until the change's own deadline. The step key is unchanged, so a node that
+                    # already ran it answers a repeat as a no-op.
+                    queued = (
+                        isinstance(exc.cause, TimeoutError)
+                        and exc.cause.type == TimeoutType.SCHEDULE_TO_START
+                    )
+                    if not queued or workflow.now() >= deadline:
+                        raise
 
         status = ModelProveRunningAnswer.model_validate_json(
             await step("read_status", plan.steps.read_status, None)
