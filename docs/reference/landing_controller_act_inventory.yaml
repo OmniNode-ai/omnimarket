@@ -22,10 +22,10 @@ effects:
   local_state: writes the controller's own state, sidecar memory, lease or worker files
 counts:
   families: 41
-  ported: 1
+  ported: 2
   partial: 9
   private_to_move: 6
-  to_build: 25
+  to_build: 24
 rows:
 - kind: merge
   controller_step: perform (merge branch), pipeline_merges, clean green merge
@@ -269,9 +269,9 @@ rows:
   controller_step: perform (the criteria hold read before a merge, inherited and undelivered criteria)
   effect: linear_read
   recorded: 12
-  status: to_build
-  nodes: []
-  gap: the criteria read that gates a merge is the controller's
+  status: ported
+  nodes: [node_pr_landing_criteria_hold_compute]
+  gap: ''
 - kind: judge_touch
   recorded_kinds: [judge_touch, judge_friction]
   controller_step: judge_touches_read, judge_touch_notes

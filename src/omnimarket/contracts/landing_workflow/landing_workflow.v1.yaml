@@ -71,6 +71,14 @@ steps:
     node: node_fixer_dispatcher
     command_topic: onex.cmd.omnimarket.fixer-dispatch-start.v1
     role: routes a red, conflicted or behind pull request to its fixer
+  - id: criteria_check
+    node: node_dod_criteria_check_effect
+    command_topic: onex.cmd.omnimarket.dod-criteria-check-requested.v1
+    role: the read step of the criteria hold (OMN-27677) - the pull request's ticket criteria compared with the live ticket, read through the project tracker and never the tracker API; answers merge_blocked
+  - id: criteria_hold
+    node: node_pr_landing_criteria_hold_compute
+    command_topic: onex.cmd.omnimarket.pr-landing-criteria-hold-requested.v1
+    role: replaces the landing controller script's criteria hold step (OMN-27677) - the drift entries and the criteria_drift_undelivered and criteria_drift_inherited verdicts of the check; runs beside the script until the tick cutover
   - id: write
     node: node_pr_landing_github_effect
     command_topic: onex.cmd.omnimarket.pr-landing-github-requested.v1

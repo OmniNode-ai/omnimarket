@@ -1,0 +1,95 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+#
+# ONEX Node Contract
+# Node: NodePrLandingCriteriaHoldCompute
+#
+# The landing criteria hold as a pure compute (OMN-27677):
+#
+#   handle(ModelCriteriaHoldInput) -> ModelCriteriaHoldResult
+#
+# node_dod_criteria_check_effect reads the ticket through the project tracker and answers merge_blocked; this
+# node reads that answer: the drift entries, the criteria_drift_undelivered verdict (drift on criteria the
+# change's delivers list does not name) and the criteria_drift_inherited verdict (drift the merge base already
+# carries). It replaces the landing controller script's criteria hold step; the script keeps running until the
+# tick cutover. No clock, no I/O, no model.
+name: "node_pr_landing_criteria_hold_compute"
+contract_name: "node_pr_landing_criteria_hold_compute"
+node_name: "node_pr_landing_criteria_hold_compute"
+lifecycle: experimental
+node_type: "COMPUTE_GENERIC"
+contract_version:
+  major: 0
+  minor: 1
+  patch: 0
+node_version:
+  major: 0
+  minor: 1
+  patch: 0
+description: >
+  Pure criteria hold of one merge: the hold reason that stands, or empty with one criteria_drift_undelivered
+  or criteria_drift_inherited row. Deterministic; the contracts, the merge base and the check's result are inputs.
+input_model:
+  name: "ModelCriteriaHoldInput"
+  module: "omnimarket.models.pr_landing_criteria_hold.model_criteria_hold"
+  description: "The check's hold reason and result, the head and base contracts of each drifted ticket and the merge base."
+output_model:
+  name: "ModelCriteriaHoldResult"
+  module: "omnimarket.models.pr_landing_criteria_hold.model_criteria_hold"
+  description: "The hold that stands and the controller rows of the verdicts."
+handler:
+  module: "omnimarket.nodes.node_pr_landing_criteria_hold_compute.handlers.handler_pr_landing_criteria_hold"
+  class: "HandlerPrLandingCriteriaHold"
+  input_model: "omnimarket.models.pr_landing_criteria_hold.model_criteria_hold.ModelCriteriaHoldInput"
+  output_model: "omnimarket.models.pr_landing_criteria_hold.model_criteria_hold.ModelCriteriaHoldResult"
+handler_routing:
+  routing_strategy: "operation_match"
+  default_handler: "omnimarket.nodes.node_pr_landing_criteria_hold_compute.handlers.handler_pr_landing_criteria_hold:HandlerPrLandingCriteriaHold"
+  handlers:
+    - operation: "decide_criteria_hold"
+      handler:
+        name: "HandlerPrLandingCriteriaHold"
+        module: "omnimarket.nodes.node_pr_landing_criteria_hold_compute.handlers.handler_pr_landing_criteria_hold"
+runtime_dispatch:
+  command_topic: "onex.cmd.omnimarket.pr-landing-criteria-hold-requested.v1"
+  terminal_events:
+    success: "onex.evt.omnimarket.pr-landing-criteria-hold-completed.v1"
+    failure: "onex.evt.omnimarket.pr-landing-criteria-hold-failed.v1"
+event_bus:
+  version:
+    major: 1
+    minor: 0
+    patch: 0
+  subscribe_topics:
+    - "onex.cmd.omnimarket.pr-landing-criteria-hold-requested.v1"
+  publish_topics: []
+runtime_profiles:
+  - main
+broker_acl_grants:
+  - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.pr-landing-criteria-hold-requested.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.pr-landing-criteria-hold-requested.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.pr-landing-criteria-hold-completed.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.pr-landing-criteria-hold-completed.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.pr-landing-criteria-hold-failed.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.pr-landing-criteria-hold-failed.v1, operation: DESCRIBE}
+descriptor:
+  node_archetype: compute
+  purity: pure
+  idempotent: true
+  timeout_ms: 1000
+replay:
+  deterministic: true
+metadata:
+  description: "Pure criteria hold of one merge."
+  author: "OmniNode Team"
+  license: "MIT"
+  created: "2026-12-15"
+  tags:
+    - compute
+    - pr-landing
+    - criteria-hold
+    - pure
+  related_tickets:
+    - OMN-27677

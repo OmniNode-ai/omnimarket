@@ -178,3 +178,18 @@ def test_every_recorded_tick_replays_equal_through_the_workflow(path: Path) -> N
         f"{path.name} diverges on {[d.subject for d in result.divergences]}"
     )
     assert all(e.writes_performed == 0 for _, e in publisher.published)
+
+
+def test_the_criteria_hold_node_is_the_step_that_replaces_the_controller_criteria_hold() -> (
+    None
+):
+    """OMN-27677: the step is present, names its node and the command topic that node's own contract declares."""
+    steps = {s["id"]: s for s in _workflow()["steps"]}  # type: ignore[attr-defined]
+    step = steps.get("criteria_hold")
+    assert step is not None, "the landing workflow has no criteria_hold step"
+    assert step["node"] == "node_pr_landing_criteria_hold_compute"
+    assert step["command_topic"] == (
+        "onex.cmd.omnimarket.pr-landing-criteria-hold-requested.v1"
+    )
+    assert "criteria_check" in steps, "the criteria hold has no read step before it"
+    assert list(steps).index("criteria_check") < list(steps).index("criteria_hold")
