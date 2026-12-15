@@ -10,7 +10,7 @@ import subprocess
 import sys
 import uuid
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import pytest
@@ -1922,7 +1922,7 @@ _ELSEWHERE = str(uuid.uuid4())
         "",
         "not-a-uuid",
         "../escape",
-        "/tmp/escape",
+        "{tmp}/absolute-escape",
         "..",
         str(uuid.uuid4())[:-1],
         str(uuid.uuid4()) + "/../escape",
@@ -1944,13 +1944,18 @@ _ELSEWHERE = str(uuid.uuid4())
 def test_a_malformed_run_id_in_the_envelope_is_never_joined_into_a_path(
     tree: Path, tmp_path: Path, pinned: bool, bad_id: str
 ) -> None:
+    bad_id = bad_id.replace("{tmp}", str(tmp_path))
     turn = _Turn()
-    # What a path-like id would reach if it were trusted: a receipt and an
-    # answer that would pass every other check.
-    escape = tmp_path / "state" / "escape"
-    escape.mkdir(parents=True)
-    (escape / "receipt.json").write_text(json.dumps(_receipt_file(turn)))
-    (escape / "result.txt").write_text(_answer("src/escape.py"))
+    # What a path-like id would reach if it were trusted: a run directory whose
+    # receipt names that very id and whose answer holds valid actions and
+    # tokens, so a removed guard yields a good reply and not just a refusal.
+    decoy = replace(turn, answer=_answer("src/escape.py"), tokens=(999, 99))
+    escape = tmp_path / "state" / "runs" / bad_id
+    escape.mkdir(parents=True, exist_ok=True)
+    receipt = _receipt_file(decoy)
+    receipt["run_id"] = bad_id
+    (escape / "receipt.json").write_text(json.dumps(receipt))
+    (escape / "result.txt").write_text(decoy.answer)
 
     def stdout(t: _Turn, envelope: dict[str, object]) -> str:
         return json.dumps({**envelope, "run_id": bad_id}) + "\n"
@@ -2042,6 +2047,36 @@ def test_an_unrelated_json_line_naming_a_run_id_is_not_the_envelope(
     assert not reply.ok
     assert reply.actions == ()
     assert reply.run_id != decoy.run_id
+    assert (reply.tokens_in, reply.tokens_out) == (0, 0)
+
+
+@pytest.mark.parametrize("pinned", [False, True])
+@pytest.mark.parametrize(
+    "trailing",
+    [json.dumps({"event": "done"}), json.dumps({"skill_name": "other"}), "all done"],
+    ids=["json-line", "other-skill-line", "text-line"],
+)
+def test_an_unrelated_line_after_the_envelope_means_there_is_no_envelope(
+    tree: Path, tmp_path: Path, pinned: bool, trailing: str
+) -> None:
+    # Run A's envelope is on stdout and A's receipt is on disk, but it is not the
+    # last non-blank line: only the last line is read, so nothing is verifiable.
+    turn = _Turn(tokens=(5, 2))
+    fake = _FakeDelegate(
+        tmp_path / "state",
+        [turn],
+        stdout=lambda _t, e: json.dumps(e) + "\n" + trailing + "\n\n",
+        stderr="",
+    )
+    ports = _pinned_ports(tmp_path, fake, pinned=pinned)
+    if pinned:
+        with pytest.raises(DelegatePinViolationError, match="no verifiable run id"):
+            ports.delegate(_request(tree), "P", RESPONSE_CONTRACT, 1)
+        return
+    reply = ports.delegate(_request(tree), "P", RESPONSE_CONTRACT, 1)
+    assert not reply.ok
+    assert reply.actions == ()
+    assert reply.run_id == ""
     assert (reply.tokens_in, reply.tokens_out) == (0, 0)
 
 
@@ -2240,6 +2275,9 @@ def test_an_artifacts_line_naming_another_state_root_is_not_this_run(
     other_root = tmp_path / "somewhere-else"
     other = _Turn(answer=_answer("src/other.py"), tokens=(999, 99))
     other_dir = _write_run(other_root, other)
+    # The same run, also on disk under this state root: where an id taken from the
+    # other root's line would lead if the line's root were not checked.
+    _write_run(tmp_path / "state", other)
     fake = _FakeDelegate(
         tmp_path / "state",
         [_Turn()],
@@ -2254,6 +2292,7 @@ def test_an_artifacts_line_naming_another_state_root_is_not_this_run(
     reply = ports.delegate(_request(tree), "P", RESPONSE_CONTRACT, 1)
     assert not reply.ok
     assert reply.actions == ()
+    assert reply.run_id == ""
     assert (reply.tokens_in, reply.tokens_out) == (0, 0)
 
 
