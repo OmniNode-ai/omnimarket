@@ -603,7 +603,7 @@ class HandlerRegistryUnits:
             values["ledger_host_name"] = ledger_host
         elif any("{ledger_host_name}" in str(t) for t in declared.values()):
             raise ValueError(
-                "{ledger_host_name}: the install needs ledger_host_name to resolve it"
+                "{ledger_host_name}: the install needs ledger_host_name (the row's ONEX_LEDGER_HOST_NAME input) to resolve it"
             )
         needs = any(
             "{overlays_root}" in str(t) and name not in request.path_overrides
