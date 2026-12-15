@@ -435,6 +435,7 @@ node_binding_conformance_compute = "omnimarket.nodes.node_binding_conformance_co
 node_binding_parity_orchestrator = "omnimarket.nodes.node_binding_parity_orchestrator"
 node_board_truth_compute = "omnimarket.nodes.node_board_truth_compute"
 node_board_truth_reconcile_effect = "omnimarket.nodes.node_board_truth_reconcile_effect"
+node_boot_hotload_prove_running_compute = "omnimarket.nodes.node_boot_hotload_prove_running_compute"
 node_branch_claim_check_effect = "omnimarket.nodes.node_branch_claim_check_effect"
 node_branch_deploy_command_effect = "omnimarket.nodes.node_branch_deploy_command_effect"
 node_branch_deploy_orchestrator = "omnimarket.nodes.node_branch_deploy_orchestrator"
