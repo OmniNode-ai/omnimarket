@@ -4,11 +4,8 @@
 
 from __future__ import annotations
 
-import argparse
 import hashlib
-import json
 import platform
-import sys
 import time
 from dataclasses import asdict, replace
 from pathlib import Path
@@ -36,7 +33,7 @@ from .trial_evidence import (
     read_evidence,
 )
 from .trial_provider import TrialProviderError, TrialReply
-from .trial_report import replay, verify_offline
+from .trial_report import verify_offline
 
 
 def design() -> ModelDesign:
@@ -291,34 +288,3 @@ def run(
             deliver(path, a, r)
             if not gate and i == 0 and arm == EnumArmLabel.OFF:
                 deliver(path, a, r)
-
-
-def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("offline", "verify", "live", "report"))
-    parser.add_argument("evidence", type=Path)
-    parser.add_argument("--repo", type=Path, default=Path.cwd())
-    parser.add_argument("--ticket", default="OMN-22703")
-    parser.add_argument("--gate", type=Path)
-    parser.add_argument("--endpoint-sha256")
-    args = parser.parse_args()
-    path = args.evidence.resolve()
-    if args.command in ("report", "verify"):
-        result = verify_offline(path) if args.command == "verify" else replay(path)
-        sys.stdout.write(json.dumps(result, sort_keys=True) + "\n")
-        return
-    if args.command == "live" and (not args.gate or not args.endpoint_sha256):
-        parser.error("live requires --gate and --endpoint-sha256")
-    if args.command == "offline" and (args.gate or args.endpoint_sha256):
-        parser.error("offline never takes a live endpoint or gate")
-    run(
-        args.repo.resolve(),
-        args.ticket,
-        path,
-        gate=args.gate,
-        endpoint_sha256=args.endpoint_sha256,
-    )
-
-
-if __name__ == "__main__":
-    main()
