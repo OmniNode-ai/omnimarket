@@ -7,7 +7,7 @@ summary: >-
   The startup and hot-loading prove-running read: a node reads one runtime's /ready body and parse counts and emits one
   RUNNING or NOT_RUNNING reading per open-work item. This change proves no acceptance criterion of the ingress itself;
   it binds the reading to AC1, the boot-set criterion it reads, and delivers none of AC1 to AC13.
-delivers: []
+delivers: ["AC1"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
