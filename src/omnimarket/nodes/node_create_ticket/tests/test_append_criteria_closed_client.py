@@ -10,12 +10,14 @@ here raises on any use after its own close(), and never touches Linear.
 from __future__ import annotations
 
 from types import SimpleNamespace
+from typing import cast
 
 import pytest
 
 from omnimarket.nodes.node_create_ticket.handlers.handler_create_ticket import (
     HandlerCreateTicket,
     ModelCreateTicketRequest,
+    TicketTrackerProtocol,
 )
 
 pytestmark = pytest.mark.unit
@@ -70,10 +72,10 @@ class _Handler(HandlerCreateTicket):
         self.store = store
         self.trackers: list[_ClosingTracker] = []
 
-    def _get_tracker(self) -> _ClosingTracker:  # type: ignore[override]
+    def _get_tracker(self) -> TicketTrackerProtocol:
         tracker = _ClosingTracker(self.store)
         self.trackers.append(tracker)
-        return tracker
+        return cast(TicketTrackerProtocol, tracker)
 
     def _assert_lane_actor(self, surface: str) -> None:
         del surface
@@ -106,9 +108,6 @@ def test_append_criteria_closed_client_incident(
     """The incident: a real write raised the closed-client error after the read."""
     monkeypatch.delenv("LINEAR_API_KEY", raising=False)
     handler = _Handler({"description": _BODY})
-    try:
-        result = handler.handle(_request("append_criteria"))
-    except RuntimeError as exc:  # pragma: no cover - the broken-code path
-        pytest.fail(f"append_criteria raised {exc!s}")
+    result = handler.handle(_request("append_criteria"))
     assert result.status == "criteria_appended"
     assert CLOSED_CLIENT_ERROR not in result.description_body
