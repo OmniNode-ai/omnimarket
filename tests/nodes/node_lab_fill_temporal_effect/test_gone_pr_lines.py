@@ -374,7 +374,8 @@ def test_the_sweep_verb_refuses_the_queued_lines_of_gone_requests_and_a_dry_run_
         out = io.StringIO()
         with redirect_stdout(out):
             assert fill.run_verb(args, store=store, environ={}) == 0
-        return json.loads(out.getvalue())  # type: ignore[no-any-return]
+        parsed: dict[str, object] = json.loads(out.getvalue())
+        return parsed
 
     dry = run("--dry-run")
     assert (dry["merged"], dry["closed"], dry["kept"]) == (
