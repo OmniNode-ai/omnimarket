@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 
-from omnimarket.models.landing_decision import ModelLandingFacts
+from omnimarket.models.landing_decision import ModelLandingAction, ModelLandingFacts
 from omnimarket.nodes.node_landing_temporal_workflow.models.model_landing_shadow import (
     LIVE_RECOMPUTED,
     LIVE_RECORDED,
@@ -28,8 +28,8 @@ from omnimarket.nodes.node_pr_landing_tick_orchestrator.handlers.tick_ports impo
 )
 
 
-def _keys(actions: Iterable[object]) -> tuple[str, ...]:
-    return tuple(f"{a.kind.value}:{a.subject}" for a in actions)  # type: ignore[attr-defined]
+def _keys(actions: Iterable[ModelLandingAction]) -> tuple[str, ...]:
+    return tuple(f"{a.kind.value}:{a.subject}" for a in actions)
 
 
 class HandlerLandingShadowCompare:
