@@ -12,7 +12,7 @@ the local copy of each append-only file as the lab holds it), then pulls:
 * ``ticks.jsonl``, ``decisions.jsonl`` and ``cost.jsonl`` are append-only: only the bytes past the local end are fetched
   (``rsync --append``). A lab file shorter than the local one, or whose bytes differ at the local end, is a diverged
   history: refused by name, never overwritten.
-* ``state.json`` is replaced whole (rsync writes a temporary file and renames it).
+* ``state.json`` is replaced whole when its bytes differ (rsync compares checksums, writes a temporary file and renames it).
 * ``installed-revision.json`` is replaced whole when the lab has one. When the lab has none (a temporal install records its
   revision in ``landing_install.json``) the old local file is moved aside once, so a reader says "install unread" and never
   reports the stopped controller's old revision as behind main.
@@ -189,7 +189,7 @@ class HandlerLandingStateMirror:
             if not seen.get(name, (False, 0, "-"))[0]:
                 done[name] = self._absent_on_lab(dest, name)
                 continue
-            flags = ["--append"] if name in APPEND_FILES else []
+            flags = ["--append"] if name in APPEND_FILES else ["--checksum"]
             result = self._run(
                 [
                     "rsync",
@@ -208,7 +208,7 @@ class HandlerLandingStateMirror:
                     reason=f"rsync {name} exited {result.returncode}: {result.stderr.strip()[:200]}",
                     files=done,
                 )
-            done[name] = "appended" if flags else "replaced"
+            done[name] = "appended" if name in APPEND_FILES else "replaced"
         return ModelLandingStateMirrorResult(
             exit_code=0, lab_tick=self._newest_tick(dest), files=done
         )
