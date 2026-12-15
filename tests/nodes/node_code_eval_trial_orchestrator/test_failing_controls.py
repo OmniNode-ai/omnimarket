@@ -11,7 +11,6 @@ from __future__ import annotations
 import pytest
 
 from omnimarket.models.code_eval_trial import (
-    ModelScoreAnsweredMessage,
     ModelUnitAnsweredMessage,
 )
 from omnimarket.models.enum_code_score import (
@@ -26,6 +25,7 @@ from omnimarket.nodes.node_code_eval_trial_reducer.handlers import (
 from tests.nodes.node_code_eval_trial_orchestrator.support import (
     Run,
     accepted_unit,
+    answered_score,
     run_message,
     settings,
     start,
@@ -85,7 +85,7 @@ def test_break_send_an_unscorable_end_to_e2(monkeypatch: pytest.MonkeyPatch) -> 
     monkeypatch.setattr(Handler, "_unit_answered", always_score)
     run, _ = start(1, 1)
     control = run.feed(
-        ModelScoreAnsweredMessage(task_key="task-0", verdict=EnumCodeScoreVerdict.PASS)
+        answered_score(task_key="task-0", verdict=EnumCodeScoreVerdict.PASS)
     )
     unit = control.unit_requests[0]
     out = run.feed(
@@ -107,9 +107,7 @@ def test_break_close_with_a_try_pending(monkeypatch: pytest.MonkeyPatch) -> None
 
     monkeypatch.setattr(Handler, "_close_if_rule_holds", close_ignoring_sequences)
     run, _ = start(1, 1)
-    out = run.feed(
-        ModelScoreAnsweredMessage(task_key="task-0", verdict=EnumCodeScoreVerdict.PASS)
-    )
+    out = run.feed(answered_score(task_key="task-0", verdict=EnumCodeScoreVerdict.PASS))
     with pytest.raises(AssertionError):
         assert out.closed is None  # a try is in flight: the rule forbids a close
 

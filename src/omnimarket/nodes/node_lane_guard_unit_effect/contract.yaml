@@ -54,6 +54,10 @@ descriptor:
   idempotent: true
   timeout_ms: 60000
 runtime_dispatch:
+  # The lane engine's launcher runs the guard program directly inside a lane's unit; nothing on the bus starts this node.
+  on_demand:
+    command: python3 src/omnimarket/nodes/node_lane_guard_unit_effect/runtime_lane_guard_host.py
+    owner: OmniNode Platform Team
   command_topic: "onex.cmd.omnimarket.lane-guard-unit-requested.v1"
   terminal_events:
     success: "onex.evt.omnimarket.lane-guard-unit-completed.v1"
