@@ -792,9 +792,12 @@ units:
       ONEX_CLI_SHOW_ALL_COMMANDS: "1"
       ONEX_WORKSPACE_CONFIG_ROOT: "{workspace_config_root}"
       ONEX_LANE_DISPATCH_BUS_APPEND: "{registry_root}/.onex-dispatch-venv/bin/python -m omnimarket.work_ledger_bus.cli append --bus-lane dev --omnibase-path {registry_root}"
-      ONEX_LEDGER_HOST_NAME: h202
       ONEX_LANE_DISPATCH_PARENT: labdispatch
       ONEX_LANE_DISPATCH_PLUGIN_ROOT: "{marketplace_root}/plugins/omni"
+    # OMN-26412: the host the STATUS rows are written as is the installing host, never one named in this file.
+    environment_inputs:
+      ONEX_LEDGER_HOST_NAME: ledger_host_name
+    required_environment_inputs: [ONEX_LEDGER_HOST_NAME]
     evidence_file: .local/state/omni/lane-dispatch/last-run.json
     state_directory: .onex_state/lane-dispatch
   # The daily ledger-file census record (node_work_ledger_file_census_effect): once a day and at load one tick runs the

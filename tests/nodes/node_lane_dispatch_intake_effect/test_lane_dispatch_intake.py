@@ -418,8 +418,9 @@ def test_the_dispatcher_unit_declares_what_a_unit_shell_lacks() -> None:
         "ONEX_LEDGER_BUS_READ_COMMAND",
         "ONEX_LANE_DISPATCH_BUS_APPEND",
         "ONEX_LANE_DISPATCH_PARENT",
-        "ONEX_LEDGER_HOST_NAME",
     } <= set(environment)
+    # The host name the STATUS rows carry is the installing host's own, declared as an input (OMN-26412).
+    assert _unit()["environment_inputs"]["ONEX_LEDGER_HOST_NAME"] == "ledger_host_name"
     assert "work_ledger_bus.cli append" in str(
         environment["ONEX_LANE_DISPATCH_BUS_APPEND"]
     )
