@@ -50,6 +50,15 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_lane_result_sweep_effect/test_lane_result_sweep_ledger_actions.py -q --no-cov
     cwd: .
+- id: dod-omn22965-pr-keyed-evidence
+  description: Receipts on one umbrella ticket are told apart by pull request, so a successor CLAIM for one pull request does not read the others acted, a ticket shared by two pull requests gives no ticket evidence, and the sweep reads its four row types in one pass, keeping the previous reading's lanes with the one unreadable cause when the pass fails.
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_lane_result_sweep_effect/test_lane_result_sweep_ledger_actions.py -q --no-cov -k "pull_request or handed_off_cell or own_lanes_claim or shared_by_two or one_pass or single_pass or previous_reading"
+    cwd: .
 - id: dod-omn22965-integration-proof
   description: Once the lane result sweep runs on the lab with the join_j12 overlay block set, its reading row for piece 12 reads back from work_ledger_rows over the dev bus with onex ledger query --lane lane-result-sweep, beside the class rows it appended.
   source: manual

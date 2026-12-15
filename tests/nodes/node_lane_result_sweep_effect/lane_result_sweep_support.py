@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -23,6 +24,10 @@ from omnimarket.nodes.node_lane_result_sweep_effect.overlay import (
 )
 from omnimarket.nodes.node_reading_writer_effect.adapters.ledger_adapters import (
     InMemoryLedger,
+)
+from omnimarket.nodes.node_reading_writer_effect.protocols import (
+    ModelLedgerQuery,
+    ModelLedgerRead,
 )
 
 SWEEP_AT = datetime(2026, 11, 7, 18, 0, tzinfo=UTC)
@@ -173,6 +178,7 @@ def terminal(
     engine_rc: int | None = None,
     ticket: str | None = None,
     pr: str = "",
+    handed_off: str = "",
     reason: str = "",
     closing: str = "closing text",
 ) -> str:
@@ -182,6 +188,8 @@ def terminal(
     ]
     if pr:
         cells.append(f"pr={pr}")
+    if handed_off:
+        cells.append(f"handed-off={handed_off}")
     if reason:
         cells.append(f"reason={reason}")
     cells.append(f"outcome={outcome}")
@@ -194,8 +202,11 @@ def terminal(
     return f"{stamp(finished)} | TERMINAL | " + " | ".join(cells) + f" | {closing}"
 
 
-def claim(lane: str, moment: datetime, ticket: str) -> str:
-    return f"{stamp(moment)} | CLAIM | lane={lane} | ticket={ticket} | scope=work"
+def claim(lane: str, moment: datetime, ticket: str, pr: str = "") -> str:
+    pr_cell = f" | pr={pr}" if pr else ""
+    return (
+        f"{stamp(moment)} | CLAIM | lane={lane} | ticket={ticket}{pr_cell} | scope=work"
+    )
 
 
 def landing_msg(
@@ -241,5 +252,42 @@ def handler(
         ledger=ledger,
         appender=ledger,
         clock=lambda: now,
+    )
+    return sweep, ledger
+
+
+class PassCountingLedger(InMemoryLedger):
+    """A single-pass row source: ``read_many`` answers every query at once and counts the passes.
+
+    ``read`` is refused, so a handler that reads one query at a time fails the test. ``fail_pass``
+    makes the next pass fail for every query, as the file and command sources do.
+    """
+
+    def __init__(self, lines: list[str]) -> None:
+        super().__init__(lines)
+        self.passes = 0
+        self.fail_pass: str | None = None
+
+    def read(self, query: ModelLedgerQuery) -> ModelLedgerRead:
+        raise AssertionError(
+            "the sweep must read through one pass, never one query at a time"
+        )
+
+    def read_many(
+        self, queries: Sequence[ModelLedgerQuery]
+    ) -> tuple[ModelLedgerRead, ...]:
+        self.passes += 1
+        if self.fail_pass is not None:
+            failed = ModelLedgerRead(error=self.fail_pass)
+            return tuple(failed for _ in queries)
+        return tuple(InMemoryLedger.read(self, query) for query in queries)
+
+
+def one_pass_handler(
+    lines: list[str], *, now: datetime = SWEEP_AT
+) -> tuple[HandlerLaneResultSweep, PassCountingLedger]:
+    ledger = PassCountingLedger(lines)
+    sweep = HandlerLaneResultSweep(
+        overlay=overlay(), ledger=ledger, appender=ledger, clock=lambda: now
     )
     return sweep, ledger

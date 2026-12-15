@@ -49,6 +49,9 @@ from omnimarket.nodes.node_lane_result_sweep_effect.overlay import (
 from omnimarket.nodes.node_reading_compute.handlers.handler_reading_compute import (
     stamp_text,
 )
+from omnimarket.nodes.node_reading_writer_effect.adapters.ledger_adapters import (
+    read_queries,
+)
 from omnimarket.nodes.node_reading_writer_effect.protocols import (
     ModelLedgerQuery,
     ProtocolLedgerRowSource,
@@ -97,6 +100,10 @@ def _closing_text(row: ModelLedgerEvidenceRow) -> str:
     return last[:_TEXT_LIMIT]
 
 
+def _row_pr(row: ModelLedgerEvidenceRow) -> str:
+    return _cell(row, "pr") or _cell(row, "handed-off")
+
+
 def receipt_of(row: ModelLedgerEvidenceRow) -> ModelLaneReceipt | None:
     """One TERMINAL row as a receipt, or None when it names no lane or outcome."""
     lane = _cell(row, "lane")
@@ -113,7 +120,7 @@ def receipt_of(row: ModelLedgerEvidenceRow) -> ModelLaneReceipt | None:
         result_outcome=_cell(row, "lane_result") or _cell(row, "result"),
         blocker=blocker,
         engine_rc=int(rc) if rc.lstrip("-").isdigit() else None,
-        pr=_cell(row, "pr") or _cell(row, "handed-off"),
+        pr=_row_pr(row),
         error_text=blocker
         or _clean(_cell(row, "reason"))
         or _clean(_closing_text(row))
@@ -171,10 +178,15 @@ class _Evidence:
 class _LedgerActions:
     """The CLAIM, MSG and TERMINAL rows a receipt is judged against (OMN-22965).
 
-    A receipt is acted on when, after it finished, the ledger holds a CLAIM on its ticket by
-    another lane (successor-claim), a MSG to the landing controller naming its ticket or its pull
-    request (handed-off), or a TERMINAL on its ticket that finished it (ticket-done). The first
-    row in that order, earliest within a kind, is the evidence.
+    A receipt is acted on when, after it finished, the ledger holds a CLAIM by another lane
+    (successor-claim), a MSG to the landing controller (handed-off), or a TERMINAL that finished it
+    (ticket-done). The first row in that order, earliest within a kind, is the evidence.
+
+    The evidence is keyed by pull request when the receipt has one: the TERMINAL's ``pr`` or
+    ``handed-off`` cell, else the ``pr`` cell of its own lane's CLAIM on the ticket. An umbrella
+    ticket is shared by many pull requests, so a row of another pull request never counts. A
+    receipt with no pull request is keyed by its ticket, unless more than one pull request shares
+    that ticket, when it has no evidence at all.
     """
 
     def __init__(
@@ -196,35 +208,59 @@ class _LedgerActions:
             ),
             key=lambda r: r.stamp,
         )
+        shared: dict[str, set[str]] = {}
+        for row in (*claims, *terminals):
+            pr = _row_pr(row)
+            if pr and _cell(row, "ticket"):
+                shared.setdefault(_cell(row, "ticket"), set()).add(pr)
+        self._shared = frozenset(t for t, prs in shared.items() if len(prs) > 1)
+
+    def _pr_of(self, receipt: ModelLaneReceipt) -> str:
+        """The receipt's pull request: its own cell, else the CLAIM of its lane on the ticket."""
+        if receipt.pr:
+            return receipt.pr
+        for row in reversed(self._claims):
+            if (
+                row.stamp <= receipt.finished_at
+                and _cell(row, "lane") == receipt.lane
+                and _cell(row, "ticket") == receipt.ticket
+                and _cell(row, "pr")
+            ):
+                return _cell(row, "pr")
+        return ""
 
     def find(self, receipt: ModelLaneReceipt) -> _Evidence | None:
-        after = receipt.finished_at
+        pr = self._pr_of(receipt)
         ticket = receipt.ticket
-        if ticket:
-            for row in self._claims:
-                if (
-                    row.stamp > after
-                    and _cell(row, "ticket") == ticket
-                    and _cell(row, "lane") not in ("", receipt.lane)
-                ):
-                    return _Evidence(ACT_SUCCESSOR_CLAIM, _cell(row, "lane"), row.stamp)
+        if not pr and (not ticket or ticket in self._shared):
+            return None
+
+        def names(row: ModelLedgerEvidenceRow, pr_cell: str) -> bool:
+            if pr:
+                return pr_cell == pr
+            return _cell(row, "ticket") == ticket
+
+        for row in self._claims:
+            if (
+                row.stamp > receipt.finished_at
+                and names(row, _cell(row, "pr"))
+                and _cell(row, "lane") not in ("", receipt.lane)
+            ):
+                return _Evidence(ACT_SUCCESSOR_CLAIM, _cell(row, "lane"), row.stamp)
         for row in self._messages:
-            names_ticket = bool(ticket) and _cell(row, "ticket") == ticket
-            names_pr = bool(receipt.pr) and _cell(row, "pr") == receipt.pr
-            if row.stamp > after and (names_ticket or names_pr):
+            if row.stamp > receipt.finished_at and names(row, _cell(row, "pr")):
                 return _Evidence(
                     ACT_HANDED_OFF,
                     _cell(row, "from") or _cell(row, "lane"),
                     row.stamp,
                 )
-        if ticket:
-            for row in self._terminals:
-                if (
-                    row.stamp > after
-                    and _cell(row, "ticket") == ticket
-                    and _cell(row, "lane") != receipt.lane
-                ):
-                    return _Evidence(ACT_TICKET_DONE, _cell(row, "lane"), row.stamp)
+        for row in self._terminals:
+            if (
+                row.stamp > receipt.finished_at
+                and names(row, _row_pr(row))
+                and _cell(row, "lane") != receipt.lane
+            ):
+                return _Evidence(ACT_TICKET_DONE, _cell(row, "lane"), row.stamp)
         return None
 
 
@@ -293,6 +329,8 @@ class HandlerLaneResultSweep:
         self._appender = appender
         self._clock = clock
         self._normalizer = HandlerErrorClassNormalize()
+        #: The verdicts of the last pass that could read, named again when a pass cannot.
+        self._last_verdicts: tuple[ModelReceiptVerdict, ...] = ()
 
     # ---- reading -------------------------------------------------------------------------
 
@@ -303,28 +341,28 @@ class HandlerLaneResultSweep:
             return self._failed(command, "no-appender-for-a-writing-run")
         now = self._clock().astimezone(UTC)
         until = now + timedelta(seconds=1)
-        terminals = self._ledger.read(
-            ModelLedgerQuery(since=command.since, until=until, row_type="TERMINAL")
+        terminals, sweep_rows, claim_rows, message_rows = read_queries(
+            self._ledger,
+            (
+                ModelLedgerQuery(since=command.since, until=until, row_type="TERMINAL"),
+                ModelLedgerQuery(
+                    since=command.since,
+                    until=until,
+                    row_type=_ROW_TYPE,
+                    term="action=lane-result-",
+                ),
+                ModelLedgerQuery(since=command.since, until=until, row_type="CLAIM"),
+                ModelLedgerQuery(since=command.since, until=until, row_type="MSG"),
+            ),
         )
-        sweep_rows = self._ledger.read(
-            ModelLedgerQuery(
-                since=command.since,
-                until=until,
-                row_type=_ROW_TYPE,
-                term="action=lane-result-",
+        # One failed pass fails every query with the same cause: name it once.
+        errors = list(
+            dict.fromkeys(
+                r.error
+                for r in (terminals, sweep_rows, claim_rows, message_rows)
+                if r.error
             )
         )
-        claim_rows = self._ledger.read(
-            ModelLedgerQuery(since=command.since, until=until, row_type="CLAIM")
-        )
-        message_rows = self._ledger.read(
-            ModelLedgerQuery(since=command.since, until=until, row_type="MSG")
-        )
-        errors = [
-            r.error
-            for r in (terminals, sweep_rows, claim_rows, message_rows)
-            if r.error
-        ]
         if errors:
             return self._unreadable(command, now, errors)
 
@@ -382,6 +420,7 @@ class HandlerLaneResultSweep:
             verdicts.append(verdict)
 
         reasons = tuple(f"{v.state.value}:{v.lane}" for v in verdicts if v.state.fails)
+        self._last_verdicts = tuple(verdicts)
         result = ModelLaneResultSweepResult(
             correlation_id=command.correlation_id,
             status="completed",
@@ -697,6 +736,7 @@ class HandlerLaneResultSweep:
             verdict=EnumReadingVerdict.NOT_WORKING,
             outcome=EnumReadingOutcome.SOURCE_UNREADABLE,
             reasons=tuple(f"ledger-unreadable:{_clean(e or '')}" for e in errors),
+            verdicts=self._last_verdicts,
         )
         return self._write_reading(command, result, now) if command.write else result
 

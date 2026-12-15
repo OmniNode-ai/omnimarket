@@ -22,7 +22,7 @@ from omnimarket.models.model_lane_result_sweep import (
     ModelLaneResultSweepResult,
     ModelReceiptVerdict,
 )
-from omnimarket.models.model_reading import EnumReadingVerdict
+from omnimarket.models.model_reading import EnumReadingOutcome, EnumReadingVerdict
 from omnimarket.nodes.node_lane_result_sweep_effect.handlers.handler_lane_result_sweep import (
     receipt_of,
 )
@@ -38,6 +38,7 @@ from tests.nodes.node_lane_result_sweep_effect.lane_result_sweep_support import 
     class_key_of,
     handler,
     landing_msg,
+    one_pass_handler,
     receipt_key,
     stamp,
     sweep_row,
@@ -172,10 +173,10 @@ def test_a_later_terminal_that_is_itself_blocked_is_no_action() -> None:
 # ---- (2) the triage row at the deadline ---------------------------------------------------
 
 
-def _unacted(lane: str, ticket: str, blocker: str) -> list[str]:
+def _unacted(lane: str, ticket: str, blocker: str, pr: str = "") -> list[str]:
     finished = SWEEP_AT - timedelta(hours=3)
     return [
-        terminal(lane, finished, "blocked", blocker=blocker, ticket=ticket),
+        terminal(lane, finished, "blocked", blocker=blocker, ticket=ticket, pr=pr),
         sweep_row(
             SWEEP_AT - timedelta(minutes=61),
             "lane-result-class",
@@ -310,3 +311,148 @@ def test_the_example_overlay_strips_lane_names_and_paths() -> None:
         re.search(pattern, "q-5wsweepacted-0520c")
         for pattern in configuration["lane_name_patterns"]
     )
+
+
+# ---- (4) evidence is keyed by pull request, then by an unshared ticket (OMN-22965) --------
+
+UMBRELLA = "OMN-19998"
+PR_ONE = "omnimarket#7001"
+PR_TWO = "omnimarket#7002"
+
+
+def test_two_landing_receipts_on_one_ticket_are_told_apart_by_pull_request() -> None:
+    lines = [
+        *_unacted("landing-L1", UMBRELLA, OTHER_BLOCKER, pr=PR_ONE),
+        *_unacted("landing-L2", UMBRELLA, OTHER_BLOCKER, pr=PR_TWO),
+        claim("landing-L3", SWEEP_AT - timedelta(minutes=30), UMBRELLA, pr=PR_ONE),
+    ]
+    sweep, ledger = handler(lines)
+    result = sweep.handle(_command(write=True))
+    by_lane = {v.lane: v for v in result.verdicts}
+    assert by_lane["landing-L1"].state is EnumSweepState.ACTED
+    assert by_lane["landing-L1"].act == "successor-claim"
+    assert by_lane["landing-L2"].state is EnumSweepState.NO_ACTION_AT_ONE_HOUR
+    triage = [x for x in ledger.lines if "action=lane-result-triage" in x]
+    assert len(triage) == 1
+    assert "receipt_lane=landing-L2" in triage[0]
+
+
+def test_a_receipt_names_its_pull_request_in_the_handed_off_cell() -> None:
+    finished = SWEEP_AT - timedelta(hours=3)
+    lines = [
+        terminal(
+            "lane-a",
+            finished,
+            "blocked",
+            blocker=OTHER_BLOCKER,
+            ticket=UMBRELLA,
+            handed_off=PR_ONE,
+        ),
+        landing_msg(
+            "lane-b", SWEEP_AT - timedelta(minutes=30), ticket=UMBRELLA, pr=PR_TWO
+        ),
+    ]
+    sweep, _ = handler(lines)
+    assert _only(sweep.handle(_command())).state is EnumSweepState.UNCLASSIFIED_LATE
+    lines.append(
+        landing_msg(
+            "lane-c", SWEEP_AT - timedelta(minutes=20), ticket=UMBRELLA, pr=PR_ONE
+        )
+    )
+    sweep, _ = handler(lines)
+    assert _only(sweep.handle(_command())).state is EnumSweepState.ACTED
+
+
+def test_a_receipt_with_no_pr_takes_the_pr_of_its_own_lanes_claim() -> None:
+    finished = SWEEP_AT - timedelta(hours=3)
+    own = [
+        claim("lane-a", finished - timedelta(hours=1), UMBRELLA, pr=PR_ONE),
+        terminal("lane-a", finished, "blocked", blocker=OTHER_BLOCKER, ticket=UMBRELLA),
+    ]
+    other = claim("lane-b", SWEEP_AT - timedelta(minutes=30), UMBRELLA, pr=PR_TWO)
+    sweep, _ = handler([*own, other])
+    assert _only(sweep.handle(_command())).state is EnumSweepState.UNCLASSIFIED_LATE
+    same = claim("lane-c", SWEEP_AT - timedelta(minutes=20), UMBRELLA, pr=PR_ONE)
+    sweep, _ = handler([*own, other, same])
+    assert _only(sweep.handle(_command())).state is EnumSweepState.ACTED
+
+
+def test_a_ticket_shared_by_two_pull_requests_gives_no_ticket_evidence() -> None:
+    lines = [
+        terminal(
+            "lane-a",
+            SWEEP_AT - timedelta(hours=3),
+            "blocked",
+            blocker=OTHER_BLOCKER,
+            ticket=UMBRELLA,
+        ),
+        terminal(
+            "lane-b",
+            SWEEP_AT - timedelta(hours=3),
+            "blocked",
+            blocker=OTHER_BLOCKER,
+            ticket=UMBRELLA,
+            pr=PR_ONE,
+        ),
+        terminal(
+            "lane-c",
+            SWEEP_AT - timedelta(hours=3),
+            "blocked",
+            blocker=OTHER_BLOCKER,
+            ticket=UMBRELLA,
+            pr=PR_TWO,
+        ),
+        terminal(
+            "lane-d",
+            SWEEP_AT - timedelta(hours=3),
+            "blocked",
+            blocker=OTHER_BLOCKER,
+            ticket="OMN-30009",
+        ),
+        claim("lane-x", SWEEP_AT - timedelta(minutes=30), UMBRELLA),
+        claim("lane-y", SWEEP_AT - timedelta(minutes=30), "OMN-30009"),
+    ]
+    sweep, _ = handler(lines)
+    states = {v.lane: v.state for v in sweep.handle(_command()).verdicts}
+    assert states["lane-a"] is EnumSweepState.UNCLASSIFIED_LATE
+    assert states["lane-d"] is EnumSweepState.ACTED
+
+
+# ---- (5) one read pass, and the previous reading's lanes when it fails --------------------
+
+PASS_ERROR = "read-command-failed:TimeoutExpired"
+
+
+def test_the_sweep_reads_in_one_pass() -> None:
+    sweep, ledger = one_pass_handler([_blocked()])
+    sweep.handle(_command())
+    assert ledger.passes == 1
+
+
+def test_a_source_whose_single_pass_fails_reads_source_unreadable_with_one_error() -> (
+    None
+):
+    sweep, ledger = one_pass_handler([_blocked()])
+    ledger.fail_pass = PASS_ERROR
+    result = sweep.handle(_command())
+    assert result.outcome is EnumReadingOutcome.SOURCE_UNREADABLE
+    assert result.verdict is EnumReadingVerdict.NOT_WORKING
+    assert result.reasons == (f"ledger-unreadable:{PASS_ERROR}",)
+    assert ledger.passes == 1
+
+
+def test_a_failed_pass_keeps_naming_the_lanes_of_the_previous_reading() -> None:
+    lines = [
+        *_unacted("lane-a", "OMN-30001", OTHER_BLOCKER),
+        *_unacted("lane-b", "OMN-30002", OTHER_BLOCKER),
+    ]
+    sweep, ledger = one_pass_handler(lines)
+    good = sweep.handle(_command())
+    assert {v.lane for v in good.verdicts if v.state.fails} == {"lane-a", "lane-b"}
+    ledger.fail_pass = PASS_ERROR
+    bad = sweep.handle(_command(write=True))
+    assert bad.outcome is EnumReadingOutcome.SOURCE_UNREADABLE
+    assert bad.reasons == (f"ledger-unreadable:{PASS_ERROR}",)
+    assert {v.lane for v in bad.verdicts if v.state.fails} == {"lane-a", "lane-b"}
+    ledger.fail_pass = None
+    assert len(sweep.handle(_command()).verdicts) == 2
