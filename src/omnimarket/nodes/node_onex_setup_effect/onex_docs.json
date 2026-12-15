@@ -395,7 +395,7 @@
       "version": "0.0.6",
       "summary": "onex now installs the latest omnibase-infra release.",
       "changes": [
-        "onex now installs omnibase-infra 0.38.102, the latest release."
+        "onex now installs omnibase-infra 0.38.105, the latest release."
       ]
     },
     {

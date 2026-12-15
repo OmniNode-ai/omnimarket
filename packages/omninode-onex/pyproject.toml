@@ -19,11 +19,11 @@ classifiers = [
 # Each distribution is pinned with == so a customer install resolves exactly the
 # reviewed set; a release bumps them together.
 dependencies = [
-    "omnibase-core==0.47.91",
-    "omnibase-infra==0.38.102",
+    "omnibase-core==0.47.93",
+    "omnibase-infra==0.38.105",
     "omnibase-spi==0.23.16",
     "omnimarket==0.4.348",
-    "omninode-memory==0.18.19",
+    "omninode-memory==0.18.20",
     # The Claude Code plugin and hook files `onex delegation on` installs.
     "omninode-claude==0.28.1",
 ]
