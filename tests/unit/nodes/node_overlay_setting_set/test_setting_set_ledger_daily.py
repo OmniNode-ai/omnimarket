@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any, cast
 
 import pytest
 import yaml
@@ -34,8 +35,8 @@ EXAMPLE = (
 )
 
 
-def _document() -> dict[str, object]:
-    return yaml.safe_load(EXAMPLE.read_text())  # type: ignore[no-any-return]
+def _document() -> dict[str, Any]:
+    return cast("dict[str, Any]", yaml.safe_load(EXAMPLE.read_text()))
 
 
 def req(value: object, key: str = "overlay") -> ModelOverlaySettingSetRequest:
@@ -64,7 +65,7 @@ async def test_a_document_missing_a_part_writes_nothing(missing: str) -> None:
 
 async def test_a_password_key_is_not_a_part_of_the_document() -> None:
     handler, bus, _ = build(live={})
-    source = {**_document()["source"], "db_password": "x"}  # type: ignore[dict-item]
+    source = {**_document()["source"], "db_password": "x"}
     with pytest.raises((SettingValueInvalidError, SettingNotDeclaredError)):
         await handler.handle(req({**_document(), "source": source}))
     assert bus.published == []

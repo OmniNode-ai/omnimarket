@@ -76,3 +76,20 @@ dod_evidence:
       printf '%s\n' "$binding" | grep -Fq 'def build_node_compliance_sweep() -> NodeComplianceSweep:';
       printf '%s\n' "$binding" | grep -Fq 'return NodeComplianceSweep()'
     cwd: .
+- id: dod-omn21745-gateway-publishers-receive-their-bus
+  description: The three gateway publishers (workflow gateway, webhook ingress, terminal dead letter) receive their event bus from an injected provider and build none; a message published through each lands on the in-memory bus unchanged.
+  source: manual
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/test_gateway_publishers_receive_their_bus.py -q --no-cov --tb=line
+    cwd: .
+- id: dod-omn21745-gateway-publishers-integration-proof
+  description: 'Integrated: on a lab host at the pushed head the gateway publisher test runs over the in-memory bus and each of the three publishers delivers its message through an injected provider. Hosted CI cannot reach the lab runtime, so only the local Done gate runs this unbound item.'
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-21745 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/test_gateway_publishers_receive_their_bus.py -q --no-cov'
+    cwd: .

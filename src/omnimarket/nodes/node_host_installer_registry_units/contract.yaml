@@ -923,6 +923,27 @@ units:
       # The tenant commands also read the workspace root, to find the lane declaration they dial the bus from (OMN-26464).
       OMNIBASE_PATH: "{registry_root}"
     state_directory: .onex_state/dev-host-config
+  # OMN-25549: the cloud ingest door answered 401 only on plain http at the dev runtime port, because no declared step put an HTTPS
+  # front on it and the host's other tailscale serve fronts were hand commands. This unit declares them. The door's front is scoped
+  # to the door's mount path and proxies to the runtime's local mount path, never the root, so the runtime's health and admin routes
+  # stay unexposed (`scoped: true` refuses a root path; `upstream_port` names the runtime's loopback port, and the target is that port plus the same path). The principal issuer's front rides in the same declaration; its loopback
+  # upstream is host data the request supplies (`--serve-upstream principal-issuer=<url>`), not a contract literal. An install applies
+  # only the fronts `tailscale serve status --json` lacks and reads them back; `--status` is the drift reading. Dev and lab hosts only.
+  cloud-ingest-https-front:
+    platform: any
+    kind: tailnet_serve_fronts
+    label: cloud-ingest-https-front
+    serve_argv: [tailscale]
+    fronts:
+      - name: batch-ingest-door
+        https_port: 443
+        set_path: /v1/gateway/batch-ingest
+        scoped: true
+        upstream_port: 8085
+      - name: principal-issuer
+        https_port: 8443
+        target_input: principal-issuer
+    state_directory: .onex_state/cloud-ingest-https-front
   # OMN-26553: the lab alarm's two condition schedules, declared in the lab alarm overlay (condition_schedules) and rendered by the
   # node's own `schedule install --condition <verb>`, ran nowhere: no installer installed them. A node_schedule unit hands the
   # render, the load and the removal to that scheduler for the host the request names (--host-name), so the label, the interval and
@@ -1520,6 +1541,50 @@ units:
       ONEX_WORKSPACE_CONFIG_ROOT: "{workspace_config_root}"
     evidence_file: .local/state/omni/delegation-check-probe/last-run.json
     state_directory: .onex_state/delegation-check-probe
+  # OMN-26905 (RULING 2026-12-04T17:21:31Z, ordinary local delegation is answered by the ruled local model): every 3600 s
+  # the tick asks the delegation-health node whether the routing overlay's local rung names the model the settings store
+  # rules, and appends one STATUS row (actor=timer:onex-local-rung-ruling) when it names another. The unit fails on a wrong
+  # rung (exit 1) and on a routing it cannot judge (exit 2), so a silent routing is never read as correct.
+  local-rung-ruling-systemd:
+    platform: systemd
+    kind: registry_module_tick
+    label: onex-local-rung-ruling
+    template: templates/onex-registry-module-tick.service.tmpl
+    timer_template: templates/onex-registry-module-tick.timer.tmpl
+    schedule:
+      start_interval: 3600
+      # The tick reads two settings documents and appends at most one row (the append command's own limit is 360 s).
+      run_timeout_s: 600
+      run_at_load: true
+      description: every 3600 s and at load
+    registry_project: omnimarket
+    tick_no_sync: true
+    interpreter_candidates:
+      - /usr/bin/python3.12
+      - /usr/bin/python3.13
+      - /usr/local/bin/python3.13
+    module: omnimarket.nodes.node_delegation_health_compute.runtime_local_rung_ruling_tick
+    entry_file: src/omnimarket/nodes/node_delegation_health_compute/runtime_local_rung_ruling_tick.py
+    probe_argv: ["--probe"]
+    project_path_override:
+      request_field: project_path
+      requires: clean git checkout that carries entry_file
+    environment_path_overrides:
+      - ONEX_SKILL_OVERLAY_ROOTS
+    # OMN-23323: an overlay root is never a worktree; the installer refuses one, in a default or an override.
+    environment_refuse_worktree_paths: [ONEX_SKILL_OVERLAY_ROOTS]
+    environment_append_roots:
+      ONEX_SKILL_OVERLAY_ROOTS:
+        - "{home}/.local/state/onex/overlay-store"
+    environment:
+      ONEX_SKILL_OVERLAY_ROOTS: "{overlays_root}"
+      ONEX_STATE_DIR: "{registry_root}/.onex_state"
+      OMNIBASE_PATH: "{registry_root}"
+      ONEX_WORKSPACE_CONFIG_ROOT: "{workspace_config_root}"
+      ONEX_LEDGER_WRITE_VIA: "bus"
+      ONEX_LEDGER_BUS_APPEND_COMMAND: "{registry_root}/omnimarket/.venv/bin/python -m omnimarket.work_ledger_bus.cli append --bus-lane dev --omnibase-path {registry_root}"
+    evidence_file: .local/state/omni/local-rung-ruling/last-run.json
+    state_directory: .onex_state/local-rung-ruling
   # The overlay store's loader on a Linux pool host (OMN-23353): every 300 s it checks this host's clone of the overlay home,
   # and loads the overlays the loader's overlay names when the clone's main has moved past the revision of the last load
   # (and once an hour to assert an unchanged overlay), and only while that clone is at the head of the branch the overlay
@@ -3688,6 +3753,9 @@ units:
     environment:
       ONEX_SILENT_FAILURE_ALARM_CONFIG: "{home}/.local/state/omni/silent-failure-alarm/config.json"
       ONEX_WORKSPACE_CONFIG_ROOT: "{workspace_config_root}"
+      # The omni plugin root the lane-brief check reads; without it a filled dispatch_command ends dispatched=no
+      # (REMOTE-LANE-BRIEF-UNCHECKED).
+      OMNI_PLUGIN_ROOT: "{home}/.claude/plugins/marketplaces/omninode-internal/plugins/omni"
       # The alarm reads the lab host table (which hosts are unavailable) through the overlay roots alone; the config
       # owner's copy is no longer a source (OMN-23950), so the unit names the overlays clone first, then the plugin copy.
       ONEX_SKILL_OVERLAY_ROOTS: "{overlays_root}:{marketplace_root}/plugins/onex-overlays/overlays"
@@ -3706,13 +3774,16 @@ units:
         runtime_ssh_host: {field: runtime_ssh_host, env: ONEX_RUNTIME_SSH_HOST}
         appender_root: {field: appender_root, env: ONEX_ALARM_APPENDER_ROOT}
         host_table_path: {field: host_table_path, env: ONEX_ALARM_HOST_TABLE}
-        remote_lane_runner: {field: remote_lane_runner, env: ONEX_ALARM_REMOTE_LANE_RUNNER}
+        # The stable marketplace path of the remote-lane runner; a request field or the shell variable still overrides it.
+        remote_lane_runner:
+          field: remote_lane_runner
+          env: ONEX_ALARM_REMOTE_LANE_RUNNER
+          default: "{home}/.claude/plugins/marketplaces/omninode-internal/plugins/omni/skills/remote-lane/scripts/onex_remote_lane.py"
         alarm_host_id: {field: host_name, env: ONEX_LEDGER_HOST_NAME}
         lab_wide_sender_host: {field: alarm_lab_wide_sender_host, env: ONEX_ALARM_LAB_WIDE_SENDER_HOST}
-      # A key listed here is left out of the document when its placeholders have no value, so a reinstall that was
-      # never given the input keeps the configuration it had (the alarm then sends no lane and says so).
+      # A key listed here is left out of the document when its placeholders have no value. dispatch_command is not one:
+      # an install that cannot name a runner is refused, so the alarm is never installed with no lane to send.
       optional_keys:
-        - dispatch_command
         - host_id
         - lab_wide_sender_host
       document:

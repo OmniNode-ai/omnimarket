@@ -31,6 +31,7 @@ from omnimarket.nodes.node_work_ledger_copy_effect.models import (
     ModelDailyManifest,
     ModelDailyOverlay,
     ModelDailyRequest,
+    ModelDailyResult,
     ModelFreshnessRequest,
     ModelFreshnessResult,
     ModelTableFacts,
@@ -191,9 +192,9 @@ class _Restorer:
 
 class _Reporter:
     def __init__(self) -> None:
-        self.reports: list[object] = []
+        self.reports: list[ModelDailyResult] = []
 
-    def report(self, result: object) -> None:
+    def report(self, result: ModelDailyResult) -> None:
         self.reports.append(result)
 
 
@@ -221,7 +222,7 @@ def _daily(
         dumper=_Dumper(),
         store=store,
         restorer=_Restorer(),
-        reporter=reporter,  # type: ignore[arg-type]
+        reporter=reporter,
         keep=7,
         min_free_bytes=1000,
         replica_host=replica_host,
@@ -230,7 +231,7 @@ def _daily(
     return handler, store, reporter
 
 
-def _go(handler: HandlerWorkLedgerDaily):  # type: ignore[no-untyped-def]
+def _go(handler: HandlerWorkLedgerDaily) -> ModelDailyResult:
     return handler.handle(
         ModelDailyRequest(run_id=RUN, started_at=datetime(2026, 12, 14, 21, tzinfo=UTC))
     )

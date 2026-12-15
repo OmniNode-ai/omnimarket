@@ -120,6 +120,9 @@ def build_request(
             default=None,
         )
     parser.add_argument("--set", action="append", type=_set_option, default=[])
+    parser.add_argument(
+        "--serve-upstream", action="append", type=_set_option, default=[]
+    )
     parser.add_argument("--list-units", action="store_true")
     parser.add_argument("--json", action="store_true")
     str_fields = [
@@ -146,6 +149,9 @@ def build_request(
         path_overrides[name] = value
     if path_overrides:
         values["path_overrides"] = path_overrides
+    serve_upstreams = dict(item.partition("=")[::2] for item in args.serve_upstream)
+    if serve_upstreams:
+        values["serve_upstreams"] = serve_upstreams
 
     for field in str_fields:
         option = getattr(args, field)
