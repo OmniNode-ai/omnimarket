@@ -98,3 +98,61 @@ def test_a_timeout_and_a_missing_binary_raise() -> None:
         )
     with pytest.raises(LedgerReadError, match="could not run"):
         SubprocessLedgerRowsReader(ENV, run=missing).rows(reader="r", window_hours=1)
+
+
+def test_read_command_takes_precedence_over_append_command() -> None:
+    env = {
+        "ONEX_LEDGER_BUS_READ_COMMAND": "/read/bin/python -m x read",
+        "ONEX_LEDGER_BUS_APPEND_COMMAND": "/append/bin/python -m x append",
+    }
+    run = Runner(0)
+    SubprocessLedgerRowsReader(env, run=run).rows(reader="r", window_hours=1)
+    assert run.argv[0] == "/read/bin/python"
+
+
+def test_read_command_is_used_when_append_command_is_unset() -> None:
+    env = {"ONEX_LEDGER_BUS_READ_COMMAND": "/read/bin/python -m x read"}
+    run = Runner(0)
+    SubprocessLedgerRowsReader(env, run=run).rows(reader="r", window_hours=1)
+    assert run.argv[0] == "/read/bin/python"
+
+
+@pytest.mark.parametrize(
+    ("env", "variable"),
+    [
+        (
+            {
+                "ONEX_LEDGER_BUS_READ_COMMAND": "'unbalanced",
+                "ONEX_LEDGER_BUS_APPEND_COMMAND": "/append/bin/python -m x append",
+            },
+            "ONEX_LEDGER_BUS_READ_COMMAND",
+        ),
+        (
+            {"ONEX_LEDGER_BUS_APPEND_COMMAND": "'unbalanced"},
+            "ONEX_LEDGER_BUS_APPEND_COMMAND",
+        ),
+    ],
+)
+def test_unparsable_command_raises_naming_the_offending_variable(
+    env: dict[str, str], variable: str
+) -> None:
+    with pytest.raises(LedgerReadError, match=variable):
+        SubprocessLedgerRowsReader(env, run=Runner(0)).rows(reader="r", window_hours=1)
+
+
+@pytest.mark.parametrize(
+    "env",
+    [
+        {},
+        {"ONEX_LEDGER_BUS_READ_COMMAND": "", "ONEX_LEDGER_BUS_APPEND_COMMAND": ""},
+        {"ONEX_LEDGER_BUS_READ_COMMAND": "   ", "ONEX_LEDGER_BUS_APPEND_COMMAND": "  "},
+    ],
+)
+def test_missing_or_blank_read_and_append_commands_raise_naming_both(
+    env: dict[str, str],
+) -> None:
+    with pytest.raises(
+        LedgerReadError,
+        match=r"ONEX_LEDGER_BUS_READ_COMMAND.*ONEX_LEDGER_BUS_APPEND_COMMAND",
+    ):
+        SubprocessLedgerRowsReader(env, run=Runner(0)).rows(reader="r", window_hours=1)

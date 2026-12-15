@@ -93,6 +93,14 @@ dod_evidence:
         check_value: "uv run pytest tests/test_golden_chain_pr_create_refusal_alert.py -q"
         cwd: "${OMNI_HOME}/omnimarket"
     binds_ac: ["AC5"]
+  - id: dod-omn26433-reader-interpreter-read-command
+    description: "the ledger rows reader resolves its interpreter from the first word of ONEX_LEDGER_BUS_READ_COMMAND, else ONEX_LEDGER_BUS_APPEND_COMMAND, and refuses naming both when neither parses or is set"
+    source: manual
+    checks:
+      - check_type: test_passes
+        check_value: "uv run pytest tests/unit/handlers/test_adapter_work_ledger_rows_reader.py -q"
+        cwd: "${OMNI_HOME}/omnimarket"
+    binds_ac: ["AC2"]
   - id: "dod-omn26433-deploy-assessment"
     description: "Deploy assessment: the PR changes the duplicate guard's read of the ledger reader node and adds the pure compute node node_pr_create_refusal_alert_compute. No migration, no prod mutation, no new Kafka topic. The guard reaches the lab through the package install. The check reads the snapshot contract and fails when config.ledger_read is missing."
     source: "manual"
