@@ -156,11 +156,26 @@ def lane_rows(
         )
         rows = [row for window in windows for row in window]
     marker = str(config["remote_lane_cell"])
+    alive_since = until - timedelta(seconds=int(config["running_life_seconds"]))
     claims = [row for row in rows if row["row_type"] == "CLAIM"]
     ended = {str(row["row_lane"]) for row in rows if row["row_type"] == "TERMINAL"}
     claimed = frozenset(str(row["row_lane"]) for row in claims)
-    remote = {str(row["row_lane"]) for row in claims if marker in str(row["raw_row"])}
+    remote = {
+        str(row["row_lane"])
+        for row in claims
+        if marker in str(row["raw_row"]) and _may_run(row, alive_since)
+    }
     return ModelLaneRows(claimed=claimed, running=frozenset(remote - ended))
+
+
+def _may_run(row: Mapping[str, Any], alive_since: datetime) -> bool:
+    """Whether a CLAIM is young enough for its lane to be running; a row whose stamp cannot be read counts as running."""
+    stamp = str(row.get("row_timestamp") or str(row["raw_row"]).split(" | ", 1)[0])
+    try:
+        claimed_at = datetime.strptime(stamp.strip(), "%Y-%m-%dT%H:%M:%SZ")
+    except ValueError:
+        return True
+    return claimed_at.replace(tzinfo=UTC) >= alive_since
 
 
 def placement_settings(queue: HandlerFloorFillWorkQueue) -> ModelLaneQueueSettings:
