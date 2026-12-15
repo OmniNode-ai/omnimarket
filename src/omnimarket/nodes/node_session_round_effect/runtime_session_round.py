@@ -21,7 +21,7 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
-from omnimarket.adapters.process_environment import process_environment
+from omnimarket.handlers.process_environment import process_environment
 
 from .handlers.handler_session_round import HandlerSessionRound
 from .models.model_session_round import ModelSessionRoundRequest
