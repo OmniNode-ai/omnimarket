@@ -13,6 +13,7 @@ with the collect effect's slot check. An unwritable sent record fails the run be
 
 from __future__ import annotations
 
+import logging
 import os
 from collections.abc import Callable, Mapping
 from datetime import UTC, date, datetime, timedelta
@@ -64,6 +65,8 @@ from omnimarket.nodes.node_test_selector_nightly_sender_scheduled_effect.protoco
     SenderStateError,
 )
 
+logger = logging.getLogger(__name__)
+
 NODE_NAME = "node_test_selector_nightly_sender_scheduled_effect"
 _SENT_PUBLISH = frozenset(
     {EnumPublishStatus.PUBLISHED, EnumPublishStatus.ALREADY_PUBLISHED}
@@ -101,6 +104,14 @@ class HandlerNightlySenderScheduled:
         outcome: Literal["completed", "failed"],
         detail: str,
     ) -> ModelScheduleRunEvent:
+        # The run event goes to the bus; this line is what a reader of the runtime's container log sees of a run.
+        logger.info(
+            "%s run: tick_id=%s outcome=%s detail=%s",
+            NODE_NAME,
+            request.tick_id,
+            outcome,
+            detail,
+        )
         return self._gate.run_event(
             tick_id=str(request.tick_id),
             scheduled_for=request.now,
