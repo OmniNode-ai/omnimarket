@@ -154,7 +154,7 @@ _RESOLVE_TIER_COST_CALLERS = {
     ),
     (
         "nodes/node_workflow_gateway_effect/handlers/workflow_receipt_render.py",
-        "render_workflow_receipt",
+        "priced_cost",
     ),
 }
 
