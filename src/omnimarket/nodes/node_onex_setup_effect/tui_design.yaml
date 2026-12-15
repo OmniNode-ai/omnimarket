@@ -735,7 +735,7 @@ words:
   stack_logs_empty: "No log lines yet."
   # onex stack status: no services, or why the stack could not be read (review w3-rev2 note 2).
   stack_status_no_services: "The self-hosted stack has no services yet. Start it from /docker in onex."
-  stack_status_unavailable: "Docker is not running or not installed."
+  stack_status_unavailable: "Docker isn't running or isn't installed, so start Docker or get it at docker.com and try again."
   stack_status_permission: "Docker refused access. Check your permission to use Docker."
   stack_status_unreadable: "The stack could not be read. Run docker compose version to check Docker."
   stack_reset_warning: "This removes the task history and events kept on this computer. It cannot be undone."
