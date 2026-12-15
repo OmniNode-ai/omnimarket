@@ -39,12 +39,6 @@ dod_evidence:
       - check_type: test_passes
         check_value: "uv run pytest tests/nodes/node_ledger_reconcile_compute/test_repo_spelling.py -q --no-cov"
         cwd: .
-    ac_bindings:
-      - label: "AC1"
-        criterion_hash: "d373aab3c34b0b35d0719668ab9306e4aabf527ee2aaa9d198a885349708749a"
-        proposed_by: "lane=q-deadclaims-1720c"
-        accepted_by: "lane=landing-L62396-accept"
-        accepted_at: "2026-12-15T04:40:00Z"
   - id: "dod-omn27233-integration-proof"
     description: >-
       On a lab host, at the pushed sha, the ledger reconcile compute tests run (hosted CI holds no lab bus, so only the local
