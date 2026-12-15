@@ -792,9 +792,12 @@ units:
       ONEX_CLI_SHOW_ALL_COMMANDS: "1"
       ONEX_WORKSPACE_CONFIG_ROOT: "{workspace_config_root}"
       ONEX_LANE_DISPATCH_BUS_APPEND: "{registry_root}/.onex-dispatch-venv/bin/python -m omnimarket.work_ledger_bus.cli append --bus-lane dev --omnibase-path {registry_root}"
-      ONEX_LEDGER_HOST_NAME: h202
       ONEX_LANE_DISPATCH_PARENT: labdispatch
       ONEX_LANE_DISPATCH_PLUGIN_ROOT: "{marketplace_root}/plugins/omni"
+    # OMN-26412: the host the STATUS rows are written as is the installing host, never one named in this file.
+    environment_inputs:
+      ONEX_LEDGER_HOST_NAME: ledger_host_name
+    required_environment_inputs: [ONEX_LEDGER_HOST_NAME]
     evidence_file: .local/state/omni/lane-dispatch/last-run.json
     state_directory: .onex_state/lane-dispatch
   # The daily ledger-file census record (node_work_ledger_file_census_effect): once a day and at load one tick runs the
@@ -2852,6 +2855,64 @@ units:
     environment_file: .config/onex/temporal-health-alarm.env
     evidence_file: .local/state/omni/temporal-health-alarm/last-run.json
     state_directory: .onex_state/temporal-health-alarm
+  # The work ledger's one writer on a lab host (OMN-19609, ruling 2026-12-13T19:38:22Z: factory services leave the operator's
+  # workstation). A long-running service (service_type simple, as the Temporal server below) that two hosts run at the same
+  # time: they share one consumer group per writer topic, so the broker gives a dead host's topics to the other once its
+  # session ends (KAFKA_SESSION_TIMEOUT_MS), and the database's lock lets one of them write at a time. It reads and writes no
+  # ledger file. The database's address is read from the settings store at start and is in no file; the operator's login is in
+  # the append node's deployment overlay under ONEX_SKILL_OVERLAY_ROOTS. Its accepted rows go to the host's hook emit journal,
+  # which the host's journal drainer publishes. The probe reads every input and the database's head, and takes no command.
+  work-ledger-serve-systemd:
+    platform: systemd
+    kind: registry_module_tick
+    service_type: simple
+    label: onex-work-ledger-serve
+    template: templates/onex-registry-module-tick.service.tmpl
+    timer_template: templates/onex-registry-module-tick.timer.tmpl
+    schedule:
+      start_interval: 15
+      run_timeout_s: 2592000
+      run_at_load: true
+      description: at load and within 15 s of any exit
+    registry_project: omnimarket
+    tick_no_sync: true
+    interpreter_candidates:
+      - /usr/bin/python3.12
+      - /usr/bin/python3.13
+      - /usr/local/bin/python3.13
+    module: omnimarket.nodes.node_work_ledger_append_effect.runtime_work_ledger_serve
+    entry_file: src/omnimarket/nodes/node_work_ledger_append_effect/runtime_work_ledger_serve.py
+    probe_argv: ["--probe"]
+    project_path_override:
+      request_field: project_path
+      requires: clean git checkout that carries entry_file
+    store_environment:
+      reader: "{registry_root}/omnibase_infra/src/omnibase_infra/nodes/node_setup_local_provision_effect/runtime_host_store_env.py"
+      interpreter: /usr/bin/python3
+      identity_file: .omnibase/.env
+      folder: /shared/env
+      timeout_s: 10
+      names:
+        OMNINODE_INTERNAL_DB_URL: "{host_prefix}_OMNINODE_INTERNAL_DB_URL"
+    environment_path_overrides: [ONEX_SKILL_OVERLAY_ROOTS]
+    environment_refuse_worktree_paths: [ONEX_SKILL_OVERLAY_ROOTS]
+    environment:
+      ONEX_SKILL_OVERLAY_ROOTS: "{overlays_root}"
+      OMNIBASE_PATH: "{registry_root}"
+      ONEX_STATE_DIR: "{registry_root}/.onex_state"
+      ONEX_HOOK_EMIT_JOURNAL_DIR: "{registry_root}/.onex_state/hook_emit_journal"
+      # The operator capture that runs beside the serve reads the rulings it compares against over the bus.
+      ONEX_LEDGER_BUS_READ_COMMAND: "{registry_root}/omnimarket/.venv/bin/python -m omnibase_core.cli.cli_commands ledger query --stdin"
+      ONEX_CLI_SHOW_ALL_COMMANDS: "1"
+      # How long the broker waits for a host that stopped answering before it gives its topics to the other one.
+      KAFKA_SESSION_TIMEOUT_MS: "15000"
+      KAFKA_HEARTBEAT_INTERVAL_MS: "5000"
+    environment_inputs:
+      ONEX_LEDGER_HOST_NAME: ledger_host_name
+      ONEX_WORKSPACE_CONFIG_ROOT: workspace_config_root
+    required_environment_inputs: [ONEX_LEDGER_HOST_NAME, ONEX_WORKSPACE_CONFIG_ROOT]
+    evidence_file: .local/state/omni/work-ledger-serve/last-run.json
+    state_directory: .onex_state/work-ledger-serve
   # The self-hosted Temporal server on the lab host (OMN-24900): one pinned temporalio CLI release (version and sha256 in
   # the server block of node_temporal_health_alarm_effect's contract), its SQLite store under
   # .local/share/onex-temporal in the home. A long-running service (service_type simple, so it reads active (running)):

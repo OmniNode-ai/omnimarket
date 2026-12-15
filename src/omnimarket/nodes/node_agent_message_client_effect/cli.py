@@ -51,6 +51,8 @@ import click
 from omnimarket.nodes.node_agent_message_client_effect.handlers.handler_agent_hub_relay import (
     AgentHubRelayRefusalError,
     HandlerAgentHubRelay,
+    hub_unreachable,
+    next_backoff,
 )
 from omnimarket.nodes.node_agent_message_client_effect.handlers.handler_agent_message_send import (
     kind_names,
@@ -382,8 +384,23 @@ def relay_agent_hub_command(
     try:
         room = AgentHubRoomHttp(hub_url, hub_token_file)
         handler = HandlerAgentHubRelay(room, _runtime(ctx))
+        wait = 0.0
         while True:
-            report = handler.relay_once(config, _load_relay_state(state_file))
+            try:
+                report = handler.relay_once(config, _load_relay_state(state_file))
+            except OSError as unreachable:
+                # A hub that refuses connections is waited out inside this process (OMN-27631); the
+                # cursor file is only written after a pass completes, so the retry resumes from it.
+                if interval <= 0 or not hub_unreachable(unreachable):
+                    raise
+                wait = next_backoff(wait, interval)
+                click.echo(
+                    f"waiting: hub unreachable ({unreachable}); retrying in {wait:g}s",
+                    err=True,
+                )
+                time.sleep(wait)
+                continue
+            wait = 0.0
             _save_relay_state(state_file, report.state)
             click.echo(report.model_dump_json(exclude={"state"}))
             done += 1

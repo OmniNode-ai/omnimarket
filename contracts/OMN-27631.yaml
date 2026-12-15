@@ -1,0 +1,55 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-27631"
+title: "The agent message relay unit backs off while its loopback hub is unreachable instead of ending with exit 1 and restarting in a loop"
+summary: >-
+  The relay-agent-hub loop let a refused connection to the loopback Agent Hub end the process with exit 1, so the unit's
+  Restart=on-failure started it again at once. With an interval set, the loop now waits inside the one process, doubling
+  the wait from the interval up to a 300 second cap, says it is waiting on stderr, and resumes from its saved cursor when
+  the hub answers. A missing required variable still ends the run with exit 2.
+delivers: ["AC1", "AC2", "AC3", "AC4"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn27631-relay-waits-for-hub"
+    statement: >-
+      The relay waits for an unreachable loopback hub with a growing, capped delay and resumes from its cursor, and only an
+      unreachable hub is waited out.
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: while the hub address refuses connections, the relay process stays running, waits a delay that grows between attempts up to a stated cap, and never ends with a failure code -- falsifier: uv run pytest tests/nodes/node_agent_message_client_effect -q -k hub_unreachable_backoff"
+      - id: "AC2"
+        statement: "AC2: once the hub answers after an unreachable period, the relay resumes from its saved cursor and joins the room to the topic with no message lost or sent twice -- falsifier: uv run pytest tests/nodes/node_agent_message_client_effect -q -k hub_returns_after_backoff"
+      - id: "AC3"
+        statement: "AC3: a regression test built from the recorded failed relay run (exit 1 with the hub refusing; fixture path under the node tests) fails on the current code and passes on the fix -- falsifier: uv run pytest tests/nodes/node_agent_message_client_effect -q -k recorded_unreachable_hub"
+      - id: "AC4"
+        statement: "AC4: a missing required variable still ends the run with exit 2 naming it, so the backoff covers only an unreachable hub -- falsifier: uv run pytest tests/nodes/node_host_installer_registry_units/test_agent_message_relay_unit.py -q"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn27631-relay-backoff"
+    description: >-
+      The relay tests refuse-then-answer a hub through the relay-agent-hub command: waits grow 5, 10, 20 up to the 300
+      second cap, the exit code stays 0, the cursor resumes with one send, and a missing variable still exits 2. The three
+      new backoff tests fail at the merge base, where the refused connection ends the run with exit 1.
+    source: "manual"
+    binds_ac: ["AC1", "AC2", "AC3", "AC4"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_agent_message_client_effect tests/nodes/node_host_installer_registry_units/test_agent_message_relay_unit.py tests/cli/test_agent_hub_relay.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27631-integration-proof"
+    description: >-
+      On a lab host, at the pushed sha, the relay tests run through the lab work unit (hosted CI holds no lab bus, so only
+      the local Done gate runs this unbound check). It binds no acceptance criterion; the Lab line carries the reading.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-27631 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_agent_message_client_effect tests/nodes/node_host_installer_registry_units/test_agent_message_relay_unit.py -q --no-cov -p no:randomly"
+        cwd: "."
