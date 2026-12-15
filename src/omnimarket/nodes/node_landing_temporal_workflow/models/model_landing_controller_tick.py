@@ -24,6 +24,8 @@ class ModelLandingControllerTickCommand(BaseModel):
     stdout: str = ""
     stderr: str = ""
     before: tuple[tuple[str, ...], ...] = ()
+    # Host env files (the store login) read at run time; a variable ``env`` declares wins over a file's.
+    env_files: tuple[str, ...] = ()
 
 
 class ModelLandingControllerTickReading(BaseModel):

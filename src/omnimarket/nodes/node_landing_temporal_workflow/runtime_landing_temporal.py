@@ -308,13 +308,32 @@ def build_controller_plan(cfg: dict[str, Any]) -> ModelLandingPassPlan:
     )
 
 
+_ENV_LINE = re.compile(r"\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$")
+
+
+def tick_environment(command: ModelLandingControllerTickCommand) -> dict[str, str]:
+    """The tick's environment: each named env file that exists (``NAME=value`` lines, ``export`` and quotes allowed,
+    comments skipped), then the command's own variables over them."""
+    merged: dict[str, str] = {}
+    for name in command.env_files:
+        try:
+            lines = Path(name).read_text(encoding="utf-8").splitlines()
+        except OSError:
+            continue
+        for line in lines:
+            match = _ENV_LINE.match(line)
+            if match and not line.lstrip().startswith("#"):
+                merged[match.group(1)] = match.group(2).strip("\"'")
+    return {**merged, **command.env}
+
+
 def _run_quiet(
     argv: tuple[str, ...], command: ModelLandingControllerTickCommand, timeout: int
 ) -> int:
     try:
         return subprocess.run(
             argv,
-            env=dict(command.env),
+            env=tick_environment(command),
             cwd=command.cwd,
             capture_output=True,
             timeout=timeout,
@@ -352,7 +371,7 @@ def run_controller_tick(
         try:
             code = subprocess.run(
                 command.argv,
-                env=dict(command.env),
+                env=tick_environment(command),
                 cwd=command.cwd,
                 stdout=out,
                 stderr=err,
