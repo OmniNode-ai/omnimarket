@@ -342,41 +342,121 @@ def _object(value: JsonValue) -> dict[str, JsonValue]:
     return value if isinstance(value, dict) else {}
 
 
-def read_receipt(root: Path) -> dict[str, JsonValue]:
-    """The old reader's exact precedence: receipt > hard kill > stdout > stderr."""
+# A run or correlation id as the CLI writes it: a lowercase, hyphenated UUID. Nothing else is
+# ever taken for the id of a run, so a model cannot name one.
+_UUID_TEXT = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 
+
+# The ``skill_name`` the one stdout envelope of ``onex delegate --json`` carries. ``run_receipt_mode``
+# (omnibase_infra ``cli/receipt_mode.py``) builds a normal run's envelope with ``skill_name=node_name``,
+# and for ``onex delegate`` that is ``DELEGATE_NODE_NAME`` (``cli/cli_delegate.py``); only the
+# hard-timeout envelope (``_timeout_receipt`` there) says ``delegate`` (OMN-27620).
+DELEGATE_ENVELOPE_SKILL_NAMES = frozenset(
+    {"node_delegate_skill_orchestrator", "delegate"}
+)
+
+
+def _envelope(stdout: str) -> dict[str, JsonValue] | None:
+    """The typed envelope ``onex delegate --json`` ends stdout with, or ``None``.
+
+    Only the last non-blank stdout line is read. Without ``--json`` stdout is the model's own
+    answer, and a model can write any JSON it likes into it, so a line is the envelope only when
+    it is a JSON object with a ``run_id`` and one of ``DELEGATE_ENVELOPE_SKILL_NAMES`` as its
+    ``skill_name``.
+    """
+    for line in reversed(stdout.splitlines()):
+        if not line.strip():
+            continue
+        try:
+            payload = json.loads(line)
+        except (ValueError, RecursionError):
+            return None
+        skill_name = payload.get("skill_name") if isinstance(payload, dict) else None
+        if (
+            isinstance(payload, dict)
+            and "run_id" in payload
+            and isinstance(skill_name, str)
+            and skill_name in DELEGATE_ENVELOPE_SKILL_NAMES
+        ):
+            return cast("dict[str, JsonValue]", payload)
+        return None
+    return None
+
+
+def _no_receipt(
+    root: Path, killed: str, cause: str | None = None
+) -> dict[str, JsonValue]:
     def tail(name: str) -> str:
         path = root / name
         lines = path.read_text(errors="replace").splitlines() if path.is_file() else []
         return next((line.rstrip() for line in reversed(lines) if line.strip()), "")
 
+    return {
+        "terminal": "NO_RECEIPT",
+        "correlation_id": None,
+        "run_id": None,
+        "terminal_failure_cause": cause
+        or (
+            "hard timeout: the wrapper did not return within the bound"
+            if killed
+            else "no delegate envelope on stdout, so no run to read"
+            if (root / "runs").is_dir()
+            else "no run directory was created"
+        ),
+        "quality": None,
+        "model": None,
+        "cost_usd": None,
+        "wall_ms": None,
+        "artifacts": None,
+        "response": "",
+        "last_stdout_line": killed
+        or tail("stdout.txt")
+        or tail("stderr.txt")
+        or "(no output on stdout or stderr)",
+    }
+
+
+def read_receipt(root: Path) -> dict[str, JsonValue]:
+    """The run is the one the stdout envelope names, and its receipt must name it back.
+
+    ``run_id`` comes from the last stdout line of the ``--json`` call and from nowhere else. It
+    must be a lowercase UUID before it is joined into a path, only that run's ``receipt.json``
+    is opened, and the receipt's own ``run_id`` and ``correlation_id`` must equal the envelope's.
+    No envelope, a malformed id, a missing receipt or a receipt for another run is a
+    ``NO_RECEIPT`` row that says which; the directory listing is never read.
+    """
+
     marker = root / "hard_timeout.txt"
     killed = marker.read_text(errors="replace").strip() if marker.is_file() else ""
-    runs = root / "runs"
-    receipts = sorted(runs.glob("*/receipt.json")) if runs.is_dir() else []
-    if not receipts:
-        return {
-            "terminal": "NO_RECEIPT",
-            "correlation_id": None,
-            "run_id": None,
-            "terminal_failure_cause": (
-                "hard timeout: the wrapper did not return within the bound"
-                if killed
-                else "no run directory was created"
-            ),
-            "quality": None,
-            "model": None,
-            "cost_usd": None,
-            "wall_ms": None,
-            "artifacts": None,
-            "response": "",
-            "last_stdout_line": killed
-            or tail("stdout.txt")
-            or tail("stderr.txt")
-            or "(no output on stdout or stderr)",
-        }
-    path = receipts[0]
-    receipt = cast("dict[str, JsonValue]", json.loads(path.read_text()))
+    stdout = root / "stdout.txt"
+    envelope = (
+        _envelope(stdout.read_text(errors="replace")) if stdout.is_file() else None
+    )
+    if envelope is None:
+        return _no_receipt(root, killed)
+    run_id = envelope.get("run_id")
+    if not isinstance(run_id, str) or not _UUID_TEXT.fullmatch(run_id):
+        return _no_receipt(
+            root,
+            killed,
+            "the delegate envelope names no valid run id, so no run to read",
+        )
+    path = root / "runs" / run_id / "receipt.json"
+    try:
+        receipt = cast("dict[str, JsonValue]", json.loads(path.read_text()))
+    except (OSError, ValueError):
+        return _no_receipt(
+            root, killed, f"no receipt.json for the run {run_id} the envelope names"
+        )
+    correlation = envelope.get("correlation_id")
+    if (
+        not isinstance(receipt, dict)
+        or receipt.get("run_id") != run_id
+        or (correlation is not None and receipt.get("correlation_id") != correlation)
+    ):
+        return _no_receipt(
+            root, killed, f"the receipt for run {run_id} does not name that run"
+        )
     inner = _object(receipt.get("receipt"))
     payload = _object(
         _object(_object(inner.get("result")).get("terminal_payload")).get("payload")
@@ -393,7 +473,7 @@ def read_receipt(root: Path) -> dict[str, JsonValue]:
         "terminal": payload.get("status") or receipt.get("status"),
         "correlation_id": receipt.get("correlation_id")
         or payload.get("correlation_id"),
-        "run_id": receipt.get("run_id") or path.parent.name,
+        "run_id": run_id,
         "terminal_failure_cause": cause or None,
         "quality": payload.get("quality_score"),
         "model": payload.get("model_name") or receipt.get("model"),
@@ -416,6 +496,8 @@ def delegate_argv(
         str(omni_home / "omnibase_infra/scripts/onex"),
         "delegate",
         item.prompt,
+        # Without --json stdout is only the model's answer and nothing names the run.
+        "--json",
         "--bus",
         "kafka",
         "--locus",
