@@ -135,6 +135,16 @@ settable_settings:
     document_model: "omnimarket.nodes.node_work_ledger_copy_effect.models.model_work_ledger_daily:ModelDailyOverlay"
     first_document: {}
     whole_document: true
+  # OMN-26903: the landing worker's clock (wait bound, engine minimum, push reserve, start minimum, lease cap, re-stamp margin, push timeout, lane memory cap). The landing
+  # controller and its workers read it from the store on every tick; with no record they run the measured defaults of their own reader. The
+  # document is the whole overlay (six values, no default here), so the first set creates the record.
+  - overlay_id: landing_worker_limits
+    loader_asserted: false
+    key: limits
+    path: limits
+    document_model: "omnimarket.models.overlay_keys.model_overlay_documents:ModelLandingWorkerLimitsOverlay"
+    first_document: {}
+    whole_document: true
   # OMN-24052: the branch deploy command's own overlay (signing key name and folder, scope, build source, detail bound, key check). The
   # node reads it from the store on every command, so a value set here is the next command's value with no deploy and no merge; the
   # overlay file only bootstraps while the store holds no record. The overlay has required keys with no default, so the value is the

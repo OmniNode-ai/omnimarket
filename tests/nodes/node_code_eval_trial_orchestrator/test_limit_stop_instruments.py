@@ -19,11 +19,11 @@ from __future__ import annotations
 
 import pytest
 
-from omnimarket.models.code_eval_trial import ModelScoreAnsweredMessage
 from omnimarket.models.enum_code_score import EnumCodeScoreVerdict
 from omnimarket.nodes.node_code_eval_trial_reducer.handlers.budget import budget_counts
 from tests.nodes.node_code_eval_trial_orchestrator.support import (
     accepted_unit,
+    answered_score,
     start,
 )
 
@@ -35,7 +35,7 @@ NOT_FINISHED = EnumCodeScoreVerdict.NOT_FINISHED
 def test_ac1_a_try_stopped_by_a_limit_has_a_row_naming_it_not_finished() -> None:
     run, _ = start(1, 1)
     control = run.feed(
-        ModelScoreAnsweredMessage(task_key="task-0", verdict=EnumCodeScoreVerdict.PASS)
+        answered_score(task_key="task-0", verdict=EnumCodeScoreVerdict.PASS)
     )
     out = run.feed(
         accepted_unit(
@@ -55,7 +55,7 @@ def test_ac4_a_replayed_good_fix_that_hit_a_limit_scores_passed_after_the_contro
 ):
     run, _ = start(1, 1)
     control = run.feed(
-        ModelScoreAnsweredMessage(task_key="task-0", verdict=EnumCodeScoreVerdict.PASS)
+        answered_score(task_key="task-0", verdict=EnumCodeScoreVerdict.PASS)
     )
     assert len(control.unit_requests) == 1  # no unit before the control reading
     run.feed(
@@ -64,7 +64,7 @@ def test_ac4_a_replayed_good_fix_that_hit_a_limit_scores_passed_after_the_contro
         )
     )
     scored = run.feed(
-        ModelScoreAnsweredMessage(
+        answered_score(
             task_key="task-0",
             model_arm="model-0",
             try_ordinal=1,
