@@ -178,3 +178,14 @@ def test_every_recorded_tick_replays_equal_through_the_workflow(path: Path) -> N
         f"{path.name} diverges on {[d.subject for d in result.divergences]}"
     )
     assert all(e.writes_performed == 0 for _, e in publisher.published)
+
+
+def test_the_worker_release_node_is_the_step_that_replaces_the_controller_release_step() -> (
+    None
+):
+    """OMN-27682: the step exists and names the command topic the node's own contract declares."""
+    steps = {s["id"]: s for s in _workflow()["steps"]}
+    step = steps["worker_release"]
+    assert step["node"] == "node_pr_landing_worker_release_effect"
+    contract = _load(NODES / step["node"] / "contract.yaml")
+    assert step["command_topic"] == contract["runtime_dispatch"]["command_topic"]

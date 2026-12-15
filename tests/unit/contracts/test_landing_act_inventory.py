@@ -119,3 +119,12 @@ def test_landing_act_inventory_recorded_counts_match_the_ticks() -> None:
     for row in _rows():
         expected = sum(performed.get(k, 0) for k in _recorded_kinds(row))
         assert row["recorded"] == expected, row["kind"]
+
+
+def test_release_and_discard_result_are_ported_to_the_worker_release_node() -> None:
+    """OMN-27682: both rows read ported with the node's name; the node must exist."""
+    rows = {str(r["kind"]): r for r in _rows()}
+    for kind in ("release", "discard_result"):
+        assert rows[kind]["status"] == "ported", kind
+        assert rows[kind]["nodes"] == ["node_pr_landing_worker_release_effect"], kind
+    assert (NODES / "node_pr_landing_worker_release_effect" / "contract.yaml").is_file()

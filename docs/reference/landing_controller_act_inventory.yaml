@@ -22,10 +22,10 @@ effects:
   local_state: writes the controller's own state, sidecar memory, lease or worker files
 counts:
   families: 41
-  ported: 1
+  ported: 3
   partial: 9
   private_to_move: 6
-  to_build: 25
+  to_build: 23
 rows:
 - kind: merge
   controller_step: perform (merge branch), pipeline_merges, clean green merge
@@ -161,16 +161,14 @@ rows:
   controller_step: perform (discard_result branch)
   effect: local_state
   recorded: 192
-  status: to_build
-  nodes: []
-  gap: the worker result files live in the controller's state directory
+  status: ported
+  nodes: [node_pr_landing_worker_release_effect]
 - kind: release
   controller_step: release step (engine limit note, worktree release, cost row, cause TERMINAL relay)
   effect: local_state
   recorded: 1025
-  status: to_build
-  nodes: []
-  gap: a released lease's worktree, cost row and relay are the controller's
+  status: ported
+  nodes: [node_pr_landing_worker_release_effect]
 - kind: lease_revoke
   controller_step: >-
     revoke_limit_exits, revoke_push_failures, retire_judge_reviews, revoke_out_of_scope, revoke_no_attempt_results,

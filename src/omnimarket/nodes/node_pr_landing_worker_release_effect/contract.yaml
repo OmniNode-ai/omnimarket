@@ -1,0 +1,63 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_pr_landing_worker_release_effect
+node_name: node_pr_landing_worker_release_effect
+lifecycle: experimental
+node_type: EFFECT_GENERIC
+runtime_profiles: [effects]
+contract_version:
+  major: 1
+  minor: 0
+  patch: 0
+node_version: 1.0.0
+description: Release a landing worker lease with the five release writes (engine limit
+  note, lease release, worktree removal, cost row, cause TERMINAL relay) under one
+  idempotent lease key, and discard a worker result file. State is read and written
+  through the store port, never a file on one host.
+input_model:
+  name: ModelWorkerReleaseRequest
+  module: omnimarket.nodes.node_pr_landing_worker_release_effect.models.model_worker_release
+output_model:
+  name: ModelWorkerReleaseResult
+  module: omnimarket.nodes.node_pr_landing_worker_release_effect.models.model_worker_release
+handler:
+  module: omnimarket.nodes.node_pr_landing_worker_release_effect.handlers.handler_pr_landing_worker_release
+  class: HandlerPrLandingWorkerRelease
+  input_model: omnimarket.nodes.node_pr_landing_worker_release_effect.models.model_worker_release.ModelWorkerReleaseRequest
+  output_model: omnimarket.nodes.node_pr_landing_worker_release_effect.models.model_worker_release.ModelWorkerReleaseResult
+handler_routing:
+  routing_strategy: operation_match
+  default_handler: omnimarket.nodes.node_pr_landing_worker_release_effect.handlers.handler_pr_landing_worker_release:HandlerPrLandingWorkerRelease
+  handlers:
+  - operation: release
+    handler:
+      name: HandlerPrLandingWorkerRelease
+      module: omnimarket.nodes.node_pr_landing_worker_release_effect.handlers.handler_pr_landing_worker_release
+  - operation: discard_result
+    handler:
+      name: HandlerPrLandingWorkerRelease
+      module: omnimarket.nodes.node_pr_landing_worker_release_effect.handlers.handler_pr_landing_worker_release
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+runtime_dispatch:
+  command_topic: onex.cmd.omnimarket.pr-landing-worker-release-requested.v1
+  terminal_events:
+    success: onex.evt.omnimarket.pr-landing-worker-release-completed.v1
+    failure: onex.evt.omnimarket.pr-landing-worker-release-failed.v1
+descriptor:
+  node_archetype: effect
+  purity: effectful
+  runtime_profiles: [effects]
+  idempotent: true
+  timeout_ms: 30000
+metadata:
+  transport_type: local
+  created: '2026-12-15'
+  tags:
+  - effect
+  - pr-landing
+  - landing-controller
+  - worker-release
+  related_tickets:
+  - OMN-27682

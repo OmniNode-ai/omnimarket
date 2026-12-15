@@ -80,6 +80,10 @@ steps:
     node: node_superseded_run_cancel_effect
     command_topic: onex.cmd.omnimarket.superseded-run-sweep-requested.v1
     role: cancels the CI runs a later push or a queue exit left behind
+  - id: worker_release
+    node: node_pr_landing_worker_release_effect
+    command_topic: onex.cmd.omnimarket.pr-landing-worker-release-requested.v1
+    role: releases each lease the decision dropped (engine limit note, lease and worktree release, cost row, cause TERMINAL relay) under one idempotent key, and discards a worker result; replaces the controller's release step and discard_result branch, which keep running until the tick cutover (OMN-27682)
   - id: exceptions
     node: node_exception_queue_effect
     command_topic: onex.cmd.omnimarket.exception-emit-requested.v1
