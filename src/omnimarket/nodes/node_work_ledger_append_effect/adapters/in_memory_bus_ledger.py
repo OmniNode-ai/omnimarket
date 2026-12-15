@@ -64,6 +64,9 @@ class InMemoryBusLedgerStore:
                 return hashlib.sha256(line.strip().encode("utf-8")).hexdigest()
         return None
 
+    def holds_cell(self, cell: str) -> bool:
+        return any(f" | {cell} | " in f"{line} | " for line in self.text().splitlines())
+
     def text(self) -> str:
         with self._lock:
             return "".join(

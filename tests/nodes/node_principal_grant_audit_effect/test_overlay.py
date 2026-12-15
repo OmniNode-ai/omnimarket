@@ -117,3 +117,31 @@ def test_non_mapping_document_raises(
     monkeypatch.setenv(OVERLAY_ENV, str(path))
     with pytest.raises(PrincipalGrantAuditConfigurationError, match=OVERLAY_ENV):
         load_deployment_overlay()
+
+
+def test_the_overlay_document_model_and_the_handler_read_the_same_keys() -> None:
+    """The model the settings store loads an overlay through and the handler's own reader name the same eight keys
+    (the model held overlay_mount_target while the handler read overlay_source, so the host unit exited 3)."""
+    from dataclasses import fields
+
+    from omnimarket.models.node_overlays.model_node_overlays import (
+        ModelPrincipalGrantAuditOverlay,
+    )
+
+    assert set(ModelPrincipalGrantAuditOverlay.model_fields) == {
+        f.name for f in fields(ModelPrincipalGrantAuditDeployment)
+    }
+    ModelPrincipalGrantAuditOverlay(**FULL)
+
+
+def test_a_document_naming_the_legacy_mount_target_key_still_loads() -> None:
+    from omnimarket.models.node_overlays.model_node_overlays import (
+        ModelPrincipalGrantAuditOverlay,
+    )
+
+    legacy = {k: v for k, v in FULL.items() if k != "overlay_source"}
+    legacy["overlay_mount_target"] = FULL["overlay_source"]
+    assert (
+        ModelPrincipalGrantAuditOverlay(**legacy).overlay_source
+        == FULL["overlay_source"]
+    )

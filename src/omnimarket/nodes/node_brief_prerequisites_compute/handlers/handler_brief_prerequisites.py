@@ -38,6 +38,16 @@ SECTION_RE = re.compile(r"#{1,6}[ \t]*(.+?)[ \t]*:?[ \t]*")
 REQUIRED_SECTIONS = ("problem", "root cause", "smallest fix")
 INLINE_CAP = 6000
 
+# The integration ledger is one file on the operator's Mac; a lane on a lab host holds an old copy or none (OMN-27018).
+LEDGER_READ_RE = re.compile(
+    r"\bread\b[^.\n]*\bintegration[- ]ledger\b"
+    r"|\bintegration[- ]ledger\b[^.\n]*\blines?\b"
+    r"|\bledger lines?\b[^.\n]*?\b[\w.-]+(?:#|[ \t]+)\d+\b",
+    re.IGNORECASE,
+)
+LEDGER_HEADER_RE = re.compile(r"Ledger lines:[ \t]*(.*)", re.IGNORECASE)
+LEDGER_CAP = 6000
+
 
 def _inline_report_chars(lines: list[str]) -> int | None:
     """Characters of the Problem, Root cause and Smallest-fix sections, or None when one is missing."""
@@ -67,6 +77,10 @@ class HandlerBriefPrerequisites:
         paths: list[str] = []
         prose: list[str] = []
         fence: str | None = None
+        ledger_chars: int | None = (
+            None  # characters of a 'Ledger lines:' block, once seen
+        )
+        in_ledger = False
         for line in request.brief.splitlines():
             if line.strip().startswith(("```", "~~~")):
                 marker = line.strip()[:3]
@@ -76,6 +90,17 @@ class HandlerBriefPrerequisites:
                     fence = None
                 continue
             if fence is not None:
+                in_ledger = False
+                continue
+            if in_ledger:
+                if line.strip() and not line.startswith("#"):
+                    ledger_chars = (ledger_chars or 0) + len(line) + 1
+                    continue
+                in_ledger = False
+            ledger = LEDGER_HEADER_RE.fullmatch(line)
+            if ledger is not None:
+                in_ledger = True
+                ledger_chars = (ledger_chars or 0) + len(ledger.group(1))
                 continue
             if not line.startswith(">"):
                 prose.append(line)
@@ -123,6 +148,21 @@ class HandlerBriefPrerequisites:
                 raise ValueError(
                     f"brief cites a local report ({unheld[0]}) that a lane on another host cannot read: "
                     f"carry its Problem, Root cause and Smallest fix sections inline (at most {INLINE_CAP} "
+                    "characters) or declare a Host-local inputs line for a host that has the file"
+                )
+        if ledger_chars is not None and not 0 < ledger_chars <= LEDGER_CAP:
+            raise ValueError(
+                f"Ledger lines block must hold one non-empty line per cited change, at most {LEDGER_CAP} characters"
+            )
+        if ledger_chars is None and not paths:
+            phrase = next(
+                (m.group(0) for line in prose if (m := LEDGER_READ_RE.search(line))),
+                None,
+            )
+            if phrase:
+                raise ValueError(
+                    f"brief tells the lane to read the integration ledger ({phrase!r}), a file no lab host holds: "
+                    f"carry the cited changes' lines in a 'Ledger lines:' block (at most {LEDGER_CAP} "
                     "characters) or declare a Host-local inputs line for a host that has the file"
                 )
         required = declared or bool(paths)

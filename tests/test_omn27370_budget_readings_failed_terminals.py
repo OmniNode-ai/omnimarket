@@ -77,5 +77,7 @@ def test_a_malformed_failed_terminal_is_still_refused(
 ) -> None:
     delivery = _boundary_failure()
     del delivery["_envelope"]
+    # OMN-27557: a failure_code with no task_type is acknowledged too.
+    del delivery["failure_code"]
     with pytest.raises(ValueError, match="task_type"):
         _writer(_Db(), monkeypatch).handle(delivery)
