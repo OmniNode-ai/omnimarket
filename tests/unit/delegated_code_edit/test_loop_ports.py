@@ -118,7 +118,7 @@ def _envelope_line(run_id: str) -> str:
     """The one line ``onex delegate --json`` prints on stdout: the receipt envelope."""
     return json.dumps(
         {
-            "skill_name": "delegate",
+            "skill_name": "node_delegate_skill_orchestrator",
             "node_name": "node_delegate_skill_orchestrator",
             "status": "success",
             "correlation_id": _CORRELATION,
@@ -1645,7 +1645,7 @@ class _Turn:
 def _envelope(turn: _Turn) -> dict[str, object]:
     """The typed receipt ``--json`` prints on stdout (a ``ModelSkillResult``)."""
     return {
-        "skill_name": "delegate",
+        "skill_name": "node_delegate_skill_orchestrator",
         "node_name": "node_delegate_skill_orchestrator",
         "status": turn.status,
         "correlation_id": turn.correlation_id,
