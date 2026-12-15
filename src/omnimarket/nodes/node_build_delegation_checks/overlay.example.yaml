@@ -28,3 +28,5 @@ check_routes:
   C29: ['{python}', -m, omnimarket.nodes.node_delegation_check_probe_effect.runtime_delegation_check_probe_tick, --omni-home, '{registry_root}', --state-dir, '{state_root}/delegation-check-probe', --trigger, manual, --check, C29]
   C30: ['{python}', -m, omnimarket.nodes.node_delegation_check_probe_effect.runtime_delegation_check_probe_tick, --omni-home, '{registry_root}', --state-dir, '{state_root}/delegation-check-probe', --trigger, manual, --check, C30]
 bus_lane: dev
+# The mounted directory holding config/lab/ci_bus_lanes.yaml; the runtime exports no ONEX_WORKSPACE_CONFIG_ROOT of its own.
+workspace_config_root: /etc/onex/workspace-config
