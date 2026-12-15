@@ -32,10 +32,12 @@ OVERLAY = "landing_worker_limits"
 DOCUMENT = {
     "wait_max_s": 1800,
     "engine_min_s": 2700,
-    "push_reserve_s": 1800,
+    "push_reserve_s": 2700,
     "start_min_s": 800,
     "lease_cap_s": 9900,
     "restamp_margin_s": 600,
+    "lane_mem_gib": 16,
+    "push_timeout_s": 2700,
 }
 
 
@@ -66,6 +68,12 @@ async def test_the_limits_document_is_set_in_the_store_and_reads_back() -> None:
         {**DOCUMENT, "start_min_s": 3000},  # past the engine's least working time
         {**DOCUMENT, "lease_cap_s": 6000},  # a lease that passes its cap
         {**DOCUMENT, "engine_min": 1},
+        {
+            k: v for k, v in DOCUMENT.items() if k != "push_timeout_s"
+        },  # push_timeout_s missing
+        {**DOCUMENT, "lane_mem_gib": 0},  # below the guard floor
+        {**DOCUMENT, "lane_mem_gib": 33},  # above the guard ceiling
+        {**DOCUMENT, "push_reserve_s": 1800},  # reserve below the push timeout
     ],
 )
 async def test_a_document_that_is_not_a_clock_writes_nothing(
@@ -82,3 +90,19 @@ async def test_the_declaration_is_the_whole_document_not_a_sibling_key() -> None
     with pytest.raises(SettingNotDeclaredError):
         await handler.handle(req(1800, key="wait_max_s"))
     assert bus.published == []
+
+
+def test_the_reader_free_default_document_validates() -> None:
+    default = {
+        "wait_max_s": 1800,
+        "engine_min_s": 2700,
+        "push_reserve_s": 2700,
+        "start_min_s": 800,
+        "lease_cap_s": 9900,
+        "restamp_margin_s": 600,
+        "lane_mem_gib": 16,
+        "push_timeout_s": 2700,
+    }
+    limits = ModelLandingWorkerLimitsOverlay.model_validate(default)
+    assert limits.lane_mem_gib == 16
+    assert limits.push_timeout_s == 2700

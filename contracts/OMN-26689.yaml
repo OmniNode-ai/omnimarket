@@ -28,7 +28,7 @@ requirements:
 evidence_requirements:
   - kind: "tests"
     description: "Pilot tests: the palette and tab bar list /docker at 80x24 and 140x40; a failed Start with docker-not-found or daemon-down output shows one plain sentence and no raw text."
-    command: "uv run pytest tests/unit/nodes/node_onex_setup_effect/test_onex_tui_docker.py -q -n 0 --no-cov"
+    command: "uv run pytest tests/unit/nodes/node_onex_setup_effect/test_onex_tui_docker.py tests/unit/nodes/node_onex_setup_effect/test_onex_tui_docker_bindings_omn26689.py -q -n 0 --no-cov"
 emergency_bypass:
   enabled: false
   justification: ""
@@ -52,6 +52,9 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/unit/nodes/node_onex_setup_effect/test_onex_tui_docker.py -q -n 0 --no-cov -k names_the_cause"
+        cwd: "."
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_onex_setup_effect/test_onex_tui_docker_bindings_omn26689.py -q -n 0 --no-cov -k ac2"
         cwd: "."
   - id: "dod-omn26689-start-argv-has-shipped-files"
     description: "Start on a stopped stack sends the runner exactly stack start --json once and no setup command; onex stack start uses the packaged stack/compose.yaml. The test fails when the design's Start command is changed."
