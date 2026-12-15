@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -24,15 +25,29 @@ from omnimarket.nodes.node_lane_result_sweep_effect.overlay import (
 from omnimarket.nodes.node_reading_writer_effect.adapters.ledger_adapters import (
     InMemoryLedger,
 )
+from omnimarket.nodes.node_reading_writer_effect.protocols import (
+    ModelLedgerQuery,
+    ModelLedgerRead,
+)
 
 SWEEP_AT = datetime(2026, 11, 7, 18, 0, tzinfo=UTC)
 SINCE = SWEEP_AT - timedelta(hours=6)
 BLOCKER = "start criterion false: piece 17b health line is unmerged"
 OTHER_BLOCKER = "worktree guard refused the path"
 
+PATH_PATTERN = r"(?<![\w.])/(?:[\w.@+~-]+/)*[\w.@+~-]+"
+LANE_PATTERN = r"\b(?:q|landing|orchestrator|rlane)-[A-Za-z0-9][A-Za-z0-9-]*"
+
 FACTS: dict[str, Any] = {
     "configuration": {
         "strip_stages": [
+            {
+                "name": "paths",
+                "kind": "regex",
+                "pattern": PATH_PATTERN,
+                "replacement": "<path>",
+            },
+            {"name": "lanes", "kind": "lanes", "replacement": "<lane>"},
             {
                 "name": "tickets",
                 "kind": "regex",
@@ -49,7 +64,7 @@ FACTS: dict[str, Any] = {
         "producer_adapters": [
             {"source": "lane", "producer": "remote-lane-runner", "unique_codes": False}
         ],
-        "lane_name_patterns": [],
+        "lane_name_patterns": [LANE_PATTERN],
         "max_open_triage": 4,
     },
     "hosts": [],
@@ -161,8 +176,22 @@ def terminal(
     blocker: str = "",
     result: str = "",
     engine_rc: int | None = None,
+    ticket: str | None = None,
+    pr: str = "",
+    handed_off: str = "",
+    reason: str = "",
+    closing: str = "closing text",
 ) -> str:
-    cells = [f"lane={lane}", f"ticket=OMN-{abs(hash(lane)) % 90000 + 10000}"]
+    cells = [
+        f"lane={lane}",
+        f"ticket={ticket or f'OMN-{abs(hash(lane)) % 90000 + 10000}'}",
+    ]
+    if pr:
+        cells.append(f"pr={pr}")
+    if handed_off:
+        cells.append(f"handed-off={handed_off}")
+    if reason:
+        cells.append(f"reason={reason}")
     cells.append(f"outcome={outcome}")
     if result:
         cells.append(f"lane_result={result}")
@@ -170,7 +199,30 @@ def terminal(
         cells.append(f"blocker={blocker}")
     if engine_rc is not None:
         cells.append(f"engine_rc={engine_rc}")
-    return f"{stamp(finished)} | TERMINAL | " + " | ".join(cells) + " | closing text"
+    return f"{stamp(finished)} | TERMINAL | " + " | ".join(cells) + f" | {closing}"
+
+
+def claim(lane: str, moment: datetime, ticket: str, pr: str = "") -> str:
+    pr_cell = f" | pr={pr}" if pr else ""
+    return (
+        f"{stamp(moment)} | CLAIM | lane={lane} | ticket={ticket}{pr_cell} | scope=work"
+    )
+
+
+def landing_msg(
+    lane: str,
+    moment: datetime,
+    *,
+    ticket: str = "",
+    pr: str = "",
+    to: str = "landing-controller",
+) -> str:
+    cells = [f"from={lane}", f"to={to}"]
+    if ticket:
+        cells.append(f"ticket={ticket}")
+    if pr:
+        cells.append(f"pr={pr}")
+    return f"{stamp(moment)} | MSG | " + " | ".join(cells) + " | needs=land"
 
 
 def sweep_row(moment: datetime, action: str, receipt: str, *cells: str) -> str:
@@ -200,5 +252,42 @@ def handler(
         ledger=ledger,
         appender=ledger,
         clock=lambda: now,
+    )
+    return sweep, ledger
+
+
+class PassCountingLedger(InMemoryLedger):
+    """A single-pass row source: ``read_many`` answers every query at once and counts the passes.
+
+    ``read`` is refused, so a handler that reads one query at a time fails the test. ``fail_pass``
+    makes the next pass fail for every query, as the file and command sources do.
+    """
+
+    def __init__(self, lines: list[str]) -> None:
+        super().__init__(lines)
+        self.passes = 0
+        self.fail_pass: str | None = None
+
+    def read(self, query: ModelLedgerQuery) -> ModelLedgerRead:
+        raise AssertionError(
+            "the sweep must read through one pass, never one query at a time"
+        )
+
+    def read_many(
+        self, queries: Sequence[ModelLedgerQuery]
+    ) -> tuple[ModelLedgerRead, ...]:
+        self.passes += 1
+        if self.fail_pass is not None:
+            failed = ModelLedgerRead(error=self.fail_pass)
+            return tuple(failed for _ in queries)
+        return tuple(InMemoryLedger.read(self, query) for query in queries)
+
+
+def one_pass_handler(
+    lines: list[str], *, now: datetime = SWEEP_AT
+) -> tuple[HandlerLaneResultSweep, PassCountingLedger]:
+    ledger = PassCountingLedger(lines)
+    sweep = HandlerLaneResultSweep(
+        overlay=overlay(), ledger=ledger, appender=ledger, clock=lambda: now
     )
     return sweep, ledger
