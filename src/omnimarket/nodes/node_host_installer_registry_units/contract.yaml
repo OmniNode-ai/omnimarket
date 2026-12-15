@@ -1703,6 +1703,81 @@ units:
       ONEX_STATE_DIR: "{registry_root}/.onex_state"
     evidence_file: .local/state/omni/memory-pilot-daily/last-run.json
     state_directory: .onex_state/memory-pilot-daily
+  # The daily work-ledger database snapshot (node_work_ledger_copy_effect, OMN-27588): once a day one pass cuts the five
+  # ledger tables inside the database container, streams the dump over the database host's own ssh link to a second lab
+  # host, restores it on a scratch database there and compares every table's row count and newest row with the manifest
+  # read in the dump's own database snapshot; a difference raises the alert (exit 1, STATUS alert=raised). The hosts, the
+  # container and the store directory are the node's overlay (found under ONEX_SKILL_OVERLAY_ROOTS); this unit holds
+  # none of them and no database password: the dump needs none.
+  work-ledger-daily-snapshot-systemd:
+    platform: systemd
+    kind: registry_module_tick
+    label: onex-work-ledger-daily-snapshot
+    template: templates/onex-registry-module-tick.service.tmpl
+    timer_template: templates/onex-registry-module-tick.timer.tmpl
+    schedule:
+      # start_interval only: run_at_load false renders OnActiveSec=<interval>. A hung run is ended at 1 h, far under the interval.
+      start_interval: 86400
+      run_timeout_s: 3600
+      run_at_load: false
+      description: every 86400 s
+    registry_project: omnimarket
+    tick_no_sync: true
+    interpreter_candidates:
+      - /usr/bin/python3.12
+      - /usr/bin/python3.13
+      - /usr/local/bin/python3.13
+    module: omnimarket.nodes.node_work_ledger_copy_effect.runtime_work_ledger_daily
+    entry_file: src/omnimarket/nodes/node_work_ledger_copy_effect/runtime_work_ledger_daily.py
+    probe_argv: ["--probe"]
+    project_path_override:
+      request_field: project_path
+      requires: clean git checkout that carries entry_file
+    environment_path_overrides:
+      - ONEX_SKILL_OVERLAY_ROOTS
+    environment_refuse_worktree_paths: [ONEX_SKILL_OVERLAY_ROOTS]
+    environment:
+      ONEX_SKILL_OVERLAY_ROOTS: "{overlays_root}"
+      OMNIBASE_PATH: "{registry_root}"
+      ONEX_WORKSPACE_CONFIG_ROOT: "{workspace_config_root}"
+    evidence_file: .local/state/omni/work-ledger-daily-snapshot/last-run.json
+    state_directory: .onex_state/work-ledger-daily-snapshot
+  # OMN-27588 AC1: once an hour the newest verified copy of the daily snapshot is read on the store host; one older than the
+  # overlay's bound (26 hours) appends a STATUS row with alert=raised through the snapshot's own report path and exits 1.
+  # The overlay is the daily snapshot's, read from the settings store; this unit holds no host, no container and no password.
+  work-ledger-daily-freshness-systemd:
+    platform: systemd
+    kind: registry_module_tick
+    label: onex-work-ledger-daily-freshness
+    template: templates/onex-registry-module-tick.service.tmpl
+    timer_template: templates/onex-registry-module-tick.timer.tmpl
+    schedule:
+      # start_interval only: run_at_load false renders OnActiveSec=<interval>. A hung check is ended at 5 minutes, far under the interval.
+      start_interval: 3600
+      run_timeout_s: 300
+      run_at_load: false
+      description: every 3600 s
+    registry_project: omnimarket
+    tick_no_sync: true
+    interpreter_candidates:
+      - /usr/bin/python3.12
+      - /usr/bin/python3.13
+      - /usr/local/bin/python3.13
+    module: omnimarket.nodes.node_work_ledger_copy_effect.runtime_work_ledger_daily_freshness
+    entry_file: src/omnimarket/nodes/node_work_ledger_copy_effect/runtime_work_ledger_daily_freshness.py
+    probe_argv: ["--probe"]
+    project_path_override:
+      request_field: project_path
+      requires: clean git checkout that carries entry_file
+    environment_path_overrides:
+      - ONEX_SKILL_OVERLAY_ROOTS
+    environment_refuse_worktree_paths: [ONEX_SKILL_OVERLAY_ROOTS]
+    environment:
+      ONEX_SKILL_OVERLAY_ROOTS: "{overlays_root}"
+      OMNIBASE_PATH: "{registry_root}"
+      ONEX_WORKSPACE_CONFIG_ROOT: "{workspace_config_root}"
+    evidence_file: .local/state/omni/work-ledger-daily-freshness/last-run.json
+    state_directory: .onex_state/work-ledger-daily-freshness
   # The hourly pilot measurement reading (node_pilot_measurement_effect, OMN-23619): once an hour one pass compares each
   # declared pilot's measured result with its frozen bar and appends the piece 16 row. The pilots, the bar and the row's
   # lane and source are in the node's overlay (found under ONEX_SKILL_OVERLAY_ROOTS); this unit holds none of them, only

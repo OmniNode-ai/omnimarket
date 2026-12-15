@@ -213,7 +213,7 @@ def test_postgres_history_returns_both_sources_and_rejects_truncation_and_gaps(
         assert gap.completeness.status == "incomplete"
         assert "sequence-gap" in gap.completeness.reasons
         # The production reader really holds a read-only connection.
-        with source._connect().cursor() as cursor:
+        with source._lease() as leased, leased[0].cursor() as cursor:
             cursor.execute("SHOW transaction_read_only")
             assert cursor.fetchone()[0] == "on"
     finally:
