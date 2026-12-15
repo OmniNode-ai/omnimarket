@@ -35,8 +35,7 @@ descriptor:
   purity: impure
   idempotent: true
   timeout_ms: 120000
-  runtime_profiles:
-  - effects
+  runtime_profiles: []
 inputs:
   changed_files:
     type: list
@@ -58,8 +57,14 @@ outputs:
   output_lines:
     type: list
 metadata:
-  transport_type: inmemory
+  transport_type: local
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
 runtime_dispatch:
+  addressable: false
+  invocation_mode: local
+  reason: Run as a CI and pre-commit entrypoint; no bus topic reaches it.
   external_trigger: "python -m omnimarket.nodes.node_branch_deploy_receipt_check_effect --head-sha <40 hex> --body-file <file> (runtime_branch_deploy_receipt_check.py), run by the lint-group-1 CI step and the branch-deploy-receipt-check pre-commit hook."
   on_demand:
     command: uv run python -m omnimarket.nodes.node_branch_deploy_receipt_check_effect --head-sha <40 hex> --body-file <file>

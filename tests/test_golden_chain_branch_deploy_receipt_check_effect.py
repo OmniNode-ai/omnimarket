@@ -26,7 +26,7 @@ CONTRACT = (
 
 def test_contract_declares_no_topic_the_check_does_not_use():
     contract = yaml.safe_load(CONTRACT.read_text())
-    assert "event_bus" not in contract
+    assert contract["event_bus"] == {"subscribe_topics": [], "publish_topics": []}
     assert "terminal_event" not in contract
 
 
