@@ -203,20 +203,28 @@ class DelegatedTestLoopPorts:
             return ModelDelegateReply(
                 run_id=run_id, ok=False, invalid_reason=f"{exited}{run.problem}"
             )
-        text = ""
-        result_path = self._state_root / "runs" / run_id / "result.txt"
-        if result_path.is_file():
-            text = result_path.read_text()
         model, tokens_in, tokens_out = delegate_usage(run.receipt)
-        if result.returncode != 0 and not text:
+        if result.returncode != 0 or run.outcome:
+            # A failed run (a gate veto, an exhausted ladder, a timeout) can still
+            # leave a result.txt, so a run that did not end in success is never
+            # parsed as an answer, whatever that file holds.
+            ended = [f"onex delegate exited {result.returncode}"]
+            if result.stderr:
+                ended[0] += f": {result.stderr[-300:]}"
+            if run.outcome:
+                ended.append(run.outcome)
             return ModelDelegateReply(
                 run_id=run_id,
                 ok=False,
                 tokens_in=tokens_in,
                 tokens_out=tokens_out,
                 model=model,
-                invalid_reason=f"onex delegate exited {result.returncode}: {result.stderr[-300:]}",
+                invalid_reason="; ".join(ended),
             )
+        text = ""
+        result_path = self._state_root / "runs" / run_id / "result.txt"
+        if result_path.is_file():
+            text = result_path.read_text()
         source, reason = parse_test_reply(text, self._test_path)
         return ModelDelegateReply(
             run_id=run_id,

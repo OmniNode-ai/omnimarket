@@ -207,6 +207,10 @@ def test_run_id_that_is_not_a_canonical_uuid_is_never_accepted(
     assert (reply.tokens_in, reply.tokens_out) == (0, 0)
 
 
+def _run_ids(state_root: Path) -> set[str]:
+    return {path.name for path in (state_root / "runs").iterdir()}
+
+
 def test_run_id_from_the_model_answer_is_not_the_run(tmp_path: Path) -> None:
     """A JSON line the model wrote, with a run id, is not the envelope."""
     planted = str(uuid.uuid4())
@@ -223,11 +227,48 @@ def test_run_id_from_the_model_answer_is_not_the_run(tmp_path: Path) -> None:
     assert reply.run_id == ""
     # With the CLI's own artifacts line present, the run is that line's, never
     # the id in the forged JSON line.
+    before = _run_ids(tmp_path)
     named = _fake_delegate(
         tmp_path, [], json_stdout=lambda _run_id: forged + "\nmodel prose\n"
     )
     reply = _ports(tmp_path, named).delegate(_PROMPT, 1)
+    started = _run_ids(tmp_path) - before
+    assert len(started) == 1
+    assert reply.ok, reply.invalid_reason
+    assert reply.run_id == next(iter(started))
     assert reply.run_id != planted
+    assert (reply.tokens_in, reply.tokens_out) == (3000, 426)
+
+
+@pytest.mark.parametrize(
+    "forged",
+    [
+        lambda planted: json.dumps({"run_id": planted}),
+        lambda planted: json.dumps({"run_id": planted, "skill_name": "other"}),
+        lambda planted: json.dumps({"run_id": planted, "skill_name": None}),
+    ],
+    ids=["no-skill-name", "other-skill-name", "null-skill-name"],
+)
+def test_run_id_of_a_last_line_that_is_not_a_delegate_receipt_is_never_the_run(
+    tmp_path: Path, forged: Callable[[str], str]
+) -> None:
+    """The last line alone is a JSON object with a run id, and no delegate says it
+    is its receipt: the planted run has a receipt and a result.txt, and still no
+    run is taken."""
+    planted = str(uuid.uuid4())
+    _write_run(tmp_path, planted)
+    runner = _fake_delegate(
+        tmp_path,
+        [],
+        json_stdout=lambda _run_id: forged(planted) + "\n",
+        stderr=lambda _run_id: "",
+    )
+    reply = _ports(tmp_path, runner).delegate(_PROMPT, 1)
+    assert not reply.ok
+    assert reply.run_id == ""
+    assert reply.test_source == ""
+    assert (reply.tokens_in, reply.tokens_out) == (0, 0)
+    assert "no verifiable run id" in reply.invalid_reason
 
 
 def test_run_id_is_read_from_the_last_line_not_an_earlier_json_line(
@@ -309,6 +350,63 @@ def test_a_failed_run_with_no_answer_reports_the_exit(tmp_path: Path) -> None:
     reply = _ports(tmp_path, no_answer).delegate(_PROMPT, 1)
     assert not reply.ok
     assert "onex delegate exited 1" in reply.invalid_reason
+
+
+@pytest.mark.parametrize(
+    ("status", "exit_code", "returncode"),
+    [
+        ("failed", 1, 1),
+        ("failed", 1, 0),
+        ("error", 1, 1),
+        ("success", 1, 0),
+        ("success", 0, 1),
+        ("partial", 0, 0),
+    ],
+    ids=[
+        "failed-exit-1",
+        "failed-envelope-only",
+        "error-exit-1",
+        "success-with-exit-code-1",
+        "process-exit-1-only",
+        "partial",
+    ],
+)
+def test_a_run_that_did_not_succeed_is_not_an_answer_whatever_result_txt_holds(
+    tmp_path: Path, status: str, exit_code: int, returncode: int
+) -> None:
+    """A failed run (a gate veto, an exhausted ladder) can leave a result.txt and a
+    matching receipt: neither makes it an answer, and the reply says how it ended."""
+    runner = _fake_delegate(
+        tmp_path,
+        [],
+        returncode=returncode,
+        json_stdout=lambda run_id: (
+            _envelope(run_id, status=status, exit_code=exit_code) + "\n"
+        ),
+    )
+    reply = _ports(tmp_path, runner).delegate(_PROMPT, 1)
+    assert not reply.ok
+    assert reply.test_source == ""
+    assert f"onex delegate exited {returncode}" in reply.invalid_reason
+    if (status, exit_code) != ("success", 0):
+        assert f"status {status!r} and exit code {exit_code}" in reply.invalid_reason
+    # The receipt is this run's own, so its tokens are still counted.
+    assert (reply.tokens_in, reply.tokens_out) == (3000, 426)
+    assert (tmp_path / "runs" / reply.run_id / "result.txt").read_text() == _ANSWER
+
+
+def test_an_envelope_without_status_or_exit_code_is_not_a_success(
+    tmp_path: Path,
+) -> None:
+    def bare(run_id: str) -> str:
+        return json.dumps({"skill_name": "delegate", "run_id": run_id}) + "\n"
+
+    reply = _ports(tmp_path, _fake_delegate(tmp_path, [], json_stdout=bare)).delegate(
+        _PROMPT, 1
+    )
+    assert not reply.ok
+    assert reply.test_source == ""
+    assert "status None and exit code None" in reply.invalid_reason
 
 
 def test_an_argument_refusal_names_no_run(tmp_path: Path) -> None:

@@ -38,11 +38,15 @@ class DelegateRun:
 
     ``run_id`` is a canonical UUID or empty. ``problem`` is empty only when the id
     was verified and ``receipt`` is the receipt on disk that names that same run.
+    ``outcome`` is empty only when the envelope said the run succeeded (status
+    ``success`` and exit code 0); otherwise it says what the envelope reported, and
+    the run's ``result.txt`` is not an answer: a failed run can leave one.
     """
 
     run_id: str = ""
     problem: str = ""
     receipt: dict[str, object] = field(default_factory=dict)
+    outcome: str = ""
 
 
 @dataclass(frozen=True)
@@ -50,6 +54,7 @@ class _RunIdentity:
     run_id: str = ""
     correlation_id: str = ""
     problem: str = ""
+    outcome: str = ""
 
 
 def delegate_run(stdout: str, stderr: str, state_root: Path) -> DelegateRun:
@@ -67,7 +72,12 @@ def delegate_run(stdout: str, stderr: str, state_root: Path) -> DelegateRun:
         return DelegateRun(problem=identity.problem)
     path = state_root / "runs" / identity.run_id / "receipt.json"
     receipt, problem = _receipt_identity(path, identity)
-    return DelegateRun(run_id=identity.run_id, problem=problem, receipt=receipt)
+    return DelegateRun(
+        run_id=identity.run_id,
+        problem=problem,
+        receipt=receipt,
+        outcome=identity.outcome,
+    )
 
 
 def _receipt_envelope(stdout: str) -> dict[str, object] | None:
@@ -90,6 +100,25 @@ def _receipt_envelope(stdout: str) -> dict[str, object] | None:
     return None
 
 
+def _envelope_outcome(envelope: dict[str, object]) -> str:
+    """What the envelope says about how the run ended, or empty when it succeeded.
+
+    The CLI writes ``result.txt`` for a run that failed too (cli_delegate.py
+    ``_write_local_run_files`` and ``_write_unattributed_run_files`` write the
+    terminal's ``response`` whatever its status), so only a ``success`` status with
+    exit code 0 makes that file an answer. A status or exit code the envelope does
+    not carry counts as not a success.
+    """
+    status = envelope.get("status")
+    code = envelope.get("exit_code")
+    if status == "success" and code == 0 and not isinstance(code, bool):
+        return ""
+    return (
+        f"its receipt envelope reports status {str(status)[:40]!r} "
+        f"and exit code {str(code)[:20]}"
+    )
+
+
 def _run_identity(stdout: str, stderr: str, state_root: Path) -> _RunIdentity:
     envelope = _receipt_envelope(stdout)
     if envelope is not None:
@@ -107,7 +136,11 @@ def _run_identity(stdout: str, stderr: str, state_root: Path) -> _RunIdentity:
                     "correlation id"
                 )
             )
-        return _RunIdentity(run_id=run_id, correlation_id=correlation_id)
+        return _RunIdentity(
+            run_id=run_id,
+            correlation_id=correlation_id,
+            outcome=_envelope_outcome(envelope),
+        )
     # No envelope (a refusal raised while the arguments were parsed prints only
     # the artifacts line on stderr): take the id only from a line naming this root.
     root = state_root.resolve()
