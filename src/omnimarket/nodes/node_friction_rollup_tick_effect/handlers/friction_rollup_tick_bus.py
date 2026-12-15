@@ -33,7 +33,7 @@ from omnimarket.nodes.node_work_ledger_reader_effect.protocols import (
 SOURCE_DISPLAY = "ledger-bus-read"
 
 
-_READ_COMMAND_EXIT = re.compile(r"^read-command-exit-(\d+)$")
+_READ_COMMAND_EXIT = re.compile(r"^read-command-exit-(\d+)(?::|$)")
 _OVER_BOUND = re.compile(r"against the bound of|over[ -]the[ -]bound", re.I)
 _WOULD_BE = re.compile(r"answer would be (\d+) bytes against the bound of (\d+) bytes")
 _SUGGESTED_LIMIT = re.compile(r"\blimit=(\d+)")

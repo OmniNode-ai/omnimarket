@@ -81,6 +81,9 @@ class ModelJobLogFillerOverlay(BaseModel):
     #: Environment variable naming a JSON list of ``owner/name#number`` pull requests that hold a live CLAIM or a handoff;
     #: their red jobs are filled before every other red job. Absent: no ownership ordering.
     owned_prs_file_env: str | None = Field(default=None, min_length=1)
+    #: Oldest ``last_tick`` (seconds before now) of the PR watcher state a pass will read; an older state's writer
+    #: has stopped, so the pass ends failed instead of reporting coverage over a frozen world. Absent: no bound.
+    max_state_age_seconds: int | None = Field(default=None, ge=1)
     #: Share of merge-relevant runs whose log must be cached after a pass; below it the tick writes an alarm row.
     coverage_floor: float | None = Field(default=None, ge=0, le=1)
     profiles: dict[str, ModelJobLogFillerBusProfile] = Field(min_length=1)
@@ -208,6 +211,13 @@ class ModelJobLogFillResult(BaseModel):
         default=0,
         ge=0,
         description="Red jobs whose record could not be built or written; the fill itself still counts.",
+    )
+    state_file: str | None = Field(
+        default=None,
+        description="The watcher state file a pass refused as too old (set only with state_age_seconds).",
+    )
+    state_age_seconds: int | None = Field(
+        default=None, ge=0, description="Age of that file's last_tick when refused."
     )
     items: tuple[ModelJobLogFillItem, ...] = ()
     error: str | None = Field(default=None, max_length=2000)

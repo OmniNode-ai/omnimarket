@@ -895,6 +895,18 @@ repos:
         pass_filenames: false
         stages: [pre-commit]
 
+      # OMN-26316 (RULING 2026-12-09T22:06:48Z): work moves onto the bus. A source file under src/ that reads or writes a
+      # local file where a bus read exists (work ledger file, exception queue file, lane receipts, dispatch queue file) and is
+      # not on src/omnimarket/nodes/node_local_file_bus_read_scan_effect/ratchet.txt is refused; a listed file that no longer
+      # does must leave the list. Shrink-only. CI twin: ci.yml job 'local-file-bus-read-scan', which also holds the merge base's copy.
+      - id: local-file-bus-read-scan
+        name: No new source file reads a local file where a bus read exists (OMN-26316)
+        language: system
+        entry: env -u PYTHONPATH uv run --frozen python -m omnimarket.nodes.node_local_file_bus_read_scan_effect.runtime_local_file_bus_read_scan check --root . --baseline src/omnimarket/nodes/node_local_file_bus_read_scan_effect/ratchet.txt
+        files: ^(src/.*\.py|src/omnimarket/nodes/node_local_file_bus_read_scan_effect/baseline\.txt)$
+        pass_filenames: false
+        stages: [pre-commit]
+
       # OMN-18013: a burned-down baseline may not come back, and a baseline still held
       # open for another lane may not grow past that lane's rows. Pure filesystem
       # assertion — no scan, no derivation, nothing to soften.
@@ -1532,6 +1544,16 @@ repos:
         language: system
         entry: uv run pytest tests/ci/test_check_branch_identity.py -q
         files: ^(scripts/ci/check_branch_identity\.py|tests/ci/test_check_branch_identity\.py)$
+        pass_filenames: false
+        stages: [pre-commit]
+
+      # OMN-25728: the pin-supersede rule's tests, so the handler is installed and
+      # acting. SYNC with the ci.yml lint-group-6 step "Pin supersede rule".
+      - id: pin-supersede-rule
+        name: Pin supersede rule (OMN-25728)
+        language: system
+        entry: uv run pytest tests/nodes/node_dev_tag_pin_mover_compute/test_pin_supersede_omn25728.py tests/ci/test_pin_supersede_wired_omn25728.py -q --no-cov -p no:randomly
+        files: ^(src/omnimarket/nodes/node_dev_tag_pin_mover_compute/(handlers/handler_dev_tag_pin_supersede\.py|models/.*)|tests/nodes/node_dev_tag_pin_mover_compute/test_pin_supersede_omn25728\.py|tests/ci/test_pin_supersede_wired_omn25728\.py)$
         pass_filenames: false
         stages: [pre-commit]
 
@@ -2715,6 +2737,16 @@ repos:
         pass_filenames: false
         stages: [pre-commit]
 
+      # Node ticket closer freeze (OMN-27518, RULING 2026-12-04T23:25:03Z). SYNC with ci.yml job
+      # "sprint-closer-temporal-wired".
+      - id: node-ticket-closer-frozen
+        name: No new features on the node ticket closer while the Temporal schedule is declared (OMN-27518)
+        language: system
+        entry: uv run python -m omnimarket.validation.checker_node_ticket_closer_frozen
+        files: ^(src/omnimarket/nodes/node_ticket_closer_scheduled_effect/.*|src/omnimarket/validation/checker_node_ticket_closer_frozen\.py)$
+        pass_filenames: false
+        stages: [pre-commit]
+
       # Skip-token rejection gate (OMN-11412 / OMN-10414)
       # Blocks [skip-*] bypass tokens in staged markdown/yaml/txt files.
       # There is no escape hatch (OMN-20074): a skip token is rejected whatever comment accompanies it.
@@ -2777,7 +2809,7 @@ repos:
       # OMN-27154: no new lab machinery or lab host name in this public repository.
       # Judges what the working tree adds against origin/dev; no network. CI: ci.yml 'Lab boundary gate (OMN-27154)'.
       - id: lab-boundary
-        name: "Lab boundary: no lab host name or new lab-only node (SYNC ci.yml)"
+        name: "Lab boundary: no private value in added lines (SYNC ci.yml)"
         entry: uv run python -m omnimarket.nodes.node_public_boundary_check_compute --base-ref origin/dev
         language: system
         pass_filenames: false

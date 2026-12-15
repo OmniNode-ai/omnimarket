@@ -26,6 +26,12 @@ mode: observe
 # Seconds between lane reads while observing one merge.
 observe_poll_seconds: 30
 verify_deadline_seconds: 3000
+# The watcher feed (OMN-27597): this host publishes the pr-merged event for every merge the PR watcher's state holds
+# and starts no build. sent_file records what was published, so a restart repeats none. Omit to run no feed.
+#merge_feed:
+#  watcher_state: $OMNI_HOME/.claude_scratch/pr-watcher/state.json
+#  sent_file: $HOME/.local/state/example/merge-feed-sent.json
+#  interval_seconds: 60
 # The serve unit `dev-merge-redeploy unit install` renders on each declared host. Uncomment
 # where a unit is declared; while it is absent the installer refuses every verb. $OMNI_HOME
 # and $HOME are filled by the installing host, so one document serves every host.

@@ -37,6 +37,7 @@ from omnimarket.nodes.node_lane_host_pool_snapshot_effect.handlers.pool_snapshot
     build_pool_snapshot_ports,
 )
 from omnimarket.nodes.node_lane_host_pool_snapshot_effect.handlers.snapshot_errors import (
+    PoolSnapshotReadTimedOutError,
     PoolSnapshotSourceError,
 )
 from omnimarket.nodes.node_lane_host_pool_snapshot_effect.models.model_pool_snapshot import (
@@ -121,6 +122,30 @@ def test_error_an_answer_error_is_a_source_error_naming_the_cause() -> None:
         match="ledger open claims unread: read-command-failed:TimeoutExpired",
     ):
         LedgerOpenClaimsLanesSource(read, 6).running_lanes(T0)
+
+
+def test_error_a_read_the_command_ended_on_its_bus_limit_is_a_timed_out_read() -> None:
+    """OMN-27528: the read command exits 1 with ``Work-ledger read refused (TimeoutError)`` when the bus did not answer in time.
+
+    That is a slow read like the subprocess limit's TimeoutExpired, so the last good open claims cover it and the pass is not failed."""
+    read = ScriptedPointRead(
+        ModelPointAnswer(
+            error="read-command-exit-1:Error: Work-ledger read refused (TimeoutError): no answer"
+        )
+    )
+    with pytest.raises(PoolSnapshotReadTimedOutError):
+        LedgerOpenClaimsLanesSource(read, 6).running_lanes(T0)
+
+
+def test_error_a_refusal_that_is_not_a_timeout_stays_a_source_error() -> None:
+    read = ScriptedPointRead(
+        ModelPointAnswer(
+            error="read-command-exit-1:Error: Work-ledger read refused (WorkLedgerQueryError): bad request"
+        )
+    )
+    with pytest.raises(PoolSnapshotSourceError) as raised:
+        LedgerOpenClaimsLanesSource(read, 6).running_lanes(T0)
+    assert not isinstance(raised.value, PoolSnapshotReadTimedOutError)
 
 
 def test_error_a_cursor_that_does_not_advance_is_refused_not_followed_forever() -> None:

@@ -3,8 +3,9 @@
 """CLI of the lab fill workflow node.
 
 worker      run the Temporal worker for the lab fill task queue
-schedule    create (or update) the recurring lab fill schedule
+schedule    create (or update) the recurring lab fill schedule (``--source lane-queue``: the shared lane queue's)
 read        print a finished workflow run's result
+queue-*     the lane queue fill's steps and its queue (runtime_lane_queue_fill)
 """
 
 from __future__ import annotations
@@ -33,10 +34,20 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.models import (
 from omnimarket.nodes.node_lab_fill_temporal_effect.models.lab_fill_bounds import (
     schedule_execution_timeout,
 )
+from omnimarket.nodes.node_lab_fill_temporal_effect.runtime_lane_queue_fill import (
+    VERBS as QUEUE_VERBS,
+)
+from omnimarket.nodes.node_lab_fill_temporal_effect.runtime_lane_queue_fill import (
+    add_arguments,
+    load_queue_config,
+    queue_argv,
+    run_verb,
+)
 
 CONTRACT = Path(__file__).with_name("contract.yaml")
 TICK_MODULE = "omnimarket.nodes.node_lab_fill_effect.runtime_lab_fill_tick"
 LAUNCH_MODULE = "omnimarket.nodes.node_lab_fill_effect.tick_entry"
+THIS_MODULE = "omnimarket.nodes.node_lab_fill_temporal_effect"
 
 
 def load_config() -> dict[str, object]:
@@ -70,6 +81,34 @@ def build_plan(
             )
             for key, value in cast(dict[str, object], cfg["step_environment"]).items()
         },
+    )
+
+
+def build_queue_plan(
+    cfg: dict[str, object],
+    *,
+    task_queue: str,
+    python: str,
+    registry_root: str,
+    overlay_roots: str,
+) -> ModelLabFillTemporalPlan:
+    """The lane queue fill: the same two-step workflow, its steps the queue verbs."""
+    base = build_plan(
+        cfg,
+        task_queue=task_queue,
+        python=python,
+        registry_root=registry_root,
+        overlay_roots=overlay_roots,
+    )
+    plan_argv, launch_argv = queue_argv(python, THIS_MODULE, registry_root)
+    queue_cfg = load_queue_config(registry_root)
+    return base.model_copy(
+        update={
+            "plan_argv": tuple(plan_argv),
+            "launch_argv": tuple(launch_argv),
+            "activity_timeout_seconds": int(queue_cfg["activity_timeout_seconds"]),
+            "retry_initial_seconds": int(queue_cfg["retry_initial_seconds"]),
+        }
     )
 
 
@@ -178,7 +217,14 @@ def main(argv: list[str] | None = None) -> int:
         p.add_argument("--workflow-id", default=None)
         p.add_argument("--registry-root", default="")
         p.add_argument("--overlay-roots", default="")
+        p.add_argument(
+            "--source", choices=("lab-fill", "lane-queue"), default="lab-fill"
+        )
+    for verb in QUEUE_VERBS:
+        add_arguments(sub.add_parser(verb), verb)
     args = ap.parse_args(argv)
+    if args.verb in QUEUE_VERBS:
+        return run_verb(args)
     if args.verb == "run":
         if not args.registry_root:
             ap.error("run needs --registry-root")
@@ -202,7 +248,9 @@ def main(argv: list[str] | None = None) -> int:
         ap.error("schedule needs --registry-root")
     if not args.overlay_roots:
         ap.error("schedule needs --overlay-roots")
-    plan = build_plan(
+    queued = args.source == "lane-queue"
+    recurrence = load_queue_config(args.registry_root) if queued else cfg
+    plan = (build_queue_plan if queued else build_plan)(
         cfg,
         task_queue=args.task_queue,
         python=sys.executable,
@@ -216,8 +264,8 @@ def main(argv: list[str] | None = None) -> int:
                 args.namespace,
                 args.task_queue,
                 plan,
-                str(cfg["schedule_id"]),
-                timedelta(seconds=int(cast(int, cfg["interval_seconds"]))),
+                str(recurrence["schedule_id"]),
+                timedelta(seconds=int(cast(int, recurrence["interval_seconds"]))),
             )
         )
         + "\n"

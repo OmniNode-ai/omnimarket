@@ -89,6 +89,10 @@ from omnimarket.inference.provider_response_error import scrub_secrets
 from omnimarket.models.delegation.llm_cost_routing import ModelLlmModelRegistryLoader
 from omnimarket.models.model_provider_name import DECLARED_PROVIDERS
 from omnimarket.nodes.node_model_setup_effect import credential_read_adapter
+from omnimarket.nodes.node_model_setup_effect.handlers.delegate_receipt import (
+    delegate_envelope,
+    verified_receipt,
+)
 from omnimarket.nodes.node_model_setup_effect.models.model_model_setup_request import (
     ModelModelSetupRequest,
     ModelProvider,
@@ -622,9 +626,6 @@ def _was_throttled(stdout: str, stderr: str) -> bool:
     return False
 
 
-_RUN_ID_PATTERN = re.compile(r"[0-9A-Za-z][0-9A-Za-z_-]{0,127}")
-
-
 def _read_receipt(path: Path) -> dict[str, object]:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
@@ -634,42 +635,32 @@ def _read_receipt(path: Path) -> dict[str, object]:
 
 
 def _receipt_from_json(stdout: str) -> dict[str, object]:
-    """The run's ``receipt.json``, found from the run id on stdout.
+    """The run's ``receipt.json``, found from the run id in the stdout envelope.
 
     A failed ``--json`` run says no path on stderr, so the run folder is
-    ``<state root>/runs/<run_id>``. A run id that is not a plain name is never
-    followed.
+    ``<state root>/runs/<run_id>``. The receipt there must name the same run the
+    envelope did; anything else reads as no receipt.
     """
-    for line in reversed(stdout.splitlines()):
-        if not line.startswith("{"):
-            continue
-        try:
-            envelope = json.loads(line)
-        except ValueError:
-            continue
-        run_id = envelope.get("run_id") if isinstance(envelope, dict) else None
-        if not isinstance(run_id, str) or not _RUN_ID_PATTERN.fullmatch(run_id):
-            continue
-        try:
-            from omnibase_infra.cli.receipt_mode import resolve_state_root
+    envelope = delegate_envelope(stdout)
+    if envelope is None:
+        return {}
+    try:
+        from omnibase_infra.cli.receipt_mode import resolve_state_root
 
-            root = resolve_state_root(None)
-        except Exception:  # no resolvable state root names no receipt
-            return {}
-        return _read_receipt(root / "runs" / run_id / "receipt.json")
-    return {}
+        root = resolve_state_root(None)
+    except Exception:  # no resolvable state root names no receipt
+        return {}
+    return verified_receipt(envelope, root).receipt
 
 
 def _receipt(stderr: str, stdout: str = "") -> dict[str, object]:
-    if from_json := _receipt_from_json(stdout):
-        return from_json
+    if delegate_envelope(stdout) is not None:
+        # The run printed its own envelope: its receipt is the only one that counts,
+        # and a receipt that cannot be verified is not replaced by a second source.
+        return _receipt_from_json(stdout)
     for token in reversed(stderr.split()):
         if token.endswith("/receipt.json"):
-            try:
-                data = json.loads(Path(token).read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                return {}
-            return data if isinstance(data, dict) else {}
+            return _read_receipt(Path(token))
     return {}
 
 

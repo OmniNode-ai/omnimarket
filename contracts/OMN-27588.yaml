@@ -1,0 +1,94 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-27588"
+title: "The work ledger's database tables are copied to a second lab host every day, and each copy is restored and compared"
+summary: >-
+  The work-ledger copy node gains a daily run: the five ledger tables are dumped inside the database container, streamed
+  over the database host's own ssh link to a second host, restored on a scratch database there and compared table by table
+  with a manifest read in the dump's own database snapshot. A difference raises the alert. No database password exists for
+  the unit. The unit is declared in the host installer registry.
+delivers: ["AC1", "AC2", "AC3"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn27588-daily-ledger-snapshot"
+    statement: >-
+      The daily snapshot compares every restored table with its manifest and holds no database password.
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: a declared daily host unit dumps the ledger tables from the lab database and stores the dump on a lab host other than the one that runs the database -- falsifier: the unit's newest run is older than 26 hours, or the dump sits only on the database's own host"
+      - id: "AC2"
+        statement: "AC2: each run restores its dump into a scratch database and compares the row count and newest row of every table with the dump's manifest, and a mismatch raises an alert -- falsifier: a test that drops one row from the restored copy still reports a match"
+      - id: "AC3"
+        statement: "AC3: no database password is stored on either host for this unit -- falsifier: the unit's environment, its files or its command line hold a password value"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn27588-restore-compare-alert"
+    description: >-
+      A restored copy with one row missing from any of the five ledger tables is a restore-mismatch that raises the alert;
+      equal copies verify. The handler module does not exist at the merge base, so the test fails there.
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_work_ledger_copy_effect/test_daily_snapshot_handler.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27588-no-password"
+    description: >-
+      The declared unit's environment, the node's overlay model, the dump script and the remote commands hold no password
+      or credential key; the dump runs inside the database container and streams over the hosts' own ssh.
+    source: "manual"
+    binds_ac: ["AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_work_ledger_copy_effect/test_daily_snapshot_unit_and_adapters.py -q --no-cov -p no:randomly -k 'ac3 or ac1'"
+        cwd: "."
+  - id: "dod-omn27588-integration-proof"
+    description: >-
+      On a lab host, at the pushed sha, the daily snapshot's handler, adapter and unit-declaration tests run through the lab
+      work unit (hosted CI holds no lab bus, so only the local Done gate runs this unbound check). It binds no acceptance
+      criterion; the Lab line carries the reading of the installed unit's run.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-27588 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_work_ledger_copy_effect -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27588-daily-handler-contract-bound"
+    description: >-
+      The daily handler module is named by a handler binding in the node's contract.yaml, so the canonical-file-shape
+      ratchet does not refuse it as a handler no contract binds. The test fails while the binding is absent.
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_work_ledger_copy_effect/test_daily_handler_contract_binding.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27588-freshness-and-second-copy"
+    description: >-
+      The newest verified copy older than 26 hours (one second over the bound, none verified, an unreadable store) raises the
+      alert through the snapshot's own STATUS path; a verified run is read back by digest on a second host that is neither the
+      database host nor the first store host, and a differing read-back raises the alert; each of the five ledger tables is named
+      in the dump command. The freshness module does not exist at the merge base, so the test fails there.
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_work_ledger_copy_effect/test_daily_freshness_and_replica.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27588-overlay-in-the-store"
+    description: >-
+      The daily snapshot's overlay is a declared setting of the settings store, set as one whole document that must validate
+      against the overlay model (a missing part or a password key writes nothing).
+    source: "manual"
+    binds_ac: ["AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_overlay_setting_set/test_setting_set_ledger_daily.py -q --no-cov -p no:randomly"
+        cwd: "."

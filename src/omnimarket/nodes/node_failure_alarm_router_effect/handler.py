@@ -70,6 +70,16 @@ from omnimarket.nodes.node_failure_alarm_router_effect.detectors import (
 from omnimarket.nodes.node_failure_alarm_router_effect.detectors import (
     resolution as extra_resolution,
 )
+from omnimarket.nodes.node_failure_alarm_router_effect.job_failures import (
+    JOB_CLASSES,
+    JobRun,
+    UnitEvent,
+    job_failure_causes,
+    job_resolution,
+    parse_job_runs,
+    parse_unit_events,
+    unit_restart_causes,
+)
 from omnimarket.nodes.node_failure_alarm_router_effect.models import (
     ModelAlarmGap,
     ModelCauseAlarm,
@@ -83,6 +93,7 @@ from omnimarket.nodes.node_failure_alarm_router_effect.rules import (
 )
 
 TICKET = "OMN-26483"
+JOB_GAP = "job-failure"
 NODE_NAME = "node_failure_alarm_router_effect"
 ACTOR = "node:node_failure_alarm_router_effect"
 COMMAND_TIMEOUT_S = 60
@@ -132,6 +143,12 @@ class FailureAlarmPorts(Protocol):
     def read_rows(self) -> list[str]: ...
     def read_ticks(self) -> list[str] | None:
         """The controller's tick lines, or None when no ticks source is configured."""
+
+    def read_job_runs(self) -> list[str] | None:
+        """The scheduled workflow runs, one JSON object per line, or None when no source is configured."""
+
+    def read_unit_restarts(self) -> list[str] | None:
+        """The worker unit's journal, one JSON object per line, or None when no source is configured."""
 
     def append(self, request_id: str, rows: list[str]) -> None: ...
     def push(self, text: str) -> None: ...
@@ -208,6 +225,22 @@ class CommandPorts:
         )
         return lines[-request.controller_tick_tail :]
 
+    def _read_command(self, command: str, what: str) -> list[str] | None:
+        if not command.strip():
+            return None
+        done = self._run(self._argv(command))
+        if done.returncode:
+            raise RuntimeError(
+                f"{what} command exited {done.returncode}: {cell(done.stderr, 160)}"
+            )
+        return done.stdout.splitlines()
+
+    def read_job_runs(self) -> list[str] | None:
+        return self._read_command(self._request.job_runs_command, "job runs")
+
+    def read_unit_restarts(self) -> list[str] | None:
+        return self._read_command(self._request.unit_journal_command, "unit journal")
+
     def append(self, request_id: str, rows: list[str]) -> None:
         command = self._request.ledger_append_command
         if not command.strip():
@@ -253,6 +286,12 @@ class _MemoryPorts:
     def read_ticks(self) -> list[str] | None:
         return []
 
+    def read_job_runs(self) -> list[str] | None:
+        return None
+
+    def read_unit_restarts(self) -> list[str] | None:
+        return None
+
     def append(self, request_id: str, rows: list[str]) -> None:
         self.appended.extend(rows)
         self.rows.extend(rows)
@@ -284,8 +323,8 @@ def _alarm_rows(
     if orchestrator is not None:
         rows.append(
             f"{at} | MSG | from={ROUTER_LANE} | to={orchestrator} | id={at}-{ROUTER_LANE}-{request_id[:8]}"
-            f" | req={request_id} | {orchestrator}: {cause.failure_class} on {cell(cause.subject, 120)}:"
-            f" {cell(cause.kind)}; first {cause.first_at}"
+            f" | req={request_id} | {orchestrator}: {'BLOCKER ' if cause.blocker else ''}{cause.failure_class} on"
+            f" {cell(cause.subject, 120)}: {cell(cause.kind)}; first {cause.first_at}"
         )
     return rows
 
@@ -314,6 +353,56 @@ def _resolved_row(
         f" | first_at={first_at} | resolved_at={stamp_of(resolved)} | lasted_minutes={minutes}"
         f" | {failure_class} {cell(subject, 120)} ended after {minutes} minutes"
     )
+
+
+def _recovered_msg(
+    orchestrator: str,
+    failure_class: str,
+    subject: str,
+    minutes: int,
+    now: datetime,
+    request_id: str,
+) -> str:
+    at = stamp_of(now)
+    return (
+        f"{at} | MSG | from={ROUTER_LANE} | to={orchestrator} | id={at}-{ROUTER_LANE}-{request_id[:8]}"
+        f" | req={request_id} | {orchestrator}: RECOVERED {failure_class} on {cell(subject, 120)}"
+        f" after {minutes} minutes"
+    )
+
+
+def _read_job_sources(
+    ports: FailureAlarmPorts,
+) -> tuple[list[JobRun], list[UnitEvent], list[ModelAlarmGap]]:
+    """The scheduled workflow runs and the worker unit journal; a source that is missing or fails is a named gap."""
+    gaps: list[ModelAlarmGap] = []
+    runs: list[JobRun] = []
+    events: list[UnitEvent] = []
+    for name, reader in (
+        ("scheduled workflow runs", ports.read_job_runs),
+        ("worker unit journal", ports.read_unit_restarts),
+    ):
+        try:
+            lines = reader()
+        except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired) as exc:
+            gaps.append(
+                ModelAlarmGap(
+                    failure_class=JOB_GAP, reason=f"{name} unreadable: {cell(exc, 160)}"
+                )
+            )
+            continue
+        if lines is None:
+            gaps.append(
+                ModelAlarmGap(
+                    failure_class=JOB_GAP,
+                    reason=f"no {name} source is configured, so a failing job there is not read",
+                )
+            )
+        elif name.startswith("scheduled"):
+            runs = parse_job_runs(lines)
+        else:
+            events = parse_unit_events(lines)
+    return runs, events, gaps
 
 
 def _parse_rows(lines: list[str]) -> list[Row]:
@@ -417,11 +506,15 @@ class HandlerFailureAlarmRouter:
                     f"positive control failed: zero controller tick lines parsed of {len(nonblank)}"
                 )
 
+        job_runs, unit_events, job_gaps = _read_job_sources(ports)
+        gaps.extend(job_gaps)
         open_causes, resolved_at = open_and_resolved(rows)
         since = now - timedelta(hours=request.lookback_hours)
         active = [
             *row_causes(rows, since),
             *extra_causes(rows, since, now, self._rules),
+            *job_failure_causes(job_runs, self._rules.job_failure),
+            *unit_restart_causes(unit_events, now, self._rules.job_failure),
         ]
         controller = controller_cause(
             ticks, request.controller_subject, request.consecutive_refusals
@@ -484,8 +577,12 @@ class HandlerFailureAlarmRouter:
 
         resolved: list[ModelCauseResolved] = []
         for key, opened in open_causes.items():
-            ended_at = resolution(opened, rows, ticks) or extra_resolution(
-                opened, rows, self._rules
+            ended_at = (
+                resolution(opened, rows, ticks)
+                or extra_resolution(opened, rows, self._rules)
+                or job_resolution(
+                    opened, job_runs, unit_events, now, self._rules.job_failure
+                )
             )
             if ended_at is None:
                 continue
@@ -503,8 +600,20 @@ class HandlerFailureAlarmRouter:
                     f"onex:failure-alarm-resolved:{key}:{opened.first_at}",
                 )
             )
+            resolved_rows = [row]
+            if opened.failure_class in JOB_CLASSES and orchestrator is not None:
+                resolved_rows.append(
+                    _recovered_msg(
+                        orchestrator,
+                        opened.failure_class,
+                        opened.subject,
+                        lasted_minutes(opened.first_at, ended_at),
+                        now,
+                        request_id,
+                    )
+                )
             try:
-                ports.append(request_id, [row])
+                ports.append(request_id, resolved_rows)
             except (
                 OSError,
                 RuntimeError,

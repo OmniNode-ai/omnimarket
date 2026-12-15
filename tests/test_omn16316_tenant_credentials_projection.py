@@ -159,6 +159,11 @@ class TestCredentialRegistered:
             None,
             # OMN-20967: workspace_id; an event without one names no workspace.
             None,
+            # OMN-26992 AC16: key_slot, member_id and winner_revision; an event
+            # from a writer without revisions stores none and is chosen as before.
+            None,
+            None,
+            None,
         )
 
     @pytest.mark.asyncio
@@ -384,6 +389,11 @@ class TestHandleDefBEntrypoint:
             None,
             # OMN-20967: workspace_id; an event without one names no workspace.
             None,
+            # OMN-26992 AC16: key_slot, member_id and winner_revision; an event
+            # from a writer without revisions stores none and is chosen as before.
+            None,
+            None,
+            None,
         )
 
     def test_handle_defaults_topic_to_the_first_subscribed_topic(
@@ -437,7 +447,7 @@ class TestExpiresAt:
         assert "expires_at" in sql
         # COALESCE: a re-delivery without the field never erases a stored date.
         assert "COALESCE(EXCLUDED.expires_at" in sql
-        assert args[-3] == datetime(2027, 1, 1, tzinfo=UTC)
+        assert args[-6] == datetime(2027, 1, 1, tzinfo=UTC)
 
     def test_expires_at_migration_adds_one_nullable_column_and_nothing_else(
         self,
@@ -503,7 +513,7 @@ class TestBoundHost:
         assert "bound_host" in sql
         # COALESCE: a re-delivery without the field never unbinds the key.
         assert "COALESCE(EXCLUDED.bound_host" in sql
-        assert args[-2] == "h201"
+        assert args[-5] == data["bound_host"]
 
     def test_tenant_credentials_bound_host_migration_adds_one_nullable_column(
         self,
@@ -587,7 +597,7 @@ class TestWorkspaceId:
         assert "workspace_id" in sql
         # COALESCE: a re-delivery without the field never drops the workspace.
         assert "COALESCE(EXCLUDED.workspace_id" in sql
-        assert args[-1] == "wrkspc_01SyntheticWorkspaceId"
+        assert args[-4] == "wrkspc_01SyntheticWorkspaceId"
 
     def test_tenant_credentials_workspace_id_migration_adds_one_nullable_column(
         self,
