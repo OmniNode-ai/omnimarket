@@ -62,12 +62,17 @@ SETTINGS = ModelLabRolloutSettings(
 
 
 class FakeRegistry:
-    def __init__(self, tags: tuple[str, ...] = ()) -> None:
+    def __init__(
+        self, tags: tuple[str, ...] = (), raises: Exception | None = None
+    ) -> None:
         self._tags = tags
+        self._raises = raises
         self.calls: list[None] = []
 
     def read_tags(self) -> tuple[str, ...]:
         self.calls.append(None)
+        if self._raises is not None:
+            raise self._raises
         return self._tags
 
 
@@ -152,9 +157,7 @@ def make_ports(
     check_detail: str = "",
     registry_raises: Exception | None = None,
 ) -> Rig:
-    registry = FakeRegistry(tags)
-    if registry_raises is not None:
-        registry.read_tags = lambda: (_ for _ in ()).throw(registry_raises)  # type: ignore[method-assign]
+    registry = FakeRegistry(tags, raises=registry_raises)
     workloads = FakeWorkloads(images)
     applier = FakeApplier(apply_raises=apply_raises, rollback_raises=rollback_raises)
     check = FakeCheck(signin_ok=signin_ok, answer_ok=answer_ok, detail=check_detail)
