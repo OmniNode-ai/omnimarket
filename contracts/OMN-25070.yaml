@@ -8,6 +8,7 @@ summary: >-
   omnibase-core, omnibase-infra, omnibase-spi, omnimarket and omninode-memory with ==. A customer runs uv tool install
   omninode-onex, which links only the named package's launchers, so exactly onex
   lands on PATH; omni-agent is not a customer command (operator ruling, 2026-11-25).
+delivers: [AC42]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
