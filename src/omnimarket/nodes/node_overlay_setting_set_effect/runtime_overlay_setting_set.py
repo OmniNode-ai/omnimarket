@@ -165,6 +165,7 @@ async def _run(
         window_s=read_window_s or float(contract["config"]["read_window_s"]),
         idle_stop_s=float(contract["config"]["read_idle_stop_s"]),
         max_window_s=float(contract["config"]["read_max_window_s"]),
+        tail_max_age_s=float(contract["config"]["read_tail_max_age_s"]),
     )
     config = contract["config"]
     replies = _Replies()

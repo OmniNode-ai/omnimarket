@@ -436,6 +436,7 @@ def _live_table(ctx: click.Context) -> tuple[ProtocolOverlayStore, Any]:
             # (revisions 38, 45, 52 and 56 in four reads, measured 2026-12-15, OMN-24028). Read to the end, as the set does.
             idle_stop_s=float(contract["config"]["read_idle_stop_s"]),
             max_window_s=float(contract["config"]["read_max_window_s"]),
+            tail_max_age_s=float(contract["config"]["read_tail_max_age_s"]),
         ),
         (open_bus, contract["event_bus"]["publish_topics"][0]),
     )
