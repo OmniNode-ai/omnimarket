@@ -96,8 +96,11 @@ lane_queue:
   # Longer than one launch step, which starts the last of its lines well inside it.
   lease_ttl_seconds: 600
   bounds:
-    max_per_tick: 6
-    max_parallel: 3
+    # The twelve runs of 2026-12-15T19:10Z to 21:00Z took 6 lines every time (the cap) while the free room was 30 and 75 to 98
+    # lines waited; a launch step of 6 lines at 3 parallel took 181 to 255 s. 10 lines at 5 parallel are the same two waves, which
+    # stay inside the launch step's activity timeout (a wave is at most place_timeout_seconds).
+    max_per_tick: 10
+    max_parallel: 5
     max_attempts: 4
     settle_seconds: 900
     claim_grace_seconds: 900

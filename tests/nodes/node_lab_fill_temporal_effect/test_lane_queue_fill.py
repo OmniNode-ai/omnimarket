@@ -497,3 +497,18 @@ def test_settings_that_give_the_runner_a_second_ledger_are_refused() -> None:
             secret_folder="/folder",
             secret_names=(),
         )
+
+
+def test_launch_step_waves_fit_the_activity_timeout(tmp_path: Path) -> None:
+    """The per-run cap and the parallelism are set together: every wave of placements ends inside the launch step's timeout.
+
+    Falsifier: raise ``max_per_tick`` without ``max_parallel`` in the contract and the waves no longer fit.
+    """
+    cfg = fill.load_queue_config(str(tmp_path))
+    bounds = lane_queue.ModelLaneQueueBounds.model_validate(cfg["bounds"])
+    waves = -(-bounds.max_per_tick // bounds.max_parallel)
+    assert waves * int(cfg["place_timeout_seconds"]) <= int(
+        cfg["activity_timeout_seconds"]
+    )
+    # 2026-12-15 21:00Z: 6 lines a run left 75 to 98 lines waiting with 30 free places.
+    assert bounds.max_per_tick >= 10
