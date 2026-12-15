@@ -54,7 +54,8 @@ def test_failed_terminal_carries_the_attempt_exit_cause() -> None:
     terminal = terminal_from_result(_failed("no usable Claude credential"))
     attempts = terminal["attempts"]
     assert isinstance(attempts, list)
-    assert [a["failure_class"] for a in attempts] == ["not_logged_in"]  # type: ignore[index]
+    classes = [a["failure_class"] for a in attempts if isinstance(a, dict)]
+    assert classes == ["not_logged_in"]
     assert terminal["attempts_count"] == 1
 
 
