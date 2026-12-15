@@ -7,7 +7,8 @@ block of this node's contract, the host's name from the variable that block name
 node's deployment overlay. The database's address comes from the settings store, read at start by the host store
 reader that starts this module, and is in this process's environment only. Two hosts run it; each takes some of the
 writers' commands from the one consumer group and takes the other's when that one dies. ``--probe`` checks every one
-of those inputs and that the database answers, and takes no command.
+of those inputs and, when the database's address is in its environment, that the database answers; it takes no command.
+The installer's start check runs it without the store reader, so there the address is not checked.
 """
 
 from __future__ import annotations
@@ -25,6 +26,7 @@ from omnimarket.handlers.work_ledger_consume.service_writers import (
     operator_principal,
 )
 from omnimarket.nodes.node_work_ledger_append_effect.adapters.database_flip import (
+    DB_URL_ENV,
     PostgresLedgerStore,
     WorkLedgerDbConfigError,
     projection_latest_row_types,
@@ -83,10 +85,16 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         command = serve_argv(os.environ)
-        dsn = resolve_db_url()
+        dsn = "" if args.probe and DB_URL_ENV not in os.environ else resolve_db_url()
     except (ValueError, OSError, WorkLedgerDbConfigError) as exc:
         sys.stderr.write(f"work-ledger serve: {exc}\n")
         return EXIT_CONFIG
+    if args.probe and not dsn:
+        sys.stdout.write(
+            json.dumps({"probe": "ok", "database": "read at start", "serve": command})
+            + "\n"
+        )
+        return 0
     if args.probe:
         store = PostgresLedgerStore(
             dsn, latest_row_types=projection_latest_row_types(), window_hours=1

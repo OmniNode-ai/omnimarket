@@ -406,3 +406,18 @@ def test_a_lab_host_with_an_input_missing_does_not_start(
         runtime_work_ledger_serve.serve_argv(
             {OVERLAY_ROOTS_ENV: str(root), "ONEX_LEDGER_HOST_NAME": host}
         )
+
+
+def test_the_install_check_runs_the_probe_without_the_store_reader(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The unit starts through the host store reader and the installer's check does not."""
+    root = _writers_overlay(tmp_path, operator_principal="example-operator")
+    monkeypatch.setenv(OVERLAY_ROOTS_ENV, str(root))
+    monkeypatch.setenv("ONEX_LEDGER_HOST_NAME", "a-host")
+    monkeypatch.delenv(database_flip.DB_URL_ENV, raising=False)
+    monkeypatch.delenv(database_flip.DB_ENV_FILE_ENV, raising=False)
+    assert runtime_work_ledger_serve.main(["--probe"]) == 0
+    assert '"database": "read at start"' in capsys.readouterr().out
+    monkeypatch.delenv("ONEX_LEDGER_HOST_NAME")
+    assert runtime_work_ledger_serve.main(["--probe"]) == 78
