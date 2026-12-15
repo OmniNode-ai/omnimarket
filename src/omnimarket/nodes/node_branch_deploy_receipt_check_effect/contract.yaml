@@ -1,0 +1,60 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_branch_deploy_receipt_check_effect
+node_type: effect
+runtime_profiles:
+- effects
+contract_version:
+  major: 1
+  minor: 0
+  patch: 0
+node_version: 1.0.0
+description: Refuse a dev runtime change whose hand-off names no branch-deploy receipt at its exact head (operator ruling 2026-12-01T12:12:45Z).
+input_model:
+  name: ModelBranchDeployReceiptCheckRequest
+  module: omnimarket.nodes.node_branch_deploy_receipt_check_effect.models.model_branch_deploy_receipt_check
+output_model:
+  name: ModelBranchDeployReceiptCheckResult
+  module: omnimarket.nodes.node_branch_deploy_receipt_check_effect.models.model_branch_deploy_receipt_check
+handler:
+  module: omnimarket.nodes.node_branch_deploy_receipt_check_effect.handlers.handler_branch_deploy_receipt_check
+  class: HandlerBranchDeployReceiptCheck
+  input_model: omnimarket.nodes.node_branch_deploy_receipt_check_effect.models.model_branch_deploy_receipt_check.ModelBranchDeployReceiptCheckRequest
+  output_model: omnimarket.nodes.node_branch_deploy_receipt_check_effect.models.model_branch_deploy_receipt_check.ModelBranchDeployReceiptCheckResult
+handler_routing:
+  routing_strategy: operation_match
+  default_handler: omnimarket.nodes.node_branch_deploy_receipt_check_effect.handlers.handler_branch_deploy_receipt_check:HandlerBranchDeployReceiptCheck
+  handlers:
+  - operation: check_branch_deploy_receipt
+    handler:
+      name: HandlerBranchDeployReceiptCheck
+      module: omnimarket.nodes.node_branch_deploy_receipt_check_effect.handlers.handler_branch_deploy_receipt_check
+descriptor:
+  node_archetype: effect
+  purity: impure
+  idempotent: true
+  timeout_ms: 120000
+  runtime_profiles:
+  - effects
+inputs:
+  changed_files:
+    type: list
+    required: true
+    description: Paths the pull request changes.
+  hand_off_texts:
+    type: list
+    required: false
+    description: The pull request body and its hand-off comments.
+  head_sha:
+    type: str
+    required: true
+    description: The pull request head, 40 hex.
+outputs:
+  admitted:
+    type: bool
+  exit_code:
+    type: int
+  output_lines:
+    type: list
+metadata:
+  transport_type: inmemory

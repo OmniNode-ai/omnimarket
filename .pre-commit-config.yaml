@@ -91,6 +91,13 @@ repos:
         always_run: true
         pass_filenames: false
         stages: [manual]
+      - id: branch-deploy-receipt-check
+        name: Dev runtime change names a branch-deploy receipt at its head (ruling 2026-12-01T12:12:45Z)
+        entry: env -u PYTHONPATH uv run --frozen python -m omnimarket.nodes.node_branch_deploy_receipt_check_effect
+        language: system
+        always_run: true
+        pass_filenames: false
+        stages: [manual]
       - id: history-archive-safety
         name: History removal requires verified archives
         entry: env -u PYTHONPATH uv run --frozen pytest tests/nodes/test_file_retention_archive_safety.py -q -n 0 -p no:randomly --no-cov
