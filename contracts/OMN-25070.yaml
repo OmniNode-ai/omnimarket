@@ -520,12 +520,17 @@ dod_evidence:
     description: 'AC34, onex uninstall (amendment 6), delivered in omnimarket#7536 and bound here once merged. The one
       check reads no drift between this pin and the live criterion (a pin test in a file new on this branch,
       so it fails at the merge base). The uninstall node tests already pass on dev, so the merge-base
-      control cannot bind them and they run in the ordinary suite.'
+      control cannot bind them and they run in the ordinary suite. The contract the pin test reads travels
+      with the head, so that check alone cannot fail at the base; the second check runs the C17 install-line
+      test, which fails at the merge base, where the collector does not name an install that links no onex.'
     source: manual
     binds_ac: [AC34]
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest -q --no-cov tests/ci/test_omn25070_ac34_pin.py
+        cwd: ${OMNI_HOME}/omnimarket
+      - check_type: test_passes
+        check_value: uv run --frozen pytest -q --no-cov tests/nodes/node_delegation_check_probe_effect/test_c17_surface_collector.py -k puts_no_onex
         cwd: ${OMNI_HOME}/omnimarket
     supersedes_ac_binding:
       - item: dod-omn25070-prrp-snapshot-store
