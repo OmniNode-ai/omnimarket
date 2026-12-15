@@ -49,6 +49,6 @@ dod_evidence:
   binds_ac:
   - AC2
   checks:
-  - check_type: command
+  - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_morning_tick_verdict_compute tests/nodes/node_morning_tick_verdict_effect -q --no-cov -p no:randomly
     cwd: .
