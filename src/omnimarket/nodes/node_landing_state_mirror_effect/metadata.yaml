@@ -1,0 +1,24 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_landing_state_mirror_effect
+version: "1.0.0"
+description: One pull of the lab landing controller's state files to the path the Mac readers read
+omnibase_core_compat: ">=0.47.28,<0.48.0"
+entry_points:
+  onex.nodes:
+    node_landing_state_mirror_effect: omnimarket.nodes.node_landing_state_mirror_effect
+capabilities:
+  standalone: true
+  full_runtime: true
+  requires_network: true
+  requires_repo: false
+  requires_secrets: false
+  side_effect_class: external_write
+dependencies:
+  - pydantic>=2.11.0
+authors: [OmniNode Team]
+license: MIT
+tags: [effect, landing, mirror, scheduled]
+node_role: effect
+pack: "routing"
+display_name: "Landing State Mirror Effect"

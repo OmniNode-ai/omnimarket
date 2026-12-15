@@ -80,6 +80,11 @@ class ModelRegistryUnitsRequest(BaseModel):
     alarm_lab_wide_sender_host: str = Field(
         default="", pattern=r"^(?:[A-Za-z0-9][A-Za-z0-9_.-]*)?$"
     )
+    # The lab copy of the landing controller's state, '<ssh host>:<directory>', persisted in a unit that declares this
+    # input (the landing state mirror pulls from it). Empty defers to the installing shell's ONEX_LANDING_STATE_SOURCE.
+    landing_state_source: str = Field(
+        default="", pattern=r"^(?:[A-Za-z0-9][A-Za-z0-9_.@-]*:[^\s]+)?$"
+    )
     # The path of the operator's bootstrap env file the lab-state alarm reads two named keys from (the Slack bot token
     # and the alert channel id) when the unit's environment does not hold them. Only the path is persisted, never a value.
     alert_env_file: str = Field(default="", pattern=r"^(?:/[^\s]+)?$")

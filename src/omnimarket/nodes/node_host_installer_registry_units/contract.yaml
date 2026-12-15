@@ -4082,6 +4082,41 @@ units:
     required_environment_inputs: [ONEX_LEDGER_HOST_NAME]
     evidence_file: .local/state/omni/friction-rollup/last-run.json
     state_directory: .onex_state/friction-rollup
+  # The landing state mirror (OMN-27594, node_landing_state_mirror_effect): the landing controller runs on a lab host, so
+  # its state lives there, and the Mac readers of ~/.local/state/omni/landing (the throughput tick, queue-status, the
+  # snapshot cutover, landing metrics) read a stopped copy. Every 60 s one pull makes that path equal to the lab copy
+  # (state.json, ticks.jsonl, decisions.jsonl, cost.jsonl, installed-revision.json). The lab copy is the unit's declared
+  # input ONEX_LANDING_STATE_SOURCE (`<ssh host>:<directory>`, from the installing shell when the request names none):
+  # required, with no default and no host name in this repository. The pull refuses while a Mac landing controller agent
+  # is loaded, so the lab controller stays the only writer.
+  landing-state-mirror:
+    platform: launchd
+    kind: registry_module_tick
+    label: ai.omninode.landing-state-mirror
+    template: templates/ai.omninode.registry-module-tick.plist.tmpl
+    schedule:
+      start_interval: 60
+      run_at_load: true
+      description: every 60 s and at load
+    registry_project: omnimarket
+    # A pull that outlives this many seconds is ended with its process group and exits 124. The node's timeout is 300000 ms.
+    run_timeout_s: 300
+    tick_no_sync: true
+    interpreter_candidates:
+      - /opt/homebrew/bin/python3.13
+      - /usr/local/bin/python3.13
+    module: omnimarket.nodes.node_landing_state_mirror_effect.runtime_landing_state_mirror
+    entry_file: src/omnimarket/nodes/node_landing_state_mirror_effect/runtime_landing_state_mirror.py
+    # The start check runs the module's own argparse help request, which runs no pull and no ssh.
+    probe_argv: ["--help"]
+    project_path_override:
+      request_field: project_path
+      requires: clean git checkout that carries entry_file
+    environment_inputs:
+      ONEX_LANDING_STATE_SOURCE: landing_state_source
+    required_environment_inputs: [ONEX_LANDING_STATE_SOURCE]
+    evidence_file: .local/state/omni/landing-state-mirror/last-run.json
+    state_directory: .onex_state/landing-state-mirror
   # The merged-change runner read (node_merged_change_runner_read_workflow) on the lab host that runs the Temporal server:
   # a long-running run that creates or updates the Temporal schedule of the full read and then serves its task queue,
   # started again within 60 s of any exit. The schedule reads the dev runtime's readiness and build window;
