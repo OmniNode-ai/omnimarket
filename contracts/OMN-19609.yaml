@@ -274,3 +274,11 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/unit/work_ledger_bus/test_append_host_support.py tests/unit/work_ledger_bus/test_ledger_caller_groups_per_call.py tests/unit/work_ledger_bus/test_database_authority.py -q -n 0 --no-cov --tb=line"
         cwd: "."
+  - id: "dod-omn19609-serve-body-in-node"
+    description: "The body of work-ledger serve (option checks, handler choice, the bus run) lives in the append node's package (serve_ledger), so the baselined work_ledger_bus/cli.py stays at or under its 470 code lines (Canonical File Shape). The test file is new to this pull request and fails at the prior head, where cli.py held 509 code lines and no serve_ledger module existed. This change delivers none of AC1 to AC5 of the ledger publisher; binds_ac only pins the live labels, as the sibling items do, and proves none of them."
+    source: "manual"
+    binds_ac: ["AC1", "AC2", "AC3", "AC4", "AC5"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/work_ledger_bus/test_serve_body_in_node.py tests/unit/work_ledger_bus/test_database_serve_pair.py -q -n 0 --no-cov --tb=line"
+        cwd: "."

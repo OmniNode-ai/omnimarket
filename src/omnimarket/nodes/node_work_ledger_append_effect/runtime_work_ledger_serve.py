@@ -15,12 +15,12 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import sys
 from collections.abc import Mapping
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from omnimarket.handlers.process_environment import process_environment
 from omnimarket.handlers.work_ledger_consume.service_writers import (
     load_service_writers_policy,
     operator_principal,
@@ -84,8 +84,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--state-dir", default="")
     args = parser.parse_args(argv)
     try:
-        command = serve_argv(os.environ)
-        dsn = "" if args.probe and DB_URL_ENV not in os.environ else resolve_db_url()
+        environ = process_environment()
+        command = serve_argv(environ)
+        dsn = (
+            "" if args.probe and DB_URL_ENV not in environ else resolve_db_url(environ)
+        )
     except (ValueError, OSError, WorkLedgerDbConfigError) as exc:
         sys.stderr.write(f"work-ledger serve: {exc}\n")
         return EXIT_CONFIG
