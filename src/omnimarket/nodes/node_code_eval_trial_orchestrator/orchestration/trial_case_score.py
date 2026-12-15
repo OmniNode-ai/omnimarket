@@ -44,10 +44,8 @@ def _state_term(node: ast.expr) -> bool:
 
 def _state_guard(stmt: ast.stmt) -> bool:
     match stmt:
-        case ast.If(
-            test=condition, body=[ast.Return(value=ast.expr() as value)], orelse=[]
-        ):
-            return _state_term(condition) and _state_term(value)
+        case ast.If(test=condition, body=[ast.Return(value=result)], orelse=[]):
+            return result is not None and _state_term(condition) and _state_term(result)
     return False
 
 

@@ -19,7 +19,7 @@ from pathlib import Path
 import yaml
 from pydantic import BaseModel, ConfigDict, Field
 
-from omnimarket.events.llm_delegation_call import provider_payload_sha256
+from omnimarket.events.provider_payload_digest import provider_payload_sha256
 from omnimarket.handlers.scm.handler_scm_local_git import _git
 from omnimarket.models.context_pack_orchestrator.model_lane_brief_context import (
     ModelLaneBriefExemplarChoice,
