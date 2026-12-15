@@ -1541,6 +1541,50 @@ units:
       ONEX_WORKSPACE_CONFIG_ROOT: "{workspace_config_root}"
     evidence_file: .local/state/omni/delegation-check-probe/last-run.json
     state_directory: .onex_state/delegation-check-probe
+  # OMN-26905 (RULING 2026-12-04T17:21:31Z, ordinary local delegation is answered by the ruled local model): every 3600 s
+  # the tick asks the delegation-health node whether the routing overlay's local rung names the model the settings store
+  # rules, and appends one STATUS row (actor=timer:onex-local-rung-ruling) when it names another. The unit fails on a wrong
+  # rung (exit 1) and on a routing it cannot judge (exit 2), so a silent routing is never read as correct.
+  local-rung-ruling-systemd:
+    platform: systemd
+    kind: registry_module_tick
+    label: onex-local-rung-ruling
+    template: templates/onex-registry-module-tick.service.tmpl
+    timer_template: templates/onex-registry-module-tick.timer.tmpl
+    schedule:
+      start_interval: 3600
+      # The tick reads two settings documents and appends at most one row (the append command's own limit is 360 s).
+      run_timeout_s: 600
+      run_at_load: true
+      description: every 3600 s and at load
+    registry_project: omnimarket
+    tick_no_sync: true
+    interpreter_candidates:
+      - /usr/bin/python3.12
+      - /usr/bin/python3.13
+      - /usr/local/bin/python3.13
+    module: omnimarket.nodes.node_delegation_health_compute.runtime_local_rung_ruling_tick
+    entry_file: src/omnimarket/nodes/node_delegation_health_compute/runtime_local_rung_ruling_tick.py
+    probe_argv: ["--probe"]
+    project_path_override:
+      request_field: project_path
+      requires: clean git checkout that carries entry_file
+    environment_path_overrides:
+      - ONEX_SKILL_OVERLAY_ROOTS
+    # OMN-23323: an overlay root is never a worktree; the installer refuses one, in a default or an override.
+    environment_refuse_worktree_paths: [ONEX_SKILL_OVERLAY_ROOTS]
+    environment_append_roots:
+      ONEX_SKILL_OVERLAY_ROOTS:
+        - "{home}/.local/state/onex/overlay-store"
+    environment:
+      ONEX_SKILL_OVERLAY_ROOTS: "{overlays_root}"
+      ONEX_STATE_DIR: "{registry_root}/.onex_state"
+      OMNIBASE_PATH: "{registry_root}"
+      ONEX_WORKSPACE_CONFIG_ROOT: "{workspace_config_root}"
+      ONEX_LEDGER_WRITE_VIA: "bus"
+      ONEX_LEDGER_BUS_APPEND_COMMAND: "{registry_root}/omnimarket/.venv/bin/python -m omnimarket.work_ledger_bus.cli append --bus-lane dev --omnibase-path {registry_root}"
+    evidence_file: .local/state/omni/local-rung-ruling/last-run.json
+    state_directory: .onex_state/local-rung-ruling
   # The overlay store's loader on a Linux pool host (OMN-23353): every 300 s it checks this host's clone of the overlay home,
   # and loads the overlays the loader's overlay names when the clone's main has moved past the revision of the last load
   # (and once an hour to assert an unchanged overlay), and only while that clone is at the head of the branch the overlay
