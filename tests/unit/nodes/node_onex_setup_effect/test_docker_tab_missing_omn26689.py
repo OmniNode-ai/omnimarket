@@ -9,7 +9,6 @@ Failure modes, from a 2026-12-15 review:
 
 from __future__ import annotations
 
-import asyncio
 import json
 
 import pytest
@@ -52,8 +51,25 @@ def engine(monkeypatch: pytest.MonkeyPatch):
     return set_answer
 
 
+@pytest.fixture(params=[pytest.param(case.values, id=case.id) for case in _CASES])
+def real_status(request, engine):
+    """The real `onex stack status --json` output for each case, run here, before
+    the app's event loop: the command calls asyncio.run, and CliRunner swaps the
+    process-wide stdout, so running it in a thread while the app draws mixes the
+    two outputs (the tab then reads the stack as unreadable)."""
+    code, said, key = request.param
+    engine(code, said)
+    result = CliRunner().invoke(cli_stack.stack_group, ["status", "--json"])
+    assert result.exit_code == 0, result.output
+    return (result.exit_code, result.stdout, ""), said, key
+
+
 class _RealStatusRunner(_Runner):
-    """Runs the real `onex stack status --json` in-process."""
+    """Answers the tab's status read with the real status output above."""
+
+    def __init__(self, status: tuple[int, str, str]) -> None:
+        super().__init__([])
+        self.status = status
 
     async def capture(
         self, argv: tuple[str, ...], stdin: str | None = None
@@ -62,21 +78,15 @@ class _RealStatusRunner(_Runner):
             return await super().capture(argv, stdin)
         self.calls.append(argv)
         self.stdins.append(stdin)
-
-        def invoke() -> tuple[int, str, str]:
-            result = CliRunner().invoke(cli_stack.stack_group, list(argv[1:]))
-            return result.exit_code, result.stdout, ""
-
-        return await asyncio.to_thread(invoke)
+        return self.status
 
 
-@pytest.mark.parametrize(("code", "said", "key"), _CASES)
 async def test_ac2_the_tab_opened_without_docker_names_its_cause_and_fix(
-    engine, code: int, said: str, key: str
+    real_status,
 ) -> None:
-    engine(code, said)
+    status, said, key = real_status
     words = tui_design().words
-    runner = _RealStatusRunner([])
+    runner = _RealStatusRunner(status)
     app = _app(runner)
     async with app.run_test(size=(120, 40)) as pilot:
         await _type(pilot, "/docker")
@@ -88,6 +98,7 @@ async def test_ac2_the_tab_opened_without_docker_names_its_cause_and_fix(
             if "✗" in head:
                 break
         engine_line = str(app.screen.query_one("#docker-engine").render())
+    assert ("stack", "status", "--json") in runner.calls
     assert " ".join(words[key].split()) in head, head
     other = "docker_unavailable" if key == "docker_missing" else "docker_missing"
     assert " ".join(words[other].split()) not in head, head

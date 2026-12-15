@@ -298,8 +298,8 @@ def status_command(json_output: bool) -> None:
         report: dict[str, object] = {"stack": services}
         if problem:
             report["problem"] = problem
-        if missing:  # scripts keep problem=unavailable; /docker says not installed
-            report["docker"] = "missing"
+            if missing:  # scripts keep problem=unavailable; /docker says not installed
+                report["docker"] = "missing"
         else:
             # Compose ps has no start time; the container's creation time it
             # reports is the honest stand-in (a compose up creates and starts together).

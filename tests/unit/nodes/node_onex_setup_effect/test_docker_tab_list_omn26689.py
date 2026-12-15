@@ -24,7 +24,8 @@ _NODE = (
 )
 _PALETTE_ENTRY = re.compile(r"^/docker(\s|$)")
 #: onex setup's components, not tabs: `onex setup --path docker` adds the "docker"
-#: component beside "delegation" (cli.py). They share two tab ids' names.
+#: component beside "delegation" (cli.py). They share two tab ids' names. Each is
+#: allowed exactly once, so a new copy, or a stale entry, fails the scan.
 _NOT_TABS = frozenset({("cli.py", "delegation,docker"), ("cli.py", "docker")})
 
 
@@ -34,11 +35,24 @@ def _tab_ids() -> frozenset[str]:
 
 def _code_listing_the_tab(source: str, ids: frozenset[str]) -> list[tuple[int, str]]:
     """Where code lists the Docker tab: a list, tuple or set literal, or a dict's
-    keys, whose strings are all tab ids and include "docker"; or a string that is
-    a /docker palette entry. A Docker command line (["docker", "compose", ...]),
-    the page's own id (TAB = "docker") and a lookup (states["docker"]) are not lists."""
+    keys, holding "docker" alone or beside another tab id (whatever else it holds,
+    such as "settings"); or a string that is a /docker palette entry. A Docker
+    command line (["docker", "compose", ...]), the page's own id (TAB = "docker"),
+    a lookup (states["docker"]) and a Literal[...] type are not lists."""
     found: list[tuple[int, str]] = []
-    for node in ast.walk(ast.parse(source)):
+    tree = ast.parse(source)
+    #: A Literal[...] type names the actions the code implements, which the
+    #: design's rows must name (model_tui_design.EnumTuiAction); it lists no tab.
+    types = {
+        id(node.slice)
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Subscript)
+        and isinstance(node.value, ast.Name)
+        and node.value.id == "Literal"
+    }
+    for node in ast.walk(tree):
+        if id(node) in types:
+            continue
         if isinstance(node, ast.List | ast.Tuple | ast.Set):
             items: list[ast.expr | None] = list(node.elts)
         elif isinstance(node, ast.Dict):
@@ -57,7 +71,9 @@ def _code_listing_the_tab(source: str, ids: frozenset[str]) -> list[tuple[int, s
             for item in items
             if isinstance(item, ast.Constant) and isinstance(item.value, str)
         ]
-        if strings and "docker" in strings and set(strings) <= ids:
+        if "docker" in strings and (
+            strings == ["docker"] or len(ids & set(strings)) >= 2
+        ):
             found.append((node.lineno, ",".join(strings)))
     return found
 
@@ -66,17 +82,16 @@ def test_ac1_no_code_lists_the_docker_tab_by_its_id() -> None:
     """AC1: '... with no other code listing it'. The design's tabs are the list."""
     ids = _tab_ids()
     assert "docker" in ids
-    offenders = {
-        str(path.relative_to(_NODE)): hits
+    found = [
+        (str(path.relative_to(_NODE)), line, value)
         for path in sorted(_NODE.rglob("*.py"))
-        if (
-            hits := [
-                hit
-                for hit in _code_listing_the_tab(path.read_text(encoding="utf-8"), ids)
-                if (str(path.relative_to(_NODE)), hit[1]) not in _NOT_TABS
-            ]
-        )
-    }
+        for line, value in _code_listing_the_tab(path.read_text(encoding="utf-8"), ids)
+    ]
+    allowed = [hit for hit in found if (hit[0], hit[2]) in _NOT_TABS]
+    assert sorted((name, value) for name, _, value in allowed) == sorted(_NOT_TABS), (
+        allowed
+    )
+    offenders = [hit for hit in found if (hit[0], hit[2]) not in _NOT_TABS]
     assert not offenders, offenders
 
 
@@ -88,6 +103,8 @@ def test_ac1_the_id_scan_finds_a_tab_list_and_leaves_command_lines() -> None:
             'EXTRA = ["docker"]',
             'SEEN = {"dashboard": 1, "docker": 2}',
             'PALETTE = "/docker  Start the stack"',
+            'MENU = ("config", "model", "settings", "docker")',
+            'Action = Literal["config", "model", "docker"]',
             'ARGV = ["docker", "compose", "up", "-d"]',
             'TAB = "docker"',
             'states = {}; states["docker"] = 1',
@@ -96,4 +113,4 @@ def test_ac1_the_id_scan_finds_a_tab_list_and_leaves_command_lines() -> None:
         ]
     )
     hits = [line for line, _ in _code_listing_the_tab(planted, _tab_ids())]
-    assert hits == [1, 2, 3, 4], hits
+    assert hits == [1, 2, 3, 4, 5], hits
