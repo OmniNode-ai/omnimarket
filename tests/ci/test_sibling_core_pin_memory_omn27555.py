@@ -124,11 +124,17 @@ def test_sibling_pin_negative_control() -> None:
     failures = sibling_pin_conflicts(unrecorded)
     assert len(failures) == 1
     assert "move both pins in one change" in failures[0]
-    other = _moved_core(text, "dev-20261213081718-8dc4baccc994")
-    assert len(sibling_pin_conflicts(other)) == 1
-    unknown_sibling = text.replace(
-        "dev-20261209104941-09830d9ac799", "dev-20261209104941-ffffffffffff"
+    current_core = str(
+        tomllib.loads(text)["tool"]["uv"]["sources"]["omnibase-core"]["tag"]
     )
+    other_core = next(core for _, core in MEMORY_CORE_TAGS if core != current_core)
+    other = _moved_core(text, other_core)
+    assert len(sibling_pin_conflicts(other)) == 1
+    current_memory = str(
+        tomllib.loads(text)["tool"]["uv"]["sources"]["omninode-memory"]["tag"]
+    )
+    assert current_memory in text
+    unknown_sibling = text.replace(current_memory, "dev-20261209104941-ffffffffffff")
     assert "no recorded core tag" in sibling_pin_conflicts(unknown_sibling)[0]
 
 
