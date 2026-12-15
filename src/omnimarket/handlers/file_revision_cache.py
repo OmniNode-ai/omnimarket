@@ -8,12 +8,9 @@ import copy
 from collections.abc import Callable
 from functools import lru_cache
 from pathlib import Path
-from typing import Generic, TypeVar
-
-T = TypeVar("T")
 
 
-class ReadOncePerRevision(Generic[T]):  # noqa: UP046
+class ReadOncePerRevision[T]:
     """Wrap a loader of one file: an unchanged file is parsed once, an edited file is parsed again.
 
     A read that raises is never kept, a missing file fails closed with FileNotFoundError, and every
@@ -44,7 +41,7 @@ class ReadOncePerRevision(Generic[T]):  # noqa: UP046
         return copy.deepcopy(self._revision(path, stat.st_mtime_ns, stat.st_size))
 
 
-def read_once_per_revision(
+def read_once_per_revision[T](
     default_path: Path, what: str
 ) -> Callable[[Callable[[Path], T]], ReadOncePerRevision[T]]:
     """Decorator form of :class:`ReadOncePerRevision` for a loader that defaults to ``default_path``."""
