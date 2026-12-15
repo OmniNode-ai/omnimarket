@@ -1,5 +1,5 @@
 ---
-name: baseline_capture
+name: baseline_probe_capture
 contract_version: {major: 1, minor: 0, patch: 0}
 node_type: compute
 runtime_profiles: [main]
@@ -192,6 +192,17 @@ runtime_dispatch:
   command_topic: onex.cmd.omnimarket.baseline-capture-start.v1
 
 # OMN-18013 -- explicit SINK declaration (contract topic graph closure).
+# OMN-27213: the runtime principal's grants for this node's own two topics, the operations the broker permission coverage
+# gate derives (publish: WRITE and DESCRIBE; subscribe: READ and DESCRIBE). The node never declared them; the rename from
+# baseline_capture made its topic uses new to the gate, which refused them with no grant.
+broker_acl_grants:
+  - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.baseline-captured.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.baseline-captured.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.baseline-capture-start.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.baseline-capture-start.v1, operation: DESCRIBE}
+
 # No node contract subscribes to these; they leave the ONEX node graph here.
 externally_consumed_topics:
   - onex.evt.omnimarket.baseline-captured.v1
