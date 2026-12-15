@@ -129,7 +129,10 @@ def load_serve_mode(
 
 
 def resolve_db_url(
-    environ: Mapping[str, str] | None = None, *, ledger: Path | None = None
+    environ: Mapping[str, str] | None = None,
+    *,
+    ledger: Path | None = None,
+    env_file_used: list[str] | None = None,
 ) -> str:
     env = os.environ if environ is None else environ
     direct = env.get(DB_URL_ENV, "").strip()
@@ -138,6 +141,8 @@ def resolve_db_url(
     named = env.get(DB_ENV_FILE_ENV, "").strip()
     if not named and ledger is not None:
         named = recorded_db_env_file(ledger)
+    if env_file_used is not None:
+        env_file_used.append(named)
     if not named:
         raise WorkLedgerDbConfigError(
             f"neither {DB_URL_ENV} nor {DB_ENV_FILE_ENV} is set: the serve has no database (no default)"
@@ -669,6 +674,14 @@ class ServeModeFollower:
             self._store = store
         return self._store
 
+    def _env_file_named(self) -> str:
+        """The env file the database address was read from, as the resolver reports it; '' when none."""
+        used: list[str] = []
+        # bound already; a fault here only leaves the record empty
+        with contextlib.suppress(Exception):
+            resolve_db_url(self._environ, ledger=self._ledger, env_file_used=used)
+        return used[0] if used else ""
+
     def _exporter(self) -> LedgerExporter:
         if self._ledger is None:
             raise WorkLedgerDbConfigError("the serve follows no ledger file")
@@ -718,7 +731,6 @@ class ServeModeFollower:
             wanted.append_mode is EnumLedgerAppendMode.BUS
             and current is EnumLedgerAppendMode.FILE
         ):
-            env = os.environ if self._environ is None else self._environ
             try:
                 store = self._bind(wanted.judge_window_hours)
                 exporter = self._exporter()
@@ -729,9 +741,7 @@ class ServeModeFollower:
                 handover_check=handover_check(
                     store, wait_seconds=self._handover_wait_s, ledger=self._ledger
                 ),
-                commit=partial(
-                    exporter.take_over, db_env_file=env.get(DB_ENV_FILE_ENV, "").strip()
-                ),
+                commit=partial(exporter.take_over, db_env_file=self._env_file_named()),
             )
             return (
                 f"flip to database: flipped={flip.flipped} mode={flip.mode} "
