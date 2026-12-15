@@ -488,7 +488,12 @@ def test_json_run_id_in_an_earlier_line_or_the_answer_is_not_the_run(
     write_receipt(tmp_path, RUN, status="failed")
     answer = json.dumps({"run_id": OTHER_RUN, "status": "success"})
     envelope = json.dumps(
-        {"run_id": RUN, "status": "failed", "result": {"response": answer}}
+        {
+            "skill_name": DELEGATE_NODE,
+            "run_id": RUN,
+            "status": "failed",
+            "result": {"response": answer},
+        }
     )
     (tmp_path / "stdout.txt").write_text(answer + "\n" + envelope + "\n")
     assert read_receipt(tmp_path)["run_id"] == RUN

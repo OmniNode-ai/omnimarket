@@ -61,7 +61,11 @@ def test_receipt_reader_parity_with_original(tmp_path: Path) -> None:
             path.parent.mkdir(parents=True)
             path.write_text(json.dumps(case["receipt"]))
             case["stdout"] = case["stdout"] or json.dumps(
-                {"run_id": RUN, "correlation_id": case["receipt"].get("correlation_id")}
+                {
+                    "skill_name": "node_delegate_skill_orchestrator",
+                    "run_id": RUN,
+                    "correlation_id": case["receipt"].get("correlation_id"),
+                }
             )
         for name, key in [
             ("hard_timeout.txt", "marker"),
