@@ -1,0 +1,57 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-27610"
+title: "Three onex delegate callers that pass --json trust an unchecked run id and never compare the receipt to that run"
+summary: >-
+  The model-setup test delegation and the delegation ladder already pass --json, but each joined whatever run id it found
+  into a path and read the receipt there without asking whether it was that run's receipt. A missing id became the
+  literal text None in the path, a name that was not a UUID was followed, a JSON line the model printed could supply the
+  id, and a receipt that named another run was accepted. Both callers now take the id only from the typed envelope on the
+  last stdout line, require a canonical UUID before any path is built, require receipt.json to name the same run and
+  correlation, and stop at a missing or mismatched receipt.
+delivers: ["AC1", "AC2", "AC4", "AC5"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn27610-delegate-callers-run-identity"
+    statement: >-
+      A delegate caller attributes a receipt to a run only when the run id comes from the delegate's own typed envelope,
+      is a UUID, and the receipt on disk names that run and correlation.
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: a model-setup test delegation whose envelope carries a missing, malformed, path-like or non-UUID run id reads no receipt, and one whose receipt names another run or correlation id reads no receipt -- falsifier: uv run pytest tests/unit/nodes/test_delegate_run_identity_callers.py -q -k model_setup, red on the current handler_model_setup.py"
+      - id: "AC2"
+        statement: "AC2: the delegation ladder builds no receipt path from a missing, malformed or non-UUID run id, takes the id only from the last-line delegate envelope, and refuses a receipt that names another run -- falsifier: uv run pytest tests/unit/nodes/test_delegate_run_identity_callers.py -q -k ladder, red on the current run_ladder.py"
+      - id: "AC4"
+        statement: "AC4: a fake delegate whose output differs with and without --json shows every argv these callers build carries --json -- falsifier: uv run pytest tests/unit/nodes/test_delegate_run_identity_callers.py -q -k json"
+      - id: "AC5"
+        statement: "AC5: a regression test built from the recorded CLI output shapes fails on the unfixed source and passes on the fix, and the existing model-setup and ladder suites still pass -- falsifier: uv run pytest tests/unit/nodes/test_delegate_run_identity_callers.py benchmarks/delegation_ladder/tests -q"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn27610-run-identity"
+    description: >-
+      The run id is a UUID read from the last-line envelope and the receipt on disk names that run; the new tests fail at
+      the merge base, where the id is read from any JSON line and never compared.
+    source: "manual"
+    binds_ac: ["AC1", "AC2", "AC4", "AC5"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/test_delegate_run_identity_callers.py benchmarks/delegation_ladder/tests -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27610-integration-proof"
+    description: >-
+      On a lab host, at the pushed sha, the new tests, the ladder tests and the model-setup tests run through the lab work
+      unit (hosted CI holds no lab bus, so only the local Done gate runs this unbound check). It binds no acceptance
+      criterion; the Lab line carries the reading.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-27610 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/test_delegate_run_identity_callers.py benchmarks/delegation_ladder/tests tests/nodes/node_model_setup_effect -q --no-cov -p no:randomly"
+        cwd: "."
