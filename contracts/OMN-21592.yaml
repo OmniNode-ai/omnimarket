@@ -43,5 +43,5 @@ dod_evidence:
     execution_scope: "local_done_gate"
     checks:
       - check_type: "command"
-        check_value: "bash -c 'curl -s -m 10 \"$ONEX_RUNTIME_READY_URL\" | python3 -c \"import json,sys;print(json.dumps({\\\"target\\\":\\\"dev\\\",\\\"read_at\\\":\\\"2026-12-15T00:00:00Z\\\",\\\"ready\\\":json.load(sys.stdin)}))\" > /tmp/boot_hotload_req.json && uv run --frozen onex node node_boot_hotload_prove_running_compute --input /tmp/boot_hotload_req.json --output readings | grep -q W150'"
+        check_value: "bash -c 'curl -s -m 10 \"$ONEX_RUNTIME_READY_URL\" | python3 -c \"import json,sys;print(json.dumps({\\\"target\\\":\\\"dev\\\",\\\"read_at\\\":\\\"2026-12-15T00:00:00Z\\\",\\\"ready\\\":json.load(sys.stdin)}))\" > /tmp/boot_hotload_req.json && uv run --frozen onex node node_boot_hotload_prove_running_compute --input /tmp/boot_hotload_req.json | grep -q W150'"
         cwd: "."
