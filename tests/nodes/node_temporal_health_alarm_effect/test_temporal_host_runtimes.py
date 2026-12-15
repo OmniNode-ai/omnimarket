@@ -85,6 +85,16 @@ def test_server_store_is_under_the_durable_home_directory(tmp_path: Path) -> Non
 
 
 @pytest.mark.unit
+def test_server_listens_on_every_interface_so_lab_hosts_reach_it(
+    tmp_path: Path,
+) -> None:
+    """A server bound to loopback was unreachable from every other lab host and the launching host (OMN-27594)."""
+    argv = server.server_argv(server.server_settings(), tmp_path, tmp_path / "temporal")
+    assert argv[argv.index("--ip") + 1] == "0.0.0.0"
+    assert "--ui-ip" not in argv
+
+
+@pytest.mark.unit
 def test_probes_accept_the_unit_arguments(capsys: pytest.CaptureFixture[str]) -> None:
     unit_args = ["--omni-home", "/x", "--state-dir", "/y", "--probe"]
     assert server.main(unit_args) == 0
