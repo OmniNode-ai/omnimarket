@@ -88,7 +88,7 @@ async def _feed_loop(
     while True:
         try:
             result = await feed.handle(request)
-            if result.pr_merged_published or result.build_requested:
+            if result.pr_merged_published:
                 logging.getLogger(__name__).info("watcher feed: %s", result)
         except (OSError, ValueError) as exc:
             logging.getLogger(__name__).warning(
