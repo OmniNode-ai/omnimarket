@@ -339,6 +339,8 @@ def test_ladder_json_run_on_rung_passes_json_and_reads_the_verified_receipt(
     seen: list[list[str]] = []
 
     def run(argv: list[str], **_: Any) -> subprocess.CompletedProcess[str]:
+        if "delegate" not in argv:  # the driver's own ``git rev-parse``
+            return subprocess.CompletedProcess(argv, 0, "", "")
         seen.append(argv)
         return fake_delegate(argv, run_id=run_id, correlation_id=correlation_id)
 
@@ -373,6 +375,8 @@ def test_ladder_json_run_on_rung_with_a_foreign_receipt_is_no_answer(
     )
 
     def run(argv: list[str], **_: Any) -> subprocess.CompletedProcess[str]:
+        if "delegate" not in argv:  # the driver's own ``git rev-parse``
+            return subprocess.CompletedProcess(argv, 0, "", "")
         return fake_delegate(argv, run_id=run_id, correlation_id=correlation_id)
 
     monkeypatch.setattr(ladder.subprocess, "run", run)
