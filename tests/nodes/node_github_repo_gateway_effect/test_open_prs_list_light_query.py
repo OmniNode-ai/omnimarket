@@ -45,7 +45,9 @@ def test_read_open_prs_list_calls_fetch_open_pr_summaries() -> None:
     assert result.count == 1
 
 
-def test_fetch_open_pr_summaries_query_is_light() -> None:
+def test_fetch_open_pr_summaries_query_is_light(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     transport = GitHubHttpTransport(token="t")
     recorded_queries: list[str] = []
 
@@ -69,7 +71,7 @@ def test_fetch_open_pr_summaries_query_is_light() -> None:
             }
         }
 
-    transport._graphql = _fake_graphql  # type: ignore[method-assign]
+    monkeypatch.setattr(transport, "_graphql", _fake_graphql)
     result = transport.fetch_open_pr_summaries("o/r")
     assert len(recorded_queries) == 1
     query = recorded_queries[0]

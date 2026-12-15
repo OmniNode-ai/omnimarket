@@ -15,7 +15,6 @@ in infrastructure helpers).
 from __future__ import annotations
 
 import json
-import re
 import time
 import urllib.error
 import urllib.parse
@@ -24,6 +23,7 @@ from pathlib import Path
 from typing import Any
 
 from omnimarket.config.service_endpoints import GITHUB_GRAPHQL_URL, GITHUB_REST_URL
+from omnimarket.github_api_summary import OpenPrSummaryMixin, http_error_message
 from omnimarket.handlers.github_pr_graphql import (
     PR_GRAPHQL_QUERY,
     normalize_open_pr_rollup,
@@ -251,25 +251,6 @@ def rest_no_content(
         raise GitHubApiError(str(exc)) from exc
 
 
-_ERROR_TEXT_LIMIT = 300
-_HTML_TITLE = re.compile(r"<title[^>]*>(.*?)</title>", re.IGNORECASE | re.DOTALL)
-
-
-def _bounded_error_text(raw: str) -> str:
-    """Cut an error body to something a log line can carry.
-
-    A non-JSON body (GitHub's HTML 5xx page) is reduced to its ``<title>``;
-    anything else is truncated.
-    """
-    text = raw.strip()
-    if text[:1] in ("{", "["):
-        return text[:_ERROR_TEXT_LIMIT]
-    match = _HTML_TITLE.search(text)
-    if match:
-        return " ".join(match.group(1).split())[:_ERROR_TEXT_LIMIT]
-    return text[:_ERROR_TEXT_LIMIT]
-
-
 def graphql(
     query: str,
     variables: dict[str, object],
@@ -298,11 +279,7 @@ def graphql(
         with urllib.request.urlopen(req, timeout=_REQUEST_TIMEOUT) as resp:
             body = json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
-        detail = _bounded_error_text(exc.read().decode("utf-8", errors="replace"))
-        raise GitHubApiError(
-            f"HTTP {exc.code}: {detail}" if detail else str(exc),
-            status_code=exc.code,
-        ) from exc
+        raise GitHubApiError(http_error_message(exc), status_code=exc.code) from exc
     except (urllib.error.URLError, OSError, json.JSONDecodeError) as exc:
         raise GitHubApiError(str(exc)) from exc
     if body.get("errors"):
@@ -313,26 +290,7 @@ def graphql(
     return data
 
 
-OPEN_PR_SUMMARY_QUERY = """
-query($owner: String!, $name: String!, $after: String) {
-  repository(owner: $owner, name: $name) {
-    pullRequests(states: [OPEN], first: 50, after: $after) {
-      pageInfo { hasNextPage endCursor }
-      nodes {
-        number
-        title
-        isDraft
-        mergeStateStatus
-        reviewDecision
-        headRefName
-      }
-    }
-  }
-}
-"""
-
-
-class GitHubHttpTransport:
+class GitHubHttpTransport(OpenPrSummaryMixin):
     """Reusable GitHub HTTP client using GraphQL for PRs and REST for protection.
 
     The caller must pass a resolved bearer token. This class deliberately raises
@@ -411,24 +369,6 @@ class GitHubHttpTransport:
             cursor = page_info.get("endCursor")
 
         return all_prs
-
-    def fetch_open_pr_summaries(self, repo: str) -> list[dict[str, Any]]:
-        """Fetch the six fields of every open PR, 50 per page, with no nested data."""
-        owner, name = split_repo(repo)
-        summaries: list[dict[str, Any]] = []
-        cursor: str | None = None
-        while True:
-            variables: dict[str, object] = {"owner": owner, "name": name}
-            if cursor:
-                variables["after"] = cursor
-            data = self._graphql(OPEN_PR_SUMMARY_QUERY, variables)
-            pr_conn = (data.get("repository") or {}).get("pullRequests") or {}
-            summaries.extend(n for n in pr_conn.get("nodes") or [] if n)
-            page_info = pr_conn.get("pageInfo") or {}
-            if not page_info.get("hasNextPage"):
-                break
-            cursor = page_info.get("endCursor")
-        return summaries
 
     def fetch_open_prs_for_triage(self, repo: str) -> list[dict[str, Any]]:
         """Fetch open PR REST payloads augmented for deterministic triage.
