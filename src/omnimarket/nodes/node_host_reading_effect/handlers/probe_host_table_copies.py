@@ -37,18 +37,24 @@ from omnimarket.nodes.node_reading_compute.handlers.handler_reading_compute impo
 _PROBE = EnumHostProbe.HOST_TABLE_COPIES
 
 
-def _unknown(reason: str) -> ModelProbeReading:
+def _drill(drill: bool) -> str:
+    return "yes" if drill else "no"
+
+
+def _unknown(reason: str, drill: bool) -> ModelProbeReading:
     return ModelProbeReading(
         probe=_PROBE,
         verdict=EnumReadingVerdict.UNKNOWN,
         outcome=EnumReadingOutcome.SOURCE_UNREADABLE,
         reasons=(reason,),
+        cells={"drill": _drill(drill)},
     )
 
 
-def _cells(result: ModelHostTableDriftResult) -> dict[str, str]:
-    """The measured counts; names and counts only, never a copy's field value."""
+def _cells(result: ModelHostTableDriftResult, drill: bool) -> dict[str, str]:
+    """The measured counts and the drill cell the hourly overlay's source requires; never a copy's field value."""
     return {
+        "drill": _drill(drill),
         "copies": str(len(result.copies)),
         "hosts": str(result.hosts_compared),
         "differing_hosts": str(result.differing_hosts),
@@ -60,14 +66,16 @@ def read_host_table_copies(
     copies: ProtocolHostTableCopies,
     host: str,
     clock: Callable[[], datetime],
+    *,
+    drill: bool = False,
 ) -> ModelProbeReading:
     """Run the declared copies' drift read on ``host`` in probe mode and map its result."""
     try:
         overlay = copies.overlay()
     except NodeOverlayNotFoundError:
-        return _unknown("drift-overlay-not-found")
+        return _unknown("drift-overlay-not-found", drill)
     except NodeOverlayError:
-        return _unknown("drift-overlay-invalid")
+        return _unknown("drift-overlay-invalid", drill)
     handler = HandlerHostTableCopiesDrift(
         overlay=overlay,
         host=host,
@@ -82,14 +90,14 @@ def read_host_table_copies(
         )
     )
     if result.status == "failed":
-        return _unknown("drift-run-failed")
+        return _unknown("drift-run-failed", drill)
     if result.verdict is EnumReadingVerdict.UNKNOWN:
         return ModelProbeReading(
             probe=_PROBE,
             verdict=EnumReadingVerdict.UNKNOWN,
             outcome=EnumReadingOutcome.SOURCE_UNREADABLE,
             reasons=result.reasons,
-            cells={"copies": str(len(result.copies))},
+            cells={"copies": str(len(result.copies)), "drill": _drill(drill)},
         )
     reasons = list(result.reasons)
     if result.verdict is EnumReadingVerdict.NOT_WORKING:
@@ -105,5 +113,5 @@ def read_host_table_copies(
         verdict=result.verdict,
         outcome=EnumReadingOutcome.READ,
         reasons=tuple(reasons),
-        cells=_cells(result),
+        cells=_cells(result, drill),
     )

@@ -20,6 +20,7 @@ capabilities:
   side_effect_class: write
 dependencies:
   - "pydantic>=2.0"
+  - "pydantic-settings>=2.0.0"
 authors: ["OmniNode Platform Team"]
 license: "MIT"
 tags: ["effect", "lab", "ledger"]
