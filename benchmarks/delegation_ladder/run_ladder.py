@@ -66,6 +66,11 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Literal, Protocol
 
+from omnimarket.nodes.node_model_setup_effect.handlers.delegate_receipt import (
+    delegate_envelope,
+    verified_receipt,
+)
+
 HERE = Path(__file__).resolve().parent
 if str(HERE.parent.parent) not in sys.path:
     sys.path.insert(0, str(HERE.parent.parent))
@@ -93,10 +98,6 @@ from benchmarks.delegation_ladder.scorers import (  # noqa: E402
     score_unit_test_execution,
     sha256_of,
     split_answer,
-)
-from omnimarket.nodes.node_model_setup_effect.handlers.delegate_receipt import (  # noqa: E402
-    delegate_envelope,
-    verified_receipt,
 )
 
 BUNDLES = HERE / "bundles"
