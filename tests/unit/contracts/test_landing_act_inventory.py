@@ -119,3 +119,16 @@ def test_landing_act_inventory_recorded_counts_match_the_ticks() -> None:
     for row in _rows():
         expected = sum(performed.get(k, 0) for k in _recorded_kinds(row))
         assert row["recorded"] == expected, row["kind"]
+
+
+def test_the_escalation_rows_are_ported_with_the_escalation_plan_node() -> None:
+    """Falsifier (OMN-27686 AC3): a covered escalation row that is not ported with its node."""
+    ported = {str(r["kind"]): r["nodes"] for r in _rows() if r["status"] == "ported"}
+    for kind in (
+        "escalation_decide",
+        "escalation_triage",
+        "escalation_conflict",
+        "escalation_superseded",
+        "cause_refused",
+    ):
+        assert ported.get(kind) == ["node_pr_landing_escalation_plan_compute"], kind

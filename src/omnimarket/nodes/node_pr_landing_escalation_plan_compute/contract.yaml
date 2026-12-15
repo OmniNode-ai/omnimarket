@@ -1,0 +1,87 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+#
+# ONEX Node Contract
+# Node: NodePrLandingEscalationPlanCompute
+#
+# The escalation of one landing-controller tick as pure definition-B compute:
+#
+#   handle(ModelEscalationPlanRequest) -> ModelEscalationPlanResult
+#
+# A PR spent of its worker budget takes a stage: a conflict, triage or decide worker inside the worker bounds, or a
+# superseded close. This node plans the stage, delivers it as the row the tick records (spawned, head-moved,
+# not_superseded, moved, close_requested), and releases a cause parked on a result the controller refuses
+# (cause_not_shared). The blocked-green-head classes (absent, cancelled, unrequired contexts) are its fourth handler.
+# The worker start is the spawn node's and the close operation is the close node's. No clock (the tick's time is in
+# the request), no I/O, no model.
+name: "node_pr_landing_escalation_plan_compute"
+contract_name: "node_pr_landing_escalation_plan_compute"
+node_name: "node_pr_landing_escalation_plan_compute"
+lifecycle: experimental
+node_type: "COMPUTE_GENERIC"
+contract_version:
+  major: 0
+  minor: 1
+  patch: 0
+node_version:
+  major: 0
+  minor: 1
+  patch: 0
+description: >
+  Pure definition-B plan of one landing tick's escalation: the stage each spent PR takes inside the worker bounds, the
+  delivery rows of each planned stage, the release of a misparked cause, and the blocked-green-head classes.
+input_model:
+  name: "ModelEscalationPlanRequest"
+  module: "omnimarket.nodes.node_pr_landing_escalation_plan_compute.models.model_escalation_plan"
+  description: "The spent candidates of one tick, the pool's leases and bounds, and the clock."
+output_model:
+  name: "ModelEscalationPlanResult"
+  module: "omnimarket.nodes.node_pr_landing_escalation_plan_compute.models.model_escalation_plan"
+  description: "The stages planned, the pool's leases after them, the next lease id and the receipt summary."
+handler:
+  module: "omnimarket.nodes.node_pr_landing_escalation_plan_compute.handlers.handler_pr_landing_escalation_plan"
+  class: "HandlerPrLandingEscalationPlan"
+  input_model: "omnimarket.nodes.node_pr_landing_escalation_plan_compute.models.model_escalation_plan.ModelEscalationPlanRequest"
+handler_routing:
+  routing_strategy: "operation_match"
+  default_handler: "omnimarket.nodes.node_pr_landing_escalation_plan_compute.handlers.handler_pr_landing_escalation_plan:HandlerPrLandingEscalationPlan"
+  handlers:
+    - operation: "plan_escalation"
+      handler:
+        name: "HandlerPrLandingEscalationPlan"
+        module: "omnimarket.nodes.node_pr_landing_escalation_plan_compute.handlers.handler_pr_landing_escalation_plan"
+    - operation: "deliver_escalation"
+      handler:
+        name: "HandlerPrLandingEscalationDeliver"
+        module: "omnimarket.nodes.node_pr_landing_escalation_plan_compute.handlers.handler_pr_landing_escalation_plan"
+    - operation: "release_misparked_causes"
+      handler:
+        name: "HandlerPrLandingMisparkedRelease"
+        module: "omnimarket.nodes.node_pr_landing_escalation_plan_compute.handlers.handler_pr_landing_escalation_plan"
+    - operation: "classify_blocked_head"
+      handler:
+        name: "HandlerLandingBlockedHead"
+        module: "omnimarket.nodes.node_pr_landing_escalation_plan_compute.handlers.handler_landing_blocked_head"
+runtime_dispatch:
+  command_topic: "onex.cmd.omnimarket.pr-landing-escalation-plan-requested.v1"
+  terminal_events:
+    success: "onex.evt.omnimarket.pr-landing-escalation-plan-completed.v1"
+    failure: "onex.evt.omnimarket.pr-landing-escalation-plan-failed.v1"
+descriptor:
+  node_archetype: compute
+  purity: pure
+  idempotent: true
+  timeout_ms: 5000
+replay:
+  deterministic: true
+metadata:
+  description: "Escalation stages of one landing tick inside the worker bounds."
+  author: "OmniNode Team"
+  license: "MIT"
+  created: "2026-12-15"
+  tags:
+    - compute
+    - pr-landing
+    - landing-controller
+    - escalation
+    - pure
