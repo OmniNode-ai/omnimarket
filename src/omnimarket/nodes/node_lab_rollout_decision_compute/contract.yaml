@@ -1,0 +1,77 @@
+---
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# ONEX Node Contract - Lab Rollout Decision Compute (OMN-27589)
+#
+# Pure decision: handle(ModelLabRolloutDecisionRequest) -> ModelLabRolloutDecisionResult. The scheduled effect
+# node_lab_rollout_scheduled_effect reads the registry tags and the running images, asks this node, and applies the roll.
+name: node_lab_rollout_decision_compute
+contract_name: node_lab_rollout_decision_compute
+node_name: node_lab_rollout_decision_compute
+contract_version: {major: 0, minor: 1, patch: 0}
+node_version: {major: 0, minor: 1, patch: 0}
+node_type: compute
+lifecycle: experimental
+runtime_profiles: [main]
+
+description: >
+  Decides the lab rollout. Input: registry tags (YYYYMMDDTHHMMZ-sha8), the images the workloads run, now, the rollout
+  namespace and the maximum age (24 h). Output: the newest tag by build time, at most one roll {namespace, from, to},
+  and alarms for images over the maximum age or tags absent from the registry. No clock read, no state, no I/O.
+
+handler:
+  module: omnimarket.nodes.node_lab_rollout_decision_compute.handlers.handler_lab_rollout_decision
+  class: HandlerLabRolloutDecision
+  input_model: omnimarket.models.lab_rollout.model_lab_rollout_decision.ModelLabRolloutDecisionRequest
+
+handler_routing:
+  routing_strategy: payload_type_match
+  handlers:
+    - handler:
+        name: HandlerLabRolloutDecision
+        module: omnimarket.nodes.node_lab_rollout_decision_compute.handlers.handler_lab_rollout_decision
+      event_model: omnimarket.models.lab_rollout.model_lab_rollout_decision.ModelLabRolloutDecisionRequest
+      event_type: lab-rollout.decide
+
+input_model:
+  name: ModelLabRolloutDecisionRequest
+  module: omnimarket.models.lab_rollout.model_lab_rollout_decision
+  description: Registry tags, running images, now, namespace and maximum age.
+output_model:
+  name: ModelLabRolloutDecisionResult
+  module: omnimarket.models.lab_rollout.model_lab_rollout_decision
+  description: The newest tag, at most one roll and the alarms.
+
+descriptor:
+  node_archetype: compute
+  purity: pure
+  idempotent: true
+  timeout_ms: 1000
+
+input_subscriptions:
+  - topic: "onex.cmd.omnimarket.lab-rollout-decide.v1"
+    operation: "lab_rollout.decide"
+
+terminal_event: onex.evt.omnimarket.lab-rollout-decided.v1
+
+event_bus:
+  subscribe_topics:
+    - onex.cmd.omnimarket.lab-rollout-decide.v1
+  publish_topics:
+    - onex.evt.omnimarket.lab-rollout-decided.v1
+
+broker_acl_grants:
+  - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.lab-rollout-decide.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.lab-rollout-decide.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.lab-rollout-decided.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.lab-rollout-decided.v1, operation: DESCRIBE}
+
+metadata:
+  description: "Pure decision of the lab Kubernetes rollout"
+  author: "OmniNode Team"
+  license: MIT
+  created: "2026-12-15"
+  tags: [compute, rollout, lab, pure]
+  related_tickets: ["OMN-27589"]

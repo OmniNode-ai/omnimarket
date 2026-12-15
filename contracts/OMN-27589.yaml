@@ -1,0 +1,40 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-27589"
+title: "The lab Kubernetes namespace rolls to the newest registry tag on its own, with a check, a rollback and a staleness alarm"
+summary: >-
+  Adds a pure rollout decision node and a scheduled rollout effect node. The ticket's three written criteria concern the
+  k3s agent unit and the read-only kubectl in another repository, so this change binds none of them.
+delivers: []
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements: []
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn27589-rollout-nodes-tests"
+    description: >-
+      The decision node's cases (newest tag by build time, one roll from the oldest running tag, alarms for images over
+      24 h and tags absent from the registry) and the scheduled node's golden and error chains (roll, failed check, rollback,
+      unreadable registry, refused roll, unbound ports). Both test directories fail at the merge base, where neither node exists.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "uv run --frozen pytest tests/nodes/node_lab_rollout_decision_compute tests/nodes/node_lab_rollout_scheduled_effect -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27589-integration-proof"
+    description: >-
+      On a lab host, at the pushed sha, the two test directories run through the lab work unit. It binds no acceptance
+      criterion; the Lab line carries the reading.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-27589 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lab_rollout_decision_compute tests/nodes/node_lab_rollout_scheduled_effect -q --no-cov -p no:randomly"
+        cwd: "."
