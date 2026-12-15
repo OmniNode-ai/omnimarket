@@ -1,0 +1,49 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-27656"
+title: "The runner fleet canary names every offline runner with its cause, and a test pins that line"
+summary: >-
+  The runner-pool canary compute read an offline runner only as a count (online of registered). It now takes the
+  organization listing rows with their evidence text and names each offline runner on its pool's verdict with a cause:
+  missing_libpython, registration_token_expired, or cause_unreported when the evidence shows none. A token mint stays a
+  request to the operator.
+delivers: ["AC1", "AC2"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn27656-offline-runner-cause"
+    statement: >-
+      Every runner the listing reads offline appears on its pool's verdict with a cause, never a blank one.
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: the canary names every offline runner with its cause -- falsifier: uv run pytest on the canary test passes when a runner is listed offline with no cause"
+      - id: "AC2"
+        statement: "AC2: a canary check test written first is red at the merge base and green on the change -- falsifier: uv run pytest on the new test at the merge base passes"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn27656-offline-runner-cause"
+    description: >-
+      The new test file feeds offline listing rows with libpython, registration token and no evidence and reads each named
+      runner with its cause on the pool verdict; it fails at the merge base on the missing listing model import.
+    source: "manual"
+    binds_ac: ["AC1", "AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_runner_pool_canary_compute -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27656-integration-proof"
+    description: >-
+      On a lab host, at the pushed sha, the canary tests run through the lab work unit (hosted CI holds no lab bus, so only
+      the local Done gate runs this unbound check). It binds no acceptance criterion; the Lab line carries the reading.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-27656 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_runner_pool_canary_compute -q --no-cov -p no:randomly"
+        cwd: "."
