@@ -6,11 +6,16 @@ title: "The lab Kubernetes namespace rolls to the newest registry tag on its own
 summary: >-
   Adds a pure rollout decision node and a scheduled rollout effect node. The ticket's three written criteria concern the
   k3s agent unit and the read-only kubectl in another repository, so this change binds none of them.
-delivers: []
+delivers: ["AC4"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
-requirements: []
+requirements:
+  - id: "req-omn27589-ac4"
+    statement: "the rollout decision and the scheduled rollout run as nodes in omnimarket"
+    acceptance:
+      - id: "AC4"
+        statement: "AC4: the rollout decision node and the scheduled rollout node roll to the newest registry tag and raise a staleness alarm -- falsifier: uv run pytest tests/nodes/node_lab_rollout_decision_compute tests/nodes/node_lab_rollout_scheduled_effect tests/ci/test_lab_rollout_samples.py -q fails where the nodes are missing or the known-bad sample is not refused"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -23,6 +28,7 @@ dod_evidence:
       24 h and tags absent from the registry) and the scheduled node's golden and error chains (roll, failed check, rollback,
       unreadable registry, refused roll, unbound ports). Both test directories fail at the merge base, where neither node exists.
     source: "manual"
+    binds_ac: ["AC4"]
     execution_scope: "hosted_and_local"
     checks:
       - check_type: "command"
