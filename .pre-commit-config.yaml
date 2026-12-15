@@ -2786,10 +2786,11 @@ repos:
         name: mypy (type checking - strict)
         entry: >-
           bash -c 'seed="$(git rev-parse --git-common-dir)/onex-mypy-cache.tar";
-          [ -d .mypy_cache ] || [ ! -f "$seed" ] || tar -xf "$seed" 2>/dev/null || true;
-          uv run mypy src/omnimarket --show-error-codes --no-error-summary || exit $?;
-          [ -z "$(find "$seed" -mtime -1 2>/dev/null)" ] || exit 0;
-          tar -cf "$seed.$$" .mypy_cache && mv -f "$seed.$$" "$seed" || rm -f "$seed.$$"; exit 0'
+          if [ ! -d .mypy_cache ] && [ -f "$seed" ]; then tar -xf "$seed" 2>/dev/null; fi;
+          uv run mypy src/omnimarket --show-error-codes --no-error-summary; rc=$?;
+          if [ "$rc" -eq 0 ] && [ -z "$(find "$seed" -mtime -1 2>/dev/null)" ]; then
+          if tar -cf "$seed.$$" .mypy_cache; then mv -f "$seed.$$" "$seed"; else rm -f "$seed.$$"; fi; fi;
+          exit "$rc"'
         language: system
         types: [python]
         files: ^src/omnimarket/.*\.py$
