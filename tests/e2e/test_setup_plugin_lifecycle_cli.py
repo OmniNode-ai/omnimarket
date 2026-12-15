@@ -38,7 +38,7 @@ from pathlib import Path
 import click
 from pydantic import BaseModel
 BASE = {"id":"customer-base","api_version":1,"version":"1.0.0","enabled_by_default":False,"components":["customer-base"],"steps":[{"name":"customer-base","factory":"customer_plugin:Effect"}]}
-FEATURE = {"id":"customer-feature","api_version":1,"version":"1.0.0","enabled_by_default":False,"recommended":True,"requires":["customer-base"],"components":["customer-feature"],"commands":{"hello":"customer_plugin:hello"},"lifecycle":{"enable":"customer_plugin:enable","disable":"customer_plugin:disable","timeout_seconds":1},"steps":[{"name":"customer-feature","factory":"customer_plugin:Effect"}]}
+FEATURE = {"id":"customer-feature","api_version":1,"version":"1.0.0","enabled_by_default":False,"recommended":True,"requires":["customer-base"],"components":["customer-feature"],"commands":{"hello":"customer_plugin:hello"},"lifecycle":{"enable":"customer_plugin:enable","disable":"customer_plugin:disable","timeout_seconds":5},"steps":[{"name":"customer-feature","factory":"customer_plugin:Effect"}]}
 @click.command()
 def hello(): click.echo("customer command")
 def enable(onex_home):

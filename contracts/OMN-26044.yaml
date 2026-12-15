@@ -178,3 +178,10 @@ dod_evidence:
       - check_type: command
         check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26044-nobrowser --kind test -- uv run --frozen pytest tests/nodes/node_onex_sign_in_effect/test_no_browser_login_flag_omn26044.py -q --no-cov
         cwd: .
+  - id: dod-omn26044-plugin-lifecycle-worker-startup
+    description: "The plugin lifecycle e2e gives its worker five seconds, not one, so a loaded runner's Python startup no longer times out the enable; the slow case (a ten second sleep) still reads a timeout. Binds no acceptance criterion."
+    source: manual
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/e2e/test_setup_plugin_lifecycle_cli.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
