@@ -71,6 +71,10 @@ steps:
     node: node_fixer_dispatcher
     command_topic: onex.cmd.omnimarket.fixer-dispatch-start.v1
     role: routes a red, conflicted or behind pull request to its fixer
+  - id: worker_spawn
+    node: node_pr_landing_worker_lease_effect
+    command_topic: onex.cmd.omnimarket.pr-landing-worker-lease-requested.v1
+    role: replaces the controller's dispatch_worker and companion_rebuild steps (spawn_worker, _spawn_lease, preflight_resume); refuses a deferred, claim-refused or head-moved start, writes the brief and the lease through the lease store and starts the worker detached on a pool host; the companion rebuild request and its acknowledgement as a typed operation
   - id: write
     node: node_pr_landing_github_effect
     command_topic: onex.cmd.omnimarket.pr-landing-github-requested.v1
@@ -99,9 +103,9 @@ steps:
     command_topic: onex.cmd.omnimarket.pr-landing-tick-compare-requested.v1
     role: runs the chain for one tick and emits the compared or failed event
 to_build:
-  - id: worker_lease
-    node: node_pr_landing_worker_lease_effect
-    what: spawn, probe, kill and revoke detached fix workers under leases keyed repo#pr
+  - id: worker_lease_kill
+    host_node: node_pr_landing_worker_lease_effect
+    what: probe, kill and revoke detached fix workers under leases keyed repo#pr (the spawn half is the worker_spawn step)
   - id: escalation_plan
     node: node_pr_landing_escalation_plan_compute
     what: the escalation and park plan and its delivery

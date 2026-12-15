@@ -1,0 +1,79 @@
+---
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# ONEX Node Contract - PR landing worker lease effect, spawn half (OMN-27680)
+name: node_pr_landing_worker_lease_effect
+contract_version: {major: 1, minor: 0, patch: 0}
+node_type: EFFECT_GENERIC
+node_version: {major: 1, minor: 0, patch: 0}
+
+description: >
+  The landing pass's detached worker start and companion rebuild request. A dispatch_worker action is refused in the
+  landing controller's order (deferred, claim refused, head moved: a worker never starts on a head GitHub no longer
+  holds); otherwise the node writes the worker's brief and the lease through the lease store port and starts the
+  worker detached on a pool host through the starter port, over node_landing_worker_engine_compute's engine choice and
+  node_lease_receipt_reducer's lease table. A companion_rebuild action delivers the producer request and records its
+  acknowledgement through the store. Each action answers one row whose kind and outcome are the controller's own
+  (spawned, spawn-failed, head-moved, claim-refused, deferred; delivered, failed). Lease and acknowledgement state
+  live in the store, never in a file on one host. Probe, kill and revoke are the node's other half and not here.
+
+input_model:
+  name: ModelWorkerLeaseRequest
+  module: omnimarket.nodes.node_pr_landing_worker_lease_effect.models.model_worker_lease
+
+output_model:
+  name: ModelWorkerLeaseResult
+  module: omnimarket.nodes.node_pr_landing_worker_lease_effect.models.model_worker_lease
+
+handler:
+  module: omnimarket.nodes.node_pr_landing_worker_lease_effect.handlers.handler_worker_lease
+  class: HandlerWorkerLease
+  input_model: omnimarket.nodes.node_pr_landing_worker_lease_effect.models.model_worker_lease.ModelWorkerLeaseRequest
+
+handler_routing:
+  routing_strategy: operation_match
+  handlers:
+    - operation: dispatch_worker
+      handler:
+        name: HandlerWorkerLease
+        module: omnimarket.nodes.node_pr_landing_worker_lease_effect.handlers.handler_worker_lease
+    - operation: companion_rebuild
+      handler:
+        name: HandlerWorkerLease
+        module: omnimarket.nodes.node_pr_landing_worker_lease_effect.handlers.handler_worker_lease
+
+descriptor:
+  node_archetype: effect
+  purity: impure
+  idempotent: false
+  timeout_ms: 120000
+  runtime_profiles:
+    - effects
+
+broker_acl_grants:
+  - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.pr-landing-worker-lease-requested.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.pr-landing-worker-lease-requested.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.pr-landing-worker-lease-completed.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.pr-landing-worker-lease-completed.v1, operation: DESCRIBE}
+
+terminal_event: onex.evt.omnimarket.pr-landing-worker-lease-completed.v1
+
+event_bus:
+  subscribe_topics:
+    - onex.cmd.omnimarket.pr-landing-worker-lease-requested.v1
+  publish_topics:
+    - onex.evt.omnimarket.pr-landing-worker-lease-completed.v1
+
+runtime_dispatch:
+  command_topic: onex.cmd.omnimarket.pr-landing-worker-lease-requested.v1
+
+externally_consumed_topics:
+  - onex.evt.omnimarket.pr-landing-worker-lease-completed.v1
+
+dod_evidence:
+  PYTEST:
+    description: "worker lease spawn rows match the recorded controller rows in kind and outcome"
+    command: "uv run --frozen pytest -q --no-cov -p no:randomly -k spawn tests/unit/pr_landing/test_worker_lease_spawn.py"
+    pass_criteria: "all tests pass"

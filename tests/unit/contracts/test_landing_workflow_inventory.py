@@ -178,3 +178,18 @@ def test_every_recorded_tick_replays_equal_through_the_workflow(path: Path) -> N
         f"{path.name} diverges on {[d.subject for d in result.divergences]}"
     )
     assert all(e.writes_performed == 0 for _, e in publisher.published)
+
+
+def test_the_worker_spawn_step_replaces_the_controller_dispatch_and_rebuild_steps() -> (
+    None
+):
+    """OMN-27680: the lease effect is a step with the command topic its own contract declares."""
+    steps = {s["id"]: s for s in _workflow()["steps"]}  # type: ignore[attr-defined]
+    step = steps["worker_spawn"]
+    assert step["node"] == "node_pr_landing_worker_lease_effect"
+    assert (
+        step["command_topic"]
+        == "onex.cmd.omnimarket.pr-landing-worker-lease-requested.v1"
+    )
+    assert "dispatch_worker" in step["role"]
+    assert "companion_rebuild" in step["role"]
