@@ -7671,6 +7671,7 @@ class DockerScreen(_TabbedScreen[None]):
             None: ("docker_engine_ok", "success"),
             "docker_unavailable": ("docker_engine_off", "warning"),
             "docker_permission": ("docker_engine_denied", "warning"),
+            "docker_missing": ("docker_engine_missing", "warning"),
         }.get(problem, ("", ""))
         engine = self.query_one("#docker-engine", Static)
         engine.display = bool(key)
@@ -13305,6 +13306,8 @@ class OnexTui(ToastApp):
             problem = engine_problem(code, err or out)
         if problem in ("permission", "unavailable"):
             self.docker_problem = f"docker_{problem}"
+            if problem == "unavailable" and report.get("docker") == "missing":
+                self.docker_problem = "docker_missing"  # OMN-26689 AC2: its own cause
         elif code or problem or not isinstance(found, list):
             self.docker_problem = "docker_unreadable"
 

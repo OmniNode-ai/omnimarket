@@ -778,6 +778,7 @@ words:
   docker_use_redpanda: "events"
   docker_engine_ok: "● Docker is running"
   docker_engine_off: "○ Docker isn't running"
+  docker_engine_missing: "○ Docker isn't installed"
   docker_engine_denied: "✗ Docker refused access"
   docker_last_start: "Last start"
   docker_last_none: "None yet in this session."
