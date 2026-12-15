@@ -45,16 +45,10 @@ REVIEW_TASK_TYPE = "review"
 class HandlerDelegationReviewInference(ModelInferenceAdapter):
     """A ``HandlerDelegateSkill(task_type="review")`` call per route key."""
 
-    def __init__(self, handler: HandlerDelegateSkill | None = None) -> None:
+    def __init__(self, handler: HandlerDelegateSkill) -> None:
         self._handler = handler
 
     def _resolve_handler(self) -> HandlerDelegateSkill:
-        if self._handler is None:
-            from omnimarket.nodes.node_delegate_skill_orchestrator.handlers.handler_delegate_skill import (
-                HandlerDelegateSkill,
-            )
-
-            self._handler = HandlerDelegateSkill()
         return self._handler
 
     async def infer(
