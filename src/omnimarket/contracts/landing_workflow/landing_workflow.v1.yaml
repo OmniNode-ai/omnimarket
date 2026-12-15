@@ -76,6 +76,10 @@ steps:
     command_topic: onex.cmd.omnimarket.pr-landing-github-requested.v1
     role: the only GitHub write (merge pinned to the head, rerun, update-branch, arm, disarm)
     writer: GithubEffectTickWriter of node_pr_landing_tick_orchestrator (merge is arm or enqueue at the head; other action kinds are refused as not a GitHub write; an action outside the cutover repository is refused; the PR node id and the head's failed run ids are read from the tick facts, pr_node_id and failed_run_ids of each PR, which the snapshot step fills)
+  - id: lab_prover
+    node: node_pr_landing_lab_prover_effect
+    command_topic: onex.cmd.omnimarket.pr-landing-lab-prover-requested.v1
+    role: replaces the controller's lab step (OMN-27689); starts, probes and reaps the per-repository lab prover, the proof recorded through node_lab_proof_record_compute and judged by node_lab_proof_judge_compute; its state travels in the request and result, held in the store
   - id: superseded_sweep
     node: node_superseded_run_cancel_effect
     command_topic: onex.cmd.omnimarket.superseded-run-sweep-requested.v1

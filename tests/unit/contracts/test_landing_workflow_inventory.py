@@ -178,3 +178,19 @@ def test_every_recorded_tick_replays_equal_through_the_workflow(path: Path) -> N
         f"{path.name} diverges on {[d.subject for d in result.divergences]}"
     )
     assert all(e.writes_performed == 0 for _, e in publisher.published)
+
+
+def test_the_lab_prover_step_replaces_the_controller_lab_step_with_its_own_topic() -> (
+    None
+):
+    """OMN-27689: a step names the lab prover node and the command topic its own contract declares."""
+    steps = {s["id"]: s for s in _workflow()["steps"]}
+    assert "lab_prover" in steps, "the landing workflow has no lab prover step"
+    step = steps["lab_prover"]
+    assert step["node"] == "node_pr_landing_lab_prover_effect"
+    assert (
+        step["command_topic"]
+        == "onex.cmd.omnimarket.pr-landing-lab-prover-requested.v1"
+    )
+    contract = (NODES / step["node"] / "contract.yaml").read_text(encoding="utf-8")
+    assert step["command_topic"] in contract

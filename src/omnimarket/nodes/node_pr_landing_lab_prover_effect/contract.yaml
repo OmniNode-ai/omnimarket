@@ -1,0 +1,74 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+#
+# ONEX Node Contract
+# Node: NodePrLandingLabProverEffect
+#
+# The landing pass's lab step as one effect node:
+#
+#   handle(ModelLandingLabProverRequest) -> ModelLandingLabProverResult
+#
+# Each tick it probes every per-repository lab prover lease (kill past its deadline plus grace, reap and
+# record a finished prover's result) and starts one prover for each lab repository that has no lease, over
+# the green runtime pull requests held back by the lab gate alone. The lease is written before the spawn.
+# The proof record and the verdict judge stay with node_lab_proof_record_compute and
+# node_lab_proof_judge_compute. The state (leases, FAIL verdicts, PASS memory, backoff) is passed in and
+# returned; the caller keeps it in the settings store or the database, never in a file on one host.
+name: "node_pr_landing_lab_prover_effect"
+contract_name: "node_pr_landing_lab_prover_effect"
+node_name: "node_pr_landing_lab_prover_effect"
+lifecycle: experimental
+node_type: "EFFECT_GENERIC"
+contract_version:
+  major: 0
+  minor: 1
+  patch: 0
+node_version:
+  major: 0
+  minor: 1
+  patch: 0
+description: >
+  Starts, probes and reaps the per-repository lab prover of the landing pass over
+  an injected port, and records each prover's result in the lab state it returns.
+input_model:
+  name: "ModelLandingLabProverRequest"
+  module: "omnimarket.nodes.node_pr_landing_lab_prover_effect.models.model_landing_lab_prover"
+  description: "The lab state, the tick's pull requests, the prefix, the merge queue and the clock."
+output_model:
+  name: "ModelLandingLabProverResult"
+  module: "omnimarket.nodes.node_pr_landing_lab_prover_effect.models.model_landing_lab_prover"
+  description: "The lab_spawn, lab_release and lab_kill rows, the next lab state and the repositories with a live prover."
+handler:
+  module: "omnimarket.nodes.node_pr_landing_lab_prover_effect.handlers.handler_pr_landing_lab_prover"
+  class: "HandlerPrLandingLabProver"
+  input_model: "omnimarket.nodes.node_pr_landing_lab_prover_effect.models.model_landing_lab_prover.ModelLandingLabProverRequest"
+  output_model: "omnimarket.nodes.node_pr_landing_lab_prover_effect.models.model_landing_lab_prover.ModelLandingLabProverResult"
+handler_routing:
+  routing_strategy: "operation_match"
+  default_handler: "omnimarket.nodes.node_pr_landing_lab_prover_effect.handlers.handler_pr_landing_lab_prover:HandlerPrLandingLabProver"
+  handlers:
+    - operation: "step_lab_prover"
+      handler:
+        name: "HandlerPrLandingLabProver"
+        module: "omnimarket.nodes.node_pr_landing_lab_prover_effect.handlers.handler_pr_landing_lab_prover"
+# A step of the landing workflow; no caller publishes the command until the tick cutover.
+runtime_dispatch:
+  command_topic: "onex.cmd.omnimarket.pr-landing-lab-prover-requested.v1"
+  terminal_events:
+    success: "onex.evt.omnimarket.pr-landing-lab-prover-completed.v1"
+    failure: "onex.evt.omnimarket.pr-landing-lab-prover-failed.v1"
+descriptor:
+  node_archetype: effect
+  purity: effectful
+  idempotent: false
+  timeout_ms: 30000
+metadata:
+  description: "Lab prover start, probe and reap of the landing pass."
+  author: "OmniNode Team"
+  license: "MIT"
+  created: "2026-12-15"
+  tags:
+    - effect
+    - pr-landing
+    - landing-controller
+    - lab-prover
