@@ -117,13 +117,23 @@ def test_every_dependency_is_pinned_exactly() -> None:
     # plugin (omniclaude #3374).
     assert "omninode-claude==0.28.1" in dependencies
     # Amended 2026-12-09 (OMN-25070): omnibase-core 0.47.91, the release that frees `onex uninstall`.
-    assert "omnibase-core==0.47.91" in dependencies
+    # Amended 2026-12-15 (OMN-26992): omnibase-core 0.47.93, the core omnibase-infra 0.38.105 locks.
+    assert "omnibase-core==0.47.93" in dependencies
     # Amended 2026-12-09 (OMN-25070, onex 0.0.4): the latest omnibase-infra and
     # omninode-memory releases on PyPI, and the 0.0.4 version.
-    assert "omnibase-infra==0.38.98" in dependencies
+    # Amended 2026-12-10 (OMN-25070, onex 0.0.5): omnibase-infra 0.38.99, the
+    # latest on PyPI, and the 0.0.5 version.
+    # Amended 2026-12-12 (OMN-27064): omnibase-infra 0.38.102, the first release
+    # that vendors the delegation 0009b and inference-response 0000z migrations.
+    # Amended 2026-12-15 (OMN-26992): omnibase-infra 0.38.105, the
+    # first release that vendors the tenant credentials key slot migration 0011,
+    # and omninode-memory 0.18.20, which locks the same core.
+    assert "omnibase-infra==0.38.105" in dependencies
     assert "omnibase-spi==0.23.16" in dependencies
-    assert "omninode-memory==0.18.19" in dependencies
-    assert _project()["version"] == "0.0.4"
+    assert "omninode-memory==0.18.20" in dependencies
+    # Amended 2026-12-15 (OMN-27629 AC10, operator): the next onex release is 0.0.5;
+    # the unreleased bump after it merges back in, so PyPI moves 0.0.4 to 0.0.5.
+    assert _project()["version"] == "0.0.5"
     requirements = [Requirement(str(item)) for item in dependencies]
     assert {r.name for r in requirements} == PINNED_DISTRIBUTIONS
     for requirement in requirements:
@@ -454,3 +464,52 @@ def test_the_omnimarket_pin_carries_the_onex_004_code() -> None:
     assert len(spec) == 1, spec
     assert spec[0].operator == "==", spec
     assert Version(spec[0].version) >= ONEX_004_CODE_RELEASE, spec[0].version
+
+
+# Amended 2026-12-10 (OMN-25070, onex 0.0.5): omnimarket 0.4.345 is the first
+# release carrying omnimarket#7588 (uninstall and installer review notes);
+# 0.4.344 does not. An onex
+# 0.0.5 that pins an older omnimarket installs the 0.0.4 code under the 0.0.5 name.
+ONEX_005_CODE_RELEASE = Version("0.4.345")
+
+
+@pytest.mark.unit
+def test_the_omnimarket_pin_carries_the_onex_005_code() -> None:
+    pins = {Requirement(r).name: Requirement(r) for r in _project()["dependencies"]}
+    spec = list(pins["omnimarket"].specifier)
+    assert len(spec) == 1, spec
+    assert spec[0].operator == "==", spec
+    assert Version(spec[0].version) >= ONEX_005_CODE_RELEASE, spec[0].version
+
+
+# Amended 2026-12-12 (OMN-27282, onex 0.0.5): the sign-in setting that lets local
+# commands run with no person session lives in the sign-in node contract. It was
+# added by omnimarket#7617 (merged 2026-12-12); 0.4.348 is the first release tag
+# carrying it. A customer install pinned to an older omnimarket still refuses every
+# command until a person signs in. The release is a constant, as for the codes
+# above, because a hosted checkout holds no release tags to derive it from.
+SIGN_IN_CONTRACT = (
+    REPO_ROOT
+    / "src"
+    / "omnimarket"
+    / "nodes"
+    / "node_onex_sign_in_effect"
+    / "contract.yaml"
+)
+SIGN_IN_SETTING_RELEASE = Version("0.4.348")
+
+
+@pytest.mark.unit
+def test_the_omnimarket_pin_carries_the_sign_in_setting() -> None:
+    contract = yaml.safe_load(SIGN_IN_CONTRACT.read_text(encoding="utf-8"))
+    sign_in = contract["config"]["sign_in"]
+    setting = next(key for key in sign_in if key.startswith("require_cloud_sign_in"))
+
+    pins = {Requirement(r).name: Requirement(r) for r in _project()["dependencies"]}
+    spec = list(pins["omnimarket"].specifier)
+    assert len(spec) == 1, spec
+    assert spec[0].operator == "==", spec
+    assert Version(spec[0].version) >= SIGN_IN_SETTING_RELEASE, (
+        f"omnimarket=={spec[0].version} predates {setting}, first released in "
+        f"{SIGN_IN_SETTING_RELEASE}"
+    )

@@ -4,7 +4,6 @@
 
 from __future__ import annotations
 
-import importlib.util
 import json
 import logging
 import os
@@ -15,31 +14,25 @@ import sys
 from collections.abc import Iterator
 from pathlib import Path
 from threading import Thread
-from types import ModuleType
 from urllib.request import Request, urlopen
 
 import pytest
 import yaml
 
-pytestmark = pytest.mark.unit
-SCRIPTS = Path(__file__).resolve().parents[1] / "scripts/ci/install_canary"
-HINT = (
-    "uv tool install --with 'omnibase-infra>=0.38.4' "
-    "--with 'omnimarket>=0.4.205' 'omnibase-core>=0.46.8'"
+from omnimarket.nodes.node_onex_install_canary_effect import (
+    runtime_canary_stub_model as stub,
+)
+from omnimarket.nodes.node_onex_install_canary_effect import (
+    runtime_onex_install_canary as runtime,
+)
+from omnimarket.nodes.node_onex_install_canary_effect.handlers import (
+    canary_stages as canary,
 )
 
-
-def load_script(name: str) -> ModuleType:
-    spec = importlib.util.spec_from_file_location(name, SCRIPTS / f"{name}.py")
-    assert spec is not None
-    assert spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-canary = load_script("run_install_canary")
-stub = load_script("stub_openai_server")
+pytestmark = pytest.mark.unit
+# The public line since omniclaude v0.28.0 (OMN-25070): one package, which
+# ships the onex command and pins the three distributions delegation needs.
+HINT = "uv tool install --python 3.12 --no-build 'omninode-onex>=0.0.2'"
 
 
 @pytest.fixture
@@ -57,7 +50,7 @@ def marketplace() -> dict[str, object]:
                     "onex_cli": {
                         "package": "omnibase-infra",
                         "min_version": "0.38.4",
-                        "console_script_package": "omnibase-core",
+                        "console_script_package": "omninode-onex",
                         "console_script_min_version": "0.46.8",
                         "node_package": "omnimarket",
                         "node_package_min_version": "0.4.205",
@@ -89,21 +82,53 @@ def test_missing_hint(value: dict[str, object]) -> None:
         canary.extract_install_hint(value)
 
 
-def test_plant_changes_only_core() -> None:
-    assert canary.plant_bad_pin(HINT) == HINT.replace("core>=0.46.8", "core>=999.0.0")
+def test_plant_changes_only_the_onex_floor() -> None:
+    assert canary.plant_bad_pin(HINT) == HINT.replace(
+        "omninode-onex>=0.0.2", "omninode-onex>=999.0.0"
+    )
 
 
 @pytest.mark.parametrize(
     "hint",
     [
-        "uv tool install omnibase-core",
-        "uv tool install 'other-omnibase-core>=0.46.8'",
-        "uv tool install 'omnibase-core>=999.0.0'",
+        "uv tool install omninode-onex",
+        "uv tool install 'other-omninode-onex>=0.0.2'",
+        "uv tool install 'omninode-onex>=999.0.0'",
     ],
 )
 def test_plant_cannot_silently_noop(hint: str) -> None:
     with pytest.raises(canary.CanaryError, match="plant_bad_pin"):
         canary.plant_bad_pin(hint)
+
+
+def test_stored_test_sign_in_loads_as_a_valid_session(tmp_path: Path) -> None:
+    """The canary's stored sign-in is one the sign-in store reads back as valid.
+
+    main() hands STORE_TEST_SIGN_IN to the installed onex's Python, so the
+    stage tests never run it. Run it here, in this repository's own Python, so a
+    renamed module, class or field breaks this test before it breaks a night.
+    """
+    from omnimarket.nodes.node_onex_sign_in_effect.handlers.sign_in_environments import (
+        load_sign_in_environments,
+    )
+    from omnimarket.nodes.node_onex_sign_in_effect.handlers.sign_in_session_store import (
+        StoreSignInSession,
+    )
+
+    onex_home = tmp_path / ".onex"
+    done = subprocess.run(
+        [sys.executable, "-c", canary.STORE_TEST_SIGN_IN, str(onex_home)],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=120,
+    )
+    assert done.returncode == 0, done.stdout + done.stderr
+    default, _ = load_sign_in_environments()
+    session = StoreSignInSession(onex_home=onex_home).load(default)
+    assert session is not None
+    assert session.email == "canary@example.test"
+    assert session.access_token.get_secret_value() == "canary-access"
 
 
 def test_build_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -266,6 +291,7 @@ def test_main_stages(
     summary_path = tmp_path / "summary.json"
     work = tmp_path / "work"
     commands: list[list[str]] = []
+    signed_in: list[str] = []
 
     def fake_command(
         command: list[str], env: dict[str, str], cwd: Path, timeout: int
@@ -286,6 +312,16 @@ def test_main_stages(
             binary = home / ".local/bin/onex"
             binary.parent.mkdir(parents=True)
             binary.touch()
+            python = canary.tool_python(home)
+            python.parent.mkdir(parents=True)
+            python.touch()
+        elif command[1:3] == ["-c", canary.STORE_TEST_SIGN_IN]:
+            # The stored sign-in is written by the installed onex's own Python,
+            # into this HOME's ~/.onex, before any command that needs it.
+            assert command[0] == str(canary.tool_python(Path(env["HOME"])))
+            assert command[3] == str(Path(env["HOME"]) / ".onex")
+            assert timeout == 120
+            signed_in.append(command[3])
         elif command[1] == "delegate":
             assert command[:4] == [
                 "onex",
@@ -306,6 +342,9 @@ def test_main_stages(
             write_artifacts(
                 cwd, int((work / "stub-port").read_text()), state_root=state_root
             )
+        if command[1:3] == ["local", "init"]:
+            # onex 0.0.4 refuses every command but --version signed out.
+            assert signed_in, "local init ran before the test sign-in"
         return "tenant_id: canary\n"
 
     monkeypatch.setattr(canary, "run_command", fake_command)
@@ -321,7 +360,7 @@ def test_main_stages(
     if fail_install:
         argv.append("--plant-bad-pin")
     monkeypatch.setattr(sys, "argv", argv)
-    assert canary.main() == int(fail_install)
+    assert runtime.main() == int(fail_install)
     summary = json.loads(summary_path.read_text())
     assert summary["plant_bad_pin"] is fail_install
     assert summary["hint"] == (canary.plant_bad_pin(HINT) if fail_install else HINT)
@@ -332,6 +371,7 @@ def test_main_stages(
         else [
             "install",
             "version",
+            "sign_in",
             "local_init",
             "stub_start",
             "overrides",
@@ -340,7 +380,7 @@ def test_main_stages(
         ]
     )
     assert [entry["stage"] for entry in summary["stages"]] == expected
-    assert len(commands) == (1 if fail_install else 4)
+    assert len(commands) == (1 if fail_install else 5)
     assert summary["stages"][-1]["status"] == ("failed" if fail_install else "passed")
 
 
@@ -367,22 +407,43 @@ WORKFLOW = (
 )
 
 
-def test_workflow_covers_intel_macos_from_source() -> None:
-    """Intel macOS installs from source; the canary must follow that recipe."""
+def test_workflow_runs_supported_platforms_from_wheels() -> None:
+    """Apple Silicon macOS and Linux x86_64, both from wheels (OMN-25070).
+
+    Intel macOS is not supported (amendments of 2026-11-18 and 2026-11-19), and
+    the public line's --no-build cannot pass there: cryptography publishes no
+    macOS x86_64 wheel. A from-source recipe would test a path customers are
+    told not to take.
+    """
     text = WORKFLOW.read_text()
     workflow = yaml.safe_load(text)
     matrix = workflow["jobs"]["canary"]["strategy"]["matrix"]
-    assert "macos-15-intel" in matrix["os"]
-    assert "ubuntu-latest" in matrix["os"]
-    assert "macos-latest" in matrix["os"]
-    assert "brew install openssl@3 rust" in text
-    assert "OPENSSL_DIR" in text
-    assert "--pass-env OPENSSL_DIR" in text
-    # The recipe steps run on the Intel leg only.
-    steps = workflow["jobs"]["canary"]["steps"]
-    recipe = [s for s in steps if "brew install" in s.get("run", "")]
-    assert len(recipe) == 1
-    assert "macos-15-intel" in recipe[0]["if"]
+    assert matrix["os"] == ["ubuntu-latest", "macos-latest"]
+    assert "macos-15-intel" not in text
+    assert "brew install" not in text
+    assert "OPENSSL_DIR" not in text
+
+
+@pytest.mark.parametrize("job_id", ["canary", "planted-bad-pin-selftest"])
+def test_workflow_reads_the_one_package_line(job_id: str) -> None:
+    """The marketplace checkout is an omniclaude release with the one-package line.
+
+    omniclaude v0.27.0's line installs omnibase-core as the tool, which declares
+    no onex since omnibase_core#2354, so every night failed with "onex missing
+    from fresh HOME/.local/bin". v0.28.0 is the first release naming
+    omninode-onex.
+    """
+    workflow = yaml.safe_load(WORKFLOW.read_text())
+    steps = workflow["jobs"][job_id]["steps"]
+    checkout = next(
+        s
+        for s in steps
+        if s.get("with", {}).get("repository") == "OmniNode-ai/omniclaude"
+    )
+    ref = checkout["with"]["ref"]
+    match = re.fullmatch(r"v(\d+)\.(\d+)\.(\d+)", ref)
+    assert match, ref
+    assert tuple(int(part) for part in match.groups()) >= (0, 28, 0), ref
 
 
 @pytest.mark.parametrize("job_id", ["canary", "planted-bad-pin-selftest"])
@@ -402,7 +463,9 @@ def test_workflow_install_uses_setup_uv_python(
         s for s in steps if s.get("uses", "").startswith("astral-sh/setup-uv@")
     )
     assert setup["with"]["python-version"] == "3.12"
-    run = next(s["run"] for s in steps if "run_install_canary.py" in s.get("run", ""))
+    run = next(
+        s["run"] for s in steps if "node_onex_install_canary_effect" in s.get("run", "")
+    )
     passthrough = re.findall(r"--pass-env\s+(UV_\w+)", run)
     python = str(Path(sys.executable).resolve())
     python_dir = str(tmp_path / "managed-python")
@@ -442,3 +505,27 @@ def test_stub_bind_does_no_name_lookup(monkeypatch: pytest.MonkeyPatch) -> None:
         assert server.server_port > 0
     finally:
         server.server_close()
+
+
+def test_canary_imports_only_the_standard_library() -> None:
+    """The workflow runs the node with the runner's plain python3 and nothing installed.
+
+    A third-party import added to the handler or runtime module would make the
+    canary fail on every runner before installing anything.
+    """
+    src = Path(__file__).resolve().parents[1] / "src"
+    probe = (
+        "import sys; sys.path.insert(0, sys.argv[1]); "
+        "import omnimarket.nodes.node_onex_install_canary_effect.runtime_onex_install_canary; "
+        "print(sorted({m.split('.')[0] for m in sys.modules} - set(sys.stdlib_module_names) "
+        "- {'omnimarket', '__main__'}))"
+    )
+    done = subprocess.run(
+        [sys.executable, "-I", "-c", probe, str(src)],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+    )
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert done.stdout.strip() == "[]", done.stdout

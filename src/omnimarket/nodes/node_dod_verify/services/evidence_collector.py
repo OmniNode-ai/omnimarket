@@ -2436,6 +2436,9 @@ def _roots_text(roots: tuple[Path, ...]) -> str:
     return " or ".join(str(root) for root in roots)
 
 
+_CLONE_MISSING_MARKER = "cwd cannot resolve the contract's product clone"
+
+
 class EvidenceCollector:
     """Loads a ticket contract and runs dod_evidence checks.
 
@@ -3839,6 +3842,11 @@ class EvidenceCollector:
             if isinstance(item, dict):
                 results.extend(self._live_pr_checks_for_item(item, ticket_id, path))
             results = self._apply_must_fail_control(item, ticket_id, path, results)
+            cleared = self._clear_clone_missing_from_receipt(
+                item, ticket_id, results, execution_audience
+            )
+            if cleared is not None:
+                return cleared
             return self._demote_non_probative(item, results)
         except Exception as exc:
             item_id = item.get("id") if isinstance(item, dict) else None
@@ -3861,6 +3869,53 @@ class EvidenceCollector:
                     ),
                 )
             ]
+
+    def _clear_clone_missing_from_receipt(
+        self,
+        item: Any,
+        ticket_id: str,
+        results: list[ModelEvidenceCheckResult],
+        execution_audience: EnumDodVerifyExecutionAudience,
+    ) -> list[ModelEvidenceCheckResult] | None:
+        """OMN-27222: clear a hosted item that failed only for a missing clone.
+
+        The runtime image holds few repositories, so a contract whose product
+        repository is absent fails with ``_CLONE_MISSING_MARKER``. When every
+        failing result of the item carries that marker, a VERIFIED local Done
+        gate receipt for this ticket, item id and the contract sha this run
+        resolved clears it, with the receipt cited. No receipt, another sha, or
+        any other failure leaves the results untouched (None).
+        """
+        if (
+            execution_audience is not EnumDodVerifyExecutionAudience.HOSTED
+            or not isinstance(item, dict)
+            or not results
+        ):
+            return None
+        failed = [r for r in results if r.status is EnumEvidenceCheckStatus.FAILED]
+        if not failed or any(
+            _CLONE_MISSING_MARKER not in (r.message or "") for r in failed
+        ):
+            return None
+        first = results[0]
+        if first.status is not EnumEvidenceCheckStatus.FAILED:
+            return None
+        receipt = self._local_done_gate_receipt_for(ticket_id, first.evidence_id)
+        if receipt is None:
+            return None
+        return [
+            first.model_copy(
+                update={
+                    "status": EnumEvidenceCheckStatus.VERIFIED,
+                    "message": (
+                        "VERIFIED [local_done_gate receipt] -- the contract's "
+                        "product clone is not in this runtime; local Done gate "
+                        f"run {receipt.run_id} on {receipt.host} read this item "
+                        f"verified at contract {receipt.contract_sha}."
+                    ),
+                }
+            )
+        ]
 
     def _gate_phase_result(
         self, label: str, description: str, *, started: bool

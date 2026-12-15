@@ -51,6 +51,7 @@ from omnimarket.enums.enum_delegation_end_of_ladder_reason import (
     EnumDelegationEndOfLadderReason,
 )
 from omnimarket.enums.enum_delegation_failure_class import EnumDelegationFailureClass
+from omnimarket.enums.enum_delegation_stop_reason import EnumDelegationStopReason
 from omnimarket.enums.enum_provider_finish_reason import EnumProviderFinishReason
 from omnimarket.enums.enum_secret_source import EnumSecretSource
 from omnimarket.enums.enum_usage_source import EnumUsageSource
@@ -150,7 +151,14 @@ _FORTHCOMING_BASELINE_RESPONSE_KEYS: frozenset[str] = frozenset(
 # OMN-21344 declared ``budget_source`` as a real terminal field below, after
 # omniclaude's pin carried the consumer that accepted it, so the set is empty
 # until the next consumer-first terminal key.
-_FORTHCOMING_TERMINAL_KEYS: frozenset[str] = frozenset()
+#
+# OMN-27099 adds ``credential_slot`` and ``credential_slots_tried``: the slot of a
+# backend's ordered credentials that answered and each slot tried. This consumer
+# accepts and drops them first (step 1 of 2, OMN-18868 consumer-first); a later
+# change declares the fields once omniclaude's pin carries this consumer.
+_FORTHCOMING_TERMINAL_KEYS: frozenset[str] = frozenset(
+    {"credential_slot", "credential_slots_tried"}
+)
 # Accept the next receiver's keys without declaring producer fields. Keep the
 # construction-failure distinction privately: its failed topic can preserve a
 # true gate flag, and its absent score must not become a measured zero.
@@ -413,6 +421,26 @@ class ModelDelegateSkillAttemptRecord(BaseModel):
     def accept_forthcoming_keys(cls, data: Any) -> Any:
         """Decode an attempt from a producer one release ahead (OMN-19436)."""
         return _without_forthcoming_keys(data, _FORTHCOMING_ATTEMPT_KEYS)
+
+    @property
+    def stop_reason(self) -> EnumDelegationStopReason | None:
+        """Why this rung's answer ended, read from its finish reason and failure class.
+
+        Not a wire field: a pinned consumer refuses a key it does not know, so the
+        value is derived here and carried to the receipt only after a consumer that
+        accepts the key lands (the wire gate's consumer-first order).
+        """
+        failure = (self.failure_class or "").lower()
+        if "timeout" in failure or "timed_out" in failure:
+            return EnumDelegationStopReason.TIMEOUT
+        reason = self.finish_reason
+        if reason is None or reason == EnumProviderFinishReason.ABSENT:
+            return None
+        if reason == EnumProviderFinishReason.LENGTH:
+            return EnumDelegationStopReason.MAX_TOKENS
+        if reason == EnumProviderFinishReason.STOP:
+            return EnumDelegationStopReason.END_TURN
+        return EnumDelegationStopReason.OTHER
 
     @model_validator(mode="before")
     @classmethod
@@ -1619,6 +1647,40 @@ _RATE_LIMITED_CLASS = EnumDelegationFailureClass.RATE_LIMITED.value
 _UNREACHABLE_CLASS = EnumDelegationFailureClass.MODEL_UNAVAILABLE.value
 
 
+#: Causes that stop a run without the ladder having been exhausted: such a run
+#: is not handed back to its caller (OMN-21264).
+NOT_AN_EXHAUSTED_LADDER = frozenset(
+    {
+        EnumDelegationTerminalFailureCause.TIMEOUT,
+        EnumDelegationTerminalFailureCause.RUNTIME_SHUTDOWN,
+        EnumDelegationTerminalFailureCause.NO_TERMINAL,
+        EnumDelegationTerminalFailureCause.REFUSED_BEFORE_DISPATCH,
+    }
+)
+
+
+def ladder_is_handed_back(
+    attempts: Sequence[ModelDelegateSkillAttemptRecord],
+    *,
+    failed: bool,
+    error_message: str = "",
+) -> bool:
+    """True when a failed run with a recorded ladder goes back to its caller.
+
+    One rule for the receipt the caller reads (``_response_from_result``) and
+    the row the local port stores (OMN-26690): the run failed, it recorded at
+    least one attempt, no attempt passed the quality gate and the ladder's own
+    cause is not one that stops a run before the ladder is exhausted.
+    """
+    return (
+        failed
+        and bool(attempts)
+        and not any(attempt.quality_gate_passed for attempt in attempts)
+        and resolve_terminal_failure_cause(attempts, error_message=error_message)
+        not in NOT_AN_EXHAUSTED_LADDER
+    )
+
+
 def resolve_end_of_ladder_reason(
     attempts: Sequence[ModelDelegateSkillAttemptRecord],
     *,
@@ -1874,6 +1936,7 @@ def delegate_skill_terminal_from_response(
 __all__ = [
     "CALLER_LANE_WIRE_KEY",
     "ESCALATION_LIMIT_PORT_REASON",
+    "NOT_AN_EXHAUSTED_LADDER",
     "SESSION_ID_WIRE_KEY",
     "TICKET_ID_WIRE_KEY",
     "ModelDelegateSkillAttemptRecord",
@@ -1885,6 +1948,7 @@ __all__ = [
     "delegate_skill_succeeded",
     "delegate_skill_terminal_from_response",
     "failed_acceptance_reason",
+    "ladder_is_handed_back",
     "resolve_end_of_ladder_reason",
     "resolve_terminal_failure_cause",
 ]

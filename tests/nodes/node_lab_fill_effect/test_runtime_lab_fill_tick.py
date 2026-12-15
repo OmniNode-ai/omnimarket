@@ -75,7 +75,7 @@ def tick_overlay(root: Path, **changes: Any) -> dict[str, Any]:
         "fact_hosts": [],
         "ledger_path": str(root / "ledger.md"),
         "work_sources": {
-            "integration_ledger": None,
+            "integration_rows": None,
             "pr_watcher": {
                 "path": str(root / "watcher-state.json"),
                 "max_tick_age_seconds": 300,
@@ -249,7 +249,7 @@ def test_the_selections_hold_skips_its_ticket(tmp_path: Path) -> None:
     env = write_unit(
         tmp_path,
         work_sources={
-            "integration_ledger": None,
+            "integration_rows": None,
             "pr_watcher": None,
             "goal_tickets": {"path": str(tickets), "max_age_seconds": 3600},
         },

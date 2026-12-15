@@ -42,6 +42,7 @@ from pathlib import Path
 from typing import Any
 
 from omnibase_core.utils.util_safe_yaml_loader import load_yaml_mapping_no_duplicates
+from pydantic import ValidationError
 
 from omnimarket.config.service_endpoints import LINEAR_GRAPHQL_URL
 from omnimarket.enums.enum_dod_verify_status import EnumDodVerifyStatus
@@ -55,6 +56,15 @@ from omnimarket.events.dod_verify_retry import (
     ModelDodVerifyRetryState,
     plan_next_attempt,
     reconcile_abandoned_attempt,
+)
+from omnimarket.handlers.scm.handler_gateway_read_client import (
+    GatewayReadError,
+    HandlerGatewayReadClient,
+)
+from omnimarket.models.model_github_gateway_io import (
+    EnumGithubGatewayOperation,
+    ModelCiChecksResult,
+    ModelGithubGatewayRequest,
 )
 from omnimarket.nodes.node_dod_sweep_orchestrator.models.model_dod_sweep_orchestrator_request import (
     ModelDodSweepOrchestratorRequest,
@@ -87,6 +97,10 @@ _LINEAR_TIMEOUT = 30  # seconds per Linear GraphQL request
 # monkeypatching subprocess. Each default is the real, subprocess-backed function.
 GhFindMergedPrFn = Callable[[str, tuple[str, ...]], dict[str, str]]
 GhPrChecksPassFn = Callable[[str, str], tuple[bool, str]]
+
+# OMN-27153: PR check rollups are read through node_github_repo_gateway_effect.
+# A module attribute so a test can substitute a recorded gateway.
+_default_gateway_client = HandlerGatewayReadClient
 EnumerateTicketsFn = Callable[[str], list[str]]
 
 # Injectable collaborator seams for the gate-escape audit (OMN-13854), same
@@ -361,69 +375,36 @@ def _check_pr_merged(
 def _gh_pr_checks_pass(pr_number: str, repo: str) -> tuple[bool, str]:
     """Return (all_green, detail_message) for a given PR number.
 
-    Bug-fix (OMN-13702 Bug 2): the previous implementation requested
-    ``--json name,state,conclusion``.  The ``conclusion`` field does not exist
-    in ``gh pr checks --json``; the gh CLI exits 1 with "Unknown JSON field:
-    conclusion", so this function ALWAYS returned False regardless of CI status.
-    The fix uses ``--json name,state`` only and evaluates pass/fail via the
-    ``state`` field (``SUCCESS`` / ``SKIPPED`` / ``NEUTRAL`` are passing values).
+    One CI_CHECKS read through the GitHub gateway (OMN-27153); the sweep no
+    longer shells the CLI. ``detail`` keeps the strings the callers rely on:
+    ``no_checks_defined``, ``failed_checks: a, b`` and ``all_<n>_checks_green``.
     """
-    if repo:
-        cmd = [
-            "gh",
-            "pr",
-            "checks",
-            pr_number,
-            "--repo",
-            repo,
-            "--json",
-            "name,state",
-        ]
-    else:
-        cmd = [
-            "gh",
-            "pr",
-            "checks",
-            pr_number,
-            "--json",
-            "name,state",
-        ]
+    if not repo:
+        return False, "repo is required for a gateway CI checks read"
     try:
-        result = subprocess.run(
-            cmd,
-            capture_output=True,
-            text=True,
-            timeout=_GH_TIMEOUT,
+        number = int(pr_number)
+        request = ModelGithubGatewayRequest(
+            operation=EnumGithubGatewayOperation.CI_CHECKS,
+            repo=repo,
+            pr_number=number,
         )
-    except subprocess.TimeoutExpired:
-        return False, f"gh pr checks timed out for PR #{pr_number}"
-    except Exception as exc:
-        return False, f"gh pr checks error: {exc}"
-
-    if result.returncode != 0:
-        stderr = result.stderr.strip()
-        return False, f"gh pr checks exit {result.returncode}: {stderr}"
-
-    raw = result.stdout.strip()
-    if not raw or raw == "null":
+    except (ValueError, ValidationError) as exc:
+        return False, f"unreadable PR reference {repo}#{pr_number}: {exc}"
+    try:
+        result = _default_gateway_client().read(request)
+    except GatewayReadError as exc:
+        return False, f"gateway ci_checks error: {exc}"
+    if not isinstance(result, ModelCiChecksResult):
+        return False, f"gateway answered {result.operation!r} for ci_checks"
+    if result.total == 0:
         # No checks defined — treat as vacuously green
         return True, "no_checks_defined"
-
-    try:
-        checks: list[dict[str, Any]] = json.loads(raw)
-    except json.JSONDecodeError as exc:
-        return False, f"JSON parse error from gh pr checks: {exc}"
-
-    if not isinstance(checks, list):
-        return False, "unexpected gh pr checks output shape"
-
-    _passing = {"SUCCESS", "NEUTRAL", "SKIPPED"}
-    failed_names = [
-        str(c.get("name", "unknown")) for c in checks if c.get("state") not in _passing
-    ]
-    if failed_names:
-        return False, f"failed_checks: {', '.join(failed_names[:5])}"
-    return True, f"all_{len(checks)}_checks_green"
+    if result.failing_contexts or result.failed:
+        names = ", ".join(result.failing_contexts[:5]) or f"{result.failed} unnamed"
+        return False, f"failed_checks: {names}"
+    if result.pending or result.overall != "green":
+        return False, f"pending_checks: {result.pending}"
+    return True, f"all_{result.total}_checks_green"
 
 
 def _check_ci_green(

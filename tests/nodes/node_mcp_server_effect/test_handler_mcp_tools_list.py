@@ -43,6 +43,7 @@ def _mcp(*names: str, expose: bool = True) -> _Mcp:
                 command_topic=f"onex.cmd.test.{n}.v1",
                 completed_topic=f"onex.evt.test.{n}-completed.v1",
                 failed_topic=f"onex.evt.test.{n}-failed.v1",
+                access_class="read",
             )
             for n in names
         ),
@@ -124,12 +125,9 @@ def test_listing_carries_the_contract_entry() -> None:
 
 
 @pytest.mark.unit
-def test_duplicate_tool_name_is_refused_by_name() -> None:
+def test_duplicate_tool_name_lists_neither_row() -> None:
     rows = [_row("n1", A, _mcp("alpha")), _row("n2", A, _mcp("alpha"))]
-    with pytest.raises(McpServerRefusalError) as exc:
-        _list(rows, {"alpha"})
-    assert exc.value.refusal is EnumMcpServerRefusal.DUPLICATE_TOOL_NAME
-    assert "alpha" in str(exc.value)
+    assert _list(rows, {"alpha"}) == []
 
 
 @pytest.mark.unit

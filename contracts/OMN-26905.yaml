@@ -2,9 +2,9 @@ schema_version: 1.0.0
 ticket_id: OMN-26905
 title: Delegation routing picks Qwen4-35B-A3B on the PC for real local tasks
 summary: First rung of OMN-26905 - the lab host row accepts extra serving ports beside model_port, so a host can declare :8112 beside :8111. The routing overlay rung that delivers AC1 to AC4 follows in a later change, which carries those bindings; this contract declares AC1 for the prerequisite item to bind and finishes none of AC1 to AC4.
-delivers: [AC1]
 is_seam_ticket: false
 interface_change: false
+delivers: [AC5]
 interfaces_touched: []
 requirements:
 - id: req-omn26905-routing-rung
@@ -12,6 +12,8 @@ requirements:
   acceptance:
   - id: AC1
     statement: "AC1: the delegation routing declaration carries Qwen4-35B-A3B as an ordinary (not pin-only) local rung on dev, reached at the PC's Tailscale address -- falsifier: the rendered dev routing has no rung for it, or marks it explicit_pin_only"
+  - id: AC5
+    statement: "AC5: a harness reply published before the waiting run's consumer group is assigned reaches the waiter, so a harness-pinned delegation does not hold its slot until the wait budget ends -- falsifier: with the reply written before the group is assigned, the waiter ends with status timeout"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -34,6 +36,14 @@ dod_evidence:
   - check_type: command
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26905 --kind test --timeout 3000 -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/models/test_lab_host_row_extra_model_ports_omn26905.py tests/unit/models/test_lab_host_row_volumes_root_omn22788.py -q --no-cov -n 0 -p no:randomly
     cwd: .
+- id: dod-omn26905-harness-reply-reaches-waiter
+  description: A harness reply published before the waiting run's consumer group is assigned reaches the waiter, because the waiter's per-request group starts at earliest; the test times out at the base (the waiter's group started at latest, past the reply) and passes on the fix. It binds AC5 only; AC1 to AC4 stay with the routing rung.
+  source: manual
+  binds_ac: [AC5]
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/delegation/test_harness_reply_offset_omn26905.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
 - id: dod-omn26905-harness-attempt-event-id-valid
   description: The harness attempt cost record is published with a UUID event id derived from the request id and the attempt number, not the colon-joined form the emit request's id pattern refuses; a first and a second attempt record each reach the emit effect with distinct valid ids, and one attempt replayed keeps its id. This is a defect fix beside the routing work, bound to AC1 only as a prerequisite so the merge-base control has a bound check that fails without the fix; it does not prove AC1 and finishes none of AC1 to AC4.
   source: manual
@@ -41,4 +51,36 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/unit/delegation/test_harness_attempt_event_id_omn26905.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26905-harness-attempt-posture-declared
+  description: The event registry declares delegation.harness.attempt.recorded and its topic delegation-harness-attempt-recorded.v1 with no transform, so the emit effect resolves a redaction posture for the harness attempt record and delivers it instead of refusing. Defect fix beside the routing work; bound to AC1 only as a prerequisite, it does not prove AC1 and finishes none of AC1 to AC4.
+  source: manual
+  binds_ac: [AC1]
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_event_emit_effect/test_harness_attempt_publish_posture_omn26905.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26905-local-rung-model-ruled
+  description: Delegation health is DEGRADED, with one FIX naming the settings-store write, while the rendered routing's first ordinary local rung names a model other than the contract's required_local_model (Qwen4-35B-A3B, RULING 2026-12-04T17:21:31Z and RULING 2026-12-06T16:41:41Z); the recorded Qwen3.8-27B rung is the known bad answer and the ruled model the known good one. This is the mechanism for the two rulings and a prerequisite of AC1 (the store write that makes the rung real follows); it does not prove AC1 to AC4 and adds no eleventh delegation check, it is a finding of the existing health check.
+  source: manual
+  binds_ac: [AC1]
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_delegation_health_compute -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26905-local-rung-ruling-tick
+  description: A systemd unit of the host installer (local-rung-ruling-systemd, hourly) runs the delegation-health node over the routing overlay's local endpoints and the settings store's ruled local model, appends one STATUS row with actor=timer:onex-local-rung-ruling when the local rung names another model, and exits 1 (the unit fails); a routing with no local rung or an empty ruled model exits 2, never OK. The recorded Qwen3.8-27B rung is the known bad answer and the ruled model the known good one. It is the wiring of the mechanism for RULING 2026-12-04T17:21:31Z; it is bound to AC1 only as a prerequisite (the store write that makes the rung real is what the tick watches), not as proof of AC1, and finishes none of AC1 to AC4.
+  source: manual
+  binds_ac: [AC1]
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_delegation_health_compute/test_local_rung_ruling_tick_omn26905.py tests/nodes/node_host_installer_registry_units/test_local_rung_ruling_unit_omn26905.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26905-required-local-model-settable
+  description: The settings tool accepts a set of required_local_model on the node_delegation_health_compute overlay, which the store holds no record of (the first set creates it from schema_version 1), and the stored document is the one read_ruled_model reads the model from; a blank or non-string value and an undeclared key of that overlay are refused with nothing written. At the merge base the contract declares no such row, so every set is refused as not declared. The store value itself is set after merge. It is bound to AC1 only as a prerequisite (the store write the local rung ruling tick reads), not as proof of AC1, and finishes none of AC1 to AC4.
+  source: manual
+  binds_ac: [AC1]
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_overlay_setting_set/test_setting_set_delegation_health_required_local_model.py -q --no-cov -n 0 -p no:randomly
     cwd: .

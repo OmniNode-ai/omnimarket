@@ -141,11 +141,24 @@ def _single_line(value: object) -> str:
     return " ".join(str(value).replace("|", " ").splitlines())
 
 
+# Umbrella tickets: the lane fill refuses work filed under one, so a mechanize lane never runs under it.
+UMBRELLA_TICKETS = frozenset({"OMN-17427", "OMN-19998", "OMN-20655"})
+
+
 def _class_ticket(rows: list[dict[str, Any]], previous: dict[str, Any]) -> str:
-    """The ticket a mechanize lane runs under: the newest row of the class that carries one, else the one recorded
-    in the class state on an earlier run. Never the umbrella ticket; empty when the class has neither."""
-    from_rows = next((r["ticket"] for r in reversed(rows) if r.get("ticket")), "")
-    return str(from_rows or previous.get("ticket") or "")
+    """The ticket a mechanize lane runs under: the newest row of the class that carries a non-umbrella one, else the
+    one recorded in the class state on an earlier run. Never an umbrella ticket, whichever source names it; empty
+    when the class has neither."""
+    from_rows = next(
+        (
+            r["ticket"]
+            for r in reversed(rows)
+            if r.get("ticket") and r["ticket"] not in UMBRELLA_TICKETS
+        ),
+        "",
+    )
+    recorded = str(previous.get("ticket") or "")
+    return str(from_rows or (recorded if recorded not in UMBRELLA_TICKETS else ""))
 
 
 def _brief(

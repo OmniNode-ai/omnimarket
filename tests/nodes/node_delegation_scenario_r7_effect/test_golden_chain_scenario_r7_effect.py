@@ -106,6 +106,31 @@ class NoHostReceipt(HandlerScenarioR7):
         )
 
 
+class MislabelledAttemptModel(HandlerScenarioR7):
+    """The product with one named wrong behaviour: the accepted attempt names a model that did not answer."""
+
+    def _run_leg(self, spec: ModelLegSpec) -> ModelLegOutcome:
+        outcome = super()._run_leg(spec)
+        return outcome.model_copy(
+            update={
+                "attempts": tuple(
+                    attempt.model_copy(update={"model_id": "r7-other-model"})
+                    if attempt.accepted
+                    else attempt
+                    for attempt in outcome.attempts
+                )
+            }
+        )
+
+
+class MislabelledTerminalModel(HandlerScenarioR7):
+    """The product with one named wrong behaviour: the terminal names a different model than the one that answered."""
+
+    def _run_leg(self, spec: ModelLegSpec) -> ModelLegOutcome:
+        outcome = super()._run_leg(spec)
+        return outcome.model_copy(update={"model_name": "r7-other-model"})
+
+
 def build(
     tmp_path: Path,
     transport: Callable[[], ProtocolLegTransport] = ScriptedLegTransport,
@@ -155,6 +180,8 @@ def test_golden_chain(tmp_path: Path) -> None:
         "walked_failing_then_answering",
         "failed_attempt_names_failing_rung",
         "accepted_attempt_names_answering_backend",
+        "accepted_attempt_names_answering_model",
+        "terminal_names_answering_model",
         "accepted_attempt_names_serving_host",
         "failed_attempt_names_serving_host",
         "accepted_attempt_cost_positive",
@@ -181,6 +208,24 @@ def test_control_mislabelled_backend(tmp_path: Path) -> None:
     result = handler.run()
     assert result.conclusion is EnumScenarioConclusion.FAILURE
     assert "-accepted_attempt_names_answering_backend" in result.assertions
+
+
+def test_control_mislabelled_attempt_model(tmp_path: Path) -> None:
+    green_handler, _, _ = build(tmp_path)
+    assert failed_assertions(green_handler.run().assertions) == []
+    handler, _, _ = build(tmp_path, handler_class=MislabelledAttemptModel)
+    result = handler.run()
+    assert result.conclusion is EnumScenarioConclusion.FAILURE
+    assert "-accepted_attempt_names_answering_model" in result.assertions
+    assert "+terminal_names_answering_model" in result.assertions
+
+
+def test_control_mislabelled_terminal_model(tmp_path: Path) -> None:
+    handler, _, _ = build(tmp_path, handler_class=MislabelledTerminalModel)
+    result = handler.run()
+    assert result.conclusion is EnumScenarioConclusion.FAILURE
+    assert "-terminal_names_answering_model" in result.assertions
+    assert "+accepted_attempt_names_answering_model" in result.assertions
 
 
 def test_control_wrong_host(tmp_path: Path) -> None:

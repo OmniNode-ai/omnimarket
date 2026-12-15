@@ -276,16 +276,19 @@ def test_pr_code_change_is_narrowed():
     # OMN-23719: the whole of tests/nodes/ summed past the selector's bound, so a node
     # change selects that node's tests (and its dependents'), not tests/nodes/. A
     # node that does not exist (node_example) cannot be attributed and fails closed.
+    # The node is one whose dependents weigh well under the selector's bound: the
+    # remote-lane compute node's selection sat 1 s under it, so any added test tipped
+    # this assertion over without the selector being wrong.
     selection = compute_selection(
         [
-            "src/omnimarket/nodes/node_remote_lane_compute/handlers/"
-            "handler_remote_lane_placement.py"
+            "src/omnimarket/nodes/node_remote_lane_effect/handlers/"
+            "handler_remote_lane_publish.py"
         ],
         ADJACENCY,
         "feature",
     )
     assert not selection.is_full_suite
-    assert "tests/nodes/node_remote_lane_compute/" in selection.selected_paths
+    assert "tests/nodes/node_remote_lane_effect/" in selection.selected_paths
     assert "tests/nodes/" not in selection.selected_paths
 
 

@@ -69,3 +69,8 @@ def test_probe_is_false_when_one_node_has_no_consumer(monkeypatch) -> None:
 def test_probe_never_blocks_on_evidence_it_could_not_read(monkeypatch) -> None:
     probe = _probe(monkeypatch, {SAVINGS_TOPIC: "consumer_evidence_unreadable"})
     assert probe() is True
+
+
+def test_probe_is_false_while_a_consumer_group_is_rebalancing(monkeypatch) -> None:
+    """A runtime that is joining or leaving its group answers nothing: the run holds back for it (h053, 2026-12-09)."""
+    assert _probe(monkeypatch, {SAVINGS_TOPIC: "consumer_group_rebalancing"})() is False

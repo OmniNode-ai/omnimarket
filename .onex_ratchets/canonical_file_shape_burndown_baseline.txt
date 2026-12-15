@@ -87,7 +87,6 @@ src/omnimarket/nodes/node_dispatch_outcome_bridge_effect/handlers/handler_bridge
 src/omnimarket/nodes/node_dispatch_queue_drainer/__main__.py
 src/omnimarket/nodes/node_dispatch_watchdog_orchestrator/handlers/handler_watchdog_state_store.py
 src/omnimarket/nodes/node_dispatch_worker/__main__.py
-src/omnimarket/nodes/node_dod_verify/__main__.py
 src/omnimarket/nodes/node_dod_verify/handlers/handler_dod_evidence_github_effect.py
 src/omnimarket/nodes/node_dod_verify/handlers/handler_occ_replay.py
 src/omnimarket/nodes/node_dod_verify/handlers/handler_runtime_sha_verify.py
@@ -204,7 +203,6 @@ src/omnimarket/nodes/node_projection_usage_by_model_day/handlers/handler_usage_b
 src/omnimarket/nodes/node_projection_work_ledger/handlers/handler_work_ledger_write_guard.py
 src/omnimarket/nodes/node_projection_work_ledger/parity.py
 src/omnimarket/nodes/node_provider_model_catalogue_effect/handlers/handler_provider_model_catalogue.py
-src/omnimarket/nodes/node_prrp_snapshot_publish_effect/__main__.py
 src/omnimarket/nodes/node_quality_scoring_compute/handlers/handler_quality_scoring.py
 src/omnimarket/nodes/node_release/__main__.py
 src/omnimarket/nodes/node_remote_lane_effect/run_retention.py

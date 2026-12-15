@@ -15,6 +15,7 @@ from typing import cast
 
 import pytest
 from rich.text import Text
+from textual.notifications import Notification
 from textual.pilot import Pilot
 from textual.widgets import Static
 from textual.widgets._toast import Toast
@@ -75,12 +76,18 @@ async def _chip_after_a_while(the_app: OnexTui, pilot: Pilot[int]) -> list[str]:
     return [sup.text_in(the_app, chip) for chip in the_app.screen.query("#job-chip")]
 
 
+# 1e-6: the success toast has expired before Textual mounts it, as on a runner
+# starved for longer than its lifetime (Tests split 17, omnimarket#7705)
+@pytest.mark.parametrize("lifetime", [None, 0.4, 1e-6])
 @pytest.mark.parametrize("fail", [False, True])
 async def test_the_dashboard_key_says_how_it_went(
-    fail: bool, monkeypatch: pytest.MonkeyPatch
+    fail: bool, lifetime: float | None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(cli_tui, "_notify_after_seconds", lambda: 0.0)
     the_app = sup.app(_Dashboard(fail=fail, delay=0.6))
+    if lifetime is not None:
+        # a starved runner reads the screen after the success toast has gone
+        monkeypatch.setitem(the_app._toasts._seconds, "success", lifetime)
     async with the_app.run_test(size=(120, 34), notifications=True) as pilot:
         await sup.start(pilot)
         await sup.command(pilot, "dashboard")
@@ -88,17 +95,46 @@ async def test_the_dashboard_key_says_how_it_went(
         assert the_app._driver is not None
         monkeypatch.setattr(the_app._driver, "write", written.append)
         the_app.clear_notifications()
+        # Textual times a toast from when it is raised, not drawn, so a runner
+        # starved past its lifetime never draws it: keep each toast as it is put up
+        raised: list[str] = []
+        put_up = the_app.put_up_toast
+
+        def _keep(note: Notification) -> None:
+            raised.append(f"{note.title} {note.message}")
+            put_up(note)
+
+        monkeypatch.setattr(the_app, "put_up_toast", _keep)
 
         await pilot.press("s")
         the_app.app_focus = False  # the user looks elsewhere while it runs
-        await pilot.pause(1.5)
+        word = "Failed" if fail else "Done"
+        # wait for the terminal notification, however loaded the runner is (a
+        # fixed pause read the screen before a starved timer had written it)
+        deadline = asyncio.get_running_loop().time() + 15.0
+        # a success toast lives 3 s and a starved runner can read the screen
+        # after it has gone, so keep what the screen showed while waiting
+        said = ""
+        while f"]777;notify;onex;{word}: Dashboard start" not in "".join(written):
+            said = _toasts(the_app).strip() or said
+            if asyncio.get_running_loop().time() >= deadline:
+                break
+            await pilot.pause(0.1)
+        said = _toasts(the_app).strip() or said
         await sup.settle(pilot, 20)
+        said = _toasts(the_app).strip() or said
+        # the toast is a separate timer from the terminal notification: wait for
+        # it too, so a starved runner does not read the screen before it is up
+        while not said:
+            if asyncio.get_running_loop().time() >= deadline:
+                break
+            await pilot.pause(0.1)
+            said = _toasts(the_app).strip()
+        said = said or " ".join(raised).strip()
 
-        said = _toasts(the_app)
         assert ("✓" in said) is not fail, said
         assert said, "no toast"
         out = "".join(written)
-        word = "Failed" if fail else "Done"
         assert f"]777;notify;onex;{word}: Dashboard start" in out, repr(out)
 
 

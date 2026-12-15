@@ -9,6 +9,11 @@ from pathlib import Path
 import yaml
 from pydantic import BaseModel, ConfigDict, Field
 
+from omnimarket.nodes.node_floor_fill_orchestrator.models.model_floor_fill_live_settings import (
+    SEAM_KEYS,
+    ModelFloorFillLiveSettings,
+)
+
 CONTRACT_PATH = Path(__file__).resolve().parents[1] / "contract.yaml"
 
 
@@ -29,6 +34,38 @@ class ModelFloorFillUnitEnvironment(BaseModel):
         )
 
 
+class ModelFloorFillLiveSeamDefaults(BaseModel):
+    """The contract's ``schedule.live_seam_defaults``: what the install fills into a seam key the overlay left out.
+
+    ``pool_snapshot_path`` and ``andon_state_dir`` are relative to the registry root the install runs against.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    pool_snapshot_path: str = Field(min_length=1)
+    pool_record_suffix: str = Field(min_length=1)
+    pool_snapshot_max_age_seconds: int = Field(gt=0)
+    pool_engine: str = Field(min_length=1)
+    mint_timeout_seconds: float = Field(gt=0)
+    andon_state_dir: str = Field(min_length=1)
+
+    def filled(
+        self, live: ModelFloorFillLiveSettings, root: Path
+    ) -> ModelFloorFillLiveSettings:
+        """``live`` with each unset seam key taken from these defaults; a key the overlay set is kept."""
+        update: dict[str, object] = {}
+        for name in SEAM_KEYS:
+            if getattr(live, name) is not None:
+                continue
+            value = getattr(self, name)
+            update[name] = (
+                str(root / value)
+                if name in ("pool_snapshot_path", "andon_state_dir")
+                else value
+            )
+        return live.model_copy(update=update)
+
+
 class ModelFloorFillSchedule(BaseModel):
     """The contract's ``schedule`` block: the unit's name, its deadline, the dispatch venv it runs in and the live
     unit's environment (which host row cells build it)."""
@@ -40,6 +77,7 @@ class ModelFloorFillSchedule(BaseModel):
     dispatch_venv: str = Field(min_length=1)
     ledger_append_entry: str = Field(min_length=1)
     unit_environment: ModelFloorFillUnitEnvironment
+    live_seam_defaults: ModelFloorFillLiveSeamDefaults
 
 
 class ModelFloorFillScheduleResult(BaseModel):
@@ -59,6 +97,7 @@ def load_floor_fill_schedule(path: Path = CONTRACT_PATH) -> ModelFloorFillSchedu
 
 __all__: list[str] = [
     "CONTRACT_PATH",
+    "ModelFloorFillLiveSeamDefaults",
     "ModelFloorFillSchedule",
     "ModelFloorFillScheduleResult",
     "ModelFloorFillUnitEnvironment",

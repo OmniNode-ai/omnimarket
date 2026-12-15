@@ -25,6 +25,7 @@ READER = "omnimarket.nodes.node_merged_change_runner_read_workflow.runtime_runne
 CLOSER = "omnimarket.nodes.node_sprint_closer_effect"
 PRUNE = "omnimarket.nodes.node_worktree_prune_temporal_effect"
 LAB_FILL = "omnimarket.nodes.node_lab_fill_temporal_effect"
+FLOOR_FILL = "omnimarket.nodes.node_floor_fill_temporal_workflow"
 ITEM_OWNER = (
     "omnimarket.nodes.node_item_owner_dispatch_effect.runtime_item_owner_worker"
 )
@@ -34,6 +35,7 @@ QUEUES = {
     "onex-sprint-closer",
     "onex-worktree-prune",
     "onex-fill-tick",
+    "onex-floor-fill",
 }
 
 
@@ -71,6 +73,7 @@ def test_the_contract_declares_the_reader_closer_prune_and_lab_fill_queues() -> 
         PRUNE,
         LAB_FILL,
         ITEM_OWNER,
+        FLOOR_FILL,
     }
 
 
@@ -78,7 +81,9 @@ def test_the_contract_declares_the_reader_closer_prune_and_lab_fill_queues() -> 
 def test_one_command_per_declared_worker_the_checkout_carries(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    project = _project(tmp_path, PRIMARY, READER, CLOSER, PRUNE, LAB_FILL, ITEM_OWNER)
+    project = _project(
+        tmp_path, PRIMARY, READER, CLOSER, PRUNE, LAB_FILL, ITEM_OWNER, FLOOR_FILL
+    )
     settings = _settings(monkeypatch)
     commands, skipped = worker.worker_commands(settings, project, "uv", "/omni")
     assert skipped == []
@@ -89,6 +94,7 @@ def test_one_command_per_declared_worker_the_checkout_carries(
         PRUNE,
         LAB_FILL,
         ITEM_OWNER,
+        FLOOR_FILL,
     ]
     for command in commands:
         assert command[:5] == ["uv", "run", "--frozen", "--project", str(project)]
@@ -107,7 +113,7 @@ def test_a_worker_whose_module_the_checkout_lacks_is_left_out_and_named(
         _settings(monkeypatch), project, "uv", "/omni"
     )
     assert [c[c.index("-m") + 1] for c in commands] == [PRIMARY, CLOSER]
-    assert sorted(skipped) == sorted([READER, PRUNE, LAB_FILL, ITEM_OWNER])
+    assert sorted(skipped) == sorted([READER, PRUNE, LAB_FILL, ITEM_OWNER, FLOOR_FILL])
 
 
 @pytest.mark.unit
@@ -126,7 +132,7 @@ def test_a_checkout_without_the_primary_still_serves_the_other_queues(
         PRUNE,
         ITEM_OWNER,
     ]
-    assert skipped == [PRIMARY, LAB_FILL]
+    assert skipped == [PRIMARY, LAB_FILL, FLOOR_FILL]
 
 
 @pytest.mark.unit
@@ -151,7 +157,9 @@ def test_the_probe_names_what_the_unit_would_serve(
     probe = json.loads(capsys.readouterr().out)
     assert probe["probe"] == "ok"
     assert probe["serves"] == [PRIMARY, READER]
-    assert sorted(probe["skipped"]) == sorted([CLOSER, PRUNE, LAB_FILL, ITEM_OWNER])
+    assert sorted(probe["skipped"]) == sorted(
+        [CLOSER, PRUNE, LAB_FILL, ITEM_OWNER, FLOOR_FILL]
+    )
 
 
 def _sleeper() -> list[str]:
@@ -181,3 +189,99 @@ def test_a_worker_that_exits_cleanly_still_ends_the_unit_with_a_failure() -> Non
         grace=5.0,
     )
     assert code == 1
+
+
+_UNCONFIGURED = [sys.executable, "-c", "raise SystemExit(78)", "-m", "pkg.unset"]
+
+
+@pytest.mark.unit
+def test_a_worker_that_is_not_configured_is_named_and_the_others_keep_running(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """One module with no setting took every queue down (1170 restarts on the lab host): it is skipped by name."""
+    code = worker.supervise(
+        [
+            _UNCONFIGURED,
+            [sys.executable, "-c", "import time; time.sleep(2); raise SystemExit(4)"],
+        ],
+        {},
+        poll_interval=0.05,
+        grace=5.0,
+        unconfigured_retry_s=600.0,
+    )
+    assert code == 4
+    lines = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    assert lines == [
+        {"unconfigured": "pkg.unset", "exit_code": 78, "retry_in_s": 600.0}
+    ]
+
+
+@pytest.mark.unit
+def test_a_worker_whose_setting_arrives_is_served_without_a_unit_restart(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    setting = tmp_path / "setting"
+    served = tmp_path / "served"
+    program = (
+        "import pathlib, sys, time\n"
+        f"if not pathlib.Path({str(setting)!r}).exists(): sys.exit(78)\n"
+        f"pathlib.Path({str(served)!r}).write_text('up')\n"
+        "time.sleep(1); sys.exit(5)\n"
+    )
+    other = (
+        "import pathlib, time\n"
+        "time.sleep(1)\n"
+        f"pathlib.Path({str(setting)!r}).write_text('x')\n"
+        "time.sleep(60)\n"
+    )
+    code = worker.supervise(
+        [
+            [sys.executable, "-c", program, "-m", "pkg.late"],
+            [sys.executable, "-c", other],
+        ],
+        {},
+        poll_interval=0.05,
+        grace=5.0,
+        unconfigured_retry_s=0.2,
+    )
+    assert code == 5
+    assert served.read_text() == "up"
+
+
+@pytest.mark.unit
+def test_a_unit_with_no_configured_worker_ends_with_the_configuration_code() -> None:
+    code = worker.supervise(
+        [_UNCONFIGURED, _UNCONFIGURED],
+        {},
+        poll_interval=0.05,
+        grace=5.0,
+        unconfigured_retry_s=600.0,
+    )
+    assert code == 78
+
+
+@pytest.mark.unit
+def test_the_contract_declares_how_often_an_unconfigured_worker_is_tried_again() -> (
+    None
+):
+    assert float(worker.worker_settings()["unconfigured_retry_s"]) > 0
+
+
+@pytest.mark.unit
+def test_the_item_owner_worker_with_no_setting_exits_with_the_configuration_code(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from omnimarket.handlers.overlay_store.overlay_errors import (
+        NodeOverlayNotFoundError,
+    )
+    from omnimarket.nodes.node_item_owner_dispatch_effect import (
+        runtime_item_owner_worker as item_owner,
+    )
+
+    def absent() -> object:
+        raise NodeOverlayNotFoundError("node_item_owner_dispatch_effect: no record")
+
+    monkeypatch.setattr(item_owner, "load_overlay", absent)
+    args = ["worker", "--target-host", "x", "--namespace", "d", "--omni-home", "/o"]
+    assert item_owner.main(args) == worker.EXIT_UNCONFIGURED
+    assert "node_item_owner_dispatch_effect: no record" in capsys.readouterr().err

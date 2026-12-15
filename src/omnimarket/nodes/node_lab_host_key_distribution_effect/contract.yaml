@@ -41,6 +41,12 @@ handler_routing:
       module: omnimarket.nodes.node_lab_host_key_distribution_effect.handlers.handler_lab_host_declared_host_keys_install
     input_model: omnimarket.nodes.node_lab_host_key_distribution_effect.models.model_lab_host_declared_host_keys_install.ModelLabHostDeclaredHostKeysInstallRequest
     output_model: omnimarket.nodes.node_lab_host_key_distribution_effect.models.model_lab_host_public_keys_install.ModelLabHostPublicKeysInstallResult
+  - operation: install_declared_ssh_aliases
+    handler:
+      name: HandlerLabHostSshAliasesInstall
+      module: omnimarket.nodes.node_lab_host_key_distribution_effect.handlers.handler_lab_host_declared_host_keys_install
+    input_model: omnimarket.nodes.node_lab_host_key_distribution_effect.models.model_lab_host_declared_host_keys_install.ModelLabHostSshAliasesInstallRequest
+    output_model: omnimarket.nodes.node_lab_host_key_distribution_effect.models.model_lab_host_public_keys_install.ModelLabHostPublicKeysInstallResult
   - operation: distribute
     handler:
       name: HandlerLabHostKeyDistribution
@@ -53,8 +59,12 @@ event_bus:
 runtime_dispatch:
   external_trigger: The onex-host-key-distribution console script (runtime_lab_host_key_distribution)
     on the launching host, with --declared-keys for the declared key set or
-    --declared-host-keys for the declared host keys, or python -m
+    --declared-host-keys for the declared host keys, --declared-ssh-aliases for the
+    rendered ssh aliases, or python -m
     omnimarket.nodes.node_lab_host_key_distribution_effect.
+  on_demand:
+    command: onex-host-key-distribution --declared-keys | --declared-host-keys | --declared-ssh-aliases, run from the launching host
+    owner: OmniNode Platform Team
 descriptor:
   node_archetype: effect
   purity: effectful
@@ -64,8 +74,9 @@ descriptor:
   side_effects:
   - appends missing public user keys to ~/.ssh/authorized_keys over ssh
   - appends missing public host keys to ~/.ssh/known_hosts over ssh
-  - appends the missing public keys the lab_host_public_keys overlay declares to ~/.ssh/authorized_keys of every available pool host over ssh
+  - appends the missing public keys the lab_host_public_keys overlay declares to ~/.ssh/authorized_keys of every available or ssh_reachable pool host over ssh
   - appends the missing public host keys the lab_hosts overlay declares to ~/.ssh/known_hosts of the selected pool hosts over ssh
+  - writes one managed Host block per ssh_reachable row of the lab_hosts overlay at the top of ~/.ssh/config of the selected pool hosts over ssh, keeping a one-time backup beside it
 metadata:
   transport_type: local
   ticket: OMN-22115
@@ -82,3 +93,4 @@ metadata:
   - OMN-20348
   - OMN-22174
   - OMN-24128
+  - OMN-27502

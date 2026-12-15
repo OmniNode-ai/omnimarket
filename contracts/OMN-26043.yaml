@@ -2,6 +2,8 @@ schema_version: 1.0.0
 ticket_id: OMN-26043
 title: The C29 customer BYO-key probe grades a delegation call that prices an uncatalogued model from the price list shipped with the install and never fetches models.dev
 summary: A customer-key delegation call prices a model that neither the provider catalogue nor the model registry prices from a price list shipped inside the install, refreshed with each release. It no longer fetches models.dev inside the call, so the C29 probe's no_omninode clause sees no connect it cannot attribute to the provider. The model table's own user-initiated refresh is unchanged.
+delivers:
+- AC7
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -27,6 +29,11 @@ requirements:
     statement: "AC3: the C11 and C12 probes read the dev lane's current front door and name what replaced port 8090 in the PR body -- falsifier: the newest C11 or C12 run still reads connection refused on http://<dev-201-host>:8090"
   - id: AC4
     statement: "AC4: the C15, C16 and C28 probes read the stability lane's current declarations and the folded runtime, naming the declaration they read -- falsifier: the newest C15, C16 or C28 run still names a missing gateway_url, ingress_url or the retired stability runtime container"
+- id: req-omn26043-delegation-bus-probe
+  statement: The delegation chain canary has a bus replacement made of a tick node that publishes one delegation request and a judge node that reads the delegation terminal into a board probe result.
+  acceptance:
+  - id: AC7
+    statement: "AC7: a green delegation terminal reads PASS, and a failed, quality-failed, dropped, wrong or late terminal each reads FAIL with its own reason -- falsifier: tests/test_delegation_bus_probe.py fails collection or any of its tests fails"
 evidence_requirements:
 - kind: tests
   description: The call's pricing function with the real pricing index restored and every socket connect and fetch refused, on a cold ONEX home.
@@ -645,4 +652,16 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_delegation_check_probe_effect/test_probe_clause_table_omn26043.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26043-delegation-bus-probe
+  description: "The delegation chain canary has a bus replacement: a tick node publishes one delegation request whose correlation id carries its issue time, and a judge node reads the delegation terminal into a board probe result that the board probe results projection folds. A green terminal reads PASS and the projection keeps it; a failed terminal, a quality failure, a dropped answer, a wrong answer and a late answer each read FAIL with their own reason; a terminal that is not a probe's is ignored; the request topic is subscribed by the delegation orchestrator and the result topic by the projection. The tests do not exist on the base commit and pass after the change. Binds AC7 only; the other criteria of the ticket stay unbound."
+  source: manual
+  binds_ac:
+  - AC7
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/test_delegation_bus_probe.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+  - check_type: command
+    check_value: "bash -c 'gh api \"repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_delegation_bus_probe_judge_effect/contract.yaml?ref=$(git rev-parse HEAD)\" --jq .content | base64 -d | grep -c \"^terminal_event: onex.evt.omnibase-infra.board-probe-result.v1\"'"
     cwd: .

@@ -179,3 +179,47 @@ def test_runtime_writes_the_script_and_refuses_a_bad_request() -> None:
     assert refused.returncode == 2
     assert refused.stdout == ""
     assert "invalid onex installer request" in refused.stderr
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("uv_version", "0.13.8\n"),
+        ("uv_min_version", "0.8.0\n"),
+        ("python", "3.12\n"),
+        ("package", "omninode-onex\n"),
+        ("launchers", ["onex\n"]),
+        ("version", "0.0.4\n"),
+    ],
+)
+def test_a_value_with_a_trailing_newline_is_refused(field: str, value: Any) -> None:
+    """Review w3-rev9: `$` in a Python pattern also matches before a final
+    newline, so "0.13.8\\n" passed. Each written-in value must match whole."""
+    data = _request_data()
+    data[field] = value
+    with pytest.raises(ValidationError):
+        ModelOnexInstallerRequest.model_validate(data)
+
+
+@pytest.mark.unit
+def test_a_checksum_with_a_trailing_newline_is_refused() -> None:
+    """The same `$` gap in the sha256 pattern: a digest ending in a newline passed."""
+    data = _request_data()
+    target = next(iter(data["uv_sha256"]))
+    data["uv_sha256"][target] = data["uv_sha256"][target] + "\n"
+    with pytest.raises(ValidationError):
+        ModelOnexInstallerRequest.model_validate(data)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "field",
+    ["uv_download_base_url", "index_url", "docs_url", "install_url", "support_url"],
+)
+def test_a_url_with_a_trailing_newline_is_refused(field: str) -> None:
+    """The same `$` gap in the https URL pattern, for each URL written into the script."""
+    data = _request_data()
+    data[field] = data[field] + "\n"
+    with pytest.raises(ValidationError):
+        ModelOnexInstallerRequest.model_validate(data)

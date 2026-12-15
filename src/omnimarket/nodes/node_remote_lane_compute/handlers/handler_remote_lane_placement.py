@@ -124,7 +124,8 @@ def swap_refusal(reading: ModelRemoteLaneHostReading) -> str | None:
             swap_in_kb_s=reading.swap_in_kb_s,
             mem_psi_avg60=reading.mem_psi_avg60,
             mem_pressure=reading.mem_pressure,
-        )
+        ),
+        require_pressure=False,  # placement stays strict: its reading carries no swap-in-use figure
     )
     if reasons:
         return f"host-swapping: {'; '.join(reasons)}"

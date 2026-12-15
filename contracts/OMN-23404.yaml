@@ -77,3 +77,16 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/test_omn23404_core_pins_reachable_from_main.py -q --no-cov -m "not kafka"
     cwd: .
+- id: dod-omn23404-overlay-clone-drift
+  description: >-
+    The host drift check reads a host's overlay clone and reports a clone that is behind origin main or has an edited tracked file
+    (the h053 overlay clone sat 72 commits behind with an uncommitted settings-set edit, which blocked a fast-forward). The tests
+    in tests/unit/nodes/node_host_drift_check_effect/test_host_drift_check.py fail at the merge base, where the profile has no
+    overlay clone and the finding kinds do not exist, and pass with the change.
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/unit/nodes/node_host_drift_check_effect/test_host_drift_check.py -q --no-cov -m "not kafka"
+    cwd: .

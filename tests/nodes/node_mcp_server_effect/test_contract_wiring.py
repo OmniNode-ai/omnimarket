@@ -50,6 +50,7 @@ def _tool(name: str) -> ModelMcpToolEntry:
         command_topic="onex.cmd.test.x.v1",
         completed_topic="onex.evt.test.x-completed.v1",
         failed_topic="onex.evt.test.x-failed.v1",
+        access_class="read",
     )
 
 

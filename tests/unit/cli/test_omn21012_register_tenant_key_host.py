@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import json
 import socket
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -54,6 +55,10 @@ class FakeBus:
     async def publish_envelope(
         self, envelope: Any, topic: str, *, key: bytes | None = None
     ) -> None:
+        # OMN-20032: a late-closing loop from an earlier test once wrote a line
+        # to stderr mid-command; the CLI runner merges it into ``output``, so
+        # the JSON the command printed is read from ``stdout`` only.
+        sys.stderr.write("RuntimeError: Event loop is closed\n")
         self.events.append(envelope.model_dump_json())
 
 

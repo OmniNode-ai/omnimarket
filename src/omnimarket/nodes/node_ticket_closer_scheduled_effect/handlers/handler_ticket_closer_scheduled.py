@@ -51,6 +51,7 @@ from omnimarket.models.ticket_closer import (
 from omnimarket.nodes.node_dod_closeout_sweep_compute.handlers.handler_dod_closeout_sweep import (
     flip_decision,
 )
+from omnimarket.nodes.node_dod_verify.services.dispatch_budget import dispatch_budget
 from omnimarket.nodes.node_ticket_closer_scheduled_effect.handlers.bound_profile import (
     BoundProfileRefusedError,
     CloserParts,
@@ -281,13 +282,20 @@ class HandlerTicketCloserScheduled:
         # also the cost assumed for the next one, so a slow verifier ends the tick early instead of past the deadline.
         slowest = 0.0
         previous_started: float | None = None
+        # OMN-25856: a verifier that honours the dispatch budget (the DoD verifier does) never runs past the share it is
+        # handed, so the slowest ticket measured is no estimate of the next one: each candidate gets a fair share of the
+        # time left and a ticket whose checks were each killed at the per-check ceiling ends unresolved at its share
+        # instead of making every ticket behind it read verify_not_run.
+        bounded = bool(getattr(verifier, "honours_dispatch_budget", False))
+        write_reserve = float(schedule.ticket_timeout_seconds or 0)
         for index, candidate in enumerate(batch):
             now_mono = self._monotonic()
             if previous_started is not None:
                 slowest = max(slowest, now_mono - previous_started)
                 previous_started = None
             elapsed = now_mono - started_at
-            worst_case = max(static_worst_case, slowest)
+            worst_case = write_reserve if bounded else max(static_worst_case, slowest)
+            share = (self._run_budget - elapsed - write_reserve) / (len(batch) - index)
             if (
                 schedule.run_budget_seconds is not None
                 and elapsed >= schedule.run_budget_seconds
@@ -299,7 +307,7 @@ class HandlerTicketCloserScheduled:
                     deferred,
                 )
                 break
-            if elapsed + worst_case > self._run_budget:
+            if (bounded and share < 1.0) or elapsed + worst_case > self._run_budget:
                 outcomes.append(
                     ModelCloserTicketOutcome(
                         ticket_id=candidate.ticket_id,
@@ -314,9 +322,15 @@ class HandlerTicketCloserScheduled:
             self._turn_taken.add(candidate.ticket_id)
             previous_started = now_mono
             try:
-                reading = verifier.verify(
-                    candidate.ticket_id, schedule.execution_audience
-                )
+                if bounded:
+                    with dispatch_budget(share):
+                        reading = verifier.verify(
+                            candidate.ticket_id, schedule.execution_audience
+                        )
+                else:
+                    reading = verifier.verify(
+                        candidate.ticket_id, schedule.execution_audience
+                    )
             except Exception as exc:
                 outcomes.append(
                     ModelCloserTicketOutcome(

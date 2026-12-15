@@ -116,8 +116,9 @@ query SnapshotIssues($first: Int!, $after: String) {{
 
 
 def build_changes_query(depth: int = DEFAULT_ANCESTOR_DEPTH) -> str:
-    """The issues of the team updated after ``$since``, archived ones included, whoever they are assigned to and
-    whatever their state: the read of what changed, which also names what left the subject's open list."""
+    """The issues of the team updated after ``$since``, archived ones included, that are the subject's own or in an
+    open state: the read of what changed, which also names what left the subject's open list (closed, archived or
+    handed on). Closed issues of others are left out, so a bulk update of them cannot make the read page without end."""
     fields = _ISSUE_FIELDS.format(
         archived="\n      archivedAt",
         parent=_parent_selection(depth),
@@ -133,6 +134,10 @@ query SnapshotChanges($first: Int!, $after: String, $since: DateTimeOrDuration!)
     filter: {{
       team: {{ key: {{ eq: "OMN" }} }}
       updatedAt: {{ gt: $since }}
+      or: [
+        {{ assignee: {{ isMe: {{ eq: true }} }} }}
+        {{ state: {{ type: {{ nin: ["completed", "canceled"] }} }} }}
+      ]
     }}
   ) {{
     pageInfo {{ hasNextPage endCursor }}
@@ -151,6 +156,19 @@ Post = Callable[[str, dict[str, Any]], dict[str, Any]]
 
 class SnapshotReadError(RuntimeError):
     """The Linear read could not produce a complete snapshot."""
+
+
+class SnapshotPageLimitError(SnapshotReadError):
+    """The incremental read still had a next page at its page limit; the handler reads in full instead."""
+
+
+class SnapshotPageError(SnapshotReadError):
+    """One page of the full read failed; ``page`` is its 1-based number, so the refusal names it."""
+
+    def __init__(self, page: int, cause: Exception) -> None:
+        detail = " ".join(f"{type(cause).__name__}: {cause}".split())
+        super().__init__(f"page {page} failed: {detail}")
+        self.page = page
 
 
 class SnapshotRateLimitedError(SnapshotReadError):
@@ -324,20 +342,29 @@ def reachable_ancestors(
     return tuple(sorted(kept.values(), key=lambda a: a.id))
 
 
-def read_snapshot(
+def read_snapshot_pages(
     post: Post,
     page_size: int,
     max_pages: int,
     ancestor_depth: int = DEFAULT_ANCESTOR_DEPTH,
-) -> ModelLinearSnapshot:
-    """All pages of the subject's open issues and their ancestors; a list the page limit would cut short is an error."""
+) -> tuple[ModelLinearSnapshot, int, bool]:
+    """The pages read of the subject's open issues and their ancestors: the snapshot, the page count and whether the
+    list ended (False: the page limit stopped the read with a next page still open)."""
     viewer = ""
     issues: list[ModelSnapshotIssue] = []
     known: dict[str, ModelSnapshotAncestor] = {}
     cursor: str | None = None
     query = build_query(ancestor_depth)
-    for _ in range(max_pages):
-        data = post(query, {"first": page_size, "after": cursor})
+    pages = 0
+    complete = False
+    while pages < max_pages:
+        try:
+            data = post(query, {"first": page_size, "after": cursor})
+        except SnapshotRateLimitedError:
+            raise
+        except Exception as exc:  # the transport's own types (httpx)
+            raise SnapshotPageError(pages + 1, exc) from exc
+        pages += 1
         viewer = str((data.get("viewer") or {}).get("id") or "")
         if not viewer:
             raise SnapshotReadError("Linear named no signed-in user")
@@ -347,15 +374,32 @@ def read_snapshot(
             known.update({a.id: a for a in _ancestor_rows(n)})
         info = page.get("pageInfo") or {}
         if not info.get("hasNextPage"):
-            return ModelLinearSnapshot(
-                operator=viewer,
-                issues=tuple(issues),
-                ancestors=reachable_ancestors(tuple(issues), known),
-            )
+            complete = True
+            break
         cursor = info.get("endCursor")
-    raise SnapshotReadError(
-        f"the read still had a next page after {max_pages} pages of {page_size}"
+    snapshot = ModelLinearSnapshot(
+        operator=viewer,
+        issues=tuple(issues),
+        ancestors=reachable_ancestors(tuple(issues), known),
     )
+    return snapshot, pages, complete
+
+
+def read_snapshot(
+    post: Post,
+    page_size: int,
+    max_pages: int,
+    ancestor_depth: int = DEFAULT_ANCESTOR_DEPTH,
+) -> ModelLinearSnapshot:
+    """All pages of the subject's open issues and their ancestors; a list the page limit would cut short is an error."""
+    snapshot, _, complete = read_snapshot_pages(
+        post, page_size, max_pages, ancestor_depth
+    )
+    if not complete:
+        raise SnapshotReadError(
+            f"the read still had a next page after {max_pages} pages of {page_size}"
+        )
+    return snapshot
 
 
 def with_backoff(post: Post, budget_s: float, sleep: Callable[[float], None]) -> Post:
@@ -414,7 +458,7 @@ def read_changes(
         if not info.get("hasNextPage"):
             return viewer, nodes
         cursor = info.get("endCursor")
-    raise SnapshotReadError(
+    raise SnapshotPageLimitError(
         f"the changes read still had a next page after {max_pages} pages of {page_size}"
     )
 
@@ -592,6 +636,8 @@ class HandlerLinearSnapshot:
         )
         post = with_backoff(self._post, request.backoff_budget_s, self._sleep)
         mode = "full"
+        pages_read = 0
+        partial_reason = ""
         try:
             snapshot: ModelLinearSnapshot | None = None
             # A base file from before the `ancestors` key, or before attachments and children, lacks a part: it is read in full, once.
@@ -608,25 +654,42 @@ class HandlerLinearSnapshot:
                     since = _parse_iso(state.last_good_read_at) - timedelta(
                         seconds=request.overlap_s
                     )
-                    viewer, nodes = read_changes(
-                        post,
-                        _iso(since),
-                        request.page_size,
-                        request.max_pages,
-                        request.ancestor_depth,
-                    )
-                    if viewer == base[1].operator:
+                    try:
+                        viewer, nodes = read_changes(
+                            post,
+                            _iso(since),
+                            request.page_size,
+                            request.max_pages,
+                            request.ancestor_depth,
+                        )
+                    except SnapshotPageLimitError:
+                        viewer, nodes = "", []  # too much changed: read in full
+                    if viewer and viewer == base[1].operator:
                         snapshot = merge_changes(base[1], viewer, nodes)
                         mode = "incremental"
             if snapshot is None:
-                snapshot = read_snapshot(
+                snapshot, pages_read, complete = read_snapshot_pages(
                     post,
                     request.page_size,
                     request.max_pages,
                     request.ancestor_depth,
                 )
+                if not complete and base is not None:
+                    # A partial page set never replaces an earlier file: keep it and name the page not read.
+                    raise SnapshotPageError(
+                        pages_read + 1,
+                        SnapshotPageLimitError(
+                            f"the read still had a next page after {request.max_pages} pages of {request.page_size}"
+                        ),
+                    )
+                if not complete:
+                    partial_reason = (
+                        f"the read still had a next page after {request.max_pages} "
+                        f"pages of {request.page_size}; the {len(snapshot.issues)} issues "
+                        "read are written as a partial snapshot"
+                    )
             _write_atomic(path, render(snapshot))
-        except SnapshotRateLimitedError as refused:
+        except (SnapshotRateLimitedError, SnapshotPageError) as refused:
             return self._keep_last_good(
                 request, path, base, state, started, unrecorded, refused
             )
@@ -641,6 +704,28 @@ class HandlerLinearSnapshot:
                 issue_count=0,
                 with_description=0,
                 reason=reason,
+            )
+        if partial_reason:
+            # A partial list is never the base of an incremental read: its full-read stamp is set back to the epoch.
+            self._record(
+                out_dir,
+                state,
+                started,
+                unrecorded,
+                "partial",
+                partial_reason,
+                good_at=started,
+                full_at=datetime.fromtimestamp(0, UTC),
+            )
+            return ModelLinearSnapshotResult(
+                status="partial",
+                path=str(path),
+                issue_count=len(snapshot.issues),
+                with_description=sum(bool(i.description) for i in snapshot.issues),
+                reason=partial_reason,
+                mode=mode,
+                age_s=0,
+                pages_read=pages_read,
             )
         self._record(
             out_dir,
@@ -659,6 +744,7 @@ class HandlerLinearSnapshot:
             with_description=sum(bool(i.description) for i in snapshot.issues),
             mode=mode,
             age_s=0,
+            pages_read=pages_read,
         )
 
     def _keep_last_good(
@@ -669,11 +755,11 @@ class HandlerLinearSnapshot:
         state: ModelLinearSnapshotState | None,
         started: datetime,
         unrecorded: datetime,
-        refused: SnapshotRateLimitedError,
+        refused: SnapshotRateLimitedError | SnapshotPageError,
     ) -> ModelLinearSnapshotResult:
         """Linear's limit outlasted the budget: serve the last good snapshot, with its age, or fail when there is none or it is too old."""
         out_dir = Path(request.out_dir)
-        reason = " ".join(f"SnapshotRateLimitedError: {refused}".split())[:300]
+        reason = " ".join(f"{type(refused).__name__}: {refused}".split())[:300]
         if base is None:
             self._record(out_dir, state, started, unrecorded, "failed", reason)
             return ModelLinearSnapshotResult(
@@ -685,7 +771,12 @@ class HandlerLinearSnapshot:
             )
         good = _parse_iso(state.last_good_read_at) if state else unrecorded
         age = max(0, int((started - good).total_seconds()))
-        if age > request.max_stale_s:
+        limit = (
+            request.max_stale_page_s
+            if isinstance(refused, SnapshotPageError)
+            else request.max_stale_s
+        )
+        if age > limit:
             self._record(
                 out_dir, state, started, unrecorded, "failed", reason, good_at=good
             )
@@ -694,7 +785,7 @@ class HandlerLinearSnapshot:
                 path=str(path),
                 issue_count=len(base[1].issues),
                 with_description=sum(bool(i.description) for i in base[1].issues),
-                reason=f"{reason}; the kept snapshot is {age}s old, over the {request.max_stale_s}s limit"[
+                reason=f"{reason}; the kept snapshot is {age}s old, over the {limit}s limit"[
                     :300
                 ],
                 age_s=age,

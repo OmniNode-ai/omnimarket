@@ -13,6 +13,7 @@ import asyncio
 from collections.abc import Mapping
 from time import monotonic
 
+from omnimarket.handlers.scm import scm_consumer_reason as reason
 from omnimarket.models.scm.model_scm_consumer_evidence import ModelScmConsumerEvidence
 
 DIAGNOSTIC_TIMEOUT_S = 5.0
@@ -64,7 +65,7 @@ def read_consumer_evidence(
                 and g.group_id.endswith(".__t." + command_topic)
             )
         )
-        count = 0
+        count, rebalancing = 0, ""
         if groups:
             descriptions = admin.describe_consumer_groups(
                 list(groups), request_timeout=remaining()
@@ -77,19 +78,17 @@ def read_consumer_evidence(
                 if state in {"EMPTY", "DEAD"}:
                     continue
                 if state != "STABLE":
-                    raise RuntimeError("group assignment is not stable")
-                count += sum(
-                    any(
-                        p.topic == physical_topic for p in m.assignment.topic_partitions
-                    )
-                    for m in description.members
-                )
+                    # A runtime that is joining or leaving answers nothing until the group settles: evidence, not a failed read.
+                    rebalancing = state
+                    break
+                count += reason.members_on_topic(description, physical_topic)
         return ModelScmConsumerEvidence(
-            reason="consumer_present_no_terminal" if count else "no_consumer_for_topic",
+            reason=reason.consumer_reason(count, rebalancing),
             command_topic=command_topic,
             physical_topic=physical_topic,
             consumer_groups=groups,
-            consumer_count=count,
+            consumer_count=None if rebalancing else count,
+            detail=rebalancing,
         )
     # Client exception text may contain authentication details.
     except Exception as exc:

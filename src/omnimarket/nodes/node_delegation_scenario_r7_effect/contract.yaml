@@ -2,9 +2,9 @@
 # SPDX-License-Identifier: MIT
 # ONEX Node Contract - Delegation Scenario R7 Effect (OMN-23696, readiness plan A9)
 #
-# Scenario R7, the receipt and the cost name the answering backend and host. One scheduled run drives the delegation skill handler
+# Scenario R7, the receipt and the cost name the answering backend, model and host. One scheduled run drives the delegation skill handler
 # with a synthetic request and a probe ladder of loopback stub rungs: the first rung fails, the second answers at a scripted cost
-# from the declared loopback host. It holds only when the terminal's accepted attempt names the second rung's backend id, the host
+# from the declared loopback host. It holds only when the terminal's accepted attempt names the second rung's backend id and model, the host
 # that served it and the cost the rung was scripted to charge, the failed attempt names the first rung and charges nothing, and the
 # terminal's cost equals the attempts' costs added. The same facts are what the hosted workflow chain-canary-c16-receipt-identity
 # read through the gateway's HTTP interface; here they are read from the terminal the run puts on the bus (operator ruling

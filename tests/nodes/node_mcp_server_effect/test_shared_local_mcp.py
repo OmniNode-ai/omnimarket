@@ -44,6 +44,7 @@ def contract(name="tool", expose=True, timeout=2):
                     "command_topic": "onex.cmd.test.call.v1",
                     "completed_topic": "onex.evt.test.completed.v1",
                     "failed_topic": "onex.evt.test.failed.v1",
+                    "access_class": "read",
                 }
             ],
         },

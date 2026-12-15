@@ -523,6 +523,20 @@ def test_overlay_drift_effect_is_listed_as_overlay_store_reader() -> None:
     assert node in store["readers"]
 
 
+def test_branch_deploy_orchestrator_is_listed_as_overlay_store_reader() -> None:
+    checked_in = json.loads(
+        (
+            REPO_ROOT / "docs" / "evidence" / "OMN-15423-relation-inventory.json"
+        ).read_text()
+    )
+    store = next(
+        row
+        for row in checked_in["relations"]
+        if row["kind"] == "table" and row["name"] == "overlay_store"
+    )
+    assert "node_branch_deploy_orchestrator" in store["readers"]
+
+
 def test_runtime_activity_is_not_inferred_from_checked_in_dsn_keys() -> None:
     payload = _load_generator().build_inventory()
     runtime = payload["runtime_evidence"]
@@ -731,8 +745,11 @@ def test_retained_live_census_gap_fails_closed() -> None:
     # +4 for OMN-26635's overlay_store_revision, _write, _provenance and _audit, declared and created in the same PR = 146.
     # +1 for OMN-26708's lane_work_workflow, declared and created by node_projection_lane_work = 147.
     # +1 for OMN-21947's ledger_line_citation migration = 148.
-    # +1 for lab_alerts, declared and created by node_projection_lab_alerts = 149.
-    assert census["source_created_tables"] == 149
+    # +1 for OMN-24286's experiment_arm_results, declared and created by node_projection_experiment_result = 149.
+    # +3 for OMN-23776's hand-edit alarm tables, declared and created in the same PR = 152.
+    # +1 for OMN-26444's savings_priced_models, created by node_projection_savings migration 102 and declared by node_projection_metering_summary in the same PR = 153.
+    # +1 for lab_alerts, declared and created by node_projection_lab_alerts = 154.
+    assert census["source_created_tables"] == 154
     # 63 as of OMN-15631 (rebased onto OMN-16316/OMN-16293): 59 as of
     # OMN-16146, +2 for OMN-16293's two omnibase_infra#2818 catalog
     # declarations (savings_injection_signals, savings_validator_catch_signals)
@@ -932,11 +949,15 @@ def test_retained_live_census_gap_fails_closed() -> None:
     # +1 for OMN-25103's floor_integration_pass, declared with its CREATE in the same change = 155.
     # +4 for OMN-26635's overlay_store_revision, _write, _provenance and _audit = 159.
     # +1 for OMN-26708's lane_work_workflow, declared with its CREATE in the same change = 160.
+    # +1 for OMN-24286's experiment_arm_results, declared with its CREATE in the same change = 161.
     # +1 for OMN-24528's work_state_panel_state: ownership is declared before the
-    # omnibase_infra migration 118 that creates it = 161; +1 for OMN-21947's
-    # ledger_line_citation service ownership = 162.
-    # +1 for lab_alerts, declared with its CREATE in the same change = 163.
-    assert census["source_declared_tables"] == 163
+    # omnibase_infra migration 118 that creates it = 162; +1 for OMN-21947's
+    # ledger_line_citation service ownership = 163; +3 for OMN-23776's
+    # hand-edit alarm tables = 166.
+    # +1 for OMN-26444's savings_priced_models, declared with its CREATE in the same change = 167.
+    # +1 for OMN-26623's projection_delegation_quality_weekly view, declared with its CREATE in the same change = 168.
+    # +1 for lab_alerts, declared with its CREATE in the same change = 169.
+    assert census["source_declared_tables"] == 169
     # 27 as of OMN-15631. This figure is arithmetic, not an observation:
     # the generator computes max(0, 86 - source_created_tables), so each
     # newly source-created table (tenant_inference_credentials, then

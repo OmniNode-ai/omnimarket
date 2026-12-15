@@ -175,6 +175,11 @@ class EnumLandingLandSkipReason(StrEnum):
     DOWNSTREAM_UNREAD = "downstream_unread"
     DOWNSTREAM_OTHER_HEAD = "downstream_other_head"
     LAB_LINE_NEEDS_PROOF = "lab_line_needs_proof"
+    MERGED_TREE_NEEDED = "merged_tree_needed"
+    MERGED_TREE_SUPERSEDED = "merged_tree_superseded"
+    MERGED_TREE_FAILED = "merged_tree_failed"
+    MERGED_TREE_INCOMPLETE = "merged_tree_incomplete"
+    MERGED_TREE_UNREAD = "merged_tree_unread"
 
 
 # A person's hold, a draft and do-not-land keep a PR out of every shared cause;
@@ -322,6 +327,7 @@ class EnumLandingBriefClass(StrEnum):
     SHARED_CAUSE = "shared_cause"
     CAUSE_DIAGNOSIS = "cause_diagnosis"
     PROOF = "proof"
+    MERGED_TREE = "merged_tree"
 
 
 class EnumLandingActionKind(StrEnum):

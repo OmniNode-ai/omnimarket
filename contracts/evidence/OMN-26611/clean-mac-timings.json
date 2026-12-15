@@ -1,0 +1,50 @@
+{
+  "platform": "Darwin",
+  "machine": "arm64",
+  "python": "3.12.14",
+  "before": {
+    "config": {
+      "shown": 0.269,
+      "filled": 2.975
+    },
+    "model": {
+      "shown": 0.325,
+      "filled": 1.924
+    },
+    "delegation": {
+      "shown": 0.275,
+      "filled": 1.47
+    },
+    "dashboard": {
+      "shown": 0.262,
+      "filled": 1.646
+    }
+  },
+  "commits": {
+    "before": "de0e4dfc5c1a89337e2f6ebaaa366d9891ac75f1",
+    "after": "9023bc5becd90432613fe56705ddd3472ee84aaa"
+  },
+  "measured_at": {
+    "before": "2026-12-14T11:11:41Z",
+    "after": "2026-12-14T11:28:08Z"
+  },
+  "method": "ac5_timing.py: the real onex TUI headless (Textual run_test, 140x45), real onex command tree and runner, start-up reads finished first; shown = the tab's screen on top after Enter, filled = its own reads finished",
+  "after": {
+    "config": {
+      "shown": 0.138,
+      "filled": 0.635
+    },
+    "model": {
+      "shown": 0.294,
+      "filled": 0.539
+    },
+    "delegation": {
+      "shown": 0.271,
+      "filled": 0.37
+    },
+    "dashboard": {
+      "shown": 0.208,
+      "filled": 0.353
+    }
+  }
+}

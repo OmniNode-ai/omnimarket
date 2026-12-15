@@ -189,6 +189,12 @@ reference_namespaces:
     folder: /provider-credentials
     key_template: "{name}"
     overlay_mapped: true
+  # OMN-21148: a pool label's Claude OAuth token is key <label> in /claude-oauth-tokens:
+  # secret://onex/claude_oauth/<label>. The pool reads it by this reference on a machine whose
+  # overlay names a store; no lab host keeps the token in a file or its local credential table.
+  claude_oauth:
+    folder: /claude-oauth-tokens
+    key_template: "{name}"
 
 terminal_event: onex.evt.omnimarket.secret-store-completed.v1
 published_events:

@@ -26,6 +26,9 @@ import pytest
 from click.testing import CliRunner, Result
 
 from omnimarket.nodes.node_onex_uninstall_effect import cli as uninstall_cli
+from omnimarket.nodes.node_onex_uninstall_effect.handlers.handler_onex_uninstall import (
+    HandlerOnexUninstall,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -261,6 +264,103 @@ def test_onex_uninstall_leaves_what_it_did_not_install(machine: Machine) -> None
     assert machine.rc.read_text() == OWN
 
 
+def test_onex_uninstall_removes_the_path_line_last(
+    machine: Machine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """AC34's order ends with the PATH line: when it goes, delegation is off, the
+    dashboard is stopped, and onex and the uv the installer added are gone."""
+    machine.dashboard_running()
+    seen: dict[str, object] = {}
+    remove = HandlerOnexUninstall._remove_path_lines
+
+    def watched(path: Path) -> None:
+        seen.update(
+            line=START in path.read_text(),
+            onex=machine.env.exists(),
+            uv=machine.private_uv.exists(),
+            events=machine.events(),
+        )
+        remove(path)
+
+    monkeypatch.setattr(
+        HandlerOnexUninstall, "_remove_path_lines", staticmethod(watched)
+    )
+    result = machine.run("-y")
+    assert result.exit_code == 0, result.output
+    assert seen["line"] is True, seen
+    assert (seen["onex"], seen["uv"]) == (False, False), seen
+    events = seen["events"]
+    assert isinstance(events, list), seen
+    for step in (
+        "onex delegation off --json",
+        "onex dashboard stop",
+        "uv tool uninstall omninode-onex",
+    ):
+        assert step in events, seen
+    assert machine.rc.read_text() == OWN
+
+
+def test_onex_uninstall_leaves_a_python_it_did_not_install(machine: Machine) -> None:
+    """AC34: never a Python it did not install, with --all too: the Python uv
+    manages for the person and a Python on PATH both stay."""
+    managed = (
+        machine.home
+        / ".local/share/uv/python/cpython-3.12.8-linux-x86_64-gnu/bin/python3.12"
+    )
+    managed.parent.mkdir(parents=True)
+    managed.write_text("#!/bin/sh\nexit 0\n")
+    on_path = machine.path / "python3"
+    on_path.write_text("#!/bin/sh\nexit 0\n")
+    on_path.chmod(0o755)
+    result = machine.run("--all", "-y")
+    assert result.exit_code == 0, result.output
+    assert not machine.env.exists()
+    assert managed.exists()
+    assert on_path.exists()
+
+
+def _pip_onex(home: Path) -> Path:
+    """An onex installed with pip into a folder of its own, as the falsifier's control."""
+    venv = home / "venvs" / "tools"
+    info = venv / "lib/python3.12/site-packages" / "omninode_onex-0.0.3.dist-info"
+    info.mkdir(parents=True)
+    (info / "METADATA").write_text("Name: omninode-onex\nVersion: 0.0.3\n")
+    (info / "INSTALLER").write_text("pip\n")
+    launcher = venv / "bin" / "onex"
+    launcher.parent.mkdir(parents=True)
+    launcher.write_text("#!/bin/sh\nexit 0\n")
+    launcher.chmod(0o755)
+    return venv
+
+
+def test_onex_uninstall_leaves_a_pip_installed_onex(machine: Machine) -> None:
+    """AC34's falsifier: a pip-installed onex and a hand-written PATH line are
+    controls that must stay while the installer's onex goes."""
+    venv = _pip_onex(machine.home)
+    result = machine.run("-y")
+    assert result.exit_code == 0, result.output
+    assert not machine.env.exists()
+    assert (venv / "bin" / "onex").exists()
+    assert (
+        venv / "lib/python3.12/site-packages/omninode_onex-0.0.3.dist-info"
+    ).exists()
+    assert machine.rc.read_text() == OWN
+
+
+def test_onex_uninstall_refuses_to_remove_a_pip_installed_onex(
+    machine: Machine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """AC34: run from a pip-installed onex, onex uninstall removes nothing."""
+    venv = _pip_onex(machine.home)
+    monkeypatch.setattr(sys, "prefix", str(venv))
+    result = machine.run("-y")
+    assert result.exit_code == 1, result.output
+    assert "was not installed by the onex installer" in result.output
+    assert machine.events() == []
+    assert (venv / "bin" / "onex").exists()
+    assert machine.untouched()
+
+
 @pytest.mark.parametrize("receipt", [None, '{ name = "omnibase-core" }'])
 def test_onex_uninstall_refuses_an_onex_the_installer_did_not_install(
     machine: Machine, receipt: str | None
@@ -370,3 +470,51 @@ def test_uninstall_package_stays_reachable_by_name(machine: Machine) -> None:
     result = _onex(machine, "uninstall-package", "--help")
     assert result.exit_code == 0, result.output
     assert "No such command" not in result.output, result.output
+
+
+# Review follow-ups (w7-r5 findings 4 and 5, still open at w7-r6) ---------------
+
+
+def test_onex_uninstall_turns_off_the_older_onex_delegation_plugin_name(
+    machine: Machine,
+) -> None:
+    """A Claude Code that still has the plugin under its older name,
+    onex-delegation@onex-delegation-local, sends every prompt to onex; uninstall
+    must switch delegation off first, as it does for onex@omninode-tools."""
+    (machine.claude / "settings.json").write_text(
+        json.dumps({"enabledPlugins": {"onex-delegation@onex-delegation-local": True}})
+        + "\n"
+    )
+    result = machine.run("-y")
+    assert result.exit_code == 0, result.output
+    events = machine.events()
+    assert "onex delegation off --json" in events, events
+    assert events.index("onex delegation off --json") < events.index(
+        "uv tool uninstall omninode-onex"
+    ), events
+
+
+def test_onex_uninstall_does_not_match_another_plugin_that_starts_with_onex(
+    machine: Machine,
+) -> None:
+    """Only the onex plugin's own names count: a plugin called onexample is not it."""
+    (machine.claude / "settings.json").write_text(
+        json.dumps({"enabledPlugins": {"onexample@somewhere": True}}) + "\n"
+    )
+    (machine.state / "delegation.fails").touch()
+    result = machine.run("-y")
+    assert result.exit_code == 0, result.output
+    assert "onex delegation off --json" not in machine.events()
+
+
+def test_a_dumb_terminal_is_no_terminal_for_uninstall(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """TERM=dumb cannot show the question, so uninstall needs -y there, the same
+    rule onex update follows (OMN-25070 0.0.4, B2)."""
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
+    monkeypatch.setenv("TERM", "xterm-256color")
+    assert uninstall_cli._a_person_is_there() is True
+    monkeypatch.setenv("TERM", "dumb")
+    assert uninstall_cli._a_person_is_there() is False

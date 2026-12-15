@@ -12,15 +12,17 @@ import re
 from collections.abc import Mapping
 from typing import Annotated, Literal, Self
 
+from omnibase_spi.protocols.storage import ProtocolOverlayStore
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from omnimarket.handlers.node_overlay_reader import load_structured_overlay
+from omnimarket.handlers.overlay_store.customer_path_settings import (
+    load_store_setting,
+)
 from omnimarket.nodes.node_gateway_batch_ingest_effect.models.model_batch_ingest import (
     ModelTenantBinding,
 )
 
 NODE_NAME = "node_gateway_batch_ingest_effect"
-OVERLAY_FILE_ENV = "GATEWAY_BATCH_INGEST_OVERLAY_FILE"
 
 ConfigRoot = Annotated[str, Field(pattern=r"^/[A-Za-z0-9._/-]*$")]
 
@@ -231,15 +233,18 @@ class ModelBatchIngestOverlay(BaseModel):
 
 
 def load_overlay(
-    environ: Mapping[str, str] | None = None, *, explicit: object | None = None
+    environ: Mapping[str, str] | None = None,
+    *,
+    explicit: object | None = None,
+    store: ProtocolOverlayStore | None = None,
 ) -> ModelBatchIngestOverlay:
-    """The overlay document, from an explicit value, ``GATEWAY_BATCH_INGEST_OVERLAY_FILE`` or the overlay roots."""
-    return load_structured_overlay(
+    """The settings document, from an explicit value or the settings store; the node has no contract default."""
+    return load_store_setting(
         NODE_NAME,
         ModelBatchIngestOverlay,
         environ,
         explicit=explicit,
-        file_env=OVERLAY_FILE_ENV,
+        store=store,
     )
 
 
@@ -248,7 +253,6 @@ __all__ = [
     "KAFKA_MAX_TOPIC_CHARS",
     "MAX_SLUG_CHARS",
     "NODE_NAME",
-    "OVERLAY_FILE_ENV",
     "SLUG_PATTERN",
     "TENANT_PREFIX",
     "ModelBatchIngestOverlay",

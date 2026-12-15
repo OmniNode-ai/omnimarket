@@ -15,6 +15,8 @@ requirements:
     statement: 'AC2: onex scm red-facts answers from the record with zero gateway publishes and zero budget charges, and the per-lane miss allowance is read from an overlay with no value left in the budget node''s contract -- falsifier: the verb tests in tests/unit/handlers/scm/test_onex_scm_red_facts.py and the budget seam test fail when the verb falls through to job-log, and a scan finds gateway_cache_misses_per_lane in that contract.yaml'
   - id: AC3
     statement: 'AC3: integrated: on the host running the filler unit, a lab lane reads one real red head''s record through onex scm red-facts and the lane''s charge log shows zero charges for that read -- falsifier: the lane''s charge log shows a charge for the read, or the verb prints not_filled for a red head older than one filler pass'
+delivers:
+- AC1
 evidence_requirements:
 - kind: tests
   description: The focused tests of this change pass at the pushed head.
@@ -32,6 +34,15 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_job_log_filler_effect/test_red_facts_record.py -k "generic_exit_code_line or obey_the_overlay_caps" -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn23832-full-log-record
+  description: 'A job whose log ends with a service container''s output gets a record holding its failing pytest line: the filler pages the cached log without a GitHub read and the digest keeps the failing step''s lines, and onex scm job-log answers from that record first and a typed not_cached answer naming the filler tick when the job has neither record nor cached log; these tests fail at the merge base, where the record holds only the last window.'
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_job_log_filler_effect/test_red_facts_full_log.py tests/unit/handlers/scm/test_onex_scm_job_log_record.py -q --no-cov -n 0 -p no:randomly
     cwd: .
 - id: dod-omn23832-pin-ac2
   description: 'Pin: the lane brief overlay example tells lanes to read a red with onex scm red-facts first and the raw job-log only when the record is absent; this test fails at the merge base, where the overlay text names only job-log.'

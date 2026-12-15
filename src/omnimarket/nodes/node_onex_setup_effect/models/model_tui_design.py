@@ -908,6 +908,9 @@ class ModelTuiDesign(BaseModel):
     #: The only commands `/` lists and the TUI runs, in this order; every other
     #: CLI command stays in the CLI; the TUI has no list-everything switch.
     customer_commands: tuple[tuple[str, ...], ...] = Field(min_length=1)
+    #: CLI command paths the TUI runs inside itself instead of starting a new
+    #: onex program (OMN-26611); a path covers every command under it.
+    in_process: tuple[tuple[str, ...], ...] = ()
     # Release notes, newest first; the docs Changelog page is built from them (OMN-26768 B9).
     changelog: tuple[ModelTuiChangelogEntry, ...] = Field(min_length=1)
     model_table: ModelTuiModelTable

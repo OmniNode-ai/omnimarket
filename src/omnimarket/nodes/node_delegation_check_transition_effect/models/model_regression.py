@@ -11,7 +11,7 @@ from __future__ import annotations
 from datetime import datetime
 from enum import StrEnum
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
@@ -19,6 +19,7 @@ from omnimarket.models.lab_alarm_delivery import ModelLabAlarmDeliveryRequest
 from omnimarket.nodes.node_reading_writer_effect.overlay import (
     ModelCommandLedgerReadRoute,
     ModelFileLedgerReadRoute,
+    ModelLedgerReadRoute,
 )
 
 CheckId = Annotated[str, Field(pattern=r"^[A-Za-z][A-Za-z0-9_-]*$")]
@@ -28,6 +29,17 @@ Lane = Annotated[str, Field(pattern=r"^[a-z0-9][a-z0-9._-]*$")]
 
 class _Frozen(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
+
+
+class ModelBusLedgerReadRoute(ModelLedgerReadRoute):
+    """Read the dev work ledger over the bus with the login the process holds (``KAFKA_SASL_*``), not through a command.
+
+    The ``ledger query`` command of the platform hides the process's own login and wants a stored lane identity, which a
+    runtime container does not hold; the scan runs in that container and reads in its own process instead.
+    """
+
+    route: Literal["bus"]
+    bus_lane: Lane = "dev"
 
 
 class EnumRunVerdict(StrEnum):
@@ -105,9 +117,11 @@ class ModelRegressionSettings(_Frozen):
     checks: tuple[ModelWatchedCheck, ...] = Field(min_length=1)
     change_markers: tuple[ModelChangeMarker, ...] = ()
     merge_sources: tuple[ModelMergeSource, ...] = ()
-    #: How ledger rows are read (host and model setting changes, live CLAIMs): the file the variable names or the read command.
+    #: How ledger rows are read (host and model setting changes, live CLAIMs): the bus, the file the variable names or the read command.
     ledger_read: Annotated[
-        ModelFileLedgerReadRoute | ModelCommandLedgerReadRoute,
+        ModelFileLedgerReadRoute
+        | ModelCommandLedgerReadRoute
+        | ModelBusLedgerReadRoute,
         Field(discriminator="route"),
     ]
     bus_lane: Lane = "dev"

@@ -23,16 +23,16 @@ UV_TARGETS: tuple[str, ...] = (
     "aarch64-unknown-linux-gnu",
 )
 
-_PACKAGE = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
-_NUMERIC_VERSION = re.compile(r"^[0-9]+(\.[0-9]+)+$")
-_PYTHON = re.compile(r"^3\.[0-9]+$")
+_PACKAGE = re.compile(r"^[a-z0-9][a-z0-9._-]*\Z")
+_NUMERIC_VERSION = re.compile(r"^[0-9]+(\.[0-9]+)+\Z")
+_PYTHON = re.compile(r"^3\.[0-9]+\Z")
 #: A release version safe to write into the script: digits first, then letters, digits, . + -.
-_PINNED_VERSION = re.compile(r"^[0-9][0-9A-Za-z.+-]*$")
-_LAUNCHER = re.compile(r"^[a-z][a-z0-9-]*$")
-_SHA256 = re.compile(r"^[0-9a-f]{64}$")
+_PINNED_VERSION = re.compile(r"^[0-9][0-9A-Za-z.+-]*\Z")
+_LAUNCHER = re.compile(r"^[a-z][a-z0-9-]*\Z")
+_SHA256 = re.compile(r"^[0-9a-f]{64}\Z")
 # An https URL with no trailing slash, no quote, no space and no shell
 # expansion, so it can sit inside a double-quoted Bash assignment.
-_HTTPS_URL = re.compile(r"^https://[A-Za-z0-9.-]+(/[A-Za-z0-9._~-]+)*$")
+_HTTPS_URL = re.compile(r"^https://[A-Za-z0-9.-]+(/[A-Za-z0-9._~-]+)*\Z")
 
 
 class ModelOnexInstallerRequest(BaseModel):

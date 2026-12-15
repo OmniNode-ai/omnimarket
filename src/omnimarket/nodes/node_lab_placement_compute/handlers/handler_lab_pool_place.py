@@ -15,6 +15,7 @@ from omnimarket.models.model_host_capacity_advertisement import (
 )
 from omnimarket.models.overlay_keys import ModelLabHostsTable
 from omnimarket.nodes.node_lab_work_unit_effect.protocols.local_host_reader import (
+    GH_LOGIN_TOOL,
     clone_writable_from_tools,
     cpu_temp_from_tools,
     disk_watermark_paged,
@@ -89,6 +90,21 @@ class HandlerLabPoolPlace:
         return "COMPUTE"
 
     def handle(self, request: ModelLabPoolPlaceRequest) -> ModelPlacement:
+        if GH_LOGIN_TOOL in request.need_tools:
+            # OMN-27153: all GitHub work goes over the bus through the GitHub effect nodes, so a
+            # unit that needs a GitHub CLI login is a defect in the unit, never a host to find.
+            return ModelPlacement(
+                decision=EnumPlacementDecision.REFUSED,
+                refusal=EnumRefusalReason.GH_LOGIN_DEFECT,
+                verdicts=[],
+                detail=(
+                    f"the unit declares the {GH_LOGIN_TOOL} need: GitHub work goes over the "
+                    "event bus, not through a GitHub CLI login on a host; use "
+                    "node_github_repo_gateway_effect (reads), node_github_repo_write_effect "
+                    "(writes), node_github_diff_effect (diffs) or "
+                    "node_github_job_log_probe_effect (job logs) and drop the need"
+                ),
+            )
         draining = frozenset(request.draining_hosts)
         down_detail = ""
         try:
@@ -130,7 +146,12 @@ class HandlerLabPoolPlace:
                 detail=str(exc),
             )
         table_verdicts = judged.by_host()
-        need = frozenset(request.need_tools)
+        # OMN-20266: a repo's declared toolchain (node and pnpm for the node repos) is a need of every unit in it, so such a line
+        # places only on a host whose advertisement carries each tool and is otherwise refused by name.
+        repo_tools = (
+            document.repo_tools.get(repo_name(request.repo), ()) if request.repo else ()
+        )
+        need = frozenset(request.need_tools) | frozenset(repo_tools)
         verdicts: list[ModelHostVerdict] = []
         eligible: list[ModelHostCapacityAdvertisement] = []
         fresh_seen = False
@@ -161,7 +182,9 @@ class HandlerLabPoolPlace:
                             else f" until {until.strftime('%Y-%m-%dT%H:%M:%SZ')}"
                         )
                     )
-                elif disk_watermark_paged(ad.tools):
+                elif disk_watermark_paged(ad.tools) and not (
+                    request.read_only and only_host == ad.host_name
+                ):
                     reason = (
                         "disk watermark: a volume is past its page mark, so this "
                         "host takes no new unit before the admission floor"
@@ -189,7 +212,12 @@ class HandlerLabPoolPlace:
                     )
                 elif not need <= set(ad.tools):
                     tools_refused = True
-                    reason = f"missing tools {sorted(need - set(ad.tools))}"
+                    missing = sorted(need - set(ad.tools))
+                    reason = f"missing tools {missing}" + (
+                        f" ({repo_name(request.repo)} needs {sorted(repo_tools)}: the lab hosts table repo_tools)"
+                        if set(missing) & set(repo_tools)
+                        else ""
+                    )
                 else:
                     bar = (
                         int(table.min_free_gb * 1024**3)

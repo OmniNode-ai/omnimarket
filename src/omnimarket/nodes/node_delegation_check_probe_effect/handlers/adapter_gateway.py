@@ -14,7 +14,7 @@ import json
 import urllib.error
 import urllib.request
 from collections.abc import Mapping
-from typing import Any, Final, Protocol
+from typing import Any, Final, Literal, Protocol
 
 from pydantic import SecretStr
 
@@ -37,6 +37,26 @@ from omnimarket.nodes.node_delegation_check_probe_effect.protocols.protocol_dele
 
 GATEWAY_OVERLAY_ID: Final = "delegation_check_gateway"
 GATEWAY_FILE_ENV: Final = "ONEX_DELEGATION_CHECK_GATEWAY_OVERLAY"
+#: The declared check targets (OMN-27115): the store row each target's gateway is read from. ``lab`` is the row the probe has
+#: always read; ``cloud_dev`` is its own row, so running the checks against cloud dev never changes the lab row.
+CheckTarget = Literal["lab", "cloud_dev"]
+DEFAULT_CHECK_TARGET: Final[CheckTarget] = "lab"
+GATEWAY_OVERLAY_BY_TARGET: Final[dict[str, str]] = {
+    "lab": GATEWAY_OVERLAY_ID,
+    "cloud_dev": "delegation_check_gateway_cloud_dev",
+}
+GATEWAY_FILE_ENV_BY_TARGET: Final[dict[str, str]] = {
+    "lab": GATEWAY_FILE_ENV,
+    "cloud_dev": "ONEX_DELEGATION_CHECK_GATEWAY_CLOUD_DEV_OVERLAY",
+}
+RESPONDERS_OVERLAY_BY_TARGET: Final[dict[str, str]] = {
+    "lab": "delegation_check_responders",
+    "cloud_dev": "delegation_check_responders_cloud_dev",
+}
+RESPONDERS_FILE_ENV_BY_TARGET: Final[dict[str, str]] = {
+    "lab": "ONEX_DELEGATION_CHECK_RESPONDERS_OVERLAY",
+    "cloud_dev": "ONEX_DELEGATION_CHECK_RESPONDERS_CLOUD_DEV_OVERLAY",
+}
 DEV_TENANT_NODE: Final = "node_dev_proof_tenant_token_effect"
 API_KEY_HEADER: Final = "x-api-key"
 AUTHORIZATION_HEADER: Final = "authorization"
@@ -223,19 +243,26 @@ def load_gateway_row(
     environ: Mapping[str, str] | None = None,
     *,
     explicit: object | None = None,
+    target: CheckTarget = DEFAULT_CHECK_TARGET,
 ) -> ModelDelegationCheckGatewayOverlay:
-    """The settings store's gateway row; with none served the node loads no gateway and its checks read PRECONDITION-ABSENT."""
+    """The settings store's gateway row of the check target; with none served the node loads no gateway and its checks read PRECONDITION-ABSENT."""
     return load_structured_overlay(
-        GATEWAY_OVERLAY_ID,
+        GATEWAY_OVERLAY_BY_TARGET[target],
         ModelDelegationCheckGatewayOverlay,
         environ,
         explicit=explicit,
-        file_env=GATEWAY_FILE_ENV,
+        file_env=GATEWAY_FILE_ENV_BY_TARGET[target],
     )
 
 
 __all__ = [
+    "DEFAULT_CHECK_TARGET",
+    "GATEWAY_FILE_ENV_BY_TARGET",
+    "GATEWAY_OVERLAY_BY_TARGET",
     "GATEWAY_OVERLAY_ID",
+    "RESPONDERS_FILE_ENV_BY_TARGET",
+    "RESPONDERS_OVERLAY_BY_TARGET",
+    "CheckTarget",
     "DevTenantCredential",
     "HttpGatewayCaller",
     "ProtocolSecretReader",

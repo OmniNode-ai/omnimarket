@@ -62,6 +62,11 @@ DELEGATION_STILL_ON = (
 )
 
 
+#: The onex plugin's names in Claude Code: today's, and the older name an earlier
+#: install used (onex-delegation@onex-delegation-local).
+_PLUGIN_NAMES = ("onex", "onex-delegation")
+
+
 class HandlerOnexUninstall:
     """Handler for ``node_onex_uninstall_effect``."""
 
@@ -236,7 +241,8 @@ class HandlerOnexUninstall:
         ) / "settings.json"
 
     def _delegation_on(self) -> bool:
-        """Whether Claude Code has the onex plugin switched on."""
+        """Whether Claude Code has the onex plugin switched on, under its name or
+        the older onex-delegation name an earlier install used."""
         try:
             settings = json.loads(self._claude_settings().read_text(encoding="utf-8"))
             plugins = settings["enabledPlugins"]
@@ -245,7 +251,7 @@ class HandlerOnexUninstall:
         if not isinstance(plugins, dict):
             return False
         return any(
-            isinstance(name, str) and name.split("@")[0] == "onex" and on is True
+            isinstance(name, str) and name.split("@")[0] in _PLUGIN_NAMES and on is True
             for name, on in plugins.items()
         )
 

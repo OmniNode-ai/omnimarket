@@ -30,6 +30,10 @@ _EXTRA_PATH = ("~/.local/bin", "/opt/homebrew/bin", "/usr/local/bin")
 #: the PATH is not a login (a Mac's keychain is locked over ssh and the same binary reports logged
 #: out), so a headless Claude unit asks for this, never for ``claude``.
 CLAUDE_LOGIN_TOOL = "claude-login"
+#: A pseudo-tool (OMN-20266): present only when ``gh auth status`` exits 0. ``gh`` on the PATH is not a login (a locked
+#: keychain over ssh leaves a host with a binary and no token), so a unit that pushes or opens a PR asks for this.
+GH_LOGIN_TOOL = "gh-login"
+_GH_BINARY = "gh"
 _LOGIN_TTL_SECONDS = 300.0
 #: A pseudo-tool ``lane-guard:<sha256>`` for each lane guard installed on this host whose bytes still hash to
 #: the sha256 in its directory name (``install_lane_guard.py install-guard`` writes
@@ -230,6 +234,9 @@ class HostReading:
     mem_total_bytes: int | None = None
     swap_in_kb_s: float | None = None
     swap_out_kb_s: float | None = None
+    #: Linux PSI ``some`` avg60 percent of CPU and I/O (OMN-24927); None where the file is absent or unparseable.
+    cpu_psi_avg60: float | None = None
+    io_psi_avg60: float | None = None
 
 
 class ProtocolHostReader(Protocol):
@@ -285,6 +292,16 @@ def _linux_swap_pages() -> tuple[int, int] | None:
     return found["pswpin"], found["pswpout"]
 
 
+def read_psi_avg60(resource: str, root: Path = Path("/proc/pressure")) -> float | None:
+    """The ``some`` avg60 percent of ``<root>/<resource>``; None when the file is absent or unparseable (never zero)."""
+    try:
+        text = (root / resource).read_text(encoding="utf-8")
+    except OSError:
+        return None
+    match = re.search(r"^some\b.*?\bavg60=(\d+(?:\.\d+)?)", text, re.MULTILINE)
+    return float(match.group(1)) if match else None
+
+
 def _darwin_mem_available() -> int:
     done = subprocess.run(
         ["vm_stat"], capture_output=True, text=True, timeout=10, check=False
@@ -321,6 +338,24 @@ def _claude_logged_in(path: str) -> bool:
     return re.search(r'"loggedIn":\s*true', done.stdout) is not None
 
 
+def _gh_logged_in(path: str) -> bool:
+    # Reads the login state (gh auth status); makes no API write.
+    exe = shutil.which(_GH_BINARY, path=path)
+    if exe is None:
+        return False
+    try:
+        done = subprocess.run(
+            [exe, "auth", "status"],
+            capture_output=True,
+            text=True,
+            timeout=20,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return done.returncode == 0
+
+
 def installed_lane_guards(home: Path | None = None) -> tuple[str, ...]:
     """The sha256 of every lane guard installed under ``home`` (default: the user's home) whose bytes hash to
     the sha256 that names its directory. A missing directory, an unreadable file or an altered copy is left
@@ -355,17 +390,20 @@ class LocalHostReader:
         self._now = now
         self._home = home
         self._hwmon_root = hwmon_root
-        self._login: tuple[float, bool] | None = None
+        self._logins: dict[str, tuple[float, bool]] = {}
         # The previous beat's swap counters: the rate is the change since the last read, so the first read has none.
         self._swap_seen: tuple[float, int, int] | None = None
 
-    def _has_login(self, path: str) -> bool:
+    def _has_login(self, tool: str, path: str) -> bool:
         # A login changes rarely and the check spawns a process, so it is read at most once per
-        # _LOGIN_TTL_SECONDS rather than on every advertisement beat.
+        # _LOGIN_TTL_SECONDS per tool rather than on every advertisement beat.
         stamp = self._now()
-        if self._login is None or stamp - self._login[0] > _LOGIN_TTL_SECONDS:
-            self._login = (stamp, _claude_logged_in(path))
-        return self._login[1]
+        cached = self._logins.get(tool)
+        if cached is None or stamp - cached[0] > _LOGIN_TTL_SECONDS:
+            check = _gh_logged_in if tool == GH_LOGIN_TOOL else _claude_logged_in
+            cached = (stamp, check(path))
+            self._logins[tool] = cached
+        return cached[1]
 
     def read(self, tools: list[str]) -> HostReading:
         try:
@@ -396,8 +434,8 @@ class LocalHostReader:
                 tool
                 for tool in tools
                 if (
-                    self._has_login(path)
-                    if tool == CLAUDE_LOGIN_TOOL
+                    self._has_login(tool, path)
+                    if tool in (CLAUDE_LOGIN_TOOL, GH_LOGIN_TOOL)
                     else shutil.which(tool, path=path) is not None
                 )
             )
@@ -416,6 +454,8 @@ class LocalHostReader:
             mem_total_bytes=mem_total,
             swap_in_kb_s=swap_in,
             swap_out_kb_s=swap_out,
+            cpu_psi_avg60=read_psi_avg60("cpu") if system == "Linux" else None,
+            io_psi_avg60=read_psi_avg60("io") if system == "Linux" else None,
         )
 
     def _swap_rates(self, system: str) -> tuple[float | None, float | None]:
@@ -441,6 +481,7 @@ __all__ = [
     "CLONE_WRITABLE_TOOL_PREFIX",
     "CPU_TEMP_TOOL_PREFIX",
     "DISK_WATERMARK_PAGE_TOOL",
+    "GH_LOGIN_TOOL",
     "LANE_GUARD_TOOL_PREFIX",
     "RUN_ROOT_WRITABLE_TOOL_PREFIX",
     "HostCapacityUnreadableError",

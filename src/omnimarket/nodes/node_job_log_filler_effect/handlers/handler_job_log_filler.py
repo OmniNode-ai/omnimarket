@@ -31,7 +31,10 @@ from uuid import uuid4
 from omnibase_core.models.dispatch.model_handler_output import ModelHandlerOutput
 
 from omnimarket.handlers.node_overlay_reader import load_structured_overlay
-from omnimarket.models.model_github_gateway_io import ModelJobLogTailResult
+from omnimarket.models.model_github_gateway_io import (
+    MAX_LOG_TAIL_BYTES,
+    ModelJobLogTailResult,
+)
 from omnimarket.nodes.node_github_repo_gateway_effect.handlers.handler_github_repo_gateway import (
     cache_policy,
 )
@@ -100,7 +103,57 @@ def build_reader(
     )
 
 
-def read_watcher_state(overlay: ModelJobLogFillerOverlay) -> Mapping[str, Any]:
+def _record_text(
+    reader: ProtocolJobLogReader,
+    run: ModelMergeRelevantRun,
+    tail: ModelJobLogTailResult,
+    overlay: ModelJobLogFillerOverlay,
+) -> str:
+    """The log the record is built from: the end of the log in cache-only windows, not just its last one.
+
+    A job with a service container ends its log with that container's output, so the last window
+    alone holds none of the failing step (OMN-23832). The windows are read from the cache the fill
+    just wrote, so no GitHub read is made; a window that cannot be read leaves the tail as it was.
+    """
+    if tail.start_offset == 0:
+        return tail.text
+    start = max(0, tail.total_bytes - overlay.red_facts_max_log_bytes)
+    if start >= tail.start_offset:
+        return tail.text
+    parts: list[str] = []
+    offset = start
+    try:
+        while offset < tail.total_bytes:
+            length = min(MAX_LOG_TAIL_BYTES, tail.total_bytes - offset)
+            window = reader.read(
+                run.repo,
+                run.job_id,
+                cache_only=True,
+                offset_bytes=offset,
+                length_bytes=length,
+            )
+            parts.append(window.text)
+            offset += length
+    except Exception:
+        return tail.text
+    return "".join(parts)
+
+
+class WatcherStateStaleError(ValueError):
+    """The watcher state's ``last_tick`` is older than the overlay's ``max_state_age_seconds`` (OMN-27139)."""
+
+    def __init__(self, path: str, age_seconds: int, bound: int) -> None:
+        super().__init__(
+            f"the PR watcher state {path} is {age_seconds} s old (last_tick), "
+            f"over max_state_age_seconds {bound}; its writer has stopped"
+        )
+        self.path = path
+        self.age_seconds = age_seconds
+
+
+def read_watcher_state(
+    overlay: ModelJobLogFillerOverlay, now: float | None = None
+) -> Mapping[str, Any]:
     path = os.environ.get(overlay.watcher_state_env, "").strip()
     if not path:
         raise ValueError(
@@ -108,6 +161,20 @@ def read_watcher_state(overlay: ModelJobLogFillerOverlay) -> Mapping[str, Any]:
             "and it is unset on this host"
         )
     state: Mapping[str, Any] = json.loads(Path(path).read_text(encoding="utf-8"))
+    bound = overlay.max_state_age_seconds
+    if bound is not None:
+        stamp = state.get("last_tick")
+        try:
+            ticked = datetime.fromisoformat(str(stamp).replace("Z", "+00:00"))
+        except ValueError:
+            raise ValueError(
+                f"the PR watcher state {path} has no readable last_tick ({stamp!r})"
+            ) from None
+        if ticked.tzinfo is None:
+            ticked = ticked.replace(tzinfo=UTC)
+        age = max(0, int((time.time() if now is None else now) - ticked.timestamp()))
+        if age > bound:
+            raise WatcherStateStaleError(path, age, bound)
     return state
 
 
@@ -257,7 +324,7 @@ class HandlerJobLogFiller:
             state = (
                 self._state_reader()
                 if self._state_reader
-                else read_watcher_state(overlay)
+                else read_watcher_state(overlay, self._clock())
             )
             reader = (
                 self._reader_factory(request.profile)
@@ -266,6 +333,7 @@ class HandlerJobLogFiller:
             )
             store = self._record_store or RedFactsStore.from_overlay(overlay)
         except Exception as exc:
+            stale_exc = exc if isinstance(exc, WatcherStateStaleError) else None
             return ModelJobLogFillResult(
                 correlation_id=request.correlation_id,
                 status=EnumJobLogFillStatus.FAILED,
@@ -276,6 +344,8 @@ class HandlerJobLogFiller:
                 failed=0,
                 deferred=0,
                 stale_skipped=0,
+                state_file=stale_exc.path if stale_exc else None,
+                state_age_seconds=stale_exc.age_seconds if stale_exc else None,
                 error=f"{type(exc).__name__}: {exc}"[-2000:],
             )
         owned = self._owned_reader() if self._owned_reader else read_owned_prs(overlay)
@@ -364,7 +434,7 @@ class HandlerJobLogFiller:
                         head_sha=run.head_sha,
                         job_name=run.job_name,
                         job_id=run.job_id,
-                        text=log.text,
+                        text=_record_text(reader, run, log, overlay),
                         total_bytes=log.total_bytes,
                         cache_path=reader.cache_path,
                         overlay=overlay,
@@ -562,6 +632,7 @@ class HandlerJobLogFiller:
 
 __all__ = [
     "HandlerJobLogFiller",
+    "WatcherStateStaleError",
     "build_reader",
     "load_overlay",
     "read_owned_prs",

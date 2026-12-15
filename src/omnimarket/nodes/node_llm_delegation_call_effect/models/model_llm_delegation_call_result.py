@@ -22,6 +22,9 @@ from omnimarket.events.provider_quota import ModelProviderQuotaObserved
 from omnimarket.models.delegation.local_credential_refusal import (
     ModelLocalCredentialRefusal,
 )
+from omnimarket.nodes.node_llm_delegation_call_effect.models.model_credential_slot_attempt import (
+    ModelCredentialSlotAttempt,
+)
 from omnimarket.nodes.node_llm_delegation_call_effect.models.model_earlier_model_attempt import (
     ModelEarlierModelAttempt,
 )
@@ -184,6 +187,13 @@ class ModelLlmDelegationCallResult(BaseModel):
     # (or the last one tried, on a failure). Empty on every call that was not
     # re-resolved.
     earlier_model_attempts: tuple[ModelEarlierModelAttempt, ...] = ()
+
+    # OMN-27099: the ordered-credential failover record. ``credential_slot`` is
+    # the 1-based slot that answered (None on a failure or a single-credential
+    # call); ``credential_slots_tried`` names every attempt in order. Slot
+    # numbers and outcomes only: a key value has no field here.
+    credential_slot: int | None = None
+    credential_slots_tried: tuple[ModelCredentialSlotAttempt, ...] = ()
 
     # OMN-18695: WHERE the credential for this call was resolved from, and the
     # reference it was resolved by. Recorded because a resolver that reads the

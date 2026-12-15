@@ -1,0 +1,76 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+#
+# ONEX Node Contract
+# Node: NodeWhoamiReadEffect
+#
+# GET /v1/whoami
+# Served from the runtime's contract-declared HTTP mount, ported from the onex-api whoami route (T18d of the one-runtime plan).
+# The caller tenant comes from the identity resolver the hosted edge binds (ProtocolHttpTenantIdentity): the Keycloak
+# bearer token's tenant claims. An unbound resolver refuses every request; a token with no tenant claims answers 401.
+name: "node_whoami_read_effect"
+contract_name: "node_whoami_read_effect"
+node_name: "node_whoami_read_effect"
+node_type: "EFFECT_GENERIC"
+runtime_profiles:
+  - effects
+contract_version:
+  major: 1
+  minor: 0
+  patch: 0
+node_version: "0.1.0"
+# Experimental until the T18e cutover: the route is served by the runtime mount only
+# and declares no bus topics, so the node-liveness gate needs the lifecycle stated.
+lifecycle: experimental
+descriptor:
+  node_archetype: effect
+  purity: effectful
+  runtime_profiles:
+    - effects
+  idempotent: true
+description: >
+  Serve GET /v1/whoami: the caller's own tenant id and slug, read from the resolved bearer identity and never from the request.
+
+input_model:
+  name: "ModelHttpTenantIdentity"
+  module: "omnimarket.models.model_http_tenant_identity"
+  description: "The caller tenant the edge resolved from the bearer token."
+event_bus:
+  version:
+    major: 1
+    minor: 0
+    patch: 0
+  subscribe_topics: []
+  publish_topics: []
+handler_dependencies:
+  - omnimarket.protocols.protocol_http_tenant_identity.ProtocolHttpTenantIdentity
+runtime_dispatch:
+  external_trigger: "An HTTP request to GET /v1/whoami on the runtime's contract-declared HTTP mount, bound to the edge identity resolver."
+  # A caller's HTTP request starts this node; nothing on the bus does.
+  on_demand:
+    command: 'curl -sS -H "Authorization: Bearer <token>" -X GET <runtime-origin>/v1/whoami'
+    owner: OmniNode Platform Team
+
+http_mount:
+  factory: "omnimarket.nodes.node_whoami_read_effect.handlers.http_app:create_app"
+  path_prefix: "/v1/whoami"
+http_route:
+  handler:
+    name: HandlerWhoamiRead
+    module: omnimarket.nodes.node_whoami_read_effect.handlers.handler_whoami_read
+  path: "/v1/whoami"
+  methods: [GET]
+capabilities:
+  - name: "whoami.read"
+    description: "Serve GET /v1/whoami: the caller's own tenant id and slug."
+metadata:
+  lifecycle: experimental
+  description: "Serve GET /v1/whoami: the caller's own tenant id and slug."
+  author: "OmniNode Team"
+  license: "MIT"
+  created: "2026-12-06"
+  ticket: "OMN-22160"
+  tags:
+    - "effect"
+    - "http"
+    - "tenant"

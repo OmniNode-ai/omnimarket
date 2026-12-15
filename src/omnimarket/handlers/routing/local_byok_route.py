@@ -77,10 +77,12 @@ from omnimarket.handlers.routing.delegation_backend_resolution import (
     load_bifrost_backends,
     resolve_delegation_backend,
 )
+from omnimarket.handlers.routing.delegation_limits import output_timeout_ms
 from omnimarket.handlers.routing.routing_tiers_path import (
     load_delegation_routing_overlay,
 )
 from omnimarket.inference.local_byok_credential_adapter import (
+    LOCAL_INSTALL_TENANT_ID,
     local_byok_key_test_failed,
     local_model_tests_path,
     registered_local_byok_providers,
@@ -102,6 +104,9 @@ from omnimarket.nodes.node_model_setup_effect.models.model_endpoint_connection i
 )
 from omnimarket.nodes.node_model_setup_effect.models.model_model_setup_result import (
     ModelModelTestResult,
+)
+from omnimarket.nodes.node_secret_store_effect.handlers.delegation_key_store import (
+    machine_store_declared,
 )
 
 
@@ -192,6 +197,31 @@ def substitute_local_byok_route(
     return _keep_eval_arm_model(route, replaced=backend)
 
 
+def local_install_ref(secret_ref: str | None) -> bool:
+    """Whether ``secret_ref`` is a ``cred_localinstall_`` row of this machine's delegation database."""
+    return bool(secret_ref) and str(secret_ref).startswith(
+        f"cred_{LOCAL_INSTALL_TENANT_ID}_"
+    )
+
+
+def _local_row_is_a_source(local_ref: str) -> bool:
+    """Whether this machine's own install row may route; never on a machine that declares a store (OMN-21148).
+
+    A ``cred_localinstall_`` row is the install's own key, kept in the machine's database. On a
+    customer laptop that database is the machine's store, so the row routes. On a machine whose
+    overlay names a store, every key lives in that store and is read by reference: the row is a
+    host-local copy, so it is ignored, named in the log (never a value), and the rung keeps its own
+    store reference, which the store answers or refuses by name.
+    """
+    if not local_install_ref(local_ref) or not machine_store_declared():
+        return True
+    logger.warning(
+        "LocalByokRoute: this machine reads keys from its declared secret store; "
+        "a host-local credential row is not a source and is ignored (OMN-21148)"
+    )
+    return False
+
+
 def _keep_eval_arm_model(
     route: ModelResolvedDelegationBackend,
     *,
@@ -229,25 +259,31 @@ def model_output_budget(
     Route resolution and the call both read only the models.dev copy kept under
     the ONEX home, else the price list shipped in the install, never the network.
     """
-    entry = runtime_catalog_entry(row.provider, model_id)
-    limit = entry.max_output_tokens
-    if limit is None:
-        limit = row.max_tokens or int(
-            catalog_config()["output_budget"]["fallback_tokens"]
-        )
-    elif row.max_tokens is not None:
+    limit, entry = catalog_output_budget(row.provider, model_id)
+    if row.max_tokens is not None:
+        # A backend row that declares its own ceiling is a deliberate override
+        # in the settings store; the packaged catalogue declares none.
         limit = min(row.max_tokens, limit)
     return limit, entry
 
 
+def catalog_output_budget(
+    provider: str, model_id: str
+) -> tuple[int, ModelCatalogEntry]:
+    """The model's own documented maximum output, and the entry it came from.
+
+    OMN-27504: the model is the only cap. A model whose limit no source states
+    gets the declared ``output_budget.fallback_tokens`` from model_catalog.yaml.
+    """
+    entry = runtime_catalog_entry(provider, model_id)
+    limit = entry.max_output_tokens
+    if limit is None:
+        limit = int(catalog_config()["output_budget"]["fallback_tokens"])
+    return limit, entry
+
+
 def model_budget_backend(backend_id: str) -> ModelByokProviderBackend | None:
-    row = resolve_byok_backend_by_id(backend_id)
-    if (
-        row is not None
-        and row.provider in catalog_config()["output_budget"]["providers"]
-    ):
-        return row
-    return None
+    return resolve_byok_backend_by_id(backend_id)
 
 
 def with_byok_model(
@@ -284,7 +320,7 @@ def _registered_byok_route(
     """
     slug = byok.provider
     customer_ref = resolve_local_byok_credential_ref(slug, db_path=db_path)
-    if customer_ref is None:
+    if customer_ref is None or not _local_row_is_a_source(customer_ref):
         return None
     if not pinned and local_byok_key_test_failed(slug, db_path=db_path):
         logger.info(
@@ -316,20 +352,11 @@ def _registered_byok_route(
         byok.provider,
         byok.backend_id,
     )
-    max_tokens: int | None
-    if slug in catalog_config()["output_budget"]["providers"]:
-        max_tokens, _ = model_output_budget(byok, model_id)
-    else:
-        max_tokens = byok.max_tokens or (replaced.max_tokens if replaced else None)
-    timeout_ms = byok.timeout_ms or (replaced.timeout_ms if replaced else None)
-    if max_tokens is None or timeout_ms is None:
-        # A route with no house rung to inherit a budget from must declare its
-        # own in the catalogue; there is no platform default to fall back to.
-        raise RuntimeError(
-            f"BYOK backend {byok.backend_id!r} declares no max_tokens/timeout_ms "
-            "and no house rung supplies one; declare both in "
-            "byok_provider_backends.v1.yaml."
-        )
+    # OMN-27504: the output budget is the selected model's own maximum, and the
+    # timeout follows from it unless the row declares one; neither is inherited
+    # from the house rung this route replaces.
+    max_tokens, _ = model_output_budget(byok, model_id)
+    timeout_ms = byok.timeout_ms or output_timeout_ms(max_tokens)
     return ModelResolvedDelegationBackend(
         backend_id=byok.backend_id,
         model_id=model_id,

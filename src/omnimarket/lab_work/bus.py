@@ -532,11 +532,9 @@ class LabWorkCaller:
     def advertisements(self) -> list[ModelHostCapacityAdvertisement]:
         return list(self._ads)
 
-    async def collect(
-        self, window_seconds: float
-    ) -> list[ModelHostCapacityAdvertisement]:
+    async def collect(self, window: float) -> list[ModelHostCapacityAdvertisement]:
         """Listen for one window; every live host advertises once per cadence."""
-        await asyncio.sleep(window_seconds)
+        await asyncio.sleep(window)
         return self.advertisements()
 
     def place(
@@ -546,6 +544,7 @@ class LabWorkCaller:
         min_free_bytes: int = models.DEFAULT_MIN_FREE_BYTES,
         need_tools: tuple[str, ...] = (),
         only_host: str | None = None,
+        read_only: bool = False,
         repo: str = "",
         kind: str = "other",
     ) -> models.ModelPlacement:
@@ -558,6 +557,7 @@ class LabWorkCaller:
             min_free_bytes=min_free_bytes,
             need_tools=need_tools,
             only_host=only_host,
+            read_only=read_only,
         )
         return self._placer.handle(request)
 

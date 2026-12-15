@@ -168,9 +168,7 @@ async def test_one_activity_per_ticket_retry_and_collaborator(
         {"OMN-1": PASS, "OMN-2": PASS, "OMN-3": PASS, "OMN-4": FAIL},
         fail_first={"OMN-2"},
     )
-    sources = LiveSprintCloserSources(
-        linear=cast(Any, linear), dod=cast(Any, dod), ledger_read_argv=()
-    )
+    sources = LiveSprintCloserSources(linear=cast(Any, linear), dod=cast(Any, dod))
     wf_id = f"closer-{uuid.uuid4()}"
     with ThreadPoolExecutor(max_workers=2) as pool:
         async with _worker(env.client, sources, pool):
@@ -200,9 +198,7 @@ async def test_repeatedly_failing_ticket_resumes_without_rerunning_finished(
     linear = FakeLinear({"OMN-1": "Owner", "OMN-2": "Owner", "OMN-3": "Owner"})
     dod = FakeDod({"OMN-1": PASS, "OMN-2": PASS, "OMN-3": PASS})
     dod.gated = {"OMN-2"}
-    sources = LiveSprintCloserSources(
-        linear=cast(Any, linear), dod=cast(Any, dod), ledger_read_argv=()
-    )
+    sources = LiveSprintCloserSources(linear=cast(Any, linear), dod=cast(Any, dod))
     wf_id = f"closer-{uuid.uuid4()}"
     with ThreadPoolExecutor(max_workers=2) as pool:
         async with _worker(env.client, sources, pool):
@@ -233,9 +229,7 @@ async def test_ticket_that_exhausts_its_retries_is_recorded_and_the_run_complete
     linear = FakeLinear({"OMN-1": "Owner", "OMN-2": "Owner", "OMN-3": "Owner"})
     dod = FakeDod({"OMN-1": PASS, "OMN-2": PASS, "OMN-3": PASS})
     dod.gated = {"OMN-2"}  # the gate is never opened: OMN-2 fails on every attempt
-    sources = LiveSprintCloserSources(
-        linear=cast(Any, linear), dod=cast(Any, dod), ledger_read_argv=()
-    )
+    sources = LiveSprintCloserSources(linear=cast(Any, linear), dod=cast(Any, dod))
     with ThreadPoolExecutor(max_workers=2) as pool:
         async with _worker(env.client, sources, pool):
             raw = await env.client.execute_workflow(
@@ -265,7 +259,6 @@ async def test_seen_running_signal_start_records_the_mark(
     sources = LiveSprintCloserSources(
         linear=cast(Any, linear),
         dod=cast(Any, FakeDod({"OMN-1": FAIL})),
-        ledger_read_argv=(),
     )
     with ThreadPoolExecutor(max_workers=2) as pool:
         async with _worker(env.client, sources, pool):

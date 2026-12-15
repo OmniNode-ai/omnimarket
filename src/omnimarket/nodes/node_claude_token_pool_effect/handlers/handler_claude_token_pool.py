@@ -46,6 +46,9 @@ from typing import Any
 from pydantic import SecretStr
 
 from omnimarket.inference.local_byok_credential_adapter import LocalByokCredentialStore
+from omnimarket.nodes.node_claude_token_pool_effect.handlers.adapter_pool_token_reader import (
+    PoolTokenStoreReader,
+)
 from omnimarket.nodes.node_claude_token_pool_effect.handlers.handler_pool_mark_diff import (
     HandlerPoolMarkDiff,
 )
@@ -161,6 +164,7 @@ class HandlerClaudeTokenPool:
         self,
         *,
         store: LocalByokCredentialStore | None = None,
+        token_reader: PoolTokenStoreReader | None = None,
         pool_path: Path | None = None,
         status_path: Path | None = None,
         host: str | None = None,
@@ -179,6 +183,13 @@ class HandlerClaudeTokenPool:
         self._lane_cap = lane_cap
         self._lane_cap_read = lane_cap_read
         self._store = store or LocalByokCredentialStore()
+        #: Where a token is read on a machine whose overlay names a secret store (OMN-21148). A caller that
+        #: injects its own table (a test, a customer tool) gets no reader, so its table stays the source.
+        self._token_reader = (
+            token_reader
+            if token_reader is not None or store is not None
+            else PoolTokenStoreReader()
+        )
         self._pool_path = pool_path or self._store.db_path.parent / POOL_FILE_NAME
         self._status_path = status_path or STATUS_MIRROR
         self._host = host or socket.gethostname().split(".")[0]
@@ -414,6 +425,12 @@ class HandlerClaudeTokenPool:
         if clash is not None:
             raise ClaudeTokenPoolRefusedError(
                 f"this token is already in the pool as {clash['label']}"
+            )
+        if self._store_declared():
+            raise ClaudeTokenPoolRefusedError(
+                f"this machine reads its tokens from its declared secret store, so {label} is not "
+                f"stored on it; put the token in the store (store reference {self._reference(label)}). "
+                "Nothing was stored."
             )
         asyncio.run(self._store.set_secret(SECRET_REF_PREFIX + label, token))
         entry = {
@@ -670,6 +687,9 @@ class HandlerClaudeTokenPool:
             raise ClaudeTokenPoolRefusedError(f"{label} is not in this host's pool")
         value = self.secret(label)
         if value is None:
+            miss = self._store_miss(label)
+            if miss is not None:
+                raise miss
             raise ClaudeTokenPoolRefusedError(
                 f"{label} is in this host's pool but its stored token is missing"
             )
@@ -677,8 +697,32 @@ class HandlerClaudeTokenPool:
 
     def secret(self, label: str) -> SecretStr | None:
         """The stored token of ``label`` for the rotation tick to write to the host's login, never to a result."""
-        value = asyncio.run(self._store.get_secret(SECRET_REF_PREFIX + label))
+        value = self._read_token(label)
         return SecretStr(value) if value else None
+
+    def _store_declared(self) -> bool:
+        return self._token_reader is not None and self._token_reader.declared()
+
+    def _reference(self, label: str) -> str:
+        assert self._token_reader is not None
+        return self._token_reader.reference(label)
+
+    def _read_token(self, label: str) -> str | None:
+        """``label``'s token: from the declared store by reference, else from this machine's table (OMN-21148)."""
+        if self._store_declared():
+            assert self._token_reader is not None
+            return asyncio.run(self._token_reader.get(label))
+        return asyncio.run(self._store.get_secret(SECRET_REF_PREFIX + label))
+
+    def _store_miss(self, label: str) -> ClaudeTokenPoolRefusedError | None:
+        """The refusal for a label the declared store holds no token for; no local copy is consulted."""
+        if not self._store_declared():
+            return None
+        return ClaudeTokenPoolRefusedError(
+            f"{label} is in this host's pool but this machine's declared secret store holds no "
+            f"token for it (store reference {self._reference(label)}); put the token in the store, "
+            "no copy on this machine is consulted"
+        )
 
     def _revoke(
         self, pool: dict[str, Any], request: ModelClaudeTokenPoolRequest
@@ -764,9 +808,9 @@ class HandlerClaudeTokenPool:
             e for e in open_labels if e["label"] in drained
         ]
         for entry in ordered:
-            value = asyncio.run(
-                self._store.get_secret(SECRET_REF_PREFIX + entry["label"])
-            )
+            value = self._read_token(entry["label"])
+            if not value and (miss := self._store_miss(entry["label"])) is not None:
+                raise miss
             if value:
                 pool["current"] = entry["label"]
                 # every draw is a lane about to start under the token: count it, so "unused" means undrawn
