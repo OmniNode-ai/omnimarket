@@ -124,7 +124,11 @@ def test_sibling_pin_negative_control() -> None:
     failures = sibling_pin_conflicts(unrecorded)
     assert len(failures) == 1
     assert "move both pins in one change" in failures[0]
-    other = _moved_core(text, "dev-20261213081718-8dc4baccc994")
+    current = str(tomllib.loads(text)["tool"]["uv"]["sources"]["omnibase-core"]["tag"])
+    # A recorded core tag other than the committed one, so the omnimemory row
+    # for the committed pair names a different core tag whatever the pin is.
+    other_core = next(core for _, core in MEMORY_CORE_TAGS if core != current)
+    other = _moved_core(text, other_core)
     assert len(sibling_pin_conflicts(other)) == 1
     unknown_sibling = text.replace(
         "dev-20261209104941-09830d9ac799", "dev-20261209104941-ffffffffffff"
