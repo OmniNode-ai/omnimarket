@@ -231,6 +231,7 @@ class Machine:
         if pid == 0:
             fd = os.open(script_file, os.O_RDONLY)
             os.dup2(fd, 0)
+            os.close(fd)
             os.execve("/bin/bash", ["bash"], self.env)
         output = b""
         answered = False
