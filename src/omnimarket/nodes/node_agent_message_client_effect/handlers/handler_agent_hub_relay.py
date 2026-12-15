@@ -18,7 +18,9 @@ cursor at now, so history is never replayed into either side.
 
 from __future__ import annotations
 
+import errno
 import re
+import urllib.error
 from collections.abc import Callable
 from datetime import UTC, datetime
 
@@ -44,6 +46,28 @@ from omnimarket.nodes.node_agent_message_client_effect.runtime import (
 _HANDLE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,47}$")
 _READ_LIMIT = 200
 _KEEP_IDS = 500
+BACKOFF_CAP_SECONDS = 300.0
+
+
+def hub_unreachable(exc: BaseException) -> bool:
+    """True when ``exc`` means the loopback hub refused or did not answer (OMN-27631).
+
+    An HTTP answer such as a 401 is not unreachable: the hub spoke, so the caller must see it.
+    """
+    if isinstance(exc, urllib.error.HTTPError):
+        return False
+    if isinstance(exc, urllib.error.URLError | ConnectionError | TimeoutError):
+        return True
+    return isinstance(exc, OSError) and exc.errno == errno.ECONNREFUSED
+
+
+def next_backoff(
+    previous: float, floor: float, cap: float = BACKOFF_CAP_SECONDS
+) -> float:
+    """The next wait: ``floor`` first, then doubled each attempt, never above ``cap``."""
+    if previous <= 0:
+        return min(floor, cap)
+    return min(previous * 2, cap)
 
 
 class AgentHubRelayRefusalError(ValueError):
