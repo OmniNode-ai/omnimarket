@@ -259,15 +259,33 @@ def _no_answer(wall_ms: int, notes: str) -> Invocation:
     )
 
 
+# The text of a run or correlation id as the CLI writes it: a lowercase, hyphenated
+# UUID. Anything else is never joined into a path (OMN-27610).
+_UUID_TEXT = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+
+
+def _uuid_text(value: object) -> str:
+    """``value`` when it is the canonical text of a UUID, else an empty string."""
+    return value if isinstance(value, str) and _UUID_TEXT.fullmatch(value) else ""
+
+
 def _stdout_receipt(stdout: str) -> dict[str, object] | None:
-    for line in stdout.splitlines():
-        if line.strip().startswith("{"):
-            try:
-                parsed = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            if isinstance(parsed, dict):
-                return parsed
+    """The one typed receipt line ``onex delegate --json`` prints, or ``None``.
+
+    Only the last non-blank line is read, and only a JSON object that says it is a
+    delegate receipt: another JSON line, or one the model printed, is not the run's
+    envelope.
+    """
+    for line in reversed(stdout.splitlines()):
+        if not line.strip():
+            continue
+        try:
+            parsed = json.loads(line)
+        except (ValueError, RecursionError):
+            return None
+        if isinstance(parsed, dict) and parsed.get("skill_name") == "delegate":
+            return parsed
+        return None
     return None
 
 
@@ -914,22 +932,50 @@ def rung_command(
     ]
 
 
+def verified_receipt_path(doc: dict[str, object], state_root: Path) -> tuple[str, str]:
+    """``(receipt path, "")`` for the run the envelope names, else ``("", why not)``.
+
+    The run id must be a canonical UUID before any path is built from it, and the
+    receipt under it must name the same ``run_id`` (and the same ``correlation_id``
+    when the envelope gave one). A missing or foreign receipt is a refusal, never a
+    row scored from an unverified run.
+    """
+    run_id = _uuid_text(doc.get("run_id"))
+    if not run_id:
+        return "", "the delegate printed no verifiable run id"
+    given = doc.get("correlation_id")
+    correlation_id = _uuid_text(given)
+    if given is not None and not correlation_id:
+        return "", "the delegate printed a malformed correlation id"
+    path = state_root / "runs" / run_id / "receipt.json"
+    try:
+        on_disk = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, UnicodeError, RecursionError):
+        return "", "the receipt for the printed run is missing or unreadable"
+    if not isinstance(on_disk, dict) or on_disk.get("run_id") != run_id:
+        return "", "the receipt on disk names another run than the one printed"
+    if correlation_id and on_disk.get("correlation_id") != correlation_id:
+        return "", "the receipt on disk names another correlation than the one printed"
+    return str(path), ""
+
+
 def parse_onex_stdout(
     stdout: str, state_root: Path, stderr: str = ""
 ) -> dict[str, Any]:
     """Fields of one ``onex delegate --json`` run, or a ``failure_kind``."""
     rec: dict[str, Any] = {"response": ""}
-    line = next(
-        (ln for ln in reversed(stdout.splitlines()) if ln.strip().startswith("{")),
-        None,
-    )
-    if line is None:
+    doc = _stdout_receipt(stdout)
+    if doc is None:
         rec["failure_kind"] = "no_receipt"
         rec["detail"] = (stderr.strip() or stdout.strip())[-300:]
         return rec
-    doc = json.loads(line)
-    rec["run_id"] = doc.get("run_id")
-    rec["receipt"] = f"{state_root}/runs/{doc.get('run_id')}/receipt.json"
+    receipt_path, problem = verified_receipt_path(doc, state_root)
+    if problem:
+        rec["failure_kind"] = "no_receipt"
+        rec["detail"] = problem
+        return rec
+    rec["run_id"] = doc["run_id"]
+    rec["receipt"] = receipt_path
     payload = ((doc.get("result") or {}).get("terminal_payload") or {}).get(
         "payload"
     ) or {}
