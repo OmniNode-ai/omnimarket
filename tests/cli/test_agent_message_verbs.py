@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from typing import Any
 
 import pytest
 from click.testing import CliRunner
@@ -38,7 +39,7 @@ def _run(node: FakeAgentMessageNode, args: list[str], lane: str):
     )
 
 
-def _read(node: FakeAgentMessageNode, *extra: str) -> dict[str, object]:
+def _read(node: FakeAgentMessageNode, *extra: str) -> dict[str, Any]:
     result = _run(
         node, ["read", "--to", "all", "--thread", "t-1", "--json", *extra], "reader"
     )
@@ -60,7 +61,7 @@ def test_upvote_counts_one_vote_per_sender_and_a_second_vote_is_a_no_op() -> Non
         assert out.exit_code == 0, out.output
     assert sum(1 for m in node.topic if m.kind.value == "upvote") == 2
     read = _read(node)
-    [message] = read["messages"]  # type: ignore[misc]
+    [message] = read["messages"]
     assert message["message_id"] == target
     assert message["votes"] == 2
     text = _run(node, ["read", "--to", "all", "--thread", "t-1"], "reader").output
@@ -74,7 +75,7 @@ def test_only_the_original_sender_may_remove_and_readers_hide_it() -> None:
     assert refused.exit_code == 2
     assert "not_original_sender" in refused.output
     assert [m.kind.value for m in node.topic] == ["message"]
-    assert len(_read(node)["messages"]) == 1  # type: ignore[arg-type]
+    assert len(_read(node)["messages"]) == 1
 
     removed = _run(node, ["remove", "--id", target, *_TARGET], "alice")
     assert removed.exit_code == 0, removed.output
@@ -99,7 +100,7 @@ def test_a_forged_retract_on_the_topic_is_ignored_by_readers() -> None:
         }
     )
     node.topic.append(forged)
-    assert len(_read(node)["messages"]) == 1  # type: ignore[arg-type]
+    assert len(_read(node)["messages"]) == 1
 
 
 def test_target_must_exist_and_be_named() -> None:
@@ -122,11 +123,11 @@ def test_read_filters_by_kind_and_hides_control_messages_by_default() -> None:
         ["post", "--to", "all", "--thread", "t-1", "--kind", "question", "--platform", "claude", "--text", "q?"],
         "alice",
     )  # fmt: skip
-    assert len(_read(node)["messages"]) == 2  # type: ignore[arg-type]
+    assert len(_read(node)["messages"]) == 2
     only_q = _read(node, "--kind", "question")["messages"]
-    assert [m["kind"] for m in only_q] == ["question"]  # type: ignore[union-attr]
+    assert [m["kind"] for m in only_q] == ["question"]
     votes = _read(node, "--kind", "upvote")["messages"]
-    assert [m["kind"] for m in votes] == ["upvote"]  # type: ignore[union-attr]
+    assert [m["kind"] for m in votes] == ["upvote"]
     bad = _run(node, ["read", "--to", "all", "--kind", "gossip"], "reader")
     assert bad.exit_code == 2
 

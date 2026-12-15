@@ -88,9 +88,10 @@ class HandlerAgentMessageRead:
                 f"--limit is between 1 and {_MAX_LIMIT}; got {request.limit}",
             )
         kind: EnumAgentMessageKind | None = None
-        if (request.kind or "").strip():
+        raw_kind = (request.kind or "").strip()
+        if raw_kind:
             try:
-                kind = EnumAgentMessageKind(request.kind.strip())  # type: ignore[union-attr]
+                kind = EnumAgentMessageKind(raw_kind)
             except ValueError:
                 raise AgentMessageRefusalError(
                     EnumAgentMessageRefusal.UNKNOWN_KIND,
