@@ -37,6 +37,7 @@ never touched the Linear API. This is fixed two ways:
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import os
 import re
@@ -429,6 +430,22 @@ class TicketStateResolverProtocol(Protocol):
     """Resolves a workflow state name to its Linear id for one ticket's team."""
 
     def resolve_state_id(self, ticket_id: str, state: str) -> str: ...
+
+
+def _sha256(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _added_lines(before: str, after: str) -> list[str]:
+    """The lines of ``after`` that ``before`` lacks, in order (an append adds only lines)."""
+    remaining = before.split("\n")
+    added: list[str] = []
+    for line in after.split("\n"):
+        if line in remaining:
+            remaining.remove(line)
+        else:
+            added.append(line)
+    return added
 
 
 def _run_coroutine[T](factory: Callable[[], Awaitable[T]]) -> T:
@@ -869,6 +886,43 @@ class HandlerCreateTicket:
             self._assert_lane_actor(request.operation.value)
         return self._get_project_handler(request).handle(request)
 
+    def _read_issue(self, ticket_id: str) -> Any:
+        """One read through a client of its own: a client is closed after each call."""
+        tracker = self._get_tracker()
+
+        async def _get() -> Any:
+            try:
+                return await tracker.get_issue(ticket_id)
+            finally:
+                await tracker.close()
+
+        return _run_coroutine(_get)
+
+    @staticmethod
+    def _assignee_refusal(
+        request: ModelCreateTicketRequest, issue: Any
+    ) -> ModelCreateTicketResult | None:
+        """A typed refusal when the ticket is assigned to anyone but the requester."""
+        assignee = str(getattr(issue, "assignee", "") or "").strip()
+        principal = request.requesting_principal.strip()
+        if not assignee or assignee == principal:
+            return None
+        return ModelCreateTicketResult(
+            status="refused",
+            operation=request.operation,
+            ticket_id=str(request.ticket_id),
+            team=request.team,
+            ok=False,
+            refusal="assigned_to_other_principal",
+            finding_codes=["assignee_refusal"],
+            description_sha256_before=_sha256(
+                str(getattr(issue, "description", "") or "")
+            ),
+            description_sha256_after=_sha256(
+                str(getattr(issue, "description", "") or "")
+            ),
+        )
+
     def _transition(self, request: ModelCreateTicketRequest) -> ModelCreateTicketResult:
         ticket_id = str(request.ticket_id)
         state = request.state.strip()
@@ -894,6 +948,11 @@ class HandlerCreateTicket:
                 dry_run=True,
             )
         self._assert_lane_actor("transition")
+        before_issue = self._read_issue(ticket_id)
+        refusal = self._assignee_refusal(request, before_issue)
+        if refusal is not None:
+            return refusal
+        digest = _sha256(str(getattr(before_issue, "description", "") or ""))
         state_id = self._get_state_resolver().resolve_state_id(ticket_id, state)
         tracker = self._get_tracker()
 
@@ -918,6 +977,8 @@ class HandlerCreateTicket:
             team=request.team,
             ticket_status=new_state,
             guard_path=decision.guard_path,
+            description_sha256_before=digest,
+            description_sha256_after=digest,
         )
 
     def _append_criteria(
@@ -930,19 +991,16 @@ class HandlerCreateTicket:
         """
         ticket_id = str(request.ticket_id)
         line = request.criterion_line
-        tracker = self._get_tracker()
-
-        async def _get() -> Any:
-            try:
-                return await tracker.get_issue(ticket_id)
-            finally:
-                await tracker.close()
-
-        current = str(_run_coroutine(_get).description or "")
+        issue = self._read_issue(ticket_id)
+        current = str(issue.description or "")
+        before = _sha256(current)
         status, updated = insert_criterion(current, request.criterion_label, line)
 
         def result(
-            outcome: str, codes: list[str] | None = None, body: str = ""
+            outcome: str,
+            codes: list[str] | None = None,
+            after: str | None = None,
+            added: list[str] | None = None,
         ) -> ModelCreateTicketResult:
             return ModelCreateTicketResult(
                 status=outcome,
@@ -950,17 +1008,26 @@ class HandlerCreateTicket:
                 ticket_id=ticket_id,
                 team=request.team,
                 finding_codes=codes or [],
-                description_body=body,
+                ok=outcome != "error",
+                description_sha256_before=before,
+                description_sha256_after=before if after is None else _sha256(after),
+                lines_added=added or [],
                 dry_run=request.dry_run,
             )
 
         if status == "conflict":
-            return result("error", ["criterion_label_conflict"], current)
+            return result("error", ["criterion_label_conflict"])
+        refusal = self._assignee_refusal(request, issue)
+        if refusal is not None:
+            return refusal
         if status == "unchanged":
-            return result("criteria_unchanged", body=current)
+            return result("criteria_unchanged")
+        added = _added_lines(current, updated)
         if request.dry_run:
-            return result("dry_run", body=updated)
+            return result("dry_run", after=updated, added=added)
         self._assert_lane_actor("append_criteria")
+        # A client is closed after its call, so the write opens its own.
+        tracker = self._get_tracker()
 
         async def _write() -> Any:
             try:
@@ -968,14 +1035,14 @@ class HandlerCreateTicket:
             finally:
                 await tracker.close()
 
-        issue = _run_coroutine(_write)
-        written = str(getattr(issue, "description", "") or "")
+        written_issue = _run_coroutine(_write)
+        written = str(getattr(written_issue, "description", "") or "")
         if line not in written.split("\n"):
             raise RuntimeError(
                 f"node_create_ticket: Linear's readback of {ticket_id} lacks the "
                 "appended criterion; refusing to report status='criteria_appended'."
             )
-        return result("criteria_appended", body=written)
+        return result("criteria_appended", after=written, added=added)
 
     def _read(self, request: ModelCreateTicketRequest) -> ModelCreateTicketResult:
         ticket_id = str(request.ticket_id)
@@ -998,6 +1065,8 @@ class HandlerCreateTicket:
             ticket_status=str(issue.state),
             assignee=str(getattr(issue, "assignee", "") or ""),
             description_body=str(issue.description or ""),
+            description_sha256_before=_sha256(str(issue.description or "")),
+            description_sha256_after=_sha256(str(issue.description or "")),
         )
 
     def _list_open(self, request: ModelCreateTicketRequest) -> ModelCreateTicketResult:
@@ -1208,6 +1277,8 @@ class HandlerCreateTicket:
             interfaces_touched=interfaces,
             contract_completeness=contract_completeness,
             description_body=description,
+            description_sha256_after=_sha256(description),
+            lines_added=description.split("\n") if description else [],
             dry_run=False,
         )
 
