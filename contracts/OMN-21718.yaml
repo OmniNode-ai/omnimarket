@@ -30,7 +30,8 @@ dod_evidence:
   - id: "dod-omn21718-state-readers-systemd"
     description: >-
       The parametrized golden test loads each systemd unit beside its launchd sibling and compares the shared fields; it
-      fails at the merge base, where the three systemd units are absent.
+      fails at the merge base, where the three systemd units are absent. Hosted dod-verify reruns it at this head, so
+      a hosted run verifies a check although the canary items run only at the local Done gate.
     source: "manual"
     binds_ac: ["AC1"]
     checks:
