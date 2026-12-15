@@ -421,7 +421,12 @@ def ensure_docker(
         _compose_ready()
         return
     if state == "missing":
-        raise StackError(_words("stack_docker_missing"), said, problem="unavailable")
+        raise StackError(
+            _words("stack_docker_missing"),
+            said,
+            problem="unavailable",
+            page_note=_words("docker_missing"),
+        )
     if state == "permission":
         raise StackError(_words("stack_docker_permission"), said, problem="permission")
     if not start:
@@ -501,7 +506,11 @@ def _ready(
             False,
             problem.note,
             problem=problem.problem,
-            cause=None if problem.problem else (problem.page_note or problem.note),
+            # A missing Docker keeps problem=unavailable for status readers, and its
+            # page sentence says it is not installed, not that it is not running.
+            cause=problem.page_note
+            if problem.page_note
+            else (None if problem.problem else problem.note),
         )
         return False
     return True
