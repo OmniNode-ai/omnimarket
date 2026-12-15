@@ -903,6 +903,41 @@ units:
     evidence_file: .local/state/omni/tailscale-key-expiry-alarm/last-run.json
     state_directory: .onex_state/tailscale-key-expiry-alarm
     log_directory: .local/state/omni/tailscale-key-expiry-alarm
+  # OMN-26026: the key-expiry alarm's lab-host unit. The launchd unit above loads on a Mac only, so no lab host ever ran the
+  # check; this twin runs the same tick every six hours under a systemd user timer. `--status` fails with NOT LOADED when the
+  # timer is absent and with NOT RUNNING when the last-run record is older than twice the interval.
+  tailscale-key-expiry-alarm-systemd:
+    platform: systemd
+    kind: registry_module_tick
+    label: onex-tailscale-key-expiry-alarm
+    template: templates/onex-registry-module-tick.service.tmpl
+    timer_template: templates/onex-registry-module-tick.timer.tmpl
+    schedule:
+      start_interval: 21600
+      run_timeout_s: 360
+      run_at_load: true
+      description: every six hours and at load
+    registry_project: omnimarket
+    tick_no_sync: true
+    interpreter_candidates:
+      - /usr/bin/python3.12
+      - /usr/bin/python3.13
+      - /usr/local/bin/python3.13
+    module: omnimarket.nodes.node_tailscale_key_expiry_alarm_effect.runtime_key_expiry_tick
+    entry_file: src/omnimarket/nodes/node_tailscale_key_expiry_alarm_effect/runtime_key_expiry_tick.py
+    probe_argv: ["--probe"]
+    project_path_override:
+      request_field: project_path
+      requires: clean git checkout that carries entry_file
+    environment_path_overrides:
+      - ONEX_SKILL_OVERLAY_ROOTS
+    environment_refuse_worktree_paths: [ONEX_SKILL_OVERLAY_ROOTS]
+    environment:
+      ONEX_SKILL_OVERLAY_ROOTS: "{overlays_root}"
+      TAILSCALE_BE_CLI: "1"
+    evidence_file: .local/state/omni/tailscale-key-expiry-alarm/last-run.json
+    state_directory: .onex_state/tailscale-key-expiry-alarm
+    log_directory: .local/state/omni/tailscale-key-expiry-alarm
   # OMN-26464: the dev host's tenant commands. `onex tenant key mint --store-dev-secret` reads the `secret_store` block of
   # ~/.onex/config.yaml, and every tenant command reads config/lab/ci_bus_lanes.yaml under $ONEX_WORKSPACE_CONFIG_ROOT. A
   # dev_host_config unit runs no job: an install renders the whole config document (existing blocks kept, the `secret_store` block
