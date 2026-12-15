@@ -247,9 +247,9 @@ def _files(root: Path) -> dict[Path, Path]:
         and path.suffix != ".pyc"
     }
     # Wheels contain the vendor .js artifact in the customer closure. A source
-    # checkout keeps its JavaScript-compatible TypeScript in the handler tree.
+    # checkout keeps its JavaScript-compatible TypeScript at src/index.ts.
     module = Path("hooks/lib/native_delegation_mod.js")
-    source_module = root.parents[1] / "src/handlers/native_delegation.ts"
+    source_module = root.parents[1] / "src/index.ts"
     if module not in files and source_module.is_file():
         files[module] = source_module
     return files

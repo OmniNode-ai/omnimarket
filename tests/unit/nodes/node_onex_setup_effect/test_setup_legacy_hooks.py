@@ -19,6 +19,7 @@ import json
 import shlex
 import shutil
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -28,6 +29,7 @@ from omnimarket.nodes.node_onex_setup_effect.handlers import (
 from omnimarket.nodes.node_onex_setup_effect.models.model_setup_plan import (
     ModelSetupPlan,
 )
+from omnimarket.nodes.node_onex_setup_effect.setup_legacy_hooks import _files
 
 pytestmark = pytest.mark.unit
 
@@ -351,3 +353,31 @@ def test_every_observation_says_which_hooks_are_installed(tmp_path, monkeypatch)
     record_installed_hooks(profile)
     older = owner.observe(plan).evidence
     assert older["prompt_hook"] == "missing"
+
+
+def checkout(tmp_path):
+    """An omniclaude source checkout: its plugin tree, and the mod at src/index.ts."""
+    plugin = tmp_path / "checkout/plugins/onex"
+    for name in ("hooks/scripts/x.sh", "lib/guard.sh"):
+        (plugin / name).parent.mkdir(parents=True, exist_ok=True)
+        (plugin / name).write_text("")
+    source = tmp_path / "checkout/src/index.ts"
+    source.parent.mkdir(parents=True)
+    source.write_text("export default {}")
+    return plugin, source
+
+
+def test_a_source_checkout_supplies_the_mod_from_src_index_ts(tmp_path):
+    """A source checkout keeps the mod at src/index.ts; reading any other path
+    leaves the mod out, so delegation is never installed as native."""
+    plugin, source = checkout(tmp_path)
+    assert _files(plugin)[Path("hooks/lib/native_delegation_mod.js")] == source
+
+
+def test_a_bundled_mod_is_never_replaced_by_the_source_file(tmp_path):
+    """A bundle that carries the built mod installs that file, not the source."""
+    plugin, _ = checkout(tmp_path)
+    bundled = plugin / "hooks/lib/native_delegation_mod.js"
+    bundled.parent.mkdir(parents=True)
+    bundled.write_text("")
+    assert _files(plugin)[Path("hooks/lib/native_delegation_mod.js")] == bundled
