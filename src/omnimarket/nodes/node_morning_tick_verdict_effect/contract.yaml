@@ -1,0 +1,61 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+#
+# ONEX Node Contract
+# Node: NodeMorningTickVerdictEffect
+#
+# The morning tick driver calls this after a fire's child ended: it reads the run log, the
+# Workflow result file and the tick's result JSON the workflow's declared reader needs, asks the
+# pure node node_morning_tick_verdict_compute for the verdict and prints one JSON line (OMN-20689).
+# `--check-workflow NAME` is the fire-time refusal: exit 78 when the reader table has no row for
+# NAME. The reader table is verdict_readers.yaml beside this contract.
+name: node_morning_tick_verdict_effect
+contract_name: node_morning_tick_verdict_effect
+node_name: node_morning_tick_verdict_effect
+contract_version: {major: 0, minor: 1, patch: 0}
+node_version: {major: 0, minor: 1, patch: 0}
+node_type: effect
+lifecycle: experimental
+runtime_profiles: [effects]
+
+description: >
+  Reads one morning tick fire's evidence (run log, Workflow result file, tick result JSON) for the
+  workflow's declared verdict reader, hands it to node_morning_tick_verdict_compute and prints the
+  verdict. A workflow absent from the reader table is refused with exit 78.
+
+handler:
+  module: omnimarket.nodes.node_morning_tick_verdict_effect.handlers.handler_morning_tick_verdict_run
+  class: HandlerMorningTickVerdictRun
+  input_model: omnimarket.models.morning_tick.model_tick_verdict.ModelTickVerdictRunRequest
+
+descriptor:
+  node_archetype: effect
+  runtime_profiles: [effects]
+  purity: impure
+  idempotent: true
+  side_effects: []
+  timeout_ms: 30000
+
+input_model:
+  name: ModelTickVerdictRunRequest
+  module: omnimarket.models.morning_tick.model_tick_verdict
+  description: "One fire as the tick driver names it, with the paths of its evidence."
+output_model:
+  name: ModelTickVerdictResult
+  module: omnimarket.models.morning_tick.model_tick_verdict
+  description: "The verdict: phase, exit, degraded class, result channel, notice line."
+
+operation: read_morning_tick_verdict
+
+terminal_event: onex.evt.omnimarket.morning-tick-verdict-read.v1
+
+runtime_dispatch:
+  external_trigger: true
+
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+
+metadata:
+  ticket: OMN-20689
+  transport_type: inmemory

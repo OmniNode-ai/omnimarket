@@ -1,0 +1,80 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+#
+# ONEX Node Contract
+# Node: NodeMorningTickVerdictCompute
+#
+# The pure verdict of one morning tick fire (OMN-20689):
+#
+#   handle(ModelTickVerdictRequest) -> ModelTickVerdictResult
+#
+# The tick wrapper used to receipt `completed` whenever the child exited 0. Each workflow now
+# names its verdict reader in verdict_readers.yaml (result file, node receipt, status line,
+# tick result JSON, adoption log, or "exit code is the verdict" with a stated reason); a
+# declared reader whose channel is absent or unreadable ends the fire result_invalid (65), a
+# stale or partial serve is degraded (70), and a workflow absent from the table is refused (78).
+#
+# The effect node node_morning_tick_verdict_effect reads the evidence and calls it; nothing publishes a
+# command, so the contract declares no topic and no runtime profile.
+name: "node_morning_tick_verdict_compute"
+contract_name: "node_morning_tick_verdict_compute"
+node_name: "node_morning_tick_verdict_compute"
+lifecycle: experimental
+node_type: "COMPUTE_GENERIC"
+contract_version:
+  major: 0
+  minor: 1
+  patch: 0
+node_version:
+  major: 0
+  minor: 1
+  patch: 0
+description: >
+  The pure verdict of one morning tick fire. Given the phase and exit the child left, the
+  workflow's declared verdict reader and the evidence that reader needs (read from disk by
+  the caller), it returns the phase, exit, degraded class, result channel and notice line the
+  wrapper receipts. A selftest fire is returned unjudged. No clock, no I/O, no side effect.
+input_model:
+  name: "ModelTickVerdictRequest"
+  module: "omnimarket.models.morning_tick.model_tick_verdict"
+  description: "One fire as the tick observed it, with the reader table to judge under."
+output_model:
+  name: "ModelTickVerdictResult"
+  module: "omnimarket.models.morning_tick.model_tick_verdict"
+  description: "The verdict: phase, exit, degraded class, result channel, notice line."
+handler:
+  module: "omnimarket.nodes.node_morning_tick_verdict_compute.handlers.handler_morning_tick_verdict"
+  class: "HandlerMorningTickVerdict"
+  input_model: "omnimarket.models.morning_tick.model_tick_verdict.ModelTickVerdictRequest"
+handler_routing:
+  routing_strategy: "operation_match"
+  default_handler: "omnimarket.nodes.node_morning_tick_verdict_compute.handlers.handler_morning_tick_verdict:HandlerMorningTickVerdict"
+  handlers:
+    - operation: "judge_morning_tick"
+      handler:
+        name: "HandlerMorningTickVerdict"
+        module: "omnimarket.nodes.node_morning_tick_verdict_compute.handlers.handler_morning_tick_verdict"
+runtime_dispatch:
+  external_trigger: true
+terminal_event: onex.evt.omnimarket.morning-tick-verdict-completed.v1
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+runtime_profiles: []
+descriptor:
+  node_archetype: compute
+  purity: pure
+  idempotent: true
+  timeout_ms: 1000
+replay:
+  deterministic: true
+metadata:
+  description: "Pure verdict of one morning tick fire from its declared reader."
+  author: "OmniNode Team"
+  license: "MIT"
+  created: "2026-12-15"
+  ticket: OMN-20689
+  tags:
+    - compute
+    - morning-workflows
+    - pure
