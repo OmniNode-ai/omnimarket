@@ -8,16 +8,30 @@ rows are stored in ``work_ledger_rows`` with the next ``ledger_seq`` and their s
 under the ledger's advisory lock, through the projection's own persistence. Nothing appends to the file.
 
 THE SWITCH. ``append_mode`` of the ``work_ledger_serve_mode`` overlay, held in the settings store and
-read from its host snapshot under ``ONEX_SKILL_OVERLAY_ROOTS``. No record means ``file``, the serve as
-it was. The serve reads it at start and follows it; a change to ``bus`` runs the fenced handover, a
-change back to ``file`` the rollback.
+read from its host snapshot under ``ONEX_SKILL_OVERLAY_ROOTS``. The serve reads it at start and follows
+it; a change to ``bus`` runs the fenced handover, a change back to ``file`` the rollback. No record keeps
+the serve where it is: on the file before the handover, on the database after it, so a setting that goes
+missing never starts a rollback.
 
 THE HANDOVER. After the in-flight file appends drain, every row of the live file must be in the
-database (the file judge's rows reach it through the emit journal, a few seconds behind). The handover
-waits for them and refuses, staying on the file, when one is still missing at the deadline.
+database. The file judge's rows reach it through the emit journal, which on 2026-12-14 ran ten minutes
+behind and had lost two rows to a restart, so the handover writes the rows that are still missing itself,
+each under the sequence the file judge gave it: the judge's cache holds the last one and the rows count
+back from it, and one row the database holds under another sequence refuses the handover. The journal's
+late copy of such a row changes nothing. Once every
+check has passed it makes the file read-only and writes the export watermark: from that write on the
+database is the authority on this host, whatever this process does next.
+
+A RESTART. A serve that starts and finds the watermark fences itself before it takes one command and
+resumes on the database, without comparing the file (the export only lags behind it). While the database
+does not answer, the fence holds and every command gets the retry receipt.
+
+THE ROLLBACK. Set back to ``file``, the serve fences, drains, writes the rows the file lacks, gives the
+file judge its sequence back, makes the file writable and removes the watermark; then the file judge is back.
 
 CONFIGURATION, fail-fast: ``OMNINODE_INTERNAL_DB_URL``, or ``ONEX_WORK_LEDGER_DB_ENV_FILE`` naming a
-KEY=VALUE file (read, never sourced) that holds it. The DSN is never printed.
+KEY=VALUE file (read, never sourced) that holds it, or, on a ledger the database owns, the file the
+handover recorded beside it. The DSN is never printed.
 """
 
 from __future__ import annotations
@@ -32,10 +46,12 @@ import re
 import time
 from collections.abc import Awaitable, Callable, Coroutine, Mapping
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 from typing import Any, Protocol
 from uuid import UUID
 
+from omnimarket.handlers.ledger_row_grammar import CANONICAL_TYPES
 from omnimarket.handlers.node_overlay_reader import (
     NodeOverlayNotFoundError,
     load_structured_overlay,
@@ -49,6 +65,17 @@ from omnimarket.models.work_ledger_append import ModelBusAppend
 from omnimarket.nodes.node_projection_work_ledger.handlers.handler_work_ledger_projection import (
     ADVISORY_LOCK,
     persist_folded_row,
+)
+from omnimarket.nodes.node_work_ledger_append_effect.adapters.ledger_export import (
+    LedgerExporter,
+    PostgresExportRows,
+    ProtocolExportRows,
+    read_export_watermark,
+    read_seq_cache,
+    recorded_db_env_file,
+)
+from omnimarket.nodes.node_work_ledger_append_effect.protocols.bus_ledger_store import (
+    LedgerStoreUnavailableError,
 )
 from omnimarket.nodes.node_work_ledger_reducer_compute.logic.work_ledger_judge import (
     JudgeHistory,
@@ -65,10 +92,15 @@ DB_URL_ENV = "OMNINODE_INTERNAL_DB_URL"
 DB_ENV_FILE_ENV = "ONEX_WORK_LEDGER_DB_ENV_FILE"
 LEDGER_ID = "rolling-work-ledger"
 SOURCE = "work-ledger-serve"
+FILE_JUDGE_SOURCE = "onex-ledger"
 SCHEMA = "omninode_internal"
 # How far back a redelivered request is looked up by its req= cell, in sequences: a writer retries within
 # minutes, and the bound keeps the lookup on the sequence index (about a week of rows), never the row's stamp.
 REQUEST_LOOKUP_ROWS = 100_000
+CONNECT_TIMEOUT_S = 10.0
+COMMAND_TIMEOUT_S = 30.0
+# SQLSTATE classes of a database that is not there for us now: connection, resources, shutdown, a lost race.
+_UNAVAILABLE_SQLSTATE = ("08", "53", "57", "40")
 
 _ROW_START = re.compile(
     r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z \| ([^|\r\n]+?)\s*(?:\||$)"
@@ -96,12 +128,21 @@ def load_serve_mode(
         return ModelWorkLedgerServeModeOverlay()
 
 
-def resolve_db_url(environ: Mapping[str, str] | None = None) -> str:
+def resolve_db_url(
+    environ: Mapping[str, str] | None = None,
+    *,
+    ledger: Path | None = None,
+    env_file_used: list[str] | None = None,
+) -> str:
     env = os.environ if environ is None else environ
     direct = env.get(DB_URL_ENV, "").strip()
     if direct:
         return direct
     named = env.get(DB_ENV_FILE_ENV, "").strip()
+    if not named and ledger is not None:
+        named = recorded_db_env_file(ledger)
+    if env_file_used is not None:
+        env_file_used.append(named)
     if not named:
         raise WorkLedgerDbConfigError(
             f"neither {DB_URL_ENV} nor {DB_ENV_FILE_ENV} is set: the serve has no database (no default)"
@@ -120,12 +161,34 @@ async def _connect(dsn: str) -> Any:
     asyncpg = importlib.import_module(
         "asyncpg"
     )  # loaded at the boundary, not a module-level transport import
-    return await asyncpg.connect(dsn)  # no-contract-check: DSN-injected boundary
+    return await asyncpg.connect(  # no-contract-check: DSN-injected boundary
+        dsn, timeout=CONNECT_TIMEOUT_S, command_timeout=COMMAND_TIMEOUT_S
+    )
+
+
+def _is_unavailable(exc: Exception) -> bool:
+    """True for a fault of the connection or the server, False for a fault of the statement or the rows."""
+    if isinstance(exc, OSError | TimeoutError):
+        return True
+    state = getattr(exc, "sqlstate", None)
+    if isinstance(state, str):
+        return state[:2] in _UNAVAILABLE_SQLSTATE
+    return (
+        type(exc).__module__.startswith("asyncpg") and "Interface" in type(exc).__name__
+    )
 
 
 def _run[T](coro: Coroutine[Any, Any, T]) -> T:
-    """Run one database call; the serve calls the handler from a worker thread with no loop."""
-    return asyncio.run(coro)
+    """Run one database call; the serve calls the handler from a worker thread with no loop.
+
+    A database that is not there raises :class:`LedgerStoreUnavailableError`, so the handler asks the
+    writer to retry; any other fault keeps its own type."""
+    try:
+        return asyncio.run(coro)
+    except Exception as exc:
+        if _is_unavailable(exc):
+            raise LedgerStoreUnavailableError(type(exc).__name__) from exc
+        raise
 
 
 def _blocks(rows: str) -> list[str]:
@@ -248,6 +311,24 @@ class PostgresLedgerStore:
             ledger_seqs=tuple(seqs),
         )
 
+    def holds_cell(self, cell: str) -> bool:
+        """True when one of the last ``REQUEST_LOOKUP_ROWS`` rows carries ``cell`` as a whole pipe cell."""
+        records = _run(
+            self._fetch(
+                f"SELECT raw_row FROM {self._rows} WHERE ledger_id = $1 "
+                f"AND ledger_seq > (SELECT coalesce(max(ledger_seq), 0) FROM {self._rows} "
+                "WHERE ledger_id = $1) - $2 AND strpos(raw_row, $3) > 0",
+                self._ledger_id,
+                REQUEST_LOOKUP_ROWS,
+                f" | {cell}",
+            )
+        )
+        return any(
+            f" | {cell} | " in f"{line} | "
+            for r in records
+            for line in r["raw_row"].splitlines()[:1]
+        )
+
     def text(self) -> str:
         """The rows this serve accepted on the database, in sequence order."""
         records = _run(
@@ -347,6 +428,54 @@ class PostgresLedgerStore:
         )
         return str(records[0]["row_id"]) if records else None
 
+    def sequences(self, row_ids: list[str]) -> dict[str, int | None]:
+        """The judge's sequence of each held row; None for one the projection numbered, or that has none."""
+        records = _run(
+            self._fetch(
+                f"SELECT row_id, ledger_seq, ledger_seq_provisional FROM {self._rows} "
+                "WHERE row_id = ANY($1::text[])",
+                row_ids,
+            )
+        )
+        return {
+            str(r["row_id"]): None
+            if r["ledger_seq"] is None or r["ledger_seq_provisional"]
+            else int(r["ledger_seq"])
+            for r in records
+        }
+
+    def place(self, rows: list[tuple[int | None, str]]) -> None:
+        """Write file rows under the sequences the file judge gave them, all or none."""
+        _run(self._place(rows))
+
+    async def _place(self, rows: list[tuple[int | None, str]]) -> None:
+        conn = await self._connect(self._dsn)
+        try:
+            async with conn.transaction():
+                await conn.execute(ADVISORY_LOCK, f"work-ledger:{self._ledger_id}")
+                now = datetime.now(UTC)
+                for seq, block in rows:
+                    result = fold_row(
+                        ModelWorkLedgerFoldRequest(
+                            raw_row=block,
+                            ledger_id=self._ledger_id,
+                            source=FILE_JUDGE_SOURCE,
+                            ledger_seq=seq,
+                        )
+                    )
+                    if not await persist_folded_row(
+                        conn,
+                        result,
+                        latest_row_types=self._latest_row_types,
+                        now=now,
+                        stats={"moved": 0},
+                    ):
+                        raise SequenceMismatchError(
+                            f"ledger_seq {seq} is held by another row than the file's"
+                        )
+        finally:
+            await conn.close()
+
     def missing_row_ids(self, row_ids: list[str]) -> list[str]:
         if not row_ids:
             return []
@@ -358,6 +487,55 @@ class PostgresLedgerStore:
         )
         held = {str(r["row_id"]) for r in records}
         return [row_id for row_id in row_ids if row_id not in held]
+
+
+class SequenceMismatchError(RuntimeError):
+    """The database numbers a row of the file otherwise than the file judge did."""
+
+
+class ProtocolFileRowTable(Protocol):
+    """What the handover needs of the database to bring in the file's last rows."""
+
+    def sequences(self, row_ids: list[str]) -> dict[str, int | None]: ...
+
+    def place(self, rows: list[tuple[int | None, str]]) -> None: ...
+
+    def missing_row_ids(self, row_ids: list[str]) -> list[str]: ...
+
+
+def place_missing_rows(store: ProtocolFileRowTable, ledger: Path, text: str) -> int:
+    """Write the file's rows the database lacks, under the file judge's own sequences; how many.
+
+    The file is drained: its last canonical row has the sequence the judge's cache holds, and the ones
+    before it count down from there. A held row must carry exactly that sequence, or one from before this
+    file began (the same text written twice, which the database holds once). 0 when the judge numbers
+    nothing, or when the cache is not the cache of this text."""
+    cache = read_seq_cache(ledger)
+    if cache is None or cache[1] != len(text.encode("utf-8")):
+        return 0
+    rows: dict[str, tuple[str, list[int]]] = {}
+    seq = cache[0]
+    for block in reversed(_blocks(text)):
+        row_id = hashlib.sha256(block.encode("utf-8")).hexdigest()
+        seqs = rows.setdefault(row_id, (block, []))[1]
+        if _row_type(block) in CANONICAL_TYPES:
+            seqs.append(seq)
+            seq -= 1
+    held = store.sequences(list(rows))
+    for row_id, (_, seqs) in rows.items():
+        have = held.get(row_id)
+        if have is not None and have > seq and have not in seqs:
+            raise SequenceMismatchError(
+                f"row {row_id[:12]} has ledger_seq {have} in the database and {seqs} in the file"
+            )
+    fresh = [
+        (min(seqs) if seqs else None, block)
+        for row_id, (block, seqs) in reversed(rows.items())
+        if row_id not in held
+    ]
+    if fresh:
+        store.place(fresh)
+    return len(fresh)
 
 
 class ProtocolJudgeWindow(JudgeHistory, Protocol):
@@ -400,12 +578,21 @@ def handover_check(
 ) -> Callable[[str | None], str | None]:
     """The flip's check: every row of the drained file is in the database before it takes over.
 
-    With ``ledger`` it also records the export watermark (the database's head, which is the file's last
-    row once every row is in) while the fence still holds, so the exporter starts exactly after it."""
+    With ``ledger`` the rows still on their way are written first (:func:`place_missing_rows`)."""
 
     def check(text: str | None) -> str | None:
         if text is None:
             return None
+        if ledger is not None:
+            try:
+                placed = place_missing_rows(store, ledger, text)
+            except (
+                SequenceMismatchError,
+                LedgerStoreUnavailableError,
+                ValueError,
+            ) as exc:
+                return f"the file's last rows were not written to the database: {exc}"
+            logger.info("work-ledger handover: wrote %d rows of the file", placed)
         ids = file_row_ids(text)
         deadline = time.monotonic() + wait_seconds
         missing = store.missing_row_ids(ids)
@@ -417,14 +604,6 @@ def handover_check(
                 f"{len(missing)} of {len(ids)} rows of the file are not in the database "
                 f"after {wait_seconds:g}s (first row_id {missing[0]}); backfill them, then flip again"
             )
-        if ledger is not None:
-            from omnimarket.nodes.node_work_ledger_append_effect.adapters.ledger_export import (
-                read_export_watermark,
-                write_export_watermark,
-            )
-
-            if read_export_watermark(ledger) is None:
-                write_export_watermark(ledger, store.head())
         return None
 
     return check
@@ -457,19 +636,25 @@ class ServeModeFollower:
         ledger_name: str,
         ledger: Path | None = None,
         poll_seconds: float = 15.0,
+        resume_poll_seconds: float = 2.0,
         drain_timeout_s: float = 30.0,
-        handover_wait_s: float = 60.0,
+        handover_wait_s: float = 240.0,
         environ: Mapping[str, str] | None = None,
+        export_rows: ProtocolExportRows | None = None,
     ) -> None:
         self._handler = handler
         self._ledger_name = ledger_name
         self._ledger = ledger
         self._poll_seconds = poll_seconds
+        self._resume_poll_seconds = resume_poll_seconds
         self._drain_timeout_s = drain_timeout_s
         self._handover_wait_s = handover_wait_s
         self._environ = environ
+        self._export_rows = export_rows
         self._store: PostgresLedgerStore | None = None
         self._task: asyncio.Task[None] | None = None
+        self._resuming = False
+        self._last = ""
 
     def _bind(self, window_hours: int) -> PostgresLedgerStore:
         from omnimarket.nodes.node_work_ledger_append_effect.adapters.row_event_journal import (
@@ -478,7 +663,7 @@ class ServeModeFollower:
 
         if self._store is None:
             store = PostgresLedgerStore(
-                resolve_db_url(self._environ),
+                resolve_db_url(self._environ, ledger=self._ledger),
                 latest_row_types=projection_latest_row_types(),
                 window_hours=window_hours,
             )
@@ -489,6 +674,43 @@ class ServeModeFollower:
             self._store = store
         return self._store
 
+    def _env_file_named(self) -> str:
+        """The env file the database address was read from, as the resolver reports it; '' when none."""
+        used: list[str] = []
+        # bound already; a fault here only leaves the record empty
+        with contextlib.suppress(Exception):
+            resolve_db_url(self._environ, ledger=self._ledger, env_file_used=used)
+        return used[0] if used else ""
+
+    def _exporter(self) -> LedgerExporter:
+        if self._ledger is None:
+            raise WorkLedgerDbConfigError("the serve follows no ledger file")
+        rows = self._export_rows or PostgresExportRows(
+            resolve_db_url(self._environ, ledger=self._ledger), connect=_connect
+        )
+        return LedgerExporter(rows, self._ledger)
+
+    def hold_if_exported(self) -> bool:
+        """Fence the serve when the database already owns its ledger; called before it takes a command."""
+        if self._ledger is None or read_export_watermark(self._ledger) is None:
+            return False
+        self._handler.hold_for_bus()
+        self._resuming = True
+        return True
+
+    def _resume(self, window_hours: int) -> str:
+        """Bind the database and lift the start's fence; on a fault the fence stays and the loop asks again."""
+        try:
+            self._bind(window_hours)
+            self._handler.resume_on_bus()
+        except Exception as exc:
+            return (
+                "the ledger is in the database and it is not bound "
+                f"({type(exc).__name__}: {exc}); every command is asked to retry"
+            )
+        self._resuming = False
+        return "resumed on the database"
+
     def apply_once(self) -> str:
         """Read the setting and move the serve if it says so; returns what it did, for the log."""
         from omnimarket.models.work_ledger_append import EnumLedgerAppendMode
@@ -496,7 +718,14 @@ class ServeModeFollower:
         try:
             wanted = load_serve_mode(self._environ)
         except Exception as exc:  # a broken record keeps the serve where it stands
+            if self._resuming:
+                return self._resume(
+                    ModelWorkLedgerServeModeOverlay().judge_window_hours
+                )
             return f"serve mode unreadable ({type(exc).__name__}); staying {self._handler.mode}"
+        if self._resuming:
+            # A rollback starts from the database too: it has to write the rows the file lacks.
+            return self._resume(wanted.judge_window_hours)
         current = self._handler.mode
         if (
             wanted.append_mode is EnumLedgerAppendMode.BUS
@@ -504,31 +733,57 @@ class ServeModeFollower:
         ):
             try:
                 store = self._bind(wanted.judge_window_hours)
+                exporter = self._exporter()
             except Exception as exc:
                 return f"database not bound ({type(exc).__name__}: {exc}); staying on the file"
             flip = self._handler.flip_to_bus(
                 self._drain_timeout_s,
                 handover_check=handover_check(
-                    store, wait_seconds=self._handover_wait_s
+                    store, wait_seconds=self._handover_wait_s, ledger=self._ledger
                 ),
+                commit=partial(exporter.take_over, db_env_file=self._env_file_named()),
             )
-            return f"flip to database: flipped={flip.flipped} mode={flip.mode} {flip.reason}"
+            return (
+                f"flip to database: flipped={flip.flipped} mode={flip.mode} "
+                f"fence_seq={flip.fence_seq} {flip.reason}"
+            )
         if (
             wanted.append_mode is EnumLedgerAppendMode.FILE
             and current is EnumLedgerAppendMode.BUS
+            and "append_mode" in wanted.model_fields_set  # said, not a default
         ):
-            back = self._handler.rollback_to_file(self._drain_timeout_s)
+            back = self._handler.rollback_to_file(
+                self._drain_timeout_s, restore=self._exporter().hand_back
+            )
             return f"rollback to file: restored={back.restored} mode={back.mode} {back.reason}"
         return ""
 
+    def _step(self) -> str:
+        """One pass that never ends the loop: a fault is the line it logs."""
+        try:
+            return self.apply_once()
+        except Exception as exc:
+            logger.exception("work-ledger serve mode: the pass failed")
+            return (
+                f"the pass failed ({type(exc).__name__}); staying {self._handler.mode}"
+            )
+
     async def _loop(self) -> None:
         while True:
-            done = await asyncio.to_thread(self.apply_once)
-            if done:
+            done = await asyncio.to_thread(self._step)
+            if done and (done != self._last or not self._resuming):
                 logger.info("work-ledger serve mode: %s", done)
-            await asyncio.sleep(self._poll_seconds)
+            self._last = done
+            await asyncio.sleep(
+                self._resume_poll_seconds if self._resuming else self._poll_seconds
+            )
 
     def start(self) -> None:
+        """Fence a ledger the database owns, then follow the setting; call it before the serve subscribes."""
+        if self.hold_if_exported():
+            logger.info(
+                "work-ledger serve mode: the ledger is in the database; resuming there"
+            )
         self._task = asyncio.create_task(self._loop())
 
     async def stop(self) -> None:
@@ -544,11 +799,13 @@ __all__: list[str] = [
     "SERVE_MODE_OVERLAY_ID",
     "PostgresLedgerStore",
     "ReducerBusJudge",
+    "SequenceMismatchError",
     "ServeModeFollower",
     "WorkLedgerDbConfigError",
     "file_row_ids",
     "handover_check",
     "load_serve_mode",
+    "place_missing_rows",
     "projection_latest_row_types",
     "resolve_db_url",
 ]

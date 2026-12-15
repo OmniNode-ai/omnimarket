@@ -15,16 +15,16 @@ from __future__ import annotations
 
 import os
 from collections.abc import Mapping
-from typing import TYPE_CHECKING
 
-from omnimarket.handlers.node_overlay_reader import load_structured_overlay
+from omnimarket.handlers.node_overlay_reader import (
+    DECLARED_STORE,
+    OverlayStoreChoice,
+    load_structured_overlay,
+)
 from omnimarket.handlers.overlay_store.declared_source import (
     resolve_declared_overlay_store,
 )
 from omnimarket.nodes.node_work_ledger_reader_effect.models import ModelReaderOverlay
-
-if TYPE_CHECKING:
-    from omnibase_spi.protocols.storage import ProtocolOverlayStore
 
 NODE_NAME = "node_work_ledger_reader_effect"
 OVERLAY_FILE_ENV = "ONEX_LEDGER_READER_OVERLAY"
@@ -33,7 +33,7 @@ OVERLAY_FILE_ENV = "ONEX_LEDGER_READER_OVERLAY"
 def load_overlay(
     environ: Mapping[str, str] | None = None,
     *,
-    store: ProtocolOverlayStore | None = None,
+    store: OverlayStoreChoice = DECLARED_STORE,
 ) -> ModelReaderOverlay:
     return load_structured_overlay(
         NODE_NAME, ModelReaderOverlay, environ, file_env=OVERLAY_FILE_ENV, store=store

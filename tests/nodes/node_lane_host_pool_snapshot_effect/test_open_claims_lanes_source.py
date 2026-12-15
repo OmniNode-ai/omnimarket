@@ -37,6 +37,7 @@ from omnimarket.nodes.node_lane_host_pool_snapshot_effect.handlers.pool_snapshot
     build_pool_snapshot_ports,
 )
 from omnimarket.nodes.node_lane_host_pool_snapshot_effect.handlers.snapshot_errors import (
+    PoolSnapshotReadTimedOutError,
     PoolSnapshotSourceError,
 )
 from omnimarket.nodes.node_lane_host_pool_snapshot_effect.models.model_pool_snapshot import (
@@ -121,6 +122,30 @@ def test_error_an_answer_error_is_a_source_error_naming_the_cause() -> None:
         match="ledger open claims unread: read-command-failed:TimeoutExpired",
     ):
         LedgerOpenClaimsLanesSource(read, 6).running_lanes(T0)
+
+
+def test_error_a_read_the_command_ended_on_its_bus_limit_is_a_timed_out_read() -> None:
+    """OMN-27528: the read command exits 1 with ``Work-ledger read refused (TimeoutError)`` when the bus did not answer in time.
+
+    That is a slow read like the subprocess limit's TimeoutExpired, so the last good open claims cover it and the pass is not failed."""
+    read = ScriptedPointRead(
+        ModelPointAnswer(
+            error="read-command-exit-1:Error: Work-ledger read refused (TimeoutError): no answer"
+        )
+    )
+    with pytest.raises(PoolSnapshotReadTimedOutError):
+        LedgerOpenClaimsLanesSource(read, 6).running_lanes(T0)
+
+
+def test_error_a_refusal_that_is_not_a_timeout_stays_a_source_error() -> None:
+    read = ScriptedPointRead(
+        ModelPointAnswer(
+            error="read-command-exit-1:Error: Work-ledger read refused (WorkLedgerQueryError): bad request"
+        )
+    )
+    with pytest.raises(PoolSnapshotSourceError) as raised:
+        LedgerOpenClaimsLanesSource(read, 6).running_lanes(T0)
+    assert not isinstance(raised.value, PoolSnapshotReadTimedOutError)
 
 
 def test_error_a_cursor_that_does_not_advance_is_refused_not_followed_forever() -> None:
@@ -335,10 +360,17 @@ def test_golden_one_timeout_on_the_open_claims_read_still_writes_the_record_from
     assert by_host["h2"].running_lanes == 1
     assert "last-good-open-claims" in result.record.provenance
     assert store.record is result.record
-    assert [t for t, _ in publisher.published] == [overlay().snapshot_topic]
+    # The record is published, then one failure record names the slow step (OMN-23664).
+    assert [t for t, _ in publisher.published] == [
+        overlay().snapshot_topic,
+        overlay().failed_topic,
+    ]
 
 
-def test_error_a_timeout_with_no_last_good_record_still_fails_lanes_unread() -> None:
+def test_error_a_timeout_with_no_last_good_record_writes_the_snapshot_with_the_open_claims_unread() -> (
+    None
+):
+    # OMN-23664: a pass that wrote nothing left the readers a stale record for as long as the read stayed slow.
     store, publisher = InMemoryPoolSnapshotStore(), InMemoryPoolSnapshotPublisher()
     timed_out = ScriptedPointRead(
         ModelPointAnswer(error="read-command-failed:TimeoutExpired")
@@ -346,9 +378,14 @@ def test_error_a_timeout_with_no_last_good_record_still_fails_lanes_unread() -> 
     result = _chain(LedgerOpenClaimsLanesSource(timed_out, 6), store, publisher).handle(
         pool_request()
     )
-    assert result.status is EnumPoolSnapshotStatus.FAILED
-    assert result.failure_reason is EnumPoolSnapshotFailureReason.LANES_UNREAD
-    assert store.record is None
+    assert result.status is EnumPoolSnapshotStatus.WRITTEN
+    assert result.record is not None
+    assert "ledger-open-claims(unread)" in result.record.provenance
+    assert all(
+        (row.refusal or "").startswith("open-claims-unread")
+        for row in result.record.hosts
+    )
+    assert store.record is result.record
 
 
 def _timed_out_pass(
@@ -401,8 +438,11 @@ def test_error_the_last_good_claims_are_carried_only_for_the_open_claims_bound_a
         assert _timed_out_pass(store, at).status is EnumPoolSnapshotStatus.WRITTEN
     at += timedelta(seconds=step)
     result = _timed_out_pass(store, at)
-    assert result.status is EnumPoolSnapshotStatus.FAILED
-    assert result.failure_reason is EnumPoolSnapshotFailureReason.LANES_UNREAD
+    # Past the bound the claims no longer stand in: the snapshot is still written, its open-claims part marked unread (OMN-23664).
+    assert result.status is EnumPoolSnapshotStatus.WRITTEN
+    assert result.record is not None
+    assert "ledger-open-claims(unread)" in result.record.provenance
+    assert result.record.open_claims_read_at == T0
 
 
 def test_failing_control_a_non_timeout_answer_error_is_not_masked_by_the_last_good_claims() -> (

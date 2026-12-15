@@ -831,6 +831,18 @@ repos:
         pass_filenames: false
         stages: [manual]
 
+      # OMN-27465 provisioning ratchet: a change contract that declares `provisioning:`
+      # store keys is refused when the read command on the target answers NOT_FOUND
+      # (or anything but FOUND). Scoped to change contracts; contracts with no
+      # `provisioning:` cell pass without a read. The refusal controls run in CI with
+      # the tests/handlers shard.
+      - id: provisioning-ratchet
+        name: Declared store keys are provisioned on the target (OMN-27465)
+        language: system
+        entry: uv run python -m omnimarket.handlers.provisioning_probe
+        files: ^contracts/OMN-\d+\.yaml$
+        require_serial: true
+
       # OMN-19833: the runtime counts a projection write only under `rows_upserted`
       # and reads any other key as zero rows, so a writer reporting `rows_written`
       # wrote its rows and drove projection_apply_divergence DEGRADED. A pure fold
@@ -870,6 +882,18 @@ repos:
         pass_filenames: false
         always_run: true
         stages: [pre-push]
+
+      # OMN-27463 (RULING 2026-12-11T22:33:08Z): public nodes read settings through the injected settings store, never
+      # an overlay root. A source file under src/ that reads an overlay root or its resolver, beyond the count in
+      # .onex_ratchets/overlay_root_read_ceiling.yaml, is refused; a count below the ceiling must lower it (count ceiling,
+      # no list of files). Shrink-only. CI twin: ci.yml job 'overlay-root-read-ratchet', which also holds the merge base's copy.
+      - id: overlay-root-read-ratchet
+        name: No new source file reads an overlay root (OMN-27463)
+        language: system
+        entry: env -u PYTHONPATH uv run --frozen python -m omnimarket.nodes.node_overlay_root_read_ratchet_effect.runtime_overlay_root_read_ratchet check --root . --baseline .onex_ratchets/overlay_root_read_ceiling.yaml
+        files: ^(src/.*\.py|\.onex_ratchets/overlay_root_read_ceiling\.yaml)$
+        pass_filenames: false
+        stages: [pre-commit]
 
       # OMN-18013: a burned-down baseline may not come back, and a baseline still held
       # open for another lane may not grow past that lane's rows. Pure filesystem
@@ -1508,6 +1532,16 @@ repos:
         language: system
         entry: uv run pytest tests/ci/test_check_branch_identity.py -q
         files: ^(scripts/ci/check_branch_identity\.py|tests/ci/test_check_branch_identity\.py)$
+        pass_filenames: false
+        stages: [pre-commit]
+
+      # OMN-25728: the pin-supersede rule's tests, so the handler is installed and
+      # acting. SYNC with the ci.yml lint-group-6 step "Pin supersede rule".
+      - id: pin-supersede-rule
+        name: Pin supersede rule (OMN-25728)
+        language: system
+        entry: uv run pytest tests/nodes/node_dev_tag_pin_mover_compute/test_pin_supersede_omn25728.py tests/ci/test_pin_supersede_wired_omn25728.py -q --no-cov -p no:randomly
+        files: ^(src/omnimarket/nodes/node_dev_tag_pin_mover_compute/(handlers/handler_dev_tag_pin_supersede\.py|models/.*)|tests/nodes/node_dev_tag_pin_mover_compute/test_pin_supersede_omn25728\.py|tests/ci/test_pin_supersede_wired_omn25728\.py)$
         pass_filenames: false
         stages: [pre-commit]
 
@@ -2246,7 +2280,7 @@ repos:
       - id: overlay-pair-pre-push
         name: Added nodes have their overlay or a named pair (OMN-26490)
         language: system
-        entry: bash -c 'uv run --frozen python -m omnimarket.nodes.node_overlay_main_load_check_effect pre-push --base-ref origin/dev --overlays-clone "${OVERLAYS_CLONE:-}"'
+        entry: bash -c 'uv run --frozen python -m omnimarket.nodes.node_overlay_main_load_check_effect pre-push --base-ref origin/dev --overlays-clone "${OVERLAYS_CLONE:-}" --overlays-url "${OVERLAYS_REPO_URL:-}"'
         always_run: true
         pass_filenames: false
         stages: [pre-push]
@@ -2681,6 +2715,16 @@ repos:
         pass_filenames: false
         stages: [pre-commit]
 
+      # Temporal sprint closer wiring (OMN-25487, RULING 2026-12-04T23:25:03Z). SYNC with ci.yml job
+      # "sprint-closer-temporal-wired".
+      - id: sprint-closer-temporal-wired
+        name: Temporal sprint closer stays wired into the worker unit (OMN-25487)
+        language: system
+        entry: uv run python -m omnimarket.validation.checker_sprint_closer_temporal_wired
+        files: ^(src/omnimarket/nodes/node_temporal_health_alarm_effect/contract\.yaml|src/omnimarket/nodes/node_sprint_closer_effect/.*|src/omnimarket/validation/checker_sprint_closer_temporal_wired\.py)$
+        pass_filenames: false
+        stages: [pre-commit]
+
       # Skip-token rejection gate (OMN-11412 / OMN-10414)
       # Blocks [skip-*] bypass tokens in staged markdown/yaml/txt files.
       # There is no escape hatch (OMN-20074): a skip token is rejected whatever comment accompanies it.
@@ -2743,7 +2787,7 @@ repos:
       # OMN-27154: no new lab machinery or lab host name in this public repository.
       # Judges what the working tree adds against origin/dev; no network. CI: ci.yml 'Lab boundary gate (OMN-27154)'.
       - id: lab-boundary
-        name: "Lab boundary: no lab host name or new lab-only node (SYNC ci.yml)"
+        name: "Lab boundary: no private value in added lines (SYNC ci.yml)"
         entry: uv run python -m omnimarket.nodes.node_public_boundary_check_compute --base-ref origin/dev
         language: system
         pass_filenames: false

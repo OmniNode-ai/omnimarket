@@ -7,7 +7,7 @@ summary: >-
   The command ledger read source reads the two halves of a window the read node refuses for its answer bound and merges
   them in order without duplicates. A window still refused at the smallest size the source cuts now fails with a typed
   error naming the window, where it used to fail with the bare refusal class.
-delivers: ["AC2", "AC3"]
+delivers: ["AC2", "AC3", "AC4"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -24,6 +24,12 @@ requirements:
     acceptance:
       - id: "AC3"
         statement: "AC3: the work ledger reader cuts a page the query node refuses for its answer bound in half and follows next_cursor, so every row is returned once and in order -- falsifier: uv run pytest tests -q -k ledger_read_bounded_slices"
+  - id: "req-omn27273-rows-read-cost-bound"
+    statement: >-
+      One rows read of the work ledger query node has a bound on its cost.
+    acceptance:
+      - id: "AC4"
+        statement: "AC4: a rows read with no since and no full never reads or copies more than the default window, and a full read of the whole table is refused with a typed error naming the bound unless the contract allows it -- falsifier: uv run pytest tests -q -k omn27273 on tests/unit/nodes/node_work_ledger_query_effect/test_rows_read_cost_bound_omn27273.py"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -59,4 +65,16 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/unit/nodes/node_work_ledger_reader_effect/test_reader_answer_bound_slices_omn27273.py -q --no-cov -n 0 -p no:randomly -k ledger_read_bounded_slices"
+        cwd: "."
+  - id: "dod-omn27273-rows-read-cost-bound"
+    description: >-
+      One rows read of the work ledger query node has a bound on its cost: a read with no since and no full reads only the
+      default window, a full read of the whole table is refused with a typed error naming the window and the count cap
+      unless the contract allows it, a held read cut is a view that copies no row, and a read over the declared row count
+      logs its request shape once. It proves AC4.
+    source: "manual"
+    binds_ac: ["AC4"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/nodes/node_work_ledger_query_effect/test_rows_read_cost_bound_omn27273.py -q --no-cov -n 0 -p no:randomly"
         cwd: "."

@@ -238,7 +238,9 @@ from omnimarket.nodes.node_onex_setup_effect.doctor_page import (
     render_doctor_page,
 )
 from omnimarket.nodes.node_onex_setup_effect.handlers.handler_onex_command import (
+    SEPARATE_RUNS,
     HandlerOnexCommand,
+    stop_and_reap_running,
     stop_running,
 )
 from omnimarket.nodes.node_onex_setup_effect.metering_page import (
@@ -1171,6 +1173,15 @@ def _delegation_absent(fix: str | None) -> bool:
     return fix == DELEGATION_NOT_IN_THIS_VERSION
 
 
+#: Claude Code is installed but not usable until the user acts (OMN-27475): never
+#: signed in, a sign-in that has to be redone, a keychain that cannot save one.
+_SIGN_IN_STATES = ("signed_out", "sign_in_needed", "keychain_locked")
+
+#: While one of them shows, the line re-reads Claude Code this often, so a
+#: sign-in finished elsewhere shows here without leaving the tab (OMN-27475).
+_CLAUDE_RECHECK_S = 3.0
+
+
 def claude_code_state(document: dict[str, object] | None) -> tuple[str, str]:
     """(state, fix) from `onex delegation status --json`: not_installed,
     signed_out, ready, installed, or unknown (OMN-23413). The CLI's top-level
@@ -1179,7 +1190,7 @@ def claude_code_state(document: dict[str, object] | None) -> tuple[str, str]:
     if document is None:
         return ("unknown", "")
     named = document.get("claude_code")
-    if named in ("not_installed", "signed_out", "ready", "installed"):
+    if named in ("not_installed", *_SIGN_IN_STATES, "ready", "installed"):
         return (str(named), str(document.get("fix") or ""))
     steps = document.get("observations")
     step = next(
@@ -1194,7 +1205,7 @@ def claude_code_state(document: dict[str, object] | None) -> tuple[str, str]:
         return ("unknown", "")
     fix = str(step.get("fix") or "")
     marked = (step.get("evidence") or {}).get("claude_code")
-    if marked in ("not_installed", "signed_out"):
+    if marked in ("not_installed", *_SIGN_IN_STATES):
         return (str(marked), fix)
     if step.get("status") == "success":
         return ("ready", "")
@@ -1473,6 +1484,10 @@ def _server_entry(
 _ResultT = TypeVar("_ResultT")
 
 
+#: How often the Docker tab reads the daemon and the stack again by itself.
+_DOCKER_POLL_S = 5.0
+
+
 def _now() -> float:
     """The clock of the undo window, its own so a test can move it alone."""
     return time.monotonic()
@@ -1488,13 +1503,18 @@ def _slow_job(
     spot: Callable[[], Static | None],
     *,
     chip: bool = True,
+    stoppable: bool = False,
 ) -> SlowJob:
     """The spinner and job chip of what runs on ``screen`` from now (AC27).
-    ``chip=False`` when the spot's own words already say what it waits on."""
+    ``chip=False`` when the spot's own words already say what it waits on;
+    ``stoppable`` when Esc stops it, which its chip then says (OMN-26611 AC2)."""
     design = tui_design()
+    words = _say(label)
+    if stoppable:
+        words = _say("job_stoppable", job=words)
     return SlowJob(
         screen,
-        _say(label),
+        words,
         spot=spot,
         frames=_spinner_frames(),
         frame_seconds=design.activity.frame_seconds,
@@ -1892,6 +1912,10 @@ class _TabbedScreen(ModalScreen[_ResultT]):
     #: The id of the line this tab shows its notes and outcomes in.
     NOTE: ClassVar[str] = ""
     _busy: bool = False
+    #: Whether Esc may stop the running action (a read or a test, never a save).
+    _stoppable: bool = False
+    #: The running action's worker, for Esc to stop.
+    _action: Worker[None] | None = None
 
     def on_resize(self) -> None:
         if self.query("#too-small"):
@@ -2015,8 +2039,16 @@ class _TabbedScreen(ModalScreen[_ResultT]):
         self._close()
 
     def _close(self) -> None:
-        """Esc or Cancel closes the tab, except while its action is running."""
+        """Esc or Cancel closes the tab. While a read or a test runs, Esc stops
+        it and the tab stays open; while a save runs, it keeps running."""
         if self._busy:
+            action = self._action
+            if self._stoppable and action is not None:
+                # Once stopped, a second Esc waits for it to unwind.
+                self._stoppable = False
+                action.cancel()
+                self._note(_say("action_stopped"), "warning")
+                return
             self._note(_say("still_working"), "warning")
             return
         self.dismiss(cast(_ResultT, None))
@@ -2081,21 +2113,34 @@ class _TabbedScreen(ModalScreen[_ResultT]):
         *,
         job: str = "job_working",
         spot: Callable[[], Static | None] | None = None,
+        stoppable: bool = False,
     ) -> None:
         """Run an action while the tab stays open, then show how it went and
         what is set up now (OMN-23413: only Esc closes a tab). With ``spot``,
         words that already say what runs, the spinner sits there alone: no
-        "working" note and no chip (operator 2026-12-05: one busy sign)."""
+        "working" note and no chip (operator 2026-12-05: one busy sign).
+        ``stoppable`` is for a read or a test: Esc stops it and the tab stays
+        open. A save is never stoppable: stopped part-way it could leave the
+        setup half written (OMN-26611 amendment 4)."""
         app = self.app
         if self._busy or not isinstance(app, OnexTui):
             return
         self._busy = True
+        self._stoppable = stoppable
         self._note("" if spot else _say("working_note"))
 
         async def go() -> None:
-            slow = _slow_job(self, job, spot or self._note_widget, chip=spot is None)
+            slow = _slow_job(
+                self,
+                job,
+                spot or self._note_widget,
+                chip=spot is None,
+                stoppable=stoppable,
+            )
             try:
                 outcome = await action(app)
+                # The action has ended; Esc must not stop the read that shows it.
+                self._stoppable = False
                 try:
                     self._selection = await app.load_selection()
                     self._show_selection()
@@ -2120,8 +2165,10 @@ class _TabbedScreen(ModalScreen[_ResultT]):
             finally:
                 slow.stop()
                 self._busy = False
+                self._stoppable = False
+                self._action = None
 
-        self.run_worker(go(), exclusive=True, group="tab-action")
+        self._action = self.run_worker(go(), exclusive=True, group="tab-action")
 
     _selection: ModelTuiSelection
 
@@ -2596,6 +2643,25 @@ class KeyScreen(ModalScreen[str | None]):
         self._testing: str | None = None
         #: Enter came before the check ended: save when it passes.
         self._save_when_passed = False
+        #: A Save that passed while a window over this one was open.
+        self._passed_under: str | None = None
+
+    @property
+    def _busy(self) -> bool:
+        """A Save waiting on its check is this window's job: Ctrl+C asks before
+        it is cut (AC39). A check nobody asked to save is not."""
+        return self._save_when_passed
+
+    def on_screen_resume(self) -> None:
+        kept, self._passed_under = self._passed_under, None
+        if kept is not None and kept == self._passed:
+            self.dismiss(kept)
+
+    def forget_save(self) -> None:
+        """Stop it and quit: a Save still checked, or passed under the
+        question, is not kept (AC39)."""
+        self._save_when_passed = False
+        self._passed_under = None
 
     def compose(self) -> ComposeResult:
         hosted = _hosted(self._provider)
@@ -2721,7 +2787,10 @@ class KeyScreen(ModalScreen[str | None]):
         self._passed = value if ok else None
         if ok and self._save_when_passed:
             self._save_when_passed = False  # one close, however many checks end
-            self.dismiss(value)
+            if self.app.screen is self:
+                self.dismiss(value)
+            else:  # closing now would close the window over this one
+                self._passed_under = value
             return
         self._save_when_passed = False
         if ok:
@@ -3479,7 +3548,9 @@ class ProvidersScreen(_TabbedScreen[None]):
             return
         self._note(_say("testing_provider", provider=_label(provider)))
         self._run(
-            lambda app: app.test_provider(provider, every=True), job="job_testing"
+            lambda app: app.test_provider(provider, every=True),
+            job="job_testing",
+            stoppable=True,
         )
 
     def action_remove(self) -> None:
@@ -5281,6 +5352,7 @@ class DelegationScreen(_TabbedScreen[None]):
         self._show_turn()
         self._show_tasks()
         self.run_worker(self._check_claude(), group="claude", exclusive=True)
+        self.set_interval(_CLAUDE_RECHECK_S, self._recheck_claude)
         _HistoryWatch(self, self._history_changed)
         # What is out of sight is known only once it is laid out, which can be
         # after the focus and the reads that drew the key line.
@@ -5369,7 +5441,7 @@ class DelegationScreen(_TabbedScreen[None]):
         self.add_class("-fitted")
         # An instruction to install Claude Code or sign it in is read whole,
         # not scrolled to (2026-12-05).
-        missing = self._claude_state in ("not_installed", "signed_out")
+        missing = self._claude_state in ("not_installed", *_SIGN_IN_STATES)
         # A running switch's steps too, or the running one scrolls away
         # (R2-2); once it ends they scroll like any words here.
         whole = missing or self._switching
@@ -5711,6 +5783,11 @@ class DelegationScreen(_TabbedScreen[None]):
             text.append(_say("agent_in_progress_mark"), style=_style("info"))
         return text
 
+    def _recheck_claude(self) -> None:
+        """While Claude Code waits on the user's sign-in, read it again (OMN-27475)."""
+        if self._claude_state in _SIGN_IN_STATES and not self._switching:
+            self.run_worker(self._check_claude(), group="claude", exclusive=True)
+
     async def _check_claude(self) -> None:
         """Fill the Claude Code line: shown only when Claude Code is not ready."""
         state, fix = await cast("OnexTui", self.app).claude_code()
@@ -5720,6 +5797,8 @@ class DelegationScreen(_TabbedScreen[None]):
             "ready": (_say("claude_ready"), "success"),
             "installed": (_say("claude_installed"), "info"),
             "signed_out": (_say("claude_signed_out"), "warning"),
+            "sign_in_needed": (_say("claude_sign_in_needed"), "warning"),
+            "keychain_locked": (_say("claude_keychain_locked"), "warning"),
             "not_installed": (_say("claude_missing"), "warning"),
         }.get(state, (_say("claude_unknown"), "warning"))
         # While Claude Code is only installed, Save adds the plugin (the line says so);
@@ -5732,7 +5811,11 @@ class DelegationScreen(_TabbedScreen[None]):
         # hint below is blanked: a fresh install reads "installed" here.
         absent = _delegation_absent(fix)
         # Not installed: the line says how to install it; so does the CLI's.
-        if fix and state in ("not_installed", "installed", "signed_out") and not absent:
+        if (
+            fix
+            and state in ("not_installed", "installed", *_SIGN_IN_STATES)
+            and not absent
+        ):
             _LOG.info("claude code hint hidden: %s", fix)
             fix = ""
         if absent:
@@ -6875,7 +6958,9 @@ class ModelPickScreen(_TabbedScreen[None]):
             return
         provider, label = entry.provider, _label(entry.provider)
 
-        self._run(lambda app: app.test_models_of(provider), job="job_testing")
+        self._run(
+            lambda app: app.test_models_of(provider), job="job_testing", stoppable=True
+        )
         self._note(_say("model_testing", provider=label))
 
     @on(ModelTable.Chosen)
@@ -7404,7 +7489,12 @@ class QuitWhileBusyScreen(ModalScreen[bool]):
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         event.stop()
-        self.dismiss(event.button.id == "quit-yes")
+        quit_now = event.button.id == "quit-yes"
+        if quit_now:  # before the close: the app ends only after it
+            for screen in self.app.screen_stack:
+                if isinstance(screen, KeyScreen):
+                    screen.forget_save()
+        self.dismiss(quit_now)
 
 
 class DockerLogScreen(ModalScreen[None]):
@@ -7523,6 +7613,12 @@ class DockerScreen(_TabbedScreen[None]):
         self.query_one("#xnote").display = False
         self.query_one("#docker-steps").display = False
         self.action_refresh_stack()
+        # The screen follows Docker by itself: no leaving and re-entering (OMN-27473 AC3).
+        self.set_interval(_DOCKER_POLL_S, self._follow_docker)
+
+    def _follow_docker(self) -> None:
+        if not self._busy and self.is_current:
+            self.run_worker(self._read_state(), group="docker-state", exclusive=True)
 
     def action_refresh_stack(self) -> None:
         if not self._busy:
@@ -7613,6 +7709,15 @@ class DockerScreen(_TabbedScreen[None]):
         """The last start is not said twice: when the start's outcome already
         says its one line (a failed start's cause), the last start folds."""
         with contextlib.suppress(NoMatches):
+            # A specific start failure is more useful than a failed status read.
+            # Refresh and re-entry clear the note but retain the Last start panel.
+            app = cast(OnexTui, self.app)
+            reason = app.docker_start_reason
+            self.query_one("#xstate", Static).display = not (
+                app.docker_problem
+                and reason
+                and (self._noted == reason or reason in self._last_shown)
+            )
             self.query_one("#docker-last", Static).display = not (
                 self._noted and self._last_shown == (self._noted,)
             )
@@ -7636,6 +7741,7 @@ class DockerScreen(_TabbedScreen[None]):
                 "exited": ("docker_stopped", "muted"),
                 "unhealthy": ("docker_unhealthy", "warning"),
                 "paused": ("docker_paused", "warning"),
+                DOCKER_STARTING: ("docker_starting", "warning"),
             }.get(state, ("docker_not_tested", "warning"))
             name = names.get(raw, raw[:1].upper() + raw[1:])
             rows.append((name, _say(key), colour, words.get(f"docker_use_{raw}", "")))
@@ -10654,6 +10760,7 @@ class OnexTui(ToastApp):
         self.docker_log = ""
         #: The last start in onex's own words, shown when docker's say nothing plain.
         self.docker_note = ""
+        self.docker_start_reason = ""
         self.docker_problem: str | None = None
         self.docker_since: datetime | None = None
         self._stack_last: tuple[tuple[str, str], ...] | None = None
@@ -10732,20 +10839,36 @@ class OnexTui(ToastApp):
         self.sync_gate()
         # A sign-out in another window, or a deleted sign-in, is noticed here too.
         self.set_interval(_GATE_SECONDS, self._watch_gate)
-        self.run_worker(self._refresh_status(), exclusive=True, group="status")
-        # The model catalogue loads in a thread now the screen is up (see _lazy).
-        self.run_worker(_preload, thread=True, group="preload")
-        self._warming = asyncio.create_task(self.load_selection())
-        # A failed start-up read is read again by the first tab; never unretrieved.
-        self._warming.add_done_callback(lambda t: t.cancelled() or t.exception())
-        if self._own_runner:
-            # Only the real CLI is slow to start; a given runner is read on demand.
-            self._dashboard_warm = asyncio.create_task(self._read_dashboard())
-            self._dashboard_warm.add_done_callback(
-                lambda t: t.cancelled() or t.exception()
-            )
+        # The start-up reads are separate onex runs (SEPARATE_RUNS, OMN-26611): each
+        # task copies this context when it is created, so only these reads, and
+        # whatever they start, stay out of the TUI; a quit can end every one.
+        separate = SEPARATE_RUNS.set(True)
+        try:
+            self.run_worker(self._refresh_status(), exclusive=True, group="status")
+            # The model catalogue loads in a thread now the screen is up (see _lazy).
+            self.run_worker(_preload, thread=True, group="preload")
+            self._warming = asyncio.create_task(self.load_selection())
+            # A failed start-up read is read again by the first tab; never unretrieved.
+            self._warming.add_done_callback(lambda t: t.cancelled() or t.exception())
+            if self._own_runner:
+                # Only the real CLI is slow to start; a given runner is read on demand.
+                self._dashboard_warm = asyncio.create_task(self._read_dashboard())
+                self._dashboard_warm.add_done_callback(
+                    lambda t: t.cancelled() or t.exception()
+                )
+        finally:
+            SEPARATE_RUNS.reset(separate)
         if self._check_updates:
             self.run_worker(self._daily_update_check(), group="update-check")
+
+    async def on_unmount(self) -> None:
+        """A quit, even during start-up, ends the start-up reads and every onex
+        run still in flight, and waits (bounded) until each is reaped, so none
+        outlives the app (OMN-26620 AC39). The runs are waited for, not the
+        tasks: a gather ends at its first cancelled read, before the others."""
+        await stop_and_reap_running(
+            read for read in (self._warming, self._dashboard_warm) if read is not None
+        )
 
     async def _daily_update_check(self) -> None:
         """At most once a day, in the background: name a newer onex in one line.
@@ -12196,6 +12319,16 @@ class OnexTui(ToastApp):
                 self._write(_say("no_match", command=" ".join(words[:1])))
             return
         self._finish_welcome()  # /doctor and the like print a page: it needs the room
+        if self._active_task is None and not entry.needs_terminal:
+            # OMN-26611 AC2: the command runs as the task does, so the one busy
+            # sign (the live line, seconds and "esc cancel") shows its step and
+            # Esc ends it; a command that needs the terminal, or one typed while
+            # a task runs, keeps running here.
+            self._start_task(
+                self._run(entry, tuple(words)),
+                verb=_say("step_command", command=" ".join(words)),
+            )
+            return
         await self._run(entry, tuple(words))
 
     def _open_page_at_top(self, pane: OutputPane, first: int) -> None:
@@ -13136,12 +13269,15 @@ class OnexTui(ToastApp):
         # The cause in onex's words, never docker's (f35, item 1; AC164), with
         # this page's own key, as before amendment 24.
         note = words.started
+        self.docker_start_reason = ""
         if code:
             cause, problem = report.get("cause"), report.get("problem")
             if isinstance(cause, str) and cause:
                 note = cause
+                self.docker_start_reason = note
             elif problem in ("permission", "unavailable"):
                 note = _say(f"docker_{problem}")
+                self.docker_start_reason = note
             else:
                 note = words.failed
         output = report.get("log")

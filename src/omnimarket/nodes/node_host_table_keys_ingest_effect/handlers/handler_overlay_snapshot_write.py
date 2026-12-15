@@ -13,7 +13,10 @@ import os
 
 from omnibase_spi.protocols.storage import ProtocolOverlayStore
 
-from omnimarket.handlers.overlay_store.store_wiring import build_overlay_store
+from omnimarket.handlers.overlay_store.store_wiring import (
+    build_overlay_store,
+    environ_secrets,
+)
 from omnimarket.models.overlay_store.model_overlay_settings_record import (
     ModelOverlaySettingsRecord,
 )
@@ -29,7 +32,9 @@ class HandlerOverlaySnapshotWrite:
 
     def _resolve(self) -> ProtocolOverlayStore:
         if self._store is None:
-            self._store = build_overlay_store(os.environ)
+            self._store = build_overlay_store(
+                os.environ, fetch_secrets=environ_secrets(os.environ)
+            )
         return self._store
 
     async def handle(self, request: ModelOverlaySettingsRecord) -> None:

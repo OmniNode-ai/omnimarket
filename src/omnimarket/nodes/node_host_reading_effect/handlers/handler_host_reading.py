@@ -209,8 +209,12 @@ class HandlerHostReading:
                         outcome=EnumReadingOutcome.SOURCE_UNREADABLE,
                         reasons=("host-table-copies-ports-not-wired",),
                     )
+                settings = self._overlay.host_table_copies
                 return read_host_table_copies(
-                    self._table_copies, self._host, self._clock
+                    self._table_copies,
+                    self._host,
+                    self._clock,
+                    drill=settings.drill if settings is not None else False,
                 )
             assert self._overlay.old_names is not None
             return read_old_names(self._overlay.old_names, self._files, self._environ)

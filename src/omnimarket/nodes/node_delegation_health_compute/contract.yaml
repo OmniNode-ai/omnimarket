@@ -49,6 +49,7 @@ inputs:
   outcomes: {type: object, required: false, description: Real runs and the failed ones by terminal_failure_cause; absent when the table has no such column, which is not judged.}
   required_local_model: {type: str, required: false, description: The ruled local model name read from the settings store; the first ordinary rung of the required tier must name it. Empty is not judged.}
   lanes_running: {type: int, required: false, description: Lanes with an open CLAIM that wrote a row inside the window.}
+  hook_model_calls: {type: list, required: false, description: Model calls the hook events recorded per model (AssistantUsage events); a model with more hook calls than delegation events in the window is a call outside delegation. Absent is not judged.}
 outputs:
   correlation_id: {type: str}
   verdict: {type: str, enum: [OK, DEGRADED, UNREADABLE, UNTRUSTED]}
@@ -89,16 +90,19 @@ verdict_rules:
   # required_local_model (a model name is a setting, never a contract literal); the rendered routing's first
   # ordinary rung of this tier must name it, or the check is DEGRADED.
   required_local_tier: local
+  # RULING 2026-12-12T18:29:52Z: every agent model call goes through delegation. A model the hook events saw more
+  # often than the delegation events did, in the same window, by more than this many calls, is DEGRADED.
+  agent_call_outside_delegation_max: 0
   exit_codes: {OK: 0, DEGRADED: 1, UNREADABLE: 2, UNTRUSTED: 3}
   smoke_command: >-
     "$OMNI_HOME/omnibase_infra/scripts/onex" delegate "Reply with exactly the word: pong"
-    --task-type document --bus kafka --lane dev --locus deployed-lane
+    --task-type document --bus kafka --lane dev --locus deployed-lane --json
     --state-root "$OMNI_HOME/.onex_state" --caller-lane delegation-health
   fixes:
     expected_tier_unresolved: >-
       read the lab's rendered delegation contract: a tier that routes nowhere is a routing defect
     pin_only_rung: >-
-      smoke the rung pinned: {smoke} --backend-id {backend_id}; a pinned run that answers pong clears this
+      smoke the rung pinned: {smoke} --backend-id {backend_id}; a pinned run whose --json envelope says success with the answer pong clears this
     harness_rung: >-
       smoke the rung through harness-delegate: run --harness {harness} --model {model} --task-class document
       --prompt-file <file with: Reply with exactly the word: pong> --check 'test -s "$HARNESS_ANSWER_FILE"';
@@ -112,3 +116,7 @@ verdict_rules:
     local_rung_wrong_model: >-
       the routing names the wrong model for ordinary local work: write the delegation routing's local_endpoints
       setting for {backend_id} to {model} through the settings store (never a file), then smoke the rung: {smoke}
+    agent_call_outside_delegation: >-
+      route the calls through delegation: {smoke} --backend-id <claude-api backend for {model}>; then find the
+      caller that bypasses it by joining the hook events of {model} to delegation_events on the lane and the
+      correlation id, and move that caller to onex delegate

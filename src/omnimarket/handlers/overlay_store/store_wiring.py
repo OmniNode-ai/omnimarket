@@ -74,6 +74,11 @@ async def wire_overlay_store(
     return store
 
 
+def environ_secrets(environ: Mapping[str, str]) -> SecretFetcher:
+    """The fetcher for a process whose deploy resolved the store's secrets from Infisical into its environment."""
+    return lambda names: {name: environ.get(name, "") for name in names}
+
+
 def _present(bootstrap: Mapping[str, str], name: str) -> str:
     value = bootstrap.get(name, "").strip()
     if not value:
@@ -81,4 +86,10 @@ def _present(bootstrap: Mapping[str, str], name: str) -> str:
     return value
 
 
-__all__ = ["KIND_INPUT", "SecretFetcher", "build_overlay_store", "wire_overlay_store"]
+__all__ = [
+    "KIND_INPUT",
+    "SecretFetcher",
+    "build_overlay_store",
+    "environ_secrets",
+    "wire_overlay_store",
+]

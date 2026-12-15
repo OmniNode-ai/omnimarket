@@ -20,6 +20,8 @@ class ModelDelegationRun(BaseModel):
     status: Literal["passed", "failed"]
     cost_usd: float
     saved_usd: float
+    tokens: int
+    savings_method: str
     occurred_at: str
 
 

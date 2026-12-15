@@ -21,7 +21,6 @@ with each focused-run receipt beside it under ``focused/``.
 from __future__ import annotations
 
 import json
-import re
 import subprocess
 import time
 from collections.abc import Callable
@@ -49,6 +48,10 @@ from omnimarket.nodes.node_delegated_test_loop_orchestrator import (
     ModelRunDigest,
     ModelRunReceipt,
     parse_test_reply,
+)
+from omnimarket.nodes.node_delegated_test_loop_orchestrator.handlers.delegate_receipt import (
+    delegate_run,
+    delegate_usage,
 )
 from omnimarket.nodes.node_delegated_test_prompt_compute import (
     ModelDelegatedTestPromptRequest,
@@ -175,6 +178,9 @@ class DelegatedTestLoopPorts:
             str(self._onex),
             "delegate",
             prompt.prompt,
+            # The one form that prints a typed receipt envelope: the run id is
+            # read from it and from nowhere else (OMN-27608).
+            "--json",
             "--task-type",
             "test",
             "--response-contract",
@@ -184,43 +190,41 @@ class DelegatedTestLoopPorts:
             str(self._state_root),
         ]
         result = self._run_delegate(argv)
-        run_id = ""
-        for line in reversed(result.stdout.splitlines()):
-            try:
-                payload = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            if isinstance(payload, dict) and payload.get("run_id"):
-                run_id = str(payload["run_id"])
-                break
-        if not run_id:
-            match = re.search(r"runs/([0-9a-f-]{36})/receipt\.json", result.stderr)
-            run_id = match.group(1) if match else ""
-        text, tokens_in, tokens_out, model = "", 0, 0, ""
-        run_dir = self._state_root / "runs" / run_id
-        if run_id and (run_dir / "result.txt").is_file():
-            text = (run_dir / "result.txt").read_text()
-        if run_id and (run_dir / "receipt.json").is_file():
-            receipt = json.loads((run_dir / "receipt.json").read_text())
-            model = str(receipt.get("model", ""))
-            # A deployed-lane receipt nests the terminal under terminal_payload;
-            # an in-process (--bus inmemory) receipt carries it as result.
-            result_block = receipt.get("receipt", {}).get("result", {})
-            terminal = result_block.get("terminal_payload", {}).get(
-                "payload", result_block
+        run = delegate_run(result.stdout, result.stderr, self._state_root)
+        run_id = run.run_id
+        if run.problem:
+            # No verifiable run, or a receipt that is not that run's own: nothing
+            # under runs/ is read, and the loop is told why.
+            exited = (
+                f"onex delegate exited {result.returncode}: {result.stderr[-300:]}; "
+                if result.returncode != 0
+                else ""
             )
-            metrics = terminal.get("metrics", {}) if isinstance(terminal, dict) else {}
-            tokens_in = int(metrics.get("input_tokens") or 0)
-            tokens_out = int(metrics.get("output_tokens") or 0)
-        if result.returncode != 0 and not text:
+            return ModelDelegateReply(
+                run_id=run_id, ok=False, invalid_reason=f"{exited}{run.problem}"
+            )
+        model, tokens_in, tokens_out = delegate_usage(run.receipt)
+        if result.returncode != 0 or run.outcome:
+            # A failed run (a gate veto, an exhausted ladder, a timeout) can still
+            # leave a result.txt, so a run that did not end in success is never
+            # parsed as an answer, whatever that file holds.
+            ended = [f"onex delegate exited {result.returncode}"]
+            if result.stderr:
+                ended[0] += f": {result.stderr[-300:].rstrip()}"
+            if run.outcome:
+                ended.append(run.outcome)
             return ModelDelegateReply(
                 run_id=run_id,
                 ok=False,
                 tokens_in=tokens_in,
                 tokens_out=tokens_out,
                 model=model,
-                invalid_reason=f"onex delegate exited {result.returncode}: {result.stderr[-300:]}",
+                invalid_reason="; ".join(ended),
             )
+        text = ""
+        result_path = self._state_root / "runs" / run_id / "result.txt"
+        if result_path.is_file():
+            text = result_path.read_text()
         source, reason = parse_test_reply(text, self._test_path)
         return ModelDelegateReply(
             run_id=run_id,

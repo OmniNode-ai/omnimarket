@@ -20,6 +20,7 @@ from uuid import UUID, uuid4
 
 import yaml
 
+from omnimarket.models.branch_deploy_slot import ModelBranchDeploySlotRequest
 from omnimarket.models.model_dev_deploy_reading import ModelRuntimeProbeFact
 from omnimarket.nodes.node_branch_deploy_command_effect.handlers.handler_branch_deploy_command import (
     HandlerBranchDeployCommand,
@@ -57,6 +58,13 @@ from omnimarket.nodes.node_branch_deploy_probe_effect.models.model_branch_deploy
 )
 from omnimarket.nodes.node_branch_deploy_probe_effect.overlay import (
     ModelBranchDeployProbeOverlay,
+)
+from omnimarket.nodes.node_branch_deploy_slot_effect.adapters.adapter_in_memory_slot import (
+    InMemoryOpenHeads,
+    InMemoryPreprSlot,
+)
+from omnimarket.nodes.node_branch_deploy_slot_effect.handlers.handler_branch_deploy_slot import (
+    HandlerBranchDeploySlot,
 )
 from omnimarket.nodes.node_host_install_state_reducer.handlers.handler_host_install_state import (
     HostInstallTransitionError,
@@ -119,15 +127,19 @@ def reducer_overlay() -> ModelHostInstallStateOverlay:
     )
 
 
-def request(correlation_id: UUID | None = None) -> ModelBranchDeployRequest:
+def request(
+    correlation_id: UUID | None = None,
+    repo: str = "omnibase_infra",
+    pr_number: int = 5917,
+) -> ModelBranchDeployRequest:
     return ModelBranchDeployRequest(
         correlation_id=correlation_id or uuid4(),
         host="host-a",
         unit="dev-runtime-hotpatch",
         actor="lane-test",
         runtime_lane="dev",
-        repo="omnibase_infra",
-        pr_number=5917,
+        repo=repo,
+        pr_number=pr_number,
         head_sha=HEAD,
         rollback_head_sha=ROLLBACK_HEAD,
         rollback_image=IMAGE,
@@ -208,7 +220,15 @@ class Plant:
         restart_before: type | None = None,
         restart_nth: int = 1,
         lose_store_on_restart: bool = False,
+        slot: InMemoryPreprSlot | None = None,
+        open_heads: InMemoryOpenHeads | None = None,
     ) -> None:
+        self.slot = slot
+        self.slot_handler = HandlerBranchDeploySlot(
+            slot=slot or InMemoryPreprSlot(slot=1, ready=True, composed_commit=HEAD),
+            open_heads=open_heads or InMemoryOpenHeads({}),
+        )
+        self.slot_requests: list[ModelBranchDeploySlotRequest] = []
         self._store = store
         self._restart_before = restart_before
         self._restart_nth = restart_nth
@@ -301,6 +321,10 @@ class Plant:
         if topic.endswith("branch-deploy-probe-requested.v1"):
             assert isinstance(payload, ModelBranchDeployProbeRequest)
             return [self.probe_handler.handle(payload)]
+        if topic.endswith("branch-deploy-slot-requested.v1"):
+            assert isinstance(payload, ModelBranchDeploySlotRequest)
+            self.slot_requests.append(payload)
+            return [self.slot_handler.handle(payload)]
         if topic.endswith("host-install-step.v1"):
             assert isinstance(payload, ModelHostInstallReduceCommand)
             try:

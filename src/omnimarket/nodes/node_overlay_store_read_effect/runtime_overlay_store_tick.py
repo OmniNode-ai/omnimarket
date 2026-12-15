@@ -208,7 +208,10 @@ def main(argv: list[str] | None = None) -> int:
     # ends the watchdog's cover: a hang after ``main`` returns is bounded only by the unit's ``run_timeout_s``.
     try:
         try:
-            overlay = load_structured_overlay(NODE, ModelOverlayStoreReadOverlay, env)
+            # The reader mirrors the store: its own overlay is a bootstrap pointer, read from the file only.
+            overlay = load_structured_overlay(
+                NODE, ModelOverlayStoreReadOverlay, env, store=None
+            )
             handler = build_handler(overlay, env)
         except NodeOverlayError as exc:
             sys.stderr.write(f"{NODE}: {exc}\n")

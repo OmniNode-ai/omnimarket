@@ -11,6 +11,7 @@ all refused ends ``credentials_exhausted`` with no retry loop.
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -32,7 +33,11 @@ pytestmark = pytest.mark.unit
 
 _MODEL = "claude-fable-5-2"
 _URL = "https://api.anthropic.com/v1/messages"
-_REFS = ("ANTHROPIC_API_KEY_1", "ANTHROPIC_API_KEY_2", "ANTHROPIC_API_KEY_3")
+_REFS = (
+    "llm.anthropic.api_key_1",
+    "llm.anthropic.api_key_2",
+    "llm.anthropic.api_key_3",
+)
 _VALUES = {ref: f"synthetic-omn27099-value-{n}" for n, ref in enumerate(_REFS, 1)}
 
 _CREDIT = (
@@ -199,7 +204,9 @@ def test_claude_api_key_failover_an_absent_key_is_skipped(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     api = _install(monkeypatch, {2: [_OK]})
-    result = _call(_request(credential_refs=("ANTHROPIC_API_KEY_UNSET", *_REFS[1:])))
+    result = _call(
+        _request(credential_refs=("llm.anthropic.api_key_unset", *_REFS[1:]))
+    )
     assert result.success
     assert api.sent == [2]
     assert result.credential_slot == 1 + 1
@@ -230,28 +237,104 @@ def test_claude_api_credentials_exhausted_throttle_costs_one_retry_per_key(
     assert api.sent == [1, 1, 2, 3]
 
 
-def test_claude_api_key_failover_declared_backends_resolve_from_the_overlay() -> None:
-    """The three overlay-declared backends resolve by pin with ordered store key names."""
-    from pathlib import Path
+def test_claude_api_key_failover_declared_backends_resolve_from_the_overlay(
+    tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The three declared backends resolve by pin with ordered store key names."""
+    import yaml
 
     from omnimarket.handlers.routing.delegation_backend_resolution import (
         resolve_delegation_backend,
     )
-    from omnimarket.nodes import node_llm_delegation_call_effect as node
 
-    overlay = Path(node.__file__).parent / "claude_api_backends.overlay.yaml"
+    keys = [
+        {"key_ref": f"llm.anthropic.api_key_{n}", "workspace_id": f"wrkspc_{n}"}
+        for n in (1, 2, 3, 4)
+    ]
     models = {
         "claude-api-fable": "claude-fable-5-2",
         "claude-api-opus": "claude-opus-5-5",
         "claude-api-sonnet": "claude-sonnet-5-5",
     }
+    document = {
+        "schema_version": "delegation_routing_overlay.v1",
+        "claude_api": {
+            "backends": [
+                {
+                    "backend_id": backend_id,
+                    "model_name": model,
+                    "endpoint_url": _URL,
+                    "tier": "frontier_api",
+                    "timeout_ms": 600000,
+                    "max_tokens": 64000,
+                    "capabilities": ["reasoning"],
+                    "keys": keys,
+                }
+                for backend_id, model in models.items()
+            ]
+        },
+    }
+    path = tmp_path / "routing_overlay.yaml"
+    path.write_text(yaml.safe_dump(document), encoding="utf-8")
+    monkeypatch.setenv("DELEGATION_ROUTING_OVERLAY_PATH", str(path))
     for backend_id, model in models.items():
         resolved = resolve_delegation_backend(
-            "reasoning", backend_id=backend_id, overlay_path=overlay
+            "reasoning",
+            backend_id=backend_id,
+            overlay_path=tmp_path / "no_bifrost_overlay.yaml",
         )
         assert resolved.model_id == model
         assert resolved.inference_protocol == "anthropic_messages"
-        assert resolved.credential_refs[:2] == (_REFS[0], _REFS[1])
-        assert all(
-            ref.startswith("ANTHROPIC_API_KEY_") for ref in resolved.credential_refs
+        assert resolved.credential_refs == tuple(k["key_ref"] for k in keys)
+        assert resolved.credential_workspace_ids["llm.anthropic.api_key_2"] == (
+            "wrkspc_2"
         )
+
+
+def _recorded(name: str) -> tuple[int, Any]:
+    path = (
+        Path(__file__).parent
+        / "fixtures"
+        / "claude_api_refusals"
+        / "anthropic_messages_refusals_omn27099.json"
+    )
+    case = json.loads(path.read_text())[name]
+    return case["status"], case["body"]
+
+
+def test_claude_api_key_failover_recorded_credit_refusal_moves_to_slot_2(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    api = _install(monkeypatch, {1: [_recorded("credit_400")], 2: [_OK]})
+    result = _call(_request())
+    assert result.success, result.error_message
+    assert api.sent == [1, 2]
+    assert result.credential_slot == 2
+    assert _tried(result) == [(1, "refused"), (2, "answered")]
+
+
+def test_claude_api_key_failover_recorded_throttle_retries_once_then_moves_on(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    throttle = _recorded("rate_limit_429")
+    api = _install(monkeypatch, {1: [throttle, throttle], 2: [_OK]})
+    result = _call(_request())
+    assert result.success, result.error_message
+    assert api.sent == [1, 1, 2]
+    assert result.credential_slot == 2
+
+
+def test_claude_api_credentials_exhausted_on_recorded_refusals(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    api = _install(
+        monkeypatch,
+        {
+            1: [_recorded("credit_400")],
+            2: [_recorded("auth_401")],
+            3: [_recorded("credit_400")],
+        },
+    )
+    result = _call(_request())
+    assert result.failure_class is EnumDelegationFailureClass.CREDENTIALS_EXHAUSTED
+    assert api.sent == [1, 2, 3]

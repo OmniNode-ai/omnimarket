@@ -1,0 +1,40 @@
+schema_version: 1.0.0
+ticket_id: OMN-27496
+title: Place one lab action for four unrun omnimarket changes
+summary: 'The floor fill schedule install fills each of the six live seam keys the overlay root does not carry (pool snapshot path, record suffix, snapshot max age, pool engine, mint timeout, andon state dir) from defaults the node contract declares, so a unit installed from an overlay root without them binds its pool, brake and stop seams instead of answering unconfigured and exiting 3.'
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+delivers:
+- AC1
+requirements:
+- id: req-omn27496-floor-fill-seam-defaults
+  statement: The floor fill tick unit installed on the lab host binds its pool, brake and stop seams without the overlay carrying the six seam keys.
+  acceptance:
+  - id: AC1
+    statement: 'AC1: integrated: the floor fill tick on the lab places or declines a lane without the andon-stops LedgerReadError, read on the lab host unit journal -- falsifier: journalctl of onex-floor-fill-tick on the lab host after the fix shows no brake-unread line, read back'
+evidence_requirements:
+- kind: tests
+  description: The floor fill schedule install tests pass at the pushed head.
+  command: uv run pytest src/omnimarket/nodes/node_floor_fill_orchestrator/tests/test_floor_fill_schedule_live_seam_defaults.py -q -n 0 --no-cov -p no:cacheprovider
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+- id: dod-omn27496-ac1-seam-defaults
+  description: 'The live schedule install fills an absent seam key from the contract defaults and keeps a key the overlay sets (failing control: both tests fail at origin/dev 36d120eeb4 with the six keys absent from the rendered unit).'
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest src/omnimarket/nodes/node_floor_fill_orchestrator/tests/test_floor_fill_schedule_live_seam_defaults.py -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn27496-integration-proof
+  description: the seam-default tests run on a lab host at the pushed head; hosted CI cannot reach the lab, so only the local Done gate runs this unbound check
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27496 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest src/omnimarket/nodes/node_floor_fill_orchestrator/tests/test_floor_fill_schedule_live_seam_defaults.py -q --no-cov

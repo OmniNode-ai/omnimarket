@@ -157,7 +157,9 @@ class HandlerSubprocessCommand:
     transport, which the scenario's fresh home (no lane identity) is refused before dispatch; since OMN-26620 a failed
     test saves nothing, so every add of the run was lost. The command therefore runs as the dispatch interpreter's CLI
     module, and the child's search path holds no ``onex`` launcher, so the add's inner delegation resolves the module
-    launcher as well.
+    launcher as well. The child names no overlay root either: the customer-path readers read the settings store only
+    (OMN-27465), so a root named in a fresh home leaves the ``local`` tier empty while the lab overlay's placed backend
+    still names ``local-coder`` as its fallback rung, and every delegation of the child is refused (ONEX_CORE_041).
     """
 
     def __init__(self, environment: Mapping[str, str] | None = None) -> None:
@@ -177,8 +179,6 @@ class HandlerSubprocessCommand:
         if self._launcher:
             entries = [entry for entry in entries if not _holds_onex_launcher(entry)]
         self._path = ":".join(entries)
-        # The ladder the child loads is read from these roots; with none, its local tier has no rungs (OMN-23172).
-        self._overlay_roots = source.get("ONEX_SKILL_OVERLAY_ROOTS", "")
 
     def run(
         self,
@@ -206,11 +206,6 @@ class HandlerSubprocessCommand:
                     "PATH": self._path,
                     # Receipts of the scenario's own delegations stay in its fresh home.
                     "ONEX_STATE_DIR": str(home / ".onex_state"),
-                    **(
-                        {"ONEX_SKILL_OVERLAY_ROOTS": self._overlay_roots}
-                        if self._overlay_roots
-                        else {}
-                    ),
                 },
             )
         except FileNotFoundError as exc:

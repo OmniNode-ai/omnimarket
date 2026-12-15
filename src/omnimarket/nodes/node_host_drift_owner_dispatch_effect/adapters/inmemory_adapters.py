@@ -118,3 +118,18 @@ __all__ = [
     "InMemoryLanePlacer",
     "InMemoryLiveLanes",
 ]
+
+
+class NullParkNotice:
+    """No notice sink wired: a parked cause is recorded and reported in the result only."""
+
+    def send(self, cause_key: str, names: tuple[str, ...]) -> None:
+        return None
+
+
+class InMemoryParkNotice:
+    def __init__(self) -> None:
+        self.sent: list[tuple[str, tuple[str, ...]]] = []
+
+    def send(self, cause_key: str, names: tuple[str, ...]) -> None:
+        self.sent.append((cause_key, names))

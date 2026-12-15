@@ -159,6 +159,13 @@ BRIEF_INSTRUCTIONS: Final[dict[EnumLandingBriefClass, str]] = {
         "read one real run, and put that reading on the Lab line of a PR comment that "
         "starts `Lab: head=<full head sha>`. Do not merge, arm or push."
     ),
+    EnumLandingBriefClass.MERGED_TREE: (
+        "This head shares an affected area with files merged into its base since it "
+        "branched. Apply the head on the current base head, run on a lab host through "
+        "the lab run path the union of the tests both sides select plus the declared "
+        "whole-repo invariant tests, and put the merged-tree check row (base head, "
+        "tests run, verdict) in a PR comment. Do not merge, arm or push."
+    ),
     EnumLandingBriefClass.CAUSE_DIAGNOSIS: (
         "Earlier attempts at this shared cause failed; they are listed in "
         "prior_attempts. Do not repeat them. In a detached worktree of the source "

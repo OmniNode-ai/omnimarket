@@ -9,6 +9,8 @@ import os
 import subprocess
 import sys
 import uuid
+from collections.abc import Callable
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import pytest
@@ -105,6 +107,32 @@ def _ports(
         state_root=tmp_path / "state",
         delegate_flags=delegate_flags,
         run_delegate=runner,  # type: ignore[arg-type]
+    )
+
+
+#: The correlation id every old-shape fake below gives its runs.
+_CORRELATION = "7c0d5b52-1f3e-4a6b-9a52-0d3c9f1e8a11"
+
+
+def _envelope_line(run_id: str) -> str:
+    """The one line ``onex delegate --json`` prints on stdout: the receipt envelope."""
+    return json.dumps(
+        {
+            "skill_name": "node_delegate_skill_orchestrator",
+            "node_name": "node_delegate_skill_orchestrator",
+            "status": "success",
+            "correlation_id": _CORRELATION,
+            "run_id": run_id,
+            "exit_code": 0,
+            "duration_ms": 1250,
+        }
+    )
+
+
+def _write_receipt(run_dir: Path, receipt: dict[str, object]) -> None:
+    """``receipt.json`` as the CLI writes it: the run's own identity at the top."""
+    (run_dir / "receipt.json").write_text(
+        json.dumps({"run_id": run_dir.name, "correlation_id": _CORRELATION, **receipt})
     )
 
 
@@ -248,7 +276,8 @@ def _format_once(
         (run_dir / "result.txt").write_text(
             json.dumps({"actions": [{"tool": "format", "file_path": "src/m.py"}]})
         )
-        return subprocess.CompletedProcess(argv, 0, json.dumps({"run_id": run_id}), "")
+        _write_receipt(run_dir, {"status": "success"})
+        return subprocess.CompletedProcess(argv, 0, _envelope_line(run_id), "")
 
     ports = _ports(tmp_path, runner)
     request = _request(tree, formatter=formatter, max_turns=1)
@@ -330,25 +359,22 @@ def test_delegate_passes_the_prompt_by_file_and_carries_the_contract_lane_ticket
         (run_dir / "result.txt").write_text(
             'prose first\n```json\n{"actions": [{"tool": "view", "path": "src/m.py"}]}\n```'
         )
-        (run_dir / "receipt.json").write_text(
-            json.dumps(
-                {
-                    "model": "Qwen3.8-27B",
-                    "receipt": {
-                        "result": {
-                            "terminal_payload": {
-                                "payload": {
-                                    "metrics": {"input_tokens": 10, "output_tokens": 4}
-                                }
+        _write_receipt(
+            run_dir,
+            {
+                "model": "Qwen3.8-27B",
+                "receipt": {
+                    "result": {
+                        "terminal_payload": {
+                            "payload": {
+                                "metrics": {"input_tokens": 10, "output_tokens": 4}
                             }
                         }
-                    },
-                }
-            )
+                    }
+                },
+            },
         )
-        return subprocess.CompletedProcess(
-            argv, 0, json.dumps({"run_id": run_id}) + "\n", ""
-        )
+        return subprocess.CompletedProcess(argv, 0, _envelope_line(run_id) + "\n", "")
 
     ports = _ports(tmp_path, runner)
     reply = ports.delegate(_request(tree), "PROMPT", RESPONSE_CONTRACT, 1)
@@ -402,11 +428,9 @@ def test_a_deployed_lane_timeout_is_retried_once_in_process(
         ]
         run_dir = tmp_path / "state" / "runs" / run_id
         run_dir.mkdir(parents=True)
-        (run_dir / "receipt.json").write_text(
-            json.dumps({"status": "success", "backend_id": "pinned"})
-        )
+        _write_receipt(run_dir, {"status": "success", "backend_id": "pinned"})
         (run_dir / "result.txt").write_text('{"actions": [{"tool": "ls"}]}')
-        return subprocess.CompletedProcess(argv, 0, json.dumps({"run_id": run_id}), "")
+        return subprocess.CompletedProcess(argv, 0, _envelope_line(run_id), "")
 
     ports = DelegatedCodeEditPorts(
         onex=Path("/bin/onex"),
@@ -447,15 +471,15 @@ def test_a_deployed_lane_no_terminal_receipt_is_retried_once_in_process(
         run_dir = tmp_path / "state" / "runs" / run_id
         run_dir.mkdir(parents=True)
         if len(seen) == 1:
-            (run_dir / "receipt.json").write_text(json.dumps(failure))
+            _write_receipt(run_dir, failure)
             return subprocess.CompletedProcess(
-                argv, returncode, json.dumps({"run_id": run_id}), "no result"
+                argv, returncode, _envelope_line(run_id), "no result"
             )
         assert "--bus inmemory --locus in-process" in " ".join(argv)
         assert "deployed-lane" not in argv
-        (run_dir / "receipt.json").write_text(json.dumps({"status": "success"}))
+        _write_receipt(run_dir, {"status": "success"})
         (run_dir / "result.txt").write_text('{"actions": [{"tool": "ls"}]}')
-        return subprocess.CompletedProcess(argv, 0, json.dumps({"run_id": run_id}), "")
+        return subprocess.CompletedProcess(argv, 0, _envelope_line(run_id), "")
 
     reply = _ports(tmp_path, runner).delegate(_request(tree), "P", RESPONSE_CONTRACT, 1)
     assert reply.ok
@@ -471,8 +495,8 @@ def test_a_deployed_lane_refusal_is_not_retried(tree: Path, tmp_path: Path) -> N
         seen.append(argv)
         run_dir = tmp_path / "state" / "runs" / run_id
         run_dir.mkdir(parents=True)
-        (run_dir / "receipt.json").write_text(json.dumps({"status": "refused"}))
-        return subprocess.CompletedProcess(argv, 1, json.dumps({"run_id": run_id}), "")
+        _write_receipt(run_dir, {"status": "refused"})
+        return subprocess.CompletedProcess(argv, 1, _envelope_line(run_id), "")
 
     reply = _ports(tmp_path, runner).delegate(_request(tree), "P", RESPONSE_CONTRACT, 1)
     assert len(seen) == 1
@@ -510,18 +534,19 @@ def test_a_failed_in_process_retry_names_both_causes(
                 raise subprocess.TimeoutExpired(argv, 900)
             run_dir = tmp_path / "state" / "runs" / first_run_id
             run_dir.mkdir(parents=True)
-            (run_dir / "receipt.json").write_text(
-                json.dumps({"terminal_failure_cause": first_failure})
-            )
+            _write_receipt(run_dir, {"terminal_failure_cause": first_failure})
             return subprocess.CompletedProcess(
-                argv, 1, json.dumps({"run_id": first_run_id}), ""
+                argv, 1, _envelope_line(first_run_id), ""
             )
         if retry_timeout:
             raise subprocess.TimeoutExpired(argv, 900)
+        run_dir = tmp_path / "state" / "runs" / run_id
+        run_dir.mkdir(parents=True)
+        _write_receipt(run_dir, {})
         return subprocess.CompletedProcess(
             argv,
             1,
-            json.dumps({"run_id": run_id}),
+            _envelope_line(run_id),
             "HEADMARK" + "x" * 5000 + "TAILMARK",
         )
 
@@ -568,15 +593,15 @@ def test_a_deployed_lane_turn_that_never_started_is_retried_once_in_process(
         run_dir = tmp_path / "state" / "runs" / run_id
         run_dir.mkdir(parents=True)
         if len(seen) == 1:
-            (run_dir / "receipt.json").write_text(json.dumps(_queued_receipt()))
+            _write_receipt(run_dir, _queued_receipt())
             return subprocess.CompletedProcess(
-                argv, returncode, json.dumps({"run_id": run_id}), ""
+                argv, returncode, _envelope_line(run_id), ""
             )
         assert "--bus inmemory --locus in-process" in " ".join(argv)
         assert "deployed-lane" not in argv
-        (run_dir / "receipt.json").write_text(json.dumps({"status": "success"}))
+        _write_receipt(run_dir, {"status": "success"})
         (run_dir / "result.txt").write_text('{"actions": [{"tool": "ls"}]}')
-        return subprocess.CompletedProcess(argv, 0, json.dumps({"run_id": run_id}), "")
+        return subprocess.CompletedProcess(argv, 0, _envelope_line(run_id), "")
 
     reply = _ports(tmp_path, runner).delegate(_request(tree), "P", RESPONSE_CONTRACT, 1)
     assert reply.ok
@@ -596,15 +621,13 @@ def test_after_a_never_started_turn_later_turns_go_straight_in_process(
         run_dir = tmp_path / "state" / "runs" / run_id
         run_dir.mkdir(parents=True)
         if len(seen) == 1:
-            (run_dir / "receipt.json").write_text(json.dumps(_queued_receipt()))
-            return subprocess.CompletedProcess(
-                argv, 1, json.dumps({"run_id": run_id}), ""
-            )
+            _write_receipt(run_dir, _queued_receipt())
+            return subprocess.CompletedProcess(argv, 1, _envelope_line(run_id), "")
         assert "--bus inmemory --locus in-process" in " ".join(argv)
         assert "deployed-lane" not in argv
-        (run_dir / "receipt.json").write_text(json.dumps({"status": "success"}))
+        _write_receipt(run_dir, {"status": "success"})
         (run_dir / "result.txt").write_text('{"actions": [{"tool": "ls"}]}')
-        return subprocess.CompletedProcess(argv, 0, json.dumps({"run_id": run_id}), "")
+        return subprocess.CompletedProcess(argv, 0, _envelope_line(run_id), "")
 
     ports = _ports(tmp_path, runner)
     for _ in range(2):
@@ -626,13 +649,11 @@ def test_a_failed_in_process_retry_after_a_never_started_turn_names_both_causes(
         if len(seen) == 1:
             run_dir = tmp_path / "state" / "runs" / first_run_id
             run_dir.mkdir(parents=True)
-            (run_dir / "receipt.json").write_text(json.dumps(_queued_receipt()))
+            _write_receipt(run_dir, _queued_receipt())
             return subprocess.CompletedProcess(
-                argv, 1, json.dumps({"run_id": first_run_id}), ""
+                argv, 1, _envelope_line(first_run_id), ""
             )
-        return subprocess.CompletedProcess(
-            argv, 1, json.dumps({"run_id": run_id}), "boom"
-        )
+        return subprocess.CompletedProcess(argv, 1, _envelope_line(run_id), "boom")
 
     reply = _ports(tmp_path, runner).delegate(_request(tree), "P", RESPONSE_CONTRACT, 1)
     assert not reply.ok
@@ -652,8 +673,8 @@ def test_a_never_started_receipt_on_an_in_process_turn_is_not_retried(
         seen.append(argv)
         run_dir = tmp_path / "state" / "runs" / run_id
         run_dir.mkdir(parents=True)
-        (run_dir / "receipt.json").write_text(json.dumps(_queued_receipt()))
-        return subprocess.CompletedProcess(argv, 1, json.dumps({"run_id": run_id}), "")
+        _write_receipt(run_dir, _queued_receipt())
+        return subprocess.CompletedProcess(argv, 1, _envelope_line(run_id), "")
 
     ports = _ports(tmp_path, runner, delegate_flags=IN_PROCESS_DELEGATE_FLAGS)
     reply = ports.delegate(_request(tree), "P", RESPONSE_CONTRACT, 1)
@@ -694,12 +715,11 @@ def test_a_loop_whose_first_turn_never_started_is_accepted_after_the_in_process_
         run_dir = tmp_path / "state" / "runs" / run_id
         run_dir.mkdir(parents=True)
         if len(seen) == 1:
-            (run_dir / "receipt.json").write_text(json.dumps(_queued_receipt()))
-            return subprocess.CompletedProcess(
-                argv, 1, json.dumps({"run_id": run_id}), ""
-            )
+            _write_receipt(run_dir, _queued_receipt())
+            return subprocess.CompletedProcess(argv, 1, _envelope_line(run_id), "")
         (run_dir / "result.txt").write_text(json.dumps(replies[len(seen) - 2]))
-        return subprocess.CompletedProcess(argv, 0, json.dumps({"run_id": run_id}), "")
+        _write_receipt(run_dir, {"status": "success"})
+        return subprocess.CompletedProcess(argv, 0, _envelope_line(run_id), "")
 
     ports = _ports(tmp_path, runner)
     request = _request(tree)
@@ -724,8 +744,8 @@ def test_a_loop_whose_turns_never_start_and_whose_retries_fail_ends_delegate_fai
         receipt = (
             _queued_receipt() if "deployed-lane" in argv else _failed_receipt(run_id)
         )
-        (run_dir / "receipt.json").write_text(json.dumps(receipt))
-        return subprocess.CompletedProcess(argv, 1, json.dumps({"run_id": run_id}), "")
+        _write_receipt(run_dir, receipt)
+        return subprocess.CompletedProcess(argv, 1, _envelope_line(run_id), "")
 
     ports = _ports(tmp_path, runner)
     request = _request(tree)
@@ -747,9 +767,9 @@ def test_an_in_process_retry_checks_the_backend_pin(tree: Path, tmp_path: Path) 
         assert argv[argv.index("--backend-id") + 1] == "pinned"
         run_dir = tmp_path / "state" / "runs" / run_id
         run_dir.mkdir(parents=True)
-        (run_dir / "receipt.json").write_text(json.dumps({"backend_id": "wrong"}))
+        _write_receipt(run_dir, {"backend_id": "wrong"})
         (run_dir / "result.txt").write_text('{"actions": [{"tool": "ls"}]}')
-        return subprocess.CompletedProcess(argv, 0, json.dumps({"run_id": run_id}), "")
+        return subprocess.CompletedProcess(argv, 0, _envelope_line(run_id), "")
 
     ports = DelegatedCodeEditPorts(
         onex=Path("/bin/onex"),
@@ -778,9 +798,9 @@ def test_a_deployed_lane_result_text_is_not_retried_even_with_a_timeout_receipt(
         seen.append(argv)
         run_dir = tmp_path / "state" / "runs" / run_id
         run_dir.mkdir(parents=True)
-        (run_dir / "receipt.json").write_text(json.dumps({"status": "timeout"}))
+        _write_receipt(run_dir, {"status": "timeout"})
         (run_dir / "result.txt").write_text(text)
-        return subprocess.CompletedProcess(argv, 1, json.dumps({"run_id": run_id}), "")
+        return subprocess.CompletedProcess(argv, 1, _envelope_line(run_id), "")
 
     reply = _ports(tmp_path, runner).delegate(_request(tree), "P", RESPONSE_CONTRACT, 1)
     assert len(seen) == 1
@@ -835,11 +855,9 @@ def test_delegate_failure_keeps_the_head_and_tail_of_long_stderr(
         if has_receipt:
             run_dir = tmp_path / "state" / "runs" / run_id
             run_dir.mkdir(parents=True)
-            (run_dir / "receipt.json").write_text(
-                json.dumps({"failure_reason": "receipt failure"})
-            )
+            _write_receipt(run_dir, {"failure_reason": "receipt failure"})
         return subprocess.CompletedProcess(
-            argv, 1, json.dumps({"run_id": run_id}), stderr + " \n"
+            argv, 1, _envelope_line(run_id) if has_receipt else "", stderr + " \n"
         )
 
     reply = _ports(tmp_path, runner).delegate(_request(tree), "P", RESPONSE_CONTRACT, 1)
@@ -884,9 +902,9 @@ def test_a_null_terminal_payload_is_a_failed_reply_not_an_exception(
     def runner(argv: list[str]) -> subprocess.CompletedProcess[str]:
         run_dir = tmp_path / "state" / "runs" / run_id
         run_dir.mkdir(parents=True)
-        (run_dir / "receipt.json").write_text(json.dumps(_failed_receipt(run_id)))
+        _write_receipt(run_dir, _failed_receipt(run_id))
         return subprocess.CompletedProcess(
-            argv, 1, json.dumps({"run_id": run_id}) + "\n", "delegate failed"
+            argv, 1, _envelope_line(run_id) + "\n", "delegate failed"
         )
 
     reply = _ports(tmp_path, runner, delegate_flags=IN_PROCESS_DELEGATE_FLAGS).delegate(
@@ -905,9 +923,6 @@ def test_a_null_terminal_payload_is_a_failed_reply_not_an_exception(
 @pytest.mark.parametrize(
     "receipt_text",
     [
-        "null",
-        "[]",
-        '"receipt"',
         '{"receipt": null}',
         '{"receipt": "invalid"}',
         '{"receipt": {"result": null}}',
@@ -920,7 +935,6 @@ def test_a_null_terminal_payload_is_a_failed_reply_not_an_exception(
         '{"receipt": {"result": {"metrics": []}}}',
         '{"receipt": {"result": {"metrics": {"input_tokens": "x", "output_tokens": "x"}}}}',
         '{"receipt": {"result": {"metrics": {"input_tokens": [], "output_tokens": {}}}}}',
-        "not json",
     ],
 )
 def test_malformed_receipts_return_failed_replies(
@@ -931,9 +945,9 @@ def test_malformed_receipts_return_failed_replies(
     def runner(argv: list[str]) -> subprocess.CompletedProcess[str]:
         run_dir = tmp_path / "state" / "runs" / run_id
         run_dir.mkdir(parents=True)
-        (run_dir / "receipt.json").write_text(receipt_text)
+        _write_receipt(run_dir, json.loads(receipt_text))
         return subprocess.CompletedProcess(
-            argv, returncode, json.dumps({"run_id": run_id}), "stderr\n" + "x" * 310
+            argv, returncode, _envelope_line(run_id), "stderr\n" + "x" * 310
         )
 
     reply = _ports(tmp_path, runner, delegate_flags=IN_PROCESS_DELEGATE_FLAGS).delegate(
@@ -949,6 +963,37 @@ def test_malformed_receipts_return_failed_replies(
         else f"onex delegate run {run_id} returned no result text"
     )
     assert reply.invalid_reason.startswith(reason)
+
+
+@pytest.mark.parametrize("returncode", [0, 1])
+@pytest.mark.parametrize(
+    "receipt_text", ["null", "[]", '"receipt"', "not json"], ids=lambda t: repr(t)
+)
+def test_a_receipt_that_cannot_carry_an_identity_is_an_unverified_failed_reply(
+    tree: Path, tmp_path: Path, receipt_text: str, returncode: int
+) -> None:
+    run_id = str(uuid.uuid4())
+
+    def runner(argv: list[str]) -> subprocess.CompletedProcess[str]:
+        run_dir = tmp_path / "state" / "runs" / run_id
+        run_dir.mkdir(parents=True)
+        (run_dir / "receipt.json").write_text(receipt_text)
+        (run_dir / "result.txt").write_text('{"actions": [{"tool": "ls"}]}')
+        return subprocess.CompletedProcess(
+            argv, returncode, _envelope_line(run_id), "stderr\n" + "x" * 310
+        )
+
+    reply = _ports(tmp_path, runner, delegate_flags=IN_PROCESS_DELEGATE_FLAGS).delegate(
+        _request(tree), "P", RESPONSE_CONTRACT, 1
+    )
+    assert not reply.ok
+    assert reply.actions == ()
+    assert reply.raw_text == ""
+    assert reply.run_id == ""
+    assert (reply.tokens_in, reply.tokens_out) == (0, 0)
+    assert "receipt" in reply.invalid_reason
+    if returncode:
+        assert "onex delegate exited 1: stderr\n" + "x" * 310 in reply.invalid_reason
 
 
 @pytest.mark.parametrize(
@@ -981,19 +1026,18 @@ def test_delegate_receipt_metrics_are_preserved(
     def runner(argv: list[str]) -> subprocess.CompletedProcess[str]:
         run_dir = tmp_path / "state" / "runs" / run_id
         run_dir.mkdir(parents=True)
-        (run_dir / "receipt.json").write_text(
-            json.dumps(
-                {
-                    "status": "success",
-                    "model": "test-model",
-                    "receipt": {"result": result_block},
-                }
-            )
+        _write_receipt(
+            run_dir,
+            {
+                "status": "success",
+                "model": "test-model",
+                "receipt": {"result": result_block},
+            },
         )
         if has_text:
             (run_dir / "result.txt").write_text('{"actions": [{"tool": "ls"}]}')
         return subprocess.CompletedProcess(
-            argv, returncode, json.dumps({"run_id": run_id}), "stderr"
+            argv, returncode, _envelope_line(run_id), "stderr"
         )
 
     reply = _ports(tmp_path, runner).delegate(_request(tree), "P", RESPONSE_CONTRACT, 1)
@@ -1017,24 +1061,23 @@ def test_delegate_failure_details_are_combined_on_one_line(
     def runner(argv: list[str]) -> subprocess.CompletedProcess[str]:
         run_dir = tmp_path / "state" / "runs" / run_id
         run_dir.mkdir(parents=True)
-        (run_dir / "receipt.json").write_text(
-            json.dumps(
-                {
-                    "status": "failed",
-                    "terminal_failure_cause": "runtime failure",
-                    "terminal_failure_reason": "missing\ntable",
-                    "failure_reason": "delegate\r\nfailed",
-                    "receipt": {
-                        "result": {
-                            "error": "query\nfailed",
-                            "runtime_error_type": "UndefinedTable",
-                            "terminal_payload": None,
-                        }
-                    },
-                }
-            )
+        _write_receipt(
+            run_dir,
+            {
+                "status": "failed",
+                "terminal_failure_cause": "runtime failure",
+                "terminal_failure_reason": "missing\ntable",
+                "failure_reason": "delegate\r\nfailed",
+                "receipt": {
+                    "result": {
+                        "error": "query\nfailed",
+                        "runtime_error_type": "UndefinedTable",
+                        "terminal_payload": None,
+                    }
+                },
+            },
         )
-        return subprocess.CompletedProcess(argv, 0, json.dumps({"run_id": run_id}), "")
+        return subprocess.CompletedProcess(argv, 0, _envelope_line(run_id), "")
 
     reply = _ports(tmp_path, runner, delegate_flags=IN_PROCESS_DELEGATE_FLAGS).delegate(
         _request(tree), "P", RESPONSE_CONTRACT, 1
@@ -1055,10 +1098,10 @@ def test_delegate_with_exit_zero_and_no_text_bounds_long_receipt_errors(
     def runner(argv: list[str]) -> subprocess.CompletedProcess[str]:
         run_dir = tmp_path / "state" / "runs" / run_id
         run_dir.mkdir(parents=True)
-        (run_dir / "receipt.json").write_text(
-            json.dumps({"failure_reason": "HEADMARK" + "x" * 5000 + "UndefinedTable"})
+        _write_receipt(
+            run_dir, {"failure_reason": "HEADMARK" + "x" * 5000 + "UndefinedTable"}
         )
-        return subprocess.CompletedProcess(argv, 0, json.dumps({"run_id": run_id}), "")
+        return subprocess.CompletedProcess(argv, 0, _envelope_line(run_id), "")
 
     reply = _ports(tmp_path, runner).delegate(_request(tree), "P", RESPONSE_CONTRACT, 1)
     assert not reply.ok
@@ -1085,7 +1128,7 @@ def test_unreadable_delegate_receipt_returns_a_failed_reply(
     monkeypatch.setattr(Path, "read_text", unreadable)
 
     def runner(argv: list[str]) -> subprocess.CompletedProcess[str]:
-        return subprocess.CompletedProcess(argv, 0, json.dumps({"run_id": run_id}), "")
+        return subprocess.CompletedProcess(argv, 0, _envelope_line(run_id), "")
 
     reply = _ports(tmp_path, runner).delegate(_request(tree), "P", RESPONSE_CONTRACT, 1)
     assert not reply.ok
@@ -1102,8 +1145,8 @@ def test_a_loop_whose_delegate_receipts_are_null_ends_delegate_failed_with_a_rec
         ids.append(run_id)
         run_dir = tmp_path / "state" / "runs" / run_id
         run_dir.mkdir(parents=True)
-        (run_dir / "receipt.json").write_text(json.dumps(_failed_receipt(run_id)))
-        return subprocess.CompletedProcess(argv, 1, json.dumps({"run_id": run_id}), "")
+        _write_receipt(run_dir, _failed_receipt(run_id))
+        return subprocess.CompletedProcess(argv, 1, _envelope_line(run_id), "")
 
     ports = _ports(tmp_path, runner, delegate_flags=IN_PROCESS_DELEGATE_FLAGS)
     request = _request(tree)
@@ -1134,9 +1177,7 @@ def test_failed_loop_receipt_keeps_the_error_at_the_end_of_long_stderr(
         run_dir = tmp_path / "state" / "runs" / run_id
         run_dir.mkdir(parents=True)
         (run_dir / "receipt.json").write_text("null")
-        return subprocess.CompletedProcess(
-            argv, 1, json.dumps({"run_id": run_id}), stderr
-        )
+        return subprocess.CompletedProcess(argv, 1, _envelope_line(run_id), stderr)
 
     request = _request(tree)
     result = HandlerDelegatedCodeEditOrchestrator(_ports(tmp_path, runner)).run(request)
@@ -1205,7 +1246,8 @@ def test_end_to_end_loop_with_a_scripted_model_is_accepted_and_scored(
         run_dir = tmp_path / "state" / "runs" / run_id
         run_dir.mkdir(parents=True)
         (run_dir / "result.txt").write_text(json.dumps(replies[len(ids) - 1]))
-        return subprocess.CompletedProcess(argv, 0, json.dumps({"run_id": run_id}), "")
+        _write_receipt(run_dir, {"status": "success"})
+        return subprocess.CompletedProcess(argv, 0, _envelope_line(run_id), "")
 
     ports = _ports(tmp_path, runner)
     request = _request(tree)
@@ -1444,7 +1486,7 @@ def test_resume_end_to_end_archives_interruption_and_accepts(
         run_dir.mkdir(parents=True)
         if calls in (2, 3):
             return subprocess.CompletedProcess(
-                argv, 1, json.dumps({"run_id": run_id}), "failed"
+                argv, 1, _envelope_line(run_id), "failed"
             )
         reply = (
             {
@@ -1461,7 +1503,8 @@ def test_resume_end_to_end_archives_interruption_and_accepts(
             else {"actions": [{"tool": "finish", "summary": "tests/test_m.py passes"}]}
         )
         (run_dir / "result.txt").write_text(json.dumps(reply))
-        return subprocess.CompletedProcess(argv, 0, json.dumps({"run_id": run_id}), "")
+        _write_receipt(run_dir, {"status": "success"})
+        return subprocess.CompletedProcess(argv, 0, _envelope_line(run_id), "")
 
     request = _request(tree)
     ports = _ports(tmp_path, runner)
@@ -1492,20 +1535,19 @@ def test_a_pinned_run_whose_answer_a_gate_refused_is_an_unusable_reply_not_a_pin
     def runner(argv: list[str]) -> subprocess.CompletedProcess[str]:
         run_dir = tmp_path / "state" / "runs" / run_id
         run_dir.mkdir(parents=True)
-        (run_dir / "receipt.json").write_text(
-            json.dumps(
-                {
-                    "status": "failed",
-                    "terminal_failure_reason": "quality_veto",
-                    "failure_reason": "SCHEMA_VIOLATION: root is a list",
-                    "attempts": [
-                        {"backend_id": "pinned", "acceptance_decision": "terminate"}
-                    ],
-                }
-            )
+        _write_receipt(
+            run_dir,
+            {
+                "status": "failed",
+                "terminal_failure_reason": "quality_veto",
+                "failure_reason": "SCHEMA_VIOLATION: root is a list",
+                "attempts": [
+                    {"backend_id": "pinned", "acceptance_decision": "terminate"}
+                ],
+            },
         )
         (run_dir / "result.txt").write_text("")
-        return subprocess.CompletedProcess(argv, 1, json.dumps({"run_id": run_id}), "")
+        return subprocess.CompletedProcess(argv, 1, _envelope_line(run_id), "")
 
     ports = DelegatedCodeEditPorts(
         onex=Path("/bin/onex"),
@@ -1533,20 +1575,19 @@ def test_a_pinned_run_refused_by_a_gate_on_another_backend_is_still_a_pin_violat
     def runner(argv: list[str]) -> subprocess.CompletedProcess[str]:
         run_dir = tmp_path / "state" / "runs" / run_id
         run_dir.mkdir(parents=True)
-        (run_dir / "receipt.json").write_text(
-            json.dumps(
-                {
-                    "status": "failed",
-                    "terminal_failure_reason": "quality_veto",
-                    "failure_reason": "SCHEMA_VIOLATION: root is a list",
-                    "attempts": [
-                        {"backend_id": "wrong", "acceptance_decision": "terminate"}
-                    ],
-                }
-            )
+        _write_receipt(
+            run_dir,
+            {
+                "status": "failed",
+                "terminal_failure_reason": "quality_veto",
+                "failure_reason": "SCHEMA_VIOLATION: root is a list",
+                "attempts": [
+                    {"backend_id": "wrong", "acceptance_decision": "terminate"}
+                ],
+            },
         )
         (run_dir / "result.txt").write_text("")
-        return subprocess.CompletedProcess(argv, 1, json.dumps({"run_id": run_id}), "")
+        return subprocess.CompletedProcess(argv, 1, _envelope_line(run_id), "")
 
     ports = DelegatedCodeEditPorts(
         onex=Path("/bin/onex"),
@@ -1561,3 +1602,708 @@ def test_a_pinned_run_refused_by_a_gate_on_another_backend_is_still_a_pin_violat
     )
     with pytest.raises(DelegatePinViolationError):
         ports.delegate(_request(tree), "P", RESPONSE_CONTRACT, 1)
+
+
+# -- the machine-readable receipt (OMN-27596) --------------------------------
+#
+# The real output contract of ``onex delegate`` as a caller sees it:
+#
+# * without ``--json`` stdout is the model's answer and stderr one summary line.
+#   The run id and the artifacts line go to the run's diagnostics log, so a
+#   caller that did not ask for ``--json`` is told nothing it can verify.
+# * with ``--json`` stdout is ONE line, the typed receipt envelope (it carries
+#   ``run_id`` and ``correlation_id``); a run that succeeded says its artifacts
+#   line on stderr, a run that failed says one plain line.
+# * a refusal raised after argument parsing writes the run files and says no
+#   envelope and no artifacts line; a refusal raised by argument parsing says
+#   the artifacts line on stderr.
+
+_PIN = ModelDelegatePin(
+    backend_id="pinned", host="model.example", endpoint_url="https://model.example"
+)
+_VIEW = json.dumps({"actions": [{"tool": "view", "path": "src/m.py"}]})
+
+
+def _answer(path: str) -> str:
+    return json.dumps({"actions": [{"tool": "view", "path": path}]})
+
+
+@dataclass
+class _Turn:
+    """One scripted delegate run: its identity, answer, tokens and route."""
+
+    answer: str = _VIEW
+    tokens: tuple[int, int] = (10, 4)
+    run_id: str = field(default_factory=lambda: str(uuid.uuid4()))
+    correlation_id: str = field(default_factory=lambda: str(uuid.uuid4()))
+    backend_id: str = "pinned"
+    host: str = "model.example"
+    status: str = "success"
+    exit_code: int = 0
+
+
+def _envelope(turn: _Turn) -> dict[str, object]:
+    """The typed receipt ``--json`` prints on stdout (a ``ModelSkillResult``)."""
+    return {
+        "skill_name": "node_delegate_skill_orchestrator",
+        "node_name": "node_delegate_skill_orchestrator",
+        "status": turn.status,
+        "correlation_id": turn.correlation_id,
+        "run_id": turn.run_id,
+        "exit_code": turn.exit_code,
+        "duration_ms": 1250,
+        "result_model": "omnimarket.models.ModelDelegateSkillResponse",
+        "result": {
+            "terminal_payload": {
+                "payload": {
+                    "response": turn.answer,
+                    "metrics": {
+                        "input_tokens": turn.tokens[0],
+                        "output_tokens": turn.tokens[1],
+                    },
+                    "attempts": [
+                        {"backend_id": turn.backend_id, "host": turn.host},
+                    ],
+                }
+            }
+        },
+    }
+
+
+def _receipt_file(turn: _Turn) -> dict[str, object]:
+    """``receipt.json`` as the CLI writes it: identity at the top level."""
+    return {
+        "receipt_id": turn.correlation_id,
+        "correlation_id": turn.correlation_id,
+        "run_id": turn.run_id,
+        "backend_id": turn.backend_id,
+        "model": "Qwen3.8-27B",
+        "endpoint": "https://model.example",
+        "routing_tier": "local",
+        "status": turn.status,
+        "receipt": _envelope(turn),
+    }
+
+
+def _write_run(
+    state_root: Path,
+    turn: _Turn,
+    edit: Callable[[dict[str, object]], None] | None = None,
+) -> Path:
+    run_dir = state_root / "runs" / turn.run_id
+    run_dir.mkdir(parents=True)
+    receipt = _receipt_file(turn)
+    if edit is not None:
+        edit(receipt)
+    (run_dir / "receipt.json").write_text(json.dumps(receipt, indent=2))
+    (run_dir / "result.txt").write_text(turn.answer)
+    (run_dir / "run.json").write_text(
+        json.dumps(
+            {
+                "run_id": turn.run_id,
+                "correlation_id": turn.correlation_id,
+                "prompt": "P",
+            }
+        )
+    )
+    return run_dir
+
+
+def _artifacts_line(run_dir: Path) -> str:
+    return (
+        "delegate artifacts: "
+        + " ".join(str(run_dir / n) for n in ("result.txt", "receipt.json", "run.json"))
+        + f" state_root={run_dir.parent.parent}"
+    )
+
+
+class _FakeDelegate:
+    """``onex delegate`` whose output depends on whether ``--json`` was asked for.
+
+    Every call writes the run's files, as the real command does, and then says
+    what the real command says: the answer and one summary line by default; one
+    envelope line (and the artifacts line on success, one plain line on failure)
+    with ``--json``.
+    """
+
+    def __init__(
+        self,
+        state_root: Path,
+        turns: list[_Turn],
+        *,
+        always_envelope: bool = False,
+        stdout: str | Callable[[_Turn, dict[str, object]], str] | None = None,
+        stderr: str | Callable[[_Turn, Path], str] | None = None,
+        receipt_edit: Callable[[dict[str, object]], None] | None = None,
+        edits: dict[int, Callable[[dict[str, object]], None]] | None = None,
+        timeouts: frozenset[int] = frozenset(),
+        write_run: bool = True,
+    ) -> None:
+        self.state_root = state_root
+        self.turns = turns
+        self.argvs: list[list[str]] = []
+        self._always_envelope = always_envelope
+        self._stdout = stdout
+        self._stderr = stderr
+        self._receipt_edit = receipt_edit
+        self._edits = edits or {}
+        self._timeouts = timeouts
+        self._write_run = write_run
+
+    def __call__(self, argv: list[str]) -> subprocess.CompletedProcess[str]:
+        call = len(self.argvs)
+        self.argvs.append(argv)
+        if call in self._timeouts:
+            raise subprocess.TimeoutExpired(argv, 900)
+        turn = self.turns[call]
+        run_dir = self.state_root / "runs" / turn.run_id
+        if self._write_run:
+            run_dir = _write_run(
+                self.state_root, turn, self._edits.get(call, self._receipt_edit)
+            )
+        envelope = _envelope(turn)
+        if isinstance(self._stdout, str):
+            out = self._stdout
+        elif self._stdout is not None:
+            out = self._stdout(turn, envelope)
+        elif "--json" in argv or self._always_envelope:
+            out = json.dumps(envelope) + "\n"
+        else:
+            out = turn.answer + "\n"
+        if isinstance(self._stderr, str):
+            err = self._stderr
+        elif self._stderr is not None:
+            err = self._stderr(turn, run_dir)
+        elif "--json" not in argv:
+            err = "onex delegate: model Qwen3.8-27B, 1.2 s, cost $0.0000\n"
+        elif turn.exit_code == 0:
+            err = _artifacts_line(run_dir) + "\n"
+        else:
+            err = "onex delegate failed: the run did not complete\n"
+        return subprocess.CompletedProcess(argv, turn.exit_code, out, err)
+
+
+def _pinned_ports(
+    tmp_path: Path, runner: _FakeDelegate, *, pinned: bool = True
+) -> DelegatedCodeEditPorts:
+    return DelegatedCodeEditPorts(
+        onex=Path("/bin/onex"),
+        state_root=tmp_path / "state",
+        delegate_flags=deployed_lane_delegate_flags("dev"),
+        run_delegate=runner,
+        pin=_PIN if pinned else None,
+    )
+
+
+def test_a_successful_pinned_turn_applies_its_actions_and_counts_its_tokens_json(
+    tree: Path, tmp_path: Path
+) -> None:
+    turn = _Turn(tokens=(3000, 426))
+    fake = _FakeDelegate(tmp_path / "state", [turn])
+    reply = _pinned_ports(tmp_path, fake).delegate(
+        _request(tree), "PROMPT", RESPONSE_CONTRACT, 1
+    )
+    assert reply.ok, reply.invalid_reason
+    assert reply.run_id == turn.run_id
+    assert reply.actions[0].path == "src/m.py"
+    assert (reply.tokens_in, reply.tokens_out) == (3000, 426)
+    assert reply.model == "Qwen3.8-27B"
+    assert reply.raw_text == turn.answer
+
+
+def test_two_pinned_turns_in_a_row_keep_each_turns_run_id_tokens_and_text(
+    tree: Path, tmp_path: Path
+) -> None:
+    first = _Turn(answer=_answer("src/a.py"), tokens=(11, 1))
+    second = _Turn(answer=_answer("src/b.py"), tokens=(22, 2))
+    fake = _FakeDelegate(tmp_path / "state", [first, second])
+    ports = _pinned_ports(tmp_path, fake)
+    replies = [
+        ports.delegate(_request(tree), "P", RESPONSE_CONTRACT, n) for n in (1, 2)
+    ]
+    for reply, turn in zip(replies, (first, second), strict=True):
+        assert reply.ok, reply.invalid_reason
+        assert reply.run_id == turn.run_id
+        assert (reply.tokens_in, reply.tokens_out) == turn.tokens
+        assert reply.raw_text == turn.answer
+        assert reply.actions[0].path == json.loads(turn.answer)["actions"][0]["path"]
+
+
+def test_a_pinned_loop_over_the_real_delegate_shapes_is_accepted_json(
+    tree: Path, tmp_path: Path
+) -> None:
+    answers = [
+        {"actions": [{"tool": "view", "path": "src/m.py"}]},
+        {
+            "actions": [
+                {
+                    "tool": "edit",
+                    "file_path": "src/m.py",
+                    "old_string": "return 0",
+                    "new_string": "return a + b",
+                },
+                {"tool": "run_check", "name": "tests"},
+            ]
+        },
+        {"actions": [{"tool": "finish", "summary": "add returns a + b; tests pass"}]},
+    ]
+    turns = [
+        _Turn(answer=json.dumps(a), tokens=(100 * n, 10 * n))
+        for n, a in enumerate(answers, start=1)
+    ]
+    fake = _FakeDelegate(tmp_path / "state", turns)
+    result = HandlerDelegatedCodeEditOrchestrator(_pinned_ports(tmp_path, fake)).run(
+        _request(tree)
+    )
+    assert result.status == EnumCodeEditStatus.ACCEPTED
+    assert result.delegate_run_ids == tuple(t.run_id for t in turns)
+    assert (result.local_tokens_in, result.local_tokens_out) == (600, 60)
+    assert result.changed_paths == ("src/m.py",)
+
+
+def _queued_edit(receipt: dict[str, object]) -> None:
+    receipt.update(_queued_receipt())
+    inner = receipt["receipt"]
+    assert isinstance(inner, dict)
+    inner["result"] = {"terminal_payload": None}
+
+
+def _timeout_edit(receipt: dict[str, object]) -> None:
+    receipt["terminal_failure_cause"] = "timeout"
+
+
+@pytest.mark.parametrize("first", ["queued", "timeout-receipt", "timeout-process"])
+@pytest.mark.parametrize("pinned", [False, True])
+def test_json_is_requested_on_every_delegate_call_including_the_retry_and_fallback(
+    tree: Path, tmp_path: Path, first: str, pinned: bool
+) -> None:
+    failing = _Turn(status="failed", exit_code=1, answer="")
+    retry = _Turn(answer=_answer("src/r.py"), tokens=(7, 3))
+    fake = _FakeDelegate(
+        tmp_path / "state",
+        [failing, retry],
+        edits={0: _queued_edit if first == "queued" else _timeout_edit}
+        if first != "timeout-process"
+        else {},
+        timeouts=frozenset({0}) if first == "timeout-process" else frozenset(),
+    )
+    reply = _pinned_ports(tmp_path, fake, pinned=pinned).delegate(
+        _request(tree), "P", RESPONSE_CONTRACT, 1
+    )
+    assert len(fake.argvs) == 2
+    assert all("--json" in argv for argv in fake.argvs)
+    assert "deployed-lane" in fake.argvs[0]
+    assert "--bus inmemory --locus in-process" in " ".join(fake.argvs[1])
+    assert reply.ok, reply.invalid_reason
+    assert reply.run_id == retry.run_id
+    assert (reply.tokens_in, reply.tokens_out) == (7, 3)
+
+
+def test_json_is_requested_again_on_every_turn_after_the_lane_was_demoted(
+    tree: Path, tmp_path: Path
+) -> None:
+    turns = [_Turn(status="failed", exit_code=1, answer=""), _Turn(), _Turn()]
+    fake = _FakeDelegate(tmp_path / "state", turns, edits={0: _queued_edit})
+    ports = _pinned_ports(tmp_path, fake, pinned=False)
+    for n in (1, 2):
+        assert ports.delegate(_request(tree), "P", RESPONSE_CONTRACT, n).ok
+    assert len(fake.argvs) == 3
+    assert all("--json" in argv for argv in fake.argvs)
+    assert "deployed-lane" not in fake.argvs[2]
+
+
+_ELSEWHERE = str(uuid.uuid4())
+
+
+@pytest.mark.parametrize("pinned", [False, True])
+@pytest.mark.parametrize(
+    "bad_id",
+    [
+        "",
+        "not-a-uuid",
+        "../escape",
+        "{tmp}/absolute-escape",
+        "..",
+        str(uuid.uuid4())[:-1],
+        str(uuid.uuid4()) + "/../escape",
+        str(uuid.uuid4()).upper(),
+        str(uuid.uuid4()).replace("-", ""),
+    ],
+    ids=[
+        "empty",
+        "word",
+        "dotdot-path",
+        "absolute-path",
+        "dotdot",
+        "short",
+        "uuid-then-path",
+        "uppercase",
+        "no-hyphens",
+    ],
+)
+def test_a_malformed_run_id_in_the_envelope_is_never_joined_into_a_path(
+    tree: Path, tmp_path: Path, pinned: bool, bad_id: str
+) -> None:
+    bad_id = bad_id.replace("{tmp}", str(tmp_path))
+    turn = _Turn()
+    # What a path-like id would reach if it were trusted: a run directory whose
+    # receipt names that very id and whose answer holds valid actions and
+    # tokens, so a removed guard yields a good reply and not just a refusal.
+    decoy = replace(turn, answer=_answer("src/escape.py"), tokens=(999, 99))
+    escape = tmp_path / "state" / "runs" / bad_id
+    escape.mkdir(parents=True, exist_ok=True)
+    receipt = _receipt_file(decoy)
+    receipt["run_id"] = bad_id
+    (escape / "receipt.json").write_text(json.dumps(receipt))
+    (escape / "result.txt").write_text(decoy.answer)
+
+    def stdout(t: _Turn, envelope: dict[str, object]) -> str:
+        return json.dumps({**envelope, "run_id": bad_id}) + "\n"
+
+    fake = _FakeDelegate(tmp_path / "state", [turn], stdout=stdout)
+    ports = _pinned_ports(tmp_path, fake, pinned=pinned)
+    if pinned:
+        with pytest.raises(DelegatePinViolationError, match="no verifiable run id"):
+            ports.delegate(_request(tree), "P", RESPONSE_CONTRACT, 1)
+        return
+    reply = ports.delegate(_request(tree), "P", RESPONSE_CONTRACT, 1)
+    assert not reply.ok
+    assert reply.actions == ()
+    assert reply.run_id == ""
+    assert (reply.tokens_in, reply.tokens_out) == (0, 0)
+
+
+@pytest.mark.parametrize("pinned", [False, True])
+def test_a_delegate_that_prints_no_run_id_is_unverifiable_run_id_absent(
+    tree: Path, tmp_path: Path, pinned: bool
+) -> None:
+    fake = _FakeDelegate(
+        tmp_path / "state",
+        [_Turn()],
+        stdout="",
+        stderr="onex delegate: model Qwen3.8-27B, 1.2 s, cost $0.0000\n",
+    )
+    ports = _pinned_ports(tmp_path, fake, pinned=pinned)
+    if pinned:
+        with pytest.raises(DelegatePinViolationError, match="no verifiable run id"):
+            ports.delegate(_request(tree), "P", RESPONSE_CONTRACT, 1)
+        return
+    reply = ports.delegate(_request(tree), "P", RESPONSE_CONTRACT, 1)
+    assert not reply.ok
+    assert reply.actions == ()
+    assert (reply.tokens_in, reply.tokens_out) == (0, 0)
+
+
+def _decoy(tmp_path: Path) -> _Turn:
+    """Another run that really is on disk, with its own answer and tokens."""
+    decoy = _Turn(answer=_answer("src/decoy.py"), tokens=(999, 99))
+    _write_run(tmp_path / "state", decoy)
+    return decoy
+
+
+@pytest.mark.parametrize("pinned", [False, True])
+def test_a_run_id_inside_the_models_answer_is_not_a_run_id(
+    tree: Path, tmp_path: Path, pinned: bool
+) -> None:
+    decoy = _decoy(tmp_path)
+    turn = _Turn()
+    # The human form: stdout is the model's answer, and the model wrote a run id.
+    answer = json.dumps({"actions": [{"tool": "ls"}], "run_id": decoy.run_id})
+    fake = _FakeDelegate(
+        tmp_path / "state",
+        [turn],
+        stdout=answer + "\n",
+        stderr="onex delegate: model Qwen3.8-27B, 1.2 s\n",
+    )
+    ports = _pinned_ports(tmp_path, fake, pinned=pinned)
+    if pinned:
+        with pytest.raises(DelegatePinViolationError, match="no verifiable run id"):
+            ports.delegate(_request(tree), "P", RESPONSE_CONTRACT, 1)
+        return
+    reply = ports.delegate(_request(tree), "P", RESPONSE_CONTRACT, 1)
+    assert not reply.ok
+    assert reply.actions == ()
+    assert reply.run_id != decoy.run_id
+    assert (reply.tokens_in, reply.tokens_out) == (0, 0)
+
+
+@pytest.mark.parametrize("pinned", [False, True])
+def test_an_unrelated_json_line_naming_a_run_id_is_not_the_envelope(
+    tree: Path, tmp_path: Path, pinned: bool
+) -> None:
+    decoy = _decoy(tmp_path)
+    fake = _FakeDelegate(
+        tmp_path / "state",
+        [_Turn()],
+        stdout=json.dumps({"event": "progress", "run_id": decoy.run_id}) + "\n",
+        stderr="",
+    )
+    ports = _pinned_ports(tmp_path, fake, pinned=pinned)
+    if pinned:
+        with pytest.raises(DelegatePinViolationError, match="no verifiable run id"):
+            ports.delegate(_request(tree), "P", RESPONSE_CONTRACT, 1)
+        return
+    reply = ports.delegate(_request(tree), "P", RESPONSE_CONTRACT, 1)
+    assert not reply.ok
+    assert reply.actions == ()
+    assert reply.run_id != decoy.run_id
+    assert (reply.tokens_in, reply.tokens_out) == (0, 0)
+
+
+@pytest.mark.parametrize("pinned", [False, True])
+@pytest.mark.parametrize(
+    "trailing",
+    [json.dumps({"event": "done"}), json.dumps({"skill_name": "other"}), "all done"],
+    ids=["json-line", "other-skill-line", "text-line"],
+)
+def test_an_unrelated_line_after_the_envelope_means_there_is_no_envelope(
+    tree: Path, tmp_path: Path, pinned: bool, trailing: str
+) -> None:
+    # Run A's envelope is on stdout and A's receipt is on disk, but it is not the
+    # last non-blank line: only the last line is read, so nothing is verifiable.
+    turn = _Turn(tokens=(5, 2))
+    fake = _FakeDelegate(
+        tmp_path / "state",
+        [turn],
+        stdout=lambda _t, e: json.dumps(e) + "\n" + trailing + "\n\n",
+        stderr="",
+    )
+    ports = _pinned_ports(tmp_path, fake, pinned=pinned)
+    if pinned:
+        with pytest.raises(DelegatePinViolationError, match="no verifiable run id"):
+            ports.delegate(_request(tree), "P", RESPONSE_CONTRACT, 1)
+        return
+    reply = ports.delegate(_request(tree), "P", RESPONSE_CONTRACT, 1)
+    assert not reply.ok
+    assert reply.actions == ()
+    assert reply.run_id == ""
+    assert (reply.tokens_in, reply.tokens_out) == (0, 0)
+
+
+def test_an_unrelated_json_line_before_the_envelope_does_not_displace_it(
+    tree: Path, tmp_path: Path
+) -> None:
+    decoy = _decoy(tmp_path)
+    turn = _Turn(tokens=(5, 2))
+    fake = _FakeDelegate(
+        tmp_path / "state",
+        [turn],
+        stdout=lambda _t, e: (
+            json.dumps({"event": "x", "run_id": decoy.run_id})
+            + "\n"
+            + json.dumps(e)
+            + "\n"
+        ),
+    )
+    reply = _pinned_ports(tmp_path, fake).delegate(
+        _request(tree), "P", RESPONSE_CONTRACT, 1
+    )
+    assert reply.ok, reply.invalid_reason
+    assert reply.run_id == turn.run_id
+    assert (reply.tokens_in, reply.tokens_out) == (5, 2)
+
+
+def _other_run_id(receipt: dict[str, object]) -> None:
+    receipt["run_id"] = _ELSEWHERE
+
+
+def _other_correlation(receipt: dict[str, object]) -> None:
+    receipt["correlation_id"] = _ELSEWHERE
+
+
+def _no_run_id(receipt: dict[str, object]) -> None:
+    del receipt["run_id"]
+
+
+@pytest.mark.parametrize("pinned", [False, True])
+@pytest.mark.parametrize(
+    "edit",
+    [_other_run_id, _other_correlation, _no_run_id],
+    ids=["run_id-differs", "correlation_id-differs", "run_id-missing"],
+)
+def test_a_receipt_that_does_not_name_the_envelopes_run_is_refused(
+    tree: Path,
+    tmp_path: Path,
+    pinned: bool,
+    edit: Callable[[dict[str, object]], None],
+) -> None:
+    fake = _FakeDelegate(
+        tmp_path / "state", [_Turn(tokens=(500, 50))], receipt_edit=edit
+    )
+    ports = _pinned_ports(tmp_path, fake, pinned=pinned)
+    if pinned:
+        with pytest.raises(DelegatePinViolationError, match="receipt"):
+            ports.delegate(_request(tree), "P", RESPONSE_CONTRACT, 1)
+        return
+    reply = ports.delegate(_request(tree), "P", RESPONSE_CONTRACT, 1)
+    assert not reply.ok
+    assert reply.actions == ()
+    assert (reply.tokens_in, reply.tokens_out) == (0, 0)
+    assert "receipt" in reply.invalid_reason
+
+
+@pytest.mark.parametrize("pinned", [False, True])
+@pytest.mark.parametrize(
+    "receipt_text",
+    [None, "{not json", "[]", "null"],
+    ids=["missing", "garbled", "list", "null"],
+)
+def test_a_missing_or_unreadable_receipt_is_never_continued_past(
+    tree: Path, tmp_path: Path, pinned: bool, receipt_text: str | None
+) -> None:
+    turn = _Turn()
+    run_dir = tmp_path / "state" / "runs" / turn.run_id
+    run_dir.mkdir(parents=True)
+    (run_dir / "result.txt").write_text(turn.answer)
+    if receipt_text is not None:
+        (run_dir / "receipt.json").write_text(receipt_text)
+    fake = _FakeDelegate(tmp_path / "state", [turn], write_run=False)
+    ports = _pinned_ports(tmp_path, fake, pinned=pinned)
+    if pinned:
+        with pytest.raises(DelegatePinViolationError, match="receipt"):
+            ports.delegate(_request(tree), "P", RESPONSE_CONTRACT, 1)
+        return
+    reply = ports.delegate(_request(tree), "P", RESPONSE_CONTRACT, 1)
+    assert not reply.ok
+    assert reply.actions == ()
+    assert (reply.tokens_in, reply.tokens_out) == (0, 0)
+
+
+@pytest.mark.parametrize(
+    ("turn", "match"),
+    [
+        (_Turn(backend_id="other"), "backend 'other'"),
+        (_Turn(host="other.example"), "host other.example"),
+    ],
+    ids=["wrong-backend", "wrong-host"],
+)
+def test_the_backend_and_host_pin_is_checked_on_the_json_receipt(
+    tree: Path, tmp_path: Path, turn: _Turn, match: str
+) -> None:
+    fake = _FakeDelegate(tmp_path / "state", [turn])
+    with pytest.raises(DelegatePinViolationError, match=match):
+        _pinned_ports(tmp_path, fake).delegate(
+            _request(tree), "P", RESPONSE_CONTRACT, 1
+        )
+
+
+def _refused(receipt: dict[str, object]) -> None:
+    receipt.update(
+        {
+            "route_attributed": False,
+            "terminal_class": "refused",
+            "terminal_failure_cause": None,
+            "terminal_recorded": False,
+            "failure_reason": "the task class is not served here",
+            "refusal": {"stage": "refused_before_dispatch"},
+            "receipt": None,
+        }
+    )
+    del receipt["backend_id"]
+
+
+def test_a_refusal_with_an_envelope_is_one_failed_reply_and_is_not_retried(
+    tree: Path, tmp_path: Path
+) -> None:
+    turn = _Turn(status="failed", exit_code=1, answer="")
+    fake = _FakeDelegate(tmp_path / "state", [turn], edits={0: _refused})
+    reply = _pinned_ports(tmp_path, fake, pinned=False).delegate(
+        _request(tree), "P", RESPONSE_CONTRACT, 1
+    )
+    assert len(fake.argvs) == 1
+    assert not reply.ok
+    assert reply.run_id == turn.run_id
+    assert "the task class is not served here" in reply.invalid_reason
+
+
+@pytest.mark.parametrize("pinned", [False, True])
+def test_a_refusal_with_no_envelope_and_no_artifacts_line_is_one_failed_reply(
+    tree: Path, tmp_path: Path, pinned: bool
+) -> None:
+    turn = _Turn(status="failed", exit_code=1, answer="")
+    fake = _FakeDelegate(
+        tmp_path / "state",
+        [turn],
+        edits={0: _refused},
+        stdout="",
+        stderr="Error: the task class is not served here\n",
+    )
+    reply = _pinned_ports(tmp_path, fake, pinned=pinned).delegate(
+        _request(tree), "P", RESPONSE_CONTRACT, 1
+    )
+    assert len(fake.argvs) == 1
+    assert not reply.ok
+    assert reply.run_id == ""
+    assert reply.invalid_reason.startswith(
+        "onex delegate exited 1: Error: the task class is not served here"
+    )
+
+
+def test_an_argument_error_names_its_run_by_the_artifacts_line_of_this_state_root(
+    tree: Path, tmp_path: Path
+) -> None:
+    turn = _Turn(status="failed", exit_code=2, answer="")
+
+    def stderr(t: _Turn, run_dir: Path) -> str:
+        return (
+            "delegate artifacts (REFUSED -- argument_parsing, nothing dispatched): "
+            + " ".join(
+                str(run_dir / n) for n in ("result.txt", "receipt.json", "run.json")
+            )
+            + "\nError: No such option: --bogus\n"
+        )
+
+    fake = _FakeDelegate(
+        tmp_path / "state",
+        [turn],
+        edits={0: _refused},
+        stdout="",
+        stderr=stderr,
+    )
+    reply = _pinned_ports(tmp_path, fake, pinned=False).delegate(
+        _request(tree), "P", RESPONSE_CONTRACT, 1
+    )
+    assert not reply.ok
+    assert reply.run_id == turn.run_id
+    assert "the task class is not served here" in reply.invalid_reason
+
+
+@pytest.mark.parametrize("pinned", [False, True])
+def test_an_artifacts_line_naming_another_state_root_is_not_this_run(
+    tree: Path, tmp_path: Path, pinned: bool
+) -> None:
+    other_root = tmp_path / "somewhere-else"
+    other = _Turn(answer=_answer("src/other.py"), tokens=(999, 99))
+    other_dir = _write_run(other_root, other)
+    # The same run, also on disk under this state root: where an id taken from the
+    # other root's line would lead if the line's root were not checked.
+    _write_run(tmp_path / "state", other)
+    fake = _FakeDelegate(
+        tmp_path / "state",
+        [_Turn()],
+        stdout="",
+        stderr=_artifacts_line(other_dir) + "\n",
+    )
+    ports = _pinned_ports(tmp_path, fake, pinned=pinned)
+    if pinned:
+        with pytest.raises(DelegatePinViolationError, match="no verifiable run id"):
+            ports.delegate(_request(tree), "P", RESPONSE_CONTRACT, 1)
+        return
+    reply = ports.delegate(_request(tree), "P", RESPONSE_CONTRACT, 1)
+    assert not reply.ok
+    assert reply.actions == ()
+    assert reply.run_id == ""
+    assert (reply.tokens_in, reply.tokens_out) == (0, 0)
+
+
+def test_the_artifacts_line_names_the_run_when_there_is_no_envelope(
+    tree: Path, tmp_path: Path
+) -> None:
+    turn = _Turn(tokens=(8, 2))
+    fake = _FakeDelegate(tmp_path / "state", [turn], stdout="")
+    reply = _pinned_ports(tmp_path, fake).delegate(
+        _request(tree), "P", RESPONSE_CONTRACT, 1
+    )
+    assert reply.ok, reply.invalid_reason
+    assert reply.run_id == turn.run_id
+    assert (reply.tokens_in, reply.tokens_out) == (8, 2)

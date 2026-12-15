@@ -10,6 +10,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
+from omnimarket.handlers.lazy_kafka_bus_provider import LazyKafkaBusProvider
 from omnimarket.nodes.node_github_webhook_ingress_effect.handlers.handler_github_webhook_http import (
     HandlerGitHubWebhookHttp,
 )
@@ -38,7 +39,11 @@ def create_app(
         HandlerGitHubWebhookHttp.__name__,
     ):
         raise ValueError("HTTP handler binding does not match the mount factory")
-    owned_publisher = KafkaWebhookPublisher(config)
+    owned_publisher = KafkaWebhookPublisher(
+        LazyKafkaBusProvider(
+            bootstrap_servers_env=config.environment["bootstrap_servers"]
+        )
+    )
     boundary = handler or HandlerGitHubWebhookHttp(
         configuration=EnvironmentWebhookConfiguration(config),
         publisher=publisher or owned_publisher,

@@ -112,6 +112,11 @@ from omnimarket.nodes.node_pr_landing_decision_compute.lab_line_gate import (
     EnumLabLineVerdict,
     read_lab_line_gate,
 )
+from omnimarket.nodes.node_pr_landing_decision_compute.merged_tree_gate import (
+    SKIP_FOR_MERGED_TREE,
+    EnumMergedTreeVerdict,
+    read_merged_tree_gate,
+)
 from omnimarket.nodes.node_pr_landing_decision_compute.models.enum_landing import (
     BLOCKED_OUTCOMES,
     CAUSE_EXCLUDED_SUSPENSIONS,
@@ -783,6 +788,8 @@ def _try_dispatch(
     repo = repo_of(subject)
     if repo in t.draining or t.held(repo, subject) or subject in t.leases:
         return False
+    if _bus_owned(t, subject):
+        return False
     if t.facts.load1 > policy.load_pause_threshold:
         return False
     if len(t.leases) >= policy.max_workers:
@@ -1198,6 +1205,13 @@ def _blocks(t: _Tick, rec: ModelLandingCauseRecord) -> bool:
         if p.head_sha != m.head_sha:
             return False
     return True
+
+
+def _bus_owned(t: _Tick, subject: str) -> bool:
+    """Owned by the red-CI bus path: a member PR it claimed, or the cause its owner key names."""
+    return any(
+        subject in (f"{o.repo}#{o.pr_number}", o.owner_key) for o in t.facts.bus_owners
+    )
 
 
 def _owned(t: _Tick, rec: ModelLandingCauseRecord) -> bool:
@@ -1639,6 +1653,8 @@ def _try_dispatch_cause(t: _Tick, rec: ModelLandingCauseRecord) -> bool:
     key = rec.key
     if key in t.leases or _parked(t, rec) or _active(t, rec) or _owned(t, rec):
         return False
+    if _bus_owned(t, key):
+        return False
     if rec.repo in t.draining or t.held(rec.repo):
         return False
     diagnosis = rec.attempts == policy.cause_attempt_budget
@@ -1769,6 +1785,16 @@ def _dispatch_proof(t: _Tick, p: ModelLandingPrFacts) -> None:
         t.put_record(p.pr, proof_heads=(*rec.proof_heads, p.head_sha))
 
 
+def _dispatch_merged_tree(t: _Tick, p: ModelLandingPrFacts, base_head: str) -> None:
+    """Dispatch one merged-tree worker per head and base head (OMN-21877); the key rides the proof heads."""
+    rec = t.record_of(p.pr)
+    key = f"merged-tree:{p.head_sha}:{base_head}"
+    if key in rec.proof_heads:
+        return
+    if _try_dispatch(t, p.pr, EnumLandingBriefClass.MERGED_TREE, p.head_sha, ()):
+        t.put_record(p.pr, proof_heads=(*rec.proof_heads, key))
+
+
 def _merge(t: _Tick, p: ModelLandingPrFacts) -> None:
     """Merge pinned to the head; a runtime PR lands only holding the token (R6).
 
@@ -1801,6 +1827,19 @@ def _merge(t: _Tick, p: ModelLandingPrFacts) -> None:
         and downstream.verdict is not EnumDownstreamGateVerdict.PASS
     ):
         t.skips[p.pr] = SKIP_FOR_DOWNSTREAM[downstream.verdict]
+        return
+    merged_tree = read_merged_tree_gate(p, t.facts.policy)
+    if (
+        merged_tree is not None
+        and merged_tree.verdict is not EnumMergedTreeVerdict.PASS
+    ):
+        t.skips[p.pr] = SKIP_FOR_MERGED_TREE[merged_tree.verdict]
+        if (
+            merged_tree.verdict
+            in (EnumMergedTreeVerdict.NEEDS_CHECK, EnumMergedTreeVerdict.SUPERSEDED)
+            and p.merged_tree is not None
+        ):
+            _dispatch_merged_tree(t, p, p.merged_tree.base_head)
         return
     undeclared = _liveness_undeclared(p)
     if undeclared:
