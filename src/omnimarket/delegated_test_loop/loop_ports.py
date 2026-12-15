@@ -210,7 +210,7 @@ class DelegatedTestLoopPorts:
             # parsed as an answer, whatever that file holds.
             ended = [f"onex delegate exited {result.returncode}"]
             if result.stderr:
-                ended[0] += f": {result.stderr[-300:]}"
+                ended[0] += f": {result.stderr[-300:].rstrip()}"
             if run.outcome:
                 ended.append(run.outcome)
             return ModelDelegateReply(

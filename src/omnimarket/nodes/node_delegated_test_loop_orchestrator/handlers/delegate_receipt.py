@@ -114,8 +114,8 @@ def _envelope_outcome(envelope: dict[str, object]) -> str:
     if status == "success" and code == 0 and not isinstance(code, bool):
         return ""
     return (
-        f"its receipt envelope reports status {str(status)[:40]!r} "
-        f"and exit code {str(code)[:20]}"
+        f"its receipt envelope reports status {repr(status)[:40]} "
+        f"and exit code {repr(code)[:20]}"
     )
 
 
