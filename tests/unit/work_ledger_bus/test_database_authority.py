@@ -333,7 +333,7 @@ def test_the_rollback_writes_the_missing_rows_and_gives_the_sequence_back(
     text = host.ledger.read_text(encoding="utf-8")
     for request in sent:
         assert text.count(f"req={request.request_id}") == 1
-    assert stat.S_IMODE(host.ledger.stat().st_mode) == 0o640
+    assert stat.S_IMODE(host.ledger.stat().st_mode) == 0o600
     cache = json.loads(seq_cache_path(host.ledger).read_text())
     data = host.ledger.read_bytes()
     assert (cache["ledger_seq"], cache["offset"]) == (4, len(data))
