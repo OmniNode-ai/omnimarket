@@ -265,6 +265,8 @@ class HandlerLabFillLaunch:
                 fact_hosts=request.fact_hosts,
                 needs_hosts=request.needs_hosts,
                 host_reach=request.host_reach,
+                repo=launch.repo or "",
+                frozen_repos=request.frozen_repos,
             )
         )
         if gate.verdict is not EnumLabFillSendVerdict.SEND:

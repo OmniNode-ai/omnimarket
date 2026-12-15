@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 
 from omnimarket.handlers.rules_lab_fill_closer import closer_route
 
@@ -45,6 +46,18 @@ def brief_mac_terms(brief: str, patterns: tuple[str, ...]) -> tuple[str, ...]:
     return tuple(found)
 
 
+def frozen_destination(
+    brief: str, repo: str, frozen_repos: Mapping[str, str]
+) -> str | None:
+    """The destination of a frozen repo's new work, or None when the repo is not frozen or the brief continues a PR or is patch-only."""
+    short = repo.split("/")[-1]
+    if not short or short not in frozen_repos:
+        return None
+    if "continues-pr=" in brief or "patch-only=" in brief:
+        return None
+    return frozen_repos[short]
+
+
 def _reaches(
     host: str, needed: tuple[str, ...], reach: dict[str, tuple[str, ...]]
 ) -> bool:
@@ -79,6 +92,17 @@ class HandlerLabFillSendGate:
                 merged_prs=route.prs,
                 lane=route.lane,
                 evidence=route.evidence,
+            )
+        destination = frozen_destination(
+            request.brief, request.repo, request.frozen_repos
+        )
+        if destination is not None:
+            return ModelLabFillSendGateResult(
+                verdict=EnumLabFillSendVerdict.REPO_FROZEN,
+                detail=(
+                    f"repo {request.repo} takes no new work; "
+                    f"move it to {destination}, or send a brief that is patch-only= or continues-pr="
+                ),
             )
         mac_terms = brief_mac_terms(request.brief, request.mac_bound_patterns)
         if mac_terms:
