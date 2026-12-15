@@ -48,7 +48,7 @@ def bounded_error_text(raw: str) -> str:
     return text[:_ERROR_TEXT_LIMIT]
 
 
-def http_error_message(exc: urllib.error.HTTPError) -> str:
+def error_text(exc: urllib.error.HTTPError) -> str:
     """Message for a GraphQL HTTP error: status plus bounded body text."""
     detail = bounded_error_text(exc.read().decode("utf-8", errors="replace"))
     return f"HTTP {exc.code}: {detail}" if detail else str(exc)

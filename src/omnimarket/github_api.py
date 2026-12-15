@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any
 
 from omnimarket.config.service_endpoints import GITHUB_GRAPHQL_URL, GITHUB_REST_URL
-from omnimarket.github_api_summary import OpenPrSummaryMixin, http_error_message
+from omnimarket.handlers.github_api_summary import OpenPrSummaryMixin, error_text
 from omnimarket.handlers.github_pr_graphql import (
     PR_GRAPHQL_QUERY,
     normalize_open_pr_rollup,
@@ -279,7 +279,7 @@ def graphql(
         with urllib.request.urlopen(req, timeout=_REQUEST_TIMEOUT) as resp:
             body = json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
-        raise GitHubApiError(http_error_message(exc), status_code=exc.code) from exc
+        raise GitHubApiError(error_text(exc), status_code=exc.code) from exc
     except (urllib.error.URLError, OSError, json.JSONDecodeError) as exc:
         raise GitHubApiError(str(exc)) from exc
     if body.get("errors"):
