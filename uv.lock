@@ -11,7 +11,7 @@ resolution-markers = [
 [manifest]
 overrides = [
     { name = "omnibase-core", git = "https://github.com/OmniNode-ai/omnibase_core.git?tag=dev-20261213081718-8dc4baccc994" },
-    { name = "omnibase-infra", git = "https://github.com/OmniNode-ai/omnibase_infra.git?tag=dev-20261214061553-63b4fe92e070" },
+    { name = "omnibase-infra", git = "https://github.com/OmniNode-ai/omnibase_infra.git?tag=dev-20261215075400-cb6212b42602" },
     { name = "omnibase-spi", git = "https://github.com/OmniNode-ai/omnibase_spi.git?tag=dev-20261108170744-52946639a23a" },
     { name = "websockets", specifier = ">=17.4" },
 ]
@@ -3073,8 +3073,8 @@ dependencies = [
 
 [[package]]
 name = "omnibase-infra"
-version = "0.38.104"
-source = { git = "https://github.com/OmniNode-ai/omnibase_infra.git?tag=dev-20261214061553-63b4fe92e070#63b4fe92e0700206c0d8af5a2ba59c9c9090a89a" }
+version = "0.38.105"
+source = { git = "https://github.com/OmniNode-ai/omnibase_infra.git?tag=dev-20261215075400-cb6212b42602#cb6212b42602dd99e29a445d973bfdaeccb3b6c2" }
 dependencies = [
     { name = "a2a-sdk" },
     { name = "aiofiles" },
@@ -3140,7 +3140,7 @@ dependencies = [
 
 [[package]]
 name = "omnimarket"
-version = "0.4.352"
+version = "0.4.353"
 source = { editable = "." }
 dependencies = [
     { name = "aiokafka" },
@@ -3226,7 +3226,7 @@ requires-dist = [
     { name = "jsonschema", specifier = ">=4.18.0" },
     { name = "mcp", specifier = ">=2.3.0,<3" },
     { name = "omnibase-core", git = "https://github.com/OmniNode-ai/omnibase_core.git?tag=dev-20261213081718-8dc4baccc994" },
-    { name = "omnibase-infra", git = "https://github.com/OmniNode-ai/omnibase_infra.git?tag=dev-20261214061553-63b4fe92e070" },
+    { name = "omnibase-infra", git = "https://github.com/OmniNode-ai/omnibase_infra.git?tag=dev-20261215075400-cb6212b42602" },
     { name = "omnibase-spi", git = "https://github.com/OmniNode-ai/omnibase_spi.git?tag=dev-20261108170744-52946639a23a" },
     { name = "omninode-memory", git = "https://github.com/OmniNode-ai/omnimemory.git?tag=dev-20261214164137-dcb24b4d17f6" },
     { name = "packaging", specifier = ">=24.0" },

@@ -45,12 +45,23 @@ _PROMPT = ModelPrompt(prompt="write the test", response_contract={"type": "objec
 Runner = Callable[[list[str]], subprocess.CompletedProcess[str]]
 
 
-def _envelope(run_id: object, *, status: str = "success", exit_code: int = 0) -> str:
-    """The one line ``onex delegate --json`` prints on stdout."""
+#: What ``run_receipt_mode`` puts in ``skill_name`` on every normal run: the node's
+#: own name (omnibase_infra ``cli/receipt_mode.py``, ``skill_name=node_name``).
+_NODE_SKILL_NAME = "node_delegate_skill_orchestrator"
+
+
+def _envelope(
+    run_id: object,
+    *,
+    status: str = "success",
+    exit_code: int = 0,
+    skill_name: str = _NODE_SKILL_NAME,
+) -> str:
+    """The one line ``onex delegate --json`` prints on stdout, in the recorded shape."""
     return json.dumps(
         {
-            "skill_name": "delegate",
-            "node_name": "node_delegate_skill_orchestrator",
+            "skill_name": skill_name,
+            "node_name": _NODE_SKILL_NAME,
             "status": status,
             "correlation_id": _CORRELATION,
             "run_id": run_id,
@@ -75,8 +86,17 @@ def _write_run(
         "run_id": run_id,
         "correlation_id": _CORRELATION,
         "model": "qwen-test",
+        # The dispatched shape the CLI records: the terminal rides in an event
+        # envelope under ``payload`` (omnibase_infra ``delegate_terminal_resolver``).
         "receipt": {
-            "result": {"metrics": {"input_tokens": 3000, "output_tokens": 426}}
+            "result": {
+                "terminal_payload": {
+                    "envelope_id": str(uuid.uuid4()),
+                    "payload": {
+                        "metrics": {"input_tokens": 3000, "output_tokens": 426}
+                    },
+                }
+            }
         },
     }
     body.update(receipt or {})
@@ -276,7 +296,7 @@ def test_run_id_is_read_from_the_last_line_not_an_earlier_json_line(
 ) -> None:
     planted = str(uuid.uuid4())
     _write_run(tmp_path, planted)
-    earlier = json.dumps({"skill_name": "delegate", "run_id": planted})
+    earlier = json.dumps({"skill_name": _NODE_SKILL_NAME, "run_id": planted})
     runner = _fake_delegate(
         tmp_path, [], json_stdout=lambda run_id: earlier + "\n" + _envelope(run_id)
     )
@@ -399,7 +419,7 @@ def test_an_envelope_without_status_or_exit_code_is_not_a_success(
     tmp_path: Path,
 ) -> None:
     def bare(run_id: str) -> str:
-        return json.dumps({"skill_name": "delegate", "run_id": run_id}) + "\n"
+        return json.dumps({"skill_name": _NODE_SKILL_NAME, "run_id": run_id}) + "\n"
 
     reply = _ports(tmp_path, _fake_delegate(tmp_path, [], json_stdout=bare)).delegate(
         _PROMPT, 1
@@ -428,3 +448,115 @@ def test_an_argument_refusal_names_no_run(tmp_path: Path) -> None:
     assert not reply.ok
     assert reply.run_id == ""
     assert "onex delegate exited 2" in reply.invalid_reason
+
+
+_FIXTURES = Path(__file__).parent / "fixtures"
+
+
+def _recorded(name: str) -> dict[str, object]:
+    """One receipt envelope as ``onex delegate --json`` recorded it.
+
+    The two files are copies of omnibase_infra ``tests/fixtures/delegation``
+    ``omn18569/dispatched_envelope_carrier_receipt.json`` (a dispatched run that
+    succeeded) and ``omn18306/failed_no_accepted_attempt_receipt.json`` (an
+    in-process run that failed), with local paths scrubbed. They are the shape the
+    CLI really prints: ``skill_name`` is the node's name, not ``delegate``.
+    """
+    loaded = json.loads((_FIXTURES / name).read_text())
+    assert isinstance(loaded, dict)
+    return loaded
+
+
+def _recorded_runner(
+    state_root: Path, envelope: dict[str, object], *, returncode: int
+) -> Runner:
+    """A delegate that prints ``envelope`` and leaves the run files the CLI writes.
+
+    ``receipt.json`` has the keys ``_write_local_run_files`` writes: the ids and the
+    accepted rung's model at the top, the whole envelope under ``receipt``.
+    """
+
+    def run(argv: list[str]) -> subprocess.CompletedProcess[str]:
+        run_id = str(envelope["run_id"])
+        run_dir = state_root / "runs" / run_id
+        run_dir.mkdir(parents=True)
+        (run_dir / "result.txt").write_text(_ANSWER)
+        (run_dir / "receipt.json").write_text(
+            json.dumps(
+                {
+                    "receipt_id": envelope["correlation_id"],
+                    "correlation_id": envelope["correlation_id"],
+                    "run_id": run_id,
+                    "model": "recorded-model",
+                    "status": envelope["status"],
+                    "receipt": envelope,
+                }
+            )
+        )
+        return subprocess.CompletedProcess(
+            argv,
+            returncode,
+            stdout="progress line\n" + json.dumps(envelope) + "\n",
+            stderr="",
+        )
+
+    return run
+
+
+def test_recorded_dispatched_success_receipt_is_accepted(tmp_path: Path) -> None:
+    """The envelope of a real successful run names the node, and the run is taken."""
+    envelope = _recorded("omn18569_dispatched_success_receipt.json")
+    assert envelope["skill_name"] == _NODE_SKILL_NAME
+    runner = _recorded_runner(tmp_path, envelope, returncode=0)
+    reply = _ports(tmp_path, runner).delegate(_PROMPT, 1)
+    assert reply.ok, reply.invalid_reason
+    assert reply.run_id == envelope["run_id"]
+    assert reply.test_source == _TEST_SOURCE
+    # The tokens are the recorded terminal's, three levels down the dispatched carrier.
+    assert (reply.tokens_in, reply.tokens_out) == (51, 788)
+    assert reply.model == "recorded-model"
+
+
+def test_recorded_in_process_receipt_counts_tokens_from_the_bare_terminal(
+    tmp_path: Path,
+) -> None:
+    """In-process runs record the terminal bare under ``terminal_payload``."""
+    envelope = _recorded("omn18306_in_process_failed_receipt.json")
+    result = envelope["result"]
+    assert isinstance(result, dict)
+    terminal = result["terminal_payload"]
+    assert isinstance(terminal, dict)
+    assert "payload" not in terminal
+    # The recorded run spent nothing; give it the spend of a run that did.
+    terminal["metrics"] = {
+        **terminal["metrics"],
+        "input_tokens": 120,
+        "output_tokens": 45,
+    }
+    runner = _recorded_runner(tmp_path, envelope, returncode=1)
+    reply = _ports(tmp_path, runner).delegate(_PROMPT, 1)
+    assert not reply.ok
+    assert reply.run_id == envelope["run_id"]
+    assert "status 'failed' and exit code 1" in reply.invalid_reason
+    assert (reply.tokens_in, reply.tokens_out) == (120, 45)
+
+
+def test_envelope_with_the_timeout_skill_name_is_the_envelope(tmp_path: Path) -> None:
+    """The hard-timeout envelope is the one that says ``delegate`` (cli_delegate.py)."""
+    envelope = _recorded("omn18569_dispatched_success_receipt.json")
+    envelope.update(skill_name="delegate", status="failed", exit_code=1)
+    runner = _recorded_runner(tmp_path, envelope, returncode=1)
+    reply = _ports(tmp_path, runner).delegate(_PROMPT, 1)
+    assert not reply.ok
+    assert reply.run_id == envelope["run_id"]
+    assert "status 'failed' and exit code 1" in reply.invalid_reason
+
+
+def test_envelope_with_another_skill_name_is_not_the_envelope(tmp_path: Path) -> None:
+    envelope = _recorded("omn18569_dispatched_success_receipt.json")
+    envelope["skill_name"] = "node_something_else"
+    runner = _recorded_runner(tmp_path, envelope, returncode=0)
+    reply = _ports(tmp_path, runner).delegate(_PROMPT, 1)
+    assert not reply.ok
+    assert reply.run_id == ""
+    assert "no verifiable run id" in reply.invalid_reason

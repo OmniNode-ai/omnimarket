@@ -74,7 +74,7 @@ class ModelDevMergeRedeployReceipt(BaseModel):
 
 
 class ModelDevMergeRedeployTopics(BaseModel):
-    """The node's four topics, read from its contract and nowhere else."""
+    """The node's five topics, read from its contract and nowhere else."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -82,6 +82,7 @@ class ModelDevMergeRedeployTopics(BaseModel):
     start_command: str
     completed: str
     receipt: str
+    pr_merged: str
 
 
 __all__ = [
