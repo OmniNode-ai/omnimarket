@@ -28,6 +28,11 @@ cli_operations:
     handler:
       module: omnimarket.nodes.node_work_ledger_copy_effect.handlers.handler_work_ledger_snapshot
       class: HandlerWorkLedgerRestoreDrill
+  # OMN-27588: the daily database snapshot (dump to a second host, scratch restore, compare with the manifest).
+  - operation: work_ledger_daily_snapshot
+    handler:
+      module: omnimarket.nodes.node_work_ledger_copy_effect.handlers.handler_work_ledger_daily
+      class: HandlerWorkLedgerDaily
 descriptor:
   node_archetype: effect
   purity: impure

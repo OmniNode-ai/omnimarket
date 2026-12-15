@@ -58,3 +58,13 @@ dod_evidence:
       - check_type: "command"
         check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-27588 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_work_ledger_copy_effect -q --no-cov -p no:randomly"
         cwd: "."
+  - id: "dod-omn27588-daily-handler-contract-bound"
+    description: >-
+      The daily handler module is named by a handler binding in the node's contract.yaml, so the canonical-file-shape
+      ratchet does not refuse it as a handler no contract binds. The test fails while the binding is absent.
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_work_ledger_copy_effect/test_daily_handler_contract_binding.py -q --no-cov -p no:randomly"
+        cwd: "."
