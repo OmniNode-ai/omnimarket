@@ -55,6 +55,9 @@ dependency_ownership:
   env: "ONEX_LEDGER_BUS_READ_COMMAND, declared by the unit in the host installer's contract."
 runtime_dispatch:
   external_trigger: One host timer tick invokes the typed handler with the host registry root and environment.
+  on_demand:
+    command: python -m omnimarket.nodes.node_work_ledger_host_mirror_effect.runtime_work_ledger_host_mirror_tick
+    owner: OmniNode Platform Team
 metadata:
   transport_type: local
   description: "Hosted by one timer tick per lab host, never a shared runtime"
