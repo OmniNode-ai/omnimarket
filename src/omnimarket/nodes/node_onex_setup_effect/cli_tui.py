@@ -7201,6 +7201,11 @@ class StopStackScreen(ModalScreen[str]):
         # ? works in every window, dialogs too (A23 f4, item 1).
         self.app.push_screen(KeysScreen(page="docker"))
 
+    def __init__(self, others: list[str] | None = None) -> None:
+        super().__init__()
+        #: The running containers that are not the stack's own (AC160).
+        self._others = others
+
     def compose(self) -> ComposeResult:
         with Vertical(id="stop-box"):
             from omnimarket.nodes.node_onex_setup_effect import cli_stack
@@ -7209,8 +7214,12 @@ class StopStackScreen(ModalScreen[str]):
             yield Static(_say("docker_stop_question"), id="stop-question")
             # Amendment 24 (AC160): quitting Docker is a choice that says what it stops;
             # on Linux onex runs nothing and names the command.
-            note = "docker_quit_note" if quits else "stack_docker_quit_linux"
-            yield Static(Text(_say(note), style=_style("muted")), id="stop-docker-note")
+            note = (
+                cli_stack.quit_warning(self._others, question=False)
+                if quits
+                else _say("stack_docker_quit_linux")
+            )
+            yield Static(Text(note, style=_style("muted")), id="stop-docker-note")
             with Horizontal(id="stop-buttons"):
                 yield Button(_say("button_cancel"), id="stop-cancel")
                 yield Button(_say("button_stop"), id="stop-yes")
@@ -7822,7 +7831,14 @@ class DockerScreen(_TabbedScreen[None]):
                 choice = ""
                 if self._up:
                     # Stopping asks first (AC40); Cancel holds the keyboard.
-                    choice = await app.push_screen_wait(StopStackScreen())
+                    from omnimarket.nodes.node_onex_setup_effect import cli_stack
+
+                    others = (
+                        await asyncio.to_thread(cli_stack.other_containers)
+                        if cli_stack.docker_can_quit()
+                        else None
+                    )
+                    choice = await app.push_screen_wait(StopStackScreen(others))
                     if not choice:
                         return
                 stopping = self._up
