@@ -16,6 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 _TICKET_ID_RE = re.compile(r"^[A-Z][A-Z0-9]*-\d+$")
 _DAY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_CRITERION_LABEL_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,15}$")
 
 
 class EnumTicketOperation(StrEnum):
@@ -28,6 +29,7 @@ class EnumTicketOperation(StrEnum):
     CLEAR_PROJECT = "clear_project"
     REPAIR_PROJECT = "repair_project"
     LIST_OPEN = "list_open"
+    APPEND_CRITERIA = "append_criteria"
 
 
 def _is_utc_day(value: str) -> bool:
@@ -51,7 +53,7 @@ class ModelCreateTicketRequest(BaseModel):
 
     operation: EnumTicketOperation = Field(
         default=EnumTicketOperation.CREATE,
-        description="create (the default), read, comment, transition or list_open.",
+        description="create (the default), read, comment, transition, list_open or append_criteria.",
     )
     title: str = Field(default="", description="Ticket title (create).")
     description: str = Field(
@@ -107,6 +109,18 @@ class ModelCreateTicketRequest(BaseModel):
         ),
     )
 
+    criterion_label: str = Field(
+        default="",
+        description="Criterion label such as AC3 (append_criteria).",
+    )
+    criterion_line: str = Field(
+        default="",
+        description=(
+            "One criterion line, appended exactly as given, e.g. "
+            "'- [ ] AC3: text -- falsifier: text' (append_criteria)."
+        ),
+    )
+
     @model_validator(mode="after")
     def _fields_for_operation(self) -> ModelCreateTicketRequest:
         op = self.operation
@@ -121,6 +135,13 @@ class ModelCreateTicketRequest(BaseModel):
                 raise ValueError("draft repository must be non-blank")
         elif self.draft_id is not None:
             raise ValueError("draft_id requires a draft")
+        if (self.criterion_label or self.criterion_line) and (
+            op is not EnumTicketOperation.APPEND_CRITERIA
+        ):
+            raise ValueError(
+                "criterion_label and criterion_line are only valid with "
+                "operation=append_criteria"
+            )
         if self.state.strip() and op is not EnumTicketOperation.TRANSITION:
             raise ValueError("state is only valid with operation=transition")
         if op is EnumTicketOperation.REPAIR_PROJECT:
@@ -152,7 +173,27 @@ class ModelCreateTicketRequest(BaseModel):
             raise ValueError("operation=comment requires a non-empty body")
         if op is EnumTicketOperation.TRANSITION and not self.state.strip():
             raise ValueError("operation=transition requires a non-empty state")
+        if op is EnumTicketOperation.APPEND_CRITERIA:
+            self._check_criterion()
         return self
+
+    def _check_criterion(self) -> None:
+        label = self.criterion_label
+        if not _CRITERION_LABEL_RE.match(label):
+            raise ValueError(
+                "operation=append_criteria requires criterion_label like AC3, "
+                f"got {label!r}"
+            )
+        line = self.criterion_line
+        if (
+            "\n" in line
+            or "\r" in line
+            or not re.match(rf"^- \[[ xX]\] {re.escape(label)}: \S", line)
+        ):
+            raise ValueError(
+                "operation=append_criteria requires criterion_line as one line "
+                f"starting '- [ ] {label}: ' followed by the criterion text"
+            )
 
 
 class ModelCreateTicketResult(BaseModel):
