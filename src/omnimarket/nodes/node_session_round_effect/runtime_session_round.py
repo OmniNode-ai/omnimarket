@@ -14,19 +14,21 @@ run of the same round is alive, or 2 for a missing input.
 from __future__ import annotations
 
 import argparse
-import os
 import shlex
 import sys
+from collections.abc import Mapping
 from pathlib import Path
 
 from pydantic import ValidationError
+
+from omnimarket.adapters.process_environment import process_environment
 
 from .handlers.handler_session_round import HandlerSessionRound
 from .models.model_session_round import ModelSessionRoundRequest
 
 
-def _parser() -> argparse.ArgumentParser:
-    env = os.environ.get
+def _parser(environ: Mapping[str, str]) -> argparse.ArgumentParser:
+    env = environ.get
     parser = argparse.ArgumentParser(prog="node_session_round_effect")
     parser.add_argument("--omni-home", type=Path, default=None)
     parser.add_argument("--state-dir", type=Path, required=True)
@@ -41,8 +43,12 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
-def main(argv: list[str] | None = None) -> int:
-    args = _parser().parse_args(argv)
+def main(
+    argv: list[str] | None = None, environ: Mapping[str, str] | None = None
+) -> int:
+    args = _parser(process_environment() if environ is None else environ).parse_args(
+        argv
+    )
     try:
         request = ModelSessionRoundRequest(
             round_name=args.round_name,
