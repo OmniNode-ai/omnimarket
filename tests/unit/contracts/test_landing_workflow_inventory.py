@@ -178,3 +178,16 @@ def test_every_recorded_tick_replays_equal_through_the_workflow(path: Path) -> N
         f"{path.name} diverges on {[d.subject for d in result.divergences]}"
     )
     assert all(e.writes_performed == 0 for _, e in publisher.published)
+
+
+def test_workflow_names_the_superseded_run_sweep_step_omn27690() -> None:
+    steps = [
+        s
+        for s in _workflow()["steps"]
+        if s["node"] == "node_superseded_run_sweep_effect"
+    ]  # type: ignore[union-attr]
+    assert len(steps) == 1, "the landing workflow names no superseded-run sweep step"
+    contract = _load(NODES / "node_superseded_run_sweep_effect" / "contract.yaml")
+    dispatch = contract["runtime_dispatch"]
+    assert isinstance(dispatch, dict)
+    assert steps[0]["command_topic"] == dispatch["command_topic"]

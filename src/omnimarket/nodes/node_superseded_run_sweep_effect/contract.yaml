@@ -1,0 +1,102 @@
+---
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# ONEX Node Contract - Superseded run sweep effect (OMN-27690)
+name: node_superseded_run_sweep_effect
+contract_version: {major: 1, minor: 0, patch: 0}
+node_type: EFFECT_GENERIC
+node_version: {major: 1, minor: 0, patch: 0}
+
+description: >
+  The landing pass's superseded-run sweep step, ported from the landing
+  controller script. Each tick it records the outcomes of the last finished
+  sweep once, reads whether the sweep a prior tick started is still alive, and
+  when none is starts one. A sweep starts node_superseded_run_cancel_effect
+  once per repository holding an open PR, under a wall-time budget with a
+  declared number of runs in flight: a repository whose open PR heads changed
+  since its last sweep goes first, then the one swept longest ago. A node run
+  that fails stops further starts for that sweep (one failing repository costs
+  one timeout), and a sweep whose previous tick failed for every repository it
+  tried is skipped with that reason. The rows it records are kind
+  superseded_run_sweep (outcome error or skipped) and superseded_run_cancel
+  (outcome cancelled or refused). The rule that selects runs stays in the
+  cancel node. Sweep state is held through the state store port (the settings
+  store or the database), never a file on one host.
+
+input_model:
+  name: ModelSupersededRunSweepStepRequest
+  module: omnimarket.nodes.node_superseded_run_sweep_effect.models.model_superseded_run_sweep_step
+
+output_model:
+  name: ModelSupersededRunSweepStepResult
+  module: omnimarket.nodes.node_superseded_run_sweep_effect.models.model_superseded_run_sweep_step
+
+handler:
+  module: omnimarket.nodes.node_superseded_run_sweep_effect.handlers.handler_superseded_run_sweep
+  class: HandlerSupersededRunSweep
+  input_model: omnimarket.nodes.node_superseded_run_sweep_effect.models.model_superseded_run_sweep_step.ModelSupersededRunSweepStepRequest
+
+operations:
+  - name: start_cancel_node
+    description: "Run node_superseded_run_cancel_effect for one repository within the budget's remaining time."
+    transport: in_process
+  - name: read_sweep_state
+    description: "Read and write the sweep memo, the last result and the started sweep's pid through the state store port."
+    transport: store
+
+runtime_dispatch:
+  command_topic: onex.cmd.omnimarket.superseded-run-sweep-step-requested.v1
+  terminal_events:
+    success: onex.evt.omnimarket.superseded-run-sweep-step-completed.v1
+
+descriptor:
+  node_archetype: effect
+  purity: impure
+  idempotent: true
+  timeout_ms: 960000
+  runtime_profiles:
+    - effects
+
+runtime_profiles:
+  - effects
+
+secrets:
+  GITHUB_TOKEN:
+    description: "GitHub token the cancel node reads (REST + GraphQL); the step records an error row when it is unresolved."
+    required: true
+
+broker_acl_grants:
+  - principal: "${ONEX_ACL_DEV_RUNTIME_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.superseded-run-sweep-step-requested.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.superseded-run-sweep-step-requested.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.superseded-run-sweep-step-completed.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.superseded-run-sweep-step-completed.v1, operation: DESCRIBE}
+event_bus:
+  version:
+    major: 1
+    minor: 0
+    patch: 0
+  subscribe_topics:
+    - onex.cmd.omnimarket.superseded-run-sweep-step-requested.v1
+  publish_topics:
+    - onex.evt.omnimarket.superseded-run-sweep-step-completed.v1
+  dlq_topics:
+    - onex.dlq.omnimarket.superseded-run-sweep-step.v1
+
+handler_routing:
+  routing_strategy: "payload_type_match"
+  handlers:
+    - operation: "superseded_run_sweep_step.handle"
+      message_category: "command"
+      handler:
+        name: "HandlerSupersededRunSweep"
+        module: "omnimarket.nodes.node_superseded_run_sweep_effect.handlers.handler_superseded_run_sweep"
+      event_model:
+        name: "ModelSupersededRunSweepStepRequest"
+        module: "omnimarket.nodes.node_superseded_run_sweep_effect.models.model_superseded_run_sweep_step"
+      topic: onex.cmd.omnimarket.superseded-run-sweep-step-requested.v1
+      description: "One tick's sweep step; answered by the rows it records."
+
+metadata:
+  transport_type: kafka

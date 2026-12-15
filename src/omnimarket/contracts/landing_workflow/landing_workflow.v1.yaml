@@ -80,6 +80,10 @@ steps:
     node: node_superseded_run_cancel_effect
     command_topic: onex.cmd.omnimarket.superseded-run-sweep-requested.v1
     role: cancels the CI runs a later push or a queue exit left behind
+  - id: superseded_run_sweep
+    node: node_superseded_run_sweep_effect
+    command_topic: onex.cmd.omnimarket.superseded-run-sweep-step-requested.v1
+    role: replaces the controller's superseded_sweep_tick step (OMN-27690); a budget, one sweep per repository holding an open PR and a liveness read of the started sweep, starting node_superseded_run_cancel_effect
   - id: exceptions
     node: node_exception_queue_effect
     command_topic: onex.cmd.omnimarket.exception-emit-requested.v1

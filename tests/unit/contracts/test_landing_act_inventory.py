@@ -119,3 +119,11 @@ def test_landing_act_inventory_recorded_counts_match_the_ticks() -> None:
     for row in _rows():
         expected = sum(performed.get(k, 0) for k in _recorded_kinds(row))
         assert row["recorded"] == expected, row["kind"]
+
+
+def test_landing_act_inventory_superseded_run_sweep_is_ported_with_its_node() -> None:
+    """OMN-27690: the sweep row reads ported and names the node that performs it."""
+    row = next(r for r in _rows() if r["kind"] == "superseded_run_sweep")
+    assert row["status"] == "ported"
+    assert "node_superseded_run_sweep_effect" in row["nodes"]  # type: ignore[operator]
+    assert (NODES / "node_superseded_run_sweep_effect" / "contract.yaml").is_file()

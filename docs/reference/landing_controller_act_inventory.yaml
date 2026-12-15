@@ -22,8 +22,8 @@ effects:
   local_state: writes the controller's own state, sidecar memory, lease or worker files
 counts:
   families: 41
-  ported: 1
-  partial: 9
+  ported: 2
+  partial: 8
   private_to_move: 6
   to_build: 25
 rows:
@@ -96,9 +96,9 @@ rows:
   controller_step: superseded_sweep_tick (one detached sweep per repository a tick, under a budget)
   effect: worker_process
   recorded: 11
-  status: partial
-  nodes: [node_superseded_run_cancel_effect]
-  gap: the cancel is a node; starting the sweeps under a budget and reading their liveness is the controller's
+  status: ported
+  nodes: [node_superseded_run_sweep_effect, node_superseded_run_cancel_effect]
+  gap: ''
 - kind: queue_jump
   controller_step: cause_fix_queue_jumps (a declared cause fix moves to the head of its merge queue)
   effect: github_write
