@@ -75,6 +75,15 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_code_eval_trial_orchestrator/test_trial_replay.py -q --no-cov -p no:cacheprovider
     cwd: .
+- id: dod-omn23629-provider-route-pin
+  description: The pinned trial provider compares no routing selector with a literal, so the deployment fact gate stays at its base count; the trial's endpoint pin and private-address check hold locality. The check reads red at the prior head, where the provider compared the backend tier with a literal.
+  source: manual
+  binds_ac:
+  - AC7
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_code_eval_trial_orchestrator/test_trial_provider_no_route_literal.py -q --no-cov -p no:cacheprovider
+    cwd: .
 - id: dod-omn23629-deploy-probe
   description: Hosted structural probe that needs no lab route or broker. GitHub serves the node contract and the exemplar-only profile at the checked-out HEAD; both are absent at the merge base.
   source: manual

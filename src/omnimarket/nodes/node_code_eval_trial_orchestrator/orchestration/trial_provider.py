@@ -16,10 +16,10 @@ from uuid import UUID
 from omnimarket.enums.enum_provider_finish_reason import EnumProviderFinishReason
 from omnimarket.enums.enum_usage_source import EnumUsageSource
 from omnimarket.events.llm_delegation_call import ModelLlmDelegationCallRequest
-from omnimarket.events.provider_payload_digest import provider_payload_sha256
 from omnimarket.handlers.routing.delegation_backend_resolution import (
     resolve_delegation_backend,
 )
+from omnimarket.models.provider_payload_digest import provider_payload_sha256
 from omnimarket.nodes.node_llm_delegation_call_effect import HandlerLlmDelegationCall
 
 
@@ -125,7 +125,6 @@ class PinnedProvider:
             or endpoint.scheme not in ("http", "https")
             or not endpoint.hostname
             or not ip_address(endpoint.hostname).is_private
-            or backend.tier != "local"
             or backend.inference_protocol != "openai_chat"
             or not backend.supports_response_format_json_schema
             or backend.secret_ref

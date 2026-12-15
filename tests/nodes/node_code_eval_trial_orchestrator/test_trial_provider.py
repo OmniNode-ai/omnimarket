@@ -99,7 +99,7 @@ def test_requires_live_preflight_and_no_new_tools(post: Mock) -> None:
 @pytest.mark.parametrize(
     "change",
     [
-        {"tier": "cloud"},
+        {"endpoint_ref": "https://api.example.com/v1/chat/completions"},
         {"secret_ref": "secret"},
         {"model_id": "alias"},
         {"endpoint_ref": _ENDPOINT + "/"},

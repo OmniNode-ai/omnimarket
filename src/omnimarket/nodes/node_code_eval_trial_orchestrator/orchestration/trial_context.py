@@ -19,12 +19,12 @@ from pathlib import Path
 import yaml
 from pydantic import BaseModel, ConfigDict, Field
 
-from omnimarket.events.provider_payload_digest import provider_payload_sha256
 from omnimarket.handlers.scm.handler_scm_local_git import _git
 from omnimarket.models.context_pack_orchestrator.model_lane_brief_context import (
     ModelLaneBriefExemplarChoice,
 )
 from omnimarket.models.model_factor_arm import EnumArmLabel
+from omnimarket.models.provider_payload_digest import provider_payload_sha256
 
 
 @dataclass(frozen=True)
