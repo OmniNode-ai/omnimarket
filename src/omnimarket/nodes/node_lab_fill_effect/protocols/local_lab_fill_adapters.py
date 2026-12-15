@@ -22,7 +22,7 @@ import sys
 import tempfile
 import threading
 from collections.abc import Callable, Mapping, Sequence
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import ModuleType
 
@@ -63,6 +63,7 @@ from omnimarket.nodes.node_ticket_query.handlers.store_resolved_tracker import (
 )
 from omnimarket.protocols.protocol_ledger_rows_reader import (
     LedgerReadError,
+    ProtocolLedgerOpenClaimsReader,
     ProtocolLedgerRowsReader,
 )
 
@@ -661,125 +662,106 @@ def appender_from_environment() -> ProtocolLabFillStatusAppender | None:
     return BusLaneLedgerAppender(lane, Path(root))
 
 
-# The claim store is read by omnibase_internal.claim_index (ledger window, archive pointers,
-# staleness), which has not been promoted into this repository. Until it is, this bridge runs
-# in that project's own environment and prints JSON; nothing else of omnibase_internal is used.
-_CLAIM_BRIDGE = """
-import json, re, sys
-from datetime import datetime, timezone
-from pathlib import Path
-from omnibase_internal.claim_index import STALENESS_HOURS, build_index_from_sources, window_sources
-
-ledger, tickets = Path(sys.argv[1]), json.loads(sys.argv[2])
-now = datetime.now(timezone.utc)
-out = {"staleness_hours": STALENESS_HOURS}
-
-def stamp(value):
-    try:
-        return datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
-    except ValueError:
-        return None
-
-def pr_key(value):
-    return value.strip().lower().split("/")[-1]
-
-def subjects_of(values):
-    found = set(re.findall("OMN-[0-9]+", " ".join(values.get(k, "") for k in ("ticket", "tickets", "related"))))
-    for k in ("pr", "handed-off"):
-        found.update(pr_key(m) for m in re.findall("[A-Za-z0-9_./-]+#[0-9]+", values.get(k, "")))
-    return found
-
-try:
-    sources = window_sources(ledger, str(ledger), now=now)
-except Exception as exc:
-    err = type(exc).__name__ + ":" + str(exc)
-    out["index"], out["open_claims"] = err, err
-else:
-    try:
-        index = build_index_from_sources(sources, now=now)
-        out["index"] = {t: {"lane": str(index["tickets"][t]["lane"]), "state": str(index["tickets"][t].get("state", "held"))}
-                        for t in tickets if t in index.get("tickets", {})}
-    except Exception as exc:
-        out["index"] = type(exc).__name__ + ":" + str(exc)
-    open_claims = {}
-    for source in sources:
-        for line in source.text.splitlines():
-            cells = [c.strip() for c in line.split("|")]
-            if len(cells) < 3:
-                continue
-            when, row_class = stamp(cells[0]), cells[1]
-            values = dict(c.split("=", 1) for c in cells[2:] if "=" in c)
-            lane = values.get("lane", "").strip()
-            if not lane or when is None:
-                continue
-            subjects = subjects_of(values)
-            if row_class == "CLAIM":
-                for s in subjects:
-                    open_claims[(lane, s)] = when
-            elif row_class in ("TERMINAL", "RELEASE"):
-                for key in [k for k in open_claims if k[0] == lane and (not subjects or k[1] in subjects)]:
-                    del open_claims[key]
-            else:
-                for s in subjects:
-                    if (lane, s) in open_claims:
-                        open_claims[(lane, s)] = when
-    out["open_claims"] = [{"lane": lane, "subject": s, "when": when.strftime("%Y-%m-%dT%H:%M:%SZ")}
-                          for (lane, s), when in sorted(open_claims.items())]
-print(json.dumps(out))
-"""
-_REGISTRY_LINE = re.compile(r"\s*(\S+#[0-9]+)\s*[|]\s*lane:\s*([^|]*[^|\s])")
+#: How long an open claim stays live without a row of its lane: the claim index's staleness bound (12 hours, above the 95th percentile
+#: of the gaps between one lane's rows on one ticket, measured 2026-09-13). A claim whose newest
+#: row is older is a lane that died, so it no longer owns its ticket.
+CLAIM_STALENESS_HOURS = 12.0
+#: The claims window asked of the query node's ``open-claims`` read: a week of claims. A claim made before it with a row inside the
+#: staleness bound is a lane working for more than a week, which no lab-fill lane does; the 30 day read took 25 s against 7.6 s.
+LAB_FILL_CLAIMS_WINDOW_HOURS = 168
+#: One line of the query node's ``open-claims`` answer (``work_ledger_state_answer._claim_lines``): the cells this port reads.
+_OPEN_CLAIM = re.compile(
+    r"^OPEN-CLAIM lane=(?P<lane>\S+) claim=\S+ db:\S+ ticket=(?P<ticket>\S+) "
+    r"pr=(?P<pr>\S+) plan=\S+ newest-row=(?P<newest>\S+)"
+)
+_TICKET = re.compile(r"OMN-[0-9]+")
+_PR = re.compile(r"[A-Za-z0-9_./-]+#[0-9]+")
+_STAMP = "%Y-%m-%dT%H:%M:%SZ"
 
 
 def _pr_key(value: str) -> str:
     return value.strip().lower().split("/")[-1]
 
 
-class LocalOwnerReader:
-    """The claim store (through its bridge), the PR claim registry CLI and the watcher's state file."""
+def claim_facts_from_open_claims(
+    lines: Sequence[str], tickets: Sequence[str], now: datetime
+) -> LabFillClaimFacts:
+    """The ownership facts of the query node's ``open-claims`` answer.
 
-    def __init__(self, obi_home: str | None = None) -> None:
-        self._obi = obi_home
+    ``open_claims`` lists every open claim's lane and each ticket or pull request it names, with the lane's newest row as ``when``.
+    ``index`` names, for each asked ticket, the lane whose open claim names it and whose newest row is inside the staleness bound.
+    An answer with no heading line, or an ``OPEN-CLAIM`` line this port cannot read, is a ``LabFillPortError``: a reading that cannot
+    be made is never an empty answer.
+    """
+    if not lines or not lines[0].startswith("open-claims "):
+        raise LabFillPortError("open-claims answer has no heading line")
+    asked = set(tickets)
+    claims: list[dict[str, str]] = []
+    newest_by_ticket: dict[str, tuple[datetime, str]] = {}
+    for line in lines[1:]:
+        if not line.startswith("OPEN-CLAIM "):
+            continue
+        found = _OPEN_CLAIM.match(line)
+        if found is None:
+            raise LabFillPortError(f"open-claims line unreadable: {line[:120]}")
+        try:
+            when = datetime.strptime(found["newest"], _STAMP).replace(tzinfo=UTC)
+        except ValueError as exc:
+            raise LabFillPortError(
+                f"open-claims newest-row unreadable: {found['newest']}"
+            ) from exc
+        lane = found["lane"]
+        subjects = set(_TICKET.findall(found["ticket"])) | {
+            _pr_key(m) for m in _PR.findall(found["pr"])
+        }
+        for subject in sorted(subjects):
+            claims.append({"lane": lane, "subject": subject, "when": found["newest"]})
+            if subject in asked and (
+                subject not in newest_by_ticket or when > newest_by_ticket[subject][0]
+            ):
+                newest_by_ticket[subject] = (when, lane)
+    bound = timedelta(hours=CLAIM_STALENESS_HOURS)
+    index = {
+        ticket: {"lane": lane, "state": "held"}
+        for ticket, (when, lane) in newest_by_ticket.items()
+        if now - when <= bound
+    }
+    return LabFillClaimFacts(
+        index=index,
+        open_claims=sorted(claims, key=lambda c: (c["lane"], c["subject"])),
+        staleness_hours=CLAIM_STALENESS_HOURS,
+    )
+
+
+_REGISTRY_LINE = re.compile(r"\s*(\S+#[0-9]+)\s*[|]\s*lane:\s*([^|]*[^|\s])")
+
+
+class LocalOwnerReader:
+    """The open claims (through the bus work ledger reader), the PR claim registry CLI and the watcher's state file."""
+
+    def __init__(
+        self,
+        claims: ProtocolLedgerOpenClaimsReader | None = None,
+        clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+    ) -> None:
+        self._claims = (
+            claims
+            if claims is not None
+            else SubprocessLedgerRowsReader.from_process_environment(
+                timeout_seconds=60.0
+            )
+        )
+        self._clock = clock
 
     def claims(self, ledger_path: str, tickets: Sequence[str]) -> LabFillClaimFacts:
-        obi = self._obi or os.environ.get("OMNIBASE_INTERNAL_HOME")
-        if not obi:
-            home = os.environ.get("OMNI_HOME", "")
-            obi = str(Path(home).parent / "omnibase_internal") if home else ""
-        if not obi or not Path(obi).is_dir():
-            raise LabFillPortError(
-                "omnibase_internal is not found (set OMNIBASE_INTERNAL_HOME)"
-            )
-        env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+        """The ownership facts of the query node's open-claims answer; ``ledger_path`` is not read (the file is the node's export)."""
         try:
-            done = subprocess.run(
-                [
-                    "uv",
-                    "run",
-                    "--project",
-                    obi,
-                    "python",
-                    "-c",
-                    _CLAIM_BRIDGE,
-                    os.path.expandvars(ledger_path),
-                    json.dumps(list(tickets)),
-                ],
-                capture_output=True,
-                text=True,
-                timeout=60,
-                env=env,
+            lines = self._claims.open_claims(
+                reader=LAB_FILL_PORTS_READER, window_hours=LAB_FILL_CLAIMS_WINDOW_HOURS
             )
-            if done.returncode != 0:
-                raise LabFillPortError(
-                    f"claim bridge exit {done.returncode}: {done.stderr.strip()[-120:]}"
-                )
-            value = json.loads(done.stdout)
-        except (OSError, subprocess.SubprocessError, ValueError) as exc:
-            raise LabFillPortError(f"claim bridge: {type(exc).__name__}") from exc
-        return LabFillClaimFacts(
-            index=value["index"],
-            open_claims=value["open_claims"],
-            staleness_hours=float(value["staleness_hours"]),
-        )
+        except LedgerReadError as exc:
+            raise LabFillPortError(f"open claims unreadable: {exc}") from exc
+        return claim_facts_from_open_claims(lines, tickets, self._clock())
 
     def pr_claims(self, cli_path: str) -> Mapping[str, str]:
         try:
