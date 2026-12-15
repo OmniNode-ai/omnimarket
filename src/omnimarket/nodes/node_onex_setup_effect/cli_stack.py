@@ -274,12 +274,14 @@ def status_command(json_output: bool) -> None:
     """Each service's state in the self-hosted stack."""
     code, err, out = asyncio.run(_compose_ps())
     problem: str | None = None
+    missing = False
     if code:
         # compose's own words are not the judge of whether Docker answers: ask the
         # engine. A daemon that answers is never "unreadable" (OMN-27473, AC1).
         state, said = _engine_answer()
         if state is not None:
             problem = "permission" if state == "permission" else "unavailable"
+            missing = state == "missing"
             _log("status", said or err)
         else:
             code, err, out = asyncio.run(_compose_ps())
@@ -296,6 +298,8 @@ def status_command(json_output: bool) -> None:
         report: dict[str, object] = {"stack": services}
         if problem:
             report["problem"] = problem
+            if missing:  # scripts keep problem=unavailable; /docker says not installed
+                report["docker"] = "missing"
         else:
             # Compose ps has no start time; the container's creation time it
             # reports is the honest stand-in (a compose up creates and starts together).

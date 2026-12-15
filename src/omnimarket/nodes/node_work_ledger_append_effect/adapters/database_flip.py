@@ -44,14 +44,17 @@ import logging
 import os
 import re
 import time
-from collections.abc import Awaitable, Callable, Coroutine, Mapping
+from collections.abc import Awaitable, Callable, Coroutine, Iterator, Mapping
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
 from typing import Any, Protocol
 from uuid import UUID
 
-from omnimarket.handlers.ledger_row_grammar import CANONICAL_TYPES
+from omnimarket.handlers.ledger_row_grammar import (
+    CANONICAL_TYPES,
+    GOVERNED_LEDGER_NAMES,
+)
 from omnimarket.handlers.node_overlay_reader import (
     NodeOverlayNotFoundError,
     load_structured_overlay,
@@ -92,6 +95,8 @@ DB_URL_ENV = "OMNINODE_INTERNAL_DB_URL"
 DB_ENV_FILE_ENV = "ONEX_WORK_LEDGER_DB_ENV_FILE"
 LEDGER_ID = "rolling-work-ledger"
 SOURCE = "work-ledger-serve"
+# The one name the row guards govern; a serve with no ledger file judges its rows under it.
+(LEDGER_NAME,) = GOVERNED_LEDGER_NAMES
 FILE_JUDGE_SOURCE = "onex-ledger"
 SCHEMA = "omninode_internal"
 # How far back a redelivered request is looked up by its req= cell, in sequences: a writer retries within
@@ -99,6 +104,16 @@ SCHEMA = "omninode_internal"
 REQUEST_LOOKUP_ROWS = 100_000
 CONNECT_TIMEOUT_S = 10.0
 COMMAND_TIMEOUT_S = 30.0
+# The one check-then-append step of every serve of a ledger, whichever host it runs on (OMN-19609).
+SERVE_LOCK = "work-ledger-serve"
+# A serve that stops mid-step (its host loses power, its process hangs) holds that lock no longer than this: the
+# server drops a peer that answers no keepalive, and ends a transaction left idle.
+HELD_SESSION: tuple[tuple[str, str], ...] = (
+    ("tcp_keepalives_idle", "5"),
+    ("tcp_keepalives_interval", "5"),
+    ("tcp_keepalives_count", "3"),
+    ("idle_in_transaction_session_timeout", "'60s'"),
+)
 # SQLSTATE classes of a database that is not there for us now: connection, resources, shutdown, a lost race.
 _UNAVAILABLE_SQLSTATE = ("08", "53", "57", "40")
 
@@ -183,12 +198,43 @@ def _run[T](coro: Coroutine[Any, Any, T]) -> T:
 
     A database that is not there raises :class:`LedgerStoreUnavailableError`, so the handler asks the
     writer to retry; any other fault keeps its own type."""
-    try:
+    with _unavailable_as_retry():
         return asyncio.run(coro)
+
+
+@contextlib.contextmanager
+def _unavailable_as_retry() -> Iterator[None]:
+    try:
+        yield
     except Exception as exc:
         if _is_unavailable(exc):
             raise LedgerStoreUnavailableError(type(exc).__name__) from exc
         raise
+
+
+class _HeldStep:
+    """A transaction that holds the ledger's serve lock; the rows land in it, so a lost holder lands none."""
+
+    def __init__(self, loop: asyncio.AbstractEventLoop, conn: Any) -> None:
+        self._loop = loop
+        self.conn = conn
+        self._tx = conn.transaction()
+        self.open = False
+
+    def run[T](self, coro: Coroutine[Any, Any, T]) -> T:
+        with _unavailable_as_retry():
+            return self._loop.run_until_complete(coro)
+
+    async def begin(self, lock_key: str) -> None:
+        await self._tx.start()
+        self.open = True
+        for name, value in HELD_SESSION:
+            await self.conn.execute(f"SET LOCAL {name} = {value}")
+        await self.conn.execute(ADVISORY_LOCK, lock_key)
+
+    async def commit(self) -> None:
+        self.open = False
+        await self._tx.commit()
 
 
 def _blocks(rows: str) -> list[str]:
@@ -234,6 +280,31 @@ class PostgresLedgerStore:
         self._window_hours = window_hours
         self._ledger_id = ledger_id
         self._source = source
+        self._held: _HeldStep | None = None
+
+    @contextlib.contextmanager
+    def exclusive(self) -> Iterator[None]:
+        """Hold this ledger's serve lock from the lookup of a request to the commit of its rows.
+
+        Two hosts serve one ledger, each taking some writers' commands from the one consumer group, and a command
+        can be on both for a moment when one of them is presumed dead. The lock is the database's own, on the
+        connection that writes the rows: it goes with that connection, so a serve that lost it can write nothing."""
+        loop = asyncio.new_event_loop()
+        conn: Any = None
+        try:
+            with _unavailable_as_retry():
+                conn = loop.run_until_complete(self._connect(self._dsn))
+            held = _HeldStep(loop, conn)
+            held.run(held.begin(f"{SERVE_LOCK}:{self._ledger_id}"))
+            self._held = held
+            yield
+        finally:
+            self._held = None
+            if conn is not None:
+                # Closing the connection ends a transaction that landed nothing, and lets the lock go.
+                with contextlib.suppress(Exception):
+                    loop.run_until_complete(conn.close(timeout=CONNECT_TIMEOUT_S))
+            loop.close()
 
     async def _fetch(self, sql: str, *args: object) -> list[Any]:
         conn = await self._connect(self._dsn)
@@ -268,48 +339,58 @@ class PostgresLedgerStore:
         blocks = _blocks(rows)
         if len(blocks) != row_count or not blocks:
             raise ValueError(f"expected {row_count} rows, found {len(blocks)}")
-        return _run(self._append(request_id, blocks))
-
-    async def _append(self, request_id: UUID, blocks: list[str]) -> ModelBusAppend:
-        conn = await self._connect(self._dsn)
-        try:
-            async with conn.transaction():
-                await conn.execute(ADVISORY_LOCK, f"work-ledger:{self._ledger_id}")
-                head = await conn.fetchval(
-                    f"SELECT max(ledger_seq) FROM {self._rows} WHERE ledger_id = $1",
-                    self._ledger_id,
-                )
-                seq = int(head or 0)
-                now = datetime.now(UTC)
-                seqs: list[int] = []
-                for block in blocks:
-                    seq += 1
-                    result = fold_row(
-                        ModelWorkLedgerFoldRequest(
-                            raw_row=block,
-                            ledger_id=self._ledger_id,
-                            source=self._source,
-                            ledger_seq=seq,
-                        )
-                    )
-                    written = await persist_folded_row(
-                        conn,
-                        result,
-                        latest_row_types=self._latest_row_types,
-                        now=now,
-                    )
-                    if written == 0:
-                        raise RuntimeError(
-                            f"ledger_seq {seq} is already held: another writer appends to this ledger"
-                        )
-                    seqs.append(seq)
-        finally:
-            await conn.close()
+        held = self._held
+        if held is not None and held.open:
+            seqs = held.run(self._insert(held.conn, blocks))
+            held.run(held.commit())
+        else:
+            seqs = _run(self._append(blocks))
         return ModelBusAppend(
             request_id=request_id,
             rows="".join(block + "\n" for block in blocks),
             ledger_seqs=tuple(seqs),
         )
+
+    async def _append(self, blocks: list[str]) -> list[int]:
+        conn = await self._connect(self._dsn)
+        try:
+            async with conn.transaction():
+                return await self._insert(conn, blocks)
+        finally:
+            await conn.close()
+
+    async def _insert(self, conn: Any, blocks: list[str]) -> list[int]:
+        """Number and write the rows in the caller's transaction, under the ledger's write lock."""
+        await conn.execute(ADVISORY_LOCK, f"work-ledger:{self._ledger_id}")
+        head = await conn.fetchval(
+            f"SELECT max(ledger_seq) FROM {self._rows} WHERE ledger_id = $1",
+            self._ledger_id,
+        )
+        seq = int(head or 0)
+        now = datetime.now(UTC)
+        seqs: list[int] = []
+        for block in blocks:
+            seq += 1
+            result = fold_row(
+                ModelWorkLedgerFoldRequest(
+                    raw_row=block,
+                    ledger_id=self._ledger_id,
+                    source=self._source,
+                    ledger_seq=seq,
+                )
+            )
+            written = await persist_folded_row(
+                conn,
+                result,
+                latest_row_types=self._latest_row_types,
+                now=now,
+            )
+            if written == 0:
+                raise RuntimeError(
+                    f"ledger_seq {seq} is already held: another writer appends to this ledger"
+                )
+            seqs.append(seq)
+        return seqs
 
     def holds_cell(self, cell: str) -> bool:
         """True when one of the last ``REQUEST_LOOKUP_ROWS`` rows carries ``cell`` as a whole pipe cell."""
@@ -641,7 +722,10 @@ class ServeModeFollower:
         handover_wait_s: float = 240.0,
         environ: Mapping[str, str] | None = None,
         export_rows: ProtocolExportRows | None = None,
+        database_only: bool = False,
     ) -> None:
+        """``database_only`` is a serve with no ledger file: it starts on the database and has nowhere else to go."""
+        self._database_only = database_only
         self._handler = handler
         self._ledger_name = ledger_name
         self._ledger = ledger
@@ -692,7 +776,9 @@ class ServeModeFollower:
 
     def hold_if_exported(self) -> bool:
         """Fence the serve when the database already owns its ledger; called before it takes a command."""
-        if self._ledger is None or read_export_watermark(self._ledger) is None:
+        if not self._database_only and (
+            self._ledger is None or read_export_watermark(self._ledger) is None
+        ):
             return False
         self._handler.hold_for_bus()
         self._resuming = True
@@ -726,6 +812,8 @@ class ServeModeFollower:
         if self._resuming:
             # A rollback starts from the database too: it has to write the rows the file lacks.
             return self._resume(wanted.judge_window_hours)
+        if self._database_only:
+            return ""
         current = self._handler.mode
         if (
             wanted.append_mode is EnumLedgerAppendMode.BUS
@@ -796,6 +884,7 @@ class ServeModeFollower:
 __all__: list[str] = [
     "DB_ENV_FILE_ENV",
     "DB_URL_ENV",
+    "LEDGER_NAME",
     "SERVE_MODE_OVERLAY_ID",
     "PostgresLedgerStore",
     "ReducerBusJudge",
