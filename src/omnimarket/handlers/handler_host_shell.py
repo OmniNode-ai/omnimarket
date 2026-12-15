@@ -6,6 +6,7 @@ import shlex
 import subprocess
 import sys
 from collections.abc import Callable
+from datetime import UTC, datetime
 
 from omnimarket.handlers.handler_host_profile import (
     HandlerHostProfileCompute,
@@ -13,6 +14,7 @@ from omnimarket.handlers.handler_host_profile import (
 )
 from omnimarket.models.model_host_profile import (
     EnumGapActionKind,
+    ModelClaudeSession,
     ModelGapAction,
     ModelHostMeasurement,
     ModelHostProfile,
@@ -78,6 +80,17 @@ def measure_script(profile: ModelHostProfile) -> str:
             f'[ -z "$(git -C {oc} status --porcelain --untracked-files=no)" ] || printf "O\\tdirty\\n"; '
             f"else printf 'E\\t%s\\n' {q('overlay clone unreadable')}; fi"
         )
+    if profile.plugin_hooks_path is not None:
+        hooks = q(profile.resolve(profile.plugin_hooks_path))
+        # Running claude sessions (pid, start epoch) and the hooks file's mtime; both read-only.
+        lines.append(
+            "ps -eo pid=,lstart=,comm= | awk '$NF==\"claude\"{print $1}' | "
+            'while read -r p; do t=$(date -d "$(ps -o lstart= -p "$p")" +%s 2>/dev/null) '
+            '&& printf "S\\t%s\\t%s\\n" "$p" "$t"; done; true'
+        )
+        lines.append(
+            f'[ -f {hooks} ] && printf "H\\t%s\\n" "$(stat -c %Y {hooks})"; true'
+        )
     glob = q(profile.unit_prefix + "*")
     for scope in ("--user", "--system"):
         lines.append(
@@ -100,6 +113,8 @@ def parse_measurement(profile: ModelHostProfile, output: str) -> ModelHostMeasur
     overlay_measured = False
     overlay_behind = 0
     overlay_dirty = False
+    sessions: list[ModelClaudeSession] = []
+    hooks_changed: datetime | None = None
     for raw in output.splitlines():
         tag, _, rest = raw.partition("\t")
         if tag == "E":
@@ -119,6 +134,15 @@ def parse_measurement(profile: ModelHostProfile, output: str) -> ModelHostMeasur
             native_ids.append(rest.strip())
         elif tag == "U":
             units.append(rest)
+        elif tag == "S":
+            pid, _, epoch = rest.partition("\t")
+            sessions.append(
+                ModelClaudeSession(
+                    pid=int(pid), started_at=datetime.fromtimestamp(int(epoch), UTC)
+                )
+            )
+        elif tag == "H":
+            hooks_changed = datetime.fromtimestamp(int(rest), UTC)
         elif tag == "O":
             kind, _, count = rest.partition("\t")
             if kind == "behind":
@@ -139,6 +163,8 @@ def parse_measurement(profile: ModelHostProfile, output: str) -> ModelHostMeasur
         overlay_clone_measured=overlay_measured,
         overlay_clone_behind=overlay_behind,
         overlay_clone_dirty=overlay_dirty,
+        claude_sessions=tuple(sessions),
+        plugin_hooks_changed_at=hooks_changed,
     )
 
 
