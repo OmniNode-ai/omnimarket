@@ -260,3 +260,30 @@ def test_an_added_node_that_reads_no_overlay_needs_no_overlay_repo(
     assert code == 0, out.err
     assert "added=1 refused=0" in out.out
     assert "none fetched" in out.out
+
+
+def test_unset_clone_names_the_fetch_and_the_judged_pair_in_the_hook_output(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With no clone named the hook fetches one; its output says so: the URL fetched, the ref and commit judged, and the node judged."""
+    _unset_env(monkeypatch)
+    clone = _clone(tmp_path)
+    main_sha = _git(clone, "rev-parse", "HEAD")
+    code = main(_unset_args(_repo(tmp_path), "--overlays-url", clone.as_uri()))
+    out = capsys.readouterr().out
+    assert code == 1
+    assert f"overlay-pair-pre-push: fetched {clone.as_uri()} (depth 1)" in out
+    assert f"judged {NODE} against" in out
+    assert main_sha[:12] in out
+
+
+def test_a_named_clone_prints_no_fetch_line(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Control: a named clone is not fetched, so the output must not claim a fetch."""
+    monkeypatch.delenv("OVERLAYS_PAIR_PR", raising=False)
+    code = main(_args(_repo(tmp_path), _clone(tmp_path, on_main=True)))
+    out = capsys.readouterr().out
+    assert code == 0
+    assert "fetched" not in out
+    assert f"judged {NODE} against" in out
