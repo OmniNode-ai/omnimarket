@@ -21,6 +21,9 @@ from omnibase_core.enums import EnumNodeKind
 from omnibase_core.models.event_bus.model_event_headers import ModelEventHeaders
 from omnibase_core.models.events.model_event_envelope import ModelEventEnvelope
 from omnibase_core.protocols.event_bus import ProtocolEventEnvelope
+from omnibase_core.protocols.event_bus.protocol_event_bus_headers import (
+    ProtocolEventBusHeaders,
+)
 from omnibase_infra.enums import (
     EnumDispatchStatus,
     EnumInfraTransportType,
@@ -184,14 +187,17 @@ class DispatcherRoutingDecision(MixinAsyncCircuitBreaker):
                             json.dumps(output_envelope.model_dump(mode="json")).encode(
                                 "utf-8"
                             ),
-                            ModelEventHeaders(
-                                source="delegation-routing",
-                                event_type=topic,
-                                content_type="application/json",
-                                timestamp=datetime.now(UTC),
-                                correlation_id=correlation_id,
-                                destination=destination,
-                            ),  # type: ignore[arg-type]
+                            cast(
+                                ProtocolEventBusHeaders,
+                                ModelEventHeaders(
+                                    source="delegation-routing",
+                                    event_type=topic,
+                                    content_type="application/json",
+                                    timestamp=datetime.now(UTC),
+                                    correlation_id=correlation_id,
+                                    destination=destination,
+                                ),
+                            ),
                         )
                     logger.info(
                         "DispatcherRoutingDecision published %s to %s",

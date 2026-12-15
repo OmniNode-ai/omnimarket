@@ -8,13 +8,18 @@ The in-memory bus stands in for the broker; the reader is the one the cloud pull
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from typing import Literal, cast
 from uuid import NAMESPACE_DNS, uuid4, uuid5
 
 import pytest
 from omnibase_core.event_bus.event_bus_inmemory import EventBusInmemory
 from omnibase_core.models.events.model_event_envelope import ModelEventEnvelope
+from omnibase_core.protocols.event_bus.protocol_event_bus import ProtocolEventBus
 
-from omnimarket.handlers.bus_record_reader_inmemory import InmemoryBusRecordReader
+from omnimarket.handlers.bus_record_reader_inmemory import (
+    InmemoryBusRecordReader,
+    ProtocolEventHistory,
+)
 from omnimarket.nodes.node_delegation_orchestrator.contract_topics import (
     TOPIC_ID_INFERENCE_REQUEST,
 )
@@ -34,6 +39,7 @@ from omnimarket.nodes.node_gateway_batch_pull_effect.handlers.handler_gateway_ba
     addressed_to,
 )
 
+_TASK_TYPE: Literal["test"] = "test"
 _EPOCH = datetime(2000, 1, 1, tzinfo=UTC)
 
 
@@ -55,14 +61,14 @@ async def _route(model: str, served: dict[tuple[str, str], str]) -> EventBusInme
     handler = HandlerDelegationWorkflow()
     dispatcher = DispatcherRoutingDecision(
         handler,
-        event_bus=bus,  # type: ignore[arg-type]
+        event_bus=cast(ProtocolEventBus, bus),
         user_runtimes=_UserModelList(served),
     )
     cid = uuid4()
     handler.handle_delegation_request(
         ModelDelegationRequest(
             prompt="Write tests",
-            task_type="test",  # type: ignore[arg-type]
+            task_type=_TASK_TYPE,
             correlation_id=cid,
             emitted_at=datetime.now(UTC),
             tenant_id="tenant-a",
@@ -105,7 +111,7 @@ async def test_delegation_answered_by_own_machine_request_carries_destination() 
 async def test_pull_reader_returns_the_request_for_that_runtime_only() -> None:
     bus = await _route("my-local-model", {("tenant-a", "my-local-model"): "runtime-a"})
 
-    records = await InmemoryBusRecordReader(bus).read_since(  # type: ignore[arg-type]
+    records = await InmemoryBusRecordReader(cast(ProtocolEventHistory, bus)).read_since(
         TOPIC_ID_INFERENCE_REQUEST, _EPOCH
     )
 
@@ -118,7 +124,7 @@ async def test_a_model_off_the_users_list_carries_no_destination() -> None:
     bus = await _route("cloud-model", {("tenant-a", "my-local-model"): "runtime-a"})
 
     held = await bus.get_event_history(100, TOPIC_ID_INFERENCE_REQUEST)
-    records = await InmemoryBusRecordReader(bus).read_since(  # type: ignore[arg-type]
+    records = await InmemoryBusRecordReader(cast(ProtocolEventHistory, bus)).read_since(
         TOPIC_ID_INFERENCE_REQUEST, _EPOCH
     )
 
