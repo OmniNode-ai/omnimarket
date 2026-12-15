@@ -62,6 +62,7 @@ src/omnimarket/handlers/lab_fill_live_gate_cli.py 1
 src/omnimarket/handlers/lab_fill_ticket_source.py 2
 src/omnimarket/handlers/landing_canary_scheduled_tick.py 2
 src/omnimarket/handlers/lane_result_sweep_scheduled_tick.py 1
+src/omnimarket/handlers/lazy_kafka_bus_provider.py 1
 src/omnimarket/handlers/ledger_append_via_node.py 2
 src/omnimarket/handlers/ledger_rows_via_node.py 1
 src/omnimarket/handlers/model_catalog.py 1
@@ -765,7 +766,6 @@ src/omnimarket/nodes/node_gateway_command_door_effect/asgi.py 2
 src/omnimarket/nodes/node_gateway_command_door_effect/delegation_step.py 2
 src/omnimarket/nodes/node_gateway_command_door_effect/overlay.py 1
 src/omnimarket/nodes/node_gateway_workflow_terminal_effect/handlers/handler_gateway_workflow_terminal.py 5
-src/omnimarket/nodes/node_gateway_workflow_terminal_effect/handlers/publisher_dead_letter.py 1
 src/omnimarket/nodes/node_gateway_workflow_terminal_effect/handlers/wiring_overlay.py 2
 src/omnimarket/nodes/node_gateway_workflow_terminal_effect/models/model_gateway_terminal_applied.py 1
 src/omnimarket/nodes/node_generate_node_effect/handlers/handler_generate_node.py 2
@@ -792,7 +792,7 @@ src/omnimarket/nodes/node_github_schedule_observer_effect/handlers/git_schedule_
 src/omnimarket/nodes/node_github_schedule_observer_effect/handlers/handler_github_schedule_observer.py 7
 src/omnimarket/nodes/node_github_webhook_ingress_effect/handlers/handler_github_webhook_ingress.py 4
 src/omnimarket/nodes/node_github_webhook_ingress_effect/handlers/http_app.py 1
-src/omnimarket/nodes/node_github_webhook_ingress_effect/handlers/http_dependencies.py 2
+src/omnimarket/nodes/node_github_webhook_ingress_effect/handlers/http_dependencies.py 1
 src/omnimarket/nodes/node_github_webhook_ingress_effect/models/model_github_dev_merge_tag_observation.py 1
 src/omnimarket/nodes/node_goal_run_stop_compute/handlers/handler_goal_run_stop.py 3
 src/omnimarket/nodes/node_goal_verification_orchestrator/handlers/handler_goal_verification.py 23
@@ -895,6 +895,7 @@ src/omnimarket/nodes/node_host_installer_overlay_env_probe/handlers/handler_over
 src/omnimarket/nodes/node_host_installer_overlay_env_probe/node.py 3
 src/omnimarket/nodes/node_host_installer_overlay_env_probe/runtime_overlay_env_probe_tick.py 2
 src/omnimarket/nodes/node_host_installer_registry_units/handlers/handler_registry_units.py 4
+src/omnimarket/nodes/node_host_installer_registry_units/handlers/serve_front_unit.py 1
 src/omnimarket/nodes/node_host_installer_registry_units/runtime_registry_units_cli.py 1
 src/omnimarket/nodes/node_host_installer_serve_units/__main__.py 1
 src/omnimarket/nodes/node_host_installer_serve_units/handlers/handler_serve_units.py 2
@@ -2146,7 +2147,7 @@ src/omnimarket/nodes/node_whoami_read_effect/handlers/http_app.py 2
 src/omnimarket/nodes/node_wip_gate_reducer/handlers/handler_wip_gate.py 1
 src/omnimarket/nodes/node_work_intent_classify_effect/handlers/handler_work_intent_classify.py 2
 src/omnimarket/nodes/node_work_ledger_accepted_row_relay_effect/handlers/handler_work_ledger_accepted_row_relay.py 1
-src/omnimarket/nodes/node_work_ledger_append_effect/adapters/database_flip.py 3
+src/omnimarket/nodes/node_work_ledger_append_effect/adapters/database_flip.py 5
 src/omnimarket/nodes/node_work_ledger_append_effect/adapters/row_event_journal.py 1
 src/omnimarket/nodes/node_work_ledger_append_effect/handlers/handler_work_ledger_append_effect.py 12
 src/omnimarket/nodes/node_work_ledger_append_effect/handlers/handler_work_ledger_join_j5.py 7
@@ -2205,7 +2206,6 @@ src/omnimarket/nodes/node_workflow_contract_catalog_effect/handlers/overlay_cata
 src/omnimarket/nodes/node_workflow_gateway_effect/handlers/handler_tenant_key_register.py 2
 src/omnimarket/nodes/node_workflow_gateway_effect/handlers/http_app.py 5
 src/omnimarket/nodes/node_workflow_gateway_effect/handlers/http_dependencies.py 6
-src/omnimarket/nodes/node_workflow_gateway_effect/handlers/publisher_bus.py 1
 src/omnimarket/nodes/node_workflow_routing_scan_compute/__main__.py 1
 src/omnimarket/nodes/node_worktree_prune_temporal_effect/handlers/handler_prune_report.py 1
 src/omnimarket/nodes/node_worktree_prune_temporal_effect/runtime_worktree_prune.py 2
