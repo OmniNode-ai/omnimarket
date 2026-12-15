@@ -2,7 +2,10 @@
 # SPDX-License-Identifier: MIT
 """A change aimed at a frozen repository is finished there or ported to omnimarket."""
 
+from pathlib import Path
+
 import pytest
+import yaml
 
 from omnimarket.nodes.node_frozen_repo_change_verdict_compute import (
     NodeFrozenRepoChangeVerdictCompute,
@@ -104,3 +107,15 @@ def test_a_rename_is_not_an_added_file():
         [ModelChangedFile(path="b.py", status="renamed", added=0, deleted=0)]
     )
     assert result.verdict is EnumChangeVerdict.FINISH
+
+
+def test_the_contract_publishes_the_completed_event_on_its_declared_topic():
+    contract_path = (
+        Path(__file__).resolve().parents[3]
+        / "src/omnimarket/nodes/node_frozen_repo_change_verdict_compute/contract.yaml"
+    )
+    contract = yaml.safe_load(contract_path.read_text())
+    assert (
+        "onex.evt.omnimarket.frozen-repo-change-verdict-completed.v1"
+        in contract["event_bus"]["publish_topics"]
+    )
