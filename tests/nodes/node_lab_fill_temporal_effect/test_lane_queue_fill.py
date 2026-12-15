@@ -318,7 +318,8 @@ def _row(kind: str, lane: str, cells: str = "") -> dict[str, str]:
     return {
         "row_type": kind,
         "row_lane": lane,
-        "raw_row": f"2026-12-14T20:00:00Z | {kind} | lane={lane} | {cells}",
+        # Stamped now: the plan reads the real clock, and a CLAIM older than a lane's life holds no room.
+        "raw_row": f"{datetime.now(UTC):%Y-%m-%dT%H:%M:%SZ} | {kind} | lane={lane} | {cells}",
     }
 
 
@@ -385,6 +386,34 @@ def test_the_room_is_the_ceiling_less_the_remote_lanes_still_running(
     plan = lane_queue.ModelLaneQueuePlan.model_validate_json(capsys.readouterr().out)
     assert (plan.room, plan.already_claimed) == (1, ("q-a",))
     assert plan.take == ("q-b",)
+
+
+def test_a_remote_claim_older_than_a_lane_s_life_does_not_hold_room(
+    tmp_path: Path,
+) -> None:
+    """A lane that died before its runner wrote a TERMINAL held room for the whole lookback: 66 counted, 15 ran."""
+    cfg = fill.load_queue_config(str(tmp_path))["lane_rows"]
+    remote = cfg["remote_lane_cell"]
+    life = timedelta(seconds=int(cfg["running_life_seconds"]))
+    until = T0 + timedelta(hours=3)
+
+    def claim(lane: str, at: datetime) -> dict[str, str]:
+        stamp = at.strftime("%Y-%m-%dT%H:%M:%SZ")
+        return {
+            "row_type": "CLAIM",
+            "row_lane": lane,
+            "raw_row": f"{stamp} | CLAIM | lane={lane} | {remote}",
+        }
+
+    rows = [
+        claim("q-dead", until - life - timedelta(minutes=1)),
+        claim("q-live", until - life + timedelta(minutes=1)),
+    ]
+    environ = {cfg["command_env"]: _reader(tmp_path, rows, truncated=False)}
+    lanes = fill.lane_rows(cfg, until - timedelta(hours=1), until, environ)
+    assert lanes.claimed == {"q-dead", "q-live"}
+    assert lanes.running == {"q-live"}
+    assert life <= timedelta(seconds=int(cfg["window_seconds"])) * 3
 
 
 def test_a_placement_runs_in_its_own_scope_and_its_runner_stays_on_this_host(
