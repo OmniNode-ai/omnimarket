@@ -8,6 +8,7 @@ import logging
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -37,3 +38,26 @@ def log_delivery_duration(node: str, topic: str, outcome: str = "") -> Iterator[
             status,
             f" outcome={outcome}" if outcome else "",
         )
+
+
+class AcknowledgingDelivery:
+    """Delivery steps shared by the runtime projection writers (OMN-27557)."""
+
+    def acknowledge_before_delivery(
+        self, topic: str, data: dict[str, Any], meta: Any
+    ) -> bool:
+        """Whether this delivery is answered here, so no pool opens for it.
+
+        False by default. A writer overrides it for a delivery it would only
+        skip, so that the skip costs no connection.
+        """
+        return False
+
+    def deliver_acknowledging(
+        self, host: Any, topic: str, data: dict[str, Any], meta: Any
+    ) -> bool:
+        """Answer the delivery here when acknowledged, else deliver it timed."""
+        if self.acknowledge_before_delivery(topic, data, meta):
+            return True
+        with log_delivery_duration(type(self).__name__, topic):
+            return bool(host.deliver(topic, data, meta))

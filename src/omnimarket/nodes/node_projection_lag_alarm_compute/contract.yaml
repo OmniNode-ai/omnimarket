@@ -44,7 +44,9 @@ event_bus:
   publish_topics: []
 runtime_dispatch:
   external_trigger: Direct Python invocation by a scheduled effect that reads the group's lag.
-  callers: []
+  on_demand:
+    command: the scheduled effect that reads the group's lag builds HandlerProjectionLagAlarm in process and feeds it the readings and the declared bound
+    owner: OmniNode Platform Team
 descriptor:
   node_archetype: compute
   purity: pure
