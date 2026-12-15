@@ -48,6 +48,7 @@ handler:
   module: "omnimarket.nodes.node_closer_orphan_claim_compute.handlers.handler_closer_orphan_claim"
   class: "HandlerCloserOrphanClaim"
   input_model: "omnimarket.models.closer_orphan_claim.model_closer_orphan_claim.ModelCloserOrphanClaimRequest"
+  output_model: "omnimarket.models.closer_orphan_claim.model_closer_orphan_claim.ModelCloserOrphanClaimResult"
 handler_routing:
   routing_strategy: "operation_match"
   default_handler: "omnimarket.nodes.node_closer_orphan_claim_compute.handlers.handler_closer_orphan_claim:HandlerCloserOrphanClaim"
@@ -57,7 +58,13 @@ handler_routing:
         name: "HandlerCloserOrphanClaim"
         module: "omnimarket.nodes.node_closer_orphan_claim_compute.handlers.handler_closer_orphan_claim"
 runtime_dispatch:
-  external_trigger: true
+  addressable: false
+  invocation_mode: local
+  reason: Called in process by the morning tick through the node's own command line; no bus topic reaches it.
+  external_trigger: The morning tick calls the node in process through its own command line.
+  on_demand:
+    command: python -m omnimarket.nodes.node_closer_orphan_claim_compute, request JSON on stdin and one result JSON line on stdout
+    owner: OmniNode Platform Team
 terminal_event: onex.evt.omnimarket.closer-orphan-claim-judged.v1
 event_bus:
   subscribe_topics: []
@@ -66,11 +73,13 @@ runtime_profiles: []
 descriptor:
   node_archetype: compute
   purity: pure
+  runtime_profiles: []
   idempotent: true
   timeout_ms: 1000
 replay:
   deterministic: true
 metadata:
+  transport_type: local
   description: "Pure judge of a killed closer run's open CLAIM and the rows that close it."
   author: "OmniNode Team"
   license: "MIT"
