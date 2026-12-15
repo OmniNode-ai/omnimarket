@@ -33,6 +33,9 @@ import pytest
 from benchmarks.delegation_ladder import run_ladder as ladder
 from benchmarks.delegation_ladder.models import ModelTaskBundle
 from omnimarket.nodes.node_model_setup_effect.handlers import handler_model_setup
+from omnimarket.nodes.node_model_setup_effect.handlers.delegate_receipt import (
+    delegate_envelope,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -319,11 +322,89 @@ def test_ladder_run_id_on_a_json_line_after_the_envelope_is_ignored(
 
 def test_ladder_stdout_receipt_is_the_last_line_envelope_only() -> None:
     envelope = _envelope(str(uuid4()), str(uuid4()))
-    assert ladder._stdout_receipt("log\n" + envelope + "\n") is not None
+    assert delegate_envelope("log\n" + envelope + "\n") is not None
     # A JSON object the model printed first is not the receipt.
-    assert ladder._stdout_receipt('{"run_id": "x"}\n' + envelope + "\n") is not None
-    assert ladder._stdout_receipt(envelope + '\n{"run_id": "x"}\n') is None
-    assert ladder._stdout_receipt('{"run_id": "x"}\n') is None
+    assert delegate_envelope('{"run_id": "x"}\n' + envelope + "\n") is not None
+    assert delegate_envelope(envelope + '\n{"run_id": "x"}\n') is None
+    assert delegate_envelope('{"run_id": "x"}\n') is None
+
+
+@pytest.mark.parametrize(
+    "name", ["other_node", "ticket_pipeline", "", None, 7, ["delegate"]]
+)
+def test_a_json_line_of_another_skill_is_not_the_envelope(name: object) -> None:
+    envelope = json.loads(_envelope(str(uuid4()), str(uuid4())))
+    envelope["skill_name"] = name
+    assert delegate_envelope(json.dumps(envelope) + "\n") is None
+
+
+def test_the_timeout_envelope_says_delegate_and_is_the_envelope() -> None:
+    # ``_timeout_receipt`` in omnibase_infra's cli_delegate.py is the one envelope
+    # whose skill_name is "delegate".
+    envelope = json.loads(_envelope(str(uuid4()), str(uuid4())))
+    envelope.update(skill_name="delegate", status="failed", exit_code=1)
+    assert delegate_envelope(json.dumps(envelope) + "\n") == envelope
+
+
+# ---------------------------------------------------- a recorded, real receipt
+
+#: Copied unchanged from omnibase_infra
+#: ``tests/fixtures/delegation/omn18569/dispatched_envelope_carrier_receipt.json``: the
+#: exact object ``run_receipt_mode`` prints for a finished ``onex delegate`` run, whose
+#: skill_name is the node's name, not ``delegate``.
+_RECORDED = json.loads(
+    (
+        Path(__file__).resolve().parents[2]
+        / "fixtures"
+        / "delegate_receipts"
+        / "omnibase_infra_omn18569_dispatched_envelope_carrier_receipt.json"
+    ).read_text()
+)
+
+
+def _recorded_stdout() -> str:
+    """What ``--json`` prints: ``receipt.model_dump_json()``, one compact line."""
+    return json.dumps(_RECORDED, separators=(",", ":")) + "\n"
+
+
+def _write_recorded_receipt(state_root: Path) -> Path:
+    """``receipt.json`` as ``_write_local_run_files`` writes it: identity, route, envelope."""
+    path = state_root / "runs" / _RECORDED["run_id"] / "receipt.json"
+    path.parent.mkdir(parents=True)
+    path.write_text(
+        json.dumps(
+            {
+                "receipt_id": _RECORDED["correlation_id"],
+                "correlation_id": _RECORDED["correlation_id"],
+                "run_id": _RECORDED["run_id"],
+                "status": _RECORDED["status"],
+                "backend_id": "local-coder",
+                "receipt": _RECORDED,
+            }
+        )
+    )
+    return path
+
+
+def test_the_recorded_envelope_names_the_node_not_delegate() -> None:
+    assert _RECORDED["skill_name"] == "node_delegate_skill_orchestrator"
+
+
+def test_model_setup_accepts_a_recorded_real_receipt(state_root: Path) -> None:
+    _write_recorded_receipt(state_root)
+    receipt = handler_model_setup._receipt("", _recorded_stdout())
+    assert receipt["run_id"] == _RECORDED["run_id"]
+    assert receipt["status"] == "success"
+    assert receipt["backend_id"] == "local-coder"
+
+
+def test_the_ladder_accepts_a_recorded_real_receipt(tmp_path: Path) -> None:
+    path = _write_recorded_receipt(tmp_path)
+    got = ladder.parse_onex_stdout(_recorded_stdout(), tmp_path)
+    assert "failure_kind" not in got
+    assert got["receipt"] == str(path)
+    assert got["response"] == "2, 3, 5, 7, 11"
+    assert (got["input_tokens"], got["output_tokens"]) == (51, 788)
 
 
 def test_ladder_json_run_on_rung_passes_json_and_reads_the_verified_receipt(
