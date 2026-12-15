@@ -1026,9 +1026,6 @@ class HandlerCreateTicket:
         if request.dry_run:
             return result("dry_run", after=updated, added=added)
         self._assert_lane_actor("append_criteria")
-        # A client is closed after its call, so the write opens its own.
-        tracker = self._get_tracker()
-
         # The read helper closed its tracker; the write opens its own (OMN-27662).
         write_tracker = self._get_tracker()
 
