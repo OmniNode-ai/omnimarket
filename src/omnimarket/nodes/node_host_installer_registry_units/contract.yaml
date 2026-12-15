@@ -49,6 +49,9 @@ handler_routing:
 terminal_event: onex.evt.omnimarket.host-registry-unit-completed.v1
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.host-registry-unit-requested.v1
+  on_demand:
+    command: uv run onex node node_host_installer_registry_units --input <request.json>
+    owner: OmniNode Platform Team
 event_bus:
   subscribe_topics: [onex.cmd.omnimarket.host-registry-unit-requested.v1]
   # OMN-23991: the serve command topics, so boot provisioning creates them. `node_repo_state_query_effect` and

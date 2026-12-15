@@ -71,6 +71,17 @@ def _command_topics_only(subscribe: object) -> bool:
     return bool(topics) and all(COMMAND_TOPIC_MARK in str(topic) for topic in topics)
 
 
+def _externally_produced(contract: Mapping[str, Any], subscribe: object) -> bool:
+    """True when every subscribed topic is declared under ``externally_produced_topics``: a producer outside the node starts it."""
+    topics = subscribe if isinstance(subscribe, list) else []
+    produced = contract.get("externally_produced_topics")
+    declared = {
+        str(entry.get("topic") if isinstance(entry, Mapping) else entry)
+        for entry in (produced if isinstance(produced, list) else [])
+    }
+    return bool(topics) and all(str(topic) in declared for topic in topics)
+
+
 def _caller_problem(root: Path, node: str, path: str) -> str | None:
     """Why this caller path runs nothing, or None when it is a real caller."""
     relative = Path(path)
@@ -166,6 +177,7 @@ class HandlerTriggerDeclarationCheck:
                 _command_topics_only(subscribe)
                 and not _subscribes_to_tick(subscribe)
                 and not _has_schedule(contract)
+                and not _externally_produced(contract, subscribe)
             )
         )
 
