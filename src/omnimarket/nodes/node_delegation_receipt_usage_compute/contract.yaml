@@ -1,0 +1,69 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_delegation_receipt_usage_compute
+node_type: compute
+runtime_profiles: [main]
+contract_version: {major: 1, minor: 0, patch: 0}
+node_version: "1.0.0"
+description: >-
+  Delegation receipt usage (OMN-27692). Builds input, output, cache read and
+  cache write token fields with one total from a native Claude or Codex usage
+  block. A missing cache field is UNKNOWN, never 0; Codex cached input is a
+  subset of input and is not added twice. Ports the receipt-writing token
+  logic of the harness delegate script into omnimarket.
+input_model:
+  name: ModelDelegationReceiptUsageRequest
+  module: omnimarket.models.delegation.model_delegation_receipt_usage
+output_model:
+  name: ModelDelegationReceiptUsage
+  module: omnimarket.models.delegation.model_delegation_receipt_usage
+handler:
+  module: omnimarket.nodes.node_delegation_receipt_usage_compute.handlers.handler_delegation_receipt_usage
+  class: HandlerDelegationReceiptUsage
+  input_model: omnimarket.models.delegation.model_delegation_receipt_usage.ModelDelegationReceiptUsageRequest
+  output_model: omnimarket.models.delegation.model_delegation_receipt_usage.ModelDelegationReceiptUsage
+handler_routing:
+  routing_strategy: operation_match
+  default_handler: omnimarket.nodes.node_delegation_receipt_usage_compute.handlers.handler_delegation_receipt_usage:HandlerDelegationReceiptUsage
+  handlers:
+    - operation: build_receipt_usage
+      handler:
+        name: HandlerDelegationReceiptUsage
+        module: omnimarket.nodes.node_delegation_receipt_usage_compute.handlers.handler_delegation_receipt_usage
+descriptor:
+  node_archetype: compute
+  purity: pure
+  idempotent: true
+  timeout_ms: 500
+inputs:
+  engine: {type: str, required: true}
+  usage: {type: object, required: true}
+outputs:
+  engine: {type: str}
+  tokens_in: {type: object}
+  tokens_out: {type: object}
+  cache_read: {type: object}
+  cache_write: {type: object}
+  total_tokens: {type: object}
+terminal_event: onex.evt.omnimarket.delegation-receipt-usage-built.v1
+runtime_dispatch:
+  command_topic: onex.cmd.omnimarket.delegation-receipt-usage-requested.v1
+event_bus:
+  subscribe_topics:
+    - onex.cmd.omnimarket.delegation-receipt-usage-requested.v1
+  publish_topics:
+    - onex.evt.omnimarket.delegation-receipt-usage-built.v1
+externally_consumed_topics:
+  - onex.evt.omnimarket.delegation-receipt-usage-built.v1
+metadata:
+  transport_type: inmemory
+
+# The broker grants the node's two topics need (OMN-24005 coverage gate): the runtime login reads the request and
+# writes the answer.
+broker_acl_grants:
+  - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.delegation-receipt-usage-requested.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.delegation-receipt-usage-requested.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.delegation-receipt-usage-built.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.delegation-receipt-usage-built.v1, operation: DESCRIBE}

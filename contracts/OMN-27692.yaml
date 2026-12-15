@@ -1,0 +1,81 @@
+schema_version: "1.0.0"
+ticket_id: "OMN-27692"
+title: "Delegation run receipts carry input, output, cache read and cache write tokens as separate fields with a total"
+summary: "Adds node_delegation_receipt_usage_compute, which builds the four token fields and a total from a native usage block, and moves the one reader that added input and output to the total field. AC7 (dev-lane run after deploy) is not claimed here."
+delivers: ["AC1", "AC2", "AC3", "AC4", "AC5", "AC6"]
+is_seam_ticket: false
+interface_change: true
+interfaces_touched: ["public_api"]
+requirements:
+  - id: "req-omn27692-receipt-tokens"
+    statement: "A delegation receipt carries input, output, cache read and cache write tokens as separate fields with a total."
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: a delegation receipt built from a recorded Claude Code usage block with cache tokens (input_tokens 2, cache reads and cache writes summing to 19,084) carries tokens_in, tokens_out, cache_read and cache_write as separate fields and a total equal to their sum -- falsifier: uv run pytest tests -q -k delegation_receipt_cache_tokens in omnimarket, failing when the builder keeps only input_tokens"
+      - id: "AC2"
+        statement: "AC2: a recorded Codex usage block with cached_input_tokens is read as cache_read that is a subset of input, and the total never counts it twice -- falsifier: uv run pytest tests -q -k delegation_receipt_codex_cached_once in omnimarket, failing when the cached count is added to input"
+      - id: "AC3"
+        statement: "AC3: a usage block that lacks a cache field records that field as UNKNOWN and never as 0 -- falsifier: uv run pytest tests -q -k delegation_receipt_missing_cache_unknown in omnimarket, failing when a missing field is written as 0"
+      - id: "AC4"
+        statement: "AC4: every omnimarket reader of the harness delegation metrics takes the total from the new field, and none still adds input and output alone -- falsifier: uv run pytest tests -q -k delegation_token_total_readers in omnimarket, failing with one reader left on input plus output"
+      - id: "AC5"
+        statement: "AC5: a regression test built from the recorded usage block of the 2026-12-15 Claude Sonnet run (scrubbed fixture, path named in the PR) fails on the code before the change and passes on the fix -- falsifier: uv run pytest tests -q -k delegation_receipt_recorded_usage_block in omnimarket"
+      - id: "AC6"
+        statement: "AC6: the receipt writing that lives in harness_delegate.py is ported to an omnimarket node whose contract names its command topic, and the lane's TERMINAL gives that file and line -- falsifier: grep of the node's contract.yaml for the receipt command topic returns no line"
+evidence_requirements:
+  - kind: "tests"
+    description: "The receipt usage tests pass."
+    command: "uv run pytest tests/nodes/node_delegation_receipt_usage_compute/test_delegation_receipt_usage.py -q --no-cov"
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn27692-ac1"
+    description: "Binds AC1: the delegation_receipt_cache_tokens test passes at the head."
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_delegation_receipt_usage_compute/test_delegation_receipt_usage.py -k delegation_receipt_cache_tokens -q -n 0 --no-cov -p no:cacheprovider"
+        cwd: "."
+  - id: "dod-omn27692-ac2"
+    description: "Binds AC2: the delegation_receipt_codex_cached_once test passes at the head."
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_delegation_receipt_usage_compute/test_delegation_receipt_usage.py -k delegation_receipt_codex_cached_once -q -n 0 --no-cov -p no:cacheprovider"
+        cwd: "."
+  - id: "dod-omn27692-ac3"
+    description: "Binds AC3: the delegation_receipt_missing_cache_unknown test passes at the head."
+    source: "manual"
+    binds_ac: ["AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_delegation_receipt_usage_compute/test_delegation_receipt_usage.py -k delegation_receipt_missing_cache_unknown -q -n 0 --no-cov -p no:cacheprovider"
+        cwd: "."
+  - id: "dod-omn27692-ac4"
+    description: "Binds AC4: the delegation_token_total_readers test passes at the head."
+    source: "manual"
+    binds_ac: ["AC4"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_delegation_receipt_usage_compute/test_delegation_receipt_usage.py -k delegation_token_total_readers -q -n 0 --no-cov -p no:cacheprovider"
+        cwd: "."
+  - id: "dod-omn27692-ac5"
+    description: "Binds AC5: the delegation_receipt_recorded_usage_block test passes at the head."
+    source: "manual"
+    binds_ac: ["AC5"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_delegation_receipt_usage_compute/test_delegation_receipt_usage.py -k delegation_receipt_recorded_usage_block -q -n 0 --no-cov -p no:cacheprovider"
+        cwd: "."
+  - id: "dod-omn27692-ac6"
+    description: "Binds AC6: the delegation_receipt_node_names_command_topic test passes at the head."
+    source: "manual"
+    binds_ac: ["AC6"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_delegation_receipt_usage_compute/test_delegation_receipt_usage.py -k delegation_receipt_node_names_command_topic -q -n 0 --no-cov -p no:cacheprovider"
+        cwd: "."

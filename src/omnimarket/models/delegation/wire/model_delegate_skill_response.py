@@ -478,6 +478,8 @@ class ModelDelegateSkillResponseMetrics(BaseModel):
     input_tokens: int = Field(default=0, ge=0)
     output_tokens: int = Field(default=0, ge=0)
     total_tokens: int = Field(default=0, ge=0)
+    cache_read_tokens: int | None = Field(default=None, ge=0)
+    cache_write_tokens: int | None = Field(default=None, ge=0)
     tokens_to_compliance: int = Field(default=0, ge=0)
     compliance_attempts: int = Field(default=0, ge=0)
     cost_usd: float = Field(default=0.0, ge=0.0)
@@ -501,6 +503,19 @@ class ModelDelegateSkillResponseMetrics(BaseModel):
         ),
     )
     latency_ms: int = Field(default=0, ge=0)
+
+    @model_validator(mode="after")
+    def total_covers_the_reported_tokens(self) -> Self:
+        """OMN-27692: readers take total_tokens; a producer that sent none gets one.
+
+        An unset total is filled once, here, from input and output (a
+        producer with cache counts sends the total itself), so no reader adds input and output on its own.
+        """
+        if self.total_tokens == 0 and self.input_tokens + self.output_tokens:
+            object.__setattr__(
+                self, "total_tokens", self.input_tokens + self.output_tokens
+            )
+        return self
 
 
 class ModelDelegateSkillResponse(BaseModel):

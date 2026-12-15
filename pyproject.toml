@@ -667,6 +667,7 @@ node_delegation_output_materialize_effect = "omnimarket.nodes.node_delegation_ou
 node_delegation_quality_gate_reducer = "omnimarket.nodes.node_delegation_quality_gate_reducer"
 node_delegation_readiness_verdict_compute = "omnimarket.nodes.node_delegation_readiness_verdict_compute"
 node_delegation_readiness_verdict_effect = "omnimarket.nodes.node_delegation_readiness_verdict_effect"
+node_delegation_receipt_usage_compute = "omnimarket.nodes.node_delegation_receipt_usage_compute"
 node_delegation_receipt_verdict_compute = "omnimarket.nodes.node_delegation_receipt_verdict_compute"
 node_delegation_recombine_compute = "omnimarket.nodes.node_delegation_recombine_compute"
 node_delegation_replay_route_compute = "omnimarket.nodes.node_delegation_replay_route_compute"

@@ -1,0 +1,9 @@
+{
+  "_provenance": "Scrubbed usage block of the 2026-12-15 Claude Sonnet harness run. Recorded facts: input_tokens 2; cache reads plus cache writes sum to 19084. The split between the two and output_tokens are illustrative; the run's own values were not carried into this lane.",
+  "usage": {
+    "input_tokens": 2,
+    "output_tokens": 350,
+    "cache_read_input_tokens": 12000,
+    "cache_creation_input_tokens": 7084
+  }
+}
