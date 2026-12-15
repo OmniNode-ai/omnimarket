@@ -51,6 +51,9 @@ event_bus:
 
 runtime_dispatch:
   external_trigger: Direct Python invocation by the plugin tree installer before it places the probe lane.
+  on_demand:
+    command: the plugin tree installer builds HandlerInstallProbeSpec in process and calls handle with the repository and the commit of the tree under test before it places the probe lane
+    owner: OmniNode Platform Team
 metadata:
   ticket: OMN-25600
   transport_type: local
