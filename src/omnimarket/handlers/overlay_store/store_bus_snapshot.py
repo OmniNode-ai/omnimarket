@@ -154,8 +154,10 @@ class BusSnapshotOverlayStore:
             except (ValueError, KeyError, TypeError, UnicodeDecodeError):
                 self.malformed += 1
                 return
-            if self._tail_loaded_at is None or loaded_at > self._tail_loaded_at:
-                self._tail_loaded_at = loaded_at
+            # A time with no offset is taken as UTC, so the tail age never subtracts a naive time from an aware one.
+            tail = loaded_at if loaded_at.tzinfo else loaded_at.replace(tzinfo=UTC)
+            if self._tail_loaded_at is None or tail > self._tail_loaded_at:
+                self._tail_loaded_at = tail
             held = newest.get(overlay_id)
             if held is None or loaded_at >= datetime.fromisoformat(
                 str(held["loaded_at"])

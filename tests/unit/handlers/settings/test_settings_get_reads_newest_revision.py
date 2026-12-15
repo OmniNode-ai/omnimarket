@@ -310,3 +310,42 @@ async def test_a_topic_with_no_recent_record_is_read_to_the_bound_and_answers() 
     assert record is not None
     assert record["revision"] == 53
     assert 0.35 <= elapsed < 2.0
+
+
+class _NaiveTimeBus(_ReplayBus):
+    """A record whose loaded_at carries no offset (a review of this change asked what the tail age does with one)."""
+
+    async def subscribe(
+        self,
+        topic: str,
+        on_message: Callable[[Any], Any],
+        group_id: str,
+        **_extra: Any,
+    ) -> Callable[[], Any]:
+        naive = datetime.now(UTC).replace(tzinfo=None)
+        await on_message(_Message(_record(56, NEWEST_ROOTS, naive)))
+
+        async def stop() -> None:
+            return None
+
+        return stop
+
+
+@pytest.mark.asyncio
+async def test_a_record_time_with_no_offset_is_read_as_utc_for_the_tail_age() -> None:
+    store = BusSnapshotOverlayStore(
+        open_bus=_NaiveTimeBus,
+        topic="t",
+        group_prefix="g",
+        window_s=0.05,
+        idle_stop_s=0.05,
+        max_window_s=2.0,
+        tail_max_age_s=60.0,
+        group_deleter=_no_release,
+    )
+    started = asyncio.get_running_loop().time()
+    record = await store.read_current(RULE)
+    assert record is not None
+    assert record["revision"] == 56
+    # The recent record ends the read at the quiet spell, not at the bound.
+    assert asyncio.get_running_loop().time() - started < 1.0
