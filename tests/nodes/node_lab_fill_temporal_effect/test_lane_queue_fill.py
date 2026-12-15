@@ -506,9 +506,30 @@ def test_launch_step_waves_fit_the_activity_timeout(tmp_path: Path) -> None:
     """
     cfg = fill.load_queue_config(str(tmp_path))
     bounds = lane_queue.ModelLaneQueueBounds.model_validate(cfg["bounds"])
-    waves = -(-bounds.max_per_tick // bounds.max_parallel)
-    assert waves * int(cfg["place_timeout_seconds"]) <= int(
-        cfg["activity_timeout_seconds"]
+    assert bounds.shortfall_percent == 25
+    # A placement starting at the cutoff ends before the run does.
+    execution = schedule_execution_timeout(timedelta(seconds=cfg["interval_seconds"]))
+    assert int(cfg["place_timeout_seconds"]) < execution.total_seconds()
+    assert int(cfg["place_timeout_seconds"]) <= int(cfg["activity_timeout_seconds"])
+
+
+def test_a_line_whose_own_input_file_is_missing_does_not_stop_the_run() -> None:
+    """2026-12-15T22:20Z: one line's absent input file read as a host fault and 29 leased lines were not tried."""
+    said = (
+        "PLACEMENT lane=q-5wsessionenv status=prerequisite-unavailable host=none "
+        "reason=REMOTE-LANE-PREREQUISITE-REFUSED REMOTE-LANE-INPUT-MISSING /reports/host-setup-diff.md"
     )
-    # 2026-12-15 21:00Z: 6 lines a run left 75 to 98 lines waiting with 30 free places.
-    assert bounds.max_per_tick >= 10
+    verdict = judge("brief", "-", 2, said, attempts=0, max_attempts=3)
+    assert verdict.action == "refuse"
+    assert not verdict.stops_run
+    assert "REMOTE-LANE-INPUT-MISSING" in verdict.reason
+    # A tool the host itself lacks still stops the run.
+    host = judge(
+        "brief",
+        "-",
+        2,
+        "PLACEMENT lane=q-a status=prerequisite-unavailable host=none reason=REMOTE-LANE-PREREQUISITE-REFUSED uv",
+        attempts=0,
+        max_attempts=3,
+    )
+    assert host.stops_run
