@@ -55,6 +55,52 @@ def delegate_envelope(stdout: str) -> dict[str, object] | None:
     return None
 
 
+#: ``result_model`` of the receipt arm that wraps a run's terminal rather than being it.
+_SUMMARY_RESULT_MODEL = "ModelReceiptRuntimeSummary"
+
+#: The summary fields a run's terminal may ride in, in the order they are tried
+#: (``cli_delegate._TERMINAL_CARRIER_FIELDS``): the runtime's own record first, then
+#: the handler result, which is the same object in process and ``null`` when dispatched.
+_TERMINAL_CARRIER_FIELDS = ("terminal_payload", "handler_result")
+
+
+def _carried_terminal(carrier: object) -> dict[str, object] | None:
+    """The terminal one summary field holds, or ``None`` when it holds none.
+
+    A dispatched run records the event envelope that delivered the terminal (it
+    carries ``envelope_id``) and the terminal sits under ``payload``; an in-process
+    run records the terminal bare. ``envelope_id`` is what tells them apart, the same
+    test ``resolve_delegate_terminal`` makes in ``omnibase_infra``.
+    """
+    if not isinstance(carrier, dict):
+        return None
+    if "envelope_id" in carrier:
+        inner = carrier.get("payload")
+        return inner if isinstance(inner, dict) and inner else None
+    return carrier or None
+
+
+def delegate_terminal(envelope: dict[str, object]) -> dict[str, object] | None:
+    """The delegation terminal a ``--json`` envelope carries, or ``None``.
+
+    ``run_receipt_mode`` prints one of two arms. When the handler result exists
+    (an in-process success) ``result`` IS the terminal. Otherwise ``result`` is a
+    ``ModelReceiptRuntimeSummary`` and the terminal is in ``terminal_payload`` (an
+    event envelope when dispatched, bare in process) or in ``handler_result``. The
+    arm is read from the envelope's own ``result_model``, never guessed from keys.
+    """
+    result = envelope.get("result")
+    if not isinstance(result, dict):
+        return None
+    if _SUMMARY_RESULT_MODEL not in str(envelope.get("result_model") or ""):
+        return result or None
+    for name in _TERMINAL_CARRIER_FIELDS:
+        terminal = _carried_terminal(result.get(name))
+        if terminal is not None:
+            return terminal
+    return None
+
+
 @dataclass(frozen=True)
 class VerifiedReceipt:
     """The receipt of the run an envelope names, or why there is none."""
