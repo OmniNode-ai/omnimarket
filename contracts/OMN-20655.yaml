@@ -3,6 +3,7 @@ schema_version: "1.0.0"
 ticket_id: "OMN-20655"
 title: "The closeout sweep's ticket ranking runs in node_dod_closeout_sweep_compute, as overlay data"
 summary: "The ranking that picks which tickets the dod-closeout-sweep verifies moves into node_dod_closeout_sweep_compute as the scope_bundle kind plus a bundle command: ordered rank rules, the no-contract reserve, the caps and the eligible states are in the node's overlay.yaml, a ticket with a contract on a product default branch ranks before one without, and a ticket the verifier could not run for want of a contract reads 'no contract'. The sweep's bundle command switches to the node and the replaced code is deleted in the code's former repository in its own change."
+delivers: ["DoD7"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -29,6 +30,9 @@ requirements:
       - id: "DoD6"
         statement: |-
           DoD6: a binding refusal on a repository whose default branch is main names that repository's own branch (origin/main) in the open comment, and a refusal that carries no branch keeps the origin/dev wording -- falsifier: test_the_open_comment_names_the_branch_of_the_refused_checks_repository and test_failing_control_a_refusal_with_no_branch_keeps_the_dev_wording in tests/test_closeout_completion.py
+      - id: "DoD7"
+        statement: |-
+          DoD7: a dod-closeout-sweep run the driver ended (timeout, abandoned_background or failed) whose CLAIM is still open gets a FRICTION row and a TERMINAL row naming the run in failed_run=, judged by node_closer_orphan_claim_compute from the fire and the ledger rows; a closed claim, another run's claim, another lane's claim, a completed phase, another workflow and a fire id with no run key each yield no rows -- falsifier: uv run pytest tests/nodes/node_closer_orphan_claim_compute -q, which fails to collect at the merge base where the node does not exist
 evidence_requirements:
   - kind: "tests"
     description: "Golden-chain, error-chain, parity and failing-control tests for the scope ranking."
@@ -112,3 +116,11 @@ dod_evidence:
         check_value: "uv run pytest tests/test_closeout_completion.py -q -p no:randomly -k 'branch_of_the_refused or no_branch_keeps'"
         cwd: "${OMNI_HOME}/omnimarket"
     binds_ac: ["DoD6"]
+  - id: "dod-omn20655-orphan-claim-node"
+    description: "The orphan-CLAIM judge terminalizes a killed closer run's open CLAIM, leaves every other case without rows, and its rows fed back close the claim; the tests fail at the merge base, where the node does not exist."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_closer_orphan_claim_compute -q -p no:randomly"
+        cwd: "${OMNI_HOME}/omnimarket"
+    binds_ac: ["DoD7"]
