@@ -1344,6 +1344,15 @@ jobs:
       - name: Handler dispatch-entrypoint gate (OMN-14617 fan-out)
         run: PYTHONPATH=src uv run python -m omnimarket.validators.handler_dispatch_entrypoint src/omnimarket
 
+      # OMN-27602: omnibase_core's handler dependency injection check over the tracked source,
+      # at the tag the pre-commit hook 'handler-di-gate' pins; the baseline only shrinks.
+      # SYNC with pre-commit hook 'handler-di-gate'.
+      - name: Handler DI gate (OMN-27602)
+        run: |
+          git ls-files 'src/*.py' | xargs uv run --no-project --with 'omnibase-core @ git+https://github.com/OmniNode-ai/omnibase_core@dev-20261215093528-3d3e0889e3e6' \
+            python -m omnibase_core.nodes.node_handler_di_check_effect.runtime_handler_di_check \
+            --baseline .onex_ratchets/handler_di_baseline.txt
+
       # ======================================================================
       # BRANCH-SAFETY GATE (OMN-14768 / friction F-11 + F-12; F-12 flip: OMN-14773)
       # Folded into the `lint` job — which is in ci.yml's required "CI Summary"
