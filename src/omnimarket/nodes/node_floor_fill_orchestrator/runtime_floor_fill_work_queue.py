@@ -38,7 +38,7 @@ def _declared_value(declared: Mapping[str, str], name: str) -> str:
     return declared.get(name, "")
 
 
-def _live_store(declared: Mapping[str, str]) -> ProtocolFloorStateStore:
+def live_store(declared: Mapping[str, str]) -> ProtocolFloorStateStore:
     from omnimarket.nodes.node_floor_fill_orchestrator.container.container_live import (
         build_live_store,
     )
@@ -72,7 +72,7 @@ def main(
     sub.add_parser("pending")
     args = parser.parse_args(argv)
     try:
-        bound = store if store is not None else _live_store(declared or {})
+        bound = store if store is not None else live_store(declared or {})
         queue = HandlerFloorFillWorkQueue(
             store=bound,
             now=lambda: datetime.now(UTC),
