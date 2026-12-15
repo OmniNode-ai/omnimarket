@@ -104,7 +104,12 @@ def _terminal_receipt(response: str, *, gate_passed: bool) -> str:
         "quality_gate_passed": gate_passed,
         "attempts": [{"acceptance_decision": "accept", "tier": "local"}],
     }
-    return json.dumps({"result": {"terminal_payload": {"payload": payload}}})
+    return json.dumps(
+        {
+            "skill_name": "delegate",
+            "result": {"terminal_payload": {"payload": payload}},
+        }
+    )
 
 
 def test_local_path_reads_the_json_receipt_and_asks_for_it(
