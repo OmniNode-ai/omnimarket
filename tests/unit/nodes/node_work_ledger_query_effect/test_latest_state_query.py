@@ -223,7 +223,7 @@ def test_error_chain_lanes_and_tickets_together_are_refused() -> None:
     )
     assert result.status == "error"
     assert result.error is not None
-    assert "not both" in result.error
+    assert "not several" in result.error
 
 
 def test_error_chain_latest_fields_on_another_query_are_refused_by_the_request() -> (
