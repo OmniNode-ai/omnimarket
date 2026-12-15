@@ -4,9 +4,11 @@
 
 * delegate -> the sanctioned ``onex`` wrapper, ``onex delegate --prompt-file
               <file> --task-type code_generation --response-contract
-              <schema>`` with the caller's bus and locus flags, its lane and its ticket. Each
-              attempt is one delegation run with its own receipt under
-              ``<state root>/runs/<run id>/``, exactly as any other caller's.
+              <schema> --json`` with the caller's bus and locus flags, its lane and its
+              ticket. Each attempt is one delegation run with its own receipt under
+              ``<state root>/runs/<run id>/``, exactly as any other caller's. The run id
+              is read from the typed receipt envelope ``--json`` prints, and the receipt
+              on disk must name that run (OMN-27596).
 * workspace -> the git worktree named by the request, every path resolved and
               checked to stay inside it (a symlink cannot carry a read or a
               write out).
@@ -65,6 +67,8 @@ from omnimarket.nodes.node_delegated_code_edit_orchestrator import (
     parse_turn_reply,
 )
 from omnimarket.nodes.node_delegated_code_edit_orchestrator.handlers.pin_receipt import (
+    delegate_run,
+    delegate_terminal,
     pin_violation,
 )
 from omnimarket.nodes.node_delegation_rubric_check_compute.models import (
@@ -186,8 +190,7 @@ def _read_delegate_receipt(path: Path) -> _DelegateReceipt:
     except (OSError, ValueError, UnicodeError, RecursionError):
         return _DelegateReceipt()
     result = block(block(receipt.get("receipt")).get("result"))
-    # Deployed-lane metrics are in the payload; in-process metrics are in result.
-    terminal = block(block(result.get("terminal_payload")).get("payload", result))
+    terminal = delegate_terminal(result)
     metrics = block(terminal.get("metrics"))
     failures = [
         receipt.get("status") if receipt.get("status") != "success" else "",
@@ -624,6 +627,11 @@ class DelegatedCodeEditPorts:
             request.task_type,
             "--response-contract",
             json.dumps(response_contract, separators=(",", ":")),
+            # The default form prints the model's answer and no run id a program
+            # can read; --json prints the one typed receipt line this loop reads
+            # the run id from (OMN-27596). It stays ahead of the lane flags, so the
+            # in-process retry of a deployed-lane turn carries it too.
+            "--json",
         ]
         flags = (
             IN_PROCESS_DELEGATE_FLAGS if self._queue_demoted else self._delegate_flags
@@ -681,46 +689,45 @@ class DelegatedCodeEditPorts:
                 ),
                 "timed out",
             )
-        run_id = ""
-        for line in reversed(result.stdout.splitlines()):
-            try:
-                payload = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            if isinstance(payload, dict) and payload.get("run_id"):
-                run_id = str(payload["run_id"])
-                break
-        if not run_id:
-            match = re.search(r"runs/([0-9a-f-]{36})/receipt\.json", result.stderr)
-            run_id = match.group(1) if match else ""
-        text = ""
-        run_dir = self._state_root / "runs" / run_id
+        # A path is built only from an id that is a UUID, and the receipt in it
+        # must name this very run; an unverifiable run yields no text, no tokens
+        # and no run id, whatever else is on disk.
+        verified = delegate_run(result.stdout, result.stderr, self._state_root)
+        run_id, problem = verified.run_id, verified.problem
+        run_dir = self._state_root / "runs" / (run_id or "-")
         if self._pin is not None and (
-            result.returncode == 0 or (run_dir / "receipt.json").is_file()
+            result.returncode == 0
+            or (bool(run_id) and (run_dir / "receipt.json").is_file())
         ):
-            violation = (
-                pin_violation(run_dir / "receipt.json", self._pin)
-                if run_id
-                else "the delegate printed no run id to verify"
-            )
+            violation = problem or pin_violation(run_dir / "receipt.json", self._pin)
             if violation:
                 raise DelegatePinViolationError(
                     f"turn pinned to backend {self._pin.backend_id!r} on host "
                     f"{self._pin.host} was not served there: {violation} "
                     f"(delegate run {run_id or '?'})"
                 )
-        if run_id and (run_dir / "result.txt").is_file():
+        if problem:
+            # The problem leads and the stderr keeps the end of the text, where a
+            # long failure puts its cause.
+            reason = problem
+            if result.returncode != 0:
+                exited = (
+                    f"onex delegate exited {result.returncode}: "
+                    f"{result.stderr.rstrip()}"
+                )
+                reason = f"{problem}; {exited}" if run_id else exited
+            return ModelTurnReply(
+                run_id="", ok=False, invalid_reason=bound_error(reason)
+            ), ""
+        text = ""
+        if (run_dir / "result.txt").is_file():
             text = (run_dir / "result.txt").read_text()
-        receipt = (
-            _read_delegate_receipt(run_dir / "receipt.json")
-            if run_id
-            else _DelegateReceipt()
-        )
+        receipt = _read_delegate_receipt(run_dir / "receipt.json")
         if not text:
             reason = (
                 f"onex delegate exited {result.returncode}: {result.stderr.rstrip()}"
                 if result.returncode != 0
-                else f"onex delegate run {run_id or '?'} returned no result text"
+                else f"onex delegate run {run_id} returned no result text"
             )
             if receipt.failure:
                 reason += f" | receipt: {receipt.failure}"
