@@ -8,10 +8,11 @@ import errno
 import json
 import urllib.error
 from datetime import timedelta
+from email.message import Message
 from pathlib import Path
 
 import pytest
-from click.testing import CliRunner
+from click.testing import CliRunner, Result
 
 from omnimarket.nodes.node_agent_message_client_effect import (
     adapter_agent_hub_room,
@@ -72,9 +73,9 @@ def run_relay(
     *,
     passes: int,
     interval: str = "5",
-) -> tuple[object, list[float]]:
+) -> tuple[Result, list[float]]:
     sleeps: list[float] = []
-    monkeypatch.setattr(cli.time, "sleep", sleeps.append)
+    monkeypatch.setattr(f"{cli.__name__}.time.sleep", sleeps.append)
     monkeypatch.setattr(
         adapter_agent_hub_room, "AgentHubRoomHttp", lambda _url, _token: room
     )
@@ -111,11 +112,11 @@ def test_hub_unreachable_backoff_grows_to_a_cap_and_never_fails(
     result, sleeps = run_relay(
         monkeypatch, tmp_path, room, FakeAgentMessageNode(), passes=1
     )
-    assert result.exit_code == 0, result.output  # type: ignore[attr-defined]
+    assert result.exit_code == 0, result.output
     assert sleeps[:7] == [5, 10, 20, 40, 80, 160, 300]
     assert set(sleeps[6:]) == {BACKOFF_CAP_SECONDS}
     assert len(sleeps) == 12
-    assert "waiting: hub unreachable" in result.output  # type: ignore[attr-defined]
+    assert "waiting: hub unreachable" in result.output
 
 
 def test_hub_unreachable_backoff_covers_only_an_unreachable_hub() -> None:
@@ -123,7 +124,7 @@ def test_hub_unreachable_backoff_covers_only_an_unreachable_hub() -> None:
     assert hub_unreachable(ConnectionResetError())
     assert hub_unreachable(TimeoutError())
     assert not hub_unreachable(
-        urllib.error.HTTPError("http://127.0.0.1", 401, "no", {}, None)  # type: ignore[arg-type]
+        urllib.error.HTTPError("http://127.0.0.1", 401, "no", Message(), None)
     )
     assert not hub_unreachable(ValueError("x"))
     assert next_backoff(0, 5, 300) == 5
@@ -148,7 +149,7 @@ def test_hub_returns_after_backoff_resumes_from_the_cursor_without_loss_or_repea
     )
     node = FakeAgentMessageNode()
     result, sleeps = run_relay(monkeypatch, tmp_path, room, node, passes=2)
-    assert result.exit_code == 0, result.output  # type: ignore[attr-defined]
+    assert result.exit_code == 0, result.output
     assert sleeps[:3] == [5, 10, 20]
     assert len(node.topic) == 1
     assert node.topic[0].text.endswith("@onex-bus ping")
@@ -171,7 +172,7 @@ def test_recorded_unreachable_hub_no_longer_ends_with_exit_1(
         passes=1,
         interval=recorded["command"][recorded["command"].index("--interval") + 1],
     )
-    assert result.exit_code == 0, result.output  # type: ignore[attr-defined]
+    assert result.exit_code == 0, result.output
     assert len(sleeps) == refusals
     assert max(sleeps) == BACKOFF_CAP_SECONDS
 
@@ -187,5 +188,5 @@ def test_a_single_pass_still_reports_an_unreachable_hub_as_a_failure(
         passes=1,
         interval="0",
     )
-    assert result.exit_code != 0  # type: ignore[attr-defined]
+    assert result.exit_code != 0
     assert sleeps == []
