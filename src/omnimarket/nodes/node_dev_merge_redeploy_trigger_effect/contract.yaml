@@ -53,12 +53,23 @@ verify:
     class: "HandlerDevMergeRedeployVerify"
   input_model: "omnimarket.nodes.node_dev_merge_redeploy_trigger_effect.models.model_dev_merge_decision.ModelDevMergePending"
   output_model: "omnimarket.nodes.node_dev_merge_redeploy_trigger_effect.models.model_dev_merge_decision.ModelDevMergeVerdict"
+# The watcher feed (OMN-27597): the serve host reads the PR watcher's merges map and publishes one
+# pr-merged event per merge. It starts no build. Bound here so the contract names every handler the node ships.
+feed:
+  handler:
+    module: "omnimarket.nodes.node_dev_merge_redeploy_trigger_effect.handlers.handler_dev_merge_watcher_feed"
+    class: "HandlerDevMergeWatcherFeed"
+  input_model: "omnimarket.nodes.node_dev_merge_redeploy_trigger_effect.models.model_dev_merge_watcher_feed.ModelWatcherMergeFeedRequest"
+  output_model: "omnimarket.nodes.node_dev_merge_redeploy_trigger_effect.models.model_dev_merge_watcher_feed.ModelWatcherMergeFeedResult"
 descriptor:
   node_archetype: effect
   purity: effectful
   idempotent: true
   timeout_ms: 1800000
 runtime_dispatch:
+  on_demand:
+    command: python -m omnimarket.nodes.node_dev_merge_redeploy_trigger_effect serve
+    owner: OmniNode Platform Team
   subscribe_topic: "onex.evt.omnimarket.repo-merged.v1"
   start_command_topic: "onex.cmd.omnimarket.redeploy-start.v1"
   completed_topic: "onex.evt.omnimarket.redeploy-completed.v1"

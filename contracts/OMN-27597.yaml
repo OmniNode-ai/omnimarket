@@ -46,3 +46,13 @@ dod_evidence:
       - check_type: "command"
         check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-27597 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/dev_merge_redeploy -q --no-cov -p no:randomly"
         cwd: "."
+  - id: "dod-omn27597-feed-bound-trigger-declared"
+    description: >-
+      The node contract binds the watcher feed handler under `feed.handler` and declares `runtime_dispatch.on_demand`, so
+      the canonical file shape ratchet and the trigger declaration check accept the node that carries the AC1 feed.
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/contracts/test_dev_merge_feed_declares_trigger_and_binding_omn27597.py -q --no-cov -p no:randomly"
+        cwd: "."
