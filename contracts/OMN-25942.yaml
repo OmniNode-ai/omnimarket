@@ -33,3 +33,13 @@ dod_evidence:
     checks:
       - check_type: command
         check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-25942 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/ci/test_branch_deploy_receipt_check.py -q --no-cov -p no:randomly
+  - id: dod-omn25942-node-declarations-pass-ci-gates
+    description: The node declares an on-demand trigger and an experimental lifecycle, and its command line entry is a runtime module beside the contract, so the trigger declaration check and the node drift gate exit 0 on this tree. Both refuse the node as first pushed (no trigger declared; contract event_bus with no subscribe and publish topics).
+    source: manual
+    checks:
+      - check_type: command
+        check_value: uv run --frozen python -m omnimarket.nodes.node_trigger_declaration_check_effect --changed-since origin/dev
+        cwd: .
+      - check_type: command
+        check_value: uv run --frozen python scripts/validate_node_drift.py --check-all --check-orphan-nodes --strict
+        cwd: .

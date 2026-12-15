@@ -13,12 +13,14 @@ from pathlib import Path
 import pytest
 import yaml
 
-from omnimarket.nodes.node_branch_deploy_receipt_check_effect.__main__ import main
 from omnimarket.nodes.node_branch_deploy_receipt_check_effect.handlers.handler_branch_deploy_receipt_check import (
     HandlerBranchDeployReceiptCheck,
 )
 from omnimarket.nodes.node_branch_deploy_receipt_check_effect.models.model_branch_deploy_receipt_check import (
     ModelBranchDeployReceiptCheckRequest,
+)
+from omnimarket.nodes.node_branch_deploy_receipt_check_effect.runtime_branch_deploy_receipt_check import (
+    main,
 )
 from tests.ci.lint_jobs import lint_steps
 

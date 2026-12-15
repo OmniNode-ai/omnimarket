@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: MIT
 name: node_branch_deploy_receipt_check_effect
 node_type: effect
+lifecycle: experimental
 runtime_profiles:
 - effects
 contract_version:
@@ -58,3 +59,8 @@ outputs:
     type: list
 metadata:
   transport_type: inmemory
+runtime_dispatch:
+  external_trigger: "python -m omnimarket.nodes.node_branch_deploy_receipt_check_effect --head-sha <40 hex> --body-file <file> (runtime_branch_deploy_receipt_check.py), run by the lint-group-1 CI step and the branch-deploy-receipt-check pre-commit hook."
+  on_demand:
+    command: uv run python -m omnimarket.nodes.node_branch_deploy_receipt_check_effect --head-sha <40 hex> --body-file <file>
+    owner: OmniNode Platform Team
