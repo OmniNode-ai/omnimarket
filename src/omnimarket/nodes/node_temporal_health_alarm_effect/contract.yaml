@@ -129,3 +129,7 @@ worker:
       task_queue: onex-item-owner
       module: omnimarket.nodes.node_item_owner_dispatch_effect.runtime_item_owner_worker
       args: [worker, --target-host, "{address}", --namespace, "{namespace}", --omni-home, "{registry_root}"]
+    - name: floor-fill
+      task_queue: onex-floor-fill
+      module: omnimarket.nodes.node_floor_fill_temporal_workflow
+      args: [worker, --target-host, "{address}", --namespace, "{namespace}"]

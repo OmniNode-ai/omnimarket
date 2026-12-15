@@ -112,16 +112,38 @@ def test_the_runner_path_becomes_the_alarms_dispatch_command(tmp_path: Path) -> 
     assert options.dispatch_command == tuple(document["dispatch_command"])
 
 
-def test_control_without_the_runner_path_the_document_has_no_dispatch_command(
+MARKETPLACE_PLUGIN = ".claude/plugins/marketplaces/omninode-internal/plugins/omni"
+
+
+def test_without_a_runner_input_the_document_names_the_marketplace_runner(
     tmp_path: Path,
 ) -> None:
     result = _handler().handle(_request(tmp_path))
     assert result.exit_code == 0, result.stderr
     document = json.loads(result.config)
-    assert "dispatch_command" not in document
-    assert (
-        ModelSilentFailureAlarmOptions.model_validate(document).dispatch_command is None
+    runner = str(
+        tmp_path
+        / "home"
+        / MARKETPLACE_PLUGIN
+        / "skills/remote-lane/scripts/onex_remote_lane.py"
     )
+    assert document["dispatch_command"] == [
+        str(tmp_path / "appender/.venv/bin/python"),
+        runner,
+        "run",
+    ]
+    options = ModelSilentFailureAlarmOptions.model_validate(document)
+    assert options.dispatch_command == tuple(document["dispatch_command"])
+
+
+def test_the_unit_environment_names_the_plugin_root_the_lane_brief_check_reads(
+    tmp_path: Path,
+) -> None:
+    result = _handler().handle(_request(tmp_path))
+    assert result.exit_code == 0, result.stderr
+    expected = str(tmp_path / "home" / MARKETPLACE_PLUGIN)
+    assert "OMNI_PLUGIN_ROOT" in result.rendered
+    assert expected in result.rendered
 
 
 def test_the_shell_then_the_last_install_supply_the_runner_path(
@@ -137,12 +159,14 @@ def test_the_shell_then_the_last_install_supply_the_runner_path(
     assert json.loads(again.config)["dispatch_command"][1] == str(runner)
 
 
-def test_a_key_that_is_not_declared_optional_still_refuses_a_hole(
-    tmp_path: Path,
-) -> None:
+def test_dispatch_command_is_not_an_optional_key() -> None:
+    declared = load_units()[UNIT]["config_file"]
+    assert "dispatch_command" not in declared["optional_keys"]
+
+
+def test_an_install_that_cannot_name_a_runner_refuses(tmp_path: Path) -> None:
     units = copy.deepcopy(load_units())
-    optional = units[UNIT]["config_file"]["optional_keys"]
-    optional.remove("dispatch_command")
+    units[UNIT]["config_file"]["inputs"]["remote_lane_runner"].pop("default")
     result = HandlerRegistryUnits(run=_run, units=units).handle(_request(tmp_path))
     assert result.exit_code == 1
     assert "{remote_lane_runner}" in result.stderr
