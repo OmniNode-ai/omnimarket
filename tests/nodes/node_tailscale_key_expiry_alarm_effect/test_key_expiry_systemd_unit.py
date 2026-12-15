@@ -55,8 +55,12 @@ def test_key_expiry_unit_is_listed_as_systemd(
 
 
 def test_key_expiry_unit_dry_run_renders_service_and_six_hour_timer(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setattr(
+        "omnimarket.nodes.node_host_installer_registry_units.handlers.handler_registry_units.interpreter_present",
+        lambda path: path == "/usr/bin/python3.12",
+    )
     request = ModelRegistryUnitsRequest(
         unit=TWIN,
         home=str(tmp_path / "home"),
@@ -74,8 +78,13 @@ def test_key_expiry_unit_dry_run_renders_service_and_six_hour_timer(
 
 
 def test_key_expiry_unit_status_fails_loudly_when_the_timer_is_not_loaded(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setattr(
+        "omnimarket.nodes.node_host_installer_registry_units.handlers.handler_registry_units.interpreter_present",
+        lambda path: path == "/usr/bin/python3.12",
+    )
+
     def runner(argv: Sequence[str]) -> subprocess.CompletedProcess[str]:
         return subprocess.CompletedProcess(list(argv), 3, "inactive\n", "")
 
