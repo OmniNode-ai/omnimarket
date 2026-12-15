@@ -14,7 +14,9 @@ node_version: "1.0.0"
 description: >-
   The landing controller tick's duration bounds: the budget past which a tick refuses before it acts
   (LANDING_TICK_BUDGET_S, 720 s), the deadline at which a running tick ends itself (LANDING_TICK_DEADLINE_S, 1500 s),
-  and the target a tick should finish inside (LANDING_TICK_TARGET_S, 120 s). A finished tick's timing is judged against
+  the target a tick should finish inside (LANDING_TICK_TARGET_S, 120 s), and the wall-clock budget past which a tick
+  defers its heavy optional phases (pre_heal, escalation, release) to the next tick (LANDING_TICK_DEFER_AFTER_S, 300 s;
+  read, decide and merge always run). A finished tick's timing is judged against
   the target: its total, whether it was over, and its three slowest leaf phases, which the receipt carries and the
   TICK-SLOW line names. Pure: it reads the environment mapping it is given and writes nothing.
 input_model:
@@ -43,6 +45,10 @@ event_bus:
   publish_topics: []
 runtime_dispatch:
   external_trigger: "Direct Python invocation of the handler with phase timings and its duration target."
+  # The landing controller tick imports the handler directly; a person or a lane can run the same node from a request file.
+  on_demand:
+    command: uv run onex node node_landing_tick_bounds_compute --input <request.json> --output receipt
+    owner: OmniNode Platform Team
 descriptor:
   node_archetype: compute
   purity: pure

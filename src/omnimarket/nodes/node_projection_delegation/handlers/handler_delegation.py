@@ -32,6 +32,9 @@ from omnimarket.handlers.handler_projection_derived_write import (
     HandlerProjectionDerivedWrite,
 )
 from omnimarket.handlers.projection_dlq_source import route_malformed_with_source
+from omnimarket.models.boundary_failure_terminal import (
+    acknowledge_boundary_failure_terminal,
+)
 from omnimarket.models.delegation.quality_bar_evidence import (
     extract_quality_bar_evidence,
 )
@@ -127,7 +130,6 @@ from omnimarket.projection.envelope import (
     envelope_data_source,
     envelope_event_timestamp,
     envelope_tenant_identity,
-    is_boundary_failure_terminal,
     strip_runner_injected_keys,
 )
 from omnimarket.projection.models import ProjectionTableConfig
@@ -1895,16 +1897,12 @@ class DelegationProjectionRunner(CoalescingProjectionBase):
     async def _project_delegate_skill_terminal(
         self, data: dict[str, Any], meta: MessageMeta
     ) -> bool:
-        if is_boundary_failure_terminal(data):
+        if acknowledge_boundary_failure_terminal(
+            data, node="node_projection_delegation", fallback_id=meta.fallback_id
+        ):
             # OMN-18389: the runtime's answer to a command it refused before any
             # handler ran. It is not a delegation (no task_type, no tenant), so
             # it is neither projected nor malformed; the offset advances.
-            logger.info(
-                "OMN-18389: skipping boundary failure terminal "
-                "(correlation_id=%s, failure_code=%s): not a delegation terminal",
-                data.get("correlation_id", meta.fallback_id),
-                data.get("failure_code"),
-            )
             return True
         try:
             terminal = ModelDelegateSkillTerminalProjection.from_payload(data)

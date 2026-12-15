@@ -192,7 +192,8 @@ def unavailable_status(request, monkeypatch):
 async def test_docker_missing_says_so(
     unavailable_status, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """D3. Real stack status preserves the compose failure for the first page paint."""
+    """D3. Real stack status preserves the compose failure for the first page paint;
+    with Docker not installed the page says so on open (OMN-26689 AC2)."""
     monkeypatch.delenv("NO_COLOR", raising=False)
     monkeypatch.setenv("TERM", "xterm-256color")
     monkeypatch.setenv("COLORTERM", "truecolor")
@@ -213,26 +214,27 @@ async def test_docker_missing_says_so(
         await start(pilot)
         await command(pilot, "docker")
         await until(
-            pilot, lambda: "Docker isn't running," in screen_text(made), seconds=10.0
+            pilot, lambda: "Docker isn't installed," in screen_text(made), seconds=10.0
         )
         rows = screen_lines(made)
         y = next(
-            (y for y, row in enumerate(rows) if "Docker isn't running," in row), None
+            (y for y, row in enumerate(rows) if "Docker isn't installed," in row), None
         )
         assert y is not None, screen_text(made)
-        x = rows[y].index("Docker isn't running,")
+        x = rows[y].index("Docker isn't installed,")
         assert same_colour(screen_cells(made)[y][x].fg, token("onex-dark", "warning"))
         body = " ".join(
             text_in(made, panels(made)["Self-hosted stack"]).replace("│", "").split()
         )
-        assert "so start Docker (or get it at docker.com) and press s." in body
+        assert "so get it at docker.com and press s." in body
+        assert "Docker isn't running" not in body
         assert reason not in screen_text(made)
         await pilot.press("s")
         await until(
             pilot, lambda: ("stack", "start", "--json") in backend.calls, seconds=10.0
         )
         await settle(pilot, 16)
-        assert "Docker isn't running," in screen_text(made)
+        assert "Docker isn't installed," in screen_text(made)
     # The key ran `onex stack start`, and nothing started a stack (a worker's
     # pytest.fail would be swallowed, so the calls are recorded and read here).
     assert ("stack", "start", "--json") in backend.calls

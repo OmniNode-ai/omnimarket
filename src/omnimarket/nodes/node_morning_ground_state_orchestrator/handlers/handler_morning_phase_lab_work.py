@@ -14,8 +14,9 @@ of the receipt's output tail, held to the phase's typed model.
 from __future__ import annotations
 
 import asyncio
-import json
-from typing import cast
+from collections.abc import Callable
+from contextlib import AbstractAsyncContextManager
+from typing import Any
 from uuid import uuid5
 
 from omnibase_core.protocols.event_bus.protocol_event_bus_publisher import (
@@ -36,6 +37,11 @@ from ..models.model_morning_ground_state import (
 from ..models.model_morning_overlay import ModelMorningOverlay
 from ..protocols.protocol_morning_lab_work import ProtocolMorningLabWorkCaller
 from .handler_morning_phase_bus import HandlerMorningPhaseBus, decode_phase_result
+from .lab_work_lane_bus import (
+    LabWorkLaneBus,
+    MorningPhaseLabWorkError,
+    result_line,
+)
 
 #: The pool host must have the agent CLI and a logged-in session for it.
 AGENT_TOOLS = ("claude", "claude-login")
@@ -55,11 +61,7 @@ RESULT_INSTRUCTION = (
 )
 
 
-class MorningPhaseLabWorkError(RuntimeError):
-    """A phase could not run as lab work, or ran and returned no usable result."""
-
-
-class HandlerMorningPhaseLabWork(HandlerMorningPhaseBus):
+class HandlerMorningPhaseLabWork(LabWorkLaneBus, HandlerMorningPhaseBus):
     """A phase gateway that sends each phase as one lab work unit over the bus."""
 
     def __init__(
@@ -67,29 +69,14 @@ class HandlerMorningPhaseLabWork(HandlerMorningPhaseBus):
         event_bus: ProtocolEventBusPublisher | None = None,
         caller: ProtocolMorningLabWorkCaller | None = None,
         overlay: ModelMorningOverlay | None = None,
+        bus_opener: Callable[..., AbstractAsyncContextManager[Any]] | None = None,
+        caller_factory: Callable[[Any], ProtocolMorningLabWorkCaller] | None = None,
     ) -> None:
         super().__init__(event_bus, overlay=overlay)
         self._caller = caller
         self._started = False
         self._caller_lock = asyncio.Lock()
-
-    async def _ready_caller(self) -> ProtocolMorningLabWorkCaller:
-        async with self._caller_lock:
-            if self._caller is None:
-                if self._event_bus is None:
-                    raise ValueError(
-                        "morning ground-state requires the runtime event_bus"
-                    )
-                from omnimarket.delegated_test_loop.lab_run_bus import (
-                    ProtocolLabRunBus,
-                )
-                from omnimarket.lab_work.bus import LabWorkCaller
-
-                self._caller = LabWorkCaller(cast(ProtocolLabRunBus, self._event_bus))
-            if not self._started:
-                await self._caller.start()
-                self._started = True
-            return self._caller
+        self._init_lane_bus(bus_opener, caller_factory)
 
     async def run(
         self, run: ModelMorningGroundStateRequest, phase: ModelMorningPhaseRequest
@@ -100,7 +87,7 @@ class HandlerMorningPhaseLabWork(HandlerMorningPhaseBus):
                 f"{phase.label}: the run names no labWork target (repo and pushed "
                 "commit_sha the phase agent starts in); refusing before any unit"
             )
-        caller = await self._ready_caller()
+        caller = await self._ready_caller(target)
         await caller.collect(ADVERTISEMENT_WINDOW_SECONDS)
         placement = caller.place(
             need_tools=AGENT_TOOLS, only_host=target.only_host, repo=target.repo
@@ -136,14 +123,8 @@ class HandlerMorningPhaseLabWork(HandlerMorningPhaseBus):
                 f"{receipt.exit_code} log={receipt.host}:{receipt.log_path} "
                 f"{receipt.detail}".rstrip()
             )
-        for line in reversed(receipt.output_tail.splitlines()):
-            line = line.strip()
-            if not (line.startswith("{") or line == "null"):
-                continue
-            try:
-                json.loads(line)
-            except ValueError:
-                continue
+        line = result_line(receipt.output_tail)
+        if line is not None:
             return decode_phase_result(phase, line)
         raise MorningPhaseLabWorkError(
             f"{phase.label}: lab work unit {unit.work_unit_id} exited 0 with no JSON "
