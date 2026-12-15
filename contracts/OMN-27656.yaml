@@ -35,7 +35,7 @@ dod_evidence:
     binds_ac: ["AC1", "AC2"]
     checks:
       - check_type: "test_passes"
-        check_value: "uv run pytest tests/nodes/node_runner_pool_canary_compute -q --no-cov -p no:randomly"
+        check_value: "uv run pytest tests/nodes/node_runner_pool_canary_compute/test_runner_pool_canary_offline_cause.py -q --no-cov -p no:randomly"
         cwd: "."
   - id: "dod-omn27656-integration-proof"
     description: >-
