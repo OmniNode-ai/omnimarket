@@ -91,6 +91,8 @@ class ModelLaneReceipt(BaseModel):
     result_outcome: str = ""
     blocker: str = ""
     engine_rc: int | None = None
+    #: The pull request the TERMINAL names (``pr`` or ``handed-off`` cell), when it names one.
+    pr: str = ""
     #: Free text the error rules read: the blocker, else the row's closing text.
     error_text: str = ""
 
@@ -111,6 +113,12 @@ class ModelReceiptVerdict(BaseModel):
     class_key: str = ""
     rule_id: str = ""
     reasons: tuple[str, ...] = ()
+    #: The action the ledger already holds for this receipt (OMN-22965): successor-claim,
+    #: handed-off or ticket-done, with the lane and stamp of the row that shows it.
+    act: str = ""
+    cite: str = ""
+    #: A triage row stands for this receipt, written now or by an earlier sweep.
+    triaged: bool = False
 
 
 class ModelLaneResultSweepCommand(BaseModel):
@@ -133,6 +141,8 @@ class ModelLaneResultSweepResult(BaseModel):
     reasons: tuple[str, ...] = ()
     verdicts: tuple[ModelReceiptVerdict, ...] = ()
     rows_written: tuple[str, ...] = ()
+    #: Receipts that needed a triage row and got none because ``max_open_triage`` was reached.
+    triage_over: int = 0
     failure: str = ""
 
 

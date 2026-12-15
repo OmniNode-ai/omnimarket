@@ -43,6 +43,15 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_dod_closeout_sweep_compute/test_omn20521_unchanged_refusal_dod_closeout_sweep_compute.py -q -n 0 --no-cov -p no:cacheprovider -k "commented"
     cwd: .
+- id: dod-omn20521-bundle-command-records-refusals
+  description: 'AC1: the bundle command takes --refusals and records them in the examined memory, so the next run holds the refused tickets; the test fails at the merge base (unrecognized arguments: --refusals).'
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_dod_closeout_sweep_compute/test_omn20521_refusals_cli_dod_closeout_sweep_compute.py -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
 - id: dod-omn20521-integration-proof
   description: the closer node's focused tests, the read-failure tests included (366-run streak, deferred 3023, selected 0 reads as a read failure; they fail at the merge base, the result has no read_failure there), run on a lab host at the pushed head; hosted CI cannot reach the lab, so only the local Done gate runs this unbound check
   source: manual

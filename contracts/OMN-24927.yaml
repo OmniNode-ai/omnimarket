@@ -4,7 +4,6 @@ title: 'Temporal workflow 2: the floor fill runs on a Temporal schedule'
 summary: 'node_floor_fill_temporal_workflow: a Temporal Schedule every 15 minutes (one contract field, every_seconds) with overlap policy skip starts a workflow whose every step is one activity running a node command: read the pool through
   the fill node''s declared read, run the fill node once through its declared one-run command, read back each placed lane''s CLAIM within 10 minutes, and write an alarm row through the ledger CLI when
   free slots stay above 5 with 0 lanes placed for 2 runs in a row or when a placed lane never claims.'
-delivers: ["AC7"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -31,6 +30,11 @@ requirements:
     statement: 'AC7: placement is multi-host: the queue of work is read from the fill''s shared store, never a file on one machine, and one lease per work item lets exactly one of two racing placers send it -- falsifier: `uv run pytest -m unit src/omnimarket/nodes/node_floor_fill_orchestrator/tests/test_floor_fill_work_queue.py -k two_placers_racing`'
   - id: AC6
     statement: 'AC6: the draft pull request body carries a Lab: line and the lane handed off nothing -- falsifier: `onex scm pr-view <repo>#<n>` body read for the Lab: line'
+- id: req-omn24927-capacity-judges-by-pressure
+  statement: Lab host capacity is judged by measured CPU and I/O pressure when the reading carries it, and by load per core only when it does not.
+  acceptance:
+  - id: AC8
+    statement: 'AC8: with pressure low and load high a host is admitted, with pressure high it is refused, with pressure unread and load high it is refused, and with pressure unread and load low it is admitted -- falsifier: `uv run pytest -m unit tests/nodes/node_host_capacity_compute/test_pressure_judgement.py` fails when the judgement ignores pressure'
 evidence_requirements:
 - kind: tests
   description: The workflow tests against Temporal's time-skipping test server and the SDK's local dev server.
@@ -39,6 +43,7 @@ emergency_bypass:
   enabled: false
   justification: ''
   follow_up_ticket_id: ''
+delivers: [AC1, AC2, AC3, AC4, AC5, AC6, AC7, AC8]
 dod_evidence:
 - id: dod-omn24927-ac1
   description: a Temporal Schedule fires at the contract's interval (900 s; 300 s is tested too) with overlap policy skip and a run still in progress at the next fire is skipped, not queued
@@ -103,6 +108,22 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest -m unit tests/nodes/node_floor_fill_temporal_workflow/test_floor_fill_temporal_workflow.py -q --no-cov -p no:randomly -k 'alarm_no_claim or no_alarm_when_every_placed_lane_claims'
     cwd: .
+- id: dod-omn24927-capacity-judges-by-pressure
+  description: 'The lab host capacity judgement uses CPU and I/O pressure when the reading carries it and load per core only when it does not: pressure low with load high admits, pressure high refuses, pressure unread with load high refuses, pressure unread with load low admits; the advertisement producer reads /proc/pressure.'
+  source: manual
+  binds_ac:
+  - AC8
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest -m unit tests/nodes/node_host_capacity_compute/test_pressure_judgement.py -q --no-cov -p no:randomly
+    cwd: .
+- id: dod-omn24927-capacity-pressure-deploy-check
+  description: 'Deploy check: the pushed head carries the pressure reading the capacity node judges by, read from GitHub at the head and grepped for the field this change adds.'
+  source: manual
+  checks:
+  - check_type: command
+    check_value: bash -c 'gh api "repos/OmniNode-ai/omnimarket/contents/src/omnimarket/models/model_host_capacity.py?ref=$(git rev-parse HEAD)" --jq .content | base64 -d | grep -q cpu_psi_avg60'
+    cwd: .
 - id: dod-omn24927-integration-proof
   description: 'Hosted CI cannot reach the h051 Temporal server, so only the local Done gate runs this unbound check: on a lab host at the sha, the Schedule is described against the live Temporal server
     and its recent scheduled runs are listed with their run ids.'
@@ -110,7 +131,7 @@ dod_evidence:
   execution_scope: local_done_gate
   checks:
   - check_type: command
-    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-24927 --kind test -- sh -c 'uv run --frozen python -m omnimarket.nodes.node_floor_fill_temporal_workflow
+    check_value: env PYTHONDONTWRITEBYTECODE=1 uv run onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-24927 --kind test -- sh -c 'uv run --frozen python -m omnimarket.nodes.node_floor_fill_temporal_workflow
       schedule describe --target-host "$ONEX_TEMPORAL_TARGET"'
     cwd: .
 - id: dod-omn24927-deploy-check
@@ -119,7 +140,7 @@ dod_evidence:
   execution_scope: local_done_gate
   checks:
   - check_type: command
-    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-deploy-check-24927 --kind test -- sh -c 'uv run --frozen python -m omnimarket.nodes.node_floor_fill_temporal_workflow
+    check_value: env PYTHONDONTWRITEBYTECODE=1 uv run onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-deploy-check-24927 --kind test -- sh -c 'uv run --frozen python -m omnimarket.nodes.node_floor_fill_temporal_workflow
       schedule describe --target-host "$ONEX_TEMPORAL_TARGET" | python3 -c "import json,sys; d=json.load(sys.stdin); assert d[\"schedule_id\"]==\"onex-floor-fill\" and d[\"num_actions\"]>=1, d"'
     cwd: .
 - id: dod-omn24927-ac6-lab-line
