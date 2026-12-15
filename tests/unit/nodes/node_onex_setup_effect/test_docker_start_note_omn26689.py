@@ -163,3 +163,41 @@ async def test_a_failed_starts_cause_stays_under_rows_that_are_all_ready(
     async with app.run_test(size=(120, 40)) as pilot:
         await _start(pilot, app, runner)
         assert _flat(_CAUSE) in _page(app) + " " + _last(app), (_page(app), _last(app))
+
+
+async def test_the_last_start_panel_settles_when_docker_is_reopened_during_startup(
+    no_poll: None,
+) -> None:
+    runner = _AfterStart(_HALF)
+    app = _app(runner)
+    async with app.run_test(size=(120, 40)) as pilot:
+        await _start(pilot, app, runner)
+        assert _starting() in _page(app), _page(app)
+        await pilot.press("escape")
+        for _ in range(8):
+            await pilot.pause()
+        await _type(pilot, "/docker")
+        await pilot.press("enter")
+        assert await _until(pilot, lambda: "Starting" in _services(app))
+        runner.after = _RUNNING
+        app.screen._follow_docker()  # the reopened page's own poll, once
+        assert await _until(pilot, lambda: _services(app).count("Ready") == 2)
+        for _ in range(8):
+            await pilot.pause()
+        assert _starting() not in _page(app) + " " + _last(app), _last(app)
+
+
+async def test_the_starting_note_stays_while_another_service_read_is_starting(
+    no_poll: None,
+) -> None:
+    extra = (
+        '{"stack": [{"name": "postgres", "state": "running"},'
+        ' {"name": "redpanda", "state": "running"},'
+        ' {"name": "jaeger", "state": "starting"}]}'
+    )
+    runner = _AfterStart(extra)
+    app = _app(runner)
+    async with app.run_test(size=(120, 40)) as pilot:
+        await _start(pilot, app, runner)
+        assert "Starting" in _services(app), _services(app)
+        assert _starting() in _page(app), _page(app)

@@ -7667,19 +7667,23 @@ class DockerScreen(_TabbedScreen[None]):
         """Start's note says the stack is starting; once a read shows every
         service ready it is no longer true, so it goes (OMN-26689, the AC6 live
         run of 2026-12-15 showed it under two Ready rows)."""
+        app = cast(OnexTui, self.app)
         started = " ".join(tui_design().docker.started.split())
-        states = dict(self._services)
-        if (
-            " ".join(self._noted.split()) == started
-            and states
-            # Every service the design names: one missing from the read still
-            # shows as Stopped, so the stack is not up yet (review 2026-12-15).
-            and all(
-                states.get(name) == STATE_RUNNING for name in tui_design().docker.names
-            )
-        ):
-            cast(OnexTui, self.app).docker_start_settled = True
+        # The app's start note, not this page's: a page opened again during
+        # startup never showed it, but its Last start panel says it.
+        if not self._services or " ".join(app.docker_note.split()) != started:
+            return
+        # Every row the page draws: the design's services, one missing from the
+        # read as Stopped, and any other service read (review 2026-12-15).
+        states = dict.fromkeys(tui_design().docker.names, "exited")
+        states.update(self._services)
+        if not all(state == STATE_RUNNING for state in states.values()):
+            return
+        app.docker_start_settled = True
+        if " ".join(self._noted.split()) == started:
             self._note("")
+        else:
+            self._fold_last()
 
     #: Lines of the last start shown under the services; enter shows them all.
     _LAST_LINES = 8
