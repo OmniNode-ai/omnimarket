@@ -860,6 +860,9 @@ class HandlerRegistryUnits:
                 str(getattr(request, str(source["field"]), "")).strip()
                 or os.environ.get(str(source.get("env") or ""), "").strip()
                 or str(recorded.get(str(name)) or "")
+                or str(source.get("default") or "")
+                .replace("{home}", request.home)
+                .replace("{registry_root}", request.registry_root)
             )
             if value:
                 found[str(name)] = value

@@ -259,7 +259,9 @@ def test_a_refused_event_publish_does_not_silence_the_alarm() -> None:
     rig.handler.handle(_event(B1))
     result = rig.handler.handle(_event(B2))
     assert len(rig.sink.alarms) == 1
-    assert [r.reason for r in result.refused] == ["publish-failed (event): OSError"]
+    assert [r.reason for r in result.refused] == [
+        "publish-failed (event): OSError: topic not authorized"
+    ]
 
 
 def test_a_store_serving_no_overlay_loads_the_defaults_with_no_owner(
