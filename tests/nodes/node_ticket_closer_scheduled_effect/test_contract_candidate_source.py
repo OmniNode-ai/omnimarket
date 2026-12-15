@@ -19,6 +19,10 @@ from omnimarket.delegated_test_loop.lane_bus import LabRunBusError
 from omnimarket.handlers.ticket.ticket_cli import load_ticket_topics
 from omnimarket.models.closeout_scope_overlay import ModelCloseoutScopeOverlay
 from omnimarket.models.scm import ModelScmBusReceipt, ModelScmTerminal
+from omnimarket.models.ticket_closer.model_ticket_closer import (
+    EnumCloserAction,
+    ModelCloserTicketOutcome,
+)
 from omnimarket.models.ticket_write_io import ModelTicketWriteRequest
 from omnimarket.nodes.node_dod_closeout_sweep_compute.handlers.closer_contract_index import (
     InMemoryContractIndex,
@@ -531,12 +535,7 @@ def test_the_status_line_names_the_unread_repositories() -> None:
     assert line.endswith("unread=none unread_repositories=omnibase_core")
 
 
-def _held(ticket_id: str, reason: str) -> object:
-    from omnimarket.models.ticket_closer.model_ticket_closer import (
-        EnumCloserAction,
-        ModelCloserTicketOutcome,
-    )
-
+def _held(ticket_id: str, reason: str) -> ModelCloserTicketOutcome:
     return ModelCloserTicketOutcome(
         ticket_id=ticket_id, action=EnumCloserAction.HELD, reason=reason, unmet=()
     )
@@ -552,7 +551,7 @@ def test_the_status_line_groups_held_tickets_by_reason_class() -> None:
     )
     line = closer_status_line(
         candidates_read=True,
-        outcomes=outcomes,  # type: ignore[arg-type]
+        outcomes=outcomes,
         unread_reason="",
     )
     assert "held=3" in line
@@ -565,7 +564,7 @@ def test_the_status_line_lists_at_most_ten_held_ids_per_class() -> None:
     outcomes = tuple(_held(f"OMN-{n}", "r") for n in range(1, 13))
     line = closer_status_line(
         candidates_read=True,
-        outcomes=outcomes,  # type: ignore[arg-type]
+        outcomes=outcomes,
         unread_reason="",
     )
     ids = ",".join(f"OMN-{n}" for n in range(1, 11))
