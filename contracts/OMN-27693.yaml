@@ -31,7 +31,7 @@ dod_evidence:
     binds_ac: ["AC2"]
     checks:
       - check_type: "test_passes"
-        check_value: "uv run pytest tests -k lab_fill_settable_integration_rows -q -n 0 --no-cov -p no:cacheprovider"
+        check_value: "uv run pytest tests/nodes/node_lab_fill_effect/test_lab_fill_integration_rows_store_omn27693.py -k lab_fill_settable_integration_rows -q -n 0 --no-cov -p no:cacheprovider"
         cwd: "."
   - id: "dod-omn27693-integration-rows-source"
     description: "Binds AC3: the lab_fill_integration_rows_source tests pass at the head."
@@ -39,7 +39,7 @@ dod_evidence:
     binds_ac: ["AC3"]
     checks:
       - check_type: "test_passes"
-        check_value: "uv run pytest tests -k lab_fill_integration_rows_source -q -n 0 --no-cov -p no:cacheprovider"
+        check_value: "uv run pytest tests/nodes/node_lab_fill_effect/test_lab_fill_integration_rows_store_omn27693.py -k lab_fill_integration_rows_source -q -n 0 --no-cov -p no:cacheprovider"
         cwd: "."
   - id: "dod-omn27693-recorded-refusal"
     description: "Binds AC4: the lab_fill_recorded_refusal_integration_rows test passes at the head."
@@ -47,7 +47,7 @@ dod_evidence:
     binds_ac: ["AC4"]
     checks:
       - check_type: "test_passes"
-        check_value: "uv run pytest tests -k lab_fill_recorded_refusal_integration_rows -q -n 0 --no-cov -p no:cacheprovider"
+        check_value: "uv run pytest tests/nodes/node_lab_fill_effect/test_lab_fill_integration_rows_store_omn27693.py -k lab_fill_recorded_refusal_integration_rows -q -n 0 --no-cov -p no:cacheprovider"
         cwd: "."
   - id: "dod-omn27693-deploy-probe"
     description: "Deploy probe: the lab-fill tick at the checked-out commit carries load_lab_fill_overlay, which the merge base does not."
