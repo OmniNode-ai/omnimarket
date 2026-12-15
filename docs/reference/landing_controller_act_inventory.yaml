@@ -1,0 +1,325 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+title: Landing controller act inventory (OMN-23393 AC1, the post-decision half, for the OMN-27594 cutover)
+source: >-
+  the landing controller script (private) and the private landing nodes it calls, read from the tick's code after the
+  decision node answers: the perform step, the class, escalation, heal, sweep, release, lab and merge-pipeline steps,
+  and the lease revocations the tick performs before the decision. One row per action family, keyed by the kind the
+  controller writes to its decision log; `recorded_kinds` lists the logged kinds a row covers when they differ.
+companion_of: docs/reference/landing_controller_inventory.yaml
+recorded: tests/fixtures/landing_act_inventory/recorded_ticks.json
+statuses:
+  ported: an omnimarket node performs it and the landing pass workflow can run it as an act step
+  partial: an omnimarket node performs part of it; the gap names what is missing
+  private_to_move: a private node performs it today; it moves into omnimarket
+  to_build: no node performs it; the gap names the node to build
+effects:
+  github_write: a write to GitHub (merge, enqueue, update branch, rerun, close, comment, retarget, cancel)
+  worker_process: starts, probes, kills or reaps a detached worker process on a pool host
+  ledger_write: appends a row to the work ledger (MSG, FRICTION, or a CLAIM or TERMINAL relay)
+  bus_publish: publishes an event on the bus
+  linear_read: reads a ticket's criteria before acting
+  local_state: writes the controller's own state, sidecar memory, lease or worker files
+counts:
+  families: 41
+  ported: 1
+  partial: 9
+  private_to_move: 6
+  to_build: 25
+rows:
+- kind: merge
+  controller_step: perform (merge branch), pipeline_merges, clean green merge
+  effect: github_write
+  recorded: 2032
+  status: partial
+  nodes: [node_pr_landing_github_effect, node_pr_landing_strict_plan_compute]
+  gap: >-
+    the effect arms auto-merge or enqueues at the head; the controller merges at the head directly and first applies the
+    memoized merge refusal, the lab-line hold, the criteria hold and the strict-base deferral, which no node does
+- kind: update_branch
+  controller_step: perform (update_branch branch, strict-base slot, deferred update release), pipeline_merges
+  effect: github_write
+  recorded: 2162
+  status: partial
+  nodes: [node_pr_landing_github_effect, node_pr_landing_strict_plan_compute]
+  gap: the strict plan exists; the strict-slot record the next tick reads and the release of deferred updates do not
+- kind: rerun
+  controller_step: perform (rerun and eligibility_rerun branches; a rerun becomes update_branch when a worker pushed to the head)
+  effect: github_write
+  recorded: 0
+  status: partial
+  nodes: [node_pr_landing_github_effect, node_pr_landing_rerun_request_compute]
+  gap: the fix-push turn is not in a node
+- kind: stale_rerun
+  controller_step: class_actions (stale CI Summary reruns and refreshes)
+  effect: github_write
+  recorded: 52
+  status: partial
+  nodes: [node_pr_landing_class_plan_compute, node_pr_landing_github_effect]
+  gap: the plan exists; the refresh write (a re-run of the summary job alone) is not an effect operation
+- kind: stale_copy_rerun
+  controller_step: class_actions (copy reruns)
+  effect: github_write
+  recorded: 7
+  status: partial
+  nodes: [node_pr_landing_class_plan_compute, node_pr_landing_github_effect]
+  gap: the plan exists; a copy rerun names a check-run copy the effect cannot address
+- kind: cancelled_rerun
+  controller_step: class_actions (a cancelled producer is rerun)
+  effect: github_write
+  recorded: 1
+  status: to_build
+  nodes: [node_pr_landing_class_plan_compute]
+  gap: no effect operation reruns a cancelled run
+- kind: retarget
+  controller_step: class_actions (retarget and the author comment)
+  effect: github_write
+  recorded: 1
+  status: to_build
+  nodes: [node_pr_landing_class_plan_compute]
+  gap: the GitHub landing effect has no retarget and no comment operation
+- kind: cascade_rerun
+  controller_step: cascade_reruns (a companion's dependents rerun once it lands)
+  effect: github_write
+  recorded: 0
+  status: to_build
+  nodes: []
+  gap: the decision names the companion; the cascade is the controller's
+- kind: superseded_run_cancel
+  controller_step: superseded_sweep_tick (the cancel of superseded CI runs)
+  effect: github_write
+  recorded: 817
+  status: ported
+  nodes: [node_superseded_run_cancel_effect]
+  gap: ''
+- kind: superseded_run_sweep
+  controller_step: superseded_sweep_tick (one detached sweep per repository a tick, under a budget)
+  effect: worker_process
+  recorded: 11
+  status: partial
+  nodes: [node_superseded_run_cancel_effect]
+  gap: the cancel is a node; starting the sweeps under a budget and reading their liveness is the controller's
+- kind: queue_jump
+  controller_step: cause_fix_queue_jumps (a declared cause fix moves to the head of its merge queue)
+  effect: github_write
+  recorded: 0
+  status: partial
+  nodes: [node_pr_landing_github_effect]
+  gap: disarm and enqueue exist; choosing the jump (declared fixes against the queue) does not
+- kind: red_base_dequeue
+  controller_step: red_base_dequeues (peers leave a queue whose base is red)
+  effect: github_write
+  recorded: 0
+  status: to_build
+  nodes: []
+  gap: the red-base gate clock and the dequeue choice are private
+- kind: close_superseded
+  controller_step: close_superseded (a worker's superseded verdict closes the PR with a comment)
+  effect: github_write
+  recorded: 3
+  status: to_build
+  nodes: []
+  gap: the GitHub landing effect has no close operation
+- kind: companion_rebuild
+  controller_step: perform (companion_rebuild branch, the producer's rebuild request)
+  effect: local_state
+  recorded: 0
+  status: to_build
+  nodes: []
+  gap: the producer request and its acknowledgement file are the controller's
+- kind: companion_close
+  controller_step: perform (companion_close branch)
+  effect: github_write
+  recorded: 0
+  status: to_build
+  nodes: []
+  gap: no close operation
+- kind: dispatch_worker
+  controller_step: perform (dispatch_worker branch), spawn_worker, _spawn_lease, the placement and worker-run modules
+  effect: worker_process
+  recorded: 722
+  status: to_build
+  nodes: [node_landing_worker_engine_compute, node_lease_receipt_reducer]
+  gap: >-
+    the engine choice and a lease table exist; the lease file, the worktree, the brief and the detached worker start on
+    a pool host do not (node_pr_landing_worker_lease_effect in the function inventory)
+- kind: kill_worker
+  controller_step: perform (kill_worker branch, the kill sequence over the host process table)
+  effect: worker_process
+  recorded: 26
+  status: to_build
+  nodes: []
+  gap: the kill reads the process table of the host that started the worker; no node does
+- kind: kill_stray
+  controller_step: release step (a tagged process no lease names is killed)
+  effect: worker_process
+  recorded: 0
+  status: to_build
+  nodes: []
+  gap: as kill_worker
+- kind: discard_result
+  controller_step: perform (discard_result branch)
+  effect: local_state
+  recorded: 192
+  status: to_build
+  nodes: []
+  gap: the worker result files live in the controller's state directory
+- kind: release
+  controller_step: release step (engine limit note, worktree release, cost row, cause TERMINAL relay)
+  effect: local_state
+  recorded: 1025
+  status: to_build
+  nodes: []
+  gap: a released lease's worktree, cost row and relay are the controller's
+- kind: lease_revoke
+  controller_step: >-
+    revoke_limit_exits, revoke_push_failures, retire_judge_reviews, revoke_out_of_scope, revoke_no_attempt_results,
+    record_worker_no_results, revoke_no_result_exits, revoke_moved_head_timeouts (before the decision)
+  effect: local_state
+  recorded: 0
+  status: to_build
+  nodes: [node_lease_receipt_reducer]
+  gap: the revocations read worker files and the process table and are written as revoked lease ids, not as outcome rows
+- kind: contract_heal
+  controller_step: contract_heals (a product PR whose only conflicts are its ticket contracts is union-healed)
+  effect: github_write
+  recorded: 287
+  status: private_to_move
+  nodes: []
+  gap: the private contract heal node pushes to the PR branch
+- kind: window_heal
+  controller_step: window_heals
+  effect: github_write
+  recorded: 0
+  status: to_build
+  nodes: []
+  gap: node_pr_landing_heal_effect in the function inventory
+- kind: merge_conflict_heal
+  controller_step: merge_conflict_heals (a sibling's merge this tick left conflicts)
+  effect: github_write
+  recorded: 0
+  status: to_build
+  nodes: []
+  gap: as window_heal
+- kind: autobind_redrive
+  controller_step: autobind_redrives (a PR a batch window declined is re-driven once the window merged or closed)
+  effect: github_write
+  recorded: 0
+  status: to_build
+  nodes: []
+  gap: as window_heal
+- kind: escalation_decide
+  controller_step: escalation_actions (a decide worker for a head whose worker budget is spent)
+  effect: worker_process
+  recorded: 151
+  status: private_to_move
+  nodes: []
+  gap: the private blocked-head node plans it; the start is dispatch_worker's
+- kind: escalation_triage
+  controller_step: escalation_actions (a triage worker)
+  effect: worker_process
+  recorded: 145
+  status: private_to_move
+  nodes: []
+  gap: as escalation_decide
+- kind: escalation_conflict
+  controller_step: escalation_actions (a conflict worker)
+  effect: worker_process
+  recorded: 14
+  status: private_to_move
+  nodes: []
+  gap: as escalation_decide
+- kind: escalation_superseded
+  controller_step: escalation_actions, superseded_close (a superseded head is closed or moved)
+  effect: github_write
+  recorded: 215
+  status: to_build
+  nodes: []
+  gap: no close operation; node_pr_landing_escalation_plan_compute in the function inventory
+- kind: escalation_lane_requested
+  controller_step: escalation_actions (a lane is asked of the orchestrator)
+  effect: ledger_write
+  recorded: 19
+  status: to_build
+  nodes: []
+  gap: the MSG to the orchestrator lane is written by the controller
+- kind: escalation_gate_reported
+  controller_step: escalation_actions (a gate reported to the operator)
+  effect: ledger_write
+  recorded: 3
+  status: to_build
+  nodes: []
+  gap: as escalation_lane_requested
+- kind: escalation_author_notified
+  controller_step: escalation_actions (the author comment)
+  effect: github_write
+  recorded: 7
+  status: to_build
+  nodes: []
+  gap: no comment operation
+- kind: escalate_operator
+  controller_step: perform (escalate_operator receipt), reconcile_evidence, deliver_park
+  effect: ledger_write
+  recorded: 0
+  status: to_build
+  nodes: []
+  gap: the park evidence file and its delivery are the controller's
+- kind: criteria_drift
+  recorded_kinds: [criteria_drift_inherited, criteria_drift_undelivered]
+  controller_step: perform (the criteria hold read before a merge, inherited and undelivered criteria)
+  effect: linear_read
+  recorded: 12
+  status: to_build
+  nodes: []
+  gap: the criteria read that gates a merge is the controller's
+- kind: judge_touch
+  recorded_kinds: [judge_touch, judge_friction]
+  controller_step: judge_touches_read, judge_touch_notes
+  effect: ledger_write
+  recorded: 91
+  status: to_build
+  nodes: []
+  gap: the judge touch and its friction row are written by the controller
+- kind: lab_spawn
+  recorded_kinds: [lab_spawn, lab_release]
+  controller_step: lab_step (the per-repository lab prover is reaped and spawned)
+  effect: worker_process
+  recorded: 51
+  status: partial
+  nodes: [node_lab_proof_record_compute, node_lab_proof_judge_compute]
+  gap: the proof record and judge exist; the prover start and reap are the controller's
+- kind: green_requeue
+  controller_step: green requeue (a green head the queue dropped is re-admitted)
+  effect: local_state
+  recorded: 7
+  status: private_to_move
+  nodes: []
+  gap: the private green requeue node answers the rows; the re-enqueue is merge's
+- kind: hostile_report
+  controller_step: hostile report (once per head, the reviewer's verdict reported)
+  effect: ledger_write
+  recorded: 0
+  status: private_to_move
+  nodes: []
+  gap: the private hostile review, verdict and report nodes
+- kind: parent_msg
+  controller_step: tell_parents (a handed-off PR's parent lane hears of each deferral, once per PR, head and gate)
+  effect: ledger_write
+  recorded: 0
+  status: to_build
+  nodes: []
+  gap: the MSG is written by the controller
+- kind: merge_event
+  controller_step: publish_merge_event (the clone-refresh merge event, started detached)
+  effect: bus_publish
+  recorded: 0
+  status: to_build
+  nodes: []
+  gap: the controller starts the watcher's publisher with source controller; a landing pass names no actor of its own
+- kind: tick_state
+  controller_step: the write-ahead state, sidecar memory, strict-slot record, decision log and tick receipt
+  effect: local_state
+  recorded: 0
+  status: partial
+  nodes: [node_pr_landing_bus_tick_effect]
+  gap: the bus tick records the node state on the bus; the sidecar memories (about 30 keys) the next tick reads are not
