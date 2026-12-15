@@ -1535,16 +1535,26 @@ class HandlerRegistryUnits:
             staged.write_text(body, encoding="utf-8")
             staged.chmod(0o644)
             staged.replace(path)
-        steps = [
-            [*systemctl, "daemon-reload"],
-            [*systemctl, "enable", f"{label}.timer"],
-            [*systemctl, "restart", f"{label}.timer"],
-        ]
+        steps = [[*systemctl, "daemon-reload"]]
+        # A held unit whose timer is stopped stays stopped: its files are current, its timer is neither enabled nor started.
+        held = (
+            request.held
+            and self.run([*systemctl, "is-active", f"{label}.timer"]).returncode != 0
+        )
+        if not held:
+            steps += [
+                [*systemctl, "enable", f"{label}.timer"],
+                [*systemctl, "restart", f"{label}.timer"],
+            ]
         # A changed unit file does not reach a process that already runs, and a timer start does not touch an active
         # service: a long-running unit is restarted here, when its text changed or it is not active.
-        if self.service_type(unit) == "simple" and (
-            changed
-            or self.run([*systemctl, "is-active", f"{label}.service"]).returncode
+        if (
+            not held
+            and self.service_type(unit) == "simple"
+            and (
+                changed
+                or self.run([*systemctl, "is-active", f"{label}.service"]).returncode
+            )
         ):
             steps.append([*systemctl, "restart", f"{label}.service"])
         for step in steps:
@@ -1594,7 +1604,8 @@ class HandlerRegistryUnits:
             request,
             0,
             out=f"installed {label}.timer: {unit['schedule']['description']}, runs {unit['module']} from {project} at "
-            f"{revision}, heartbeat {evidence}, logs in {state}\n",
+            f"{revision}, heartbeat {evidence}, logs in {state}\n"
+            + (f"{label}.timer is held: left stopped\n" if held else ""),
             rendered=text,
             project=project,
             revision=revision,

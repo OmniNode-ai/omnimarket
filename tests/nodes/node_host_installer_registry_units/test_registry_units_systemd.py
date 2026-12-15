@@ -280,3 +280,46 @@ def test_the_contract_declares_the_reader_on_systemd_and_its_module_exists() -> 
     node_dir = ROOT / "src/omnimarket/nodes/node_host_installer_registry_units"
     assert (node_dir / str(unit["template"])).is_file()
     assert (node_dir / str(unit["timer_template"])).is_file()
+
+
+def test_a_held_unit_with_a_stopped_timer_stays_stopped_through_an_install(
+    tmp_path: Path, branch: tuple[Path, str]
+) -> None:
+    """A deliberately stopped timer, declared held, is not restarted by a drift run's install (OMN-27660)."""
+    path, revision = branch
+    run = Recorder()
+    run.active = False
+    result = HandlerRegistryUnits(run).handle(
+        request(
+            tmp_path,
+            mode="install",
+            held=True,
+            project_path=str(path),
+            expected_revision=revision,
+        )
+    )
+    assert result.status == "success", result.stderr
+    writes = [c for c in run.systemctl() if c[0] != "is-active"]
+    assert writes == [["daemon-reload"]]
+    assert "held" in result.stdout
+    service, timer = unit_paths(tmp_path)
+    assert service.exists()
+    assert timer.exists()
+
+
+def test_a_held_unit_with_a_running_timer_is_installed_as_usual(
+    tmp_path: Path, branch: tuple[Path, str]
+) -> None:
+    path, revision = branch
+    run = Recorder()
+    result = HandlerRegistryUnits(run).handle(
+        request(
+            tmp_path,
+            mode="install",
+            held=True,
+            project_path=str(path),
+            expected_revision=revision,
+        )
+    )
+    assert result.status == "success", result.stderr
+    assert ["restart", f"{LABEL}.timer"] in run.systemctl()
