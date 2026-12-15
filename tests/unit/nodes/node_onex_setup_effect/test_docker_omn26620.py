@@ -232,7 +232,7 @@ async def test_docker_missing_says_so(
             pilot, lambda: ("stack", "start", "--json") in backend.calls, seconds=10.0
         )
         await settle(pilot, 16)
-        assert "Docker isn't running," in screen_text(made)
+        assert "Docker isn't installed," in screen_text(made)
     # The key ran `onex stack start`, and nothing started a stack (a worker's
     # pytest.fail would be swallowed, so the calls are recorded and read here).
     assert ("stack", "start", "--json") in backend.calls
