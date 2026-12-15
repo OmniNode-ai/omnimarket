@@ -18,6 +18,7 @@ from pathlib import Path
 
 from omnimarket.models.model_lane_result_sweep import (
     ModelLaneResultSweepCommand,
+    ModelLaneResultSweepResult,
     ModelLaneRunReceipt,
 )
 from omnimarket.nodes.node_lane_result_sweep_effect.handlers.handler_lane_result_sweep import (
@@ -77,7 +78,7 @@ def _claim(lane: str, worktree: str = "none") -> str:
 
 def _sweep(
     lines: list[str], *receipts: ModelLaneRunReceipt, write: bool
-) -> tuple[HandlerLaneResultSweep, InMemoryLedger, object]:
+) -> tuple[HandlerLaneResultSweep, InMemoryLedger, ModelLaneResultSweepResult]:
     ledger = InMemoryLedger(lines)
     sweep = HandlerLaneResultSweep(
         overlay=overlay(),
@@ -113,7 +114,7 @@ def test_finished_lane_with_open_claim_gets_one_closing_terminal() -> None:
     reason = re.search(r"delegation_reason=(\S+)", row)
     assert reason is not None
     assert CLOSED_LIST.match(reason.group(1))
-    assert result.closed == (lane,)  # type: ignore[attr-defined]
+    assert result.closed == (lane,)
 
 
 def test_dry_mode_counts_and_writes_nothing() -> None:
@@ -123,8 +124,8 @@ def test_dry_mode_counts_and_writes_nothing() -> None:
     before = list(lines)
     _, ledger, result = _sweep(lines, *receipts, write=False)
     assert ledger.lines == before
-    assert result.would_close == tuple(lanes)  # type: ignore[attr-defined]
-    assert result.closed == ()  # type: ignore[attr-defined]
+    assert result.would_close == tuple(lanes)
+    assert result.closed == ()
 
 
 def test_failed_receipt_closes_as_failed() -> None:
@@ -141,7 +142,7 @@ def test_lane_with_a_terminal_already_is_left_alone() -> None:
     )
     _, ledger, result = _sweep([_claim(lane), done], _receipt(lane), write=True)
     assert not any("closed-by=lane-result-sweep" in t for t in ledger.lines)
-    assert result.closed == ()  # type: ignore[attr-defined]
+    assert result.closed == ()
 
 
 def test_receipt_without_exit_code_or_unfinished_status_is_not_closed() -> None:
@@ -153,7 +154,7 @@ def test_receipt_without_exit_code_or_unfinished_status_is_not_closed() -> None:
         _receipt("crashed-1", "crashed", None),
         write=True,
     )
-    assert result.closed == ()  # type: ignore[attr-defined]
+    assert result.closed == ()
     assert not any("closed-by=lane-result-sweep" in t for t in ledger.lines)
 
 
