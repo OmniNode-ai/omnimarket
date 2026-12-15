@@ -2,8 +2,11 @@
   "skill_name": "node_delegate_skill_orchestrator",
   "run_id": "3f6b0f64-8f3c-4c3e-9d57-0b1f3a5e7c11",
   "correlation_id": "9a1d2c4e-5b6f-4a70-8c91-2d3e4f5a6b7c",
+  "result_model": "omnibase_infra.cli.model_receipt_runtime_summary.ModelReceiptRuntimeSummary",
   "result": {
+    "workflow_result": "completed",
     "terminal_payload": {
+      "envelope_id": "6d98083b-28f6-5848-8365-5ca1b8aa5fef",
       "payload": {
         "status": "completed",
         "response": "held value",

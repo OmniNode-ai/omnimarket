@@ -107,7 +107,16 @@ def _terminal_receipt(response: str, *, gate_passed: bool) -> str:
     return json.dumps(
         {
             "skill_name": "node_delegate_skill_orchestrator",
-            "result": {"terminal_payload": {"payload": payload}},
+            "result_model": (
+                "omnibase_infra.cli.model_receipt_runtime_summary."
+                "ModelReceiptRuntimeSummary"
+            ),
+            "result": {
+                "terminal_payload": {
+                    "envelope_id": "6d98083b-28f6-5848-8365-5ca1b8aa5fef",
+                    "payload": payload,
+                }
+            },
         }
     )
 

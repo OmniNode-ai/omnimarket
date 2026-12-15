@@ -43,7 +43,9 @@ _ANSWER = "held value"
 
 
 def _terminal() -> dict[str, Any]:
+    """The dispatched carrier: the event envelope that delivered the terminal."""
     return {
+        "envelope_id": "6d98083b-28f6-5848-8365-5ca1b8aa5fef",
         "payload": {
             "status": "completed",
             "response": _ANSWER,
@@ -57,7 +59,7 @@ def _terminal() -> dict[str, Any]:
                 }
             ],
             "metrics": {"input_tokens": 10, "output_tokens": 2, "latency_ms": 90},
-        }
+        },
     }
 
 
@@ -67,7 +69,10 @@ def _envelope(run_id: object, correlation_id: object) -> str:
         "skill_name": "node_delegate_skill_orchestrator",
         "status": "success",
         "exit_code": 0,
-        "result": {"terminal_payload": _terminal()},
+        "result_model": (
+            "omnibase_infra.cli.model_receipt_runtime_summary.ModelReceiptRuntimeSummary"
+        ),
+        "result": {"workflow_result": "completed", "terminal_payload": _terminal()},
     }
     if run_id is not None:
         envelope["run_id"] = run_id

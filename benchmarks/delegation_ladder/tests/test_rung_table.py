@@ -385,7 +385,15 @@ def _onex_doc(state_root: Path, *, decision: str, response: str) -> str:
         "skill_name": "node_delegate_skill_orchestrator",
         "run_id": run_id,
         "correlation_id": correlation_id,
-        "result": {"terminal_payload": {"payload": payload}},
+        "result_model": (
+            "omnibase_infra.cli.model_receipt_runtime_summary.ModelReceiptRuntimeSummary"
+        ),
+        "result": {
+            "terminal_payload": {
+                "envelope_id": "6d98083b-28f6-5848-8365-5ca1b8aa5fef",
+                "payload": payload,
+            }
+        },
     }
     return "log line\n" + json.dumps(doc)
 

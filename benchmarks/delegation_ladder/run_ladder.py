@@ -68,6 +68,7 @@ from typing import Any, Literal, Protocol
 
 from omnimarket.nodes.node_model_setup_effect.handlers.delegate_receipt import (
     delegate_envelope,
+    delegate_terminal,
     verified_receipt,
 )
 
@@ -205,10 +206,8 @@ def _mapping(value: object) -> dict[str, object]:
 
 def parse_deployed_receipt(receipt: dict[str, object]) -> Invocation:
     """Keep terminal failures as empty answers so the scorer counts them."""
-    result = _mapping(receipt.get("result"))
-    terminal = _mapping(result.get("terminal_payload"))
-    # Deployed-lane receipts nest the payload one level down; in-process ones do not.
-    payload = _mapping(terminal.get("payload")) or terminal or result
+    # The terminal rides in one of three carriers (see ``delegate_terminal``).
+    payload = _mapping(delegate_terminal(receipt))
     metrics = _mapping(payload.get("metrics"))
     raw_attempts = payload.get("attempts")
     attempts = (
@@ -237,7 +236,7 @@ def parse_deployed_receipt(receipt: dict[str, object]) -> Invocation:
     response = _as_str(payload.get("response")) or ""
     return Invocation(
         response=response if status == "completed" and response.strip() else "",
-        delegation_id=_as_str(result.get("correlation_id")),
+        delegation_id=_as_str(receipt.get("correlation_id")),
         tier=_as_str(answering.get("tier")),
         backend_id=_as_str(answering.get("backend_id")),
         model_id=_as_str(payload.get("model_name"))
@@ -924,9 +923,7 @@ def parse_onex_stdout(
         return rec
     rec["run_id"] = doc["run_id"]
     rec["receipt"] = str(verified.path)
-    payload = ((doc.get("result") or {}).get("terminal_payload") or {}).get(
-        "payload"
-    ) or {}
+    payload = delegate_terminal(doc) or {}
     if not payload:
         rec["failure_kind"] = "no_terminal_payload"
         rec["detail"] = json.dumps(doc.get("result"))[:300]
