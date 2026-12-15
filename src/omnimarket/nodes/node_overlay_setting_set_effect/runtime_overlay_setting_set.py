@@ -212,6 +212,12 @@ def main(argv: list[str] | None = None) -> int:
         "A row set into the store alone is asserted by no loader, so it ages past the bound; naming the age "
         "re-asserts it, and the audit row still names who set it and the previous and new value",
     )
+    parser.add_argument(
+        "--expect-revision",
+        type=int,
+        default=None,
+        help="the revision the value was read from; the set is refused when the store holds another one",
+    )
     args = parser.parse_args(argv)
     try:
         text = (
@@ -224,6 +230,7 @@ def main(argv: list[str] | None = None) -> int:
             key=args.key,
             value=json.loads(text),
             actor=args.actor,
+            expected_revision=args.expect_revision,
         )
         # The loader's overlay is the bootstrap pointer to the store's bus: read from the file only.
         overlay = load_structured_overlay(

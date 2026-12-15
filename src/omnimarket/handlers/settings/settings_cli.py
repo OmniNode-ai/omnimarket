@@ -11,7 +11,9 @@ A shim over ``node_overlay_setting_set_effect`` (the set), the table (get, list 
 ``render_bootstrap_file`` (the host's bootstrap file); it holds no store address, kind or setting of its own. The table is
 the settings store of record: the database the projection writes, read through the snapshot topic the projection publishes
 after it commits (nothing but a runtime connects to a database). A set publishes the declared loaded event and the store's
-reply names the committed row; a get or list reads the table, never a cache (OMN-24028).
+reply names the committed row; a get or list reads the table, never a cache (OMN-24028), and reads the snapshot topic to its
+end, so every read answers with the newest revision. ``get --with-revision`` names that revision and ``set --expect-revision``
+refuses a value read from an older one.
 
 A set that succeeded in the store also rewrites that overlay's local file (``<root>/<overlay>/overlay.yaml`` under
 ``ONEX_SKILL_OVERLAY_ROOTS``) with the new value and a ``# settings-set:`` provenance line (path, actor, time and the value's
@@ -128,16 +130,25 @@ async def _read(store: ProtocolOverlayStore, overlay: str) -> Mapping[str, Any] 
     return await store.read_current(overlay)
 
 
-def _current(store: ProtocolOverlayStore, path: str, overlay: str) -> JsonValue | None:
-    """The stored value at ``path``, or ``None`` when the store holds no record or the path holds nothing."""
+def _current_with_revision(
+    store: ProtocolOverlayStore, path: str, overlay: str
+) -> tuple[JsonValue | None, int]:
+    """The stored value at ``path`` (``None`` when the store holds no record or the path holds nothing) and the revision
+    of the record it was read from (0 when there is none)."""
     record = _run_on_one_loop(_read(store, overlay))
     if record is None:
-        return None
+        return None, 0
+    revision = int(cast(int, record.get("revision") or 0))
     document = record.get("document")
     if not isinstance(document, dict):
-        return None
+        return None, revision
     found = get_at(document, path)
-    return None if found is MISSING else cast(JsonValue, found)
+    return (None if found is MISSING else cast(JsonValue, found)), revision
+
+
+def _current(store: ProtocolOverlayStore, path: str, overlay: str) -> JsonValue | None:
+    """The stored value at ``path``, or ``None`` when the store holds no record or the path holds nothing."""
+    return _current_with_revision(store, path, overlay)[0]
 
 
 bootstrap_option = click.option(
@@ -175,15 +186,26 @@ def settings_group(ctx: click.Context, /, **account_view: Any) -> None:
 @settings_group.command("get")
 @click.argument("overlay")
 @click.argument("key")
+@click.option(
+    "--with-revision",
+    is_flag=True,
+    help='print {"revision": N, "value": ...}; pass N to `settings set --expect-revision`',
+)
 @click.pass_context
-def get_command(ctx: click.Context, overlay: str, key: str) -> None:
+def get_command(
+    ctx: click.Context, overlay: str, key: str, with_revision: bool
+) -> None:
     """Print one declared setting's stored value as JSON."""
     _setting, path = _resolve(overlay, key)
     with _plain_failure("onex settings get", "settings_store_unreachable"):
-        value = _current(_live_table(ctx)[0], path, overlay)
+        value, revision = _current_with_revision(_live_table(ctx)[0], path, overlay)
     if value is None:
         raise click.ClickException(say("settings_no_value", key=key, overlay=overlay))
-    click.echo(json.dumps(value))
+    click.echo(
+        json.dumps({"revision": revision, "value": value})
+        if with_revision
+        else json.dumps(value)
+    )
 
 
 @settings_group.command("list")
@@ -216,7 +238,15 @@ def list_command(ctx: click.Context, overlay: str | None) -> None:
     required=True,
     help="who sets it: the audit row names it",
 )
-def set_command(overlay: str, key: str, value_json: str, actor: str) -> None:
+@click.option(
+    "--expect-revision",
+    type=click.IntRange(min=0),
+    default=None,
+    help="the revision the value was read from (`settings get --with-revision`); refused when the store holds another",
+)
+def set_command(
+    overlay: str, key: str, value_json: str, actor: str, expect_revision: int | None
+) -> None:
     """Set one declared setting in the store, with an audit row, then rewrite the overlay's local file."""
     setting, path = _resolve(overlay, key)
     try:
@@ -242,6 +272,11 @@ def set_command(overlay: str, key: str, value_json: str, actor: str) -> None:
                     actor,
                     "--value-json",
                     value_json,
+                    *(
+                        []
+                        if expect_revision is None
+                        else ["--expect-revision", str(expect_revision)]
+                    ),
                 ]
             )
     except Exception as exc:
@@ -396,6 +431,11 @@ def _live_table(ctx: click.Context) -> tuple[ProtocolOverlayStore, Any]:
             topic=contract["snapshot_read"]["topic"],
             group_prefix=contract["config"]["group_prefix"],
             window_s=float(contract["config"]["read_window_s"]),
+            # A fresh group replays the snapshot topic from its earliest offset and an overlay's newest record comes last:
+            # a fixed window ended part way and each read answered with whichever older revision it had reached
+            # (revisions 38, 45, 52 and 56 in four reads, measured 2026-12-15, OMN-24028). Read to the end, as the set does.
+            idle_stop_s=float(contract["config"]["read_idle_stop_s"]),
+            max_window_s=float(contract["config"]["read_max_window_s"]),
         ),
         (open_bus, contract["event_bus"]["publish_topics"][0]),
     )
