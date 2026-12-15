@@ -55,7 +55,10 @@ handler_routing:
         name: "HandlerMorningTickVerdict"
         module: "omnimarket.nodes.node_morning_tick_verdict_compute.handlers.handler_morning_tick_verdict"
 runtime_dispatch:
-  external_trigger: true
+  external_trigger: "node_morning_tick_verdict_effect calls HandlerMorningTickVerdict in process with a typed request."
+  on_demand:
+    command: node_morning_tick_verdict_effect calls HandlerMorningTickVerdict.handle in process after reading a fire's evidence
+    owner: OmniNode Platform Team
 terminal_event: onex.evt.omnimarket.morning-tick-verdict-completed.v1
 event_bus:
   subscribe_topics: []

@@ -264,3 +264,19 @@ def test_a_fire_that_is_not_completed_always_says_why(workflow: str) -> None:
     result = judge(workflow)
     assert result.phase != "completed"
     assert result.notice_line
+
+
+def test_contract_terminal_event_is_the_completed_topic() -> None:
+    from pathlib import Path
+
+    import yaml
+
+    contract_path = (
+        Path(__file__).resolve().parents[3]
+        / "src/omnimarket/nodes/node_morning_tick_verdict_compute/contract.yaml"
+    )
+    contract = yaml.safe_load(contract_path.read_text("utf-8"))
+    assert (
+        contract["terminal_event"]
+        == "onex.evt.omnimarket.morning-tick-verdict-completed.v1"
+    )

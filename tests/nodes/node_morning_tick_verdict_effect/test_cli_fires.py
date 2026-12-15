@@ -23,7 +23,9 @@ from omnimarket.models.morning_tick.model_tick_verdict import ModelVerdictPolicy
 from omnimarket.nodes.node_morning_tick_verdict_compute.handlers.handler_morning_tick_verdict import (
     unresolved_workflows,
 )
-from omnimarket.nodes.node_morning_tick_verdict_effect.__main__ import main
+from omnimarket.nodes.node_morning_tick_verdict_effect.runtime_morning_tick_verdict import (
+    main,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -230,3 +232,10 @@ def test_every_exit_code_row_states_its_reason() -> None:
         if row["kind"] == "exit-code" and len(str(row.get("reason", ""))) < 20
     ]
     assert bare == []
+
+
+def test_contract_terminal_event_is_the_read_topic() -> None:
+    contract = yaml.safe_load((NODE_DIR / "contract.yaml").read_text("utf-8"))
+    assert (
+        contract["terminal_event"] == "onex.evt.omnimarket.morning-tick-verdict-read.v1"
+    )
