@@ -21,6 +21,9 @@ class ModelRegistryUnitsRequest(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     unit: str
+    # A held unit is one an operator stopped on purpose (OMN-27660): an install writes its files and reloads the manager
+    # but never enables or restarts its timer while the timer is stopped, so a drift run leaves the hold in place.
+    held: bool = False
     mode: Literal[
         "dry-run", "install", "status", "kickstart", "uninstall", "rollback"
     ] = "dry-run"
