@@ -5,30 +5,27 @@
 ``python -m omnimarket.nodes.node_linear_snapshot_effect.runtime_linear_snapshot_tick --omni-home H --state-dir S``
 runs the snapshot node and returns 0 only when today's ``linear-<UTC date>.json`` exists, is non-empty and holds a
 non-empty ``issues`` list. A ``stale`` or ``failed`` node status, a missing file, a file of another date and an empty list
-all return 1; a run with no ``LINEAR_API_KEY`` returns 3 without calling the node. The key arrives in the environment from
-the host store reader the unit starts through; it is never read from a file here and never printed.
+all return 1, and so does a run the node could not authorise (no key). The key reaches the node from the host store reader
+the unit starts through, which starts the tick only when the key answers; the tick reads no setting and never prints one.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
-import os
 import sys
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 
-from .handlers.handler_linear_snapshot import KEY_ENV, HandlerLinearSnapshot
+from .handlers.handler_linear_snapshot import HandlerLinearSnapshot
 from .models.model_linear_snapshot import (
     ModelLinearSnapshotRequest,
     ModelLinearSnapshotResult,
 )
 
-OUT_DIR_ENV = "ONEX_LINEAR_SNAPSHOT_OUT_DIR"
 DEFAULT_OUT_SUBDIR = ".claude_scratch/plans-today"
 EXIT_FAILED = 1
-EXIT_NO_KEY = 3
 
 
 def _real_snapshot(out_dir: str) -> ModelLinearSnapshotResult:
@@ -68,7 +65,6 @@ def main(
     argv: list[str] | None = None,
     *,
     snapshot: Callable[[str], ModelLinearSnapshotResult] | None = None,
-    environ: Mapping[str, str] | None = None,
     now: datetime | None = None,
 ) -> int:
     ap = argparse.ArgumentParser(
@@ -77,17 +73,13 @@ def main(
     )
     ap.add_argument("--omni-home", dest="registry_root", required=True)
     ap.add_argument("--state-dir", required=True)
+    ap.add_argument(
+        "--out-dir",
+        help="the directory the snapshot is written into (default: the registry root's plans-today directory)",
+    )
     args = ap.parse_args(argv)
-    env = os.environ if environ is None else environ
     state_dir = Path(args.state_dir)
-    if not env.get(KEY_ENV, "").strip():
-        reason = (
-            f"{KEY_ENV} is not in the environment (the store reader did not answer)"
-        )
-        sys.stderr.write(f"linear-snapshot-job | failed reason: {reason}\n")
-        _record(state_dir, "failed", reason, 0)
-        return EXIT_NO_KEY
-    out_dir = env.get(OUT_DIR_ENV) or str(Path(args.registry_root) / DEFAULT_OUT_SUBDIR)
+    out_dir = args.out_dir or str(Path(args.registry_root) / DEFAULT_OUT_SUBDIR)
     today = (now or datetime.now(UTC)).astimezone(UTC).strftime("%Y-%m-%d")
     try:
         result = (snapshot or _real_snapshot)(out_dir)

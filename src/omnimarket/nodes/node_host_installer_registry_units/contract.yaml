@@ -4522,7 +4522,5 @@ units:
       timeout_s: 10
       names:
         LINEAR_API_KEY: LINEAR_API_KEY
-    environment:
-      ONEX_LINEAR_SNAPSHOT_OUT_DIR: "{registry_root}/.claude_scratch/plans-today"
     evidence_file: .local/state/omni/linear-snapshot/last-run.json
     state_directory: .onex_state/linear-snapshot

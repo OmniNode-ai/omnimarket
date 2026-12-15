@@ -94,15 +94,15 @@ def test_the_rendered_service_reads_the_key_from_the_named_folder_and_runs_the_t
     assert MODULE in words[words.index("--") + 1 :]
 
 
-def test_the_service_names_the_plans_today_directory_the_lab_fill_reads(
+def test_the_service_starts_the_tick_at_the_registry_root_whose_plans_today_the_lab_fill_reads(
     tmp_path: Path,
 ) -> None:
     status, error, service = _install(tmp_path, snapshot_store_folder=FOLDER)
     assert status == "success", error
-    line = next(
-        row for row in service.splitlines() if "ONEX_LINEAR_SNAPSHOT_OUT_DIR=" in row
-    )
-    assert line.rstrip('"').endswith("/.claude_scratch/plans-today")
+    line = next(row for row in service.splitlines() if row.startswith("ExecStart="))
+    words = shlex.split(line.removeprefix("ExecStart="))
+    assert words[words.index("--omni-home") + 1].startswith("/")
+    assert "ONEX_LINEAR_SNAPSHOT_OUT_DIR" not in service
 
 
 def test_an_install_naming_no_store_folder_starts_nothing(tmp_path: Path) -> None:
