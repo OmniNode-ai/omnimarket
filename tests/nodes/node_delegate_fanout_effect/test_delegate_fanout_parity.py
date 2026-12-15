@@ -41,6 +41,9 @@ def test_parity_with_old_workflow() -> None:
     assert markdown_table(rows) == expected["table"]
 
 
+RUN = "5d0b1a2e-3c4f-4a6b-8c7d-9e0f1a2b3c4d"
+
+
 def test_receipt_reader_parity_with_original(tmp_path: Path) -> None:
 
     oracle = json.loads(
@@ -49,10 +52,17 @@ def test_receipt_reader_parity_with_original(tmp_path: Path) -> None:
     for index, case in enumerate(oracle["reader_cases"]):
         root = tmp_path / str(index)
         root.mkdir()
+        # The recorded cases name their run "r-1"; the reader now takes the run from the stdout
+        # envelope and needs a UUID, so the case runs under one and its stdout carries the envelope.
+        case = json.loads(json.dumps(case).replace("r-1", RUN))
         if case["receipt"] is not None:
-            path = root / "runs/r-1/receipt.json"
+            case["receipt"].setdefault("run_id", RUN)
+            path = root / f"runs/{RUN}/receipt.json"
             path.parent.mkdir(parents=True)
             path.write_text(json.dumps(case["receipt"]))
+            case["stdout"] = case["stdout"] or json.dumps(
+                {"run_id": RUN, "correlation_id": case["receipt"].get("correlation_id")}
+            )
         for name, key in [
             ("hard_timeout.txt", "marker"),
             ("stdout.txt", "stdout"),
