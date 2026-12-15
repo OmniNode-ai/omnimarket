@@ -71,6 +71,8 @@ class ModelResolvedSecret(BaseModel):
 
     outcome: EnumSecretProbeOutcome
     value: SecretStr | None = Field(default=None, exclude=True, repr=False)
+    #: Why the store did not answer, as the store names it (fields, files, exception types; never a value).
+    detail: str | None = None
 
 
 class ModelSecretReadingCommand(BaseModel):
@@ -91,6 +93,7 @@ class ModelSecretConsumerProbe(BaseModel):
     key: str
     outcome: EnumSecretProbeOutcome
     verdict: EnumReadingVerdict
+    detail: str | None = None
 
     @property
     def failed(self) -> bool:
@@ -113,6 +116,9 @@ class ModelExposureScan(BaseModel):
     unmatched_optional: tuple[str, ...] = ()
     exposures: tuple[str, ...] = ()
     dummy_found: bool = False
+    #: The dummy's own surface matched no file or could not be read: the control never ran, which is
+    #: not the same as the scan running over it and missing the marker.
+    dummy_surface_unreadable: bool = False
 
 
 class ModelSecretReadingResult(BaseModel):

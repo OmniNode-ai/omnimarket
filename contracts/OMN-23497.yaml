@@ -7,7 +7,7 @@ summary: >-
   A fold item of kind installed-unit becomes a running-vs-merged finding after the 60 minute bound, named
   running-vs-merged:installed-unit:<host>:<unit>, with the host installer command that reinstalls the unit. The
   acceptance criteria listed on the ticket concern the J5 join and stay unbound by this change.
-delivers: ["AC4"]
+delivers: ["AC4", "AC5"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -18,6 +18,8 @@ requirements:
     acceptance:
       - id: "AC4"
         statement: "AC4: an installed-unit fold item open over 60 minutes is one MISSING running-vs-merged finding naming the unit with the host installer repair, and one open under 60 minutes is not -- falsifier: uv run pytest tests/nodes/node_silent_failure_alarm_compute/test_running_vs_merged_installed_unit.py fails at the merge base and passes on the change"
+      - id: "AC5"
+        statement: "AC5: the hourly secret reading row names the store's reason for an unresolved consumer (consumer_detail) and reads planted_dummy=unreadable for an unreadable dummy surface, missed only for a dummy read and not found -- falsifier: uv run pytest tests/nodes/node_secret_reading_effect/test_secret_reading_failure_named.py fails at the merge base and passes on the change"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -69,4 +71,16 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/nodes/node_host_installer_registry_units/test_secret_reading_unit.py -q --no-cov -p no:randomly -k dry_run_renders"
+        cwd: "."
+  - id: "dod-omn23497-secret-reading-failure-named"
+    description: >-
+      The secret reading row names the store's own reason for a consumer it could not resolve (consumer_detail), and reads
+      planted_dummy=unreadable when the dummy's own surface was not readable, while a dummy that was read and not found still
+      reads missed. A good reading names no detail. The tests fail at the merge base, where the probe carries no detail and the
+      row has only found or missed.
+    source: "manual"
+    binds_ac: ["AC5"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_secret_reading_effect/test_secret_reading_failure_named.py -q --no-cov -p no:randomly"
         cwd: "."
