@@ -36,6 +36,7 @@ emergency_bypass:
   enabled: false
   justification: ''
   follow_up_ticket_id: ''
+delivers: [AC1, AC2, AC3, AC4, AC5, AC6]
 dod_evidence:
 - id: dod-omn24927-ac1
   description: a Temporal Schedule fires at the contract's interval (900 s; 300 s is tested too) with overlap policy skip and a run still in progress at the next fire is skipped, not queued
