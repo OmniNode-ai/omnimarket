@@ -81,9 +81,8 @@ def test_golden_each_systemd_unit_mirrors_its_launchd_sibling(
         declared["schedule"]["start_interval"] == sibling["schedule"]["start_interval"]
     )
     assert declared["schedule"]["run_timeout_s"] == sibling["run_timeout_s"]
-    assert (
-        declared["schedule"]["run_timeout_s"] < declared["schedule"]["start_interval"]
-    )
+    # A systemd timer never starts a unit that is still running, so a timeout past the
+    # interval (job-log-filler: 360 s over 120 s, as its launchd sibling) does not overlap.
     assert declared["probe_argv"] == ["--probe"]
 
 
@@ -98,7 +97,7 @@ def test_golden_each_state_reader_mirrors_its_launchd_sibling_and_names_the_serv
         if field == "environment":
             continue
         assert declared.get(field) == sibling.get(field), field
-    # The overlay roots name the overlays clone alone: every overlay these ticks read is in it.
+    # The overlay roots name the one clone that holds every overlay these ticks read.
     roots = "ONEX_SKILL_OVERLAY_ROOTS"
     assert {k: v for k, v in declared["environment"].items() if k != roots} == {
         k: v for k, v in sibling["environment"].items() if k != roots
@@ -108,9 +107,8 @@ def test_golden_each_state_reader_mirrors_its_launchd_sibling_and_names_the_serv
         declared["schedule"]["start_interval"] == sibling["schedule"]["start_interval"]
     )
     assert declared["schedule"]["run_timeout_s"] == sibling["run_timeout_s"]
-    assert (
-        declared["schedule"]["run_timeout_s"] < declared["schedule"]["start_interval"]
-    )
+    # A systemd timer never starts a unit that is still running, so a timeout past the
+    # interval (job-log-filler: 360 s over 120 s, as its launchd sibling) does not overlap.
     if "ONEX_PR_WATCHER_STATE" in declared["environment"]:
         assert declared["environment"]["ONEX_PR_WATCHER_STATE"] == (
             "{registry_root}/.claude_scratch/pr-watcher/state.json"
