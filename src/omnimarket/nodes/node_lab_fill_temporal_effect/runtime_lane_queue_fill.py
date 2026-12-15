@@ -9,6 +9,9 @@ queue-load      load queue lines from a file, or ``-`` for stdin; ``--held`` sto
 queue-activate  make held lines placeable (``--lane`` names them, a refused line too once its cause is fixed; none is all held)
 queue-settings  store the operator's placement settings (JSON, from a file or ``-``); placing refuses without them
 queue-read      print the count per state and, with ``--reasons``, the reason of every line that is waiting or refused
+queue-retire-gone-prs
+                close each waiting line whose pull request merged (done) and refuse each whose request closed, the plan step's
+                own read; ``--dry-run`` names them and writes nothing, ``--state-file`` reads another PR watcher state
 
 The queue and its settings are rows of the floor fill's shared store, bound from the overlay roots. An input a pass cannot
 read (the CLAIM and TERMINAL rows, the settings) ends the step with exit 69 and the workflow tries it again. The fill keeps
@@ -42,6 +45,10 @@ from omnimarket.nodes.node_floor_fill_orchestrator.handlers.handler_floor_fill_w
 from omnimarket.nodes.node_floor_fill_orchestrator.orchestration.ports import (
     ProtocolFloorStateStore,
 )
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.gone_pr import (
+    MERGED,
+    reader_from_config,
+)
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
     LaneQueueError,
     ModelLaneQueueBounds,
@@ -52,6 +59,7 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
     place_argv,
     plan_tick,
     read_lines,
+    retire_gone_pr,
     task_text,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.step_runner import (
@@ -66,6 +74,7 @@ VERBS = (
     "queue-activate",
     "queue-settings",
     "queue-read",
+    "queue-retire-gone-prs",
 )
 EXIT_INPUT_UNAVAILABLE = 69
 #: A line the queue refuses at load: the text names each line and its fix, and none of the file is stored.
@@ -364,6 +373,9 @@ def add_arguments(parser: argparse.ArgumentParser, verb: str) -> None:
         parser.add_argument("--lane", action="append", default=[])
     if verb == "queue-read":
         parser.add_argument("--reasons", action="store_true")
+    if verb == "queue-retire-gone-prs":
+        parser.add_argument("--dry-run", action="store_true")
+        parser.add_argument("--state-file")
 
 
 def _file_text(path: str) -> str:
@@ -395,6 +407,7 @@ def _answer(
             crashed=lanes.crashed_after_claim(now(), bounds.claim_lookback_seconds),
             now=now(),
             bounds=bounds,
+            gone_pr=reader_from_config(config["pr_state"]),
         ).model_dump_json()
     if args.verb == "queue-place":
         plan = ModelLaneQueuePlan.model_validate_json(sys.stdin.read())
@@ -413,6 +426,27 @@ def _answer(
         wanted = ModelLaneQueueSettings.model_validate_json(_file_text(args.file))
         queue.put_document(SETTINGS_KEY, wanted.model_dump_json())
         return json.dumps({"stored": placement_settings(queue) == wanted})
+    if args.verb == "queue-retire-gone-prs":
+        reader = reader_from_config(
+            config["pr_state"],
+            watcher_state=Path(args.state_file) if args.state_file else None,
+        )
+        sweeper = f"queue-retire-gone-prs-{now():%Y%m%dT%H%M%SZ}"
+        merged: list[str] = []
+        closed: list[str] = []
+        for lane in queue.pending():
+            gone = retire_gone_pr(queue, lane, sweeper, reader, dry_run=args.dry_run)
+            if gone is not None:
+                (merged if gone.state == MERGED else closed).append(lane)
+        return json.dumps(
+            {
+                "merged": merged,
+                "closed": closed,
+                "kept": len(queue.pending())
+                - (len(merged) + len(closed)) * bool(args.dry_run),
+                "dry_run": bool(args.dry_run),
+            }
+        )
     answer: dict[str, object] = {"counts": queue.counts()}
     if args.reasons:
         answer["reasons"] = {

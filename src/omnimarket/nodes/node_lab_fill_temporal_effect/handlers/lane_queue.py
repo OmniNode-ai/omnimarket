@@ -7,7 +7,8 @@ line break) and model (empty for sonnet). The lines live in the fill's shared st
 reads the same queue and no file on one machine holds it.
 
 The plan step reopens a placed line whose lane never wrote its CLAIM, closes a line whose lane already claimed (another
-fill sent it), and leases at most ``room`` lines, one per ticket. The launch step marks each line started, places it and
+fill sent it), retires a line whose pull request is merged (done) or closed (refused with its reason), and leases at most
+``room`` lines, one per ticket. The launch step marks each line started, places it and
 settles it. Either step may run again after its worker died: a repeated plan resumes the leases its run holds, and a line
 that was started but not settled is never started again until the ledger shows, after ``settle_seconds``, that no lane
 of its name claimed.
@@ -28,6 +29,14 @@ from omnimarket.nodes.node_floor_fill_orchestrator.handlers.handler_floor_fill_w
     STATE_DONE,
     STATE_LEASED,
     HandlerFloorFillWorkQueue,
+)
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.gone_pr import (
+    MERGED,
+    MERGED_REASON_PREFIX,
+    GonePrReader,
+    ModelGonePr,
+    first_gone,
+    named_prs,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.placement_verdict import (
     judge,
@@ -88,6 +97,9 @@ class ModelLaneQueuePlan(BaseModel):
     gave_up: tuple[str, ...] = ()
     unsettled: tuple[str, ...] = ()
     malformed: tuple[str, ...] = ()
+    #: Lines closed as done because the pull request they continue merged, and refused because it closed.
+    pr_merged: tuple[str, ...] = ()
+    pr_closed: tuple[str, ...] = ()
 
 
 class ModelLaneQueuePlacement(BaseModel):
@@ -218,6 +230,34 @@ def _line_of(queue: HandlerFloorFillWorkQueue, lane: str) -> ModelLaneQueueLine:
     return parse_line(document)
 
 
+def retire_gone_pr(
+    queue: HandlerFloorFillWorkQueue,
+    lane: str,
+    placer: str,
+    reader: GonePrReader,
+    *,
+    dry_run: bool = False,
+) -> ModelGonePr | None:
+    """Close a waiting line whose pull request is merged and refuse one whose request is closed: the runner starts a
+    continued request only from its head branch, which a merged or closed request has deleted (exit 70, 18 of 102
+    leased lines on 2026-12-15). None when the line stays: no request named is gone, the line is not a lane, or another
+    holder has it. With ``dry_run`` the answer is given and nothing is written."""
+    try:
+        line = _line_of(queue, lane)
+    except LaneQueueError:
+        return None
+    gone = first_gone(named_prs(line.pr, line.brief), reader)
+    if gone is None:
+        return None
+    if dry_run:
+        return gone
+    if not queue.lease(lane, placer):
+        return None
+    if gone.state == MERGED:
+        return gone if queue.complete(lane, placer, gone.reason) else None
+    return gone if queue.refuse(lane, placer, gone.reason) else None
+
+
 def plan_tick(
     queue: HandlerFloorFillWorkQueue,
     *,
@@ -227,11 +267,13 @@ def plan_tick(
     now: datetime,
     bounds: ModelLaneQueueBounds,
     crashed: Mapping[str, datetime] | None = None,
+    gone_pr: GonePrReader | None = None,
 ) -> ModelLaneQueuePlan:
     """Lease this run's lines. ``claimed`` is every lane name that wrote a CLAIM inside the lookback.
 
     ``crashed`` maps a lane whose newest TERMINAL is a crash, later than its newest CLAIM, to that time: such a lane
     is not claimed, and its done line is reopened like a never-started one, counted by the same restarts.
+    ``gone_pr`` answers whether a pull request is merged or closed; a line continuing one that is never leased.
     """
     crashed = crashed or {}
     claimed = set(claimed) - crashed.keys()
@@ -261,6 +303,7 @@ def plan_tick(
             )
             or lane in claimed
             or (lane in crashed and crash_age is None)
+            or str(row.get("reason", "")).startswith(MERGED_REASON_PREFIX)
             or not queue.reopen(lane, why)
         ):
             continue
@@ -274,6 +317,8 @@ def plan_tick(
     take = list(queue.held_by(placer))
     tickets = {_line_of(queue, lane).ticket for lane in take}
     already, unsettled, malformed = [], [], []
+    pr_merged: list[str] = []
+    pr_closed: list[str] = []
     for lane in queue.pending():
         if lane in take:
             continue
@@ -285,6 +330,11 @@ def plan_tick(
         started = _age(row, "started_at", now)
         if started is not None and started < settle:
             unsettled.append(lane)
+            continue
+        if gone_pr is not None and (
+            gone := retire_gone_pr(queue, lane, placer, gone_pr)
+        ):
+            (pr_merged if gone.state == MERGED else pr_closed).append(lane)
             continue
         if len(take) >= room:
             continue
@@ -310,6 +360,8 @@ def plan_tick(
         gave_up=tuple(gave_up),
         unsettled=tuple(unsettled),
         malformed=tuple(malformed),
+        pr_merged=tuple(pr_merged),
+        pr_closed=tuple(pr_closed),
     )
 
 

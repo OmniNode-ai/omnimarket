@@ -119,6 +119,16 @@ lane_queue:
     # The bus reader queues its callers: one read took 11 to 44 s whatever its window, and some passed the reader's own 60 s.
     command_args: ["--timeout", "150"]
     timeout_seconds: 170
+  # A line continuing a pull request that is merged or closed cannot place: the runner starts it from the request's head branch,
+  # which no longer exists (exit 70, 18 of 102 leased lines, 2026-12-15). The plan step reads each waiting line's request here and
+  # retires the line before it leases: merged is done, closed is refused with its reason. The watcher's state answers both; the
+  # clone of the repository answers a merge from its squash commit. A request neither source knows keeps its line.
+  pr_state:
+    watcher_state: "{registry_root}/.claude_scratch/pr-watcher/state.json"
+    clone_root: "{registry_root}"
+    clone_refs: [origin/dev, origin/main]
+    clone_log_limit: 5000
+    git_timeout_seconds: 20
   # The host's own secret-store identity; a secret value is read by reference and reaches only the runner's process.
   identity_env_file: "{home}/.omnibase/.env"
   identity_env: [INFISICAL_ADDR, INFISICAL_CLIENT_ID, INFISICAL_CLIENT_SECRET, INFISICAL_PROJECT_ID, INFISICAL_ENVIRONMENT_SLUG]
