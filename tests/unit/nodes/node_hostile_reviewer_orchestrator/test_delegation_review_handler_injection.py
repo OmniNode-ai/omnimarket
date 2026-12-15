@@ -4,7 +4,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+import inspect
 from pathlib import Path
 
 import pytest
@@ -38,6 +38,5 @@ def test_the_binding_module_injects_the_delegate_skill_handler() -> None:
 
 
 def test_the_adapter_builds_no_handler_of_its_own() -> None:
-    construct: Callable[..., object] = HandlerDelegationReviewInference
-    with pytest.raises(TypeError):
-        construct()
+    parameters = inspect.signature(HandlerDelegationReviewInference).parameters
+    assert parameters["handler"].default is inspect.Parameter.empty
