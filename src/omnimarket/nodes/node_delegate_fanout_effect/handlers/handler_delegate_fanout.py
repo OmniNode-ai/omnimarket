@@ -347,12 +347,22 @@ def _object(value: JsonValue) -> dict[str, JsonValue]:
 _UUID_TEXT = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 
 
+# The ``skill_name`` the one stdout envelope of ``onex delegate --json`` carries. ``run_receipt_mode``
+# (omnibase_infra ``cli/receipt_mode.py``) builds a normal run's envelope with ``skill_name=node_name``,
+# and for ``onex delegate`` that is ``DELEGATE_NODE_NAME`` (``cli/cli_delegate.py``); only the
+# hard-timeout envelope (``_timeout_receipt`` there) says ``delegate`` (OMN-27620).
+DELEGATE_ENVELOPE_SKILL_NAMES = frozenset(
+    {"node_delegate_skill_orchestrator", "delegate"}
+)
+
+
 def _envelope(stdout: str) -> dict[str, JsonValue] | None:
     """The typed envelope ``onex delegate --json`` ends stdout with, or ``None``.
 
     Only the last non-blank stdout line is read. Without ``--json`` stdout is the model's own
-    answer, and a model can write any JSON it likes into it, so a line without a ``run_id`` is
-    not the envelope.
+    answer, and a model can write any JSON it likes into it, so a line is the envelope only when
+    it is a JSON object with a ``run_id`` and one of ``DELEGATE_ENVELOPE_SKILL_NAMES`` as its
+    ``skill_name``.
     """
     for line in reversed(stdout.splitlines()):
         if not line.strip():
@@ -361,7 +371,13 @@ def _envelope(stdout: str) -> dict[str, JsonValue] | None:
             payload = json.loads(line)
         except (ValueError, RecursionError):
             return None
-        if isinstance(payload, dict) and "run_id" in payload:
+        skill_name = payload.get("skill_name") if isinstance(payload, dict) else None
+        if (
+            isinstance(payload, dict)
+            and "run_id" in payload
+            and isinstance(skill_name, str)
+            and skill_name in DELEGATE_ENVELOPE_SKILL_NAMES
+        ):
             return cast("dict[str, JsonValue]", payload)
         return None
     return None

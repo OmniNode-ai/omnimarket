@@ -34,6 +34,10 @@ from omnimarket.nodes.node_delegate_fanout_effect.models.model_fanout_request im
     ModelFanoutRequest,
 )
 
+# ``onex delegate --json`` prints a ``ModelSkillResult`` whose ``skill_name`` is the node name
+# (omnibase_infra ``cli/receipt_mode.py``, ``DELEGATE_NODE_NAME`` in ``cli/cli_delegate.py``); only the
+# hard-timeout envelope says ``delegate``.
+NODE = "node_delegate_skill_orchestrator"
 RUN = "5d0b1a2e-3c4f-4a6b-8c7d-9e0f1a2b3c4d"
 CORRELATION = "7a1c2d3e-4f50-4a61-8b72-93a4b5c6d7e8"
 OTHER_RUN = "11111111-2222-4333-8444-555555555555"
@@ -41,7 +45,14 @@ OTHER_RUN = "11111111-2222-4333-8444-555555555555"
 
 def write_envelope(root: Path, run_id: object = RUN, **extra: object) -> None:
     """The line ``onex delegate --json`` prints last: a runtime warning line, then the envelope."""
-    envelope = {"run_id": run_id, "status": "success", "exit_code": 0, **extra}
+    envelope = {
+        "skill_name": NODE,
+        "node_name": NODE,
+        "run_id": run_id,
+        "status": "success",
+        "exit_code": 0,
+        **extra,
+    }
     (root / "stdout.txt").write_text(
         "runtime warning: a harmless line\n" + json.dumps(envelope) + "\n"
     )
@@ -368,7 +379,7 @@ def test_real_subprocess_terminal_is_receipt_fact_regardless_of_exit_code(
         f'cp {shlex.quote(str(receipt))} "$root/runs/{RUN}/receipt.json"\n'
         f"echo called >> {shlex.quote(str(calls))}\n"
         'echo "CLI output is not the terminal verdict"\n'
-        f'echo \'{{"run_id": "{RUN}", "correlation_id": "c-receipt", "status": "success"}}\'\n'
+        f'echo \'{{"skill_name": "{NODE}", "run_id": "{RUN}", "correlation_id": "c-receipt", "status": "success"}}\'\n'
         f"exit {exit_code}\n"
     )
     monkeypatch.setenv("OMNI_HOME", str(tmp_path / "registry"))
@@ -551,7 +562,7 @@ def fake_delegate(registry: Path) -> None:
         f'"status": "completed"}}\' > "$root/runs/{RUN}/receipt.json"\n'
         'if [ "$json" = yes ]; then\n'
         '  echo "runtime warning: a harmless line"\n'
-        f'  echo \'{{"run_id": "{RUN}", "correlation_id": "{CORRELATION}", '
+        f'  echo \'{{"skill_name": "{NODE}", "run_id": "{RUN}", "correlation_id": "{CORRELATION}", '
         '"status": "completed"}\'\n'
         "else\n"
         '  echo "the model answer"\n'
@@ -597,3 +608,59 @@ def test_json_without_the_flag_the_same_fake_delegate_names_no_run(
     )
     assert row["terminal"] == "NO_RECEIPT"
     assert row["last_stdout_line"] == "the model answer"
+
+
+FIXTURES = Path(__file__).parent / "fixtures"
+
+
+def test_json_a_recorded_real_success_envelope_is_accepted(tmp_path: Path) -> None:
+    """``dispatched_success.json`` is a copy of omnibase_infra ``tests/fixtures/delegation/omn18569/
+    dispatched_envelope_carrier_receipt.json``, a recorded dispatched run (already redacted; one package
+    ``commit`` hash is nulled because secret scanners flag it): the exact line the CLI printed."""
+    recorded = json.loads((FIXTURES / "dispatched_success.json").read_text())
+    assert recorded["skill_name"] == NODE
+    run_id, correlation = recorded["run_id"], recorded["correlation_id"]
+    (tmp_path / "stdout.txt").write_text(
+        "runtime warning: a harmless line\n" + json.dumps(recorded) + "\n"
+    )
+    # receipt.json as the delegate CLI writes it: the envelope under ``receipt``.
+    path = tmp_path / "runs" / run_id / "receipt.json"
+    path.parent.mkdir(parents=True)
+    path.write_text(
+        json.dumps(
+            {
+                "receipt_id": correlation,
+                "correlation_id": correlation,
+                "run_id": run_id,
+                "status": recorded["status"],
+                "receipt": recorded,
+            }
+        )
+    )
+    row = read_receipt(tmp_path)
+    assert row["run_id"] == run_id
+    assert row["correlation_id"] == correlation
+    assert row["terminal"] == "completed"
+    assert row["response"] == "2, 3, 5, 7, 11"
+    assert row["model"] == "Qwen3.6-35B-A3B"
+
+
+def test_json_the_hard_timeout_envelope_says_delegate_and_is_still_the_envelope(
+    tmp_path: Path,
+) -> None:
+    write_receipt(tmp_path, RUN, status="failed")
+    write_envelope(tmp_path, skill_name="delegate", status="failed", exit_code=1)
+    row = read_receipt(tmp_path)
+    assert row["run_id"] == RUN
+    assert row["terminal"] == "failed"
+
+
+@pytest.mark.parametrize("other", ["onex_skill", "", "Delegate", None, ["delegate"], 7])
+def test_json_a_line_with_another_skill_name_is_not_the_envelope(
+    tmp_path: Path, other: object
+) -> None:
+    write_receipt(tmp_path, RUN, status="completed")
+    write_envelope(tmp_path, skill_name=other)
+    row = read_receipt(tmp_path)
+    assert row["terminal"] == "NO_RECEIPT"
+    assert row["run_id"] is None
