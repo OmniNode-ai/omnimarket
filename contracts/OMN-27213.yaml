@@ -62,16 +62,6 @@ dod_evidence:
     check_value: uv run pytest tests/ci/test_node_names_unique_across_packages_omn27213.py
       -q -p no:randomly
     cwd: ${OMNI_HOME}/omnimarket
-- id: dod-omn27213-ac3
-  description: 'AC3: uv run pytest tests -q -k node_names_unique_across_packages
-    passes on omnimarket dev after the rename against the onex 0.0.5 pins.'
-  source: manual
-  binds_ac:
-  - AC3
-  checks:
-  - check_type: test_passes
-    check_value: uv run pytest tests -q -k node_names_unique_across_packages
-    cwd: ${OMNI_HOME}/omnimarket
 - id: dod-omn27213-integration-proof
   description: The pushed head ran the falsifier and its controls on a lab host
     through the lab work runner and exited 0 -- the installed-closure registration
@@ -89,11 +79,8 @@ dod_evidence:
     cwd: .
 - id: dod-omn27213-ac3-file-scoped
   description: >-
-    AC3, the same node-name uniqueness tests run from the one file that holds them. The earlier item collected the
-    whole tests tree to select them with -k and was killed at the verifier's 300 s per-check budget, so it never
-    reached a verdict; this item retires it.
+    AC3, the same node-name uniqueness tests run from the one file that holds them. Selecting them with -k over the whole tests tree was killed at the verifier's 300 s per-check budget, so AC3 is bound to the one file.
   source: manual
-  evidence_artifact: "supersedes_dod_evidence:dod-omn27213-ac3"
   binds_ac:
   - AC3
   checks:
