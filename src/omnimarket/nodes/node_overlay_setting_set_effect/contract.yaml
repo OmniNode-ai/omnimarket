@@ -139,6 +139,14 @@ settable_settings:
   # node reads it from the store on every command, so a value set here is the next command's value with no deploy and no merge; the
   # overlay file only bootstraps while the store holds no record. The overlay has required keys with no default, so the value is the
   # whole document. The document holds the NAME of the signing key and its folder, never the key.
+  # OMN-26905: the local model the delegation health check and the local rung ruling tick require of the first ordinary local rung
+  # (the operator's ruling names it). The tick reads it from the store; with no record it exits 2. A model name holds no secret.
+  - overlay_id: node_delegation_health_compute
+    loader_asserted: false
+    key: required_local_model
+    path: required_local_model
+    document_model: "omnimarket.models.overlay_documents.model_delegation_health_overlay:ModelDelegationHealthOverlay"
+    first_document: {schema_version: 1}
   # OMN-26043: the delegation check probe's own settings. `probe` writes the whole document (its first record, since no
   # loader asserts it); `fall_through` then sets the chain fall-through leg of C13 and C14, its provider model included,
   # in the store, never by a pull request.
