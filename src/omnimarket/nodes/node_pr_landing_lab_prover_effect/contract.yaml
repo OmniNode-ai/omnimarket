@@ -57,6 +57,9 @@ runtime_dispatch:
   terminal_events:
     success: "onex.evt.omnimarket.pr-landing-lab-prover-completed.v1"
     failure: "onex.evt.omnimarket.pr-landing-lab-prover-failed.v1"
+  on_demand:
+    command: uv run onex node node_pr_landing_lab_prover_effect --input <request.json> --output receipt
+    owner: OmniNode Platform Team
 descriptor:
   node_archetype: effect
   purity: effectful
