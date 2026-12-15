@@ -11,9 +11,9 @@ classes:
   dead: no production caller
 counts:
   exists: 136
-  exists_omnimarket: 105
+  exists_omnimarket: 106
   exists_runtime: 12
-  exists_private_to_move: 19
+  exists_private_to_move: 18
   to_build: 76
   dead: 6
 workflow_contract: src/omnimarket/contracts/landing_workflow/landing_workflow.v1.yaml
@@ -1279,10 +1279,10 @@ rows:
 - function: contract_heals
   lines: 5239-5241
   class: exists
-  where: private
-  maps_to: node_landing_contract_heal_effect (private node, moves to omnimarket)
+  where: omnimarket
+  maps_to: node_pr_landing_heal_effect (the contract heal moved in from the private contract heal and heal job nodes)
   nodes:
-  - node_landing_contract_heal_effect
+  - node_pr_landing_heal_effect
 - function: merge_conflict_heals
   lines: 5247-5250
   class: exists

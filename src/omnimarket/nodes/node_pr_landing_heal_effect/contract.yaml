@@ -1,0 +1,69 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+#
+# Port unit cheal (OMN-27684): the landing controller's contract heal as a node of the landing pass workflow, the
+# private contract heal and heal job nodes moved in, composed over node_ticket_contract_merge_compute. The window,
+# merge-conflict and change-control re-drives are added to this node by the portheal unit.
+name: node_pr_landing_heal_effect
+lifecycle: experimental
+node_type: EFFECT_GENERIC
+runtime_profiles: []
+contract_version:
+  major: 1
+  minor: 0
+  patch: 0
+node_version: 1.0.0
+description: >
+  Union-heal each conflicted product PR whose only conflicts are its append-only ticket contracts, before the
+  landing decision: one heal per head, a head that made no progress backing off 3, 6, 12 ... ticks, a head a lane or
+  worker holds left alone, heals past the tick budget deferred, and a repository whose heals keep failing suspended
+  so its conflict goes to the conflict worker. Settings arrive on the request from the settings store and the
+  backoff memory lives behind a state store port, never in a file on one host.
+input_model:
+  name: ModelPrLandingHealRequest
+  module: omnimarket.nodes.node_pr_landing_heal_effect.models.model_pr_landing_heal
+output_model:
+  name: ModelPrLandingHealResult
+  module: omnimarket.nodes.node_pr_landing_heal_effect.models.model_pr_landing_heal
+handler:
+  module: omnimarket.nodes.node_pr_landing_heal_effect.handlers.handler_pr_landing_heal
+  class: HandlerPrLandingHeal
+  input_model: omnimarket.nodes.node_pr_landing_heal_effect.models.model_pr_landing_heal.ModelPrLandingHealRequest
+  output_model: omnimarket.nodes.node_pr_landing_heal_effect.models.model_pr_landing_heal.ModelPrLandingHealResult
+handler_routing:
+  routing_strategy: operation_match
+  default_handler: omnimarket.nodes.node_pr_landing_heal_effect.handlers.handler_pr_landing_heal:HandlerPrLandingHeal
+  handlers:
+  - operation: contract_heal
+    handler:
+      name: HandlerPrLandingHeal
+      module: omnimarket.nodes.node_pr_landing_heal_effect.handlers.handler_pr_landing_heal
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+runtime_dispatch:
+  command_topic: onex.cmd.omnimarket.pr-landing-heal-requested.v1
+  terminal_events:
+    success: onex.evt.omnimarket.pr-landing-heal-completed.v1
+    failure: onex.evt.omnimarket.pr-landing-heal-failed.v1
+descriptor:
+  node_archetype: effect
+  purity: effectful
+  runtime_profiles: []
+  idempotent: true
+  timeout_ms: 300000
+invariants:
+  - Heal only open, in-scope, non-draft product PRs that are not red, at the head the tick read; the caller picks the targets.
+  - A conflict outside contracts/*.yaml is refused before any push; it stays the conflict worker's.
+  - A head that made no progress backs off N, 2N, 4N ticks up to a cap and is tried again when it moves.
+  - The first heal of a tick always starts; heals past the tick budget are deferred.
+  - A repository whose last repo_trip heals failed is suspended; one probe heal runs after its backoff.
+metadata:
+  transport_type: local
+  created: '2026-12-15'
+  tags:
+  - effect
+  - landing-heal
+  - contract-heal
+  related_tickets:
+  - OMN-27684

@@ -1,0 +1,73 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-27684"
+title: "The landing pass heals a pull request whose only conflicts are its ticket contracts, from the private contract heal node moved into omnimarket"
+summary: >-
+  A new node, node_pr_landing_heal_effect, performs the landing controller's contract heal: a product PR whose only
+  conflicts are its ticket contracts is union-healed over node_ticket_contract_merge_compute, with a backoff per head, a
+  heal budget per tick and a suspension per repository. It is a step of the landing workflow contract with its own
+  command topic, and the contract_heal row of the act inventory reads ported. The controller keeps running.
+delivers: ["AC1", "AC2", "AC3"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn27684-contract-heal"
+    statement: >-
+      The landing pass heals a conflicted PR whose only conflicts are its ticket contracts through a node of the landing
+      workflow, and the act inventory names that node.
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: a test built from the recorded controller ticks (contract_heal refused 16465 16471, held 16470 16578, running 16589 16622, suspended 16593 16594, error 16627 16652) fails at the merge base and passes once the node performs the contract heal -- falsifier: uv run --frozen pytest -q --no-cov -p no:randomly -k cheal run at the merge base fails and at the branch head passes"
+      - id: "AC2"
+        statement: "AC2: the landing workflow contract names the node as the step that replaces the controller step, with the command topic its own contract declares, and a test fails when the step is absent -- falsifier: uv run --frozen pytest tests/unit/contracts/test_landing_workflow_inventory.py -q --no-cov -p no:randomly"
+      - id: "AC3"
+        statement: "AC3: the inventory row for each covered action reads ported with its node name, and a test fails when a named node does not exist -- falsifier: uv run --frozen pytest tests/unit/contracts/test_landing_act_inventory.py -q --no-cov -p no:randomly"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn27684-cheal-recorded-ticks"
+    description: >-
+      Runs the cheal tests: one row per recorded contract_heal kind and outcome (refused, held, running, suspended,
+      error) replayed through the node, and the union heal over the ticket contract merge. At the merge base the node
+      does not exist and the tests fail to import.
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_pr_landing_heal_effect -k cheal -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27684-workflow-step"
+    description: >-
+      Runs the landing workflow test, which fails when the contract_heal step naming node_pr_landing_heal_effect and its
+      own command topic is absent from the landing workflow contract.
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/contracts/test_landing_workflow_inventory.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27684-act-inventory-row"
+    description: >-
+      Runs the act inventory test, which fails when the contract_heal row does not read ported with its node, or a
+      node a row names does not exist.
+    source: "manual"
+    binds_ac: ["AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/contracts/test_landing_act_inventory.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27684-integration-proof-lab"
+    description: >-
+      Runs the cheal tests at the pushed head on a lab host through the lab work runner. Hosted CI cannot reach the lab
+      runner, so only the local Done gate runs this unbound item.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27684 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_pr_landing_heal_effect -k cheal -q --no-cov -p no:randomly'
+        cwd: "."

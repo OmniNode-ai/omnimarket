@@ -119,3 +119,10 @@ def test_landing_act_inventory_recorded_counts_match_the_ticks() -> None:
     for row in _rows():
         expected = sum(performed.get(k, 0) for k in _recorded_kinds(row))
         assert row["recorded"] == expected, row["kind"]
+
+
+def test_the_contract_heal_row_is_ported_by_its_node() -> None:
+    (row,) = [r for r in _rows() if r["kind"] == "contract_heal"]
+    assert row["status"] == "ported"
+    assert row["nodes"] == ["node_pr_landing_heal_effect"]
+    assert (NODES / "node_pr_landing_heal_effect" / "contract.yaml").is_file()

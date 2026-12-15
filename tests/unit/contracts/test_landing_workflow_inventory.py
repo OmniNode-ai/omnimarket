@@ -178,3 +178,15 @@ def test_every_recorded_tick_replays_equal_through_the_workflow(path: Path) -> N
         f"{path.name} diverges on {[d.subject for d in result.divergences]}"
     )
     assert all(e.writes_performed == 0 for _, e in publisher.published)
+
+
+def test_the_contract_heal_step_replaces_the_controller_step_with_its_own_topic() -> (
+    None
+):
+    steps = [s for s in _workflow()["steps"] if s["id"] == "contract_heal"]
+    assert [s["node"] for s in steps] == ["node_pr_landing_heal_effect"]
+    contract = (NODES / "node_pr_landing_heal_effect" / "contract.yaml").read_text(
+        encoding="utf-8"
+    )
+    assert steps[0]["command_topic"] in contract
+    assert "contract_heals" in steps[0]["role"]

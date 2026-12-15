@@ -22,9 +22,9 @@ effects:
   local_state: writes the controller's own state, sidecar memory, lease or worker files
 counts:
   families: 41
-  ported: 1
+  ported: 2
   partial: 9
-  private_to_move: 6
+  private_to_move: 5
   to_build: 25
 rows:
 - kind: merge
@@ -184,9 +184,9 @@ rows:
   controller_step: contract_heals (a product PR whose only conflicts are its ticket contracts is union-healed)
   effect: github_write
   recorded: 287
-  status: private_to_move
-  nodes: []
-  gap: the private contract heal node pushes to the PR branch
+  status: ported
+  nodes: [node_pr_landing_heal_effect]
+  gap: ''
 - kind: window_heal
   controller_step: window_heals
   effect: github_write

@@ -76,6 +76,10 @@ steps:
     command_topic: onex.cmd.omnimarket.pr-landing-github-requested.v1
     role: the only GitHub write (merge pinned to the head, rerun, update-branch, arm, disarm)
     writer: GithubEffectTickWriter of node_pr_landing_tick_orchestrator (merge is arm or enqueue at the head; other action kinds are refused as not a GitHub write; an action outside the cutover repository is refused; the PR node id and the head's failed run ids are read from the tick facts, pr_node_id and failed_run_ids of each PR, which the snapshot step fills)
+  - id: contract_heal
+    node: node_pr_landing_heal_effect
+    command_topic: onex.cmd.omnimarket.pr-landing-heal-requested.v1
+    role: replaces the controller's contract_heals step (port unit cheal, OMN-27684) - a product PR whose only conflicts are its ticket contracts is union-healed over node_ticket_contract_merge_compute before the decision, with a backoff per head, a heal budget and a suspension per repository; the window, merge-conflict and change-control re-drives are added by the portheal unit
   - id: superseded_sweep
     node: node_superseded_run_cancel_effect
     command_topic: onex.cmd.omnimarket.superseded-run-sweep-requested.v1
@@ -105,12 +109,8 @@ to_build:
   - id: escalation_plan
     node: node_pr_landing_escalation_plan_compute
     what: the escalation and park plan and its delivery
-  - id: heal
-    node: node_pr_landing_heal_effect
-    what: window, merge-conflict and change-control re-drives over node_rebase_effect and node_ticket_contract_merge_compute
 private_nodes_to_move:
   - node_landing_shared_base_effect
-  - node_landing_contract_heal_effect
   - node_clean_green_merge_effect
   - node_landing_hostile_review_compute
   - node_landing_hostile_verdict_effect
