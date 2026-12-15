@@ -1895,6 +1895,10 @@ units:
       ONEX_STATE_DIR: "{registry_root}/.onex_state"
       ONEX_LEDGER_BUS_APPEND_COMMAND: "{registry_root}/.onex_state/installed-units/dev-deploy-reading/omnimarket/.venv/bin/python -m omnimarket.work_ledger_bus.cli append --bus-lane dev --omnibase-path {registry_root}"
       ONEX_WORKSPACE_CONFIG_ROOT: "{workspace_config_root}"
+      # The overlay document the reading reads (OMN-23497): the host's own document, node_secret_reading_effect_<host>, never the
+      # default node_secret_reading_effect (the join J5 document of the operator's Mac, whose consumer and surfaces do not exist here).
+      # The schedule install pinned this variable; the registry unit omitted it and every tick read the Mac's document.
+      ONEX_SECRET_READING_OVERLAY_ID: "node_secret_reading_effect_{ledger_host_name}"
     # The name the ledger knows this host by (the overlay's ledger_append.host_env): a unit installed without it ends INDETERMINATE every tick.
     environment_inputs:
       ONEX_LEDGER_HOST_NAME: ledger_host_name
