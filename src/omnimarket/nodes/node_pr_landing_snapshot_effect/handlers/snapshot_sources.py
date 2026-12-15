@@ -39,11 +39,9 @@ from omnimarket.models.landing_controller_carry import (
 )
 from omnimarket.models.landing_decision import (
     EnumLandingActionKind,
+    ModelLandingBusOwner,
     ModelLandingExternalJudged,
     ModelLandingFacts,
-)
-from omnimarket.nodes.node_pr_landing_decision_compute.models.model_landing_facts import (
-    ModelLandingBusOwner,
 )
 from omnimarket.nodes.node_pr_landing_snapshot_effect.handlers.adapter_publisher import (
     KafkaSnapshotPublisher,

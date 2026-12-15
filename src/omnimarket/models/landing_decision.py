@@ -30,6 +30,7 @@ from omnimarket.nodes.node_pr_landing_decision_compute.models.model_landing_deci
     ModelLandingDecision,
 )
 from omnimarket.nodes.node_pr_landing_decision_compute.models.model_landing_facts import (
+    ModelLandingBusOwner,
     ModelLandingCauseOwner,
     ModelLandingCauseRelease,
     ModelLandingExternalJudged,
@@ -64,6 +65,7 @@ __all__ = [
     "EnumLandingSuspension",
     "EnumLivenessRead",
     "ModelLandingAction",
+    "ModelLandingBusOwner",
     "ModelLandingCauseOwner",
     "ModelLandingCauseRelease",
     "ModelLandingControllerState",
