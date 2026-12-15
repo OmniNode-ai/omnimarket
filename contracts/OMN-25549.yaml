@@ -1,0 +1,35 @@
+schema_version: 1.0.0
+ticket_id: OMN-25549
+title: "The cloud ingest door's HTTPS front is a declared host unit"
+summary: "The host installer registry declares the unit cloud-ingest-https-front: a tailscale serve front for the batch ingest door scoped to its mount path (never the root), the principal issuer front in the same declaration, an install that applies only what the host lacks and reads it back, and a status reading of drift. It delivers no acceptance criterion of the ticket (delivers is empty; the requirement names AC3 only because the hook requires a listed label): AC3 needs the live door answering 401 over HTTPS on the dev runtime host, which the lab proof reads after this unit is installed."
+delivers: []
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn25549-https-front-unit
+    statement: A declared host unit puts an HTTPS front on the cloud ingest door.
+    acceptance:
+      - id: AC3
+        statement: "AC3: step 3, door live: the runtime serves the node through its `http_mount`, an unauthenticated `POST` answers `401`, and an over-cap `content-length` answers `413` with the body unread -- falsifier: with the mount removed the probe answers `404` and not `401`, and a body read before the `413` shows in the dev runtime's log"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn25549-https-front-unit
+    description: The focused test file holds that the unit renders the path-scoped serve command for the door and the issuer front, refuses a root path, applies nothing for a front already in place, fails on a refused serve command, and reads drift with status. It fails where the unit is not declared, as at the merge base.
+    source: manual
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_host_installer_registry_units/test_cloud_ingest_https_front_unit.py -q --no-cov -p no:randomly
+        cwd: .
+  - id: dod-omn25549-integration-proof
+    description: On a lab host, at the pushed sha, the focused test file runs through the lab work unit (hosted CI holds no lab bus, so only the local Done gate runs this unbound check). It binds no acceptance criterion; the Lab line carries the reading.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-25549 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_host_installer_registry_units/test_cloud_ingest_https_front_unit.py -q --no-cov -p no:randomly

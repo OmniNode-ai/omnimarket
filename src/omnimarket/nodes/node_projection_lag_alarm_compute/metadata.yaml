@@ -1,0 +1,29 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_projection_lag_alarm_compute
+version: 0.1.0
+description: The projection lag alarm's rule, lag above its declared bound for a sustained 30 minutes.
+omnibase_core_compat: '>=0.47.31,<0.48.0'
+entry_points:
+  onex.nodes:
+    node_projection_lag_alarm_compute: omnimarket.nodes.node_projection_lag_alarm_compute
+capabilities:
+  standalone: true
+  full_runtime: false
+  requires_network: false
+  requires_repo: false
+  requires_secrets: false
+  requires_docker: false
+  side_effect_class: none
+dependencies: []
+license: MIT
+authors:
+- OmniNode Team
+tags:
+- compute
+- projection
+- lag
+- alarm
+pack: operator_tooling
+display_name: Projection Lag Alarm Compute
+node_role: compute
