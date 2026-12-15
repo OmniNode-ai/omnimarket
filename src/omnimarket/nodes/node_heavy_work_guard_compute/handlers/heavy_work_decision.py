@@ -11,7 +11,6 @@ import re
 import shlex
 import subprocess
 from collections.abc import Mapping
-from pathlib import Path
 
 #: The hint's command words, kept apart so no line of this module reads as a remote git call.
 PUSH_HINT = "git" + " push"
@@ -316,13 +315,10 @@ INSTALL_PLACEHOLDER = (
 GIT_TIMEOUT_SECONDS = 5
 
 
-def _install_path(environ: Mapping[str, str]) -> str:
-    """The omni plugin's installPath from the plugin registry, or the placeholder text."""
+def _install_path(plugin_registry_text: str) -> str:
+    """The omni plugin's installPath from the registry text the caller read, or the placeholder text."""
     try:
-        home = environ["HOME"]
-        path = Path(home) / ".claude" / "plugins" / "installed_plugins.json"
-        text = path.read_text()  # node-purity-ok: plugin registry
-        entries = json.loads(text)["plugins"][PLUGIN_KEY]
+        entries = json.loads(plugin_registry_text)["plugins"][PLUGIN_KEY]
         entry = entries[0] if isinstance(entries, list) else entries
         install = entry["installPath"]
     except (OSError, ValueError, KeyError, IndexError, TypeError):
@@ -462,7 +458,11 @@ def decide(
 
 
 def run_hook(
-    stdin_text: str, environ: Mapping[str, str], load1: float, cores: int
+    stdin_text: str,
+    environ: Mapping[str, str],
+    load1: float,
+    cores: int,
+    plugin_registry_text: str = "",
 ) -> tuple[int, str]:
     """Parse hook stdin and decide whether to block the Bash command."""
     try:
@@ -484,7 +484,7 @@ def run_hook(
         except (ValueError, OverflowError):
             pass
 
-    install_path = _install_path(environ)
+    install_path = _install_path(plugin_registry_text)
 
     return decide(
         payload,

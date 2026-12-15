@@ -20,6 +20,10 @@ class ModelHeavyWorkGuardRequest(BaseModel):
     )
     load1: float = Field(description="One-minute load of the host.")
     cores: int = Field(description="CPU count of the host.")
+    plugin_registry_text: str = Field(
+        default="",
+        description="Text of the caller's installed_plugins.json; empty when unreadable.",
+    )
 
 
 class ModelHeavyWorkGuardAnswer(BaseModel):

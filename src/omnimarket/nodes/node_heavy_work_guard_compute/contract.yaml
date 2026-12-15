@@ -33,7 +33,7 @@ description: >
 input_model:
   name: "ModelHeavyWorkGuardRequest"
   module: "omnimarket.nodes.node_heavy_work_guard_compute.models.model_heavy_work_guard"
-  description: "The hook payload text, the caller's environment mapping, one-minute load and CPU count."
+  description: "The hook payload text, the caller's environment mapping, one-minute load, CPU count and the installed-plugin registry text."
 output_model:
   name: "ModelHeavyWorkGuardAnswer"
   module: "omnimarket.nodes.node_heavy_work_guard_compute.models.model_heavy_work_guard"
@@ -57,6 +57,9 @@ event_bus:
   publish_topics: []
 runtime_dispatch:
   external_trigger: Direct Python invocation by the installed hook wrapper with the payload, environment, load and CPU count supplied.
+  on_demand:
+    command: the installed PreToolUse hook wrapper builds HandlerHeavyWorkGuard in process on each Bash call and passes the payload, environment, load and CPU count
+    owner: OmniNode Platform Team
 # The caller passes its environment in; these are the two names the decision reads from that mapping.
 env_dependencies:
   - name: ONEX_HEAVY_WORK_MAX_LOAD_PER_CORE
@@ -66,7 +69,7 @@ env_dependencies:
   - name: HOME
     required: false
     default: ""
-    description: Home directory that a cd to a tilde path and the installed-plugin registry are read from.
+    description: Home directory that a cd to a tilde path is resolved against.
 descriptor:
   node_archetype: compute
   purity: impure  # runs read-only git commands in the command's directory

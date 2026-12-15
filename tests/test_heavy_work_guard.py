@@ -442,6 +442,18 @@ def _write_plugin_file(home: Path, install_path: str) -> None:
     (plugins_dir / "installed_plugins.json").write_text(json.dumps(data))
 
 
+def _run_hook(
+    stdin_text: str, environ: dict[str, str], load1: float, cores: int
+) -> tuple[int, str]:
+    """Read the registry text the way the hook wrapper does, then call run_hook."""
+    registry = Path(environ.get("HOME", "/nonexistent")) / ".claude" / "plugins"
+    try:
+        text = (registry / "installed_plugins.json").read_text()
+    except OSError:
+        text = ""
+    return guard.run_hook(stdin_text, environ, load1, cores, text)
+
+
 class TestRunHook:
     """run_hook reads stdin JSON, resolves install path and bar, and decides."""
 
@@ -458,7 +470,7 @@ class TestRunHook:
         )
         environ = {"HOME": str(home)}
 
-        code, reason = guard.run_hook(stdin_text, environ, load1=60.0, cores=24)
+        code, reason = _run_hook(stdin_text, environ, load1=60.0, cores=24)
         assert code == 2
         assert "python3 /x/omni/1.0/scripts/onex_lab_run.py" in reason
 
@@ -475,7 +487,7 @@ class TestRunHook:
         )
         environ = {"HOME": str(home)}
 
-        code, reason = guard.run_hook(stdin_text, environ, load1=6.0, cores=24)
+        code, reason = _run_hook(stdin_text, environ, load1=6.0, cores=24)
         assert code == 0
         assert reason == ""
 
@@ -495,7 +507,7 @@ class TestRunHook:
             "ONEX_HEAVY_WORK_MAX_LOAD_PER_CORE": "0.1",
         }
         # 6 / 24 = 0.25 > 0.1 → should refuse
-        code, _reason = guard.run_hook(stdin_text, environ, load1=6.0, cores=24)
+        code, _reason = _run_hook(stdin_text, environ, load1=6.0, cores=24)
         assert code == 2
 
     def test_bar_override_nan_ignored(self, tmp_path: Path) -> None:
@@ -514,7 +526,7 @@ class TestRunHook:
             "ONEX_HEAVY_WORK_MAX_LOAD_PER_CORE": "nan",
         }
         # nan is not finite → bar falls back to 0.75; 6/24=0.25 < 0.75 → allow
-        code, reason = guard.run_hook(stdin_text, environ, load1=6.0, cores=24)
+        code, reason = _run_hook(stdin_text, environ, load1=6.0, cores=24)
         assert code == 0
         assert reason == ""
 
@@ -523,7 +535,7 @@ class TestRunHook:
         home.mkdir()
         _write_plugin_file(home, "/x/omni/1.0")
 
-        code, reason = guard.run_hook(
+        code, reason = _run_hook(
             "not valid json{{{",
             {"HOME": str(home)},
             load1=60.0,
@@ -543,7 +555,7 @@ class TestRunHook:
                 "tool_input": {"command": "pytest tests/"},
             }
         )
-        code, reason = guard.run_hook(
+        code, reason = _run_hook(
             stdin_text,
             {"HOME": str(home)},
             load1=60.0,
@@ -563,7 +575,7 @@ class TestRunHook:
                 "tool_input": {"command": "pytest tests/"},
             }
         )
-        code, reason = guard.run_hook(
+        code, reason = _run_hook(
             stdin_text,
             {"HOME": str(home)},
             load1=60.0,

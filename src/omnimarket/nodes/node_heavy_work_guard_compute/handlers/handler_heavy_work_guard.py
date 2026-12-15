@@ -18,6 +18,10 @@ class HandlerHeavyWorkGuard:
 
     def handle(self, request: ModelHeavyWorkGuardRequest) -> ModelHeavyWorkGuardAnswer:
         code, reason = run_hook(
-            request.stdin_text, request.environ, request.load1, request.cores
+            request.stdin_text,
+            request.environ,
+            request.load1,
+            request.cores,
+            request.plugin_registry_text,
         )
         return ModelHeavyWorkGuardAnswer(exit_code=code, reason=reason)
