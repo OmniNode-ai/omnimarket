@@ -130,9 +130,29 @@ def _append(state_dir: Path, row: dict[str, Any]) -> None:
         queue.write(json.dumps(row) + "\n")
 
 
+#: Classes whose detector and actor are already code (OMN-27505): the mechanize record names the lane that built each,
+#: so a second occurrence dispatches no lane and the queue read reports no "seen twice with no mechanize lane" line.
+#: A class's own record in MECHANIZE_FILE wins when it is already sent.
+MECHANIZED_CLASSES: dict[str, str] = {
+    "host-swapping": "q-excmech-0435c",
+    "bus-binding-degraded": "q-excmech-0435c",
+    "host-unreadable": "q-excmech-0435c",
+    "cause-ticket-unresolved": "q-excmech-0435c",
+}
+
+
 def _mechanize_records(state_dir: Path) -> dict[str, Any]:
     path = state_dir / MECHANIZE_FILE
     return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+
+
+def _record_of(records: dict[str, Any], cls: str) -> dict[str, Any]:
+    """The class's mechanize record, or the declared one for a class built in code."""
+    record: dict[str, Any] = records.get(cls, {})
+    lane = MECHANIZED_CLASSES.get(cls)
+    if lane is not None and not record.get("sent"):
+        return {**record, "lane": lane, "sent": True}
+    return record
 
 
 def _single_line(value: object) -> str:
@@ -254,7 +274,7 @@ def _bounded_rows(
 
 def _mechanize(request: ModelExceptionEmitRequest, rows: list[dict[str, Any]]) -> str:
     records = _mechanize_records(request.state_dir)
-    previous = records.get(request.row.cls, {})
+    previous = _record_of(records, request.row.cls)
     if previous.get("sent"):
         return f"already:{previous['lane']}"
     lane = "mechanize-" + request.row.cls[:48].rstrip("-")
@@ -652,7 +672,7 @@ class HandlerExceptionQueue:
                 f"class={_single_line(row['cls'])}",
             ]
             if not operator:
-                record = records.get(row["cls"], {})
+                record = _record_of(records, row["cls"])
                 mechanize = (
                     f"sent:{record['lane']}"
                     if record.get("sent")
@@ -674,7 +694,7 @@ class HandlerExceptionQueue:
             lines.append(" | ".join(cells))
         if not operator:
             for cls, count in counts.items():
-                record = records.get(cls, {})
+                record = _record_of(records, cls)
                 if count >= 2 and not record.get("sent"):
                     detail = record.get("detail", "no mechanize attempt recorded")
                     lines.append(

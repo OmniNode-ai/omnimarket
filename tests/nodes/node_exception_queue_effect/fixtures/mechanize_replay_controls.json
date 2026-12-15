@@ -1,0 +1,9 @@
+{
+  "provenance": "One control row per class of OMN-27505: a case no actor resolves in code, so it stays queued for the operator. The recorded rows of the four classes are read from the fixtures of OMN-27066 and OMN-22143 and are not copied here.",
+  "controls": [
+    {"cls": "host-swapping", "key": "host-swapping:h201", "source": "node_host_pool_alarm_effect", "evidence": "h201 keeps paging between clean reads: swap-in 90516 KB/s", "tried": "held the host's slots; read it again, still paging", "proposed_fix": "find what holds the memory on h201"},
+    {"cls": "bus-binding-degraded", "key": "lane=dev", "source": "omnimarket.handlers.bus_binding", "evidence": "LabRunBusError: lane dev holds no identity", "tried": "retried the durable health read; the identity refusal persists", "proposed_fix": "provision the lane identity"},
+    {"cls": "host-unreadable", "key": "h900", "source": "throughput_tick", "evidence": "h900 pool read UNREADABLE cause=NO-ROUTE target=h900 answered=none", "tried": "tried every declared path", "proposed_fix": "the host is down; its owner brings it up"},
+    {"cls": "cause-ticket-unresolved", "key": "merge-sweep-diagnose:{\"reasons\": [\"under floor: omnimarket\"], \"reds\": [], \"repo\": null}", "source": "node_cause_ticket_unresolved_effect", "evidence": "kind=diagnose prs=[]", "tried": "lane_dispatch overlay standing_tickets", "proposed_fix": "configure standing_tickets['merge-sweep-diagnose']"}
+  ]
+}
