@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import sys
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
@@ -39,7 +38,7 @@ def _declared_value(declared: Mapping[str, str], name: str) -> str:
     return declared.get(name, "")
 
 
-def _live_store() -> ProtocolFloorStateStore:
+def _live_store(declared: Mapping[str, str]) -> ProtocolFloorStateStore:
     from omnimarket.nodes.node_floor_fill_orchestrator.container.container_live import (
         build_live_store,
     )
@@ -52,7 +51,7 @@ def _live_store() -> ProtocolFloorStateStore:
     if not isinstance(overlay, dict):
         raise ValueError("overlay:unreadable")
     settings = load_floor_fill_live_settings(overlay.get(LIVE_OVERLAY_SECTION, {}))
-    dsn = _declared_value(os.environ, settings.store_dsn_env)
+    dsn = _declared_value(declared, settings.store_dsn_env)
     if not dsn and settings.store_dsn_env_file:
         dsn = read_env_file_value(settings.store_dsn_env_file, settings.store_dsn_env)
     if not dsn:
@@ -61,15 +60,19 @@ def _live_store() -> ProtocolFloorStateStore:
 
 
 def main(
-    argv: Sequence[str] | None = None, *, store: ProtocolFloorStateStore | None = None
+    argv: Sequence[str] | None = None,
+    *,
+    store: ProtocolFloorStateStore | None = None,
+    declared: Mapping[str, str] | None = None,
 ) -> int:
+    """Run one verb. ``declared`` is the settings the caller injects; the DSN env file the overlay names backs it."""
     parser = argparse.ArgumentParser(prog="floor-fill-work-queue")
     sub = parser.add_subparsers(dest="verb", required=True)
     sub.add_parser("import").add_argument("--file", required=True)
     sub.add_parser("pending")
     args = parser.parse_args(argv)
     try:
-        bound = store if store is not None else _live_store()
+        bound = store if store is not None else _live_store(declared or {})
         queue = HandlerFloorFillWorkQueue(
             store=bound,
             now=lambda: datetime.now(UTC),
