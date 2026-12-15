@@ -353,6 +353,19 @@ def revoke_local_byok_credential(provider: str, *, db_path: Path | None = None) 
         conn.close()
 
 
+def declared_store_refs() -> dict[str, str] | None:
+    """The install's own references in the declared store, or ``None`` when no store is declared (OMN-21148).
+
+    On a machine whose overlay names a store the host-local table is not a source, so a reader
+    asks the store (names only) and never the table. ``None`` keeps today's local read.
+    """
+    from omnimarket.nodes.node_secret_store_effect.handlers import delegation_key_store
+
+    if not delegation_key_store.machine_store_declared():
+        return None
+    return delegation_key_store.declared_store_local_install_refs()
+
+
 def resolve_local_byok_credential_ref(
     provider: str, *, db_path: Path | None = None
 ) -> str | None:
@@ -366,6 +379,19 @@ def resolve_local_byok_credential_ref(
 
     Never returns a value, only a reference.
     """
+    normalized = provider.strip().lower()
+    if not normalized:
+        return None
+    declared = declared_store_refs()
+    if declared is not None:
+        return declared.get(normalized)
+    return local_table_credential_ref(normalized, db_path=db_path)
+
+
+def local_table_credential_ref(
+    provider: str, *, db_path: Path | None = None
+) -> str | None:
+    """The reference the host-local table holds for ``provider``, whether or not a store is declared."""
     normalized = provider.strip().lower()
     if not normalized:
         return None
@@ -530,6 +556,10 @@ def registered_local_byok_providers(
     Registration timestamps have second resolution; rowid breaks ties in the
     order of insertion. This is a fallback, not a customer ordering preference.
     """
+    declared = declared_store_refs()
+    if declared is not None:
+        names = tuple(declared)
+        return names if registration_order else tuple(sorted(names))
     resolved_path = db_path if db_path is not None else default_evidence_db_path()
     if not resolved_path.is_file():
         return ()
