@@ -1,0 +1,50 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-26674"
+title: "The throughput tick shows the GitHub call budget and who used it, and every caller is counted"
+summary: >-
+  The GitHub gateway answers a quota refusal (HTTP 429, or 403 with x-ratelimit-remaining 0 or a retry-after header) as a
+  typed rate_limited result carrying retry_after_seconds and remaining, for JSON reads and job-log reads, while a plain 403
+  and a 5xx still raise. The lane budget node's quota reading gains a shares key: the top five callers with count and percent
+  of the drain, the unlogged part as its own entry.
+delivers: ["AC5", "AC6"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn26674-typed-rate-limit-and-caller-shares"
+    statement: >-
+      A quota refusal is a typed gateway answer, and the quota reading names the callers that drained the budget.
+    acceptance:
+      - id: "AC5"
+        statement: "AC5: HTTP 429, and 403 with x-ratelimit-remaining 0 or a retry-after header, answer a typed rate_limited result with retry_after_seconds and remaining for JSON reads and job-log reads, while a plain 403 and a 5xx still raise -- falsifier: uv run pytest tests/nodes/node_github_repo_gateway_effect/test_rate_limited_result_omn26674.py -q"
+      - id: "AC6"
+        statement: "AC6: the quota reading lists the top five callers with count and percent of the drain, the unlogged part as its own entry -- falsifier: uv run pytest tests/nodes/node_lane_github_budget_effect/test_quota_shares_omn26674.py -q"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn26674-typed-rate-limit-and-shares"
+    description: >-
+      The gateway and lane budget node test directories pass. The new rate_limited test file fails at the merge base with an
+      ImportError (no GitHubRateLimitedError) and the shares test file fails there with a missing shares key.
+    source: "manual"
+    binds_ac: ["AC5", "AC6"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_github_repo_gateway_effect tests/nodes/node_lane_github_budget_effect -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn26674-integration-proof"
+    description: >-
+      On a lab host, at the pushed sha, the two node test directories run through the lab work unit (hosted CI holds no lab
+      bus, so only the local Done gate runs this unbound check). It binds no acceptance criterion; the Lab line carries the
+      reading.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-26674 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_github_repo_gateway_effect tests/nodes/node_lane_github_budget_effect -q --no-cov -p no:randomly"
+        cwd: "."
