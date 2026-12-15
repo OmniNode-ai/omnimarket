@@ -3,7 +3,8 @@
 """``python -m omnimarket.nodes.node_lane_result_sweep_effect <verb> --since <stamp>``.
 
 ``sweep``  classify the receipts since the stamp and append the class, action and reading rows.
-``probe``  the same judgement, appending nothing.
+``probe``  the same judgement, appending nothing; it names the finished lanes ``sweep`` would close
+           (``would_close``): a receipt done or failed with an exit code, an open CLAIM, no TERMINAL.
 
 Each verb prints the result as one JSON object. Exit codes: 0 the run completed (a NOT WORKING
 reading is still 0: a reading refuses nothing); 1 the run failed (an append that did not land);
@@ -17,6 +18,7 @@ import sys
 import uuid
 from collections.abc import Sequence
 from datetime import UTC, datetime
+from pathlib import Path
 
 from omnimarket.handlers.node_overlay_reader import NodeOverlayError
 from omnimarket.models.model_lane_result_sweep import ModelLaneResultSweepCommand
@@ -24,10 +26,14 @@ from omnimarket.nodes.node_lane_result_sweep_effect.handlers.handler_lane_result
     HandlerLaneResultSweep,
 )
 from omnimarket.nodes.node_lane_result_sweep_effect.overlay import load_overlay
+from omnimarket.nodes.node_lane_result_sweep_effect.receipts import (
+    DirectoryLaneRunReceipts,
+)
 from omnimarket.nodes.node_reading_writer_effect.adapters.ledger_adapters import (
     LedgerRouteError,
     build_appender,
     build_row_source,
+    process_environment,
 )
 
 
@@ -36,6 +42,12 @@ def _run(arguments: argparse.Namespace, write: bool) -> int:
     since = datetime.fromisoformat(arguments.since.replace("Z", "+00:00")).astimezone(
         UTC
     )
+    receipts = None
+    if overlay.run_receipts is not None:
+        directory = process_environment().get(overlay.run_receipts.directory_env, "")
+        if not directory:
+            raise ValueError(f"{overlay.run_receipts.directory_env} is not set")
+        receipts = DirectoryLaneRunReceipts(Path(directory))
     handler = HandlerLaneResultSweep(
         overlay=overlay,
         ledger=build_row_source(overlay.ledger_read),
@@ -43,6 +55,7 @@ def _run(arguments: argparse.Namespace, write: bool) -> int:
         if write
         else None,
         clock=lambda: datetime.now(UTC),
+        run_receipts=receipts,
     )
     result = handler.handle(
         ModelLaneResultSweepCommand(

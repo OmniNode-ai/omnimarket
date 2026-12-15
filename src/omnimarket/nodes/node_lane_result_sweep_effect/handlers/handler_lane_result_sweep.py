@@ -33,6 +33,7 @@ from omnimarket.models.model_lane_result_sweep import (
     ModelLaneReceipt,
     ModelLaneResultSweepCommand,
     ModelLaneResultSweepResult,
+    ModelLaneRunReceipt,
     ModelReceiptVerdict,
 )
 from omnimarket.models.model_reading import (
@@ -45,6 +46,9 @@ from omnimarket.nodes.node_error_class_normalize_compute.handlers.handler_error_
 )
 from omnimarket.nodes.node_lane_result_sweep_effect.overlay import (
     ModelLaneResultSweepOverlay,
+)
+from omnimarket.nodes.node_lane_result_sweep_effect.receipts import (
+    ProtocolLaneRunReceipts,
 )
 from omnimarket.nodes.node_reading_compute.handlers.handler_reading_compute import (
     stamp_text,
@@ -79,6 +83,13 @@ _RUNNER_CLOSING = re.compile(
 _TRIAGE_STATES = frozenset(
     {EnumSweepState.NO_ACTION_AT_ONE_HOUR, EnumSweepState.PARK_EXPIRED}
 )
+#: The closing TERMINAL's ``closed-by`` cell (OMN-27494).
+CLOSED_BY = "lane-result-sweep"
+#: A delegation reason from the ledger's closed list: the sweep attempted no delegation, and the
+#: receipt it closes from records none, so this is the one reason that is true of every close.
+CLOSE_DELEGATION_REASON = "not-attempted:swept-from-receipt"
+#: Receipt statuses that mean the engine ended, and the outcome each gives the closing TERMINAL.
+_FINISHED_STATUS_OUTCOME = {"done": "done", "failed": "failed", "lane-error": "failed"}
 ACT_SUCCESSOR_CLAIM = "successor-claim"
 ACT_HANDED_OFF = "handed-off"
 ACT_TICKET_DONE = "ticket-done"
@@ -323,7 +334,9 @@ class HandlerLaneResultSweep:
         ledger: ProtocolLedgerRowSource,
         appender: ProtocolReadingAppender | None,
         clock: Callable[[], datetime],
+        run_receipts: ProtocolLaneRunReceipts | None = None,
     ) -> None:
+        self._run_receipts = run_receipts
         self._overlay = overlay
         self._ledger = ledger
         self._appender = appender
@@ -419,6 +432,16 @@ class HandlerLaneResultSweep:
                     )
             verdicts.append(verdict)
 
+        would_close, closed = self._close_finished(
+            command, claim_rows.rows, terminals.rows, now
+        )
+        if isinstance(closed, str):
+            return ModelLaneResultSweepResult(
+                correlation_id=command.correlation_id,
+                status="failed",
+                rows_written=tuple(written),
+                failure=closed,
+            )
         reasons = tuple(f"{v.state.value}:{v.lane}" for v in verdicts if v.state.fails)
         self._last_verdicts = tuple(verdicts)
         result = ModelLaneResultSweepResult(
@@ -432,8 +455,92 @@ class HandlerLaneResultSweep:
             verdicts=tuple(verdicts),
             rows_written=tuple(written),
             triage_over=triage_over,
+            would_close=would_close,
+            closed=tuple(c for c, _ in closed),
         )
+        if closed:
+            result = result.model_copy(
+                update={"rows_written": (*result.rows_written, *(r for _, r in closed))}
+            )
         return self._write_reading(command, result, now) if command.write else result
+
+    def _close_finished(
+        self,
+        command: ModelLaneResultSweepCommand,
+        claims: tuple[ModelLedgerEvidenceRow, ...],
+        terminals: tuple[ModelLedgerEvidenceRow, ...],
+        now: datetime,
+    ) -> tuple[tuple[str, ...], tuple[tuple[str, str], ...] | str]:
+        """Close each finished lane that holds an open CLAIM and has no TERMINAL (OMN-27494).
+
+        A finished lane is one whose run receipt says ``done`` or ``failed`` and carries an exit code.
+        Its CLAIM is open when the lane has written no TERMINAL after it. The row written names the
+        CLAIM it closes, the outcome the receipt gives, ``closed-by=lane-result-sweep`` and a
+        delegation reason from the ledger's closed list. A read-only run returns the lanes it would
+        close and writes nothing. The second value is the ``(lane, row)`` pairs appended, or the
+        failure text when an append did not land.
+        """
+        if self._run_receipts is None:
+            return (), ()
+        finished: dict[str, ModelLaneRunReceipt] = {
+            r.lane: r
+            for r in self._run_receipts.read()
+            if r.status in _FINISHED_STATUS_OUTCOME and r.exit_code is not None
+        }
+        newest: dict[str, ModelLedgerEvidenceRow] = {}
+        for row in sorted(claims, key=lambda r: r.stamp):
+            lane = _cell(row, "lane")
+            if lane in finished:
+                newest[lane] = row
+        would: list[str] = []
+        closed: list[tuple[str, str]] = []
+        for lane, claim_row in newest.items():
+            receipt = finished[lane]
+            ticket = _cell(claim_row, "ticket")
+            if receipt.ticket and ticket and receipt.ticket != ticket:
+                continue
+            claim_at = stamp_text(claim_row.stamp)
+            if any(
+                _cell(t, "lane") == lane
+                and (_cell(t, "closes-CLAIM") == claim_at or t.stamp >= claim_row.stamp)
+                for t in terminals
+            ):
+                continue
+            would.append(lane)
+            if not command.write:
+                continue
+            outcome = _FINISHED_STATUS_OUTCOME[receipt.status]
+            if outcome == "done" and receipt.exit_code != 0:
+                outcome = "failed"
+            worktree = _cell(claim_row, "worktree")
+            cells = [
+                f"lane={lane}",
+                *([f"ticket={ticket}"] if ticket else []),
+                f"actor={self._overlay.publish.actor}",
+                "model=none",
+                "friction=none",
+                f"outcome={outcome}",
+                f"closes-CLAIM={claim_at}",
+                f"closed-by={CLOSED_BY}",
+                f"worktree=kept:{worktree}:not-removed-by-sweep"
+                if worktree
+                else "worktree=none",
+                f"delegated=0 delegation_reason={CLOSE_DELEGATION_REASON}",
+                f"lane {lane} receipt status={receipt.status} exit_code={receipt.exit_code}; "
+                "closed by the lane result sweep because the lane wrote no TERMINAL",
+            ]
+            try:
+                text = self._append(
+                    "terminal-close",
+                    f"{lane}|{claim_at}",
+                    now,
+                    " | ".join(cells),
+                    row_type="TERMINAL",
+                )
+            except RuntimeError as exc:
+                return tuple(would), str(exc)
+            closed.append((lane, text))
+        return tuple(would), tuple(closed)
 
     def _classify(self, receipt: ModelLaneReceipt) -> EnumLaneResultClass:
         return classify(
@@ -549,9 +656,17 @@ class HandlerLaneResultSweep:
         ]
         return " | ".join(cells)
 
-    def _append(self, kind: str, receipt_key: str, now: datetime, cells: str) -> str:
+    def _append(
+        self,
+        kind: str,
+        receipt_key: str,
+        now: datetime,
+        cells: str,
+        *,
+        row_type: str = _ROW_TYPE,
+    ) -> str:
         assert self._appender is not None
-        row = f"{stamp_text(now)} | {_ROW_TYPE} | {cells}"
+        row = f"{stamp_text(now)} | {row_type} | {cells}"
         request_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"{kind}|{receipt_key}"))
         outcome = self._appender.append(row + "\n", request_id)
         if not outcome.ok:

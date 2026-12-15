@@ -6,7 +6,7 @@ title: "The remote lane close and ledger admission nodes accept delegation_reaso
 summary: >-
   The lane brief tells lanes to write delegated=0 reason=not-attempted:<why>. The close node and the ledger admission
   node refused it, so a lane's own partial or blocked outcome closed as rejected-no-delegation. Both reason regexes and
-  the declared reason lists now carry not-attempted:<why>. This change delivers no acceptance criterion of the ticket.
+  the declared reason lists now carry not-attempted:<why>. This change delivers no acceptance criterion of the ticket. The lane result sweep also closes every finished lane that holds an open CLAIM and wrote no TERMINAL, from its run receipt.
 delivers: []
 is_seam_ticket: false
 interface_change: false
@@ -36,6 +36,18 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/nodes/node_remote_lane_close_compute/test_not_attempted_reason_omn27494.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27494-sweep-close-finished"
+    description: >-
+      The lane result sweep tests run a recorded receipt with its CLAIM and the runner row the ledger refused: one closing
+      TERMINAL with a closed-list reason, a dry run that counts and writes nothing, a failed receipt, a lane already
+      closed, an unfinished receipt, a claim naming a worktree, and a second sweep that closes nothing more. They fail at
+      the merge base, where the receipt source and the closing step do not exist. It binds no acceptance criterion: the ticket's one criterion is the ruling mechanism, which this change does not deliver.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lane_result_sweep_effect/test_lane_result_sweep_close_finished.py -q --no-cov -p no:randomly"
         cwd: "."
   - id: "dod-omn27494-integration-proof"
     description: >-
