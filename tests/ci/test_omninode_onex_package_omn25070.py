@@ -117,18 +117,23 @@ def test_every_dependency_is_pinned_exactly() -> None:
     # plugin (omniclaude #3374).
     assert "omninode-claude==0.28.1" in dependencies
     # Amended 2026-12-09 (OMN-25070): omnibase-core 0.47.91, the release that frees `onex uninstall`.
-    assert "omnibase-core==0.47.91" in dependencies
+    # Amended 2026-12-15 (OMN-26992): omnibase-core 0.47.93, the core omnibase-infra 0.38.105 locks.
+    assert "omnibase-core==0.47.93" in dependencies
     # Amended 2026-12-09 (OMN-25070, onex 0.0.4): the latest omnibase-infra and
     # omninode-memory releases on PyPI, and the 0.0.4 version.
     # Amended 2026-12-10 (OMN-25070, onex 0.0.5): omnibase-infra 0.38.99, the
     # latest on PyPI, and the 0.0.5 version.
-    # Amended 2026-12-12 (OMN-27064, onex 0.0.6): omnibase-infra 0.38.102, the
-    # first release that vendors the delegation 0009b and inference-response
-    # 0000z migrations, and the 0.0.6 version.
-    assert "omnibase-infra==0.38.102" in dependencies
+    # Amended 2026-12-12 (OMN-27064): omnibase-infra 0.38.102, the first release
+    # that vendors the delegation 0009b and inference-response 0000z migrations.
+    # Amended 2026-12-15 (OMN-26992): omnibase-infra 0.38.105, the
+    # first release that vendors the tenant credentials key slot migration 0011,
+    # and omninode-memory 0.18.20, which locks the same core.
+    assert "omnibase-infra==0.38.105" in dependencies
     assert "omnibase-spi==0.23.16" in dependencies
-    assert "omninode-memory==0.18.19" in dependencies
-    assert _project()["version"] == "0.0.6"
+    assert "omninode-memory==0.18.20" in dependencies
+    # Amended 2026-12-15 (OMN-27629 AC10, operator): the next onex release is 0.0.5;
+    # the unreleased bump after it merges back in, so PyPI moves 0.0.4 to 0.0.5.
+    assert _project()["version"] == "0.0.5"
     requirements = [Requirement(str(item)) for item in dependencies]
     assert {r.name for r in requirements} == PINNED_DISTRIBUTIONS
     for requirement in requirements:

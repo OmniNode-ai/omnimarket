@@ -7,12 +7,18 @@ own conditional store (``ProtocolFloorStateStore``; the shared table on a live d
 queued keys and one lease row per key. A lease is an insert-if-absent write (version 0 is "no row"), so of two placers
 racing on one key exactly one write lands. A lease that is not completed lapses after ``lease_ttl_seconds`` and the
 next placer takes it over with a conditional write on the version it read; a completed key is never leased again.
+
+A key may carry a document (the work itself), written before the key is listed, so a load that stops half way
+is completed by the next one. Every row change is a conditional write by the row's holder. A line is marked started
+before it is sent, and the mark outlives a lapsed lease, so a placer that takes the line over knows a send was attempted
+and can look for its lane first. ``release`` puts a line back (after a delay, with its reason), ``refuse`` ends it with
+its reason, and a held line is stored but not placeable until ``activate``.
 """
 
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -23,6 +29,16 @@ from omnimarket.nodes.node_floor_fill_orchestrator.orchestration.ports import (
 
 INDEX_KEY = "workqueue:index"
 LEASE_PREFIX = "workqueue:lease:"
+DOCUMENT_PREFIX = "workqueue:document:"
+STATE_QUEUED = "queued"
+STATE_LEASED = "leased"
+STATE_HELD = "held"
+STATE_RELEASED = "released"
+STATE_REFUSED = "refused"
+STATE_DONE = "done"
+_CLOSED = frozenset({STATE_DONE, STATE_REFUSED, STATE_HELD})
+# What a line's history keeps across leases: how often it was tried and reopened, and whether a send was attempted.
+_CARRIED = ("attempts", "restarts", "started_at")
 _MAX_ATTEMPTS = 50
 
 
@@ -72,44 +88,222 @@ class HandlerFloorFillWorkQueue:
             if line.strip() and not line.strip().startswith("#")
         )
 
-    def pending(self) -> tuple[str, ...]:
-        """The queued keys not yet completed, in queue order."""
+    def row(self, item: str) -> dict[str, Any] | None:
+        """The item's row as stored, or None while it was never leased, held or settled."""
+        return self._lease_row(item)[0]
+
+    def rows(self) -> dict[str, dict[str, Any]]:
+        """Every queued key with its row, in queue order (an empty row for a key nothing happened to yet)."""
         held, _ = self._index()
+        return {item: self.row(item) or {} for item in held}
+
+    def counts(self) -> dict[str, int]:
+        """How many keys are in each state."""
+        out: dict[str, int] = {}
+        for row in self.rows().values():
+            state = str(row.get("state", STATE_QUEUED))
+            out[state] = out.get(state, 0) + 1
+        return out
+
+    def pending(self) -> tuple[str, ...]:
+        """The queued keys that are neither placed, refused nor held, in queue order."""
         return tuple(
-            item
-            for item in held
-            if (self._lease_row(item)[0] or {}).get("state") != "done"
+            item for item, row in self.rows().items() if row.get("state") not in _CLOSED
         )
 
+    def document(self, item: str) -> str | None:
+        """The item's work, or None when it carries none."""
+        payload = self._store.load(DOCUMENT_PREFIX + item).payload
+        return None if payload is None else str(json.loads(payload))
+
+    def put_document(self, item: str, text: str) -> None:
+        """Write the item's work; the last writer wins."""
+        for _ in range(_MAX_ATTEMPTS):
+            read = self._store.load(DOCUMENT_PREFIX + item)
+            if read.payload is not None and json.loads(read.payload) == text:
+                return
+            if self._store.compare_and_set(
+                DOCUMENT_PREFIX + item, read.version, read.version + 1, json.dumps(text)
+            ):
+                return
+        raise RuntimeError("queue-document-contended")
+
+    def enqueue_documents(
+        self, documents: Mapping[str, str], *, held: bool = False
+    ) -> int:
+        """Load keys with their work; answers how many were new. ``held`` stores them without making them placeable."""
+        for item, text in documents.items():
+            if self.row(item) is None or not held:
+                self.put_document(item, text)
+            if held:
+                self._store.compare_and_set(
+                    LEASE_PREFIX + item, 0, 1, json.dumps({"state": STATE_HELD})
+                )
+        return self.enqueue(documents)
+
+    def activate(self, items: Iterable[str] | None = None) -> int:
+        """Make held keys placeable, all of them when ``items`` is None; a key named here is also taken back from refused.
+
+        Answers how many changed."""
+        wanted = None if items is None else set(items)
+        closed = {STATE_HELD} if wanted is None else {STATE_HELD, STATE_REFUSED}
+        changed = 0
+        for item in self.rows():
+            if wanted is not None and item not in wanted:
+                continue
+            row, version = self._lease_row(item)
+            if row is not None and row.get("state") in closed:
+                changed += self._write(item, version, {"state": STATE_RELEASED})
+        return changed
+
     def lease(self, item: str, placer: str) -> bool:
-        """Take the one lease of ``item`` for ``placer``; False when another holds it live or it is completed."""
+        """Take the one lease of ``item`` for ``placer``; False when another holds it live, it waits or it is closed."""
         row, version = self._lease_row(item)
         now = self._now()
         if row is not None:
-            if row.get("state") == "done":
+            if row.get("state") in _CLOSED:
                 return False
-            if datetime.fromisoformat(str(row["expires_at"])) > now:
+            until = row.get("expires_at") or row.get("not_before")
+            if until and datetime.fromisoformat(str(until)) > now:
                 return False
-        payload = json.dumps(
+        return self._write(
+            item,
+            version,
             {
+                **_carried(row),
                 "holder": placer,
-                "state": "leased",
-                "expires_at": (now + self._ttl).astimezone(UTC).isoformat(),
-            }
+                "state": STATE_LEASED,
+                "expires_at": self._lapses_at(),
+            },
         )
-        return self._store.compare_and_set(
-            LEASE_PREFIX + item, version, version + 1, payload
+
+    def held_by(self, placer: str) -> tuple[str, ...]:
+        """The keys ``placer`` holds a live lease on, in queue order (what a repeated step resumes)."""
+        now = self._now()
+        return tuple(
+            item
+            for item, row in self.rows().items()
+            if row.get("state") == STATE_LEASED
+            and row.get("holder") == placer
+            and datetime.fromisoformat(str(row["expires_at"])) > now
+        )
+
+    def mark_started(self, item: str, placer: str) -> bool:
+        """Record that ``placer`` is about to send ``item``; False when it lost the lease or a send was attempted."""
+        row, version = self._mine(item, placer)
+        if row is None or row.get("started_at"):
+            return False
+        now = self._now().astimezone(UTC).isoformat()
+        return self._write(
+            item, version, {**row, "started_at": now, "expires_at": self._lapses_at()}
+        )
+
+    def clear_started(self, item: str, placer: str) -> bool:
+        """Drop the started mark: the holder read that the attempted send left no lane behind."""
+        row, version = self._mine(item, placer)
+        if row is None:
+            return False
+        return self._write(
+            item, version, {k: v for k, v in row.items() if k != "started_at"}
         )
 
     def complete(self, item: str, placer: str) -> bool:
         """Mark ``item`` placed; only the current holder may, so a placer that lost its lease cannot."""
-        row, version = self._lease_row(item)
-        if row is None or row.get("state") != "leased" or row.get("holder") != placer:
+        row, version = self._mine(item, placer)
+        if row is None:
             return False
-        payload = json.dumps({"holder": placer, "state": "done"})
-        return self._store.compare_and_set(
-            LEASE_PREFIX + item, version, version + 1, payload
+        return self._write(
+            item,
+            version,
+            {
+                **_carried(row),
+                "holder": placer,
+                "state": STATE_DONE,
+                "placed_at": self._now().astimezone(UTC).isoformat(),
+            },
         )
+
+    def release(
+        self,
+        item: str,
+        placer: str,
+        reason: str,
+        *,
+        delay_seconds: int = 0,
+        counted: bool = True,
+    ) -> bool:
+        """Put ``item`` back on the queue with its reason, placeable after the delay; ``counted`` adds an attempt."""
+        row, version = self._mine(item, placer)
+        if row is None:
+            return False
+        not_before = self._now() + timedelta(seconds=delay_seconds)
+        kept = {k: v for k, v in _carried(row).items() if k != "started_at"}
+        return self._write(
+            item,
+            version,
+            {
+                **kept,
+                "attempts": int(row.get("attempts", 0)) + (1 if counted else 0),
+                "state": STATE_RELEASED,
+                "reason": reason,
+                "not_before": not_before.astimezone(UTC).isoformat(),
+            },
+        )
+
+    def refuse(self, item: str, placer: str, reason: str) -> bool:
+        """End ``item`` unplaced, with its reason; it is never leased again."""
+        row, version = self._mine(item, placer)
+        if row is None:
+            return False
+        return self._write(
+            item,
+            version,
+            {
+                **_carried(row),
+                "holder": placer,
+                "state": STATE_REFUSED,
+                "reason": reason,
+            },
+        )
+
+    def reopen(self, item: str, reason: str) -> bool:
+        """Put a placed ``item`` back on the queue: its lane never started. Adds one to its restarts."""
+        row, version = self._lease_row(item)
+        if row is None or row.get("state") != STATE_DONE:
+            return False
+        return self._write(
+            item,
+            version,
+            {
+                "attempts": int(row.get("attempts", 0)),
+                "restarts": int(row.get("restarts", 0)) + 1,
+                "state": STATE_RELEASED,
+                "reason": reason,
+            },
+        )
+
+    def _lapses_at(self) -> str:
+        return (self._now() + self._ttl).astimezone(UTC).isoformat()
+
+    def _mine(self, item: str, placer: str) -> tuple[dict[str, Any] | None, int]:
+        """The row and its version while ``placer`` holds it, else None."""
+        row, version = self._lease_row(item)
+        if (
+            row is None
+            or row.get("state") != STATE_LEASED
+            or row.get("holder") != placer
+        ):
+            return None, version
+        return row, version
+
+    def _write(self, item: str, version: int, row: Mapping[str, Any]) -> bool:
+        return self._store.compare_and_set(
+            LEASE_PREFIX + item, version, version + 1, json.dumps(dict(row))
+        )
+
+
+def _carried(row: Mapping[str, Any] | None) -> dict[str, Any]:
+    return {key: row[key] for key in _CARRIED if row and key in row}
 
 
 def lease_next(
