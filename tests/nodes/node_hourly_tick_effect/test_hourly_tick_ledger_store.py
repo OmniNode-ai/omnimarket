@@ -17,12 +17,12 @@ from pathlib import Path
 import pytest
 
 from omnimarket.nodes.node_hourly_tick_effect.handlers import (
-    handler_hourly_tick_store as store_mod,
+    ledger_tick_store as store_mod,
 )
 from omnimarket.nodes.node_hourly_tick_effect.handlers.handler_hourly_tick import (
     HandlerHourlyTick,
 )
-from omnimarket.nodes.node_hourly_tick_effect.handlers.handler_hourly_tick_store import (
+from omnimarket.nodes.node_hourly_tick_effect.handlers.ledger_tick_store import (
     LedgerTickStore,
 )
 from omnimarket.nodes.node_hourly_tick_effect.models.model_hourly_tick import (

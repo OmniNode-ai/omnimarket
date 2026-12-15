@@ -17,7 +17,7 @@ from omnimarket.handlers.ledger_rows_via_node import (
     read_ledger_rows_via_node,
     window_hours_covering,
 )
-from omnimarket.nodes.node_hourly_tick_effect.handlers.handler_hourly_tick_store import (
+from omnimarket.nodes.node_hourly_tick_effect.handlers.ledger_tick_store import (
     STORE_LOOKBACK_HOURS,
     LedgerTickStore,
     is_tick_row,
