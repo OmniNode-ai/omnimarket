@@ -16,7 +16,7 @@ import argparse
 import json
 import os
 import sys
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 
 from omnimarket.nodes.node_floor_fill_orchestrator.handlers.handler_floor_fill_work_queue import (
@@ -34,6 +34,11 @@ LEASE_TTL_SECONDS = 600
 EXIT_UNREADABLE = 2
 
 
+def _declared_value(declared: Mapping[str, str], name: str) -> str:
+    """Return the value the process declared under ``name``, or an empty string."""
+    return declared.get(name, "")
+
+
 def _live_store() -> ProtocolFloorStateStore:
     from omnimarket.nodes.node_floor_fill_orchestrator.container.container_live import (
         build_live_store,
@@ -47,7 +52,7 @@ def _live_store() -> ProtocolFloorStateStore:
     if not isinstance(overlay, dict):
         raise ValueError("overlay:unreadable")
     settings = load_floor_fill_live_settings(overlay.get(LIVE_OVERLAY_SECTION, {}))
-    dsn = os.environ.get(settings.store_dsn_env, "")
+    dsn = _declared_value(os.environ, settings.store_dsn_env)
     if not dsn and settings.store_dsn_env_file:
         dsn = read_env_file_value(settings.store_dsn_env_file, settings.store_dsn_env)
     if not dsn:
