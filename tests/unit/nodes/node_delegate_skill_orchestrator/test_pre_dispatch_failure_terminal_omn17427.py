@@ -26,6 +26,7 @@ from omnibase_infra.runtime.service_delegation_dispatch_port import (
     RuntimeDelegationDispatchPort as DeployedRuntimeDispatchPort,
 )
 
+from omnimarket.inference.task_class_authority import load_task_class_authority
 from omnimarket.models.delegation.wire.model_delegate_skill_request import (
     ModelDelegateSkillRequest,
 )
@@ -61,6 +62,7 @@ async def test_real_handler_terminal_reaches_the_waiter_on_its_declared_topic(
     router = build_topic_router_from_contract(yaml.safe_load(contract.read_text()))
     handler = workflow_module.HandlerDelegationWorkflow(workflows={})
     original = Path.read_text
+    load_task_class_authority.cache_clear()  # read once per revision (OMN-27598)
 
     def unreadable(path: Path, *args: object, **kwargs: object) -> str:
         if path.name == "task_class_contracts.v1.yaml":
