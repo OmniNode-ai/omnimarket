@@ -118,6 +118,8 @@ _NO_KEY_ON_STDIN: Final[str] = (
 
 #: `onex login` with no connection: the onex TUI's sentence, with the command;
 #: the service by its name, as no address is written in this code.
+_WAITING_FOR_APPROVAL = "Waiting for you to approve the sign-in..."
+
 _OFFLINE = (
     "Could not reach {service}. Check your connection, then run onex login again."
 )
@@ -459,7 +461,7 @@ def login_command(
                     f"{device.verification_uri} and enter the code {device.user_code}"
                 )
                 click.echo(f"Or open {device.verification_uri_complete}")
-                click.echo("Waiting for you to approve the sign-in...")
+                click.echo(_WAITING_FOR_APPROVAL)
                 session = service.finish_device_sign_in(device)
         except ModelOnexError as exc:
             if exc.error_code == EnumCoreErrorCode.NETWORK_ERROR:
@@ -531,7 +533,7 @@ def _create_long_lived_token(
                 f"{device.verification_uri} on any device and enter the code {device.user_code}"
             )
             say(f"Or open {device.verification_uri_complete}")
-            say("Waiting for you to approve the sign-in...")
+            say(_WAITING_FOR_APPROVAL)
             session = service.finish_device_sign_in(device)
         except ModelOnexError as exc:
             if exc.error_code == EnumCoreErrorCode.NETWORK_ERROR:
