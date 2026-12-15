@@ -1,0 +1,57 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-27608"
+title: "The delegated test loop asks every onex delegate call for --json and takes the run id only from the receipt envelope"
+summary: >-
+  The delegated test loop ran onex delegate in its default human form, where stdout is the model's answer and the run id is
+  printed nowhere a program can read. A successful run was reported as invalid with no text and no tokens, and the parser
+  would also take a run id from any JSON line, including one the model wrote, and join it into a path unchecked. The loop
+  now asks for --json on every delegate call, takes the run id only from the outer receipt envelope (or from the CLI's own
+  artifacts line naming this state root when no envelope was printed), requires a canonical UUID before it builds a path,
+  and requires receipt.json to name the same run and correlation.
+delivers: ["AC1", "AC2", "AC3", "AC4", "AC5"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn27608-delegate-json-receipt"
+    statement: >-
+      A delegate call of the delegated test loop is attributed to a run only when the run id comes from the delegate's own
+      machine-readable envelope and the receipt on disk names that run.
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: every delegate argv the test loop builds carries --json -- falsifier: uv run pytest tests/nodes/node_delegated_test_loop_orchestrator -q -k json, red on the current loop_ports.py"
+      - id: "AC2"
+        statement: "AC2: a successful turn against a fake delegate that answers differently with and without --json yields the model text and that run's tokens from its receipt -- falsifier: uv run pytest tests/nodes/node_delegated_test_loop_orchestrator -q -k delegate_receipt_success, red on the current loop_ports.py"
+      - id: "AC3"
+        statement: "AC3: a run id that is absent, malformed, path-like, or taken from the model's answer or an unrelated JSON line is never accepted and the reply is invalid -- falsifier: uv run pytest tests/nodes/node_delegated_test_loop_orchestrator -q -k run_id, red on the current loop_ports.py"
+      - id: "AC4"
+        statement: "AC4: a receipt whose run_id or correlation_id differs from the envelope, or that is missing, is refused and the loop never continues past it -- falsifier: uv run pytest tests/nodes/node_delegated_test_loop_orchestrator -q -k receipt, red on the current loop_ports.py"
+      - id: "AC5"
+        statement: "AC5: a regression test built from the recorded CLI output shapes fails on the unfixed loop_ports.py and passes on the fix -- falsifier: uv run pytest tests/nodes/node_delegated_test_loop_orchestrator tests/unit/cli/test_cli_test_loop.py -q"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn27608-json-receipt"
+    description: >-
+      The delegate argv carries --json on every call and the run id is verified against the receipt on disk; the new tests
+      fail at the merge base, where the loop reads the human form.
+    source: "manual"
+    binds_ac: ["AC1", "AC2", "AC3", "AC4"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_delegated_test_loop_orchestrator/test_delegate_receipt.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27608-suites"
+    description: >-
+      The delegated test loop orchestrator tests and the test loop command tests pass together.
+    source: "manual"
+    binds_ac: ["AC5"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_delegated_test_loop_orchestrator tests/unit/cli/test_cli_test_loop.py -q --no-cov -p no:randomly"
+        cwd: "."
