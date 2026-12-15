@@ -30,16 +30,8 @@ DOCKER_TEXT = (
     "on endpoint onex-self-hosted-postgres-1 (/var/run/docker.sock): errno 98 EADDRINUSE"
 )
 LEAKS = ("/var/run/docker.sock", "errno", "EADDRINUSE", "Error response from daemon")
-#: Each failure sentence names its next step with one of these (AC164 "with the fix").
-NEXT_STEPS = (
-    "try again",
-    "run onex",
-    "run docker",
-    "quit it from",
-    "check your",
-    "check that",
-    "check the",
-)
+#: The status failure sentences name their next step with one of these (AC164 "with the fix").
+NEXT_STEPS = ("try again", "check your", "run docker")
 
 
 @pytest.fixture
