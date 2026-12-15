@@ -8,12 +8,9 @@ import copy
 from collections.abc import Callable
 from functools import lru_cache
 from pathlib import Path
-from typing import Generic, TypeVar
-
-T = TypeVar("T")
 
 
-class ReadOncePerRevision(Generic[T]):  # noqa: UP046
+class ReadOncePerRevision[T]:
     """Wrap a loader of one file: an unchanged file is parsed once, an edited file is parsed again.
 
     A read that raises is never kept, a missing file fails closed with FileNotFoundError, and every
@@ -44,12 +41,17 @@ class ReadOncePerRevision(Generic[T]):  # noqa: UP046
         return copy.deepcopy(self._revision(path, stat.st_mtime_ns, stat.st_size))
 
 
-def read_once_per_revision(
-    default_path: Path, what: str
-) -> Callable[[Callable[[Path], T]], ReadOncePerRevision[T]]:
+class _Decorator:
     """Decorator form of :class:`ReadOncePerRevision` for a loader that defaults to ``default_path``."""
 
-    def decorate(load: Callable[[Path], T]) -> ReadOncePerRevision[T]:
-        return ReadOncePerRevision(load, default_path, what)
+    def __init__(self, default_path: Path, what: str) -> None:
+        self._default_path = default_path
+        self._what = what
 
-    return decorate
+    def __call__[T](self, load: Callable[[Path], T]) -> ReadOncePerRevision[T]:
+        return ReadOncePerRevision(load, self._default_path, self._what)
+
+
+def read_once_per_revision(default_path: Path, what: str) -> _Decorator:
+    """Decorator form of :class:`ReadOncePerRevision` for a loader that defaults to ``default_path``."""
+    return _Decorator(default_path, what)
