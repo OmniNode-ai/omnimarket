@@ -1,0 +1,66 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+#
+# ONEX Node Contract
+# Node: node_landing_hostile_review_compute
+#
+# handle(ModelLandingHostileReviewRequest) -> ModelLandingHostileReviewResult
+name: "node_landing_hostile_review_compute"
+contract_name: "node_landing_hostile_review_compute"
+node_name: "node_landing_hostile_review_compute"
+lifecycle: experimental
+node_type: "COMPUTE_GENERIC"
+contract_version:
+  major: 0
+  minor: 1
+  patch: 0
+node_version:
+  major: 0
+  minor: 1
+  patch: 0
+description: >
+  Decides what a spent Hostile Reviewer red gets in the landing pass. A blocked verdict is the pull request's own red and goes
+  to a fix worker. A degraded_quorum verdict is reviewer availability, never code: it is rerun up to three times per head while
+  a reviewer slot is free, waits fifteen minutes when none is, and is then escalated (a named gate and one ledger message per
+  head). A log that gave no verdict gets one fresh run, then a worker. Pure: it reads nothing and writes nothing.
+
+input_model:
+  name: "ModelLandingHostileReviewRequest"
+  module: "omnimarket.nodes.node_landing_hostile_review_compute.models.model_landing_hostile_review"
+  description: "The request of one landing pass."
+output_model:
+  name: "ModelLandingHostileReviewResult"
+  module: "omnimarket.nodes.node_landing_hostile_review_compute.models.model_landing_hostile_review"
+  description: "The rows and the next state of the pass."
+handler:
+  module: "omnimarket.nodes.node_landing_hostile_review_compute.handlers.handler_landing_hostile_review"
+  class: "HandlerLandingHostileReview"
+  input_model: "omnimarket.nodes.node_landing_hostile_review_compute.models.model_landing_hostile_review.ModelLandingHostileReviewRequest"
+handler_routing:
+  routing_strategy: "operation_match"
+  default_handler: "omnimarket.nodes.node_landing_hostile_review_compute.handlers.handler_landing_hostile_review:HandlerLandingHostileReview"
+  handlers:
+    - operation: "decide"
+      handler:
+        name: "HandlerLandingHostileReview"
+        module: "omnimarket.nodes.node_landing_hostile_review_compute.handlers.handler_landing_hostile_review"
+# The step of the landing workflow (src/omnimarket/contracts/landing_workflow/landing_workflow.v1.yaml) that replaces the
+# landing controller script's step; the controller keeps running until the tick cutover.
+runtime_dispatch:
+  command_topic: "onex.cmd.omnimarket.landing-hostile-review-requested.v1"
+  terminal_events:
+    success: "onex.cmd.omnimarket.landing-hostile-review.v1-completed.v1"
+    failure: "onex.cmd.omnimarket.landing-hostile-review.v1-failed.v1"
+descriptor:
+  node_archetype: compute
+  purity: pure
+  idempotent: true
+  timeout_ms: 30000
+replay:
+  deterministic: true
+metadata:
+  ticket: OMN-27688
+  description: "decide"
+  author: "OmniNode Team"
+  license: "MIT"
+  tags: [compute, pr-landing, hostile-review]

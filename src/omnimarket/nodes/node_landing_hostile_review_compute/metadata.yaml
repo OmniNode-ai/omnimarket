@@ -1,0 +1,25 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+---
+name: node_landing_hostile_review_compute
+version: "0.1.0"
+description: "the decision for a spent Hostile Reviewer red"
+omnibase_core_compat: ">=0.39.0,<1.0.0"
+entry_points:
+  onex.nodes:
+    node_landing_hostile_review_compute: "omnimarket.nodes.node_landing_hostile_review_compute"
+capabilities:
+  standalone: true
+  full_runtime: false
+  requires_network: false
+  requires_repo: false
+  requires_secrets: false
+  requires_docker: false
+  side_effect_class: read_only
+dependencies: []
+authors: ["OmniNode Platform Team"]
+license: "MIT"
+tags: ["compute", "pr-landing", "hostile-review"]
+pack: "pr_lifecycle"
+display_name: "Landing Hostile Review"
+node_role: "compute"

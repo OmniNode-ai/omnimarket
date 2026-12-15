@@ -11,9 +11,9 @@ classes:
   dead: no production caller
 counts:
   exists: 136
-  exists_omnimarket: 105
+  exists_omnimarket: 110
   exists_runtime: 12
-  exists_private_to_move: 19
+  exists_private_to_move: 14
   to_build: 76
   dead: 6
 workflow_contract: src/omnimarket/contracts/landing_workflow/landing_workflow.v1.yaml
@@ -510,8 +510,8 @@ rows:
 - function: Snapshot._hostile_spent
   lines: 1758-1791
   class: exists
-  where: private
-  maps_to: node_landing_hostile_review_compute / _verdict_effect / _report_effect (private nodes, move to omnimarket)
+  where: omnimarket
+  maps_to: node_landing_hostile_review_compute / _verdict_effect / _report_effect (moved to omnimarket, OMN-27688)
   nodes:
   - node_landing_hostile_review_compute
 - function: Snapshot._class_gates
@@ -735,31 +735,31 @@ rows:
 - function: _clone_of
   lines: 2404-2408
   class: exists
-  where: private
-  maps_to: node_landing_hostile_review_compute / _verdict_effect / _report_effect (private nodes, move to omnimarket)
+  where: omnimarket
+  maps_to: node_pr_landing_judge_touch_effect (OMN-27688; the controller's lease and clone reads stay its own until the tick cutover)
   nodes:
-  - node_landing_hostile_review_compute
+  - node_pr_landing_judge_touch_effect
 - function: judge_touches_read
   lines: 2411-2453
   class: exists
-  where: private
-  maps_to: node_landing_hostile_review_compute / _verdict_effect / _report_effect (private nodes, move to omnimarket)
+  where: omnimarket
+  maps_to: node_pr_landing_judge_touch_effect (OMN-27688)
   nodes:
-  - node_landing_hostile_review_compute
+  - node_pr_landing_judge_touch_effect
 - function: judge_touch_notes
   lines: 2456-2474
   class: exists
-  where: private
-  maps_to: node_landing_hostile_review_compute / _verdict_effect / _report_effect (private nodes, move to omnimarket)
+  where: omnimarket
+  maps_to: node_pr_landing_judge_touch_effect (OMN-27688)
   nodes:
-  - node_landing_hostile_review_compute
+  - node_pr_landing_judge_touch_effect
 - function: retire_judge_reviews
   lines: 2477-2489
   class: exists
-  where: private
-  maps_to: node_landing_hostile_review_compute / _verdict_effect / _report_effect (private nodes, move to omnimarket)
+  where: omnimarket
+  maps_to: node_pr_landing_judge_touch_effect (OMN-27688; the controller's lease and clone reads stay its own until the tick cutover)
   nodes:
-  - node_landing_hostile_review_compute
+  - node_pr_landing_judge_touch_effect
 - function: revoke_out_of_scope
   lines: 2492-2507
   class: exists

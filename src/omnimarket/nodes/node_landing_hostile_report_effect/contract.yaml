@@ -1,0 +1,66 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+#
+# ONEX Node Contract
+# Node: node_landing_hostile_report_effect
+#
+# handle(ModelLandingHostileReportRequest) -> ModelLandingHostileReportResult
+name: "node_landing_hostile_report_effect"
+contract_name: "node_landing_hostile_report_effect"
+node_name: "node_landing_hostile_report_effect"
+lifecycle: experimental
+node_type: "EFFECT_GENERIC"
+contract_version:
+  major: 0
+  minor: 1
+  patch: 0
+node_version:
+  major: 0
+  minor: 1
+  patch: 0
+description: >
+  Reports each degraded Hostile Reviewer head the landing pass escalates to the orchestrator, as one ledger MSG per head
+  (OMN-20910). The reviewer is unavailable, not the code wrong, so the report holds no pull request and sends no worker. A MSG
+  that fails gives its mark back, so the next pass reports that head again.
+
+input_model:
+  name: "ModelLandingHostileReportRequest"
+  module: "omnimarket.nodes.node_landing_hostile_report_effect.models.model_landing_hostile_report"
+  description: "The request of one landing pass."
+output_model:
+  name: "ModelLandingHostileReportResult"
+  module: "omnimarket.nodes.node_landing_hostile_report_effect.models.model_landing_hostile_report"
+  description: "The rows and the next state of the pass."
+handler:
+  module: "omnimarket.nodes.node_landing_hostile_report_effect.handlers.handler_landing_hostile_report"
+  class: "HandlerLandingHostileReport"
+  input_model: "omnimarket.nodes.node_landing_hostile_report_effect.models.model_landing_hostile_report.ModelLandingHostileReportRequest"
+handler_routing:
+  routing_strategy: "operation_match"
+  default_handler: "omnimarket.nodes.node_landing_hostile_report_effect.handlers.handler_landing_hostile_report:HandlerLandingHostileReport"
+  handlers:
+    - operation: "report_hostile_reviewer"
+      handler:
+        name: "HandlerLandingHostileReport"
+        module: "omnimarket.nodes.node_landing_hostile_report_effect.handlers.handler_landing_hostile_report"
+# The step of the landing workflow (src/omnimarket/contracts/landing_workflow/landing_workflow.v1.yaml) that replaces the
+# landing controller script's step; the controller keeps running until the tick cutover.
+runtime_dispatch:
+  command_topic: "onex.cmd.omnimarket.landing-hostile-report-requested.v1"
+  terminal_events:
+    success: "onex.cmd.omnimarket.landing-hostile-report.v1-completed.v1"
+    failure: "onex.cmd.omnimarket.landing-hostile-report.v1-failed.v1"
+descriptor:
+  node_archetype: effect
+  purity: impure
+  idempotent: true
+  timeout_ms: 30000
+  side_effects: [ledger-write]
+replay:
+  deterministic: false
+metadata:
+  ticket: OMN-27688
+  description: "report_hostile_reviewer"
+  author: "OmniNode Team"
+  license: "MIT"
+  tags: [effect, pr-landing, hostile-review]

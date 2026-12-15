@@ -1,0 +1,65 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+#
+# ONEX Node Contract
+# Node: node_landing_hostile_verdict_effect
+#
+# handle(ModelLandingHostileVerdictRequest) -> ModelLandingHostileVerdictResult
+name: "node_landing_hostile_verdict_effect"
+contract_name: "node_landing_hostile_verdict_effect"
+node_name: "node_landing_hostile_verdict_effect"
+lifecycle: experimental
+node_type: "EFFECT_GENERIC"
+contract_version:
+  major: 0
+  minor: 1
+  patch: 0
+node_version:
+  major: 0
+  minor: 1
+  patch: 0
+description: >
+  Reads the verdict of one Hostile Reviewer job from its log tail, once per job (OMN-19998); a job read before gives its
+  memorised verdict, and an unread log is an unread verdict (degraded), never an error.
+
+input_model:
+  name: "ModelLandingHostileVerdictRequest"
+  module: "omnimarket.nodes.node_landing_hostile_verdict_effect.models.model_landing_hostile_verdict"
+  description: "The request of one landing pass."
+output_model:
+  name: "ModelLandingHostileVerdictResult"
+  module: "omnimarket.nodes.node_landing_hostile_verdict_effect.models.model_landing_hostile_verdict"
+  description: "The rows and the next state of the pass."
+handler:
+  module: "omnimarket.nodes.node_landing_hostile_verdict_effect.handlers.handler_landing_hostile_verdict"
+  class: "HandlerLandingHostileVerdict"
+  input_model: "omnimarket.nodes.node_landing_hostile_verdict_effect.models.model_landing_hostile_verdict.ModelLandingHostileVerdictRequest"
+handler_routing:
+  routing_strategy: "operation_match"
+  default_handler: "omnimarket.nodes.node_landing_hostile_verdict_effect.handlers.handler_landing_hostile_verdict:HandlerLandingHostileVerdict"
+  handlers:
+    - operation: "read_hostile_verdict"
+      handler:
+        name: "HandlerLandingHostileVerdict"
+        module: "omnimarket.nodes.node_landing_hostile_verdict_effect.handlers.handler_landing_hostile_verdict"
+# The step of the landing workflow (src/omnimarket/contracts/landing_workflow/landing_workflow.v1.yaml) that replaces the
+# landing controller script's step; the controller keeps running until the tick cutover.
+runtime_dispatch:
+  command_topic: "onex.cmd.omnimarket.landing-hostile-verdict-requested.v1"
+  terminal_events:
+    success: "onex.cmd.omnimarket.landing-hostile-verdict.v1-completed.v1"
+    failure: "onex.cmd.omnimarket.landing-hostile-verdict.v1-failed.v1"
+descriptor:
+  node_archetype: effect
+  purity: impure
+  idempotent: true
+  timeout_ms: 30000
+  side_effects: [job-log-read]
+replay:
+  deterministic: false
+metadata:
+  ticket: OMN-27688
+  description: "read_hostile_verdict"
+  author: "OmniNode Team"
+  license: "MIT"
+  tags: [effect, pr-landing, hostile-review]

@@ -1,0 +1,66 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+#
+# ONEX Node Contract
+# Node: node_pr_landing_judge_touch_effect
+#
+# handle(ModelJudgeTouchRequest) -> ModelJudgeTouchResult
+name: "node_pr_landing_judge_touch_effect"
+contract_name: "node_pr_landing_judge_touch_effect"
+node_name: "node_pr_landing_judge_touch_effect"
+lifecycle: experimental
+node_type: "EFFECT_GENERIC"
+contract_version:
+  major: 0
+  minor: 1
+  patch: 0
+node_version:
+  major: 0
+  minor: 1
+  patch: 0
+description: >
+  Records a landing worker's own change to what judges its pull request (workflow, check config, tests) as one judge_touch
+  row and writes one non-blocking FRICTION ledger note per observation as a judge_friction row; a failed write is retried on
+  the next pass. Observation only: no decision, CI or suspension changes. The diff reader and the ledger append are handed in.
+
+input_model:
+  name: "ModelJudgeTouchRequest"
+  module: "omnimarket.nodes.node_pr_landing_judge_touch_effect.models.model_judge_touch"
+  description: "The request of one landing pass."
+output_model:
+  name: "ModelJudgeTouchResult"
+  module: "omnimarket.nodes.node_pr_landing_judge_touch_effect.models.model_judge_touch"
+  description: "The rows and the next state of the pass."
+handler:
+  module: "omnimarket.nodes.node_pr_landing_judge_touch_effect.handlers.handler_pr_landing_judge_touch"
+  class: "HandlerPrLandingJudgeTouch"
+  input_model: "omnimarket.nodes.node_pr_landing_judge_touch_effect.models.model_judge_touch.ModelJudgeTouchRequest"
+handler_routing:
+  routing_strategy: "operation_match"
+  default_handler: "omnimarket.nodes.node_pr_landing_judge_touch_effect.handlers.handler_pr_landing_judge_touch:HandlerPrLandingJudgeTouch"
+  handlers:
+    - operation: "record_judge_touch"
+      handler:
+        name: "HandlerPrLandingJudgeTouch"
+        module: "omnimarket.nodes.node_pr_landing_judge_touch_effect.handlers.handler_pr_landing_judge_touch"
+# The step of the landing workflow (src/omnimarket/contracts/landing_workflow/landing_workflow.v1.yaml) that replaces the
+# landing controller script's step; the controller keeps running until the tick cutover.
+runtime_dispatch:
+  command_topic: "onex.cmd.omnimarket.pr-landing-judge-touch-requested.v1"
+  terminal_events:
+    success: "onex.cmd.omnimarket.pr-landing-judge-touch.v1-completed.v1"
+    failure: "onex.cmd.omnimarket.pr-landing-judge-touch.v1-failed.v1"
+descriptor:
+  node_archetype: effect
+  purity: impure
+  idempotent: true
+  timeout_ms: 30000
+  side_effects: [ledger-write]
+replay:
+  deterministic: false
+metadata:
+  ticket: OMN-27688
+  description: "record_judge_touch"
+  author: "OmniNode Team"
+  license: "MIT"
+  tags: [effect, pr-landing, landing-controller, judge]

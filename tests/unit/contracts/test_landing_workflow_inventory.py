@@ -178,3 +178,28 @@ def test_every_recorded_tick_replays_equal_through_the_workflow(path: Path) -> N
         f"{path.name} diverges on {[d.subject for d in result.divergences]}"
     )
     assert all(e.writes_performed == 0 for _, e in publisher.published)
+
+
+JUDGE_STEPS = {
+    "judge_touch": (
+        "node_pr_landing_judge_touch_effect",
+        "onex.cmd.omnimarket.pr-landing-judge-touch-requested.v1",
+    ),
+    "hostile_report": (
+        "node_landing_hostile_report_effect",
+        "onex.cmd.omnimarket.landing-hostile-report-requested.v1",
+    ),
+}
+
+
+@pytest.mark.parametrize("step_id", sorted(JUDGE_STEPS))
+def test_the_workflow_names_the_judge_touch_and_hostile_report_steps(
+    step_id: str,
+) -> None:
+    """OMN-27688: the node replaces the controller step, with the command topic its own contract declares."""
+    node, topic = JUDGE_STEPS[step_id]
+    steps = {s["id"]: s for s in _workflow()["steps"]}
+    assert step_id in steps, f"the workflow has no {step_id} step"
+    assert steps[step_id]["node"] == node
+    assert steps[step_id]["command_topic"] == topic
+    assert topic in (NODES / node / "contract.yaml").read_text(encoding="utf-8")

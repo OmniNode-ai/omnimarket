@@ -84,6 +84,22 @@ steps:
     node: node_exception_queue_effect
     command_topic: onex.cmd.omnimarket.exception-emit-requested.v1
     role: a case code cannot resolve, as one typed row
+  - id: judge_touch
+    node: node_pr_landing_judge_touch_effect
+    command_topic: onex.cmd.omnimarket.pr-landing-judge-touch-requested.v1
+    role: replaces the landing controller script's judge touch step (judge_touches_read, judge_touch_notes, OMN-27688); records a worker's change to what judges its pull request and writes the friction note, observation only
+  - id: hostile_verdict
+    node: node_landing_hostile_verdict_effect
+    command_topic: onex.cmd.omnimarket.landing-hostile-verdict-requested.v1
+    role: the verdict of one Hostile Reviewer job, read once per job (moved from the private nodes, OMN-27688)
+  - id: hostile_review
+    node: node_landing_hostile_review_compute
+    command_topic: onex.cmd.omnimarket.landing-hostile-review-requested.v1
+    role: what a spent Hostile Reviewer red gets (worker, fresh run, wait or escalate; moved from the private nodes, OMN-27688)
+  - id: hostile_report
+    node: node_landing_hostile_report_effect
+    command_topic: onex.cmd.omnimarket.landing-hostile-report-requested.v1
+    role: replaces the landing controller script's hostile report step; one ledger MSG per escalated head (OMN-27688)
   - id: ledger_mirror
     node: node_work_ledger_landing_mirror
     role: the decision's STATUS row on the bus ledger
@@ -112,9 +128,6 @@ private_nodes_to_move:
   - node_landing_shared_base_effect
   - node_landing_contract_heal_effect
   - node_clean_green_merge_effect
-  - node_landing_hostile_review_compute
-  - node_landing_hostile_verdict_effect
-  - node_landing_hostile_report_effect
   - node_landing_watcher_read_compute
   - node_ledger_verb_error_compute
   - node_landing_green_requeue_compute
