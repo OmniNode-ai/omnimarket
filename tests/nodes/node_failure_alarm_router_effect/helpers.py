@@ -21,7 +21,14 @@ class FakePorts:
         ticks: list[str] | None = None,
         *,
         push_error: Exception | None = None,
+        job_runs: list[str] | None = None,
+        unit_journal: list[str] | None = None,
+        job_runs_error: Exception | None = None,
+        jobs_configured: bool = True,
     ) -> None:
+        self.job_runs = list(job_runs or []) if jobs_configured else None
+        self.unit_journal = list(unit_journal or []) if jobs_configured else None
+        self._job_runs_error = job_runs_error
         self.rows = list(rows)
         self.ticks = list(ticks or [])
         self.pushed: list[str] = []
@@ -33,6 +40,14 @@ class FakePorts:
 
     def read_ticks(self) -> list[str]:
         return list(self.ticks)
+
+    def read_job_runs(self) -> list[str] | None:
+        if self._job_runs_error is not None:
+            raise self._job_runs_error
+        return None if self.job_runs is None else list(self.job_runs)
+
+    def read_unit_restarts(self) -> list[str] | None:
+        return None if self.unit_journal is None else list(self.unit_journal)
 
     def append(self, request_id: str, rows: list[str]) -> None:
         self.appends.append((request_id, list(rows)))
