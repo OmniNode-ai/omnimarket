@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 import pytest
@@ -62,7 +63,7 @@ def request(home: Path, **kwargs: object) -> ModelHourlyTickRequest:
     )
 
 
-def reader(*rows: str):  # type: ignore[no-untyped-def]
+def reader(*rows: str) -> Callable[[str, int], Sequence[str]]:
     return lambda _reader, _hours: rows
 
 
