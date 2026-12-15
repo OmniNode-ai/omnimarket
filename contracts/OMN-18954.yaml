@@ -8,10 +8,20 @@ summary: >-
   work units failed at the first phase that needed them. The request now names the declared bus lane the units travel on
   (labWork.bus_lane), the node opens that lane's broker bus for its lab work caller, and a run that names no lane refuses
   by name before any phase. This change delivers the run path, not the four sections.
-delivers: []
+delivers:
+  - AC1
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+requirements:
+  - id: req-omn18954-bus-lane-run-path
+    statement: A morning ground-state run opens the declared bus lane named by labWork.bus_lane for its lab work units, and refuses by name when the runtime bus cannot read ungrouped and no lane is named.
+    acceptance:
+      - id: AC1
+        statement: >-
+          AC1: a run naming labWork.bus_lane opens that lane once and closes it at the end, and an in-memory bus with no lane
+          refuses by name before any unit -- falsifier: uv run pytest on test_phase_lab_work.py and
+          test_lane_bus_shape_omn18954.py fails
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -22,8 +32,9 @@ dod_evidence:
     description: >-
       A run naming labWork.bus_lane opens that lane once for every phase and closes it at the end of the run; an in-memory
       runtime bus with no lane refuses by name (bus type, subscribe_ungrouped, labWork.bus_lane) before any unit; a runtime
-      bus that can read ungrouped is used as before. It binds no acceptance criterion: the four sections are not in this change.
+      bus that can read ungrouped is used as before. It binds AC1 only: the four sections are not in this change.
     source: "manual"
+    binds_ac: [AC1]
     checks:
       - check_type: "command"
         check_value: "uv run --frozen pytest tests/nodes/node_morning_ground_state_orchestrator/test_phase_lab_work.py tests/nodes/node_morning_ground_state_orchestrator/test_lane_bus_shape_omn18954.py -q --no-cov -n 0 -p no:randomly"
