@@ -15,6 +15,11 @@ Verbs:
 * ``shadow-tick``: a step command of the shadow. One tick's shadow decision compared with the live one.
 * ``act``: a step command. Runs the declared act command for one action at most once: an intent mark is written before
   the command starts and a done mark after it finishes, so a redelivery after a worker died runs nothing again.
+* ``controller-tick``: a step command (OMN-27594). Runs one tick of the landing controller as its installer declared it on
+  this host (``tick_command.json``: argument vector, environment, working directory, the commands before it) and answers
+  the tick's receipt as the pass's decision. A repeat delivery of the same step key answers what the first recorded.
+* ``schedule``: create or update the schedule that starts one controller-tick pass every interval (overlap skipped);
+  ``--paused`` creates or leaves it paused. ``unschedule`` deletes it.
 
 The act command is declared in the contract (``act_argv``); while it is empty the act step answers ``refused``, so this
 node never merges anything in its deciding-only phase.
@@ -39,11 +44,18 @@ from typing import Any
 import yaml
 
 from omnimarket.handlers.process_environment import process_environment
+from omnimarket.nodes.node_landing_temporal_workflow.handlers.handler_controller_tick import (
+    HandlerLandingControllerTickAnswer,
+)
 from omnimarket.nodes.node_landing_temporal_workflow.handlers.handler_landing_pass_act_guard import (
     HandlerLandingPassActGuard,
 )
 from omnimarket.nodes.node_landing_temporal_workflow.handlers.handler_landing_shadow_compare import (
     HandlerLandingShadowCompare,
+)
+from omnimarket.nodes.node_landing_temporal_workflow.models.model_landing_controller_tick import (
+    ModelLandingControllerTickCommand,
+    ModelLandingControllerTickReading,
 )
 from omnimarket.nodes.node_landing_temporal_workflow.models.model_landing_shadow import (
     ModelLandingShadowPlan,
@@ -66,6 +78,7 @@ ENV_DECIDE_ARGV = "ONEX_LANDING_PASS_DECIDE_ARGV"
 ENV_ACT_ARGV = "ONEX_LANDING_PASS_ACT_ARGV"
 ENV_STEP_STATE_DIR = "ONEX_LANDING_PASS_STEP_STATE_DIR"
 ENV_ACT_STATE_DIR = "ONEX_LANDING_PASS_ACT_STATE_DIR"
+ENV_TICK_COMMAND = "ONEX_LANDING_CONTROLLER_TICK_COMMAND"
 
 
 def contract_config() -> dict[str, Any]:
@@ -280,6 +293,181 @@ def cmd_act(cfg: dict[str, Any], environ: Mapping[str, str]) -> int:
     return answer(EnumLandingPassActOutcome.ACTED, proc.stdout.strip()[-300:])
 
 
+def build_controller_plan(cfg: dict[str, Any]) -> ModelLandingPassPlan:
+    """The pass the schedule starts: its decide step is one controller tick, it never acts, and it tries the tick once."""
+    tick = cfg["controller_tick"]
+    return ModelLandingPassPlan(
+        steps=ModelLandingPassSteps(
+            decide=_argv(list(tick["steps"]["decide"])),
+            act=_argv(list(cfg["steps"]["act"])),
+        ),
+        act_enabled=False,
+        act_kinds=tuple(str(k) for k in cfg["act_kinds"]),
+        step_timeout_seconds=int(tick["step_timeout_seconds"]),
+        step_max_attempts=1,
+    )
+
+
+def _run_quiet(
+    argv: tuple[str, ...], command: ModelLandingControllerTickCommand, timeout: int
+) -> int:
+    try:
+        return subprocess.run(
+            argv,
+            env=dict(command.env),
+            cwd=command.cwd,
+            capture_output=True,
+            timeout=timeout,
+            check=False,
+        ).returncode
+    except (OSError, subprocess.TimeoutExpired):
+        return -1
+
+
+def _receipt_lines(path: Path) -> list[str]:
+    try:
+        return path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return []
+
+
+def run_controller_tick(
+    command: ModelLandingControllerTickCommand, tick_timeout: int, before_timeout: int
+) -> ModelLandingControllerTickReading:
+    """Run the before steps (a failure is counted, never stops the tick), then the tick with its declared environment,
+    working directory and log files, and read the receipt it appended."""
+    failed = sum(
+        1 for argv in command.before if _run_quiet(argv, command, before_timeout) != 0
+    )
+    state = Path(command.state_dir)
+    receipts = state / "ticks.jsonl"
+    seen = len(_receipt_lines(receipts))
+    state.mkdir(parents=True, exist_ok=True)
+    out_path = Path(command.stdout or state / "landing-controller.out.log")
+    err_path = Path(command.stderr or state / "landing-controller.err.log")
+    with (
+        out_path.open("a", encoding="utf-8") as out,
+        err_path.open("a", encoding="utf-8") as err,
+    ):
+        try:
+            code = subprocess.run(
+                command.argv,
+                env=dict(command.env),
+                cwd=command.cwd,
+                stdout=out,
+                stderr=err,
+                timeout=tick_timeout,
+                check=False,
+            ).returncode
+        except subprocess.TimeoutExpired:
+            code = -9
+    new = _receipt_lines(receipts)[seen:]
+    return ModelLandingControllerTickReading(
+        exit_code=code, receipt_json=new[-1] if new else "", before_failed=failed
+    )
+
+
+def cmd_controller_tick(cfg: dict[str, Any], environ: Mapping[str, str]) -> int:
+    step = _read_step_input()
+    tick = cfg["controller_tick"]
+    memo = _state_dir(environ, ENV_STEP_STATE_DIR, "step_state_directory", cfg) / (
+        _safe(step.step_key) + ".json"
+    )
+    if memo.is_file():
+        sys.stdout.write(memo.read_text(encoding="utf-8").strip() + "\n")
+        return 0
+    raw_path = environ.get(ENV_TICK_COMMAND, "").strip()
+    path = Path(raw_path) if raw_path else Path.home() / str(tick["tick_command"])
+    if not path.is_file():
+        decision = ModelLandingPassDecision(
+            status="controller_not_installed",
+            detail=f"no tick command at {path}: install the controller with --scheduler temporal",
+            decided_at=_now(),
+        )
+    else:
+        command = ModelLandingControllerTickCommand.model_validate_json(
+            path.read_text(encoding="utf-8")
+        )
+        reading = run_controller_tick(
+            command,
+            tick_timeout=int(tick["tick_timeout_seconds"]),
+            before_timeout=int(tick["before_timeout_seconds"]),
+        )
+        decision = HandlerLandingControllerTickAnswer().handle(reading)
+        if not decision.decided_at:
+            decision = decision.model_copy(update={"decided_at": _now()})
+    memo.parent.mkdir(parents=True, exist_ok=True)
+    memo.write_text(decision.model_dump_json() + "\n", encoding="utf-8")
+    sys.stdout.write(decision.model_dump_json() + "\n")
+    return 0
+
+
+async def create_controller_schedule(
+    client: Any, cfg: dict[str, Any], *, task_queue: str, paused: bool = False
+) -> str:
+    """Create (or update) the schedule that starts one controller-tick pass every interval; a running pass skips the
+    next start, and each pass ends at its execution timeout, longer than the controller's own tick deadline."""
+    from datetime import timedelta
+
+    from temporalio.client import (
+        Schedule,
+        ScheduleActionStartWorkflow,
+        ScheduleAlreadyRunningError,
+        ScheduleIntervalSpec,
+        ScheduleOverlapPolicy,
+        SchedulePolicy,
+        ScheduleSpec,
+        ScheduleState,
+        ScheduleUpdate,
+        ScheduleUpdateInput,
+    )
+
+    from omnimarket.nodes.node_landing_temporal_workflow.handlers.temporal_landing_pass import (
+        WORKFLOW_NAME,
+    )
+
+    tick = cfg["controller_tick"]
+    schedule_id = str(tick["schedule_id"])
+    every = timedelta(seconds=int(tick["interval_seconds"]))
+    schedule = Schedule(
+        action=ScheduleActionStartWorkflow(
+            WORKFLOW_NAME,
+            build_controller_plan(cfg).model_dump_json(),
+            id=f"{schedule_id}-run",
+            task_queue=task_queue,
+            execution_timeout=timedelta(seconds=int(tick["execution_timeout_seconds"])),
+        ),
+        spec=ScheduleSpec(intervals=[ScheduleIntervalSpec(every=every)]),
+        policy=SchedulePolicy(overlap=ScheduleOverlapPolicy.SKIP),
+        state=ScheduleState(paused=paused),
+    )
+    try:
+        await client.create_schedule(schedule_id, schedule)
+        return "created"
+    except ScheduleAlreadyRunningError:
+
+        def _update(_: ScheduleUpdateInput) -> ScheduleUpdate:
+            return ScheduleUpdate(schedule=schedule)
+
+        await client.get_schedule_handle(schedule_id).update(_update)
+        return "updated"
+
+
+async def _schedule_verb(
+    target_host: str, namespace: str, task_queue: str, paused: bool, delete: bool
+) -> dict[str, Any]:
+    cfg = contract_config()
+    client = await _connect(target_host, namespace)
+    schedule_id = str(cfg["controller_tick"]["schedule_id"])
+    if delete:
+        await client.get_schedule_handle(schedule_id).delete()
+        return {"schedule_id": schedule_id, "outcome": "deleted"}
+    outcome = await create_controller_schedule(
+        client, cfg, task_queue=task_queue, paused=paused
+    )
+    return {"schedule_id": schedule_id, "outcome": outcome, "paused": paused}
+
+
 def cmd_shadow_tick(environ: Mapping[str, str]) -> int:
     """A step command: one tick of the shadow. It reads the recorded snapshot and acts on nothing.
 
@@ -403,7 +591,13 @@ def main(argv: list[str] | None = None) -> int:
     shadow.add_argument("--snapshot", required=True)
     shadow.add_argument("--ticks", type=int, default=6)
     shadow.add_argument("--fair-share", action="store_true")
-    for verb in ("decide", "act", "shadow-tick"):
+    for verb in ("schedule", "unschedule"):
+        p = sub.add_parser(verb)
+        p.add_argument("--target-host", required=True)
+        p.add_argument("--namespace", default=cfg["namespace"])
+        p.add_argument("--task-queue", default=cfg["task_queue"])
+    sub.choices["schedule"].add_argument("--paused", action="store_true")
+    for verb in ("decide", "act", "shadow-tick", "controller-tick"):
         sub.add_parser(verb)
     args = ap.parse_args(argv)
 
@@ -413,6 +607,20 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_act(cfg, process_environment())
     if args.verb == "shadow-tick":
         return cmd_shadow_tick(process_environment())
+    if args.verb == "controller-tick":
+        return cmd_controller_tick(cfg, process_environment())
+    if args.verb in ("schedule", "unschedule"):
+        scheduled = asyncio.run(
+            _schedule_verb(
+                args.target_host,
+                args.namespace,
+                args.task_queue,
+                bool(getattr(args, "paused", False)),
+                args.verb == "unschedule",
+            )
+        )
+        sys.stdout.write(json.dumps(scheduled, sort_keys=True) + "\n")
+        return 0
     if args.verb == "shadow":
         shadowed = asyncio.run(
             shadow_one(
