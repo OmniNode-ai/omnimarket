@@ -722,7 +722,7 @@ words:
   stack_docker_missing: "Docker isn't installed. Get it at https://www.docker.com/get-started, then try again."
   stack_docker_permission: "Docker refused access. Ask for access to Docker, then try again."
   stack_docker_off: "Docker isn't running. Start Docker, then try again."
-  stack_docker_start_linux: "Docker isn't running. Start it with sudo systemctl start docker, then try again."
+  stack_docker_start_linux: "Docker isn't running, so start it with sudo systemctl start docker and try again."
   stack_docker_starting: "Starting Docker. This can take a minute."
   stack_docker_launch_failed: "Docker isn't responding, so start Docker Desktop, OrbStack or Colima and run onex stack start."
   docker_launch_failed: "Docker isn't responding, so start Docker Desktop, OrbStack or Colima and press s."

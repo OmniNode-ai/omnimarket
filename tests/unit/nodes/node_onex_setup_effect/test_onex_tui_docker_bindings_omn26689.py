@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import ast
 import asyncio
+import re
 from pathlib import Path
 
 import pytest
@@ -123,7 +124,7 @@ async def _press_start(runner: _Runner):
             1,
             "Cannot connect to the Docker daemon at unix:///var/run/docker.sock."
             " Is the docker daemon running?",
-            "Docker isn't running.",
+            "Docker isn't running,",
             "systemctl start docker",
         ),
     ],
@@ -151,6 +152,8 @@ async def test_ac2_start_names_its_own_cause_and_fix(
     assert fix in note
     assert said not in note
     assert "\n" not in note.strip()
+    # "one plain sentence": exactly one sentence end in the note.
+    assert len(re.findall(r"[.!?](?:\s|$)", note.strip())) == 1, note
 
 
 async def test_ac3_start_on_a_stopped_stack_runs_onex_stack_start_once() -> None:
