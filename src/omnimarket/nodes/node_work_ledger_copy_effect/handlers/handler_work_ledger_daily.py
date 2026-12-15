@@ -22,6 +22,7 @@ from omnimarket.nodes.node_work_ledger_copy_effect.models import (
 from omnimarket.nodes.node_work_ledger_copy_effect.protocols import (
     CopyStepError,
     ProtocolDailyDumper,
+    ProtocolDailyReplicator,
     ProtocolDailyReporter,
     ProtocolDailyRestorer,
     ProtocolDailyStore,
@@ -40,6 +41,8 @@ class HandlerWorkLedgerDaily:
         reporter: ProtocolDailyReporter,
         keep: int,
         min_free_bytes: int,
+        replica_host: str | None = None,
+        replicator: ProtocolDailyReplicator | None = None,
     ) -> None:
         self._source_host = source_host
         self._store_host = store_host
@@ -49,6 +52,8 @@ class HandlerWorkLedgerDaily:
         self._reporter = reporter
         self._keep = keep
         self._min_free = min_free_bytes
+        self._replica_host = replica_host
+        self._replicator = replicator
 
     def handle(self, request: ModelDailyRequest) -> ModelDailyResult:
         result = self._run(request.run_id)
@@ -61,6 +66,15 @@ class HandlerWorkLedgerDaily:
                 run_id=run_id,
                 outcome=EnumDailyOutcome.REFUSED_SAME_HOST,
                 detail=f"the store is on the database host {self._source_host}",
+            )
+        if self._replica_host is not None and host_key(self._replica_host) in {
+            host_key(self._source_host),
+            host_key(self._store_host),
+        }:
+            return ModelDailyResult(
+                run_id=run_id,
+                outcome=EnumDailyOutcome.REFUSED_SAME_HOST,
+                detail=f"the second copy is on {self._replica_host}, a host that already holds the database or the first copy",
             )
         try:
             free = self._store.free_bytes()
@@ -120,7 +134,40 @@ class HandlerWorkLedgerDaily:
                 restored=restored,
                 mismatches=mismatches,
             )
+        try:
+            self._store.mark_verified(run_id)
+        except CopyStepError as exc:
+            return ModelDailyResult(
+                run_id=run_id,
+                outcome=EnumDailyOutcome.TRANSFER_MISMATCH,
+                detail=f"the verified marker could not be written: {exc}",
+                manifest=manifest,
+                restored=restored,
+            )
         detail = f"{len(restored)} tables restored on a scratch database and matched the manifest"
+        if self._replicator is not None:
+            try:
+                copied = self._replicator.replicate(run_id)
+            except CopyStepError as exc:
+                return ModelDailyResult(
+                    run_id=run_id,
+                    outcome=EnumDailyOutcome.REPLICA_FAILED,
+                    detail=f"the second copy could not be made: {exc}",
+                    manifest=manifest,
+                    restored=restored,
+                )
+            if copied != (manifest.dump_sha256, manifest.dump_bytes):
+                return ModelDailyResult(
+                    run_id=run_id,
+                    outcome=EnumDailyOutcome.REPLICA_MISMATCH,
+                    detail=(
+                        f"the second copy reads back {copied[1]} bytes with digest {copied[0][:12]}, "
+                        f"the manifest holds {manifest.dump_bytes} bytes with digest {manifest.dump_sha256[:12]}"
+                    ),
+                    manifest=manifest,
+                    restored=restored,
+                )
+            detail += "; the second copy read back with the same digest"
         try:
             pruned = self._store.prune(self._keep)
         except CopyStepError as exc:

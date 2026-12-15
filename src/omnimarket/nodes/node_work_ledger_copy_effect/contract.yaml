@@ -33,6 +33,11 @@ cli_operations:
     handler:
       module: omnimarket.nodes.node_work_ledger_copy_effect.handlers.handler_work_ledger_daily
       class: HandlerWorkLedgerDaily
+  # OMN-27588 AC1: the freshness check; an hourly unit alarms when the newest verified copy is older than the overlay's bound.
+  - operation: work_ledger_daily_freshness
+    handler:
+      module: omnimarket.nodes.node_work_ledger_copy_effect.handlers.handler_work_ledger_daily_freshness
+      class: HandlerWorkLedgerDailyFreshness
 descriptor:
   node_archetype: effect
   purity: impure

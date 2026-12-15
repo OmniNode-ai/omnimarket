@@ -1,0 +1,320 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+"""The daily snapshot's freshness alert, its second copy and its table coverage (OMN-27588)."""
+
+from __future__ import annotations
+
+import subprocess
+from collections.abc import Sequence
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import pytest
+import yaml
+
+from omnimarket.nodes.node_work_ledger_copy_effect.adapters.adapters_daily import (
+    DailyReporter,
+    ReplicaHost,
+    StoreHost,
+    build_dump_script,
+)
+from omnimarket.nodes.node_work_ledger_copy_effect.handlers.handler_work_ledger_daily import (
+    HandlerWorkLedgerDaily,
+)
+from omnimarket.nodes.node_work_ledger_copy_effect.handlers.handler_work_ledger_daily_freshness import (
+    HandlerWorkLedgerDailyFreshness,
+)
+from omnimarket.nodes.node_work_ledger_copy_effect.models import (
+    LEDGER_TABLES,
+    EnumDailyOutcome,
+    EnumFreshnessOutcome,
+    ModelDailyManifest,
+    ModelDailyOverlay,
+    ModelDailyRequest,
+    ModelFreshnessRequest,
+    ModelFreshnessResult,
+    ModelTableFacts,
+)
+from omnimarket.nodes.node_work_ledger_copy_effect.protocols import CopyStepError
+
+pytestmark = pytest.mark.unit
+
+ROOT = Path(__file__).resolve().parents[4]
+NODE_DIR = ROOT / "src/omnimarket/nodes/node_work_ledger_copy_effect"
+RUN = "20261214T210000Z"
+SHA = "a" * 64
+NOW = datetime(2026, 12, 15, 21, 0, tzinfo=UTC)
+
+
+def _overlay() -> ModelDailyOverlay:
+    return ModelDailyOverlay.model_validate(
+        yaml.safe_load((NODE_DIR / "overlay.daily.example.yaml").read_text())
+    )
+
+
+# --- AC1: the freshness alert -------------------------------------------------------------------------------------
+
+
+class FakeVerifiedStore:
+    def __init__(self, newest: str | None, *, fail: bool = False) -> None:
+        self.newest, self.fail = newest, fail
+
+    def newest_verified(self) -> str | None:
+        if self.fail:
+            raise CopyStepError("transfer", "ssh: connect timed out")
+        return self.newest
+
+
+class FakeFreshnessReporter:
+    def __init__(self) -> None:
+        self.reports: list[ModelFreshnessResult] = []
+
+    def report_freshness(self, result: ModelFreshnessResult) -> None:
+        self.reports.append(result)
+
+
+def _fresh(
+    newest: str | None, *, now: datetime = NOW, fail: bool = False
+) -> tuple[ModelFreshnessResult, FakeFreshnessReporter]:
+    reporter = FakeFreshnessReporter()
+    handler = HandlerWorkLedgerDailyFreshness(
+        store=FakeVerifiedStore(newest, fail=fail),
+        reporter=reporter,
+        max_age=timedelta(hours=26),
+    )
+    return handler.handle(ModelFreshnessRequest(now=now)), reporter
+
+
+def test_a_copy_verified_one_hour_ago_is_fresh_and_raises_nothing() -> None:
+    result, reporter = _fresh("20261215T200000Z")
+    assert result.outcome is EnumFreshnessOutcome.FRESH
+    assert not result.alert
+    assert reporter.reports == [result]
+
+
+def test_exactly_twenty_six_hours_is_fresh_and_one_second_more_is_stale() -> None:
+    edge, _ = _fresh("20261214T190000Z")
+    assert edge.outcome is EnumFreshnessOutcome.FRESH
+    stale, reporter = _fresh("20261214T185959Z")
+    assert stale.outcome is EnumFreshnessOutcome.STALE
+    assert stale.alert
+    assert stale.age_seconds == 26 * 3600 + 1
+    assert stale.newest_verified == "20261214T185959Z"
+    assert reporter.reports == [stale]
+
+
+def test_no_verified_copy_and_an_unreadable_store_both_alert() -> None:
+    none, _ = _fresh(None)
+    assert none.outcome is EnumFreshnessOutcome.NONE_VERIFIED
+    assert none.alert
+    unreadable, _ = _fresh("20261215T200000Z", fail=True)
+    assert unreadable.outcome is EnumFreshnessOutcome.STALE
+    assert unreadable.alert
+    assert "timed out" in unreadable.detail
+
+
+def test_a_naive_clock_is_refused() -> None:
+    with pytest.raises(ValueError, match="timezone-aware"):
+        ModelFreshnessRequest(now=datetime(2026, 12, 15, 21, 0))
+
+
+def test_the_freshness_bound_is_a_setting_of_the_overlay() -> None:
+    assert _overlay().freshness_max_age_hours == 26
+
+
+def test_the_alert_row_names_the_stale_copy_and_raises_the_alert() -> None:
+    stale, _ = _fresh("20261214T185959Z")
+    row = DailyReporter(_overlay()).freshness_row(stale, NOW)
+    assert " | STATUS | " in row
+    assert "outcome=copy-stale" in row
+    assert "alert=raised" in row
+    assert "run=20261214T185959Z" in row
+
+
+def test_the_store_host_names_its_newest_verified_copy_by_marker() -> None:
+    calls: list[str] = []
+
+    def run(
+        argv: Sequence[str], env: object, timeout: int
+    ) -> subprocess.CompletedProcess[str]:
+        calls.append(argv[-1])
+        return subprocess.CompletedProcess(
+            list(argv), 0, f"{RUN}\n20261213T210000Z\n", ""
+        )
+
+    assert StoreHost(_overlay(), run=run).newest_verified() == RUN
+    assert "VERIFIED" in calls[0]
+
+
+# --- the second copy ----------------------------------------------------------------------------------------------
+
+
+MANIFEST = ModelDailyManifest(
+    run_id=RUN,
+    tables=tuple(
+        ModelTableFacts(table=n, row_count=3, newest=f"{n}-last")
+        for n, _o, _k in LEDGER_TABLES
+    ),
+    dump_sha256=SHA,
+    dump_bytes=4096,
+)
+
+
+class _Dumper:
+    def dump(self, run_id: str) -> ModelDailyManifest:
+        return MANIFEST
+
+
+class _Store:
+    marked: list[str]
+
+    def __init__(self) -> None:
+        self.marked = []
+
+    def free_bytes(self) -> int:
+        return 10**12
+
+    def digest(self, run_id: str) -> tuple[str, int]:
+        return SHA, 4096
+
+    def prune(self, keep: int) -> tuple[str, ...]:
+        return ()
+
+    def mark_verified(self, run_id: str) -> None:
+        self.marked.append(run_id)
+
+
+class _Restorer:
+    def restore(self, run_id: str) -> tuple[ModelTableFacts, ...]:
+        return MANIFEST.tables
+
+
+class _Reporter:
+    def __init__(self) -> None:
+        self.reports: list[object] = []
+
+    def report(self, result: object) -> None:
+        self.reports.append(result)
+
+
+class _Replica:
+    def __init__(
+        self, digest: tuple[str, int] = (SHA, 4096), fail: bool = False
+    ) -> None:
+        self._digest, self.fail = digest, fail
+        self.calls: list[str] = []
+
+    def replicate(self, run_id: str) -> tuple[str, int]:
+        self.calls.append(run_id)
+        if self.fail:
+            raise CopyStepError("transfer", "replica ssh refused")
+        return self._digest
+
+
+def _daily(
+    replica: _Replica | None, *, replica_host: str | None = "replica-host"
+) -> tuple[HandlerWorkLedgerDaily, _Store, _Reporter]:
+    store, reporter = _Store(), _Reporter()
+    handler = HandlerWorkLedgerDaily(
+        source_host="db-host",
+        store_host="store-host",
+        dumper=_Dumper(),
+        store=store,
+        restorer=_Restorer(),
+        reporter=reporter,  # type: ignore[arg-type]
+        keep=7,
+        min_free_bytes=1000,
+        replica_host=replica_host,
+        replicator=replica,
+    )
+    return handler, store, reporter
+
+
+def _go(handler: HandlerWorkLedgerDaily):  # type: ignore[no-untyped-def]
+    return handler.handle(
+        ModelDailyRequest(run_id=RUN, started_at=datetime(2026, 12, 14, 21, tzinfo=UTC))
+    )
+
+
+def test_a_verified_run_is_marked_and_read_back_on_the_second_host() -> None:
+    replica = _Replica()
+    handler, store, _ = _daily(replica)
+    result = _go(handler)
+    assert result.outcome is EnumDailyOutcome.VERIFIED
+    assert replica.calls == [RUN]
+    assert store.marked == [RUN]
+
+
+def test_a_second_copy_that_reads_back_differently_raises_the_alert() -> None:
+    handler, _store, reporter = _daily(_Replica(digest=("b" * 64, 4096)))
+    result = _go(handler)
+    assert result.outcome is EnumDailyOutcome.REPLICA_MISMATCH
+    assert result.alert
+    assert reporter.reports == [result]
+
+
+def test_a_second_copy_that_cannot_be_made_raises_the_alert() -> None:
+    handler, _, _ = _daily(_Replica(fail=True))
+    result = _go(handler)
+    assert result.outcome is EnumDailyOutcome.REPLICA_FAILED
+    assert result.alert
+
+
+@pytest.mark.parametrize("host", ["db-host", "store-host", "STORE-HOST"])
+def test_a_second_copy_on_the_database_or_the_first_store_host_is_refused(
+    host: str,
+) -> None:
+    replica = _Replica()
+    handler, _, _ = _daily(replica, replica_host=host)
+    result = _go(handler)
+    assert result.outcome is EnumDailyOutcome.REFUSED_SAME_HOST
+    assert replica.calls == []
+
+
+def test_the_replica_host_streams_from_the_store_and_reads_the_digest_back() -> None:
+    seen: list[str] = []
+
+    def run(
+        argv: Sequence[str], env: object, timeout: int
+    ) -> subprocess.CompletedProcess[str]:
+        seen.append(argv[-1])
+        out = (
+            f"{SHA} 4096\n"
+            if "sha256sum" in argv[-1]
+            else "999999999999\n"
+            if "df -B1" in argv[-1]
+            else ""
+        )
+        return subprocess.CompletedProcess(list(argv), 0, out, "")
+
+    assert ReplicaHost(_overlay(), run=run).replicate(RUN) == (SHA, 4096)
+    assert any("trigger_functions.sql" in c for c in seen)
+    assert not any("password" in c.lower() for c in seen)
+
+
+# --- the tables the dump holds ------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "table",
+    [
+        "work_ledger_rows",
+        "work_ledger_state",
+        "work_ledger_latest",
+        "work_ledger_seq_conflicts",
+        "ledger_line_citation",
+    ],
+)
+def test_each_table_the_cutover_names_is_in_the_dump_command(table: str) -> None:
+    script = build_dump_script(_overlay(), RUN)
+    assert f"-t example_schema.{table} " in script
+
+
+def test_the_dump_keeps_the_grants_and_the_schema_is_recreated_for_the_restore() -> (
+    None
+):
+    script = build_dump_script(_overlay(), RUN)
+    assert "--no-acl" not in script
+    assert " -x " not in script
+    assert "--no-privileges" not in script
+    assert "trigger_functions.sql" in script

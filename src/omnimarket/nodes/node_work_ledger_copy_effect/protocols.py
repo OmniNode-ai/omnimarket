@@ -20,6 +20,7 @@ from omnimarket.nodes.node_work_ledger_copy_effect.models import (
 from omnimarket.nodes.node_work_ledger_copy_effect.models.model_work_ledger_daily import (
     ModelDailyManifest,
     ModelDailyResult,
+    ModelFreshnessResult,
     ModelTableFacts,
 )
 
@@ -119,6 +120,9 @@ class ProtocolDailyStore(Protocol):
 
     def prune(self, keep: int) -> tuple[str, ...]: ...
 
+    def mark_verified(self, run_id: str) -> None:
+        """Leave the marker that names this run a copy that restored and matched its manifest."""
+
 
 class ProtocolDailyRestorer(Protocol):
     def restore(self, run_id: str) -> tuple[ModelTableFacts, ...]:
@@ -127,3 +131,17 @@ class ProtocolDailyRestorer(Protocol):
 
 class ProtocolDailyReporter(Protocol):
     def report(self, result: ModelDailyResult) -> None: ...
+
+
+class ProtocolDailyReplicator(Protocol):
+    def replicate(self, run_id: str) -> tuple[str, int]:
+        """Copy the stored run to the second host and return the sha256 and byte size read back there."""
+
+
+class ProtocolDailyVerifiedStore(Protocol):
+    def newest_verified(self) -> str | None:
+        """The run id of the newest copy that was restored and matched its manifest, or None."""
+
+
+class ProtocolDailyFreshnessReporter(Protocol):
+    def report_freshness(self, result: ModelFreshnessResult) -> None: ...

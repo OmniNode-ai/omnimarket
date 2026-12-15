@@ -64,6 +64,9 @@ class FakeStore:
     def digest(self, run_id: str) -> tuple[str, int]:
         return self._digest
 
+    def mark_verified(self, run_id: str) -> None:
+        pass
+
     def prune(self, keep: int) -> tuple[str, ...]:
         if self.fail_prune:
             raise CopyStepError("transfer", "rm: busy")

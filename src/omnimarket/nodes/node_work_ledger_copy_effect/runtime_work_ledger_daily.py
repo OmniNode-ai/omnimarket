@@ -13,7 +13,6 @@ Exit codes: 0 verified; 1 any other typed outcome (the alert is raised); 3 a dep
 from __future__ import annotations
 
 import argparse
-import os
 import sys
 from collections.abc import Sequence
 from datetime import UTC, datetime
@@ -61,7 +60,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         run_id=started.strftime("%Y%m%dT%H%M%SZ"), started_at=started
     )
     try:
-        result = create_handler_work_ledger_daily(overlay, os.environ).handle(request)
+        result = create_handler_work_ledger_daily(overlay).handle(request)
     except CopyStepError as exc:
         sys.stderr.write(f"ALERT REPORT-FAILED {exc}\n")
         write_tick_heartbeat(

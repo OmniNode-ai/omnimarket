@@ -27,6 +27,7 @@ from omnimarket.nodes.node_work_ledger_copy_effect.models import (
     ModelDailyManifest,
     ModelDailyOverlay,
     ModelDailyResult,
+    ModelFreshnessResult,
     ModelTableFacts,
 )
 from omnimarket.nodes.node_work_ledger_copy_effect.protocols import CopyStepError
@@ -35,6 +36,7 @@ _SSH = ("ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10")
 _RUN_ID = re.compile(r"^[0-9]{8}T[0-9]{6}Z$")
 DUMP_NAME = "ledger_tables.dump"
 FUNCTIONS_NAME = "trigger_functions.sql"
+VERIFIED_NAME = "VERIFIED"
 
 
 def _newest_sql(schema: str, table: str, order: str, key: str) -> str:
@@ -196,12 +198,103 @@ class StoreHost:
         except (IndexError, ValueError) as exc:
             raise CopyStepError("transfer", f"digest read {out!r}") from exc
 
+    def mark_verified(self, run_id: str) -> None:
+        marker = shlex.quote(f"{self._t.directory}/{run_id}/{VERIFIED_NAME}")
+        self._must(f"date -u +%Y-%m-%dT%H:%M:%SZ > {marker}")
+
+    def newest_verified(self) -> str | None:
+        """The newest run directory that holds the verified marker; a directory without it never counts."""
+        directory = shlex.quote(self._t.directory)
+        out = self._must(
+            f"for d in $(ls -1 {directory} | sort -r); do "
+            f'[ -f {directory}/"$d"/{VERIFIED_NAME} ] && echo "$d"; done'
+        )
+        runs = sorted((n for n in out.split() if _RUN_ID.match(n)), reverse=True)
+        return runs[0] if runs else None
+
     def prune(self, keep: int) -> tuple[str, ...]:
         out = self._must(f"ls -1 {shlex.quote(self._t.directory)}")
         runs = sorted(name for name in out.split() if _RUN_ID.match(name))
         doomed = runs[:-keep] if len(runs) > keep else []
         for name in doomed:
             self._must(f"rm -rf {shlex.quote(self._t.directory + '/' + name)}")
+        return tuple(doomed)
+
+
+class ReplicaHost:
+    """Copies a stored run from the first store host to the second host and reads its digest back there.
+
+    The bytes travel from the first store host to the second over the first host's own ssh link; none passes
+    through this machine and no credential is read, passed or written.
+    """
+
+    def __init__(self, overlay: ModelDailyOverlay, run: Runner = run_command) -> None:
+        self._store = overlay.store
+        self._replica = overlay.replica
+        self._timeout = overlay.timeout_seconds
+        self._run = run
+
+    def _on(self, host: str, command: str) -> str:
+        done = self._run([*_SSH, host, command], None, self._timeout)
+        if done.returncode:
+            raise CopyStepError(
+                "transfer",
+                f"{host} exit {done.returncode}: {_first_line(done.stderr)}",
+            )
+        return done.stdout
+
+    def replicate(self, run_id: str) -> tuple[str, int]:
+        if not _RUN_ID.match(run_id):
+            raise CopyStepError("transfer", "run id is not a plain stamp")
+        src = f"{self._store.directory}/{run_id}"
+        dst = f"{self._replica.directory}/{run_id}"
+        free = self._on(
+            self._replica.ssh_target,
+            f"mkdir -p {shlex.quote(self._replica.directory)} && df -B1 --output=avail {shlex.quote(self._replica.directory)} | tail -n 1",
+        )
+        try:
+            if int(free.strip()) < self._replica.min_free_bytes:
+                raise CopyStepError(
+                    "transfer",
+                    f"second host has {free.strip()} bytes free, the floor is {self._replica.min_free_bytes}",
+                )
+        except ValueError as exc:
+            raise CopyStepError(
+                "transfer", f"free space read {free.strip()!r}"
+            ) from exc
+        for name in (DUMP_NAME, FUNCTIONS_NAME):
+            send = shlex.quote(
+                f"mkdir -p {shlex.quote(dst)} && cat > {shlex.quote(dst + '/' + name)}"
+            )
+            self._on(
+                self._store.ssh_target,
+                f"cat {shlex.quote(src + '/' + name)} | {shlex.join(_SSH)} "
+                f"{shlex.quote(self._replica.ssh_target)} {send}",
+            )
+        path = shlex.quote(f"{dst}/{DUMP_NAME}")
+        out = self._on(
+            self._replica.ssh_target,
+            f'echo "$(sha256sum < {path} | cut -d" " -f1) $(stat -c %s {path})"',
+        ).split()
+        try:
+            digest = (out[0], int(out[1]))
+        except (IndexError, ValueError) as exc:
+            raise CopyStepError("transfer", f"digest read {out!r}") from exc
+        self.prune()
+        return digest
+
+    def prune(self, keep: int | None = None) -> tuple[str, ...]:
+        limit = keep or self._replica.keep
+        out = self._on(
+            self._replica.ssh_target, f"ls -1 {shlex.quote(self._replica.directory)}"
+        )
+        runs = sorted(n for n in out.split() if _RUN_ID.match(n))
+        doomed = runs[:-limit] if len(runs) > limit else []
+        for name in doomed:
+            self._on(
+                self._replica.ssh_target,
+                f"rm -rf {shlex.quote(self._replica.directory + '/' + name)}",
+            )
         return tuple(doomed)
 
 
@@ -315,12 +408,33 @@ class DailyReporter:
             ]
         )
 
-    def report(self, result: ModelDailyResult) -> None:
-        done = self._run(
+    def freshness_row(self, result: ModelFreshnessResult, now: datetime) -> str:
+        detail = re.sub(r"\s*\|\s*|\s+", " ", result.detail).strip()[:240]
+        return " | ".join(
             [
-                *map(expand_home, self._r.append_argv),
-                self.row(result, datetime.now(UTC)),
-            ],
+                now.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "STATUS",
+                f"lane={self._r.lane}",
+                "src=ledger-daily-snapshot",
+                f"actor={self._r.actor}",
+                "model=none",
+                f"run={result.newest_verified or 'none'}",
+                f"outcome={result.outcome.value}",
+                f"alert={'raised' if result.alert else 'none'}",
+                f"age_s={result.age_seconds if result.age_seconds is not None else 'none'}",
+                detail,
+            ]
+        )
+
+    def report_freshness(self, result: ModelFreshnessResult) -> None:
+        self._append(self.freshness_row(result, datetime.now(UTC)))
+
+    def report(self, result: ModelDailyResult) -> None:
+        self._append(self.row(result, datetime.now(UTC)))
+
+    def _append(self, row: str) -> None:
+        done = self._run(
+            [*map(expand_home, self._r.append_argv), row],
             self._environ,
             self._timeout,
         )

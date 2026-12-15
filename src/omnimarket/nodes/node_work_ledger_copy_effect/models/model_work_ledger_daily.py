@@ -47,6 +47,14 @@ class EnumDailyOutcome(StrEnum):
     TRANSFER_MISMATCH = "transfer-mismatch"
     RESTORE_FAILED = "restore-failed"
     RESTORE_MISMATCH = "restore-mismatch"
+    REPLICA_FAILED = "replica-failed"
+    REPLICA_MISMATCH = "replica-mismatch"
+
+
+class EnumFreshnessOutcome(StrEnum):
+    FRESH = "copy-fresh"
+    STALE = "copy-stale"
+    NONE_VERIFIED = "copy-none-verified"
 
 
 class ModelDailySource(BaseModel):
@@ -84,6 +92,24 @@ class ModelDailyStore(BaseModel):
         return value
 
 
+class ModelDailyReplica(BaseModel):
+    """The second copy: an ssh destination that is neither the database host nor the first store host."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    ssh_target: str = Field(min_length=1)
+    directory: str = Field(min_length=1)
+    keep: int = Field(ge=1)
+    min_free_bytes: int = Field(ge=1)
+
+    @field_validator("directory")
+    @classmethod
+    def _absolute(cls, value: str) -> str:
+        if not PurePosixPath(value).is_absolute():
+            raise ValueError("replica directory must be an absolute path")
+        return value
+
+
 class ModelDailyReport(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -99,7 +125,10 @@ class ModelDailyOverlay(BaseModel):
 
     source: ModelDailySource
     store: ModelDailyStore
+    replica: ModelDailyReplica
     report: ModelDailyReport
+    # A verified copy older than this is stale and raises the alert (the ticket's bar is 26 hours).
+    freshness_max_age_hours: int = Field(ge=1)
     # The program that enters and starts containers on both hosts is a deployment fact, like the host names.
     container_engine: str = Field(pattern=r"^[a-z][a-z0-9_-]*$")
     timeout_seconds: int = Field(ge=1)
@@ -191,3 +220,29 @@ class ModelDailyResult(BaseModel):
     def alert(self) -> bool:
         """Any run that did not end verified raises the alert; a quiet failure is the worse one."""
         return not self.ok
+
+
+class ModelFreshnessRequest(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    now: datetime
+
+    @field_validator("now")
+    @classmethod
+    def _utc(cls, value: datetime) -> datetime:
+        if value.utcoffset() != timedelta(0):
+            raise ValueError("now must be timezone-aware UTC")
+        return value
+
+
+class ModelFreshnessResult(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    outcome: EnumFreshnessOutcome
+    newest_verified: str | None
+    age_seconds: int | None
+    detail: str
+
+    @property
+    def alert(self) -> bool:
+        return self.outcome is not EnumFreshnessOutcome.FRESH

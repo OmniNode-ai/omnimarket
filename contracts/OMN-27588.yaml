@@ -8,7 +8,7 @@ summary: >-
   over the database host's own ssh link to a second host, restored on a scratch database there and compared table by table
   with a manifest read in the dump's own database snapshot. A difference raises the alert. No database password exists for
   the unit. The unit is declared in the host installer registry.
-delivers: ["AC2", "AC3"]
+delivers: ["AC1", "AC2", "AC3"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -17,6 +17,8 @@ requirements:
     statement: >-
       The daily snapshot compares every restored table with its manifest and holds no database password.
     acceptance:
+      - id: "AC1"
+        statement: "AC1: a declared daily host unit dumps the ledger tables from the lab database and stores the dump on a lab host other than the one that runs the database -- falsifier: the unit's newest run is older than 26 hours, or the dump sits only on the database's own host"
       - id: "AC2"
         statement: "AC2: each run restores its dump into a scratch database and compares the row count and newest row of every table with the dump's manifest, and a mismatch raises an alert -- falsifier: a test that drops one row from the restored copy still reports a match"
       - id: "AC3"
@@ -67,4 +69,26 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/unit/nodes/node_work_ledger_copy_effect/test_daily_handler_contract_binding.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27588-freshness-and-second-copy"
+    description: >-
+      The newest verified copy older than 26 hours (one second over the bound, none verified, an unreadable store) raises the
+      alert through the snapshot's own STATUS path; a verified run is read back by digest on a second host that is neither the
+      database host nor the first store host, and a differing read-back raises the alert; each of the five ledger tables is named
+      in the dump command. The freshness module does not exist at the merge base, so the test fails there.
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_work_ledger_copy_effect/test_daily_freshness_and_replica.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27588-overlay-in-the-store"
+    description: >-
+      The daily snapshot's overlay is a declared setting of the settings store, set as one whole document that must validate
+      against the overlay model (a missing part or a password key writes nothing).
+    source: "manual"
+    binds_ac: ["AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_overlay_setting_set/test_setting_set_ledger_daily.py -q --no-cov -p no:randomly"
         cwd: "."
