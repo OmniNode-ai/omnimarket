@@ -30,6 +30,7 @@ dod_evidence:
       A final message with LANE_RESULT outcome=partial (or blocked) and DELEGATION delegated=0 reason=not-attempted:blocked
       closes with that outcome and no problem, and the three omnimarket reason regexes accept the same sample reasons.
       It fails at the merge base, where the close and admission regexes lack not-attempted.
+      This check is unchanged by the lane result sweep change in this pull request and still passes beside it.
     source: "manual"
     execution_scope: "hosted_and_local"
     binds_ac: ["AC1"]
