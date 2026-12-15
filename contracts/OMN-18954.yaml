@@ -36,7 +36,7 @@ dod_evidence:
     source: "manual"
     binds_ac: [AC1]
     checks:
-      - check_type: "command"
+      - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/nodes/node_morning_ground_state_orchestrator/test_phase_lab_work.py tests/nodes/node_morning_ground_state_orchestrator/test_lane_bus_shape_omn18954.py -q --no-cov -n 0 -p no:randomly"
         cwd: "."
   - id: "dod-omn18954-integration-proof"
