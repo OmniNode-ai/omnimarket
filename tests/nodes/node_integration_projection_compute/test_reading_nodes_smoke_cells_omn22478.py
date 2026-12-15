@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import importlib
 from pathlib import Path
+from typing import Any
 
 import pytest
 import yaml
@@ -45,8 +46,9 @@ READ_NODES = {
 }
 
 
-def contract(node: str) -> dict[str, object]:
-    return yaml.safe_load((NODES / node / "contract.yaml").read_text())
+def contract(node: str) -> dict[str, Any]:
+    doc: dict[str, Any] = yaml.safe_load((NODES / node / "contract.yaml").read_text())
+    return doc
 
 
 @pytest.mark.parametrize("node", sorted(READ_NODES))
@@ -54,8 +56,8 @@ def test_the_node_declares_a_cell_on_its_own_command_topic(node: str) -> None:
     doc = contract(node)
     cell = parse_contract_smoke_request(doc)
     assert cell is not None, f"{node} declares no smoke_request"
-    assert cell.topic == doc["runtime_dispatch"]["command_topic"]  # type: ignore[index]
-    assert cell.topic in doc["event_bus"]["subscribe_topics"]  # type: ignore[index]
+    assert cell.topic == doc["runtime_dispatch"]["command_topic"]
+    assert cell.topic in doc["event_bus"]["subscribe_topics"]
     assert cell.service_principal_ref.startswith("settings:")
 
 
