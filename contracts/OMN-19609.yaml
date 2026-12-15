@@ -266,3 +266,11 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/unit/work_ledger_bus/test_database_authority.py tests/unit/work_ledger_bus/test_ledger_export.py -q -n 0 --no-cov --tb=line"
         cwd: "."
+  - id: "dod-omn19609-append-host-support-shape"
+    description: "The mirrored-row retry wait, the error receipt and the refused-terminal log live in the append node's handlers (append_host_support), so the baselined work_ledger_bus/bus.py does not grow (Canonical File Shape), and the new database-authority test file carries no suppression comment. The helper test is new to this pull request: a retry is asked again until it is accepted and a retry with no wait is returned after one call; the caller-source test still finds no group name minted in the caller. The check fails at the merge base, where the support module does not exist. This change delivers none of AC1 to AC5 of the ledger publisher; binds_ac only pins the live labels, as the sibling items do, and proves none of them."
+    source: "manual"
+    binds_ac: ["AC1", "AC2", "AC3", "AC4", "AC5"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/work_ledger_bus/test_append_host_support.py tests/unit/work_ledger_bus/test_ledger_caller_groups_per_call.py tests/unit/work_ledger_bus/test_database_authority.py -q -n 0 --no-cov --tb=line"
+        cwd: "."

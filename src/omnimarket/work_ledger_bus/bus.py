@@ -15,7 +15,6 @@ import contextlib
 import json
 import logging
 import re
-import time
 import uuid
 from collections.abc import Awaitable, Callable, Iterable
 from datetime import UTC, datetime
@@ -54,6 +53,12 @@ from omnimarket.models.work_ledger_append import (
 )
 from omnimarket.nodes.node_lab_work_unit_effect.protocols import require_ungrouped
 from omnimarket.nodes.node_work_ledger_append_effect.handlers import terminal_refused
+from omnimarket.nodes.node_work_ledger_append_effect.handlers.append_host_support import (
+    WRITE_PATH_FAILURES,
+    error_receipt,
+    handle_waiting_out_retry,
+    log_terminal_refused,
+)
 from omnimarket.nodes.node_work_ledger_bus_mirror import (
     HandlerWorkLedgerBusMirror,
     ModelWorkLedgerBusMirrorRequest,
@@ -170,8 +175,7 @@ class WorkLedgerAppendHost:
         mirror_retry_wait_s: float = 240.0,
         mirror_retry_poll_s: float = 1.0,
     ) -> None:
-        self._mirror_retry_wait_s = mirror_retry_wait_s
-        self._mirror_retry_poll_s = mirror_retry_poll_s
+        self._mirror_retry = (mirror_retry_wait_s, mirror_retry_poll_s)
         self._bus = bus
         self._handler = handler
         self._operator_principal = operator_principal
@@ -570,21 +574,12 @@ class WorkLedgerAppendHost:
     ) -> None:
         try:
             receipt = await asyncio.to_thread(
-                self._handler.handle, request, writer_principal=writer_principal
+                handle_waiting_out_retry,
+                self._handler.handle,
+                request,
+                writer_principal,
+                *self._mirror_retry if mirror else (0.0, 0.0),
             )
-            # OMN-19609: nobody sends a mirrored row again, and the bus dead-letters a record after five
-            # quick redeliveries, so a retry receipt (the fence, or a database that does not answer) is
-            # waited out here; past the bound the offset is withheld.
-            deadline = time.monotonic() + self._mirror_retry_wait_s
-            while (
-                mirror
-                and receipt.status == EnumWorkLedgerAppendStatus.RETRY
-                and time.monotonic() < deadline
-            ):
-                await asyncio.sleep(self._mirror_retry_poll_s)
-                receipt = await asyncio.to_thread(
-                    self._handler.handle, request, writer_principal=writer_principal
-                )
         except (
             Exception
         ) as exc:  # fallback-ok: a handler crash is answered on the failure terminal
@@ -596,10 +591,7 @@ class WorkLedgerAppendHost:
             return
         # ProjectionNotMaterializedError's doctrine: content refusals advance;
         # write-path errors withhold the offset and must not publish a receipt.
-        if mirror and receipt.status in (
-            EnumWorkLedgerAppendStatus.ERROR,
-            EnumWorkLedgerAppendStatus.RETRY,
-        ):
+        if mirror and receipt.status in WRITE_PATH_FAILURES:
             raise RuntimeError(
                 f"mirrored receipt append {receipt.status}: {receipt.message}"
             )
@@ -649,16 +641,7 @@ class WorkLedgerAppendHost:
             str(refused.request_id).encode("utf-8"),
             _bytes(envelope),
         )
-        logger.error(
-            "work-ledger host %s TERMINAL_REFUSED request %s lanes=%s tickets=%s "
-            "prs=%s: %s; the CLAIMs these rows close stay open until their lease TTL",
-            refused.ledger_host,
-            refused.request_id,
-            ",".join(refused.terminal_lanes) or "-",
-            ",".join(refused.tickets) or "-",
-            ",".join(refused.prs) or "-",
-            refused.reason,
-        )
+        log_terminal_refused(refused)
 
     async def _publish_failure(
         self, command_id: uuid.UUID | None, request_id: str, message: str
@@ -772,24 +755,10 @@ class WorkLedgerAppendCaller:
             host = (
                 str(payload.get("ledger_host", "")) if isinstance(payload, dict) else ""
             )
-            return _error_receipt(
+            return error_receipt(
                 request, f"ledger host failure terminal: {message}", host
             )
         try:
             return ModelWorkLedgerAppendReceipt.model_validate(payload)
         except ValidationError as exc:
-            return _error_receipt(request, f"unreadable receipt: {exc}", "")
-
-
-def _error_receipt(
-    request: ModelWorkLedgerAppendRequest, message: str, host: str
-) -> ModelWorkLedgerAppendReceipt:
-    return ModelWorkLedgerAppendReceipt(
-        request_id=request.request_id,
-        status=EnumWorkLedgerAppendStatus.ERROR,
-        exit_code=70,
-        message=message[-2000:],
-        ledger_lines=[],
-        ledger_host=host,
-        duration_ms=0,
-    )
+            return error_receipt(request, f"unreadable receipt: {exc}", "")

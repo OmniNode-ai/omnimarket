@@ -94,6 +94,8 @@ REQUEST_KEYS: Final = frozenset(
         "pillar",
         "day",
         "from_project",
+        "criterion_label",
+        "criterion_line",
         "project",
         "draft",
         "draft_id",

@@ -23,11 +23,12 @@ import time
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from uuid import UUID, uuid4
 
 import pytest
 
+from omnimarket.delegated_test_loop.lab_run_bus import ProtocolLabRunBus
 from omnimarket.models.work_ledger_append import EnumLedgerAppendMode, ModelBusAppend
 from omnimarket.nodes.node_work_ledger_append_effect import (
     EnumWorkLedgerAppendStatus,
@@ -411,7 +412,7 @@ def test_two_writers_through_the_flip_lose_and_double_nothing(host: _Host) -> No
         InMemoryBusLedgerStore.append(host.table, uuid4(), 1, rows + "\n")
         return result
 
-    host.judge.append = land  # type: ignore[method-assign]
+    object.__setattr__(host.judge, "append", land)
     threads = [
         threading.Thread(target=writer, args=(requests[n::2],)) for n in range(2)
     ]
@@ -503,7 +504,7 @@ async def test_a_mirrored_row_met_by_the_fence_is_waited_out(host: _Host) -> Non
     _flipped(host)
     host.start()  # fenced until the follower resumes
     append_host = WorkLedgerAppendHost(
-        _Bus(),  # type: ignore[arg-type]
+        cast(ProtocolLabRunBus, _Bus()),
         host.serve,
         writer_principals=("developer",),
         operator_principal="operator",
@@ -527,7 +528,7 @@ async def test_a_mirrored_row_that_stays_fenced_withholds_its_offset(
     host.start()
     bus = _Bus()
     append_host = WorkLedgerAppendHost(
-        bus,  # type: ignore[arg-type]
+        cast(ProtocolLabRunBus, bus),
         host.serve,
         writer_principals=("developer",),
         operator_principal="operator",
