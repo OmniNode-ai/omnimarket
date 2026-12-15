@@ -135,6 +135,8 @@ class HandlerHostCapacityAdvertiseEffect:
             mem_total_bytes=reading.mem_total_bytes,
             swap_in_kb_s=reading.swap_in_kb_s,
             swap_out_kb_s=reading.swap_out_kb_s,
+            cpu_psi_avg60=reading.cpu_psi_avg60,
+            io_psi_avg60=reading.io_psi_avg60,
             slot_cap_record=record,
             capacity_refusal=refusal,
         )
@@ -176,6 +178,8 @@ class HandlerHostCapacityAdvertiseEffect:
                     swap_out_kb_s=reading.swap_out_kb_s,
                     load_one_minute=reading.load1,
                     running_lanes=request.running_units,
+                    cpu_psi_avg60=reading.cpu_psi_avg60,
+                    io_psi_avg60=reading.io_psi_avg60,
                 ),
                 limits=limits,
             )

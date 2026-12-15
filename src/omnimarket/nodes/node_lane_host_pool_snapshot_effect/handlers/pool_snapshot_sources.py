@@ -232,9 +232,12 @@ class LedgerOpenClaimsLanesSource:
                 ModelPointQuery(query="open-claims", claims_since=since, cursor=cursor)
             )
             if answer.error is not None:
+                # A read the subprocess limit ended (TimeoutExpired) and one the read command ended on its own bus limit
+                # (``Work-ledger read refused (TimeoutError)``, exit 1) are both a slow read, which the last good claims cover (OMN-27528).
                 error_type = (
                     PoolSnapshotReadTimedOutError
                     if "TimeoutExpired" in answer.error
+                    or "TimeoutError" in answer.error
                     else PoolSnapshotSourceError
                 )
                 raise error_type(f"ledger open claims unread: {answer.error}")

@@ -39,6 +39,12 @@ handler_routing:
         module: omnimarket.nodes.node_integration_projection_compute.handlers.handler_trigger_needed
       input_model: omnimarket.models.integration_reading.ModelTriggerNeededRequest
       output_model: omnimarket.models.integration_reading.ModelTriggerNeededResult
+    - operation: smoke_trigger_step
+      handler:
+        name: HandlerSmokeTriggerStep
+        module: omnimarket.nodes.node_integration_projection_compute.handlers.handler_smoke_trigger_step
+      input_model: omnimarket.models.integration_reading.ModelSmokeTriggerRequest
+      output_model: omnimarket.models.integration_reading.ModelSmokeTriggerResult
 
 descriptor:
   node_archetype: compute
