@@ -80,7 +80,7 @@ def _overlay(routes: list[dict[str, str]]) -> ModelClaudeApiOverlay:
                 {
                     "backend_id": "claude-api-fable",
                     "model_name": "claude-fable-5-2",
-                    "endpoint_url": "https://api.anthropic.com/v1/messages",
+                    "endpoint_url": "https://api.anthropic.com/v1/messages",  # url-authority-ok: sample overlay for the wired check, no request is sent
                     "tier": "frontier_api",
                     "timeout_ms": 600000,
                     "max_tokens": 64000,
@@ -103,7 +103,7 @@ def _failover_slot(refs: Sequence[str]) -> int | None:
         correlation_id="sample",
         causation_id="sample",
         model_id="claude-fable-5-2",
-        endpoint_ref="https://api.anthropic.com/v1/messages",
+        endpoint_ref="https://api.anthropic.com/v1/messages",  # url-authority-ok: sample request for the wired check, no request is sent
         prompt="sample",
         prompt_hash="sample",
         task_type="reasoning",
