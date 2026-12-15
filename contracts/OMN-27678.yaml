@@ -1,0 +1,65 @@
+schema_version: 1.0.0
+ticket_id: OMN-27678
+title: The landing pass records the strict-base update slot, releases deferred branch updates, takes the rerun turn after a worker push and reruns a companion's dependents
+summary: Adds node_pr_landing_strict_slot_effect (the strict-slot record the next tick reads, the loose-base deferral and the release of deferred updates), the fix-push turn of a rerun in node_pr_landing_rerun_request_compute, and node_pr_landing_cascade_rerun_plan_compute, each a step of the landing workflow, and flips the update_branch, rerun and cascade_rerun inventory rows to ported.
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+delivers:
+- AC1
+- AC2
+- AC3
+requirements:
+- id: req-omn27678-strict
+  statement: The landing workflow performs the strict-base update slot, the rerun turn and the cascade rerun plan through nodes, with the inventory rows ported.
+  acceptance:
+  - id: AC1
+    statement: 'AC1: a test built from the recorded controller ticks (update_branch updated 16464 16465, skipped 16464 16465, deferred 16481 16482, failed 16575 16596; rerun and cascade_rerun have no row in the window, so build their rows from the S-series scenario ticks the landing workflow test replays) fails at the merge base and passes once the node performs the strict-base slot -- falsifier: uv run --frozen pytest -q --no-cov -p no:randomly -k strict run at the merge base fails and at the branch head passes'
+  - id: AC2
+    statement: 'AC2: the landing workflow contract names the node as the step that replaces the controller step, with the command topic its own contract declares, and a test fails when the step is absent -- falsifier: uv run --frozen pytest tests/unit/contracts/test_landing_workflow_inventory.py -q --no-cov -p no:randomly'
+  - id: AC3
+    statement: 'AC3: the inventory row for each covered action reads ported with its node name, and a test fails when a named node does not exist -- falsifier: uv run --frozen pytest tests/unit/contracts/test_landing_act_inventory.py -q --no-cov -p no:randomly'
+evidence_requirements:
+- kind: tests
+  description: The strict-slot, rerun-turn and cascade-rerun tests, the workflow step test and the inventory test
+  command: uv run --frozen pytest tests/unit/nodes/node_pr_landing_strict_slot_effect tests/unit/contracts/test_landing_workflow_inventory.py tests/unit/contracts/test_landing_act_inventory.py -q --no-cov -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+- id: dod-omn27678-strict-slot
+  description: Runs the strict tests of the new strict-slot, rerun-turn and cascade-rerun units. The node packages are absent at the merge base, so the command fails there at collection.
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest -q --no-cov -p no:randomly -k strict tests/unit/nodes/node_pr_landing_strict_slot_effect
+    cwd: .
+- id: dod-omn27678-workflow-step
+  description: Runs the landing workflow test, which fails when the strict_slot, rerun_turn or cascade_rerun step is absent or names a topic its node's contract does not declare.
+  source: manual
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/unit/contracts/test_landing_workflow_inventory.py -q --no-cov -p no:randomly
+    cwd: .
+- id: dod-omn27678-inventory-ported
+  description: Runs the act inventory test, which fails when update_branch, rerun or cascade_rerun does not read ported or names a node that does not exist.
+  source: manual
+  binds_ac:
+  - AC3
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/unit/contracts/test_landing_act_inventory.py -q --no-cov -p no:randomly
+    cwd: .
+- id: dod-omn27678-integration-proof-lab
+  description: Runs the strict tests of the new units and the landing workflow and inventory tests at the pushed head on a lab host through the lab work runner. Hosted CI cannot reach the lab runner, so only the local Done gate runs this unbound item.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27678 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_pr_landing_strict_slot_effect tests/unit/contracts/test_landing_workflow_inventory.py tests/unit/contracts/test_landing_act_inventory.py -q --no-cov -p no:randomly'
+    cwd: .

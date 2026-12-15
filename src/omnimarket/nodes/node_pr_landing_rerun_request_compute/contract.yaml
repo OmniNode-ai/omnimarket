@@ -52,6 +52,10 @@ handler_routing:
       handler:
         name: "HandlerPrLandingRerunRequest"
         module: "omnimarket.nodes.node_pr_landing_rerun_request_compute.handlers.handler_pr_landing_rerun_request"
+    - operation: "decide_rerun_turn"
+      handler:
+        name: "HandlerPrLandingRerunTurn"
+        module: "omnimarket.nodes.node_pr_landing_rerun_request_compute.handlers.handler_pr_landing_rerun_turn"
 # Addressable the way the other directly-invoked compute nodes are; the landing tick orchestrator calls the
 # handler in process and nothing publishes the command yet.
 runtime_dispatch:

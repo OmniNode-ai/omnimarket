@@ -60,10 +60,24 @@ steps:
     node: node_pr_landing_strict_plan_compute
     command_topic: onex.cmd.omnimarket.pr-landing-strict-plan-requested.v1
     role: the order of merges and branch updates on strict bases
+  - id: strict_slot
+    node: node_pr_landing_strict_slot_effect
+    command_topic: onex.cmd.omnimarket.pr-landing-strict-slot-requested.v1
+    replaces: the landing controller script's strict-base slot (update_branch deferral, strict branch, release of deferred updates and the strict-slot record the next tick reads)
+    role: the rows of the tick's branch updates, the loose-base deferral, the release of deferred updates and the strict-slot record, kept in the store
   - id: class_plan
     node: node_pr_landing_class_plan_compute
     command_topic: onex.cmd.omnimarket.pr-landing-class-plan-requested.v1
     role: class actions (stale CI Summary reruns, copy reruns, retargets) inside the quota cap
+  - id: rerun_turn
+    node: node_pr_landing_rerun_request_compute
+    replaces: the landing controller script's rerun turn (a rerun of a head a worker pushed to becomes an update_branch)
+    role: the fix-push turn of a rerun, as an update-branch with the rerun as its fallback
+  - id: cascade_rerun
+    node: node_pr_landing_cascade_rerun_plan_compute
+    command_topic: onex.cmd.omnimarket.pr-landing-cascade-rerun-plan-requested.v1
+    replaces: the landing controller script's cascade_reruns (a companion's dependents rerun once it lands)
+    role: the reruns of the PRs whose companion or named blocker merged or closed this tick, with their rows
   - id: engine
     node: node_landing_worker_engine_compute
     role: the engine of a fix worker at placement
