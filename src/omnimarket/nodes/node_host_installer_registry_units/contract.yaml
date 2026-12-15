@@ -3113,6 +3113,9 @@ units:
     # steps append through the bus append command above and the closer reads rows through the host's declared reader argv.
     environment_inputs:
       ONEX_LEDGER_HOST_NAME: ledger_host_name
+      # The landing pass decide step serves its bus tick as this host (node_pr_landing_bus_tick_effect's host_env); unset, it
+      # answers overlay_refused and decides nothing (OMN-27594).
+      ONEX_HOST_NAME: ledger_host_name
       OMNIBASE_INTERNAL_HOME: appender_root
       ONEX_RUNTIME_SSH_HOST: runtime_ssh_host
       # The write steps append through the bus append command, which resolves the lane declaration
@@ -3120,7 +3123,7 @@ units:
       # (append-command-exit-69), and the closer's ticket-node call opens the dev bus lane from it too, so an install is
       # refused when it is unset.
       ONEX_WORKSPACE_CONFIG_ROOT: workspace_config_root
-    required_environment_inputs: [ONEX_LEDGER_HOST_NAME, OMNIBASE_INTERNAL_HOME, ONEX_WORKSPACE_CONFIG_ROOT]
+    required_environment_inputs: [ONEX_LEDGER_HOST_NAME, ONEX_HOST_NAME, OMNIBASE_INTERNAL_HOME, ONEX_WORKSPACE_CONFIG_ROOT]
     environment_file: .config/onex/merged-change-runner-read.env
     evidence_file: .local/state/omni/temporal-worker/last-run.json
     state_directory: .onex_state/temporal-worker

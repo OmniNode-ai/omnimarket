@@ -962,11 +962,16 @@ class HandlerCreateTicket:
             return result("dry_run", body=updated)
         self._assert_lane_actor("append_criteria")
 
+        # The read helper closed its tracker; the write opens its own (OMN-27662).
+        write_tracker = self._get_tracker()
+
         async def _write() -> Any:
             try:
-                return await tracker.update_issue(ticket_id, {"description": updated})
+                return await write_tracker.update_issue(
+                    ticket_id, {"description": updated}
+                )
             finally:
-                await tracker.close()
+                await write_tracker.close()
 
         issue = _run_coroutine(_write)
         written = str(getattr(issue, "description", "") or "")

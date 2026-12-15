@@ -70,7 +70,8 @@ RECORDS: list[dict[str, Any]] = RECORDED["recorded"]
 CONTRACT = (
     Path(snapshot_module.__file__).resolve().parents[1] / "contract.yaml"
 )  # the guard's declared bounds
-INTERPRETER = "/lab/venv/bin/python"
+# A real executable: the adapter skips an interpreter that is not one; the subprocess itself is replayed.
+INTERPRETER = sys.executable
 #: Rows one reply page carries, and the measured rows of the 168 hour window (all types, and the CLAIM, TERMINAL and RELEASE rows).
 PAGE_ROWS = 1000
 WINDOW_ROWS = 84_000
