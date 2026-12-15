@@ -1,0 +1,76 @@
+# One private episode per assignment. Deliberately no promotion path.
+trial:
+  version: "single-edit-v1"
+  arms: ["off", exemplar_only, distractor]
+  replicates: 3
+  primary: [exemplar_only, "off"]
+  secondary: [exemplar_only, distractor]
+  # Handwritten synthetic outcomes by replicate, never a measure of model quality.
+  oracle:
+    "off": [false, true, false]
+    exemplar_only: [true, false, true]
+    distractor: [false, false, true]
+  provider:
+    model: Qwen4-35B-A3B
+    backend_id: local-coder
+    model_revision: a1d33fca9a3f7cab8a959f600ff3afb9a02d3aa3
+    max_tokens: 1536
+    temperature: 0.3
+  instructions: >-
+    Edit the supplied Python sources to meet the task. Return a single JSON
+    object. Use old for one nonempty exact, unique substring of the original
+    Python source and new for the replacement, preserving indentation. Use
+    note for a short description of the change. No Markdown. Reference
+    material is read-only and may be unrelated. No files outside the given
+    editable scope can be changed.
+  response_schema:
+    type: object
+    additionalProperties: false
+    required: [old, new, note]
+    properties:
+      old: {type: string, minLength: 1}
+      new: {type: string}
+      note: {type: string}
+
+# Single-turn in-process code eval. The harness runs no draft checks or sync.
+# The held checks are run by the isolated scorer, never in the model workspace.
+runner:
+  attempt_budgets: [1]
+  try_timeout_seconds: 900
+  receipt_slack_seconds: 60
+  nudge_interval_seconds: 30
+  max_turns: 1
+  loop_wall_budget_seconds: 900
+  max_diff_bytes: 1000000
+  draft_checks: ["uv run --offline --no-sync python -c pass"]
+  need_tools: [uv]
+  source_surface: node_code_eval_trial_orchestrator
+  unit_lane_prefix: "code-eval-"
+  onex_executable: onex
+  caller_ticket: null
+  real_check_in_loop: false
+  infra_retries: 0
+score:
+  check_timeout_s: 120
+  env_sync_timeout_s: 120
+  runnable_check_types: [test_passes]
+  env_sync_command: "uv sync --frozen --offline"
+  # Logical roots in the private replay. Only freeze_task resolves a clone.
+  scratch_root: "memory://scratch"
+  repo_roots: {"OmniNode-ai/omnimarket": "memory://omnimarket"}
+  protected_paths: {"OmniNode-ai/omnimarket": ["contracts/", "tests/", ".github/"]}
+
+# Frozen whole-request SHA-256 values, including the schema. No raw prompts.
+request_sha256:
+  OMN-22703/AC2@4204fb332cb89dffd86b3dcbba9017a7e44e02f1:
+    "off": 8057fd6baf1139f406dc3151d5594f984c1cad63a76bc2939883c8732c26d06d
+    "exemplar_only": 6e0b516aa9cb3405abe2635d7f92c19d9ad7e4213f0709f8d0ff1c4ca3d95e14
+    "distractor": c438b754049c865bcccc2291f7ad87b806dc9c645d7d1bea16e7f0245f54ad12
+  OMN-22749/AC1@7243f015dbf21fc6310c3ce45f65f0a5c92c4be0:
+    "off": 13ca47c4873a451a03d1ed2d5c414aab98a70509c9acce386865989b96f77cc7
+    "exemplar_only": 1e149d6e5360d1349650c56f5631705a29db022f654e58868acd3be1770d5175
+    "distractor": cf7cef7aab775032c1c9687cb83ea4d96571a0062202f181b63880851c4cb5f2
+  OMN-23489/AC1@4b6f89b58b8f691ec1db9ce94fc7bf08e4994e8a:
+    "off": f493cb812920e74e902d821347049a198c717b4bb0f9944a9dbaea03e36006cd
+    "exemplar_only": 6c95605d0cfbb066549eed0caec507c44267ee4b73901d560366a4bb2a1e37a7
+    "distractor": 749fb5bb59afe65cce838676aa7979baf52408bac5ceafee540aab7353842969

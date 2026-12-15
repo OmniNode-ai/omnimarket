@@ -645,3 +645,20 @@ dod_evidence:
         reason: The live ticket OMN-25070 no longer carries AC15; the item still runs its own checks.
         retired_by: q-p0c17drift-2000c
         retired_at: "2026-12-03T20:25:13Z"
+  - id: dod-omn25070-pin-claims-follow-the-package
+    description: >-
+      Every omninode-onex pin the contract still claims is the package's pin. It supersedes the 0.0.5 pins
+      item, whose fixed text (omnibase-infra 0.38.99, version 0.0.5, omnimarket 0.4.345) cannot match
+      again after the 0.0.6 bump in omnimarket#7660 and #7703, and keeps that item's package test, which
+      names every pin exactly. The first bound test fails at the merge base, where the 0.0.5 item is live.
+    source: manual
+    evidence_artifact: "supersedes_dod_evidence:dod-omn25070-onex-005-pins-latest-releases"
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest -q --no-cov tests/contracts/test_omn25070_contract_pins_follow_package.py
+        cwd: ${OMNI_HOME}/omnimarket
+      - check_type: test_passes
+        check_value: uv run --frozen pytest -q --no-cov tests/ci/test_omninode_onex_package_omn25070.py -k "every_dependency_is_pinned_exactly
+          or carries_the_onex_005_code or carries_the_store_read_fix"
+        cwd: ${OMNI_HOME}/omnimarket

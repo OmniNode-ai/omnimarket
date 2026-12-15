@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "omnimarket"
-version = "0.4.352"
+version = "0.4.353"
 description = "OmniMarket - Portable ONEX workflow package registry"
 authors = [
     {name = "OmniNode.ai", email = "contact@omninode.ai"}
@@ -1364,6 +1364,7 @@ node_projection_lab_container_memory = "omnimarket.nodes.node_projection_lab_con
 node_projection_lab_job = "omnimarket.nodes.node_projection_lab_job"
 node_projection_lab_lane_health = "omnimarket.nodes.node_projection_lab_lane_health"
 node_projection_lab_proof_receipts = "omnimarket.nodes.node_projection_lab_proof_receipts"
+node_projection_lag_alarm_compute = "omnimarket.nodes.node_projection_lag_alarm_compute"
 node_projection_lane_work = "omnimarket.nodes.node_projection_lane_work"
 node_projection_live_events = "omnimarket.nodes.node_projection_live_events"
 node_projection_llm_cost = "omnimarket.nodes.node_projection_llm_cost"
@@ -2581,6 +2582,7 @@ markers = [
     "integration: Integration tests that test multiple components together",
     "slow: Tests that take a long time to run (>1s)",
     "kafka: marks tests requiring a running Kafka broker",
+    "tui_pilot: OMN-27617 tests of a module that drives a Textual pilot (run_test); marked by the setup folder's conftest, deselected from the covered Tests splits and run by the TUI Pilot job without coverage, where the wall-clock limits they hold are not lost to coverage overhead",
     "release_proof: OMN-23413 end-to-end setup proofs that need a signed-in Claude Code, a real Mac or a running dashboard; deselected from the hosted Tests job and run by the AC10 release proof (ONEX_E2E_REQUIRE_COMPLETE=1)",
     "e2e: End-to-end probe tests against a live lane (requires OMN_ALLOW_LIVE_E2E_PROBE=true)",
     "live_model: Tests that call live local LLM endpoints (requires OMN_ALLOW_LIVE_LADDER=1)",

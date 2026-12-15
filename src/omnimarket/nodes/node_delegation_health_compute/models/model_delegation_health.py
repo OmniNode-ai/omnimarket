@@ -25,6 +25,7 @@ class EnumDelegationHealthFindingKind(StrEnum):
     TIMEOUTS_DOMINATE = "timeouts_dominate"
     EXPECTED_RUNG_SILENT = "expected_rung_silent"
     LOCAL_RUNG_WRONG_MODEL = "local_rung_wrong_model"
+    AGENT_CALL_OUTSIDE_DELEGATION = "agent_call_outside_delegation"
 
 
 class EnumExpectedRungRule(StrEnum):
@@ -102,6 +103,7 @@ class ModelDelegationHealthRequest(_Frozen):
     outcomes: ModelOutcomeCounts | None = None
     lanes_running: int = Field(default=0, ge=0)
     required_local_model: str = ""
+    hook_model_calls: tuple[ModelModelCount, ...] | None = None
 
     @field_validator("correlation_id")
     @classmethod
@@ -139,6 +141,7 @@ class ModelDelegationHealthRules(_Frozen):
     timeout_min_events: int = Field(ge=1)
     expected_rung_rule: EnumExpectedRungRule
     required_local_tier: str = Field(min_length=1)
+    agent_call_outside_delegation_max: int = Field(ge=0)
     exit_codes: dict[EnumDelegationHealthVerdict, int]
     smoke_command: str = Field(min_length=1)
     fixes: dict[EnumDelegationHealthFindingKind, str]

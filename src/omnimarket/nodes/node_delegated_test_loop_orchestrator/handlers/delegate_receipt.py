@@ -26,6 +26,16 @@ _ARTIFACTS_RECEIPT = re.compile(r"(?P<root>\S+)/runs/(?P<id>[^/\s]+)/receipt\.js
 
 _NO_RUN_ID = "the delegate printed no verifiable run id"
 
+#: The ``skill_name`` values of the one envelope ``onex delegate --json`` prints.
+#: ``run_receipt_mode`` (omnibase_infra ``cli/receipt_mode.py``) builds the envelope
+#: of every run that reached the runtime, success or failure, with
+#: ``skill_name=node_name``, and ``node_name`` is ``DELEGATE_NODE_NAME``
+#: (``cli_delegate.py``), so a normal run says ``node_delegate_skill_orchestrator``.
+#: Only the hard-timeout envelope (``_timeout_receipt`` in ``cli_delegate.py``) says
+#: ``delegate``. Matching one of these two is what makes a last stdout line the
+#: envelope; a JSON line of any other ``skill_name`` is never one.
+_ENVELOPE_SKILL_NAMES = frozenset({"node_delegate_skill_orchestrator", "delegate"})
+
 
 def _uuid_text(value: object) -> str:
     """``value`` when it is the canonical text of a UUID, else an empty string."""
@@ -83,9 +93,9 @@ def delegate_run(stdout: str, stderr: str, state_root: Path) -> DelegateRun:
 def _receipt_envelope(stdout: str) -> dict[str, object] | None:
     """The one typed receipt line ``--json`` prints on stdout, or ``None``.
 
-    Only the last non-blank line is read, and only a JSON object that says it is a
-    delegate receipt counts: a line of another shape, or a run id the model wrote
-    into its own answer, is not the envelope.
+    Only the last non-blank line is read, and only a JSON object whose
+    ``skill_name`` is one of :data:`_ENVELOPE_SKILL_NAMES` counts: a line of another
+    shape, or a run id the model wrote into its own answer, is not the envelope.
     """
     for line in reversed(stdout.splitlines()):
         if not line.strip():
@@ -94,8 +104,10 @@ def _receipt_envelope(stdout: str) -> dict[str, object] | None:
             payload = json.loads(line)
         except (ValueError, RecursionError):
             return None
-        if isinstance(payload, dict) and payload.get("skill_name") == "delegate":
-            return cast("dict[str, object]", payload)
+        if isinstance(payload, dict):
+            name = payload.get("skill_name")
+            if isinstance(name, str) and name in _ENVELOPE_SKILL_NAMES:
+                return cast("dict[str, object]", payload)
         return None
     return None
 
@@ -203,23 +215,37 @@ def _receipt_identity(
 def delegate_usage(receipt: dict[str, object]) -> tuple[str, int, int]:
     """The model, input tokens and output tokens a verified receipt records.
 
-    A deployed-lane receipt nests the terminal under ``terminal_payload``; an
-    in-process (``--bus inmemory``) receipt carries it as ``result``. A shape that
-    names neither counts zero tokens.
+    ``receipt.json`` keeps the whole envelope under ``receipt``. Where the delegation
+    terminal sits in it depends on how the run ended (omnibase_infra
+    ``cli_delegate._delegation_result``): ``result`` is the terminal itself when the
+    runtime returned a handler result, and otherwise ``result`` is a runtime summary
+    carrying the terminal in ``terminal_payload`` (or ``handler_result``), bare for an
+    in-process run and inside an event envelope, under ``payload``, for a dispatched
+    one. A shape that names none of them counts zero tokens.
     """
     inner = receipt.get("receipt")
     block = inner.get("result") if isinstance(inner, dict) else None
     result = block if isinstance(block, dict) else {}
-    nested = result.get("terminal_payload")
-    payload = nested.get("payload") if isinstance(nested, dict) else None
-    terminal = payload if isinstance(payload, dict) else result
-    metrics = terminal.get("metrics")
+    metrics = _terminal(result).get("metrics")
     counts = metrics if isinstance(metrics, dict) else {}
     return (
         str(receipt.get("model", "")),
         _count(counts.get("input_tokens")),
         _count(counts.get("output_tokens")),
     )
+
+
+def _terminal(result: dict[str, object]) -> dict[str, object]:
+    """The delegation terminal inside an envelope's ``result``, or ``result`` itself."""
+    for field_name in ("terminal_payload", "handler_result"):
+        carrier = result.get(field_name)
+        if not isinstance(carrier, dict):
+            continue
+        event = carrier.get("payload")
+        if "envelope_id" in carrier and isinstance(event, dict):
+            return cast("dict[str, object]", event)
+        return cast("dict[str, object]", carrier)
+    return result
 
 
 def _count(value: object) -> int:
