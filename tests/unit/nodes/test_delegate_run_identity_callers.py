@@ -61,7 +61,7 @@ def _terminal() -> dict[str, Any]:
 def _envelope(run_id: object, correlation_id: object) -> str:
     """The typed receipt line ``onex delegate --json`` prints on stdout."""
     envelope: dict[str, Any] = {
-        "skill_name": "delegate",
+        "skill_name": "node_delegate_skill_orchestrator",
         "status": "success",
         "exit_code": 0,
         "result": {"terminal_payload": _terminal()},

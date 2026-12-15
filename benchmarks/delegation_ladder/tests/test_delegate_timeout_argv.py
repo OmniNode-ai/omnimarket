@@ -106,7 +106,7 @@ def _terminal_receipt(response: str, *, gate_passed: bool) -> str:
     }
     return json.dumps(
         {
-            "skill_name": "delegate",
+            "skill_name": "node_delegate_skill_orchestrator",
             "result": {"terminal_payload": {"payload": payload}},
         }
     )

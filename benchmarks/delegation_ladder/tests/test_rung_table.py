@@ -382,7 +382,7 @@ def _onex_doc(state_root: Path, *, decision: str, response: str) -> str:
     receipt.parent.mkdir(parents=True)
     receipt.write_text(json.dumps({"run_id": run_id, "correlation_id": correlation_id}))
     doc = {
-        "skill_name": "delegate",
+        "skill_name": "node_delegate_skill_orchestrator",
         "run_id": run_id,
         "correlation_id": correlation_id,
         "result": {"terminal_payload": {"payload": payload}},

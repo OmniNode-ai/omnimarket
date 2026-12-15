@@ -89,6 +89,10 @@ from omnimarket.inference.provider_response_error import scrub_secrets
 from omnimarket.models.delegation.llm_cost_routing import ModelLlmModelRegistryLoader
 from omnimarket.models.model_provider_name import DECLARED_PROVIDERS
 from omnimarket.nodes.node_model_setup_effect import credential_read_adapter
+from omnimarket.nodes.node_model_setup_effect.handlers.delegate_receipt import (
+    delegate_envelope,
+    verified_receipt,
+)
 from omnimarket.nodes.node_model_setup_effect.models.model_model_setup_request import (
     ModelModelSetupRequest,
     ModelProvider,
@@ -622,16 +626,6 @@ def _was_throttled(stdout: str, stderr: str) -> bool:
     return False
 
 
-#: The text of a run or correlation id as the CLI writes it: a lowercase, hyphenated
-#: UUID. Anything else is never joined into a path (OMN-27610).
-_UUID_TEXT = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
-
-
-def _uuid_text(value: object) -> str:
-    """``value`` when it is the canonical text of a UUID, else an empty string."""
-    return value if isinstance(value, str) and _UUID_TEXT.fullmatch(value) else ""
-
-
 def _read_receipt(path: Path) -> dict[str, object]:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
@@ -640,44 +634,15 @@ def _read_receipt(path: Path) -> dict[str, object]:
     return data if isinstance(data, dict) else {}
 
 
-def _delegate_envelope(stdout: str) -> dict[str, object] | None:
-    """The one typed receipt line ``onex delegate --json`` prints, or ``None``.
-
-    Only the last non-blank line counts, and only a JSON object that says it is a
-    delegate receipt: a line of another shape, or a run id inside the model's own
-    answer, is not the envelope.
-    """
-    for line in reversed(stdout.splitlines()):
-        if not line.strip():
-            continue
-        try:
-            envelope = json.loads(line)
-        except (ValueError, RecursionError):
-            return None
-        if isinstance(envelope, dict) and envelope.get("skill_name") == "delegate":
-            return envelope
-        return None
-    return None
-
-
 def _receipt_from_json(stdout: str) -> dict[str, object]:
     """The run's ``receipt.json``, found from the run id in the stdout envelope.
 
     A failed ``--json`` run says no path on stderr, so the run folder is
-    ``<state root>/runs/<run_id>``. The id must be a canonical UUID before the path
-    is built, and the receipt there must name the same ``run_id`` (and the same
-    ``correlation_id`` when the envelope gave one). Anything else reads as no
-    receipt: an id that points at another run's receipt is never taken for this run.
+    ``<state root>/runs/<run_id>``. The receipt there must name the same run the
+    envelope did; anything else reads as no receipt.
     """
-    envelope = _delegate_envelope(stdout)
+    envelope = delegate_envelope(stdout)
     if envelope is None:
-        return {}
-    run_id = _uuid_text(envelope.get("run_id"))
-    if not run_id:
-        return {}
-    given = envelope.get("correlation_id")
-    correlation_id = _uuid_text(given)
-    if given is not None and not correlation_id:
         return {}
     try:
         from omnibase_infra.cli.receipt_mode import resolve_state_root
@@ -685,16 +650,11 @@ def _receipt_from_json(stdout: str) -> dict[str, object]:
         root = resolve_state_root(None)
     except Exception:  # no resolvable state root names no receipt
         return {}
-    receipt = _read_receipt(root / "runs" / run_id / "receipt.json")
-    if receipt.get("run_id") != run_id:
-        return {}
-    if correlation_id and receipt.get("correlation_id") != correlation_id:
-        return {}
-    return receipt
+    return verified_receipt(envelope, root).receipt
 
 
 def _receipt(stderr: str, stdout: str = "") -> dict[str, object]:
-    if _delegate_envelope(stdout) is not None:
+    if delegate_envelope(stdout) is not None:
         # The run printed its own envelope: its receipt is the only one that counts,
         # and a receipt that cannot be verified is not replaced by a second source.
         return _receipt_from_json(stdout)
