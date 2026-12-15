@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import shutil
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -12,6 +13,18 @@ import pytest
 from omnimarket.handlers.overlay_store import store_backend_registry
 from omnimarket.inference import task_class_authority
 from omnimarket.nodes import contract_topics
+
+
+@pytest.fixture(autouse=True)
+def _leave_no_kept_read_behind() -> Iterator[None]:
+    """These tests fill the process-wide read caches; a later test in the process starts from none."""
+    task_class_authority.load_task_class_authority.cache_clear()
+    contract_topics._read_contract.cache_clear()
+    store_backend_registry.load_registered_backends.cache_clear()
+    yield
+    task_class_authority.load_task_class_authority.cache_clear()
+    contract_topics._read_contract.cache_clear()
+    store_backend_registry.load_registered_backends.cache_clear()
 
 
 def test_runtime_reads_contract_files_once_task_class_authority(
