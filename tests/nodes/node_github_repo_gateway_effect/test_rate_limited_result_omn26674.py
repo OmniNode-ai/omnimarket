@@ -9,6 +9,8 @@ reads. A plain 403 and a 5xx still raise.
 
 from __future__ import annotations
 
+from typing import Any
+
 import pytest
 
 from omnimarket.github_landing.model_github_http_exchange import (
@@ -60,6 +62,10 @@ class _Json:
         )
 
 
+def _transport(response: ModelGithubHttpResponse) -> Any:
+    return _Json(response)
+
+
 def _runs() -> ModelGithubGatewayRequest:
     return ModelGithubGatewayRequest(
         operation=EnumGithubGatewayOperation.WORKFLOW_RUNS,
@@ -83,7 +89,7 @@ def _runs() -> ModelGithubGatewayRequest:
 def test_quota_refusal_on_a_json_read_is_a_typed_result(
     response, retry_after, remaining
 ):
-    result = dispatch_typed(_runs(), _Json(response))  # type: ignore[arg-type]
+    result = dispatch_typed(_runs(), _transport(response))
     assert isinstance(result, ModelRateLimitedResult)
     assert (result.outcome, result.http_status) == ("rate_limited", response.status)
     assert result.retry_after_seconds == retry_after
@@ -102,7 +108,7 @@ def test_quota_refusal_on_a_job_log_read_is_a_typed_result(response, tmp_path):
     request = ModelGithubGatewayRequest(
         operation=EnumGithubGatewayOperation.JOB_LOG_TAIL, repo=REPO, job_id=42
     )
-    result = JobLogCacheTransport(tmp_path, _Json(response)).handle(request)  # type: ignore[arg-type]
+    result = JobLogCacheTransport(tmp_path, _transport(response)).handle(request)
     assert isinstance(result, ModelRateLimitedResult)
     assert (result.outcome, result.http_status) == ("rate_limited", response.status)
     assert result.requested_operation == "job_log_tail"
@@ -113,7 +119,7 @@ def test_plain_403_on_a_job_log_read_still_raises(tmp_path):
         operation=EnumGithubGatewayOperation.JOB_LOG_TAIL, repo=REPO, job_id=42
     )
     with pytest.raises(GitHubTransportError):
-        JobLogCacheTransport(tmp_path, _Json(_response(403))).handle(request)  # type: ignore[arg-type]
+        JobLogCacheTransport(tmp_path, _transport(_response(403))).handle(request)
 
 
 @pytest.mark.parametrize(
@@ -126,5 +132,5 @@ def test_plain_403_on_a_job_log_read_still_raises(tmp_path):
 )
 def test_plain_403_and_5xx_still_raise(response):
     with pytest.raises(GitHubTransportError) as refusal:
-        dispatch_typed(_runs(), _Json(response))  # type: ignore[arg-type]
+        dispatch_typed(_runs(), _transport(response))
     assert not isinstance(refusal.value, GitHubRateLimitedError)
