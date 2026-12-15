@@ -471,12 +471,13 @@ class ModelThroughputTickOverlay(_ModelOverlayBase):
 # OMN-26903: the landing worker's clock. A landing fix worker waits for a host slot and its setup (bounded by ``wait_max_s``), then works for
 # at least ``engine_min_s`` counted from the moment its engine starts, then has ``push_reserve_s`` to publish. The lease the controller grants at
 # dispatch covers the three, and the controller re-stamps it when the worker's engine starts, never past ``lease_cap_s`` from the dispatch (the
-# lane guard's hard cap is 3 hours). No engine starts with under ``start_min_s``, the p90 of a successful fix. No value lives here: the reader
-# (the landing worker's own limits reader) holds the measured defaults and takes the store's document over them, so a set names all six.
+# lane guard's hard cap is 3 hours). ``lane_mem_gib`` is the lane guard's memory cap for the worker (the guard's ceiling is 32 GiB) and
+# ``push_timeout_s`` the bound on its push; the push reserve must cover the push timeout, so the lease sum stays consistent. No engine starts with under ``start_min_s``, the p90 of a successful fix. No value lives here: the reader
+# (the landing worker's own limits reader) holds the measured defaults and takes the store's document over them, so a set names all eight.
 
 
 class ModelLandingWorkerLimitsOverlay(BaseModel):
-    """The landing worker's wait bound, engine minimum, push reserve, start minimum, lease cap and re-stamp margin, in seconds."""
+    """The landing worker's wait bound, engine minimum, push reserve, start minimum, lease cap, re-stamp margin and push timeout in seconds, and its lane memory cap in GiB."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -486,9 +487,13 @@ class ModelLandingWorkerLimitsOverlay(BaseModel):
     start_min_s: int = Field(gt=0)
     lease_cap_s: int = Field(gt=0)
     restamp_margin_s: int = Field(gt=0)
+    lane_mem_gib: int = Field(gt=0, le=32)
+    push_timeout_s: int = Field(gt=0)
 
     @model_validator(mode="after")
     def _a_lease_that_fits_its_cap(self) -> Self:
+        if self.push_reserve_s < self.push_timeout_s:
+            raise ValueError("push_reserve_s is under push_timeout_s")
         if self.start_min_s > self.engine_min_s:
             raise ValueError("start_min_s passes engine_min_s")
         lease = self.wait_max_s + self.engine_min_s + self.push_reserve_s
