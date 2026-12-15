@@ -9,7 +9,7 @@ summary: >-
   landing bus tick node, node_pr_landing_bus_tick_effect. Each act step runs the declared act command at most once per
   action, using an intent mark and a done mark, so a pass whose worker dies is taken up by the next worker and no merge
   runs twice. The contract ships deciding only: act_enabled is false and act_argv is empty.
-delivers: ["AC1"]
+delivers: ["AC1", "AC2"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -21,6 +21,8 @@ requirements:
     acceptance:
       - id: "AC1"
         statement: "AC1: a Temporal workflow node runs one landing pass through the bus tick node, one pass at a time, and a pass that dies is taken up by the next worker with no merge done twice -- falsifier: uv run pytest tests -q -k landing_temporal_workflow fails at the merge base and passes on the change"
+      - id: "AC2"
+        statement: "AC2: on a lab host the workflow decides the same as the Mac controller for three passes on the same snapshot -- falsifier: the compared decisions of any of the three passes differ with no named reason"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -49,4 +51,16 @@ dod_evidence:
     checks:
       - check_type: "command"
         check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-27594 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_landing_temporal_workflow -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27594-landing-shadow-tests"
+    description: >-
+      The landing shadow runs six ticks as a Temporal workflow over one recorded snapshot and acts on nothing. Each tick's
+      shadow decision is compared with the live decide function; the report counts the matches and names every tick
+      that differs, and a forced difference is named. At the merge base the shadow modules do not exist and the tests fail to
+      import.
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_landing_temporal_workflow/test_landing_shadow.py -k landing_shadow -q --no-cov -p no:randomly"
         cwd: "."
