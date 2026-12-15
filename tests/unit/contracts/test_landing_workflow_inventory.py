@@ -194,3 +194,18 @@ def test_the_escalation_plan_node_is_the_step_that_replaces_the_controller_escal
     contract = (NODES / step["node"] / "contract.yaml").read_text(encoding="utf-8")
     assert step["command_topic"] in contract
     assert "escalation_plan" not in {i["id"] for i in _workflow()["to_build"]}
+
+
+def test_tick_state_step_replaces_the_controller_step_with_its_own_command_topic() -> (
+    None
+):
+    """OMN-27691: the workflow names the node that keeps the tick state; absent, this fails."""
+    steps = {s["id"]: s for s in _workflow()["steps"]}
+    assert "tick_state" in steps
+    step = steps["tick_state"]
+    assert step["node"] == "node_pr_landing_bus_tick_effect"
+    assert (
+        step["command_topic"]
+        == "onex.cmd.omnimarket.pr-landing-tick-state-requested.v1"
+    )
+    assert "replaces" in step["role"]
