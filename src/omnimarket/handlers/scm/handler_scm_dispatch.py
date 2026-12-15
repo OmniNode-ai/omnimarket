@@ -254,10 +254,16 @@ class ScmBusCaller:
         request: BaseModel,
         correlation_id: uuid.UUID,
         timeout_s: float,
+        exclude_unset: bool = False,
     ) -> ModelScmTerminal:
-        """Shared contract-topic transport for SCM and ticket commands."""
+        """Shared contract-topic transport for SCM and ticket commands.
+
+        ``exclude_unset`` sends only the fields the caller set, so a consumer built
+        before a defaulted field was added to a ``extra="forbid"`` request still
+        accepts it (OMN-27662). SCM callers keep the default and send every field.
+        """
         envelope = ModelEventEnvelope[dict[str, object]](
-            payload=request.model_dump(mode="json"),
+            payload=request.model_dump(mode="json", exclude_unset=exclude_unset),
             correlation_id=correlation_id,
             event_type=event_type_for(topics.command),
         )
