@@ -91,6 +91,12 @@ class ModelBuildDelegationChecksOverlay(BaseModel):
         default_factory=lambda: dict(DEFAULT_CHECK_ROUTES)
     )
     bus_lane: str = Field(default="dev", min_length=1)
+    #: The directory holding config/lab/ci_bus_lanes.yaml in the runtime that runs the node. The dev runtime mounts the lane
+    #: declaration here but exports no ONEX_WORKSPACE_CONFIG_ROOT, so without it the bus lane cannot be resolved, neither for
+    #: this node's own publishes nor for the probe each check runs. A root the environment already names wins.
+    workspace_config_root: str = Field(
+        default="/etc/onex/workspace-config", min_length=1
+    )
 
     @field_validator("history_relpath")
     @classmethod
