@@ -24,6 +24,14 @@ _ARTIFACTS_RECEIPT = re.compile(r"(?P<root>\S+)/runs/(?P<id>[^/\s]+)/receipt\.js
 
 _NO_RUN_ID = "the delegate printed no verifiable run id"
 
+#: The ``skill_name`` values of the one receipt envelope ``onex delegate --json`` prints.
+#: ``run_receipt_mode`` (omnibase_infra ``cli/receipt_mode.py``) stamps every run's
+#: envelope with the node it ran, ``skill_name=node_name``, and ``onex delegate`` runs
+#: ``DELEGATE_NODE_NAME`` (``cli/cli_delegate.py``), so a run that finished says
+#: ``node_delegate_skill_orchestrator``. Only the hard-timeout envelope
+#: (``_timeout_receipt`` in ``cli_delegate.py``) says ``delegate``.
+_ENVELOPE_SKILL_NAMES = frozenset({"node_delegate_skill_orchestrator", "delegate"})
+
 
 def _uuid_text(value: object) -> str:
     """``value`` when it is the canonical text of a UUID, else an empty string."""
@@ -75,9 +83,9 @@ def delegate_run(stdout: str, stderr: str, state_root: Path) -> DelegateRun:
 def _receipt_envelope(stdout: str) -> dict[str, object] | None:
     """The one typed receipt line ``--json`` prints on stdout, or ``None``.
 
-    Only the last non-blank line is read, and only a JSON object that says it is a
-    delegate receipt counts: a line of another shape, or a run id the model wrote
-    into its own answer, is not the envelope.
+    Only the last non-blank line is read, and only a JSON object whose ``skill_name``
+    is one of :data:`_ENVELOPE_SKILL_NAMES` counts: a line of another shape, or a
+    run id the model wrote into its own answer, is not the envelope.
     """
     for line in reversed(stdout.splitlines()):
         if not line.strip():
@@ -86,7 +94,10 @@ def _receipt_envelope(stdout: str) -> dict[str, object] | None:
             payload = json.loads(line)
         except (ValueError, RecursionError):
             return None
-        if isinstance(payload, dict) and payload.get("skill_name") == "delegate":
+        if not isinstance(payload, dict):
+            return None
+        name = payload.get("skill_name")
+        if isinstance(name, str) and name in _ENVELOPE_SKILL_NAMES:
             return cast("dict[str, object]", payload)
         return None
     return None
@@ -218,11 +229,21 @@ def _receipt_attempts(receipt: dict[str, object]) -> list[dict[str, object]]:
 
 
 def _attempts(receipt: dict[str, object]) -> list[dict[str, object]]:
+    """The attempt records the run's terminal carries, wherever the receipt put it.
+
+    ``run_receipt_mode`` puts the delegation terminal in one of three places
+    (omnibase_infra ``cli/delegate_terminal_resolver.py``, ``cli_delegate.py``
+    ``_delegation_result``): on ``result`` itself, bare in ``result.terminal_payload``
+    or ``result.handler_result`` for an in-process run, or under the ``payload`` of the
+    event envelope in ``result.terminal_payload`` for a dispatched one.
+    """
     inner = receipt.get("receipt")
     result = inner.get("result") if isinstance(inner, dict) else None
-    terminal = result.get("terminal_payload") if isinstance(result, dict) else None
-    payload = terminal.get("payload") if isinstance(terminal, dict) else None
-    for holder in (payload, result):
+    if not isinstance(result, dict):
+        return []
+    terminal = result.get("terminal_payload")
+    enveloped = terminal.get("payload") if isinstance(terminal, dict) else None
+    for holder in (enveloped, terminal, result.get("handler_result"), result):
         attempts = holder.get("attempts") if isinstance(holder, dict) else None
         if isinstance(attempts, list):
             return [a for a in attempts if isinstance(a, dict)]
