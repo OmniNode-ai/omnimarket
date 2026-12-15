@@ -277,13 +277,6 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/ci/test_omninode_onex_package_omn25070.py -q --no-cov
         cwd: ${OMNI_HOME}/omnimarket
-    supersedes_ac_binding:
-      - item: dod-omn25070-prrp-snapshot-store
-        label: AC42
-        reason_kind: no_longer_applicable
-        reason: The live ticket OMN-25070 does not carry AC42; the item still runs its own checks.
-        retired_by: q-gprecpt7761-1905cprxy
-        retired_at: "2026-12-14T23:40:00Z"
   - id: dod-omn25070-prrp-snapshot-store
     description: >-
       The runner-placement variables snapshot reaches the settings store and back (AC42): the publisher's tick writes the trimmed schema-1 record (runner
@@ -542,6 +535,13 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest -q --no-cov tests/ci/test_omn25070_contract_matches_ticket_criteria.py
         cwd: ${OMNI_HOME}/omnimarket
+    supersedes_ac_binding:
+      - item: dod-omn25070-prrp-snapshot-store
+        label: AC42
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-25070 does not carry AC42; the item still runs its own checks.
+        retired_by: q-gprecpt7761-1905cprxy
+        retired_at: "2026-12-14T23:40:00Z"
   - id: dod-omn25070-ac35-recording
     description: 'AC35, the recording (amendment 6). tests/e2e/test_onex_install_recording_omn25070.py runs
       install, onex, onex update, the onex TUI''s /update, onex uninstall --dry-run, onex uninstall and install
