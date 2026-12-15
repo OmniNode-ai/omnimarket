@@ -2186,7 +2186,7 @@ src/omnimarket/nodes/node_work_ledger_no_file_readings_effect/handlers/handler_n
 src/omnimarket/nodes/node_work_ledger_no_file_readings_effect/runtime_no_file_readings.py 1
 src/omnimarket/nodes/node_work_ledger_parity_receipt_effect/handlers/handler_parity_receipt.py 5
 src/omnimarket/nodes/node_work_ledger_parity_receipt_effect/runtime_parity_receipt.py 1
-src/omnimarket/nodes/node_work_ledger_query_effect/handlers/handler_work_ledger_query.py 11
+src/omnimarket/nodes/node_work_ledger_query_effect/handlers/handler_work_ledger_query.py 10
 src/omnimarket/nodes/node_work_ledger_query_effect/handlers/handler_work_ledger_query_expiry.py 6
 src/omnimarket/nodes/node_work_ledger_reader_effect/adapters/point_read_adapters.py 1
 src/omnimarket/nodes/node_work_ledger_reader_effect/handlers/detail_capture_bound.py 1
