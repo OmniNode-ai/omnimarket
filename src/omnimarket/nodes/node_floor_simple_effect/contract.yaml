@@ -181,7 +181,7 @@ runtime:
   ledger:
     route: command
     command_env: ONEX_LEDGER_BUS_READ_COMMAND
-    timeout_seconds: 60
+    timeout_seconds: 90
     row_limit: 100000
   sources:
     record_relpath: .claude_scratch/factory-floor/factory-floor.json
