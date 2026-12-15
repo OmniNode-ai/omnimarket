@@ -10,6 +10,9 @@ slot_load_per_core: 1.0
 # Swap bars, in KB/s (the throughput tick's host-swapping bounds):
 max_swap_kb_s: 100000
 max_swap_in_kb_s: 20000
+# PSI some avg60 percent bars; judged when the reading carries both, else load per core above (OMN-24927):
+max_cpu_psi: 60.0
+max_io_psi: 40.0
 # What one further lane is charged:
 cores_per_slot: 2.0
 memory_per_slot_gb: 2.0

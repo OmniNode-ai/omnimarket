@@ -234,6 +234,9 @@ class HostReading:
     mem_total_bytes: int | None = None
     swap_in_kb_s: float | None = None
     swap_out_kb_s: float | None = None
+    #: Linux PSI ``some`` avg60 percent of CPU and I/O (OMN-24927); None where the file is absent or unparseable.
+    cpu_psi_avg60: float | None = None
+    io_psi_avg60: float | None = None
 
 
 class ProtocolHostReader(Protocol):
@@ -287,6 +290,16 @@ def _linux_swap_pages() -> tuple[int, int] | None:
     if "pswpin" not in found or "pswpout" not in found:
         return None
     return found["pswpin"], found["pswpout"]
+
+
+def read_psi_avg60(resource: str, root: Path = Path("/proc/pressure")) -> float | None:
+    """The ``some`` avg60 percent of ``<root>/<resource>``; None when the file is absent or unparseable (never zero)."""
+    try:
+        text = (root / resource).read_text(encoding="utf-8")
+    except OSError:
+        return None
+    match = re.search(r"^some\b.*?\bavg60=(\d+(?:\.\d+)?)", text, re.MULTILINE)
+    return float(match.group(1)) if match else None
 
 
 def _darwin_mem_available() -> int:
@@ -441,6 +454,8 @@ class LocalHostReader:
             mem_total_bytes=mem_total,
             swap_in_kb_s=swap_in,
             swap_out_kb_s=swap_out,
+            cpu_psi_avg60=read_psi_avg60("cpu") if system == "Linux" else None,
+            io_psi_avg60=read_psi_avg60("io") if system == "Linux" else None,
         )
 
     def _swap_rates(self, system: str) -> tuple[float | None, float | None]:

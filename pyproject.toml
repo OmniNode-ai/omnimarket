@@ -836,6 +836,7 @@ node_gap_analyzer_compute = "omnimarket.nodes.node_gap_analyzer_compute"
 node_gap_compute = "omnimarket.nodes.node_gap_compute"
 node_gate_store_effect = "omnimarket.nodes.node_gate_store_effect"
 node_gateway_batch_ingest_effect = "omnimarket.nodes.node_gateway_batch_ingest_effect"
+node_gateway_batch_pull_effect = "omnimarket.nodes.node_gateway_batch_pull_effect"
 node_gateway_command_door_effect = "omnimarket.nodes.node_gateway_command_door_effect"
 node_gateway_workflow_terminal_effect = "omnimarket.nodes.node_gateway_workflow_terminal_effect"
 node_generate_node_effect = "omnimarket.nodes.node_generate_node_effect"
@@ -1047,6 +1048,7 @@ node_landing_policy_compute = "omnimarket.nodes.node_landing_policy_compute"
 node_landing_private_reads_effect = "omnimarket.nodes.node_landing_private_reads_effect"
 node_landing_proof_gate_compute = "omnimarket.nodes.node_landing_proof_gate_compute"
 node_landing_stall_expectation_compute = "omnimarket.nodes.node_landing_stall_expectation_compute"
+node_landing_temporal_workflow = "omnimarket.nodes.node_landing_temporal_workflow"
 node_landing_tick_bounds_compute = "omnimarket.nodes.node_landing_tick_bounds_compute"
 node_landing_tick_speed_effect = "omnimarket.nodes.node_landing_tick_speed_effect"
 node_landing_tlc_receipt_effect = "omnimarket.nodes.node_landing_tlc_receipt_effect"
@@ -1985,6 +1987,9 @@ delegation = "omnimarket.nodes.node_delegation_orchestrator.plugin:PluginDelegat
 # entry point node_code_embedding_effect / node_code_enrichment_effect resolve
 # nothing at their effect boundary and fail on first dispatch.
 code_entity_repository = "omnimarket.plugins.plugin_code_entity_repository:PluginCodeEntityRepository"
+# Registers ProtocolBusRecordReader over the runtime's own event bus, for a node that reads the bus by position
+# (node_gateway_batch_pull_effect). Its HTTP mount does not start without it.
+bus_record_reader = "omnimarket.handlers.plugin_bus_record_reader:PluginBusRecordReader"
 
 # The runtime-bus forwarder omnibase_core's RuntimeLocal calls after a run on a runtime-local in-memory bus
 # (OMN-24003). Exactly one provider may register: two would let install order pick.
