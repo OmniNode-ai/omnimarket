@@ -2,6 +2,8 @@ schema_version: 1.0.0
 ticket_id: OMN-23275
 title: The running-vs-merged fold-absence read lives in omnimarket node_silent_failure_alarm_compute
 summary: A host-drift fleet fold that does not exist is a declaration question. The running-vs-merged decision names the hosts that declare the host-drift unit and whether the reading host is one of them, instead of a bare missing-file error. The read is ported from an internal tooling pull request (OMN-17427), whose unit, manifest, installer and ticket words ride on the request.
+delivers:
+- AC1
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
