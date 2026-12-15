@@ -6,8 +6,8 @@ title: "Contract hot loading A4: a node's handler is built, its topics provision
 summary: >-
   The startup and hot-loading prove-running read: a node reads one runtime's /ready body and parse counts and emits one
   RUNNING or NOT_RUNNING reading per open-work item. This change proves no acceptance criterion of the ingress itself;
-  it binds AC14, its own criterion: the reading tells a booted set from a partial one and an unread number from a pass.
-delivers: ["AC14"]
+  it binds the reading to AC1, the boot-set criterion it reads, and delivers none of AC1 to AC13.
+delivers: []
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -17,8 +17,8 @@ requirements:
       A node reads one runtime's /ready body and parse counts and emits one RUNNING or NOT_RUNNING reading per startup
       and hot-loading item, with the number read, and never reads an unread number as a pass.
     acceptance:
-      - id: "AC14"
-        statement: "AC14: the recorded dev readout reads NOT_RUNNING for all five items, a known-good readout reads RUNNING for all five, and each known-bad variant flips only its own items -- falsifier: uv run pytest tests/nodes/node_boot_hotload_prove_running_compute -q --no-cov -p no:randomly"
+      - id: "AC1"
+        statement: "AC1: a runtime booted with twenty admitted contracts creates no topic for them and imports no handler class (an import sentinel in each fixture handler) -- falsifier: a topic listed or a sentinel hit."
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -31,7 +31,7 @@ dod_evidence:
       (1 of 5 attached, the parse counts and lazy-start block unread), reads a known-good readout as RUNNING for all five,
       and flips only the targeted item for each known-bad variant. The tests fail at the merge base, where the node does not exist.
     source: "manual"
-    binds_ac: ["AC14"]
+    binds_ac: ["AC1"]
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/nodes/node_boot_hotload_prove_running_compute -q --no-cov -p no:randomly"
