@@ -59,7 +59,9 @@ log = Path(os.environ["FAKE_TICK_LOG"])
 with log.open("a", encoding="utf-8") as fh:
     fh.write("tick " + json.dumps({"argv": sys.argv[1:], "cwd": os.getcwd(),
                                    "chain": os.environ.get("LANDING_TICK_CHAIN_WALL_S"),
-                                   "worker_only": os.environ.get("WORKER_ONLY")}) + "\\n")
+                                   "worker_only": os.environ.get("WORKER_ONLY"),
+                                   "from_file": os.environ.get("FROM_ENV_FILE"),
+                                   "both": os.environ.get("IN_BOTH")}) + "\\n")
 state = Path(sys.argv[sys.argv.index("--state-dir") + 1])
 state.mkdir(parents=True, exist_ok=True)
 receipts = state / "ticks.jsonl"
@@ -315,3 +317,30 @@ async def test_landing_pass_runs_the_controller_tick_as_its_one_activity(
     assert result.decision.status == "OK"
     assert result.acted == ()
     assert sum(1 for line in _log(installed) if line.startswith("tick ")) == 1
+
+
+def test_controller_tick_loads_the_named_env_files_under_its_own_environment(
+    installed: dict[str, Path],
+) -> None:
+    """The host's store login stays in its own file: the step reads it at run time, and a variable the command
+    itself declares wins over the file's."""
+    env_file = installed["tmp"] / "host.env"
+    env_file.write_text(
+        "# the host env file\nexport FROM_ENV_FILE='loaded'\nIN_BOTH=file\n",
+        encoding="utf-8",
+    )
+    command = json.loads(installed["command"].read_text(encoding="utf-8"))
+    _edit(
+        installed["command"],
+        env={**command["env"], "IN_BOTH": "command"},
+        env_files=[str(env_file), str(installed["tmp"] / "absent.env")],
+    )
+    proc = _tick()
+    assert proc.returncode == 0, proc.stderr
+    ran = json.loads(
+        next(line for line in _log(installed) if line.startswith("tick ")).removeprefix(
+            "tick "
+        )
+    )
+    assert ran["from_file"] == "loaded"
+    assert ran["both"] == "command"
