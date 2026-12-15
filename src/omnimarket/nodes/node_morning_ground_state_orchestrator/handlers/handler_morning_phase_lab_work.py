@@ -36,12 +36,12 @@ from ..models.model_morning_ground_state import (
 )
 from ..models.model_morning_overlay import ModelMorningOverlay
 from ..protocols.protocol_morning_lab_work import ProtocolMorningLabWorkCaller
-from .handler_morning_lab_work_lane import (
+from .handler_morning_phase_bus import HandlerMorningPhaseBus, decode_phase_result
+from .lab_work_lane_bus import (
     LabWorkLaneBus,
     MorningPhaseLabWorkError,
     result_line,
 )
-from .handler_morning_phase_bus import HandlerMorningPhaseBus, decode_phase_result
 
 #: The pool host must have the agent CLI and a logged-in session for it.
 AGENT_TOOLS = ("claude", "claude-login")

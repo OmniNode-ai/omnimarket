@@ -24,10 +24,9 @@ dod_evidence:
       runtime bus with no lane refuses by name (bus type, subscribe_ungrouped, labWork.bus_lane) before any unit; a runtime
       bus that can read ungrouped is used as before. It binds no acceptance criterion: the four sections are not in this change.
     source: "manual"
-    execution_scope: "local_done_gate"
     checks:
-      - check_type: "test_passes"
-        check_value: "uv run --frozen pytest tests/nodes/node_morning_ground_state_orchestrator/test_phase_lab_work.py -q --no-cov"
+      - check_type: "command"
+        check_value: "uv run --frozen pytest tests/nodes/node_morning_ground_state_orchestrator/test_phase_lab_work.py tests/nodes/node_morning_ground_state_orchestrator/test_lane_bus_shape_omn18954.py -q --no-cov -n 0 -p no:randomly"
         cwd: "."
   - id: "dod-omn18954-integration-proof"
     description: >-
