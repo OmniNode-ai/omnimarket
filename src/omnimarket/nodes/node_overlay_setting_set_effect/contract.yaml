@@ -164,6 +164,17 @@ settable_settings:
     key: fall_through
     path: fall_through
     document_model: "omnimarket.models.overlay_documents.model_delegation_check_probe_overlay:ModelDelegationCheckProbeOverlay"
+  # OMN-25070: the runner-placement hook's variables snapshot (schema 1: the date of the read, visibility per repository, runner
+  # label variables per organisation and repository scope). node_prrp_snapshot_publish_effect writes it every 12 hours from a host whose
+  # login can read the variables; the hook's fetch step copies a fresh record to its local file when that file is missing or stale. The
+  # model refuses any variable that is not a runner label, so no credential rides in. The value is the whole document.
+  - overlay_id: prrp_variables_snapshot
+    loader_asserted: false
+    key: snapshot
+    path: snapshot
+    document_model: "omnimarket.models.overlay_documents.model_prrp_variables_snapshot_overlay:ModelPrrpVariablesSnapshotOverlay"
+    first_document: {}
+    whole_document: true
   # OMN-19609 (RULING 2026-12-05T21:56:28Z): where the work ledger serve lands an accepted row, the file judge
   # (file, the default with no record) or the database alone (bus), and how far back the database judge reads. The
   # serve follows the record, so a set moves it in seconds; setting file again is the rollback. No value is a secret.
