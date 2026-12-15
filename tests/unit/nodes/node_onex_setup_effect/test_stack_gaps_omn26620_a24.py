@@ -48,7 +48,15 @@ DOCKER_TEXT = (
 )
 LEAKS = ("/var/run/docker.sock", "errno", "EADDRINUSE", "Error response from daemon")
 #: Each failure sentence names its next step with one of these (AC164 "with the fix").
-NEXT_STEPS = ("try again", "run onex", "start docker", "quit it", "check ")
+NEXT_STEPS = (
+    "try again",
+    "run onex",
+    "run docker",
+    "quit it from",
+    "check your",
+    "check that",
+    "check the",
+)
 QUIT_DOCKER = ("docker desktop stop", "quit app")
 
 
@@ -105,6 +113,16 @@ def _quit_calls(ran: list[list[str]]) -> list[str]:
 
 
 # AC160 ----------------------------------------------------------------------
+
+
+def test_ac160_quit_detector_sees_a_confirmed_quit(
+    compose: FakeCompose, engine: list[list[str]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Positive control: the detector the AC160 tests use does see a quit."""
+    monkeypatch.setattr(cli_stack.sys, "platform", "darwin")
+    result = _invoke(["stop", "--docker"], stdin="y\n")
+    assert result.exit_code == 0, result.output
+    assert _quit_calls(engine), engine
 
 
 def test_ac160_plain_stop_never_quits_docker(
@@ -170,7 +188,8 @@ async def test_ac162_l_with_docker_off_is_one_plain_line() -> None:
         await pilot.press("l")
         await settle(pilot, 12)
         text = screen_text(made)
-    assert tui_design().words["docker_logs_failed"] in text
+    flat = " ".join(text.replace("\u2502", " ").split())
+    assert " ".join(tui_design().words["docker_logs_failed"].split()) in flat
     # The stub runner's own failure text stands in for Docker's: it never shows.
     assert "the provider refused it" not in text
 
