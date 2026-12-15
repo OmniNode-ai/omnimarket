@@ -1,0 +1,223 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+"""A commit of one node file runs the checks of that file, not the repository's suites (OMN-26925).
+
+Measured 2026-12-14 on a loaded lab host, one changed node file: 338 s of commit
+hooks and 1,052 s of push hooks, run one after another. Five hooks were 70 percent
+of it. Two whole-repository scans (374 s and 135 s) ran at every push beside a
+required CI job that runs the same module; a 68-case suite of the host reconciler
+(118 s) ran for every file under ``src/``; two projection gates parsed every
+contract with the pure-Python YAML loader (31 s and 27 s).
+
+These tests hold the two halves together: a scan leaves the local stages only
+while its CI job runs the same module as a strict CI Summary row, and no commit
+hook runs a test suite for a change that suite does not cover.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import shlex
+import subprocess
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+from omnibase_core.validators.no_unguarded_git_subprocess import (
+    scrub_git_location_env,
+)
+
+from omnimarket.handlers.libyaml_loader import load_yaml_text
+from omnimarket.nodes.node_contract_projection_check_compute.handlers import (
+    check_access,
+    check_cursor,
+    check_typed_entry,
+)
+from omnimarket.validators import projection_writer_contract
+from scripts.ci.ci_summary_gate import STRICT_GATE_JOBS
+
+pytestmark = [pytest.mark.unit]
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+LOCAL_STAGES = {"pre-commit", "commit", "pre-push", "push"}
+
+# hook id -> (ci.yml job id, the module both run, the baseline both read)
+CI_ONLY_SCANS = {
+    "check-direct-model-call": (
+        "direct-model-call-gate",
+        "omnibase_core.nodes.node_direct_model_call_check_effect.runtime_direct_model_call",
+        ".onex_ratchets/direct_model_call_baseline.yaml",
+    ),
+    "effect-bypass-ratchet": (
+        "effect-bypass-ratchet",
+        "omnimarket.nodes.node_effect_bypass_scan_effect",
+        ".onex_ratchets/effect_bypass_ceiling.yaml",
+    ),
+}
+
+# Ordinary changes: a handler and a model no suite hook names. A contract is not one:
+# two commit suites (typed command subscriptions, event chains) read every contract.
+ORDINARY_FILES = (
+    "src/omnimarket/nodes/node_zz_example_compute/handlers/handler_zz_example.py",
+    "src/omnimarket/models/zz_example/model_zz_example.py",
+)
+
+
+def _yaml(name: str) -> dict[str, Any]:
+    loaded = load_yaml_text((REPO_ROOT / name).read_text(encoding="utf-8"))
+    assert isinstance(loaded, dict)
+    return loaded
+
+
+def _hooks() -> dict[str, dict[str, Any]]:
+    config = _yaml(".pre-commit-config.yaml")
+    return {h["id"]: h for repo in config["repos"] for h in repo["hooks"]}
+
+
+def _runs_at_commit(hook: dict[str, Any]) -> bool:
+    return "pre-commit" in (hook.get("stages") or ["pre-commit"])
+
+
+def _matches(hook: dict[str, Any], path: str) -> bool:
+    if hook.get("always_run"):
+        return True
+    excluded = re.search(hook.get("exclude", "^$"), path)
+    return bool(re.search(hook.get("files", ""), path)) and not excluded
+
+
+@pytest.mark.parametrize("hook_id", sorted(CI_ONLY_SCANS))
+def test_a_scan_that_left_the_local_stages_is_a_strict_ci_job(hook_id: str) -> None:
+    job_id, module, baseline = CI_ONLY_SCANS[hook_id]
+    hook = _hooks()[hook_id]
+    job = _yaml(".github/workflows/ci.yml")["jobs"][job_id]
+    commands = "\n".join(str(step.get("run", "")) for step in job["steps"])
+
+    assert not LOCAL_STAGES & set(hook["stages"])
+    for text in (f"{hook['entry']} {hook.get('args')}", commands):
+        assert module in text
+        assert baseline in text
+    assert job["name"] in STRICT_GATE_JOBS
+    assert "if" not in job
+    assert "needs" not in job
+
+
+@pytest.mark.parametrize("path", ORDINARY_FILES)
+def test_no_commit_hook_runs_a_test_suite_for_an_ordinary_node_file(path: str) -> None:
+    suites = [
+        hook_id
+        for hook_id, hook in _hooks().items()
+        if _runs_at_commit(hook)
+        and re.search(r"\bpytest\b", str(hook.get("entry", "")))
+        and _matches(hook, path)
+    ]
+    assert suites == [], (
+        f"{suites} run a test suite at every commit that touches {path}. Name the "
+        "files the suite covers in the hook's `files`, or run it in ci.yml."
+    )
+
+
+def test_the_retirement_suite_still_runs_for_what_it_covers_and_in_ci() -> None:
+    hook = _hooks()["retired-repository-reconcile"]
+    assert _runs_at_commit(hook)
+    for path in (
+        "src/omnimarket/nodes/node_host_reconcile_effect/handlers/retired_repositories.py",
+        "src/omnimarket/nodes/node_host_reconcile_effect/contract.yaml",
+        "src/omnimarket/handlers/repository_retirement_policy.py",
+        "src/omnimarket/models/model_repository_retirement.py",
+        "src/omnimarket/models/model_host_reconcile.py",
+        "scripts/sync_example.sh",
+        "repos.yaml",
+        "tests/test_host_reconcile_effect.py",
+        "tests/test_retired_repository_reconcile.py",
+    ):
+        assert _matches(hook, path), path
+
+    lint = _yaml(".github/workflows/ci.yml")["jobs"]
+    runs = {
+        job_id: job
+        for job_id, job in lint.items()
+        for step in job.get("steps", [])
+        if str(step.get("run", "")).strip() == hook["entry"]
+    }
+    assert runs, "ci.yml no longer runs the hook's own command"
+    assert all(job_id in lint["lint"]["needs"] for job_id in runs)
+    assert "lint" in STRICT_GATE_JOBS
+
+
+def test_normalization_symmetry_runs_for_the_tree_it_reads() -> None:
+    hook = _hooks()["normalization-symmetry"]
+    assert _runs_at_commit(hook)
+    assert _matches(hook, "src/omnimarket/events/topics.py")
+    assert not _matches(hook, "contracts/OMN-1.yaml")
+
+
+def test_the_projection_gates_read_contracts_with_the_libyaml_loader() -> None:
+    for module in (
+        check_access,
+        check_cursor,
+        check_typed_entry,
+        projection_writer_contract,
+    ):
+        assert module.load_yaml_text is load_yaml_text, module.__name__
+        source = Path(str(module.__file__)).read_text(encoding="utf-8")
+        assert "yaml.safe_load" not in source
+    assert load_yaml_text("a: [1, b]") == yaml.safe_load("a: [1, b]")
+
+
+# A stand-in for `uv run mypy`: it reports whether the worktree had a cache to start
+# from, leaves one, and fails when the tree holds a file named `bad`.
+_FAKE_UV = """#!/bin/sh
+[ -f .mypy_cache/meta ] && echo seeded >> "$RUN_LOG" || echo cold >> "$RUN_LOG"
+mkdir -p .mypy_cache && echo x > .mypy_cache/meta
+[ ! -e bad ] || exit 3
+"""
+
+
+def _type_check(worktree: Path, tools: Path, log: Path) -> int:
+    env = scrub_git_location_env(os.environ)
+    env.update(PATH=f"{tools}{os.pathsep}{env['PATH']}", RUN_LOG=str(log))
+    argv = shlex.split(_hooks()["mypy-type-check"]["entry"])
+    return subprocess.run(argv, cwd=worktree, env=env, check=False).returncode
+
+
+def test_a_new_worktree_starts_the_type_check_from_the_last_passing_cache(
+    tmp_path: Path,
+) -> None:
+    tools, log = tmp_path / "tools", tmp_path / "runs.log"
+    tools.mkdir()
+    (tools / "uv").write_text(_FAKE_UV, encoding="utf-8")
+    (tools / "uv").chmod(0o755)
+    clone = tmp_path / "clone"
+
+    def git(*args: str) -> None:
+        identity = ("-c", "user.name=t", "-c", "user.email=t@example.invalid")
+        subprocess.run(
+            ["git", *identity, *args],
+            cwd=clone,
+            env=scrub_git_location_env(os.environ),
+            check=True,
+        )
+
+    clone.mkdir()
+    git("init", "-q")
+    git("commit", "-q", "--allow-empty", "-m", "seed")
+    for name in ("failing", "first", "second"):
+        git("worktree", "add", "-q", "--detach", str(tmp_path / name))
+    seed = clone / ".git" / "onex-mypy-cache.tar"
+
+    (tmp_path / "failing" / "bad").touch()
+    assert _type_check(tmp_path / "failing", tools, log) == 3  # the verdict is mypy's
+    assert not seed.exists()  # a failing run never becomes another worktree's start
+    assert _type_check(tmp_path / "first", tools, log) == 0
+    assert seed.is_file()
+    assert _type_check(tmp_path / "second", tools, log) == 0
+    assert log.read_text().split() == ["cold", "cold", "seeded"]
+    assert sorted(p.name for p in seed.parent.glob("onex-mypy-cache*")) == [seed.name]
+    seed.write_text("not an archive", encoding="utf-8")
+    git("worktree", "add", "-q", "--detach", str(tmp_path / "third"))
+    assert (
+        _type_check(tmp_path / "third", tools, log) == 0
+    )  # a broken seed costs time only
+    assert log.read_text().split()[-1] == "cold"
