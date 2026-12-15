@@ -146,7 +146,7 @@ def test_a_checkout_without_the_primary_still_serves_the_other_queues(
         PRUNE,
         ITEM_OWNER,
     ]
-    assert skipped == [PRIMARY, LAB_FILL, FLOOR_FILL]
+    assert skipped == [PRIMARY, LAB_FILL, FLOOR_FILL, LANDING]
 
 
 @pytest.mark.unit
@@ -172,7 +172,7 @@ def test_the_probe_names_what_the_unit_would_serve(
     assert probe["probe"] == "ok"
     assert probe["serves"] == [PRIMARY, READER]
     assert sorted(probe["skipped"]) == sorted(
-        [CLOSER, PRUNE, LAB_FILL, ITEM_OWNER, FLOOR_FILL]
+        [CLOSER, PRUNE, LAB_FILL, ITEM_OWNER, FLOOR_FILL, LANDING]
     )
 
 
