@@ -7667,12 +7667,18 @@ class DockerScreen(_TabbedScreen[None]):
         """Start's note says the stack is starting; once a read shows every
         service ready it is no longer true, so it goes (OMN-26689, the AC6 live
         run of 2026-12-15 showed it under two Ready rows)."""
-        rows = self._services
+        started = " ".join(tui_design().docker.started.split())
+        states = dict(self._services)
         if (
-            self._noted == " ".join(tui_design().docker.started.split())
-            and rows
-            and all(state == STATE_RUNNING for _, state in rows)
+            " ".join(self._noted.split()) == started
+            and states
+            # Every service the design names: one missing from the read still
+            # shows as Stopped, so the stack is not up yet (review 2026-12-15).
+            and all(
+                states.get(name) == STATE_RUNNING for name in tui_design().docker.names
+            )
         ):
+            cast(OnexTui, self.app).docker_start_settled = True
             self._note("")
 
     #: Lines of the last start shown under the services; enter shows them all.
@@ -7732,8 +7738,16 @@ class DockerScreen(_TabbedScreen[None]):
                 and reason
                 and (self._noted == reason or reason in self._last_shown)
             )
+            started = " ".join(tui_design().docker.started.split())
             self.query_one("#docker-last", Static).display = not (
-                self._noted and self._last_shown == (self._noted,)
+                (self._noted and self._last_shown == (self._noted,))
+                # A start whose only line was its note, since seen ready: the
+                # panel would say the stack is starting under Ready rows.
+                or (
+                    app.docker_start_settled
+                    and tuple(" ".join(line.split()) for line in self._last_shown)
+                    == (started,)
+                )
             )
 
     def on_resize(self) -> None:
@@ -10775,6 +10789,8 @@ class OnexTui(ToastApp):
         self.docker_log = ""
         #: The last start in onex's own words, shown when docker's say nothing plain.
         self.docker_note = ""
+        #: Start's note was dropped because every service then read ready.
+        self.docker_start_settled = False
         self.docker_start_reason = ""
         self.docker_problem: str | None = None
         self.docker_since: datetime | None = None
@@ -13285,6 +13301,7 @@ class OnexTui(ToastApp):
         # this page's own key, as before amendment 24.
         note = words.started
         self.docker_start_reason = ""
+        self.docker_start_settled = False
         if code:
             cause, problem = report.get("cause"), report.get("problem")
             if isinstance(cause, str) and cause:
