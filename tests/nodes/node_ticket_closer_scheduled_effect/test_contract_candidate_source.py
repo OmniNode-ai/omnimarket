@@ -529,3 +529,45 @@ def test_the_status_line_names_the_unread_repositories() -> None:
         unread_repositories=("omnibase_core",),
     )
     assert line.endswith("unread=none unread_repositories=omnibase_core")
+
+
+def _held(ticket_id: str, reason: str) -> object:
+    from omnimarket.models.ticket_closer.model_ticket_closer import (
+        EnumCloserAction,
+        ModelCloserTicketOutcome,
+    )
+
+    return ModelCloserTicketOutcome(
+        ticket_id=ticket_id, action=EnumCloserAction.HELD, reason=reason, unmet=()
+    )
+
+
+def test_the_status_line_groups_held_tickets_by_reason_class() -> None:
+    from omnimarket.models.ticket_closer.model_ticket_closer import closer_status_line
+
+    outcomes = (
+        _held("OMN-1", "no_runtime_receipt"),
+        _held("OMN-2", "no_runtime_receipt"),
+        _held("OMN-3", "unmet_criteria"),
+    )
+    line = closer_status_line(
+        candidates_read=True,
+        outcomes=outcomes,  # type: ignore[arg-type]
+        unread_reason="",
+    )
+    assert "held=3" in line
+    assert "held_by=no_runtime_receipt:2[OMN-1,OMN-2],unmet_criteria:1[OMN-3]" in line
+
+
+def test_the_status_line_lists_at_most_ten_held_ids_per_class() -> None:
+    from omnimarket.models.ticket_closer.model_ticket_closer import closer_status_line
+
+    outcomes = tuple(_held(f"OMN-{n}", "r") for n in range(1, 13))
+    line = closer_status_line(
+        candidates_read=True,
+        outcomes=outcomes,  # type: ignore[arg-type]
+        unread_reason="",
+    )
+    ids = ",".join(f"OMN-{n}" for n in range(1, 11))
+    assert f"held_by=r:12[{ids}]" in line
+    assert "OMN-11" not in line
