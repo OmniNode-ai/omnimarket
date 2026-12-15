@@ -131,6 +131,8 @@ class ModelHostTableCopiesProbeSettings(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     injected_fault: str = Field(min_length=1)
+    #: A drill overlay sets this, so its rows carry drill=yes and never count as operational (OMN-23588).
+    drill: bool = False
 
 
 class ModelDurabilityProbeSettings(BaseModel):
