@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: MIT
 """The production ProtocolLedgerRowsReader: the ledger reader module, run as a subprocess (OMN-20547).
 
-The interpreter is the first word of ``ONEX_LEDGER_BUS_APPEND_COMMAND`` (the ledger interpreter every
-moved reader runs under). The reader module answers from the bus-fed projection and prints one row per
+The interpreter is ``ONEX_LEDGER_READER_PYTHON``, else the first word of ``ONEX_LEDGER_BUS_APPEND_COMMAND``, else
+``$OMNI_HOME/.onex-dispatch-venv/bin/python`` when executable. The reader module answers from the bus-fed projection and prints one row per
 line; exit 0 is a fresh answer, exit 1 a stale one (printed, and the reader's own line is kept on stderr),
 every other exit (3 not-moved, 69 unreadable, and an exit 1 whose stderr carries no ``status=stale`` reader line, such as an
 interpreter that cannot import the module) is a ``LedgerReadError``. No ledger file is opened.
@@ -11,10 +11,12 @@ interpreter that cannot import the module) is a ``LedgerReadError``. No ledger f
 
 from __future__ import annotations
 
+import os
 import shlex
 import subprocess
 import sys
 from collections.abc import Callable, Mapping, Sequence
+from pathlib import Path
 from typing import Any
 
 from omnimarket.protocols.protocol_ledger_rows_reader import LedgerReadError
@@ -23,6 +25,8 @@ __all__ = ["READER_MODULE", "SubprocessLedgerRowsReader"]
 
 READER_MODULE = "omnimarket.nodes.node_work_ledger_reader_effect"
 INTERPRETER_ENV = "ONEX_LEDGER_BUS_APPEND_COMMAND"
+READER_PYTHON_ENV = "ONEX_LEDGER_READER_PYTHON"
+DISPATCH_VENV_PYTHON = ".onex-dispatch-venv/bin/python"
 _STALE = "status=stale"
 
 
@@ -41,6 +45,9 @@ class SubprocessLedgerRowsReader:
         self._run = run
 
     def _interpreter(self) -> str:
+        override = self._environ.get(READER_PYTHON_ENV, "").strip()
+        if override:
+            return override
         raw = self._environ.get(INTERPRETER_ENV, "").strip()
         try:
             words = shlex.split(raw)
@@ -48,11 +55,17 @@ class SubprocessLedgerRowsReader:
             raise LedgerReadError(
                 f"{INTERPRETER_ENV} does not split into a command ({exc})"
             ) from exc
-        if not words:
-            raise LedgerReadError(
-                f"{INTERPRETER_ENV} is not set; its first word is the interpreter the ledger reader runs under"
-            )
-        return words[0]
+        if words:
+            return words[0]
+        home = self._environ.get("OMNI_HOME", "").strip()
+        if home:
+            venv_python = Path(home) / DISPATCH_VENV_PYTHON
+            if venv_python.is_file() and os.access(venv_python, os.X_OK):
+                return str(venv_python)
+        raise LedgerReadError(
+            f"no ledger reader interpreter: {READER_PYTHON_ENV} and {INTERPRETER_ENV} are not set, "
+            f"and $OMNI_HOME/{DISPATCH_VENV_PYTHON} is not an executable file"
+        )
 
     def rows(
         self,

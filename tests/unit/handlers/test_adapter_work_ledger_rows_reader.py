@@ -98,3 +98,58 @@ def test_a_timeout_and_a_missing_binary_raise() -> None:
         )
     with pytest.raises(LedgerReadError, match="could not run"):
         SubprocessLedgerRowsReader(ENV, run=missing).rows(reader="r", window_hours=1)
+
+
+def _venv_python(home: Any) -> str:
+    python = home / ".onex-dispatch-venv" / "bin" / "python"
+    python.parent.mkdir(parents=True)
+    python.write_text("#!/bin/sh\n")
+    python.chmod(0o755)
+    return str(python)
+
+
+def test_the_registry_root_dispatch_venv_is_the_interpreter_when_nothing_else_is_set(
+    tmp_path: Any,
+) -> None:
+    python = _venv_python(tmp_path)
+    run = Runner(0, "a | HOLD | x\n")
+    rows = SubprocessLedgerRowsReader({"OMNI_HOME": str(tmp_path)}, run=run).rows(
+        reader="pr-duplicate-guard-claims", window_hours=1
+    )
+    assert rows == ("a | HOLD | x",)
+    assert run.argv[0] == python
+
+
+def test_the_reader_python_override_beats_the_append_command_and_the_venv(
+    tmp_path: Any,
+) -> None:
+    _venv_python(tmp_path)
+    run = Runner(0)
+    env = {
+        "OMNI_HOME": str(tmp_path),
+        "ONEX_LEDGER_READER_PYTHON": "/reader/python",
+        **ENV,
+    }
+    SubprocessLedgerRowsReader(env, run=run).rows(reader="r", window_hours=1)
+    assert run.argv[0] == "/reader/python"
+
+
+def test_the_append_command_beats_the_registry_root_venv(tmp_path: Any) -> None:
+    _venv_python(tmp_path)
+    run = Runner(0)
+    env = {"OMNI_HOME": str(tmp_path), **ENV}
+    SubprocessLedgerRowsReader(env, run=run).rows(reader="r", window_hours=1)
+    assert run.argv[0] == "/venv/bin/python"
+
+
+def test_no_source_set_raises_naming_all_three(tmp_path: Any) -> None:
+    # OMNI_HOME names a tree whose venv python is absent: not executable, so not a source.
+    env = {"OMNI_HOME": str(tmp_path)}
+    with pytest.raises(LedgerReadError) as err:
+        SubprocessLedgerRowsReader(env, run=Runner(0)).rows(reader="r", window_hours=1)
+    for name in (
+        "ONEX_LEDGER_READER_PYTHON",
+        "ONEX_LEDGER_BUS_APPEND_COMMAND",
+        ".onex-dispatch-venv/bin/python",
+    ):
+        assert name in str(err.value)
