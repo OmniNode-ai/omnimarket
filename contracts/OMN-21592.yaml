@@ -1,0 +1,47 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-21592"
+title: "Contract hot loading A4: a node's handler is built, its topics provisioned and its subscriptions attached on its first request, through an always-available ingress"
+summary: >-
+  The startup and hot-loading prove-running read: a node reads one runtime's /ready body and parse counts and emits one
+  RUNNING or NOT_RUNNING reading per open-work item. This change proves no acceptance criterion of the ingress itself;
+  it binds AC14, its own criterion: the reading tells a booted set from a partial one and an unread number from a pass.
+delivers: ["AC14"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn21592-boot-hotload-prove-running"
+    statement: >-
+      A node reads one runtime's /ready body and parse counts and emits one RUNNING or NOT_RUNNING reading per startup
+      and hot-loading item, with the number read, and never reads an unread number as a pass.
+    acceptance:
+      - id: "AC14"
+        statement: "AC14: the recorded dev readout reads NOT_RUNNING for all five items, a known-good readout reads RUNNING for all five, and each known-bad variant flips only its own items -- falsifier: uv run pytest tests/nodes/node_boot_hotload_prove_running_compute -q --no-cov -p no:randomly"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn21592-boot-hotload-prove-running"
+    description: >-
+      The boot and hot-load prove-running node reads the recorded dev /ready readout as NOT_RUNNING for all five items
+      (1 of 5 attached, the parse counts and lazy-start block unread), reads a known-good readout as RUNNING for all five,
+      and flips only the targeted item for each known-bad variant. The tests fail at the merge base, where the node does not exist.
+    source: "manual"
+    binds_ac: ["AC14"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_boot_hotload_prove_running_compute -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn21592-integration-proof-boot-hotload"
+    description: >-
+      On the lab, the dev runtime's /ready body (the address in ONEX_RUNTIME_READY_URL) is read through the node's runner and prints five readings. It reads the live runtime, so a pull request runner cannot pass it; only the local Done gate runs it and it binds no acceptance criterion.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "bash -c 'curl -s -m 10 \"$ONEX_RUNTIME_READY_URL\" | uv run --frozen python -m omnimarket.nodes.node_boot_hotload_prove_running_compute --target dev | grep -q W150'"
+        cwd: "."
