@@ -29,6 +29,7 @@ from omnimarket.nodes.node_gateway_batch_ingest_effect.handlers.handler_gateway_
 from omnimarket.nodes.node_gateway_batch_ingest_effect.ingress import (
     InflightGate,
     IngressRefusedError,
+    bearer_token,
     check_headers,
     declared_length,
     reservation_bytes,
@@ -201,7 +202,7 @@ class BatchIngestApp:
                     send, 503, {"error": "inflight-exceeded", "retryable": True}
                 )
                 return
-            token = self._bearer(headers)
+            token = bearer_token(headers)
             try:
                 verified = self._claims.verify(token)
             except ClaimsRefusedError as exc:
@@ -230,14 +231,6 @@ class BatchIngestApp:
         finally:
             if reserved:
                 self._gate.release(reserved)
-
-    @staticmethod
-    def _bearer(headers: dict[str, bytes]) -> str:
-        raw = headers.get("authorization", b"").decode("latin-1")
-        scheme, _, token = raw.partition(" ")
-        if scheme.lower() != "bearer" or not token.strip():
-            raise IngressRefusedError(401, "authorization-missing")
-        return token.strip()
 
     async def _read_body(self, receive: _Receive, declared: int | None) -> bytes:
         """Read at most the bound plus one chunk, under an idle timeout and a total upload deadline."""

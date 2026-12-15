@@ -1,0 +1,92 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_landing_temporal_workflow
+lifecycle: experimental
+node_type: ORCHESTRATOR_GENERIC
+runtime_profiles: []
+contract_version: {major: 1, minor: 0, patch: 0}
+node_version: "1.0.0"
+description: >-
+  The landing pass as a Temporal workflow. One pass at a time: a pass is started under the declared workflow id with
+  the conflict policy FAIL, so a start while a pass with that id runs starts nothing and answers pass_running. Its steps
+  are one activity that runs a node command each: decide serves one tick through the landing bus tick node
+  (node_pr_landing_bus_tick_effect: its lease, its facts record, its decision node) and answers the tick's status and
+  actions; when the pass acts, each action of a declared kind is one act step, in order, that runs the declared act
+  command at most once per action (an intent mark before it, a done mark after), so a pass whose worker dies is taken
+  up by the next worker and no merge runs twice. The workflow body orders the steps; it holds no landing logic. While
+  act_enabled is false or act_argv is empty the pass only decides.
+input_model:
+  name: ModelLandingPassActGuardRequest
+  module: omnimarket.nodes.node_landing_temporal_workflow.models.model_landing_temporal
+  description: One action's key and what its act record holds (an intent mark, a done mark).
+output_model:
+  name: ModelLandingPassActGuardDecision
+  module: omnimarket.nodes.node_landing_temporal_workflow.models.model_landing_temporal
+  description: Whether the act command runs for the action, or the outcome to answer when it does not.
+handler:
+  module: omnimarket.nodes.node_landing_temporal_workflow.handlers.handler_landing_pass_act_guard
+  class: HandlerLandingPassActGuard
+  input_model: omnimarket.nodes.node_landing_temporal_workflow.models.model_landing_temporal.ModelLandingPassActGuardRequest
+  output_model: omnimarket.nodes.node_landing_temporal_workflow.models.model_landing_temporal.ModelLandingPassActGuardDecision
+dependencies:
+  - name: omnimarket.nodes.node_pr_landing_bus_tick_effect
+    dependency_type: internal
+    description: "the decide step serves one tick through its entry class and its declared overlay and log readers; no landing logic lives here."
+    required: true
+  - name: temporalio
+    dependency_type: library
+    description: "the workflow, the activity, the worker and the starter (the optional extra temporal)."
+    required: true
+handler_routing:
+  routing_strategy: operation_match
+  default_handler: omnimarket.nodes.node_landing_temporal_workflow.handlers.handler_landing_pass_act_guard:HandlerLandingPassActGuard
+  handlers:
+    - operation: handle
+      handler:
+        name: HandlerLandingPassActGuard
+        module: omnimarket.nodes.node_landing_temporal_workflow.handlers.handler_landing_pass_act_guard
+# The decide step's bus traffic is the bus tick node's own (its contract declares the topics); this node publishes none.
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+runtime_dispatch:
+  external_trigger: >-
+    python -m omnimarket.nodes.node_landing_temporal_workflow worker --target-host <host:port> runs the worker;
+    python -m omnimarket.nodes.node_landing_temporal_workflow start --target-host <host:port> starts one pass under the
+    declared workflow id (exit 75 while a pass with that id runs). The server is the Temporal server a host install
+    brings up; this node never starts it.
+  on_demand:
+    command: uv run python -m omnimarket.nodes.node_landing_temporal_workflow start --target-host <host:port>
+    owner: OmniNode Platform Team
+descriptor:
+  node_archetype: orchestrator
+  purity: effectful
+  runtime_profiles: []
+  idempotent: true
+  timeout_ms: 600000
+metadata:
+  transport_type: local
+  description: Run one landing pass at a time as a durable workflow whose decide step is the landing bus tick node.
+  author: OmniNode Team
+  created: '2026-12-14'
+# The declared settings of the landing pass. Every step argv names a node command; {python} is the worker's interpreter.
+landing_temporal:
+  workflow_id: onex-landing-pass
+  task_queue: onex-landing-pass
+  namespace: default
+  # Deciding only until the cutover: the act step runs only when act_enabled is true and act_argv names a command.
+  act_enabled: false
+  act_kinds: [merge]
+  step_timeout_seconds: 600
+  step_max_attempts: 3
+  # Where decide keeps the answer of each finished step key, and act its intent and done marks (under the home).
+  step_state_directory: .local/state/omni/landing-pass-steps
+  act_state_directory: .local/state/omni/landing-pass-acts
+  steps:
+    decide: ["{python}", "-m", "omnimarket.nodes.node_landing_temporal_workflow", "decide"]
+    act: ["{python}", "-m", "omnimarket.nodes.node_landing_temporal_workflow", "act"]
+  # Empty: decide serves the tick through the bus tick node in this process. The worker's ONEX_LANDING_PASS_DECIDE_ARGV
+  # replaces it with another node command that answers one ModelLandingPassDecision line.
+  decide_argv: []
+  # Empty: no act command is declared, so every act step answers refused. ONEX_LANDING_PASS_ACT_ARGV replaces it.
+  act_argv: []
