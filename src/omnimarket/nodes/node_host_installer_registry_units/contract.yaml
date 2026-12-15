@@ -3510,6 +3510,9 @@ units:
     environment:
       ONEX_SILENT_FAILURE_ALARM_CONFIG: "{home}/.local/state/omni/silent-failure-alarm/config.json"
       ONEX_WORKSPACE_CONFIG_ROOT: "{workspace_config_root}"
+      # The omni plugin root the lane-brief check reads; without it a filled dispatch_command ends dispatched=no
+      # (REMOTE-LANE-BRIEF-UNCHECKED).
+      OMNI_PLUGIN_ROOT: "{home}/.claude/plugins/marketplaces/omninode-internal/plugins/omni"
       # The alarm reads the lab host table (which hosts are unavailable) through the overlay roots alone; the config
       # owner's copy is no longer a source (OMN-23950), so the unit names the overlays clone first, then the plugin copy.
       ONEX_SKILL_OVERLAY_ROOTS: "{overlays_root}:{marketplace_root}/plugins/onex-overlays/overlays"
@@ -3528,13 +3531,16 @@ units:
         runtime_ssh_host: {field: runtime_ssh_host, env: ONEX_RUNTIME_SSH_HOST}
         appender_root: {field: appender_root, env: ONEX_ALARM_APPENDER_ROOT}
         host_table_path: {field: host_table_path, env: ONEX_ALARM_HOST_TABLE}
-        remote_lane_runner: {field: remote_lane_runner, env: ONEX_ALARM_REMOTE_LANE_RUNNER}
+        # The stable marketplace path of the remote-lane runner; a request field or the shell variable still overrides it.
+        remote_lane_runner:
+          field: remote_lane_runner
+          env: ONEX_ALARM_REMOTE_LANE_RUNNER
+          default: "{home}/.claude/plugins/marketplaces/omninode-internal/plugins/omni/skills/remote-lane/scripts/onex_remote_lane.py"
         alarm_host_id: {field: host_name, env: ONEX_LEDGER_HOST_NAME}
         lab_wide_sender_host: {field: alarm_lab_wide_sender_host, env: ONEX_ALARM_LAB_WIDE_SENDER_HOST}
-      # A key listed here is left out of the document when its placeholders have no value, so a reinstall that was
-      # never given the input keeps the configuration it had (the alarm then sends no lane and says so).
+      # A key listed here is left out of the document when its placeholders have no value. dispatch_command is not one:
+      # an install that cannot name a runner is refused, so the alarm is never installed with no lane to send.
       optional_keys:
-        - dispatch_command
         - host_id
         - lab_wide_sender_host
       document:
