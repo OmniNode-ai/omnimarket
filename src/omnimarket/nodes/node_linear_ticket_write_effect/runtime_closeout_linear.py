@@ -21,7 +21,8 @@ read or write is never an exit-0 reply the closer reads as done.
 Usage::
 
     cd "$OMNI_HOME/omnimarket" && env -u PYTHONPATH uv run --frozen python -m \\
-        omnimarket.nodes.node_linear_ticket_write_effect.runtime_closeout_linear enumerate
+        omnimarket.nodes.node_linear_ticket_write_effect.runtime_closeout_linear \\
+        --workspace "$OMNI_HOME" enumerate
 """
 
 from __future__ import annotations
@@ -29,7 +30,6 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-import os
 import re
 import subprocess
 import tempfile
@@ -45,6 +45,7 @@ QUERY_NODE = "node_ticket_query"
 TICKET_ID = re.compile(r"^[A-Z][A-Z0-9]*-\d+$")
 DEFAULT_STATES = ("In Progress", "In Review", "Backlog")
 DEFAULT_LIMIT = 250
+DEFAULT_LANE = "dod-closeout-sweep"
 
 NodeRunner = Callable[[str, Path], subprocess.CompletedProcess[str]]
 
@@ -77,13 +78,15 @@ def terminal_object(node: str, stdout: str) -> dict[str, Any]:
 
 
 def run_node(
-    node: str, request: Mapping[str, Any], runner: NodeRunner | None = None
+    node: str, request: Mapping[str, Any], runner: NodeRunner | None
 ) -> dict[str, Any]:
     """Send one request through ``onex node`` and return its result; raise when it failed."""
+    if runner is None:
+        raise CloseoutLinearError("no node runner given")
     with tempfile.TemporaryDirectory(prefix="closeout-linear-") as scratch:
         path = Path(scratch) / "request.json"
         path.write_text(json.dumps(request), encoding="utf-8")
-        done = (runner or _onex_node)(node, path)
+        done = runner(node, path)
     if done.returncode != 0:
         raise CloseoutLinearError(
             f"{node} exited {done.returncode}: {(done.stderr or done.stdout).strip()[-300:]}"
@@ -96,10 +99,20 @@ def run_node(
     return result
 
 
-def _onex_node(node: str, request_file: Path) -> subprocess.CompletedProcess[str]:
-    home = os.environ.get("OMNI_HOME")
+def _onex_runner(home: str) -> NodeRunner:
+    """The default runner: ``onex node`` under the workspace root the caller passed."""
     if not home:
-        raise CloseoutLinearError("OMNI_HOME is not set")
+        raise CloseoutLinearError("--workspace is required to run a node")
+
+    def run(node: str, request_file: Path) -> subprocess.CompletedProcess[str]:
+        return _onex_node(home, node, request_file)
+
+    return run
+
+
+def _onex_node(
+    home: str, node: str, request_file: Path
+) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         [
             str(Path(home) / "omnibase_infra/scripts/onex"),
@@ -186,6 +199,11 @@ def enumerate_open(
 
 def main(argv: list[str] | None = None, *, runner: NodeRunner | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--workspace",
+        default="",
+        help="workspace root holding the onex executable (the caller passes its own)",
+    )
     sub = parser.add_subparsers(dest="command", required=True)
     enum = sub.add_parser("enumerate")
     enum.add_argument("--team", default="Omninode")
@@ -194,13 +212,12 @@ def main(argv: list[str] | None = None, *, runner: NodeRunner | None = None) -> 
     for name in ("read", "comment", "transition"):
         item = sub.add_parser(name)
         item.add_argument("ticket")
-        item.add_argument(
-            "--lane", default=os.environ.get("ONEX_LANE", "dod-closeout-sweep")
-        )
+        item.add_argument("--lane", default=DEFAULT_LANE)
     sub.choices["comment"].add_argument("--body-file", required=True, type=Path)
     sub.choices["transition"].add_argument("--state", required=True)
     args = parser.parse_args(argv)
     try:
+        runner = runner or _onex_runner(args.workspace)
         if args.command == "enumerate":
             states = tuple(args.states) if args.states else DEFAULT_STATES
             rows = enumerate_open(args.team, states, args.limit, runner)
