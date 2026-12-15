@@ -1406,6 +1406,14 @@ jobs:
             --mode identity --branch "$HEAD_REF" --body-file /tmp/pr_body.txt \
             --commit-range "${BASE_SHA}..${HEAD_SHA}"
 
+      # OMN-25728: the pin-supersede rule (an older open pin update closes naming
+      # its successor; one pinning a newer package version stays) was merged with
+      # no required job naming it. Runs inside lint-group-6, which `lint` and so
+      # the required "CI Summary" rollup aggregate. SYNC with pre-commit hook
+      # 'pin-supersede-rule'.
+      - name: Pin supersede rule - src/omnimarket/nodes/node_dev_tag_pin_mover_compute/handlers/handler_dev_tag_pin_supersede.py (OMN-25728)
+        run: uv run pytest tests/nodes/node_dev_tag_pin_mover_compute/test_pin_supersede_omn25728.py tests/ci/test_pin_supersede_wired_omn25728.py -q --no-cov -p no:randomly
+
   lint:
     needs:
       - lint-group-1
