@@ -30,8 +30,16 @@
 # token can be had (a personal token is never a fallback) or with
 # minted_permissions_insufficient when the minted grant lacks either write or is
 # not narrowed to the one repository. Reads and re-runs keep GITHUB_TOKEN.
+#
+# 1.5.0 (OMN-27675): the landing controller's post-decision writes: close (the
+# comment, then the PR closed), comment, retarget (the base moved), and the
+# re-run of a cancelled job, of the summary job alone and of one named
+# check-run copy's run. Close, comment and retarget are sent as the writer App;
+# the re-runs keep GITHUB_TOKEN. handlers/ghops_rows.py folds their results,
+# and the class plan's deferred actions, into the controller's row kinds and
+# outcome words.
 name: node_pr_landing_github_effect
-contract_version: {major: 1, minor: 4, patch: 0}
+contract_version: {major: 1, minor: 5, patch: 0}
 node_type: EFFECT_GENERIC
 node_version: {major: 1, minor: 0, patch: 0}
 
@@ -79,6 +87,24 @@ operations:
     transport: rest
   - name: read_pr_state
     description: "GET /repos/{owner}/{repo}/pulls/{pull_number}, conditional on the last ETag (a 304 costs no quota): head, draft, title, labels, state, merged and auto-merge state."
+    transport: rest
+  - name: close
+    description: "POST /repos/{owner}/{repo}/issues/{pull_number}/comments with comment_body, then PATCH /repos/{owner}/{repo}/pulls/{pull_number} with state closed."
+    transport: rest
+  - name: comment
+    description: "POST /repos/{owner}/{repo}/issues/{pull_number}/comments with comment_body."
+    transport: rest
+  - name: retarget
+    description: "PATCH /repos/{owner}/{repo}/pulls/{pull_number} with base new_base."
+    transport: rest
+  - name: rerun_cancelled_job
+    description: "POST /repos/{owner}/{repo}/actions/jobs/{job_id}/rerun for a cancelled required job."
+    transport: rest
+  - name: rerun_summary_job
+    description: "POST /repos/{owner}/{repo}/actions/jobs/{job_id}/rerun for the summary job alone."
+    transport: rest
+  - name: rerun_check_copy
+    description: "POST /repos/{owner}/{repo}/actions/runs/{run_id}/rerun-failed-jobs for the one run that holds a named check-run copy."
     transport: rest
 
 modes:

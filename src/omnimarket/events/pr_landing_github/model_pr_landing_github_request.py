@@ -41,14 +41,17 @@ from omnimarket.events.pr_landing_github.enum_pr_landing_github_operation import
     EnumPrLandingGithubOperation,
 )
 from omnimarket.github_landing.github_landing_requests import (
+    create_issue_comment_request,
     dequeue_request,
     disable_auto_merge_request,
+    edit_pull_request_request,
     enable_auto_merge_request,
     enqueue_request,
     head_check_runs_request,
     landing_policy_request,
     pull_request_request,
     rerun_failed_jobs_request,
+    rerun_job_request,
     update_branch_request,
 )
 from omnimarket.github_landing.model_github_http_exchange import (
@@ -63,6 +66,15 @@ _GRAPHQL_OPERATIONS = frozenset(
         EnumPrLandingGithubOperation.ARM_AUTO_MERGE,
         EnumPrLandingGithubOperation.ENQUEUE,
         EnumPrLandingGithubOperation.DISARM,
+    }
+)
+_COMMENT_OPERATIONS = frozenset(
+    {EnumPrLandingGithubOperation.CLOSE, EnumPrLandingGithubOperation.COMMENT}
+)
+_JOB_OPERATIONS = frozenset(
+    {
+        EnumPrLandingGithubOperation.RERUN_CANCELLED_JOB,
+        EnumPrLandingGithubOperation.RERUN_SUMMARY_JOB,
     }
 )
 _CONDITIONAL_READS = frozenset(
@@ -116,6 +128,20 @@ class ModelPrLandingGithubRequest(BaseModel):
         ),
     )
 
+    comment_body: str | None = Field(
+        default=None,
+        min_length=1,
+        description="close and comment only: the comment text posted on the PR.",
+    )
+    new_base: str | None = Field(
+        default=None, min_length=1, description="retarget only: the new base branch."
+    )
+    job_id: int | None = Field(
+        default=None,
+        gt=0,
+        description="rerun_cancelled_job and rerun_summary_job only: the job to re-run.",
+    )
+
     @field_validator("repository")
     @classmethod
     def _repository_is_a_slug(cls, value: str) -> str:
@@ -138,13 +164,19 @@ class ModelPrLandingGithubRequest(BaseModel):
             and op is not EnumPrLandingGithubOperation.READ_PR_STATE
         ):
             raise ValueError(f"{op.value} requires head_sha")
-        if op is EnumPrLandingGithubOperation.RERUN_RUNS:
+        self._ghops_fields_fit(op)
+        if op is EnumPrLandingGithubOperation.RERUN_CHECK_COPY:
+            if len(self.run_ids) != 1 or self.run_ids[0] <= 0:
+                raise ValueError("rerun_check_copy requires exactly one run id")
+        elif op is EnumPrLandingGithubOperation.RERUN_RUNS:
             if not self.run_ids:
                 raise ValueError("rerun_runs requires named run_ids")
             if len(set(self.run_ids)) != len(self.run_ids) or min(self.run_ids) <= 0:
                 raise ValueError("run_ids must be distinct positive run ids")
         elif self.run_ids:
-            raise ValueError(f"run_ids is only valid on rerun_runs, not {op.value}")
+            raise ValueError(
+                f"run_ids is only valid on rerun_runs and rerun_check_copy, not {op.value}"
+            )
         if op in _GRAPHQL_OPERATIONS:
             if not self.pr_node_id:
                 raise ValueError(f"{op.value} requires pr_node_id")
@@ -168,6 +200,26 @@ class ModelPrLandingGithubRequest(BaseModel):
             )
         return self
 
+    def _ghops_fields_fit(self, op: EnumPrLandingGithubOperation) -> None:
+        """The comment, base and job fields of the post-decision writes (OMN-27675)."""
+        if op in _COMMENT_OPERATIONS:
+            if not self.comment_body:
+                raise ValueError(f"{op.value} requires comment_body")
+        elif self.comment_body is not None:
+            raise ValueError(
+                f"comment_body is only valid on close and comment, not {op.value}"
+            )
+        if op is EnumPrLandingGithubOperation.RETARGET:
+            if not self.new_base:
+                raise ValueError("retarget requires new_base")
+        elif self.new_base is not None:
+            raise ValueError(f"new_base is only valid on retarget, not {op.value}")
+        if op in _JOB_OPERATIONS:
+            if self.job_id is None:
+                raise ValueError(f"{op.value} requires job_id")
+        elif self.job_id is not None:
+            raise ValueError(f"job_id is only valid on the job re-runs, not {op.value}")
+
     def required_head_sha(self) -> str:
         """``head_sha``, which every operation but read_pr_state carries."""
         if self.head_sha is None:
@@ -189,8 +241,32 @@ class ModelPrLandingGithubRequest(BaseModel):
         """
         repo = self.repository
         op = self.operation
-        if op is EnumPrLandingGithubOperation.RERUN_RUNS:
+        if op in (
+            EnumPrLandingGithubOperation.RERUN_RUNS,
+            EnumPrLandingGithubOperation.RERUN_CHECK_COPY,
+        ):
             return tuple(rerun_failed_jobs_request(repo, r) for r in self.run_ids)
+        if op in _JOB_OPERATIONS:
+            return (rerun_job_request(repo, self.job_id or 0),)
+        if op is EnumPrLandingGithubOperation.COMMENT:
+            return (
+                create_issue_comment_request(
+                    repo, self.pr_number, self.comment_body or ""
+                ),
+            )
+        if op is EnumPrLandingGithubOperation.CLOSE:
+            return (
+                create_issue_comment_request(
+                    repo, self.pr_number, self.comment_body or ""
+                ),
+                edit_pull_request_request(repo, self.pr_number, {"state": "closed"}),
+            )
+        if op is EnumPrLandingGithubOperation.RETARGET:
+            return (
+                edit_pull_request_request(
+                    repo, self.pr_number, {"base": self.new_base}
+                ),
+            )
         if op is EnumPrLandingGithubOperation.UPDATE_BRANCH:
             return (
                 update_branch_request(repo, self.pr_number, self.required_head_sha()),

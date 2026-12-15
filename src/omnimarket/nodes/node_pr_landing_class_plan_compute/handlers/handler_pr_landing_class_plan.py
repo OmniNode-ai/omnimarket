@@ -38,15 +38,20 @@ CLASS_COST: Final[dict[ClassStep, int]] = {
     "retarget": 2,
     "comment": 1,
     "rerun_run": 2,
+    "rerun_cancelled": 2,
 }
 # The summary key of each step.
 CLASS_KIND: Final[dict[ClassStep, str]] = {
     "rerun": "stale_rerun",
     "update_branch": "stale_refresh",
     "rerun_run": "stale_copy_rerun",
+    "rerun_cancelled": "cancelled_rerun",
     "retarget": "retarget",
     "comment": "retarget_ask",
 }
+CANCELLED_RERUN_MEMO: Final[str] = (
+    "cancelled_rerun:"  # one cancelled required job's rerun, in the stale memory
+)
 STALE_COPY_MEMO: Final[str] = (
     "rerun_run:"  # one superseded run's rerun, in the stale memory
 )
@@ -89,6 +94,7 @@ def plan_landing_classes(
     m4 = frozenset(request.m4)
     budget = max(0, request.class_cap - request.class_reads)
     runs = {e.short: e.run_id for e in request.stale}
+    jobs = {e.short: e.job_id for e in request.stale}
     wanted: list[tuple[str, ClassStep, str]] = [
         (e.short, e.step, e.head) for e in sorted(request.stale, key=lambda e: e.short)
     ]
@@ -111,6 +117,7 @@ def plan_landing_classes(
             step=step,
             head=head,
             run_id=runs.get(short) if step == "rerun_run" else None,
+            job_id=jobs.get(short) if step == "rerun_cancelled" else None,
         )
         cost = CLASS_COST[step]
         if cost > budget:
@@ -121,6 +128,13 @@ def plan_landing_classes(
         if step == "rerun_run":
             stale_mem[short] = stale_memory_next(
                 stale_mem.get(short), head, f"{STALE_COPY_MEMO}{runs[short]}", now=now
+            )
+        elif step == "rerun_cancelled":
+            stale_mem[short] = stale_memory_next(
+                stale_mem.get(short),
+                head,
+                f"{CANCELLED_RERUN_MEMO}{jobs[short]}",
+                now=now,
             )
         elif step in ("rerun", "update_branch"):
             stale_mem[short] = stale_memory_next(

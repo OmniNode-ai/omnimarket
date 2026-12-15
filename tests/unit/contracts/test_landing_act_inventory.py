@@ -119,3 +119,22 @@ def test_landing_act_inventory_recorded_counts_match_the_ticks() -> None:
     for row in _rows():
         expected = sum(performed.get(k, 0) for k in _recorded_kinds(row))
         assert row["recorded"] == expected, row["kind"]
+
+
+GHOPS_KINDS = (
+    "close_superseded",
+    "cancelled_rerun",
+    "retarget",
+    "stale_rerun",
+    "stale_copy_rerun",
+    "companion_close",
+    "escalation_author_notified",
+)
+
+
+def test_the_post_decision_github_writes_read_ported_with_the_effect_node() -> None:
+    """OMN-27675: each covered row is ported and names the GitHub landing effect that performs it."""
+    rows = {str(r["kind"]): r for r in _rows()}
+    for kind in GHOPS_KINDS:
+        assert rows[kind]["status"] == "ported", kind
+        assert "node_pr_landing_github_effect" in rows[kind]["nodes"], kind  # type: ignore[operator]

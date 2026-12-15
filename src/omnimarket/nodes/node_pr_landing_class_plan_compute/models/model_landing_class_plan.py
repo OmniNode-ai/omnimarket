@@ -15,9 +15,11 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-StaleStep = Literal["rerun", "update_branch", "rerun_run"]
+StaleStep = Literal["rerun", "update_branch", "rerun_run", "rerun_cancelled"]
 RetargetStep = Literal["retarget", "comment", "wait"]
-ClassStep = Literal["rerun", "update_branch", "rerun_run", "retarget", "comment"]
+ClassStep = Literal[
+    "rerun", "update_branch", "rerun_run", "rerun_cancelled", "retarget", "comment"
+]
 
 
 class ModelLandingStaleMemory(BaseModel):
@@ -53,10 +55,19 @@ class ModelLandingStaleNow(BaseModel):
         default=None, description="The superseded run a rerun_run step reruns."
     )
 
+    job_id: str | None = Field(
+        default=None,
+        description="The cancelled required job a rerun_cancelled step reruns.",
+    )
+
     @model_validator(mode="after")
     def _run_only_for_rerun_run(self) -> ModelLandingStaleNow:
         if (self.step == "rerun_run") != (self.run_id is not None):
             raise ValueError("run_id is required for a rerun_run step and only then")
+        if (self.step == "rerun_cancelled") != (self.job_id is not None):
+            raise ValueError(
+                "job_id is required for a rerun_cancelled step and only then"
+            )
         return self
 
 
@@ -135,6 +146,7 @@ class ModelLandingClassAction(BaseModel):
     step: ClassStep
     head: str
     run_id: str | None = None
+    job_id: str | None = None
 
 
 class ModelLandingClassSummary(BaseModel):

@@ -76,6 +76,10 @@ steps:
     command_topic: onex.cmd.omnimarket.pr-landing-github-requested.v1
     role: the only GitHub write (merge pinned to the head, rerun, update-branch, arm, disarm)
     writer: GithubEffectTickWriter of node_pr_landing_tick_orchestrator (merge is arm or enqueue at the head; other action kinds are refused as not a GitHub write; an action outside the cutover repository is refused; the PR node id and the head's failed run ids are read from the tick facts, pr_node_id and failed_run_ids of each PR, which the snapshot step fills)
+  - id: class_writes
+    node: node_pr_landing_github_effect
+    command_topic: onex.cmd.omnimarket.pr-landing-github-requested.v1
+    role: replaces the script's post-decision writes (OMN-27675; the script's close_superseded, superseded_close, class_actions, escalation_actions and companion_close writes) - close with its comment, comment, retarget, and the re-run of a cancelled job, of the summary job alone and of a named check-run copy; the class plan's deferred actions and the effect's results fold to the script's decision-log kind and outcome through handlers/ghops_rows.py; observed beside the script, no cutover
   - id: superseded_sweep
     node: node_superseded_run_cancel_effect
     command_topic: onex.cmd.omnimarket.superseded-run-sweep-requested.v1
