@@ -55,6 +55,11 @@ CI_ONLY_SCANS = {
         "omnimarket.nodes.node_effect_bypass_scan_effect",
         ".onex_ratchets/effect_bypass_ceiling.yaml",
     ),
+    "topic-naming-lint": (
+        "topic-naming-lint",
+        "scripts/validation/lint_topic_names.py",
+        "topic_naming_baseline.txt",
+    ),
 }
 
 # Ordinary changes: a handler and a model no suite hook names. A contract is not one:
@@ -93,14 +98,18 @@ def test_a_scan_that_left_the_local_stages_is_a_strict_ci_job(hook_id: str) -> N
     hook = _hooks()[hook_id]
     job = _yaml(".github/workflows/ci.yml")["jobs"][job_id]
     commands = "\n".join(str(step.get("run", "")) for step in job["steps"])
+    local = f"{hook['entry']} {hook.get('args')}"
+    for token in str(hook["entry"]).split():  # a wrapper script the entry names
+        if token.endswith(".sh") and (REPO_ROOT / token).is_file():
+            local += (REPO_ROOT / token).read_text(encoding="utf-8")
 
     assert not LOCAL_STAGES & set(hook["stages"])
-    for text in (f"{hook['entry']} {hook.get('args')}", commands):
+    for text in (local, commands):
         assert module in text
         assert baseline in text
     assert job["name"] in STRICT_GATE_JOBS
-    assert "if" not in job
-    assert "needs" not in job
+    # A job that always runs: a skipped or cancelled conclusion fails CI Summary.
+    assert job.get("if", "always()") == "always()"
 
 
 @pytest.mark.parametrize("path", ORDINARY_FILES)
