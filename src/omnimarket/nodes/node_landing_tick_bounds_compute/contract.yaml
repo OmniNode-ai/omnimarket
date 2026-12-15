@@ -45,6 +45,10 @@ event_bus:
   publish_topics: []
 runtime_dispatch:
   external_trigger: "Direct Python invocation of the handler with phase timings and its duration target."
+  # The landing controller tick imports the handler directly; a person or a lane can run the same node from a request file.
+  on_demand:
+    command: uv run onex node node_landing_tick_bounds_compute --input <request.json> --output receipt
+    owner: OmniNode Platform Team
 descriptor:
   node_archetype: compute
   purity: pure
