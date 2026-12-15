@@ -26,6 +26,15 @@ repos:
     hooks:
       # OMN-26638: no store address, port, database, key prefix or implementation kind is written into the settings-store
       # surface of source or contracts; the wiring gives every value. The CI gate is tests/settings_store/test_no_reader_backend_choice.py.
+      # OMN-27589: the lab rollout decision refuses a namespace on an older build and admits one on the current build.
+      # The CI gate is the lab-rollout-samples job in .github/workflows/ci.yml.
+      - id: lab-rollout-samples
+        name: Lab rollout known-bad and known-good samples (OMN-27589)
+        entry: uv run --frozen pytest tests/ci/test_lab_rollout_samples.py -q --no-cov -p no:randomly
+        language: system
+        files: ^(src/omnimarket/(handlers/lab_rollout_decision\.py|models/lab_rollout/.*|nodes/node_lab_rollout_.*)|tests/ci/test_lab_rollout_samples\.py)$
+        pass_filenames: false
+        stages: [pre-commit]
       - id: settings-store-address-check
         name: Settings store surface holds no address, port, prefix or kind (OMN-26638)
         entry: uv run --frozen python -m omnimarket.handlers.overlay_store.store_address_check
