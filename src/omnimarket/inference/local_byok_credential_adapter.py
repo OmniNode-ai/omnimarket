@@ -65,7 +65,7 @@ from pathlib import Path
 from typing import Final
 
 from omnimarket.handlers.routing import byok_provider_backends
-from omnimarket.inference.local_byok_credential_models import (
+from omnimarket.models.model_local_byok_credential import (
     LOCAL_CREDENTIAL_DDL,
     LOCAL_CREDENTIAL_MODEL_DDL,
     LOCAL_CREDENTIAL_MODEL_TABLE,
