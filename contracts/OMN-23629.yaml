@@ -19,6 +19,8 @@ requirements:
     statement: "AC4: golden chain and error chain with the pack orchestrator on the in-memory bus (a pack failure yields a typed not-satisfied decision, never an empty pack passed on) -- falsifier: uv run pytest tests/nodes/node_code_eval_context_arm_compute/test_chains.py -q"
   - id: AC5
     statement: "AC5: integrated: on the dev lane the three arms are built for one omnimarket compute task at its base commit, the exemplar arm's pack holds one registry exemplar of the compute archetype, and the full pack lists its included tiers and token counts -- falsifier: the three built answers' tier lists and hashes read from the pack receipts on the dev lane"
+  - id: AC7
+    statement: "AC7: a context trial rebuilds its assignments, controls and receipts from its private evidence file in a new process, and exchanged replies or scores fail verification -- falsifier: uv run pytest tests/nodes/node_code_eval_trial_orchestrator/test_trial_replay.py -q"
 evidence_requirements:
 - kind: tests
   description: The node's select, satisfied, no-leak and chain tests, with the named injected breaks.
@@ -63,6 +65,15 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_code_eval_context_arm_compute/test_chains.py -q --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn23629-trial-replay
+  description: A context trial rebuilds its assignments, controls and receipts from the private evidence file in a new process, and exchanged replies or scores fail verification. The check reads red at the merge base, where the trial orchestration module is absent.
+  source: manual
+  binds_ac:
+  - AC7
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_code_eval_trial_orchestrator/test_trial_replay.py -q --no-cov -p no:cacheprovider
     cwd: .
 - id: dod-omn23629-deploy-probe
   description: Hosted structural probe that needs no lab route or broker. GitHub serves the node contract and the exemplar-only profile at the checked-out HEAD; both are absent at the merge base.

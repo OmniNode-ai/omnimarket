@@ -121,8 +121,7 @@ class PinnedProvider:
         )
         endpoint = urlsplit(backend.endpoint_ref)
         if (
-            backend.tier != "local"
-            or backend.backend_id != self.backend_id
+            backend.backend_id != self.backend_id
             or backend.model_id != self.model
             or sha256(backend.endpoint_ref.encode()).hexdigest() != self.endpoint_sha256
             or endpoint.scheme not in ("http", "https")
