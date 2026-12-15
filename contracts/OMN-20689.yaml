@@ -2,6 +2,7 @@ schema_version: 1.0.0
 ticket_id: OMN-20689
 title: Host drift syncs every plugin by installed revision, not version string
 summary: The host-drift sync policy and the plugin revision decision moved out of the frozen internal host-drift package into two omnimarket nodes. node_host_drift_plugin_revision_compute decides a plugin's drift by whether its installed revision holds the merged tip, whatever its version says, and carries the plugin sync rules as an overlay. node_host_drift_plugin_sync_effect installs a data-only plugin (onex-overlays) from the tip, keeping the previous tree and rolling back on a failed check.
+delivers: ["AC2"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -11,6 +12,11 @@ requirements:
   acceptance:
   - id: AC1
     statement: 'AC1: a fixture at the same version 0.1.30 and an older revision reads latest to the version compare and drift to the revision decision, and the sync moves its installed tree and recorded revision to the tip -- falsifier: `uv run --frozen pytest src/omnimarket/nodes/node_host_drift_plugin_revision_compute/tests src/omnimarket/nodes/node_host_drift_plugin_rules_effect/tests src/omnimarket/nodes/node_host_drift_plugin_revision_orchestrator/tests src/omnimarket/nodes/node_host_drift_plugin_sync_effect/tests -q --no-cov -k "failing_control"`'
+- id: req-omn20689-tick-verdict
+  statement: The morning tick verdict nodes turn a tick's agent outcome into a verdict and exit code, and refuse a workflow absent from the reader table.
+  acceptance:
+  - id: AC2
+    statement: 'AC2: a fake agent that exits 0 with no result file ends result_invalid exit 65, a failed result header ends failed exit 70, a stale snapshot receipt ends degraded exit 70, and an unknown workflow refuses exit 78 -- falsifier: `uv run --frozen pytest tests/nodes/node_morning_tick_verdict_compute tests/nodes/node_morning_tick_verdict_effect -q --no-cov -p no:randomly` fails where the nodes do not exist'
 evidence_requirements:
 - kind: tests
   description: The revision decision and the data-plugin sync tests pass, including the same-version older-revision failing controls.
@@ -36,4 +42,13 @@ dod_evidence:
   checks:
   - check_type: command
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-20689 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest src/omnimarket/nodes/node_host_drift_plugin_revision_compute/tests src/omnimarket/nodes/node_host_drift_plugin_rules_effect/tests src/omnimarket/nodes/node_host_drift_plugin_revision_orchestrator/tests src/omnimarket/nodes/node_host_drift_plugin_sync_effect/tests -q --no-cov
+    cwd: .
+- id: dod-omn20689-tick-verdict
+  description: Runs the tick verdict node's handler tests and its CLI seam fired against fake agents. A fake agent that exits 0 with no result file ends result_invalid exit 65, a result file with a failed header ends failed exit 70, and a stale snapshot receipt line ends degraded exit 70; a workflow absent from the reader table refuses with exit 78; every workflow the plist templates render resolves to a reader row. This pull request's own check, binding AC2; the tests need no lab service, so the hosted verifier runs it.
+  source: manual
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_morning_tick_verdict_compute tests/nodes/node_morning_tick_verdict_effect -q --no-cov -p no:randomly
     cwd: .

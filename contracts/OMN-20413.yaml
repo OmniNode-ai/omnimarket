@@ -5,6 +5,7 @@ summary: omnimarket's deploy-gate ran the pinned omniclaude deploy-gate action, 
 delivers:
   - AC9
   - AC10
+  - AC11
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -54,6 +55,11 @@ requirements:
     acceptance:
       - id: AC10
         statement: 'AC10: running the launcher argv emits no RuntimeWarning on stdout or stderr -- falsifier: uv run pytest tests/unit/handlers/test_onex_launcher_omn26961.py -q --no-cov -p no:randomly fails at the merge base'
+  - id: req-omn20413-tick-deferral-budget
+    statement: A landing tick past its declared wall-clock budget defers the pre_heal, escalation and release phases to the next tick, runs read, decide and merge regardless, and records the deferral in the tick row.
+    acceptance:
+      - id: AC11
+        statement: 'AC11: replaying the recorded 2026-12-15 timing of ticks 16728 and 16729 under a declared budget defers only pre_heal, escalation and release and runs read, decide and merge -- falsifier: uv run pytest tests/nodes/node_landing_tick_bounds_compute/test_tick_deferral_omn20413.py -q --no-cov -p no:randomly fails at the merge base'
 evidence_requirements:
   - kind: tests
     description: The deploy-gate run step hands the validator the title and the body, and the validator stays at its pin and mode.
@@ -172,3 +178,12 @@ dod_evidence:
         cwd: .
     binds_ac:
       - AC10
+  - id: dod-omn20413-tick-deferral-budget
+    description: The landing tick bounds node declares a per-tick wall-clock budget (default 300 s, LANDING_TICK_DEFER_AFTER_S) past which pre_heal, escalation and release phases are deferred to the next tick while read, decide and merge always run, and it records the deferral as a tick-row receipt; the tests replay the recorded 2026-12-15 timing of ticks 16728 and 16729.
+    source: manual
+    checks:
+      - check_type: test_passes
+        check_value: env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/nodes/node_landing_tick_bounds_compute -q --no-cov -p no:randomly
+        cwd: .
+    binds_ac:
+      - AC11

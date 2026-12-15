@@ -1415,6 +1415,14 @@ jobs:
             --mode identity --branch "$HEAD_REF" --body-file /tmp/pr_body.txt \
             --commit-range "${BASE_SHA}..${HEAD_SHA}"
 
+      # OMN-25728: the pin-supersede rule (an older open pin update closes naming
+      # its successor; one pinning a newer package version stays) was merged with
+      # no required job naming it. Runs inside lint-group-6, which `lint` and so
+      # the required "CI Summary" rollup aggregate. SYNC with pre-commit hook
+      # 'pin-supersede-rule'.
+      - name: Pin supersede rule - src/omnimarket/nodes/node_dev_tag_pin_mover_compute/handlers/handler_dev_tag_pin_supersede.py (OMN-25728)
+        run: uv run pytest tests/nodes/node_dev_tag_pin_mover_compute/test_pin_supersede_omn25728.py tests/ci/test_pin_supersede_wired_omn25728.py -q --no-cov -p no:randomly
+
   lint:
     needs:
       - lint-group-1
@@ -1483,7 +1491,7 @@ jobs:
       # It is not the integration-guard job: that job already runs 313-509 s and
       # would become the slowest job of the run once the shards drop below it.
       - name: Collect the whole tree once (OMN-19684)
-        run: uv run pytest tests/ --collect-only -q -m "not kafka and not release_proof" -p no:cacheprovider > collected.txt
+        run: uv run pytest tests/ --collect-only -q -m "not kafka and not release_proof and not tui_pilot" -p no:cacheprovider > collected.txt
       - name: Prove the shard plans partition the collected files (OMN-19684)
         run: python3 scripts/ci/merge_test_durations.py verify --splits 20 --collected collected.txt
 
@@ -1668,7 +1676,7 @@ jobs:
       - name: Install dependencies
         run: uv sync --locked
       - name: Collect the whole tree once
-        run: uv run pytest tests/ --collect-only -q -m "not kafka and not release_proof" -p no:cacheprovider
+        run: uv run pytest tests/ --collect-only -q -m "not kafka and not release_proof and not tui_pilot" -p no:cacheprovider
 
   test:
     name: Tests (Split ${{ matrix.split }}/${{ needs.detect-changes.outputs.split_count }})
@@ -1857,7 +1865,7 @@ jobs:
             --splits ${{ needs.detect-changes.outputs.split_count }} \
             --group ${{ matrix.split }} \
             --cov=src --cov-report= \
-            -v --tb=short -m "not kafka and not release_proof" \
+            -v --tb=short -m "not kafka and not release_proof and not tui_pilot" \
             --timeout=300 --timeout-method=thread \
             --junitxml=junit-${{ matrix.split }}.xml 2>&1 \
             | tee "$RUNNER_TEMP/pytest-${{ matrix.split }}.log" || rc=$?
@@ -1901,7 +1909,7 @@ jobs:
             --clean-durations \
             --durations-path .test_durations.${{ matrix.split }} \
             --cov=src --cov-report= \
-            -v --tb=short -m "not kafka and not release_proof" \
+            -v --tb=short -m "not kafka and not release_proof and not tui_pilot" \
             --timeout=300 --timeout-method=thread \
             --junitxml=junit-${{ matrix.split }}.xml 2>&1 \
             | tee "$RUNNER_TEMP/pytest-${{ matrix.split }}.log" || rc=$?
@@ -2484,6 +2492,51 @@ jobs:
           path: release-proof.xml
           retention-days: 7
 
+  # OMN-27617: the Textual pilot tests the folder's conftest marks `tui_pilot`. The Tests
+  # splits deselect them (`not tui_pilot`): under `--cov=src` on a shard they read 1.4 to
+  # 2.6 s against the one-second limits of the timing tests, and without coverage the same
+  # tests read 0.2 to 0.3 s on a lab host (the PR body carries both readings). They run here
+  # without coverage, one process, in three groups. No postgres service: no pilot test
+  # opens a database.
+  tui-pilot:
+    name: TUI Pilot (OMN-27617) (Split ${{ matrix.group }}/3)
+    needs: [repo-evidence-preflight, zone-filter]
+    if: needs.repo-evidence-preflight.result == 'success' && (github.event_name == 'merge_group' || needs.zone-filter.outputs.docs_only != 'true') && !(github.event_name == 'push' && github.ref == 'refs/heads/dev')
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+      - name: Clone omnibase_core
+        run: git clone --depth=1 --branch "$(awk -v p=omnibase-core '$0=="name = \""p"\""{f=1;next} f&&/^version = /{v=$3;gsub(/"/,"",v);next} f&&/^source = /{t="";if(match($0,/[?&]tag=[^&#"]+/))t=substr($0,RSTART+5,RLENGTH-5);if(t=="")t="v" v;print t;exit}' uv.lock)" https://github.com/OmniNode-ai/omnibase_core.git ../omnibase_core
+      - name: Clone omnimemory
+        run: git clone --depth=1 --branch "$(awk -v p=omninode-memory '$0=="name = \""p"\""{f=1;next} f&&/^version = /{v=$3;gsub(/"/,"",v);next} f&&/^source = /{t="";if(match($0,/[?&]tag=[^&#"]+/))t=substr($0,RSTART+5,RLENGTH-5);if(t=="")t="v" v;print t;exit}' uv.lock)" https://github.com/OmniNode-ai/omnimemory.git ../omnimemory
+      - name: Install uv
+        uses: astral-sh/setup-uv@38f3f104447c67c051c4a08e39b64a148898af3a  # v4
+        with:
+          version: ${{ env.UV_VERSION }}
+      - name: Set up Python 3.12
+        run: uv python install 3.12
+      - name: Install dependencies
+        run: uv sync --locked
+      - name: Run tui_pilot-marked tests
+        run: |
+          uv run pytest tests/unit/nodes/node_onex_setup_effect -m "tui_pilot" \
+            --no-cov -n 0 --splits 3 --group ${{ matrix.group }} \
+            -v --tb=short -p no:randomly \
+            --timeout=300 --timeout-method=thread \
+            --junitxml=tui-pilot-${{ matrix.group }}.xml
+
+      - name: Upload tui-pilot results
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: tui-pilot-results-${{ matrix.group }}
+          path: tui-pilot-${{ matrix.group }}.xml
+          retention-days: 7
+
   topic-naming-lint:
     needs: repo-evidence-preflight
     if: always()
@@ -2819,6 +2872,54 @@ jobs:
             echo "no base revision on this event; checking the tree against the baseline only"
           fi
           uv run python -m omnimarket.nodes.node_overlay_root_read_ratchet_effect.runtime_overlay_root_read_ratchet "${args[@]}"
+
+  # OMN-26316: local-file bus-read scan, BLOCKING (RULING 2026-12-09T22:06:48Z). Refuses a source file under src/ that reads or
+  # writes a local file where a bus read exists (work ledger file, exception queue file, lane receipts, dispatch queue file) and is not
+  # on the committed list, a listed file that no longer does, and a list above the merge base's copy. SYNC with pre-commit hook
+  # `local-file-bus-read-scan`: same module, same list.
+  local-file-bus-read-scan:
+    name: Local File Bus Read Scan (OMN-26316)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6
+        with:
+          fetch-depth: 0
+      - name: Install uv
+        uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78  # v7
+        with:
+          version: ${{ env.UV_VERSION }}
+      - name: Set up Python 3.12
+        run: uv python install 3.12
+      - name: Install dependencies
+        run: uv sync --locked
+      - name: Positive control (the scan refuses an added file and a grown list)
+        run: |
+          uv run pytest tests/ci/test_omn26316_local_file_bus_read_scan.py -q
+      - name: Refuse a new local-file reader and list growth
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          MQ_BASE: ${{ github.event.merge_group.base_sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          args=(check --root . --baseline src/omnimarket/nodes/node_local_file_bus_read_scan_effect/ratchet.txt)
+          base="${PR_BASE:-${MQ_BASE:-${PUSH_BEFORE:-}}}"
+          if [ -n "$base" ] && git cat-file -e "${base}^{commit}" 2>/dev/null; then
+            base="$(git merge-base "$base" HEAD)"
+            if git cat-file -e "${base}:src/omnimarket/nodes/node_local_file_bus_read_scan_effect/ratchet.txt" 2>/dev/null; then
+              git show "${base}:src/omnimarket/nodes/node_local_file_bus_read_scan_effect/ratchet.txt" > "$RUNNER_TEMP/local_file_bus_read_base.txt"
+              args+=(--base-baseline "$RUNNER_TEMP/local_file_bus_read_base.txt")
+            else
+              echo "the merge base carries no baseline file; checking the tree against the baseline only"
+            fi
+          else
+            echo "no base revision on this event; checking the tree against the baseline only"
+          fi
+          uv run python -m omnimarket.nodes.node_local_file_bus_read_scan_effect.runtime_local_file_bus_read_scan "${args[@]}"
 
   # OMN-26770: release-identity compares versions on release refs and release PRs.
   # A branch and a feature PR can change packaged source at the published version.
@@ -4258,6 +4359,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          fetch-depth: 0
       - name: Set up Python 3.12
         uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5
         with:
@@ -4266,6 +4369,9 @@ jobs:
         run: |
           python -m pip install pyyaml
           PYTHONPATH=src python -m omnimarket.validation.checker_sprint_closer_temporal_wired
+      - name: Refuse new features on the node ticket closer while the schedule is declared (OMN-27518)
+        run: |
+          PYTHONPATH=src python -m omnimarket.validation.checker_node_ticket_closer_frozen --base "origin/${{ github.base_ref || 'dev' }}"
 
   no-noncanonical-lifecycle-classes:
     name: no-noncanonical-lifecycle-classes

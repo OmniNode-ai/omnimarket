@@ -124,10 +124,10 @@ def test_sibling_pin_negative_control() -> None:
     failures = sibling_pin_conflicts(unrecorded)
     assert len(failures) == 1
     assert "move both pins in one change" in failures[0]
-    other = _moved_core(text, "dev-20261213081718-8dc4baccc994")
+    other = _moved_core(text, "dev-20261208172827-e5ce777be567")
     assert len(sibling_pin_conflicts(other)) == 1
     unknown_sibling = text.replace(
-        "dev-20261209104941-09830d9ac799", "dev-20261209104941-ffffffffffff"
+        "dev-20261214164137-dcb24b4d17f6", "dev-20261214164137-ffffffffffff"
     )
     assert "no recorded core tag" in sibling_pin_conflicts(unknown_sibling)[0]
 

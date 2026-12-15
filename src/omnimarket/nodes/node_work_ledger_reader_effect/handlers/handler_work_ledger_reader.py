@@ -116,6 +116,17 @@ def _token(text: str) -> str:
     return "-".join(part for part in out.split("-") if part)[:80] or "unknown"
 
 
+# The query node's row-bound refusal ("the read would take over N rows from the store"): the window holds more rows than
+# one read may take, so the window is read as two halves (OMN-27273).
+_OVER_ROWS = re.compile(r"the read would take over \d+ rows")
+MIN_SLICE = timedelta(hours=1)
+MAX_SLICE_READS = 64
+
+
+def _stamp(instant: datetime) -> str:
+    return instant.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
 _RULING_LOOKUPS = frozenset({EnumReaderQuery.RULING_SINCE, EnumReaderQuery.RULING_ON})
 # A refusal the node names, carried through the bus client's message (OMN-18645).
 _REFUSED = re.compile(r"refused the request: (?P<why>.+)$", re.S)
@@ -232,11 +243,68 @@ class HandlerWorkLedgerReader:
         not end within max_pages is an error, never a cut-short answer. A rows read names its
         window: since is the injected clock's now minus window_hours, read once at the start
         of handle and used for every page. An open-claims read names its window the same way:
-        claims_since is now minus window_hours, so only claims opened inside it are sent."""
+        claims_since is now minus window_hours, so only claims opened inside it are sent.
+
+        A rows window the query node refuses for its row bound is cut in half by [since, until], each half
+        read the same way and the halves merged in time order without a repeat (OMN-27273). A slice under
+        MIN_SLICE, or the MAX_SLICE_READS-th read, ends as a typed refusal naming the window.
+        """
+        since, until = self._range(request, now)
+        return self._read_slice(request, now, since, until, [0])
+
+    def _read_slice(
+        self,
+        request: ModelReaderRequest,
+        now: datetime,
+        since: datetime | None,
+        until: datetime | None,
+        reads: list[int],
+    ) -> ModelPointAnswer:
+        reads[0] += 1
+        answer = self._read_pages(request, now, since, until)
+        if (
+            answer.error is None
+            or request.query is not EnumReaderQuery.ROWS
+            or since is None
+            or _OVER_ROWS.search(answer.error) is None
+        ):
+            return answer
+        end = (until or now).astimezone(UTC)
+        start = since.astimezone(UTC)
+        window = f"{_stamp(start)}/{_stamp(end)}"
+        if end - start < 2 * MIN_SLICE or reads[0] >= MAX_SLICE_READS:
+            return ModelPointAnswer(error=f"read-window-over-row-bound:{window}")
+        mid = (start + (end - start) / 2).replace(microsecond=0)
+        halves = [
+            self._read_slice(request, now, start, mid, reads),
+            self._read_slice(request, now, mid, until, reads),
+        ]
+        for half in halves:
+            if half.error is not None:
+                return half
+        seen: set[str] = set()
+        lines: list[str] = []
+        for half in halves:
+            fresh = [line for line in half.lines if line not in seen]
+            seen.update(half.lines)
+            lines.extend(fresh)
+        marks = [h.watermark for h in halves if h.watermark is not None]
+        return ModelPointAnswer(
+            lines=tuple(lines),
+            matched=len(lines),
+            watermark=min(marks) if len(marks) == len(halves) else None,
+        )
+
+    def _read_pages(
+        self,
+        request: ModelReaderRequest,
+        now: datetime,
+        since: datetime | None,
+        until: datetime | None,
+    ) -> ModelPointAnswer:
         pages: list[ModelPointAnswer] = []
         cursor: str | None = None
         is_rows = request.query in (EnumReaderQuery.ROWS, EnumReaderQuery.ROW_AT)
-        since, until = self._range(request, now)
         max_pages = self._overlay.max_pages
         if (
             request.query is EnumReaderQuery.ROWS

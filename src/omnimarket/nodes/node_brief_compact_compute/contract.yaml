@@ -38,6 +38,9 @@ event_bus:
   publish_topics: []
 runtime_dispatch:
   external_trigger: Direct Python invocation of HandlerBriefCompact.handle with its typed request.
+  on_demand:
+    command: the lane-brief skill's compact and expand steps and the remote-lane runner's cloud prompt build call HandlerBriefCompact in process with a typed request; no file of this repository calls it
+    owner: OmniNode Platform Team
 descriptor:
   node_archetype: compute
   purity: impure
