@@ -22,10 +22,10 @@ effects:
   local_state: writes the controller's own state, sidecar memory, lease or worker files
 counts:
   families: 41
-  ported: 1
+  ported: 2
   partial: 9
   private_to_move: 6
-  to_build: 25
+  to_build: 24
 rows:
 - kind: merge
   controller_step: perform (merge branch), pipeline_merges, clean green merge
@@ -177,9 +177,8 @@ rows:
     record_worker_no_results, revoke_no_result_exits, revoke_moved_head_timeouts (before the decision)
   effect: local_state
   recorded: 0
-  status: to_build
-  nodes: [node_lease_receipt_reducer]
-  gap: the revocations read worker files and the process table and are written as revoked lease ids, not as outcome rows
+  status: ported
+  nodes: [node_pr_landing_lease_revoke_effect, node_lease_receipt_reducer]
 - kind: contract_heal
   controller_step: contract_heals (a product PR whose only conflicts are its ticket contracts is union-healed)
   effect: github_write

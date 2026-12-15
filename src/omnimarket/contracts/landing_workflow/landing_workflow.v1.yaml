@@ -30,6 +30,10 @@ steps:
     node: node_pr_landing_snapshot_effect
     command_topic: onex.cmd.omnimarket.pr-landing-snapshot-requested.v1
     role: the tick's facts from the declared facts source, each PR's node id and the head's failed run ids filled from the declared write-facts source, and every tick's filled facts recorded on the bus (OMN-23409); the script's Snapshot functions that read the live state, the process table and the worker result files stay to_build rows of the inventory, ported into this node's facts source
+  - id: lease_revoke
+    node: node_pr_landing_lease_revoke_effect
+    command_topic: onex.cmd.omnimarket.pr-landing-lease-revoke-requested.v1
+    role: the controller's eight pre-decision revocations (usage-limit exit, refused push, retired judge review, out-of-scope repository, no-attempt result, no result file, no-result exit, moved-head timeout), each written as a revoked lease id to the lease writer (OMN-27683)
   - id: ledger_facts
     node: node_pr_landing_ledger_facts_compute
     command_topic: onex.cmd.omnimarket.pr-landing-ledger-facts-requested.v1

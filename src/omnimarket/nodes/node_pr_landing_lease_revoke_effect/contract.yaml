@@ -1,0 +1,80 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# ONEX Node Contract - PR Landing Lease Revoke Effect (OMN-27683)
+#
+# The landing controller's eight pre-decision revocations of a fix worker's lease as one node: a usage-limit exit, a refused push,
+# a retired judge review, a repository out of scope, a worker that made no attempt, a worker that ended with no result file, a
+# worker that exited with no result before its deadline, and a lease that ran to its deadline after its PR left the dispatch head.
+# Each revoked lease id is written to the lease writer (node_lease_receipt_reducer's revoke operation); the node also returns the
+# journal rows the controller appends and the worker results the decision may still read. The controller keeps running until the
+# tick cutover; this node runs beside it as a step of the landing workflow.
+name: node_pr_landing_lease_revoke_effect
+contract_name: node_pr_landing_lease_revoke_effect
+node_name: node_pr_landing_lease_revoke_effect
+contract_version: {major: 1, minor: 0, patch: 0}
+node_version: {major: 0, minor: 1, patch: 0}
+node_type: effect
+lifecycle: experimental
+runtime_profiles: [effects]
+
+description: >
+  Reads one tick's open leases, the process-table probe of each worker, the worker files the snapshot step read, the PR heads read
+  exactly and the scope the settings store declares; decides which leases are revoked, in the controller's order; writes each
+  revoked lease id once to the lease writer in ascending order; returns the revoked ids, one lease_revoke row per revocation with
+  its cause, the worker-failures and push-failed journal rows, and the results left for the decision.
+
+handler:
+  module: omnimarket.nodes.node_pr_landing_lease_revoke_effect.handlers.handler_pr_landing_lease_revoke
+  class: HandlerPrLandingLeaseRevoke
+  input_model: omnimarket.models.pr_landing_lease_revoke.ModelRevokeRequest
+
+# HandlerPrLandingLeaseRevoke takes the lease writer as a constructor parameter, so the landing workflow composes it, not
+# handler_routing.
+
+descriptor:
+  node_archetype: effect
+  runtime_profiles: [effects]
+  purity: impure
+  idempotent: true
+  side_effects: [bus-publish]
+  timeout_ms: 60000
+
+input_model:
+  name: ModelRevokeRequest
+  module: omnimarket.models.pr_landing_lease_revoke
+  description: The tick's leases, probes, worker files, results, exact heads and scope.
+output_model:
+  name: ModelRevokeResult
+  module: omnimarket.models.pr_landing_lease_revoke
+  description: The revoked lease ids, the revocation rows, the journal rows and the results left for the decision.
+
+terminal_event: onex.evt.omnimarket.pr-landing-lease-revoke-completed.v1
+
+# The trigger: the landing workflow's lease_revoke step runs this node on every landing pass, before the decision.
+runtime_dispatch:
+  external_trigger: true
+
+topics:
+  lease_revoke_requested: onex.cmd.omnimarket.pr-landing-lease-revoke-requested.v1
+  lease_revoke_completed: onex.evt.omnimarket.pr-landing-lease-revoke-completed.v1
+
+event_bus:
+  subscribe_topics:
+    - onex.cmd.omnimarket.pr-landing-lease-revoke-requested.v1
+  publish_topics:
+    - onex.evt.omnimarket.pr-landing-lease-revoke-completed.v1
+
+externally_consumed_topics:
+  - onex.evt.omnimarket.pr-landing-lease-revoke-completed.v1
+
+broker_acl_grants:
+  - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.pr-landing-lease-revoke-requested.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.pr-landing-lease-revoke-requested.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.pr-landing-lease-revoke-completed.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.pr-landing-lease-revoke-completed.v1, operation: DESCRIBE}
+
+metadata:
+  ticket: OMN-27683
+  transport_type: inmemory
