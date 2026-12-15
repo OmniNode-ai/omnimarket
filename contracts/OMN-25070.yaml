@@ -522,18 +522,14 @@ dod_evidence:
       removes ~/.onex as asked, --dry-run removes nothing, the order of steps, and never removing an onex, uv,
       Python or PATH line it did not install); the second runs the installer''s --uninstall, used when onex is
       broken; the third reads no drift between this pin and the live criterion.
-      This is a contract-only change binding tests that already pass on dev.'
+      The one check runs the pin test first, which is new on this branch, so the check fails at the merge base,
+      then the uninstall node tests and the installer''s --uninstall test.'
     source: manual
     binds_ac: [AC34]
     checks:
-      - check_type: test_passes
-        check_value: uv run --frozen pytest -q --no-cov tests/nodes/node_onex_uninstall_effect
-        cwd: ${OMNI_HOME}/omnimarket
-      - check_type: test_passes
-        check_value: uv run --frozen pytest tests/e2e/test_setup_packaged_journey.py -q --no-cov -k onex_uninstall_from_the_install_line
-        cwd: ${OMNI_HOME}/omnimarket
-      - check_type: test_passes
-        check_value: uv run --frozen pytest -q --no-cov tests/ci/test_omn25070_contract_matches_ticket_criteria.py
+      - check_type: command
+        check_value: >-
+          sh -c 'uv run --frozen pytest -q --no-cov tests/ci/test_omn25070_contract_matches_ticket_criteria.py -k ac34_is_pinned_to_its_live_text && uv run --frozen pytest -q --no-cov tests/nodes/node_onex_uninstall_effect && uv run --frozen pytest tests/e2e/test_setup_packaged_journey.py -q --no-cov -k onex_uninstall_from_the_install_line'
         cwd: ${OMNI_HOME}/omnimarket
     supersedes_ac_binding:
       - item: dod-omn25070-prrp-snapshot-store
