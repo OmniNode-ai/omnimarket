@@ -7661,6 +7661,19 @@ class DockerScreen(_TabbedScreen[None]):
         self.query_one("#docker-action", Static).display = False
         self._show_engine(problem)
         self._show_last(app.docker_log, app.docker_note)
+        self._drop_settled_start_note()
+
+    def _drop_settled_start_note(self) -> None:
+        """Start's note says the stack is starting; once a read shows every
+        service ready it is no longer true, so it goes (OMN-26689, the AC6 live
+        run of 2026-12-15 showed it under two Ready rows)."""
+        rows = self._services
+        if (
+            self._noted == " ".join(tui_design().docker.started.split())
+            and rows
+            and all(state == STATE_RUNNING for _, state in rows)
+        ):
+            self._note("")
 
     #: Lines of the last start shown under the services; enter shows them all.
     _LAST_LINES = 8
@@ -7811,6 +7824,7 @@ class DockerScreen(_TabbedScreen[None]):
                     with contextlib.suppress(NoMatches):
                         self.query_one("#docker-steps").display = False
                 self._note(result)
+                self._drop_settled_start_note()
             except Exception as error:
                 self._problem(error)
             finally:
