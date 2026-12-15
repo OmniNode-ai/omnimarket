@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 
 import omnimarket.nodes.node_daily_report_tick_effect as node_package
 from omnimarket.nodes.node_daily_report_tick_effect.models.model_daily_report_tick import (
@@ -55,6 +56,13 @@ async def test_golden_chain_writes_today_over_the_bus_and_publishes_terminal(
     )
     assert report.read_text(encoding="utf-8") == result.report_text
     assert _terminal_status(tmp_path) == "success"
+    fields = result.model_dump()
+    assert fields["log_line"].startswith("daily-report: 2026-12-14 wrote")
+    assert fields["error_message"] in ("", None)
+    contract = yaml.safe_load((NODE_DIR / "contract.yaml").read_text())
+    assert contract["event_bus"]["publish_topics"] == [
+        "onex.evt.omnimarket.daily-report-tick-completed.v1"
+    ]
 
 
 @pytest.mark.asyncio
@@ -67,4 +75,5 @@ async def test_error_chain_missing_root_is_exit_2_and_a_failure_event(
     result = runtime.handler_result
     assert isinstance(result, ModelDailyReportTickResult)
     assert (result.status, result.state, result.exit_code) == ("failure", "REFUSED", 2)
+    assert "registry_root is not a directory" in result.model_dump()["error_message"]
     assert _terminal_status(tmp_path) == "failure"

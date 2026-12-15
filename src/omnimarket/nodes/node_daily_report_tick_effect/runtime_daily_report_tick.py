@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import sys
 from collections.abc import Sequence
 from datetime import UTC, datetime
@@ -31,9 +30,7 @@ EVIDENCE_FILE = "last-run.json"
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="onex-daily-report-tick")
-    parser.add_argument(
-        "--omni-home", dest="registry_root", default=os.environ.get("OMNI_HOME")
-    )
+    parser.add_argument("--omni-home", dest="registry_root", default=None)
     parser.add_argument("--state-dir", help="Where last-run.json is written")
     parser.add_argument("--now", help="UTC timestamp used instead of the clock")
     parser.add_argument("--reports-dir")
@@ -45,7 +42,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = _parser()
     args = parser.parse_args(argv)
     if not args.registry_root:
-        parser.error("--omni-home is required when OMNI_HOME is not set")
+        parser.error("--omni-home is required")
     result = HandlerDailyReportTick().handle(
         ModelDailyReportTickRequest(
             registry_root=args.registry_root,

@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -43,7 +44,9 @@ def _root(tmp_path: Path, repos: tuple[str, ...] = ("alpha", "beta")) -> Path:
     return root
 
 
-def _reader(table: dict[tuple[str, str], list[str]]):  # type: ignore[no-untyped-def]
+def _reader(
+    table: dict[tuple[str, str], list[str]],
+) -> Callable[[Path, str, str], list[str]]:
     def read(repo: Path, since: str, until: str) -> list[str]:
         return table.get((repo.name, since[:10]), [])
 
@@ -211,3 +214,13 @@ def test_daily_report_phase_main_refuses_without_evidence_on_a_missing_root(
     assert code == 2
     assert not (state / "last-run.json").exists()
     assert "registry_root is not a directory" in capsys.readouterr().err
+
+
+def test_daily_report_phase_main_ignores_the_ambient_registry_root(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("OMNI_HOME", str(_root(tmp_path)))
+    with pytest.raises(SystemExit) as raised:
+        main(["--state-dir", str(tmp_path / "state"), "--now", NOW])
+    assert raised.value.code == 2
+    assert not (tmp_path / "state" / "last-run.json").exists()
