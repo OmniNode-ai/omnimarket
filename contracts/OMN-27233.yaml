@@ -6,6 +6,14 @@ title: "The ledger reconcile compute reads a hyphen and an underscore as one rep
 summary: "A cited handle such as sample_repo_name#1527 resolves to the clone directory sample-repo-name, so it reaches live verification instead of reading as an unrecognized repo alias. This change proves none of the ticket's own criteria; it delivers only the repo-spelling criterion of this contract."
 delivers: ["AC1"]
 is_seam_ticket: false
+context:
+  ac_binding_provenance:
+    dod-omn27233-reconcile-repo-spelling:
+      - label: "AC1"
+        criterion_hash: "d373aab3c34b0b35d0719668ab9306e4aabf527ee2aaa9d198a885349708749a"
+        proposed_by: "lane=q-deadclaims-1720c"
+        accepted_by: "lane=landing-L62396-accept"
+        accepted_at: "2026-12-15T04:40:00Z"
 interface_change: false
 interfaces_touched: []
 requirements:
@@ -35,6 +43,8 @@ dod_evidence:
       - label: "AC1"
         criterion_hash: "d373aab3c34b0b35d0719668ab9306e4aabf527ee2aaa9d198a885349708749a"
         proposed_by: "lane=q-deadclaims-1720c"
+        accepted_by: "lane=landing-L62396-accept"
+        accepted_at: "2026-12-15T04:40:00Z"
   - id: "dod-omn27233-integration-proof"
     description: >-
       On a lab host, at the pushed sha, the ledger reconcile compute tests run (hosted CI holds no lab bus, so only the local
