@@ -326,13 +326,6 @@ def test_seeded_control_an_edited_installer_criterion_is_read_as_drift() -> None
     assert any("AC33" in d.summary() for d in drift)
 
 
-def test_ac34_is_pinned_to_its_live_text() -> None:
-    item = next(i for i in _items(_contract()) if i["id"] == UNINSTALL_ITEM)
-    records = {r["label"]: r["criterion_hash"] for r in item["ac_bindings"]}
-    assert records == {"AC34": criterion_hash(AC34)}
-    assert item["binds_ac"] == ["AC34"]
-
-
 def test_ac35_is_pinned_to_its_live_text() -> None:
     item = next(i for i in _items(_contract()) if i["id"] == RECORDING_ITEM)
     records = {r["label"]: r["criterion_hash"] for r in item["ac_bindings"]}

@@ -518,18 +518,22 @@ dod_evidence:
         cwd: ${OMNI_HOME}/omnimarket
   - id: dod-omn25070-ac34-onex-uninstall
     description: 'AC34, onex uninstall (amendment 6), delivered in omnimarket#7536 and bound here once merged, as
-      the installer item said it would be. The first check runs the uninstall node''s tests (asks once, keeps or
-      removes ~/.onex as asked, --dry-run removes nothing, the order of steps, and never removing an onex, uv,
-      Python or PATH line it did not install); the second runs the installer''s --uninstall, used when onex is
-      broken; the third reads no drift between this pin and the live criterion.
-      The one check runs the pin test first, which is new on this branch, so the check fails at the merge base,
-      then the uninstall node tests and the installer''s --uninstall test.'
+      the installer item said it would be. The first check reads no drift between this pin and the live criterion
+      (a pin test in a file new on this branch, so it fails at the merge base); the second runs the uninstall
+      node''s tests (asks once, keeps or removes ~/.onex as asked, --dry-run removes nothing, the order of steps,
+      and never removing an onex, uv, Python or PATH line it did not install); the third runs the installer''s
+      --uninstall, used when onex is broken.'
     source: manual
     binds_ac: [AC34]
     checks:
-      - check_type: command
-        check_value: >-
-          sh -c 'uv run --frozen pytest -q --no-cov tests/ci/test_omn25070_contract_matches_ticket_criteria.py -k ac34_is_pinned_to_its_live_text && uv run --frozen pytest -q --no-cov tests/nodes/node_onex_uninstall_effect && uv run --frozen pytest tests/e2e/test_setup_packaged_journey.py -q --no-cov -k onex_uninstall_from_the_install_line'
+      - check_type: test_passes
+        check_value: uv run --frozen pytest -q --no-cov tests/ci/test_omn25070_ac34_pin.py
+        cwd: ${OMNI_HOME}/omnimarket
+      - check_type: test_passes
+        check_value: uv run --frozen pytest -q --no-cov tests/nodes/node_onex_uninstall_effect
+        cwd: ${OMNI_HOME}/omnimarket
+      - check_type: test_passes
+        check_value: uv run --frozen pytest -q --no-cov tests/e2e/test_setup_packaged_journey.py -k onex_uninstall_from_the_install_line
         cwd: ${OMNI_HOME}/omnimarket
     supersedes_ac_binding:
       - item: dod-omn25070-prrp-snapshot-store
