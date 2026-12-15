@@ -228,23 +228,29 @@ def _receipt_attempts(receipt: dict[str, object]) -> list[dict[str, object]]:
     return [a for a in attempts if isinstance(a, dict)]
 
 
-def _attempts(receipt: dict[str, object]) -> list[dict[str, object]]:
-    """The attempt records the run's terminal carries, wherever the receipt put it.
+def delegate_terminal(result: dict[str, object]) -> dict[str, object]:
+    """The delegation terminal a receipt's ``result`` carries, wherever it was put.
 
-    ``run_receipt_mode`` puts the delegation terminal in one of three places
-    (omnibase_infra ``cli/delegate_terminal_resolver.py``, ``cli_delegate.py``
-    ``_delegation_result``): on ``result`` itself, bare in ``result.terminal_payload``
-    or ``result.handler_result`` for an in-process run, or under the ``payload`` of the
-    event envelope in ``result.terminal_payload`` for a dispatched one.
+    ``run_receipt_mode`` puts the terminal in one of three places (omnibase_infra
+    ``cli/cli_delegate.py`` ``_delegation_result``): under the ``payload`` of the event
+    envelope in ``result.terminal_payload`` for a dispatched run, bare in
+    ``result.terminal_payload`` or ``result.handler_result`` for an in-process run, or
+    as ``result`` itself when the run produced a typed delegate result.
     """
+    carried = result.get("terminal_payload")
+    enveloped = carried.get("payload") if isinstance(carried, dict) else None
+    for holder in (enveloped, carried, result.get("handler_result")):
+        if isinstance(holder, dict) and holder:
+            return cast("dict[str, object]", holder)
+    return result
+
+
+def _attempts(receipt: dict[str, object]) -> list[dict[str, object]]:
     inner = receipt.get("receipt")
     result = inner.get("result") if isinstance(inner, dict) else None
     if not isinstance(result, dict):
         return []
-    terminal = result.get("terminal_payload")
-    enveloped = terminal.get("payload") if isinstance(terminal, dict) else None
-    for holder in (enveloped, terminal, result.get("handler_result"), result):
-        attempts = holder.get("attempts") if isinstance(holder, dict) else None
-        if isinstance(attempts, list):
-            return [a for a in attempts if isinstance(a, dict)]
-    return []
+    attempts = delegate_terminal(result).get("attempts")
+    if not isinstance(attempts, list):
+        return []
+    return [a for a in attempts if isinstance(a, dict)]

@@ -68,6 +68,7 @@ from omnimarket.nodes.node_delegated_code_edit_orchestrator import (
 )
 from omnimarket.nodes.node_delegated_code_edit_orchestrator.handlers.pin_receipt import (
     delegate_run,
+    delegate_terminal,
     pin_violation,
 )
 from omnimarket.nodes.node_delegation_rubric_check_compute.models import (
@@ -189,15 +190,7 @@ def _read_delegate_receipt(path: Path) -> _DelegateReceipt:
     except (OSError, ValueError, UnicodeError, RecursionError):
         return _DelegateReceipt()
     result = block(block(receipt.get("receipt")).get("result"))
-    # Deployed-lane metrics are in the event envelope's payload, an in-process run's
-    # in the bare terminal_payload or handler_result, and a typed result's in result.
-    carried = block(result.get("terminal_payload"))
-    terminal = (
-        block(carried.get("payload"))
-        or carried
-        or block(result.get("handler_result"))
-        or result
-    )
+    terminal = delegate_terminal(result)
     metrics = block(terminal.get("metrics"))
     failures = [
         receipt.get("status") if receipt.get("status") != "success" else "",
