@@ -26,8 +26,9 @@ emergency_bypass:
 dod_evidence:
   - id: "dod-omn26387-interpreter-resolution"
     description: >-
-      With only the registry root set, the adapter runs the reader under the dispatch venv interpreter; the override
-      beats the command's first word; with nothing set the error names all three sources. Red at the merge base.
+      With only the registry root set, or with an append command naming an interpreter absent on this machine, the adapter
+      runs the reader under the dispatch venv interpreter; the first executable of override, command word and venv wins;
+      with none usable the error names all three and why each was skipped. Red at the merge base.
     source: "manual"
     binds_ac: ["AC1"]
     checks:
