@@ -26,7 +26,7 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-PLUGIN_ID = "bus_record_reader"  # string-id-ok: plugin id, not a UUID
+PLUGIN_ID = "bus_record_reader"
 
 
 class PluginBusRecordReader:
@@ -43,7 +43,7 @@ class PluginBusRecordReader:
     def should_activate(self, _config: ModelDomainPluginConfig) -> bool:
         return True
 
-    async def initialize(  # NOSONAR S7503: protocol-required async
+    async def initialize(
         self, _config: ModelDomainPluginConfig
     ) -> ModelDomainPluginResult:
         return ModelDomainPluginResult(
@@ -59,10 +59,10 @@ class PluginBusRecordReader:
                 plugin_id=PLUGIN_ID, reason="ServiceRegistry not available"
             )
         reader = bind_bus_record_reader(config.event_bus)
-        await registry.register_instance(
-            ProtocolBusRecordReader,  # type: ignore[type-abstract]  # Protocol used as DI key
-            reader,
-        )
+        # A Protocol is the container's DI key and is never instantiated; typing the key as a
+        # plain class object keeps the abstract-type check out of the way.
+        interface: type[object] = ProtocolBusRecordReader
+        await registry.register_instance(interface, reader)
         logger.info(
             "Registered %s as ProtocolBusRecordReader (correlation_id=%s)",
             type(reader).__name__,
@@ -75,21 +75,21 @@ class PluginBusRecordReader:
             services_registered=[ProtocolBusRecordReader.__name__],
         )
 
-    async def wire_dispatchers(  # NOSONAR S7503: protocol-required async
+    async def wire_dispatchers(
         self, _config: ModelDomainPluginConfig
     ) -> ModelDomainPluginResult:
         return ModelDomainPluginResult.skipped(
             plugin_id=PLUGIN_ID, reason="provider only"
         )
 
-    async def start_consumers(  # NOSONAR S7503: protocol-required async
+    async def start_consumers(
         self, _config: ModelDomainPluginConfig
     ) -> ModelDomainPluginResult:
         return ModelDomainPluginResult.skipped(
             plugin_id=PLUGIN_ID, reason="provider only"
         )
 
-    async def shutdown(  # NOSONAR S7503: protocol-required async
+    async def shutdown(
         self, _config: ModelDomainPluginConfig
     ) -> ModelDomainPluginResult:
         return ModelDomainPluginResult(

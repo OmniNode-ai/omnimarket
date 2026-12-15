@@ -22,6 +22,7 @@ dependencies:
 - omnibase-core>=0.39.0,<1.0.0
 - omnibase-infra>=0.38.3,<0.39.0
 - pydantic>=2.0
+- pydantic-core
 - pyyaml>=6.0
 authors:
 - OmniNode Platform Team
