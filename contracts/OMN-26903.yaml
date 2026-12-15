@@ -1,0 +1,36 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-26903"
+title: "The landing worker's clock is a declared setting in the settings store"
+summary: >-
+  A landing fix worker's lease was 45 minutes counted from its dispatch, so a worker that waited a median of 13.6 minutes
+  (up to 25) for a host slot and its setup had 2 to 15 minutes left for its engine. Its wait bound, engine minimum, push
+  reserve, start minimum, lease cap and re-stamp margin are now one whole document the settings store accepts (overlay
+  landing_worker_limits, key limits), so a value changes with no merge and no deploy.
+delivers: ["AC1"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn26903-worker-limits-settable"
+    statement: >-
+      The landing worker's six time limits are settable through the store as one whole document that holds no default.
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: a set of the landing_worker_limits overlay writes the whole six-value document, and a document missing a value, holding a zero, or naming a lease past its cap writes nothing -- falsifier: uv run pytest tests/unit/nodes/node_overlay_setting_set/test_setting_set_landing_worker_limits.py -q in omnimarket, red where the overlay is not declared"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn26903-worker-limits-settable"
+    description: >-
+      The overlay is declared settable as a whole document; the test fails where the contract does not declare it.
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_overlay_setting_set/test_setting_set_landing_worker_limits.py -q --no-cov -p no:randomly"
+        cwd: "."
