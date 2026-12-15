@@ -11,6 +11,7 @@ all refused ends ``credentials_exhausted`` with no retry loop.
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -288,3 +289,52 @@ def test_claude_api_key_failover_declared_backends_resolve_from_the_overlay(
         assert resolved.credential_workspace_ids["llm.anthropic.api_key_2"] == (
             "wrkspc_2"
         )
+
+
+def _recorded(name: str) -> tuple[int, Any]:
+    path = (
+        Path(__file__).parent
+        / "fixtures"
+        / "claude_api_refusals"
+        / "anthropic_messages_refusals_omn27099.json"
+    )
+    case = json.loads(path.read_text())[name]
+    return case["status"], case["body"]
+
+
+def test_claude_api_key_failover_recorded_credit_refusal_moves_to_slot_2(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    api = _install(monkeypatch, {1: [_recorded("credit_400")], 2: [_OK]})
+    result = _call(_request())
+    assert result.success, result.error_message
+    assert api.sent == [1, 2]
+    assert result.credential_slot == 2
+    assert _tried(result) == [(1, "refused"), (2, "answered")]
+
+
+def test_claude_api_key_failover_recorded_throttle_retries_once_then_moves_on(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    throttle = _recorded("rate_limit_429")
+    api = _install(monkeypatch, {1: [throttle, throttle], 2: [_OK]})
+    result = _call(_request())
+    assert result.success, result.error_message
+    assert api.sent == [1, 1, 2]
+    assert result.credential_slot == 2
+
+
+def test_claude_api_credentials_exhausted_on_recorded_refusals(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    api = _install(
+        monkeypatch,
+        {
+            1: [_recorded("credit_400")],
+            2: [_recorded("auth_401")],
+            3: [_recorded("credit_400")],
+        },
+    )
+    result = _call(_request())
+    assert result.failure_class is EnumDelegationFailureClass.CREDENTIALS_EXHAUSTED
+    assert api.sent == [1, 2, 3]
