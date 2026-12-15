@@ -165,6 +165,18 @@ def test_worker_unit_declares_the_overlay_root_its_read_step_needs() -> None:
 
 
 @pytest.mark.unit
+def test_worker_unit_declares_the_host_identity_the_landing_pass_decides_under() -> (
+    None
+):
+    """The landing pass decide step serves a bus tick as this host; with no host identity it answers overlay_refused."""
+    unit = yaml.safe_load(UNITS.read_text(encoding="utf-8"))["units"][
+        "temporal-worker-systemd"
+    ]
+    assert unit["environment_inputs"]["ONEX_HOST_NAME"] == "ledger_host_name"
+    assert "ONEX_HOST_NAME" in unit["required_environment_inputs"]
+
+
+@pytest.mark.unit
 def test_worker_unit_declares_the_config_root_its_ledger_append_needs() -> None:
     """The write steps append through the bus append command, which resolves the lane declaration under the workspace
     config root; a worker unit without it fails every per-change write step with append-command-exit-69."""
