@@ -709,6 +709,7 @@ words:
   # AC78
   docker_problem: "✗ {reason}"
   docker_unavailable: "Docker isn't running, so start Docker (or get it at docker.com) and press s."
+  docker_missing: "Docker isn't installed, so get it at docker.com and press s."
   docker_permission: |-
     Docker refused access.
     Ask for access to Docker.
@@ -721,7 +722,7 @@ words:
   stack_docker_missing: "Docker isn't installed. Get it at https://www.docker.com/get-started, then try again."
   stack_docker_permission: "Docker refused access. Ask for access to Docker, then try again."
   stack_docker_off: "Docker isn't running. Start Docker, then try again."
-  stack_docker_start_linux: "Docker isn't running. Start it with sudo systemctl start docker, then try again."
+  stack_docker_start_linux: "Docker isn't running, so start it with sudo systemctl start docker and try again."
   stack_docker_starting: "Starting Docker. This can take a minute."
   stack_docker_launch_failed: "Docker isn't responding, so start Docker Desktop, OrbStack or Colima and run onex stack start."
   docker_launch_failed: "Docker isn't responding, so start Docker Desktop, OrbStack or Colima and press s."
@@ -735,7 +736,7 @@ words:
   stack_logs_empty: "No log lines yet."
   # onex stack status: no services, or why the stack could not be read (review w3-rev2 note 2).
   stack_status_no_services: "The self-hosted stack has no services yet. Start it from /docker in onex."
-  stack_status_unavailable: "Docker is not running or not installed."
+  stack_status_unavailable: "Docker isn't running or isn't installed, so start Docker or get it at docker.com and try again."
   stack_status_permission: "Docker refused access. Check your permission to use Docker."
   stack_status_unreadable: "The stack could not be read. Run docker compose version to check Docker."
   stack_reset_warning: "This removes the task history and events kept on this computer. It cannot be undone."

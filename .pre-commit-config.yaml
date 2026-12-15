@@ -1535,6 +1535,16 @@ repos:
         pass_filenames: false
         stages: [pre-commit]
 
+      # OMN-25728: the pin-supersede rule's tests, so the handler is installed and
+      # acting. SYNC with the ci.yml lint-group-6 step "Pin supersede rule".
+      - id: pin-supersede-rule
+        name: Pin supersede rule (OMN-25728)
+        language: system
+        entry: uv run pytest tests/nodes/node_dev_tag_pin_mover_compute/test_pin_supersede_omn25728.py tests/ci/test_pin_supersede_wired_omn25728.py -q --no-cov -p no:randomly
+        files: ^(src/omnimarket/nodes/node_dev_tag_pin_mover_compute/(handlers/handler_dev_tag_pin_supersede\.py|models/.*)|tests/nodes/node_dev_tag_pin_mover_compute/test_pin_supersede_omn25728\.py|tests/ci/test_pin_supersede_wired_omn25728\.py)$
+        pass_filenames: false
+        stages: [pre-commit]
+
       # OMN-12856: Fail if any omnimarket source reads GH_PAT/GH_TOKEN/GITHUB_TOKEN
       # via os.environ/os.getenv. The canonical path after OMN-12856 is
       # contract_secret_ref + resolve_api_key. SYNC with ci.yml step
@@ -2777,7 +2787,7 @@ repos:
       # OMN-27154: no new lab machinery or lab host name in this public repository.
       # Judges what the working tree adds against origin/dev; no network. CI: ci.yml 'Lab boundary gate (OMN-27154)'.
       - id: lab-boundary
-        name: "Lab boundary: no lab host name or new lab-only node (SYNC ci.yml)"
+        name: "Lab boundary: no private value in added lines (SYNC ci.yml)"
         entry: uv run python -m omnimarket.nodes.node_public_boundary_check_compute --base-ref origin/dev
         language: system
         pass_filenames: false

@@ -3140,7 +3140,7 @@ dependencies = [
 
 [[package]]
 name = "omnimarket"
-version = "0.4.352"
+version = "0.4.353"
 source = { editable = "." }
 dependencies = [
     { name = "aiokafka" },

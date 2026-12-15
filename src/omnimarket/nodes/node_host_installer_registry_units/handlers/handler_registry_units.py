@@ -55,6 +55,9 @@ from omnimarket.nodes.node_host_installer_registry_units.handlers.node_schedule_
     default_overlay,
     run_node_schedule,
 )
+from omnimarket.nodes.node_host_installer_registry_units.handlers.serve_front_unit import (
+    run_serve_fronts,
+)
 from omnimarket.nodes.node_host_installer_registry_units.models.model_registry_units import (
     ModelCopiedUnitPayload,
     ModelRegistryUnitsRequest,
@@ -369,6 +372,10 @@ class HandlerRegistryUnits:
                         unit,
                         environment=self.environment(request, unit),
                         apply=self.apply,
+                    )
+                if unit.get("kind") == "tailnet_serve_fronts":
+                    return run_serve_fronts(
+                        request, unit, run=lambda command: self.run(list(command))
                     )
                 if unit.get("kind") == "node_schedule":
                     return run_node_schedule(
@@ -860,6 +867,9 @@ class HandlerRegistryUnits:
                 str(getattr(request, str(source["field"]), "")).strip()
                 or os.environ.get(str(source.get("env") or ""), "").strip()
                 or str(recorded.get(str(name)) or "")
+                or str(source.get("default") or "")
+                .replace("{home}", request.home)
+                .replace("{registry_root}", request.registry_root)
             )
             if value:
                 found[str(name)] = value

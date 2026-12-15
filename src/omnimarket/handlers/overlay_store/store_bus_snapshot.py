@@ -37,6 +37,11 @@ from typing import Any, cast
 
 from omnibase_core.types import JsonType
 
+from omnimarket.handlers.overlay_store.group_release import (
+    GroupDeleter,
+    release_quietly,
+)
+
 OpenBus = Callable[[], Any]
 
 
@@ -58,6 +63,7 @@ class BusSnapshotOverlayStore:
         catch_up_budget_s: float = 0.0,
         idle_stop_s: float = 0.0,
         max_window_s: float = 0.0,
+        group_deleter: GroupDeleter | None = None,
     ) -> None:
         self._open_bus = open_bus
         self._topic = topic
@@ -67,6 +73,7 @@ class BusSnapshotOverlayStore:
         self._catch_up_budget_s = catch_up_budget_s
         self._idle_stop_s = idle_stop_s
         self._max_window_s = max(max_window_s, window_s)
+        self._group_deleter = group_deleter
         self.delivered = 0
         self._newest: dict[str, dict[str, JsonType]] | None = None
         self.malformed = 0
@@ -149,16 +156,17 @@ class BusSnapshotOverlayStore:
                 if "auto_offset_reset" in inspect.signature(bus.subscribe).parameters
                 else {}
             )
+            group_id = self._group_id or f"{self._group_prefix}.{uuid.uuid4().hex}"
             stop = await subscribe(
-                self._topic,
-                on_message=on_message,
-                group_id=self._group_id or f"{self._group_prefix}.{uuid.uuid4().hex}",
-                **extra,
+                self._topic, on_message=on_message, group_id=group_id, **extra
             )
             try:
                 await self._wait(loop, lambda: last_delivery)
             finally:
                 await stop()
+                # A per-call group is deleted when the read ends (OMN-21996); a stable group is the reader's own.
+                if self._group_id is None:
+                    await release_quietly(self._group_deleter, bus, group_id)
         return newest
 
     async def _wait(
