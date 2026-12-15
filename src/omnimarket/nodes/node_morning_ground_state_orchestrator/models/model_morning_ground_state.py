@@ -88,6 +88,13 @@ class ModelMorningLabWorkTarget(BaseModel):
     only_host: str | None = Field(
         default=None, pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
     )
+    workspace_root: str | None = Field(
+        default=None,
+        description=(
+            "The workspace root holding the lane declaration the bus_lane is read from, "
+            "as ``onex lab-work run --omnibase-path``."
+        ),
+    )
     bus_lane: str | None = Field(
         default=None,
         pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$",

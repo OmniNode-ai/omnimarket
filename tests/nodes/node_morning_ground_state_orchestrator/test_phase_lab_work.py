@@ -340,7 +340,9 @@ class LaneBus:
         self.opened: list[str] = []
         self.closed = 0
 
-    def open(self, lane: str) -> contextlib.AbstractAsyncContextManager[object]:
+    def open(
+        self, lane: str, workspace_root: str | None = None
+    ) -> contextlib.AbstractAsyncContextManager[object]:
         self.opened.append(lane)
         owner = self
 
@@ -434,9 +436,12 @@ def test_a_runtime_bus_that_can_read_ungrouped_is_used_when_no_bus_lane_is_named
 
 @pytest.mark.unit
 def test_the_request_accepts_a_bus_lane_and_refuses_a_malformed_one() -> None:
-    assert request(BUS_TARGET).lab_work is not None
-    assert request(BUS_TARGET).lab_work.bus_lane == "dev"  # type: ignore[union-attr]
-    assert request(TARGET).lab_work.bus_lane is None  # type: ignore[union-attr]
+    with_lane = request(BUS_TARGET).lab_work
+    without_lane = request(TARGET).lab_work
+    assert with_lane is not None
+    assert without_lane is not None
+    assert with_lane.bus_lane == "dev"
+    assert without_lane.bus_lane is None
     with pytest.raises(ValueError, match="bus_lane"):
         request(
             {"labWork": {**cast(dict, BUS_TARGET["labWork"]), "bus_lane": "not a lane"}}
