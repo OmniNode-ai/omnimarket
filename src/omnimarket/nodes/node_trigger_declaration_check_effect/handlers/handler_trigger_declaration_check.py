@@ -2,12 +2,14 @@
 # SPDX-License-Identifier: MIT
 """``handle(ModelTriggerCheckRequest) -> ModelTriggerCheckResult``: does anything run each node?
 
-A node needs a trigger when its contract sets ``runtime_dispatch.external_trigger`` or subscribes to no topic: the
-event bus never starts it. Such a node declares what does, in one of:
+A node needs a trigger when its contract sets ``runtime_dispatch.external_trigger``, subscribes to no topic, or
+subscribes to command topics only with no runtime tick and no schedule: the event bus never starts it, or starts it
+only when something publishes its command. Such a node declares what does, in one of:
 
 * a subscription to the platform runtime tick together with a ``schedule`` (top level or under ``config``);
 * a top-level ``schedule`` block;
 * ``runtime_dispatch.host_unit``: a unit of the host installer registry that has a schedule and runs a module of the node;
+* a top-level ``smoke_request`` cell that validates (its principal is a ``settings:`` reference);
 * ``runtime_dispatch.on_demand``: the command that runs it and the owner who answers for it;
 * ``runtime_dispatch.callers``: files of the repository that exist and name the node (the node's own directory and
   the tests are no caller).
@@ -28,6 +30,10 @@ from omnimarket.models.model_node_trigger import (
     INSTALLER_REGISTRY_NODE,
     ModelRuntimeDispatchTriggers,
 )
+from omnimarket.models.model_smoke_request import (
+    SmokeRequestError,
+    parse_contract_smoke_request,
+)
 from omnimarket.nodes.node_trigger_declaration_check_effect.models import (
     EnumTriggerFindingReason,
     ModelTriggerCheckRequest,
@@ -38,6 +44,7 @@ from omnimarket.nodes.node_trigger_declaration_check_effect.models import (
 NODES_DIR = "src/omnimarket/nodes"
 CONTRACT_FILE = "contract.yaml"
 TICK_TOPIC_MARK = "runtime-tick"
+COMMAND_TOPIC_MARK = ".cmd."
 _TESTS_DIR = "tests"
 
 
@@ -57,6 +64,11 @@ def _has_schedule(contract: Mapping[str, Any]) -> bool:
 def _subscribes_to_tick(subscribe: object) -> bool:
     topics = subscribe if isinstance(subscribe, list) else []
     return any(TICK_TOPIC_MARK in str(topic) for topic in topics)
+
+
+def _command_topics_only(subscribe: object) -> bool:
+    topics = subscribe if isinstance(subscribe, list) else []
+    return bool(topics) and all(COMMAND_TOPIC_MARK in str(topic) for topic in topics)
 
 
 def _caller_problem(root: Path, node: str, path: str) -> str | None:
@@ -147,7 +159,15 @@ class HandlerTriggerDeclarationCheck:
     def _needs_trigger(contract: Mapping[str, Any]) -> bool:
         dispatch = _mapping(contract.get("runtime_dispatch"))
         subscribe = _mapping(contract.get("event_bus")).get("subscribe_topics")
-        return bool(dispatch.get("external_trigger")) or not subscribe
+        return (
+            bool(dispatch.get("external_trigger"))
+            or not subscribe
+            or (
+                _command_topics_only(subscribe)
+                and not _subscribes_to_tick(subscribe)
+                and not _has_schedule(contract)
+            )
+        )
 
     def _judge(
         self,
@@ -177,6 +197,11 @@ class HandlerTriggerDeclarationCheck:
                 f"runtime_dispatch declares a trigger with an invalid field: {fields}",
             )
         problems: list[str] = []
+        try:
+            if parse_contract_smoke_request(contract) is not None:
+                return None
+        except SmokeRequestError as exc:
+            problems.append(f"{exc} ({', '.join(exc.fields)})")
         if triggers.on_demand is not None:
             return None
         if triggers.host_unit is not None:
@@ -205,5 +230,5 @@ class HandlerTriggerDeclarationCheck:
             node,
             contract_path,
             EnumTriggerFindingReason.NO_TRIGGER_DECLARED,
-            "no runtime-tick subscription with a schedule, schedule block, host_unit, on_demand or callers",
+            "no runtime-tick subscription with a schedule, schedule block, smoke_request, host_unit, on_demand or callers",
         )
