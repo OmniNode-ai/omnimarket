@@ -261,3 +261,21 @@ def test_command_line_prints_the_result_and_refuses_a_bad_request(
     assert printed == _handle(request)
     assert main(stdin=io.StringIO("{}"), stdout=io.StringIO()) == 78
     assert "REFUSED" in capsys.readouterr().err
+
+
+def test_contract_declares_the_judged_terminal_event_and_no_bus_topic() -> None:
+    from pathlib import Path
+
+    import yaml
+
+    import omnimarket.nodes.node_closer_orphan_claim_compute as node_pkg
+
+    contract = yaml.safe_load(
+        (Path(node_pkg.__file__).parent / "contract.yaml").read_text()
+    )
+    assert (
+        contract["terminal_event"]
+        == "onex.evt.omnimarket.closer-orphan-claim-judged.v1"
+    )
+    assert contract["event_bus"]["publish_topics"] == []
+    assert contract["event_bus"]["subscribe_topics"] == []
