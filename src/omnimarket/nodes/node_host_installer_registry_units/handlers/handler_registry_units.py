@@ -977,6 +977,11 @@ class HandlerRegistryUnits:
                 f"{unit['label']} declares kill_mode {unit['kill_mode']!r}; "
                 "launchd units do not support a kill mode, keep every process in the job's own care"
             )
+        if unit.get("exec_condition_active_unit"):
+            raise ValueError(
+                f"{unit['label']} declares exec_condition_active_unit {unit['exec_condition_active_unit']!r}; "
+                "launchd units do not support an exec condition, declare it on a systemd unit"
+            )
         if unit.get("service_type"):
             raise ValueError(
                 f"{unit['label']} declares service_type {unit['service_type']!r}; "
@@ -1304,6 +1309,26 @@ class HandlerRegistryUnits:
         return f"\nKillMode={declared}"
 
     @staticmethod
+    def exec_condition(unit: dict[str, Any]) -> str:
+        """The ExecCondition line of a systemd unit that declares ``exec_condition_active_unit``, else nothing.
+
+        The service runs a pass only while that user unit is active, so a tick that reads another unit's output
+        runs only on the host where that unit runs; a non-zero answer skips the pass without a failed mark
+        (exit 1 to 254 is a skipped start, 255 and above a failure).
+        """
+        declared = unit.get("exec_condition_active_unit")
+        if declared is None:
+            return ""
+        if not isinstance(declared, str) or not re.fullmatch(
+            r"[A-Za-z0-9_.@:-]+\.service", declared
+        ):
+            raise ValueError(
+                f"{unit['label']} declares exec_condition_active_unit {declared!r}; "
+                "it must name a .service unit"
+            )
+        return f"\nExecCondition=/usr/bin/systemctl --user -q is-active {declared}"
+
+    @staticmethod
     def cpu_quota(unit: dict[str, Any]) -> str:
         """The CPUQuota line of a systemd unit that declares ``cpu_quota_percent``, else nothing.
 
@@ -1393,7 +1418,8 @@ class HandlerRegistryUnits:
         )
         service = service.replace("__STORE_READER__", self.store_reader(request, unit))
         service = service.replace(
-            "__KILL_MODE__", self.kill_mode(unit) + self.cpu_quota(unit)
+            "__KILL_MODE__",
+            self.kill_mode(unit) + self.cpu_quota(unit) + self.exec_condition(unit),
         )
         service = service.replace("__SERVICE_TYPE__", self.service_type_lines(unit))
         service = service.replace(
