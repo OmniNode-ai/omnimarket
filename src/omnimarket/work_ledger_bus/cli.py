@@ -191,11 +191,11 @@ def serve_command(
             # OMN-21622: the overlay's machine rows are writers too, followed while serving,
             # so a newly declared machine never needs this unit rendered again.
             writers = await follow_overlay_writers(host, handler, writer_principal)
-            await host.start()
             # OMN-19609 (RULING 2026-12-05T21:56:28Z): the settings store's work_ledger_serve_mode says
-            # whether accepted rows land on the file or the database alone; the serve follows it.
+            # whether accepted rows land on the file or the database alone; the serve follows it, from before its first command.
             mode = ServeModeFollower(handler, ledger_name=ledger.name, ledger=ledger)
             mode.start()
+            await host.start()
             # OMN-20275: retake the subscriptions when the broker drops the group; degraded and alarmed.
             watch = ConsumeWatch(
                 host,
