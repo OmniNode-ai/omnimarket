@@ -2,6 +2,14 @@
 # SPDX-License-Identifier: MIT
 """Models of the landing pass workflow."""
 
+from omnimarket.nodes.node_landing_temporal_workflow.models.model_landing_shadow import (
+    ModelLandingShadowPlan,
+    ModelLandingShadowReport,
+    ModelLandingShadowStepInput,
+    ModelLandingShadowTickAnswer,
+    ModelLandingShadowTickRequest,
+    build_report,
+)
 from omnimarket.nodes.node_landing_temporal_workflow.models.model_landing_temporal import (
     EnumLandingPassActOutcome,
     ModelLandingPassActAnswer,
@@ -28,4 +36,10 @@ __all__: list[str] = [
     "ModelLandingPassStart",
     "ModelLandingPassStepInput",
     "ModelLandingPassSteps",
+    "ModelLandingShadowPlan",
+    "ModelLandingShadowReport",
+    "ModelLandingShadowStepInput",
+    "ModelLandingShadowTickAnswer",
+    "ModelLandingShadowTickRequest",
+    "build_report",
 ]
