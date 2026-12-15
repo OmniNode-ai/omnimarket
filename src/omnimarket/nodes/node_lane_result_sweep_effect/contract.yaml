@@ -19,7 +19,9 @@ description: >
   Classifies every lane receipt by the error rule table and holds it to the one-hour rule. A
   handed-off TERMINAL whose result was blocked is classified blocked, never done. A class row that
   stands an hour without an action row or a valid park (a citation and an unexpired review_by)
-  fails the reading, and a park past its review_by reads NOT WORKING.
+  fails the reading, and a park past its review_by reads NOT WORKING. The close verb writes one TERMINAL
+  for each finished lane (receipt status done or failed, exit code set) that has an open CLAIM and no
+  TERMINAL, with closed-by=lane-result-sweep and a delegation reason from the ledger's closed list (OMN-27494).
 
 handler:
   module: omnimarket.nodes.node_lane_result_sweep_effect.handlers.handler_lane_result_sweep

@@ -47,3 +47,16 @@ dod_evidence:
       - check_type: "command"
         check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-27494 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_remote_lane_close_compute/test_not_attempted_reason_omn27494.py -q --no-cov -p no:randomly"
         cwd: "."
+  - id: "dod-omn27494-sweep-closes-refused-terminal-lane"
+    description: >-
+      A recorded receipt (done, exit 0) with its CLAIM and a refused runner TERMINAL gets one TERMINAL with closes-CLAIM,
+      outcome from the receipt, closed-by=lane-result-sweep and a not-attempted reason; a lane already closed by any
+      later TERMINAL is left alone; dry mode writes nothing. The test file does not exist at the merge base. A step
+      toward AC1, which stays undelivered.
+    source: "manual"
+    execution_scope: "hosted_and_local"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lane_result_sweep_effect/test_lane_terminal_close.py -q --no-cov"
+        cwd: "."
