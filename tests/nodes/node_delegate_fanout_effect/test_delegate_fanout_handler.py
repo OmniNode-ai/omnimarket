@@ -37,7 +37,7 @@ from omnimarket.nodes.node_delegate_fanout_effect.models.model_fanout_request im
 # ``onex delegate --json`` prints a ``ModelSkillResult`` whose ``skill_name`` is the node name
 # (omnibase_infra ``cli/receipt_mode.py``, ``DELEGATE_NODE_NAME`` in ``cli/cli_delegate.py``); only the
 # hard-timeout envelope says ``delegate``.
-NODE = "node_delegate_skill_orchestrator"
+DELEGATE_NODE = "node_delegate_skill_orchestrator"
 RUN = "5d0b1a2e-3c4f-4a6b-8c7d-9e0f1a2b3c4d"
 CORRELATION = "7a1c2d3e-4f50-4a61-8b72-93a4b5c6d7e8"
 OTHER_RUN = "11111111-2222-4333-8444-555555555555"
@@ -46,8 +46,8 @@ OTHER_RUN = "11111111-2222-4333-8444-555555555555"
 def write_envelope(root: Path, run_id: object = RUN, **extra: object) -> None:
     """The line ``onex delegate --json`` prints last: a runtime warning line, then the envelope."""
     envelope = {
-        "skill_name": NODE,
-        "node_name": NODE,
+        "skill_name": DELEGATE_NODE,
+        "node_name": DELEGATE_NODE,
         "run_id": run_id,
         "status": "success",
         "exit_code": 0,
@@ -379,7 +379,7 @@ def test_real_subprocess_terminal_is_receipt_fact_regardless_of_exit_code(
         f'cp {shlex.quote(str(receipt))} "$root/runs/{RUN}/receipt.json"\n'
         f"echo called >> {shlex.quote(str(calls))}\n"
         'echo "CLI output is not the terminal verdict"\n'
-        f'echo \'{{"skill_name": "{NODE}", "run_id": "{RUN}", "correlation_id": "c-receipt", "status": "success"}}\'\n'
+        f'echo \'{{"skill_name": "{DELEGATE_NODE}", "run_id": "{RUN}", "correlation_id": "c-receipt", "status": "success"}}\'\n'
         f"exit {exit_code}\n"
     )
     monkeypatch.setenv("OMNI_HOME", str(tmp_path / "registry"))
@@ -562,7 +562,7 @@ def fake_delegate(registry: Path) -> None:
         f'"status": "completed"}}\' > "$root/runs/{RUN}/receipt.json"\n'
         'if [ "$json" = yes ]; then\n'
         '  echo "runtime warning: a harmless line"\n'
-        f'  echo \'{{"skill_name": "{NODE}", "run_id": "{RUN}", "correlation_id": "{CORRELATION}", '
+        f'  echo \'{{"skill_name": "{DELEGATE_NODE}", "run_id": "{RUN}", "correlation_id": "{CORRELATION}", '
         '"status": "completed"}\'\n'
         "else\n"
         '  echo "the model answer"\n'
@@ -618,7 +618,7 @@ def test_json_a_recorded_real_success_envelope_is_accepted(tmp_path: Path) -> No
     dispatched_envelope_carrier_receipt.json``, a recorded dispatched run (already redacted; one package
     ``commit`` hash is nulled because secret scanners flag it): the exact line the CLI printed."""
     recorded = json.loads((FIXTURES / "dispatched_success.json").read_text())
-    assert recorded["skill_name"] == NODE
+    assert recorded["skill_name"] == DELEGATE_NODE
     run_id, correlation = recorded["run_id"], recorded["correlation_id"]
     (tmp_path / "stdout.txt").write_text(
         "runtime warning: a harmless line\n" + json.dumps(recorded) + "\n"
