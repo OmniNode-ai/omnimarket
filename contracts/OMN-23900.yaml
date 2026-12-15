@@ -5,6 +5,7 @@ summary: The lane guard program that bounds a lab lane's command exists as a plu
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+delivers: [AC1]
 requirements:
 - id: req-omn23900-one-guard
   statement: One guard program, omnimarket's, that the plugin ships; the plugin copy is deleted.
