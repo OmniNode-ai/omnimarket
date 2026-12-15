@@ -56,3 +56,12 @@ dod_evidence:
   - check_type: command
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-23900 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lane_guard_unit_effect -q --no-cov -n 0 -p no:randomly -k "parity or end_record"
     cwd: .
+- id: dod-omn23900-tui-timing-by-order
+  description: The onex TUI tab-timing test no longer fails on a loaded runner. It asserts the order of events, with the background refresh held by a test double, instead of a one-second wall-clock bound; the product promise is unchanged. The seconds are a lab benchmark that pytest does not collect.
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_onex_tui_timing_omn26611.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
