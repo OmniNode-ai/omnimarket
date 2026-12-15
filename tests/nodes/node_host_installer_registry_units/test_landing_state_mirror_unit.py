@@ -110,6 +110,7 @@ def test_an_install_with_no_lab_copy_is_refused(
             mode="install",
             project_path=str(branch),
             expected_revision=revision,
+            landing_state_source="",
         )
     )
     assert result.status != "success"
