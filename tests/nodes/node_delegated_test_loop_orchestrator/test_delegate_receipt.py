@@ -20,11 +20,15 @@ from pathlib import Path
 import pytest
 
 from omnimarket.delegated_test_loop.loop_ports import (
+    IN_PROCESS_DELEGATE_FLAGS,
     DelegatedTestLoopPorts,
     deployed_lane_delegate_flags,
 )
 from omnimarket.nodes.node_delegated_test_loop_orchestrator import ModelPrompt
-from omnimarket.nodes.node_push_validation_effect import ModelFocusedTestRunRequest
+from omnimarket.nodes.node_push_validation_effect import (
+    ModelFocusedTestRunReceipt,
+    ModelFocusedTestRunRequest,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -124,8 +128,12 @@ def _fake_delegate(
     return run
 
 
-def _ports(state_root: Path, runner: Runner, **kw: object) -> DelegatedTestLoopPorts:
-    def never(_request: ModelFocusedTestRunRequest) -> object:
+def _ports(
+    state_root: Path,
+    runner: Runner,
+    delegate_flags: tuple[str, ...] = IN_PROCESS_DELEGATE_FLAGS,
+) -> DelegatedTestLoopPorts:
+    def never(_request: ModelFocusedTestRunRequest) -> ModelFocusedTestRunReceipt:
         raise AssertionError("no focused run in a delegate test")
 
     return DelegatedTestLoopPorts(
@@ -133,17 +141,17 @@ def _ports(state_root: Path, runner: Runner, **kw: object) -> DelegatedTestLoopP
         state_root=state_root,
         source_clone=state_root,
         test_path=_TEST_PATH,
-        run_focused=never,  # type: ignore[arg-type]
+        run_focused=never,
+        delegate_flags=delegate_flags,
         run_delegate=runner,
-        **kw,  # type: ignore[arg-type]
     )
 
 
 def test_every_delegate_argv_asks_for_json(tmp_path: Path) -> None:
-    for flags in (None, deployed_lane_delegate_flags("dev")):
+    for flags in (IN_PROCESS_DELEGATE_FLAGS, deployed_lane_delegate_flags("dev")):
         calls: list[list[str]] = []
-        extra = {} if flags is None else {"delegate_flags": flags}
-        _ports(tmp_path, _fake_delegate(tmp_path, calls), **extra).delegate(_PROMPT, 1)
+        runner = _fake_delegate(tmp_path, calls)
+        _ports(tmp_path, runner, flags).delegate(_PROMPT, 1)
         assert "--json" in calls[0]
         assert calls[0][:2] == ["/bin/onex", "delegate"]
 
