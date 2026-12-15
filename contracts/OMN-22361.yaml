@@ -101,3 +101,12 @@ dod_evidence:
   - check_type: command
     check_value: uv run onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane lab-snapshot-job-22361 -- uv run --frozen pytest tests/nodes/node_linear_snapshot_effect/test_snapshot_tick_exit.py tests/unit/nodes/test_linear_snapshot_store_env_omn22361.py -q --no-cov
     cwd: .
+- id: dod-omn22361-snapshot-tick-tests
+  description: The snapshot tick exits non-zero unless today's linear-<date>.json exists and holds issues, and the linear-snapshot-systemd host unit starts through the host store reader with the store folder taken from a request setting. Runs on the hosted runner; the tick reads the AC2 JSON and refuses a file with no issues.
+  source: manual
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_linear_snapshot_effect/test_snapshot_tick_exit.py tests/unit/nodes/test_linear_snapshot_store_env_omn22361.py -q --no-cov --tb=line
+    cwd: ${OMNI_HOME}/omnimarket
