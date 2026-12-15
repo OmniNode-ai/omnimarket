@@ -436,7 +436,8 @@ def test_an_unset_ledger_interpreter_leaves_the_clone_alone(
     staged_case.refuse_for(handler, 3 * AGE)
     (outcome,) = handler.tick()
     assert outcome.status is EnumDirtyConvergeStatus.SKIPPED
-    assert "ONEX_LEDGER_BUS_APPEND_COMMAND is not set" in outcome.reason
+    assert "no ledger reader interpreter" in outcome.reason
+    assert "ONEX_LEDGER_BUS_APPEND_COMMAND are not set" in outcome.reason
 
 
 def test_a_clone_a_process_works_inside_is_left_alone(staged_case: Planted) -> None:
