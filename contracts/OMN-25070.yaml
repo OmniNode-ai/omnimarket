@@ -228,6 +228,10 @@ context:
       - label: AC34
         criterion_hash: cc49a5b5f0580a25a06fc0c64b692baf57d8df21da9d44c90c5be1fcbfd91df3
         proposed_by: claude-a96f41d7
+    dod-omn25070-ac42-retirement:
+      - label: AC34
+        criterion_hash: cc49a5b5f0580a25a06fc0c64b692baf57d8df21da9d44c90c5be1fcbfd91df3
+        proposed_by: claude-a96f41d7
     dod-omn25070-ac35-recording:
       - label: AC35
         criterion_hash: 76e9051d7187fbd948c66eca25c88119d6dcce663441324c8bea5eae0cf2b2f8
@@ -572,6 +576,15 @@ dod_evidence:
         cwd: ${OMNI_HOME}/omnimarket
       - check_type: test_passes
         check_value: uv run --frozen pytest -q --no-cov tests/e2e/test_setup_packaged_journey.py -k "test_ac3_"
+        cwd: ${OMNI_HOME}/omnimarket
+  - id: dod-omn25070-ac42-retirement
+    description: The contract retires its AC42 claim, which the live ticket does not carry, and keeps AC34 pinned to
+      its live text. The check runs the AC34 pin test, a file new on this branch, so it fails at the merge base.
+    source: manual
+    binds_ac: [AC34]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest -q --no-cov tests/ci/test_omn25070_ac34_pin.py
         cwd: ${OMNI_HOME}/omnimarket
     supersedes_ac_binding:
       - item: dod-omn25070-prrp-snapshot-store
