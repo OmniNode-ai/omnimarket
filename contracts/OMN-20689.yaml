@@ -38,9 +38,8 @@ dod_evidence:
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-20689 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest src/omnimarket/nodes/node_host_drift_plugin_revision_compute/tests src/omnimarket/nodes/node_host_drift_plugin_rules_effect/tests src/omnimarket/nodes/node_host_drift_plugin_revision_orchestrator/tests src/omnimarket/nodes/node_host_drift_plugin_sync_effect/tests -q --no-cov
     cwd: .
 - id: dod-omn20689-tick-verdict
-  description: Runs the tick verdict node's handler tests and its CLI seam fired against fake agents. A fake agent that exits 0 with no result file ends result_invalid exit 65, a result file with a failed header ends failed exit 70, and a stale snapshot receipt line ends degraded exit 70; a workflow absent from the reader table refuses with exit 78; every workflow the plist templates render resolves to a reader row. This pull request's own check, binding no acceptance criterion of the ticket, so only the local Done gate runs it.
+  description: Runs the tick verdict node's handler tests and its CLI seam fired against fake agents. A fake agent that exits 0 with no result file ends result_invalid exit 65, a result file with a failed header ends failed exit 70, and a stale snapshot receipt line ends degraded exit 70; a workflow absent from the reader table refuses with exit 78; every workflow the plist templates render resolves to a reader row. This pull request's own check, binding no acceptance criterion of the ticket; the tests need no lab service, so the hosted verifier runs it.
   source: manual
-  execution_scope: local_done_gate
   checks:
   - check_type: command
     check_value: uv run --frozen pytest tests/nodes/node_morning_tick_verdict_compute tests/nodes/node_morning_tick_verdict_effect -q --no-cov -p no:randomly
