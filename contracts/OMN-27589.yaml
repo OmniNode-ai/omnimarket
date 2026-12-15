@@ -23,7 +23,7 @@ dod_evidence:
       24 h and tags absent from the registry) and the scheduled node's golden and error chains (roll, failed check, rollback,
       unreadable registry, refused roll, unbound ports). Both test directories fail at the merge base, where neither node exists.
     source: "manual"
-    execution_scope: "local_done_gate"
+    execution_scope: "hosted_and_local"
     checks:
       - check_type: "command"
         check_value: "uv run --frozen pytest tests/nodes/node_lab_rollout_decision_compute tests/nodes/node_lab_rollout_scheduled_effect -q --no-cov -p no:randomly"
