@@ -255,7 +255,10 @@ class TestListTestRemove:
         _run(["add", "openai"], stdin=f"{_OPENAI_KEY}\n")
         result = _run(["list"])
 
-        lines = result.output.splitlines()
+        # The list's own stdout: a daemon thread another test left behind (the pool
+        # snapshot's step reader) can write its trace line to the stderr this runner
+        # captures, and result.output interleaves both streams.
+        lines = result.stdout.splitlines()
         # OMN-23413: the TUI's /config order, then the CLI-only providers; one
         # Local Model row and no Ollama row of its own.
         assert lines == [
