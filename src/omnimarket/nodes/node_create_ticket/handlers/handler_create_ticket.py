@@ -65,6 +65,7 @@ from omnimarket.handlers.handler_lane_intake import (
 )
 from omnimarket.handlers.handler_lane_write_identity import (
     ModelLaneWriteIdentity,
+    admitted_assignees,
     assert_linear_principal_is_actor,
 )
 from omnimarket.handlers.ticket_guard_locator import (
@@ -906,6 +907,8 @@ class HandlerCreateTicket:
         assignee = str(getattr(issue, "assignee", "") or "").strip()
         principal = request.requesting_principal.strip()
         if not assignee or assignee == principal:
+            return None
+        if assignee.casefold() in admitted_assignees():
             return None
         return ModelCreateTicketResult(
             status="refused",

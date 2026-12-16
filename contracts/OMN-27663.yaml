@@ -76,3 +76,11 @@ dod_evidence:
         check_value: |-
           bash -o pipefail -c 'gh api "repos/OmniNode-ai/omnimarket/contents/src/omnimarket/models/model_ticket_io.py?ref=$(git rev-parse HEAD)" --jq .content | base64 -d | grep -F "requesting_principal: str" > /dev/null'
         cwd: "."
+  - id: "dod-omn27663-assignee-admitted-set"
+    description: "Binds AC2: the admitted-assignee set tests pass at the head; a ticket whose assignee is in the set is admitted without a requesting principal, and one outside it stays refused."
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_create_ticket/test_compact_result.py -k assignee_admitted_set -q -n 0 --no-cov -p no:cacheprovider"
+        cwd: "."
