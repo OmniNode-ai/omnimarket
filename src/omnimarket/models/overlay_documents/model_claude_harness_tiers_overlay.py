@@ -3,8 +3,10 @@
 """Model the settings store validates the Claude harness tier settings through (OMN-26219).
 
 One row per Claude harness tier (the tier's backend id): the credentials the tier runs on, in the order it tries
-them, and the effort it runs at. A credential is the subscription login or the API key held in the secret store
-under the name the delegation_adapters agent entry declares in ``secret_env``; no key and no key name lives here.
+them, and the effort it runs at. A credential is the subscription login, the API key held in the secret store
+under the name the delegation_adapters agent entry declares in ``secret_env``, or (OMN-27099) ``pool``: every Claude
+Code login the secret store holds in its pool folder, each read by reference at run time and tried in turn. No key,
+key name or login label lives here.
 No tier has a default: a tier with no row is refused by the harness, by the name of the row.
 """
 
@@ -14,7 +16,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-ClaudeCredential = Literal["subscription", "api_key"]
+ClaudeCredential = Literal["subscription", "api_key", "pool"]
 
 
 class ModelClaudeHarnessTier(BaseModel):

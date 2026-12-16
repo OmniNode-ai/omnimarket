@@ -79,6 +79,8 @@ lab_fill_temporal:
     OMNIBASE_PATH: "{registry_root}"
     PATH: "{registry_root}/omnibase_infra/scripts:/usr/local/bin:/usr/bin:/bin"
     ONEX_LEDGER_BUS_READ_COMMAND: "{registry_root}/.onex-dispatch-venv/bin/python -m omnibase_core.cli.cli_commands ledger query --stdin"
+    # The append command of a line that ends refused (a STATUS row, state=queue-refused); the host name is the worker unit's own.
+    ONEX_LEDGER_BUS_APPEND_COMMAND: "{registry_root}/omnimarket/.venv/bin/python -m omnimarket.work_ledger_bus.cli append --bus-lane dev --omnibase-path {registry_root}"
     ONEX_CLI_SHOW_ALL_COMMANDS: "1"
     ONEX_STATE_DIR: "{registry_root}/.onex_state"
     # The overlay roots of the host's lab-fill tick unit (the schedule verb's --overlay-roots): the worker unit sets none for this overlay.
@@ -96,9 +98,16 @@ lane_queue:
   # Longer than one launch step, which starts the last of its lines well inside it.
   lease_ttl_seconds: 600
   bounds:
-    max_per_tick: 6
-    max_parallel: 3
+    # No count of lines a run takes: the plan leases up to the ceiling's room and the launch step places until the run's own
+    # deadline (the schedule's execution timeout from its scheduled start, less place_timeout_seconds), a refused line freeing its
+    # worker for the next. 2026-12-15 the fixed 6 left 31 of 40 lanes unused and placed 3.2 per run (55 of 102 leased lines).
+    # Placements at 3 parallel took 90 to 128 s with no growth across a wave and no host refused one (0 of 102 exit 75).
+    # 2026-12-16 02:00Z to 03:00Z (OMN-24927): at 6 parallel a wave took 72 to 128 s, the plan step ended 150 to 192 s into the run and the
+    # cutoff is 320 s, so one wave started and a run placed 5 to 12 of the 14 to 25 lines it leased. 12 workers start ten lines or more.
+    max_parallel: 12
     max_attempts: 4
+    # A run that placed under this share of min(room, pending) names its cause in the launch answer and on stderr.
+    shortfall_percent: 25
     settle_seconds: 900
     claim_grace_seconds: 900
     claim_lookback_seconds: 10800
@@ -129,6 +138,13 @@ lane_queue:
     clone_refs: [origin/dev, origin/main]
     clone_log_limit: 5000
     git_timeout_seconds: 20
+  # The append command of a line that ends refused: the step environment's command_env, the host's name (the unit's own, else the
+  # machine's), and the lane the append is made as. The STATUS row names the line, never this lane.
+  ledger_append:
+    command_env: ONEX_LEDGER_BUS_APPEND_COMMAND
+    host_env: ONEX_HOST_NAME
+    lane: lane-queue-fill
+    timeout_seconds: 60
   # The host's own secret-store identity; a secret value is read by reference and reaches only the runner's process.
   identity_env_file: "{home}/.omnibase/.env"
   identity_env: [INFISICAL_ADDR, INFISICAL_CLIENT_ID, INFISICAL_CLIENT_SECRET, INFISICAL_PROJECT_ID, INFISICAL_ENVIRONMENT_SLUG]

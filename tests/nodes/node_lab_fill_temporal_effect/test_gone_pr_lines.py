@@ -38,7 +38,7 @@ pytestmark = pytest.mark.unit
 
 T0 = datetime(2026, 12, 15, 21, 10, tzinfo=UTC)
 BOUNDS = lane_queue.ModelLaneQueueBounds(
-    max_per_tick=6,
+    shortfall_percent=25,
     max_parallel=2,
     max_attempts=4,
     settle_seconds=900,
