@@ -264,9 +264,12 @@ response_shape_directives:
   conversational:
     # One or two words ("go ahead", "ok", "thanks!").
     - '^\s*\S+(?:\s+\S+)?\s*$'
-    # One short line ending in a question mark that names no cause, document
-    # or decision ("What is 2+2?", "Is Paris in France?").
-    - '^(?![^\n]*\b(?:why|how come|caus\w*|reasons?|draft|write|reply|respond|summar\w*|report|approv\w*|consent\w*|authori[sz]\w*|decid\w*|decision\w*|recommend\w*|should)\b)\s*[^\n]{1,80}\?\s*$'
+    # One line of at most twelve words ending in a question mark that asks
+    # for none of what a class rule judges: a cause or reason, reasoning,
+    # tradeoffs or a comparison, steps or a proof, sources, a document or a
+    # decision ("What is 2+2?", "Is Paris in France?"). "What are the tradeoffs
+    # of MVCC versus locking?" is not plain and keeps its class rubric.
+    - '^(?![^\n]*\b(?:why|how (?!many\b|much\b|old\b|long\b|far\b|big\b)\w+|caus\w*|reason\w*|trade-?offs?|pros|cons|risks?|justif\w*|explain\w*|compar\w*|versus|vs|weigh\w*|argu\w*|evaluat\w*|assess\w*|analy[sz]\w*|steps?|prove|proof|deriv\w*|cit(?:e|es|ed|ing|ations?)|sources?|references?|evidence|research|investigat\w*|survey|draft|write|reply|respond|summar\w*|report|approv\w*|consent\w*|authori[sz]\w*|decid\w*|decision\w*|recommend\w*|should)\b)\s*\S+(?:[ \t]+\S+){0,11}\?\s*$'
 
 # Applied when a task class declares no shape_overrides entry of its own for the
 # resolved shape. `short_form_adequacy` is the adequacy authority here: it keeps
