@@ -742,3 +742,32 @@ def test_a_crash_from_before_the_last_send_does_not_spend_the_re_send(
     plan, store = _plan_after(tmp_path, capsys, rows, restarts=1)
     assert (plan.take, plan.gave_up) == (("q-b", "q-c", "q-d"), ())
     assert _state(store) == "done"
+
+
+_EXIT70_OUTPUT = (
+    "REMOTE-LANE-PR-HEAD-UNREADABLE watcher state is absent on this host\n"
+    "FAILED remote-lane lane=q-a host=host-a status=pr-head-unreadable exit=70 duration_s=1.2\n"
+    "NOT-PLACED lane=q-a host=host-a exit=70: the runner did not start the lane; place it again"
+)
+
+
+def test_a_not_placed_exit_70_carries_the_runner_s_own_cause() -> None:
+    verdict = judge("b", "-", 70, _EXIT70_OUTPUT, attempts=0, max_attempts=3)
+    assert "pr-head-unreadable" in verdict.reason
+    assert "REMOTE-LANE-PR-HEAD-UNREADABLE" in verdict.reason
+    assert "NOT-PLACED" in verdict.reason
+    final = judge("b", "-", 70, _EXIT70_OUTPUT, attempts=2, max_attempts=3)
+    assert final.action == "refuse"
+    assert "pr-head-unreadable" in final.reason
+
+
+def test_a_not_placed_exit_70_for_an_unresolved_repo_names_it() -> None:
+    output = (
+        "cannot resolve OmniNode-ai/omnimarket default branch\n"
+        "FAILED remote-lane lane=q-a host=host-a status=repo-unresolved exit=70 duration_s=0.4\n"
+        "NOT-PLACED lane=q-a host=host-a exit=70: the runner did not start the lane; place it again"
+    )
+    assert (
+        "repo-unresolved"
+        in judge("b", "-", 70, output, attempts=2, max_attempts=3).reason
+    )
