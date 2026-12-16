@@ -49,6 +49,8 @@ _ENVIRONMENT_KEY: Final[str] = "environment"
 _SESSIONS_KEY: Final[str] = "sessions"
 _ACCESS_REF_KEY: Final[str] = "access_ref"
 _REFRESH_REF_KEY: Final[str] = "refresh_ref"
+#: OMN-27629 AC15: environments whose short sign-in the realm refused after a break.
+_ENDED_KEY: Final[str] = "ended_after_break"
 
 
 def _sign_in_again(environment: str) -> str:
@@ -193,8 +195,32 @@ class StoreSignInSession:
             _REFRESH_REF_KEY: _refresh_ref(environment),
         }
         block[_SESSIONS_KEY] = sessions
+        ended = block.get(_ENDED_KEY)
+        if isinstance(ended, list) and environment in ended:
+            # A new sign-in: the one that ended is no longer the news (OMN-27629 AC15).
+            block[_ENDED_KEY] = [name for name in ended if name != environment]
         document[_BLOCK] = block
         self._write_config(document)
+
+    def note_ended(self, environment: str) -> None:
+        """Note that ``environment``'s short sign-in ended after a break, for the onex TUI to say why."""
+        document = self._config_document()
+        block = self._block(document)
+        ended = block.get(_ENDED_KEY)
+        ended = (
+            [name for name in ended if isinstance(name, str)]
+            if isinstance(ended, list)
+            else []
+        )
+        if environment not in ended:
+            block[_ENDED_KEY] = [*ended, environment]
+            document[_BLOCK] = block
+            self._write_config(document)
+
+    def ended(self, environment: str) -> bool:
+        """Whether ``environment``'s short sign-in ended after a break and nobody has signed in since."""
+        ended = self._block().get(_ENDED_KEY)
+        return isinstance(ended, list) and environment in ended
 
     def clear(self, environment: str) -> None:
         """Remove the tokens first, then the entry naming them."""

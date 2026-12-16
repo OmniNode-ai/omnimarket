@@ -1058,6 +1058,8 @@ words:
   cloud_unknown_environment: "onex can't tell which cloud to use. Quit onex and start it again."
   # Cloud needs the onex sign-in and a cloud key (YES OMN27629-CLOUD-SIGNIN-EDGES).
   cloud_sign_in_first: "Cloud needs you to sign in to {where} first: type /login, then press shift+tab again."
+  # OMN-27629 AC15: a short sign-in that ended after a break.
+  cloud_sign_in_ended: "Your sign-in ended after a break. Type /login, then choose Stay signed in so it doesn't happen again."
   cloud_not_set_up: "{where} needs a cloud key: choose Set up cloud in /settings and paste one."
   cloud_off_signed_out: "You are not signed in to {where}, so tasks run on this computer: type /login to use cloud again."
   cloud_key_rejected: "{where} did not accept your cloud key: choose Set up cloud in /settings and paste a new one."
@@ -1637,6 +1639,12 @@ words:
   signed_in_title: Already signed in
   signed_in_as: "Signed in as: {account}"
   signed_in_again: Sign in again
+  # OMN-27629 AC15 (screen 1, approved 2026-12-16): the long-lived sign-in, in onex setup's words.
+  signed_in_stay: Stay signed in
+  stay_question: "Create a long-lived sign-in token, so later onex commands need no new sign-in? You get a link and a code to open on any device."
+  stay_not_now: Not now
+  stay_yes: "Yes"
+  stay_done_toast: "You stay signed in: your sign-in renews itself."
   signed_in_keys: "↑↓ move · enter choose · esc back"
   dashboard_signed_out: "Sign in first: run onex login, or /login here. The dashboard opens once you are signed in."
   settings_title: Settings

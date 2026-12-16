@@ -318,6 +318,8 @@ _ROWS = "omnimarket.handlers.models_cli_output"
 _SIGN_IN = "omnimarket.nodes.node_onex_sign_in_effect.cli"
 #: How the TUI signs a person in: a link and a code, with the browser opened.
 _LOGIN_ARGV: tuple[str, ...] = ("login", "--code")
+#: OMN-27629 AC15: the long-lived sign-in, made with a link and a code on any device.
+_TOKEN_ARGV: tuple[str, ...] = ("login", "--create-token")
 _LOCAL = "omnimarket.handlers.local_model_details"
 #: The local settings database's adapter: the sentence it says when damaged.
 _BYOK_STORE = "omnimarket.inference.local_byok_credential_adapter"
@@ -1071,6 +1073,24 @@ def signed_in_account() -> str | None:
     except Exception:  # the status bar never crashes on a sign-in read
         _LOG.warning("the sign-in could not be read", exc_info=True)
         return None
+
+
+def stay_signed_in_offered() -> bool:
+    """Whether to offer the long-lived sign-in: a short one is stored and the contract offers it (AC15)."""
+    try:
+        return bool(_lazy(_SIGN_IN).stay_signed_in_offered())
+    except Exception:  # an unreadable sign-in gets no offer, never a crash
+        _LOG.warning("the sign-in could not be read", exc_info=True)
+        return False
+
+
+def sign_in_ended() -> bool:
+    """Whether a short sign-in ended after a break and nobody signed in since (OMN-27629 AC15)."""
+    try:
+        return bool(_lazy(_SIGN_IN).sign_in_ended())
+    except Exception:  # unreadable: say the usual line
+        _LOG.warning("the sign-in could not be read", exc_info=True)
+        return False
 
 
 def sign_in_required() -> bool:
@@ -2245,6 +2265,12 @@ _SIGN_IN_CODE_LINE = re.compile(
     r" and enter code .+ to complete sign-in\."
 )
 _SIGN_IN_WAIT_LINE = "Waiting for sign-in to complete..."
+#: `onex login --create-token` (sign-in node cli.py): its link and code, and its wait (AC15).
+_TOKEN_CODE_LINE = re.compile(
+    r"To create a long-lived sign-in for .+, open https?://\S+ on any device"
+    r" and enter the code \S+|Or open https?://\S+"
+)
+_TOKEN_WAIT_LINE = "Waiting for you to approve the sign-in..."
 # What `settings_view` says during a switch: the first is shown as written, the
 # second ends in the server's raw reason and gets plain words instead.
 _SIGNED_OUT_LINE = re.compile(
@@ -2299,8 +2325,12 @@ class SignInScreen(Screen[None]):
         Binding("backspace", "erase", show=False, priority=True),
     ]
 
-    def __init__(self, *, again: bool = False, replaces: bool | None = None) -> None:
+    def __init__(
+        self, *, again: bool = False, replaces: bool | None = None, token: bool = False
+    ) -> None:
         super().__init__()
+        #: OMN-27629 AC15: this sign-in makes the long-lived token.
+        self._token = token
         #: What was typed here: only /update and quit run behind this screen.
         self._typed = ""
         #: Opened from /login or Settings: it starts at once, and Close keeps onex.
@@ -2369,7 +2399,7 @@ class SignInScreen(Screen[None]):
         app = cast(OnexTui, self.app)
         if self.is_attached and not app.busy():
             argv = (*_LOGIN_ARGV, "--again") if self._replaces else _LOGIN_ARGV
-            app.run_sign_in(self, argv)
+            app.run_sign_in(self, _TOKEN_ARGV if self._token else argv)
         elif self.is_attached and not self._signing:
             # Another task is running: the choices stay, Esc leaves that task alone.
             self.say(_say("task_running"))
@@ -2429,8 +2459,9 @@ class SignInScreen(Screen[None]):
 
     def _hear(self, line: str) -> None:
         self._raw.append(line)
-        if line == _SIGN_IN_WAIT_LINE or (
-            line.isprintable() and _SIGN_IN_CODE_LINE.fullmatch(line)
+        if line in (_SIGN_IN_WAIT_LINE, _TOKEN_WAIT_LINE) or (
+            line.isprintable()
+            and (_SIGN_IN_CODE_LINE.fullmatch(line) or _TOKEN_CODE_LINE.fullmatch(line))
         ):
             self._heard.append(line)
             self.say("\n".join([*self._heard[-6:], *_sign_in_wait_hints()]))
@@ -2469,11 +2500,16 @@ class SignInScreen(Screen[None]):
             return
         app = cast(OnexTui, self.app)
         app.sign_command_worked("login")
-        app.toast(_say("signed_in_toast"), "success")
+        app.toast(
+            _say("stay_done_toast" if self._token else "signed_in_toast"), "success"
+        )
         app.show_account(signed_in_account())
         app.refresh_status_soon()
         self.again = False
         app.sync_gate()
+        if not self._token:
+            # OMN-27629 AC15: then the long-lived sign-in, as onex setup offers it.
+            app.call_later(app.offer_stay_signed_in)
 
 
 #: Why `onex login` failed, read from its own words (sign-in node cli.py and
@@ -2517,8 +2553,9 @@ def _sign_in_wait_hints() -> list[str]:
     return hints
 
 
-class SignedInScreen(ModalScreen[bool]):
-    """/login while signed in: who it is, and the choice to sign in again."""
+class SignedInScreen(ModalScreen[str | None]):
+    """/login while signed in: who it is, the choice to sign in again, and for a
+    short sign-in, to stay signed in (OMN-27629 AC15). Dismissed with the choice."""
 
     CSS = """
     SignedInScreen { align: center bottom; background: $background 60%; }
@@ -2548,20 +2585,70 @@ class SignedInScreen(ModalScreen[bool]):
             yield Static(
                 Text(_say("signed_in_as", account=self._account)), id="si-account"
             )
-            yield _Choices(
-                {"again": "signed_in_again", "close": "gate_close"}, id="si-choices"
-            )
+            choices = {"again": "signed_in_again"}
+            if stay_signed_in_offered():
+                choices["stay"] = "signed_in_stay"
+            choices["close"] = "gate_close"
+            yield _Choices(choices, id="si-choices")
             yield Static(_say("signed_in_keys"), id="si-keys")
 
     def on_mount(self) -> None:
         self.query_one("#si-choices", OptionList).focus()
 
     def action_close(self) -> None:
+        self.dismiss(None)
+
+    def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
+        event.stop()
+        self.dismiss(event.option_id)
+
+
+class StaySignedInScreen(ModalScreen[bool]):
+    """After a sign-in that is the short kind: the long-lived token, as onex setup
+    offers it, Not now by default (OMN-27629 AC15, screen 1)."""
+
+    CSS = """
+    StaySignedInScreen { align: center bottom; background: $background 60%; }
+    #stay-box { width: 100%; height: auto; border: round $border; padding: 0 2; margin: 0 1 1 1; background: $background; }
+    #stay-keys { color: $text-muted; }
+    #stay-said, #stay-choices, #stay-keys { margin-top: 1; }
+    #stay-choices { height: auto; max-height: 4; border: none; background: $background; padding: 0; }
+    #stay-choices > .option-list--option { padding: 0; }
+    """
+    BINDINGS = [
+        Binding("escape", "not_now", show=False),
+        Binding("question_mark", "keys", show=False),
+    ]
+
+    def action_keys(self) -> None:
+        self.app.push_screen(KeysScreen(page="main"))
+
+    def __init__(self, account: str) -> None:
+        super().__init__()
+        self._account = account
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="stay-box"):
+            yield Static(
+                Text(
+                    _say("signed_in_as", account=self._account)
+                    + "\n\n"
+                    + _say("stay_question")
+                ),
+                id="stay-said",
+            )
+            yield _Choices({"no": "stay_not_now", "yes": "stay_yes"}, id="stay-choices")
+            yield Static(_say("signed_in_keys"), id="stay-keys")
+
+    def on_mount(self) -> None:
+        self.query_one("#stay-choices", OptionList).focus()
+
+    def action_not_now(self) -> None:
         self.dismiss(False)
 
     def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
         event.stop()
-        self.dismiss(event.option_id == "again")
+        self.dismiss(event.option_id == "yes")
 
 
 class RemoveProviderScreen(ModalScreen[bool]):
@@ -12482,6 +12569,8 @@ class OnexTui(ToastApp):
         """The onex TUI's own line for why cloud cannot run here, or None
         (OMN-27629 E1-E5): read from ~/.onex only, never the network."""
         why = cloud_blocker()
+        if why == CLOUD_SIGN_IN_FIRST and sign_in_ended():
+            why = "cloud_sign_in_ended"  # OMN-27629 AC15
         return None if why is None else _say(why, where=self._cloud_where())
 
     def _recheck_cloud(self) -> None:
@@ -13025,9 +13114,22 @@ class OnexTui(ToastApp):
     def _sign_in_verb(self, command: str) -> str:
         return _say("signing_in" if command == "login" else "signing_out")
 
-    def _sign_in_again(self, again: bool | None) -> None:
-        if again:
+    def _sign_in_again(self, choice: str | None) -> None:
+        if choice == "again":
             self.push_screen(SignInScreen(again=True))
+        elif choice == "stay":
+            self.offer_stay_signed_in()  # the same offer as after a sign-in
+
+    def offer_stay_signed_in(self) -> None:
+        """After a short sign-in, offer the long-lived one (OMN-27629 AC15); nothing for any other."""
+        account = signed_in_account()
+        if account is None or not stay_signed_in_offered():
+            return
+        self.push_screen(StaySignedInScreen(account), self._stay_signed_in)
+
+    def _stay_signed_in(self, yes: bool | None) -> None:
+        if yes:
+            self.push_screen(SignInScreen(again=True, replaces=False, token=True))
 
     async def _run_sign_in(self, command: str) -> None:
         argv = _LOGIN_ARGV if command == "login" else (command,)
