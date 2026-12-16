@@ -44,6 +44,11 @@ QUEUE = (
     "\n"
     "q-d\tOMN-3\tomnimarket\tlab\t-\tfix d\tsonnet\n"
 )
+#: The queue as ``queue-load`` takes it: every brief states when its state was read.
+LOADABLE = "".join(
+    "\t".join([*c[:5], c[5] + "\\nRead at: 2026-12-14T19:00:00Z", *c[6:]]) + "\n"
+    for c in (row.split("\t") for row in QUEUE.splitlines() if row and row[0] != "#")
+)
 BOUNDS = lane_queue.ModelLaneQueueBounds(
     max_parallel=2,
     max_attempts=3,
@@ -314,7 +319,7 @@ def test_load_and_read_count_both_sides_and_a_plan_without_settings_is_refused(
 ) -> None:
     store = InMemoryFloorStateStore()
     source = tmp_path / "queue.tsv"
-    source.write_text(QUEUE, encoding="utf-8")
+    source.write_text(LOADABLE, encoding="utf-8")
     root = ["--registry-root", str(tmp_path)]
     assert _run(["queue-load", "--file", str(source), "--held", *root], store, {}) == 0
     assert json.loads(capsys.readouterr().out) == {
@@ -383,7 +388,7 @@ def test_the_room_is_the_ceiling_less_the_remote_lanes_still_running(
     }
     store = InMemoryFloorStateStore()
     queue_file = tmp_path / "queue.tsv"
-    queue_file.write_text(QUEUE, encoding="utf-8")
+    queue_file.write_text(LOADABLE, encoding="utf-8")
     settings = tmp_path / "settings.json"
     settings.write_text(
         lane_queue.ModelLaneQueueSettings(
@@ -806,7 +811,7 @@ def _plan_after(
     store = InMemoryFloorStateStore()
     root = ["--registry-root", str(tmp_path)]
     source = tmp_path / "queue.tsv"
-    source.write_text(QUEUE, encoding="utf-8")
+    source.write_text(LOADABLE, encoding="utf-8")
     settings = tmp_path / "settings.json"
     settings.write_text(
         lane_queue.ModelLaneQueueSettings(

@@ -4,12 +4,16 @@
 
 queue-plan      lease this run's lines (the plan step); its answer is the launch step's stdin
 queue-place     place each leased line with the remote-lane runner and settle it (the launch step)
-queue-load      load queue lines from a file, or ``-`` for stdin; ``--held`` stores them without making them placeable. A line
-                the runner's brief check is sure to refuse is refused here, named with its fix in the answer; the other lines are stored,
-                then exit 65
+queue-load      load queue lines from a file, or ``-`` for stdin, each brief carrying a ``Read at: <ISO UTC>`` line, and store
+                the load time; ``--held`` stores them without making them placeable. A line the runner's brief check is sure
+                to refuse, or one with no Read at line, is refused here, named with its fix in the answer; the other lines are
+                stored, then exit 65
 queue-activate  make held lines placeable (``--lane`` names them, a refused line too once its cause is fixed; none is all held)
 queue-settings  store the operator's placement settings (JSON, from a file or ``-``); placing refuses without them
 queue-read      print the count per state and, with ``--reasons``, the reason of every line that is waiting or refused
+queue-retire-gone-prs
+                close each waiting line whose pull request merged (done) and refuse each whose request closed, the plan step's
+                own read; ``--dry-run`` names them and writes nothing, ``--state-file`` reads another PR watcher state
 
 The queue and its settings are rows of the floor fill's shared store, bound from the overlay roots. An input a pass cannot
 read (the CLAIM and TERMINAL rows, the settings) ends the step with exit 69 and the workflow tries it again. The fill keeps
@@ -46,6 +50,10 @@ from omnimarket.nodes.node_floor_fill_orchestrator.handlers.handler_floor_fill_w
 from omnimarket.nodes.node_floor_fill_orchestrator.orchestration.ports import (
     ProtocolFloorStateStore,
 )
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.gone_pr import (
+    MERGED,
+    reader_from_config,
+)
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
     LaneQueueError,
     ModelLaneQueueBounds,
@@ -57,6 +65,7 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
     place_argv,
     plan_tick,
     refusal_status_row,
+    retire_gone_pr,
     split_lines,
     start_until,
     task_text,
@@ -82,12 +91,15 @@ VERBS = (
     "queue-activate",
     "queue-settings",
     "queue-read",
+    "queue-retire-gone-prs",
 )
 EXIT_INPUT_UNAVAILABLE = 69
 #: A line the queue refuses at load: the text names each line and its fix, and none of the file is stored.
 EXIT_LINE_REFUSED = 65
 #: The settings row's key; a lane name starts with a letter or digit, so no line can take it.
 SETTINGS_KEY = "@placement-settings"
+#: Key prefix of the time a line was loaded; no lane name starts with ``@``.
+LOADED_AT_PREFIX = "@loaded-at/"
 
 
 class LoadRefusedError(Exception):
@@ -381,7 +393,7 @@ def runner_placer(
     def place(line: ModelLaneQueueLine) -> tuple[int, str] | None:
         task = task_dir / f"task-{line.lane}.txt"
         answer = task_dir / f"place-{line.lane}.out"
-        task.write_text(task_text(line), encoding="utf-8")
+        task.write_text(task_text(line, datetime.now(UTC)), encoding="utf-8")
         argv = place_argv(
             [str(part) for part in config["launch_prefix"]],
             str(config["runner_python"]),
@@ -418,6 +430,9 @@ def add_arguments(parser: argparse.ArgumentParser, verb: str) -> None:
         parser.add_argument("--lane", action="append", default=[])
     if verb == "queue-read":
         parser.add_argument("--reasons", action="store_true")
+    if verb == "queue-retire-gone-prs":
+        parser.add_argument("--dry-run", action="store_true")
+        parser.add_argument("--state-file")
 
 
 def _file_text(path: str) -> str:
@@ -449,6 +464,7 @@ def _answer(
             crashed=lanes.crashed_after_claim(now(), bounds.claim_lookback_seconds),
             now=now(),
             bounds=bounds,
+            gone_pr=reader_from_config(config["pr_state"]),
             on_refused=refusal_appender(config, env, now),
         ).model_dump_json()
     if args.verb == "queue-place":
@@ -481,14 +497,19 @@ def _answer(
         return launched.model_dump_json()
     if args.verb == "queue-load":
         lines, refused = split_lines(
-            _file_text(args.file), controller_kept_out_reader(env)
+            _file_text(args.file),
+            controller_kept_out_reader(env),
+            require_read_at=True,
         )
         added = queue.enqueue_documents(lines, held=args.held)
+        loaded = _stamp(now())
+        for lane in lines:
+            queue.put_document(LOADED_AT_PREFIX + lane, loaded)
         stored = sum(queue.document(lane) is not None for lane in lines)
         append = refusal_appender(config, env, now)
         for each in refused:
             append(each.lane, each.ticket, each.reason)
-        loaded = json.dumps(
+        loaded_answer = json.dumps(
             {
                 "read": len(lines),
                 "added": added,
@@ -497,14 +518,35 @@ def _answer(
             }
         )
         if refused:
-            raise LoadRefusedError(loaded, refused)
-        return loaded
+            raise LoadRefusedError(loaded_answer, refused)
+        return loaded_answer
     if args.verb == "queue-activate":
         return json.dumps({"activated": queue.activate(args.lane or None)})
     if args.verb == "queue-settings":
         wanted = ModelLaneQueueSettings.model_validate_json(_file_text(args.file))
         queue.put_document(SETTINGS_KEY, wanted.model_dump_json())
         return json.dumps({"stored": placement_settings(queue) == wanted})
+    if args.verb == "queue-retire-gone-prs":
+        reader = reader_from_config(
+            config["pr_state"],
+            watcher_state=Path(args.state_file) if args.state_file else None,
+        )
+        sweeper = f"queue-retire-gone-prs-{now():%Y%m%dT%H%M%SZ}"
+        merged: list[str] = []
+        closed: list[str] = []
+        for lane in queue.pending():
+            gone = retire_gone_pr(queue, lane, sweeper, reader, dry_run=args.dry_run)
+            if gone is not None:
+                (merged if gone.state == MERGED else closed).append(lane)
+        return json.dumps(
+            {
+                "merged": merged,
+                "closed": closed,
+                "kept": len(queue.pending())
+                - (len(merged) + len(closed)) * bool(args.dry_run),
+                "dry_run": bool(args.dry_run),
+            }
+        )
     answer: dict[str, object] = {"counts": queue.counts()}
     if args.reasons:
         answer["reasons"] = {

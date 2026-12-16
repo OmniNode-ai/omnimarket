@@ -342,8 +342,14 @@ async def _stop(backend: Backend, *, quit_docker: bool) -> str:
         await _open(pilot)
         await pilot.press("s")
         await settle(pilot)
-        await pilot.click("#stop-docker" if quit_docker else "#stop-yes")
+        target = "#stop-docker" if quit_docker else "#stop-yes"
+        # The stop window opens after the page has asked which containers run; a
+        # fixed pause clicks the page behind it on a loaded runner.
+        assert await until(pilot, lambda: bool(made.screen.query(target))), target
+        await pilot.click(target)
         await settle(pilot, 16)
+        # The page redraws its panels once the stop reply has come back.
+        assert await until(pilot, lambda: "Self-hosted stack" in panels(made))
         return _stack_panel(made)
 
 
@@ -351,6 +357,7 @@ async def test_f10_stop_json_is_what_the_page_runs_and_reads(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(cli_stack.sys, "platform", "darwin")
+    monkeypatch.setattr(cli_stack, "other_containers", lambda: [])
     assert "--json" in tui_design().docker.stop
     assert "--json" in tui_design().docker.stop_docker
     quit_failed = WORDS["stack_docker_quit_failed"]
@@ -367,6 +374,7 @@ async def test_f10_stop_with_docker_refusing_access_says_so(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(cli_stack.sys, "platform", "darwin")
+    monkeypatch.setattr(cli_stack, "other_containers", lambda: [])
     refused = WORDS["stack_docker_permission"]
     backend = ExitsBackend(
         {("stack", "stop"): (1, _report(refused, problem="permission"))},

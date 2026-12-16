@@ -9229,6 +9229,7 @@
         "node_item_owner_dispatch_effect",
         "node_lab_disk_watermark_effect",
         "node_lab_fill_effect",
+        "node_lab_fill_temporal_effect",
         "node_overlay_assertion_stale_compute",
         "node_overlay_drift_effect",
         "node_overlay_main_load_check_effect",
@@ -9951,6 +9952,7 @@
         "node_factory_floor_publish_effect",
         "node_floor_fill_alarm_effect",
         "node_github_webhook_ingress_effect",
+        "node_lab_fill_temporal_effect",
         "node_lab_job_check_effect",
         "node_legacy_worktree_audit_effect",
         "node_linear_triage",
@@ -9963,6 +9965,7 @@
         "node_pr_state_emit_effect",
         "node_pr_state_read_effect",
         "node_reading_writer_effect",
+        "node_remote_lane_prepare_compute",
         "node_wip_admission_compute"
       ],
       "target_schema": "omninode_internal",
