@@ -79,6 +79,8 @@ lab_fill_temporal:
     OMNIBASE_PATH: "{registry_root}"
     PATH: "{registry_root}/omnibase_infra/scripts:/usr/local/bin:/usr/bin:/bin"
     ONEX_LEDGER_BUS_READ_COMMAND: "{registry_root}/.onex-dispatch-venv/bin/python -m omnibase_core.cli.cli_commands ledger query --stdin"
+    # The append command of a line that ends refused (a STATUS row, state=queue-refused); the host name is the worker unit's own.
+    ONEX_LEDGER_BUS_APPEND_COMMAND: "{registry_root}/omnimarket/.venv/bin/python -m omnimarket.work_ledger_bus.cli append --bus-lane dev --omnibase-path {registry_root}"
     ONEX_CLI_SHOW_ALL_COMMANDS: "1"
     ONEX_STATE_DIR: "{registry_root}/.onex_state"
     # The overlay roots of the host's lab-fill tick unit (the schedule verb's --overlay-roots): the worker unit sets none for this overlay.
@@ -124,6 +126,13 @@ lane_queue:
     # The bus reader queues its callers: one read took 11 to 44 s whatever its window, and some passed the reader's own 60 s.
     command_args: ["--timeout", "150"]
     timeout_seconds: 170
+  # The append command of a line that ends refused: the step environment's command_env, the host's name (the unit's own, else the
+  # machine's), and the lane the append is made as. The STATUS row names the line, never this lane.
+  ledger_append:
+    command_env: ONEX_LEDGER_BUS_APPEND_COMMAND
+    host_env: ONEX_HOST_NAME
+    lane: lane-queue-fill
+    timeout_seconds: 60
   # The host's own secret-store identity; a secret value is read by reference and reaches only the runner's process.
   identity_env_file: "{home}/.omnibase/.env"
   identity_env: [INFISICAL_ADDR, INFISICAL_CLIENT_ID, INFISICAL_CLIENT_SECRET, INFISICAL_PROJECT_ID, INFISICAL_ENVIRONMENT_SLUG]

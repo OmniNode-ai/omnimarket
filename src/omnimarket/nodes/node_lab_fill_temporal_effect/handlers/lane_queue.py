@@ -184,6 +184,22 @@ class ModelLaneQueueSettings(BaseModel):
 Placer = Callable[[ModelLaneQueueLine], tuple[int, str] | None]
 
 
+#: Told once for each line that ends refused: its lane, its ticket and the refusal's text.
+RefusedHook = Callable[[str, str, str], None]
+REASON_CHARS = 300
+NO_TICKET = "-"
+
+
+def refusal_status_row(lane: str, ticket: str, reason: str, at: datetime) -> str:
+    """The ledger STATUS row of a line that ended refused: a refusal otherwise lives only in the queue's own row."""
+    said = " ".join(reason.replace(" | ", " ").split())[:REASON_CHARS]
+    stamp = at.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return (
+        f"{stamp} | STATUS | lane={lane} | state=queue-refused | ticket={ticket or NO_TICKET}"
+        f" | reason={said}"
+    )
+
+
 def parse_line(text: str) -> ModelLaneQueueLine:
     cells = text.rstrip("\n").split("\t")
     if len(cells) not in (len(COLUMNS) - 1, len(COLUMNS)):
@@ -202,24 +218,54 @@ def parse_line(text: str) -> ModelLaneQueueLine:
     return line
 
 
-def read_lines(text: str) -> dict[str, str]:
-    """The queue file's lines by lane name; a line that is not a lane, a line the runner's brief check is sure to refuse
-    (``queue_intake``), or a name used for two lines, refuses the load, with every such line named."""
+class ModelLineRefusal(BaseModel):
+    """A file line the queue refused at load: its lane and ticket as far as its cells name them, and why."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    lane: str
+    ticket: str
+    reason: str
+
+
+def _cells_named(raw: str) -> tuple[str, str]:
+    cells = raw.split("\t")
+    lane = cells[0].strip() or NO_TICKET
+    ticket = cells[1].strip() if len(cells) > 1 else ""
+    return lane, ticket or NO_TICKET
+
+
+def split_lines(text: str) -> tuple[dict[str, str], tuple[ModelLineRefusal, ...]]:
+    """The queue file's lines by lane name, and each refused line: one that is not a lane, one the runner's brief check is
+    sure to refuse (``queue_intake``), or a name used for two lines. A refused line never stops the others."""
     out: dict[str, str] = {}
-    refused: list[str] = []
+    refused: list[ModelLineRefusal] = []
     for raw in text.splitlines():
         if not raw.strip() or raw.startswith("#"):
             continue
+        lane, ticket = _cells_named(raw)
         try:
             line = parse_line(raw)
         except LaneQueueError as exc:
-            refused.append(str(exc))
+            refused.append(ModelLineRefusal(lane=lane, ticket=ticket, reason=str(exc)))
             continue
         if out.get(line.lane, raw) != raw:
-            refused.append(f"two different lines are named {line.lane}")
+            refused.append(
+                ModelLineRefusal(
+                    lane=lane,
+                    ticket=ticket,
+                    reason=f"two different lines are named {line.lane}",
+                )
+            )
         out[line.lane] = raw
+    return out, tuple(refused)
+
+
+def read_lines(text: str) -> dict[str, str]:
+    """The queue file's lines by lane name; any refused line (see ``split_lines``) refuses the whole read, each named."""
+    out, refused = split_lines(text)
     if refused:
-        raise LaneQueueError("\n".join(refused))
+        raise LaneQueueError("\n".join(r.reason for r in refused))
     return out
 
 
@@ -249,6 +295,19 @@ def _line_of(queue: HandlerFloorFillWorkQueue, lane: str) -> ModelLaneQueueLine:
     return parse_line(document)
 
 
+def _told(
+    on_refused: RefusedHook | None,
+    queue: HandlerFloorFillWorkQueue,
+    lane: str,
+    reason: str,
+) -> None:
+    """Tell the hook of a line that ended refused; its ticket is read from the stored document's second cell."""
+    if on_refused is None:
+        return
+    ticket = _cells_named(queue.document(lane) or "")[1]
+    on_refused(lane, ticket, reason)
+
+
 def plan_tick(
     queue: HandlerFloorFillWorkQueue,
     *,
@@ -258,6 +317,7 @@ def plan_tick(
     now: datetime,
     bounds: ModelLaneQueueBounds,
     crashed: Mapping[str, datetime] | None = None,
+    on_refused: RefusedHook | None = None,
 ) -> ModelLaneQueuePlan:
     """Lease this run's lines. ``claimed`` is every lane name that wrote a CLAIM inside the lookback.
 
@@ -298,7 +358,9 @@ def plan_tick(
             never_started.append(lane)
         elif queue.lease(lane, placer):
             sends = int(row.get("restarts", 0)) + 1
-            queue.refuse(lane, placer, f"{why} after {sends} sends")
+            reason = f"{why} after {sends} sends"
+            if queue.refuse(lane, placer, reason):
+                _told(on_refused, queue, lane, reason)
             gave_up.append(lane)
 
     take = list(queue.held_by(placer))
@@ -322,6 +384,7 @@ def plan_tick(
             line = _line_of(queue, lane)
         except LaneQueueError as exc:
             if queue.lease(lane, placer) and queue.refuse(lane, placer, str(exc)):
+                _told(on_refused, queue, lane, str(exc))
                 malformed.append(lane)
             continue
         if line.ticket in tickets or not queue.lease(lane, placer):
@@ -397,6 +460,7 @@ def launch_tick(
     *,
     start_by: datetime,
     now: Callable[[], datetime],
+    on_refused: RefusedHook | None = None,
 ) -> ModelLaneQueueLaunch:
     """Place the leased lines and settle each, until ``start_by``: no placement starts after it, and its line goes back
     uncounted. A worker that finishes a line takes the next leased one, so a refused line costs only its own attempt. Once
@@ -445,7 +509,8 @@ def launch_tick(
         if verdict.action == "placed":
             queue.complete(lane, plan.placer)
         elif verdict.action == "refuse":
-            queue.refuse(lane, plan.placer, verdict.reason)
+            if queue.refuse(lane, plan.placer, verdict.reason) and on_refused:
+                on_refused(lane, line.ticket, verdict.reason)
         else:
             if verdict.stops_run:
                 stopped.set()

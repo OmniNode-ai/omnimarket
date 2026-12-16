@@ -316,7 +316,12 @@ def test_load_and_read_count_both_sides_and_a_plan_without_settings_is_refused(
     source.write_text(QUEUE, encoding="utf-8")
     root = ["--registry-root", str(tmp_path)]
     assert _run(["queue-load", "--file", str(source), "--held", *root], store, {}) == 0
-    assert json.loads(capsys.readouterr().out) == {"read": 4, "added": 4, "stored": 4}
+    assert json.loads(capsys.readouterr().out) == {
+        "read": 4,
+        "added": 4,
+        "stored": 4,
+        "refused": [],
+    }
     assert _run(["queue-read", *root], store, {}) == 0
     assert json.loads(capsys.readouterr().out) == {"counts": {"held": 4}}
     step = {fill.ENV_STEP_KEY: "run-1/plan"}
