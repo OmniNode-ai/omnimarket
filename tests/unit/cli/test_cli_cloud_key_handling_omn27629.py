@@ -267,3 +267,19 @@ def test_a_key_the_gateway_refuses_at_login_is_one_plain_sentence(
     )
     for raw in ("ONEX_CORE", "127.0.0.1", "unverified", "SYNTHETIC", _KEY, "reference"):
         assert raw not in said
+
+
+def test_no_saved_key_and_one_of_our_gateways_by_base_url_is_the_same_plain_sentence(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("ONEX_ENV", "dev")
+    with pytest.raises(click.ClickException) as refused:
+        cli_cloud._resolve_credential(
+            onex_home=None, base_url="https://api.omninode.ai", api_key_file=None
+        )
+    said = refused.value.format_message()
+    assert said == (
+        "OmniNode needs a cloud key: run onex cloud login --api-key-stdin "
+        "and paste one from your OmniNode dashboard."
+    )
+    assert "ONEX_CORE" not in said

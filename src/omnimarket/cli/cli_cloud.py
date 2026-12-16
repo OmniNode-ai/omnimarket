@@ -458,10 +458,16 @@ def _resolve_credential(
         _migrate_once(onex_home)
         credential = _store(onex_home).load_read_credential()
     except ModelOnexError as exc:
-        if environment is not None and base_url is None:
+        named = (
+            environment
+            if base_url is None
+            else _named_by_gateway(base_url)  # one of our own gateways
+        )
+        if named is not None:
             # AC7: plain words with the fix, never the store's error code.
+            # (A self-hosted --base-url keeps OMN-27282's line naming both ways in.)
             raise cloud_credential.MachineCredentialMissing(
-                _needs_a_key(environment)
+                _needs_a_key(named)
             ) from exc
         raise cloud_credential.refusal(exc, _CLOUD_LOGIN_REMEDIATION) from exc
 
