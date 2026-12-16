@@ -138,6 +138,32 @@ def test_point_query_open_claims_prints_the_header_and_the_claim_line() -> None:
     )
 
 
+def test_point_query_open_claim_line_carries_the_opening_claims_cause_at_the_tail() -> (
+    None
+):
+    """OMN-26387: the duplicate guard matches the CLAIM's ``cause=`` cell; it rides after the leading cells, one pipe cell each."""
+    entity = claim_entity()
+    raw = (
+        entity.opened_row.raw_row
+        + " | cause=omnibase_core:Pre-commit Suite | fix=omnibase_core#2159"
+    )
+    tailed = entity.model_copy(
+        update={
+            "opened_row": entity.opened_row.model_copy(
+                update={"raw_row": raw, "text": raw}
+            )
+        }
+    )
+    result = node(FakeStateReader((tailed,))).handle(request(K.OPEN_CLAIMS))
+    line = result.lines[1]
+    assert line.startswith(
+        "OPEN-CLAIM lane=lane-x claim=2026-11-01T09:00:00Z db:row-claim-x "
+    )
+    assert line.endswith(
+        " liveness=unknown | cause=omnibase_core:Pre-commit Suite | fix=omnibase_core#2159"
+    )
+
+
 def test_point_query_open_rulings_prints_the_count_and_stamps() -> None:
     reader = FakeStateReader((ruling_entity(),))
     result = node(reader).handle(request(K.OPEN_RULINGS, ticket="OMN-19609"))

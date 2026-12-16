@@ -357,6 +357,7 @@ async def test_f10_stop_json_is_what_the_page_runs_and_reads(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(cli_stack.sys, "platform", "darwin")
+    monkeypatch.setattr(cli_stack, "other_containers", lambda: [])
     assert "--json" in tui_design().docker.stop
     assert "--json" in tui_design().docker.stop_docker
     quit_failed = WORDS["stack_docker_quit_failed"]
@@ -373,6 +374,7 @@ async def test_f10_stop_with_docker_refusing_access_says_so(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(cli_stack.sys, "platform", "darwin")
+    monkeypatch.setattr(cli_stack, "other_containers", lambda: [])
     refused = WORDS["stack_docker_permission"]
     backend = ExitsBackend(
         {("stack", "stop"): (1, _report(refused, problem="permission"))},
