@@ -66,8 +66,8 @@ def write_atomic(target: Path, text: str) -> None:
 
 
 class HandlerDailyReportTick:
-    def __init__(self, read_merges: MergeReader | None = None) -> None:
-        self._read_merges = read_merges or read_merge_subjects
+    def __init__(self) -> None:
+        self._read_merges: MergeReader = read_merge_subjects
 
     def handle(
         self, request: ModelDailyReportTickRequest

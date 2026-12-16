@@ -43,7 +43,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if not args.registry_root:
         parser.error("--omni-home is required")
-    result = HandlerDailyReportTick().handle(
+    handler = HandlerDailyReportTick()
+    result = handler.handle(
         ModelDailyReportTickRequest(
             registry_root=args.registry_root,
             now=args.now,

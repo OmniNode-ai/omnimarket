@@ -15,6 +15,7 @@ from omnibase_core.validators.no_unguarded_git_subprocess import scrub_git_locat
 
 from omnimarket.nodes.node_daily_report_tick_effect.handlers.handler_daily_report_tick import (
     HandlerDailyReportTick,
+    MergeReader,
 )
 from omnimarket.nodes.node_daily_report_tick_effect.models.model_daily_report_tick import (
     ModelDailyReportTickRequest,
@@ -34,6 +35,12 @@ SECTIONS = [
     "## 5. Numbers today vs yesterday",
     "## 6. What should improve tomorrow",
 ]
+
+
+def _handler(reader: MergeReader) -> HandlerDailyReportTick:
+    handler = HandlerDailyReportTick()
+    handler._read_merges = reader
+    return handler
 
 
 def _root(tmp_path: Path, repos: tuple[str, ...] = ("alpha", "beta")) -> Path:
@@ -69,7 +76,7 @@ def test_daily_report_phase_one_tick_writes_the_report_for_today(
         }
     )
     assert not _report(root, "2026-12-14").exists()
-    result = HandlerDailyReportTick(reader).handle(
+    result = _handler(reader).handle(
         ModelDailyReportTickRequest(registry_root=str(root), now=NOW)
     )
     assert (result.state, result.exit_code, result.date) == ("OK", 0, "2026-12-14")
@@ -92,7 +99,7 @@ def test_daily_report_phase_missing_days_are_written_and_existing_ones_kept(
     kept = _report(root, "2026-12-13")
     kept.parent.mkdir(parents=True)
     kept.write_text("hand written\n", encoding="utf-8")
-    result = HandlerDailyReportTick(_reader({})).handle(
+    result = _handler(_reader({})).handle(
         ModelDailyReportTickRequest(registry_root=str(root), now=NOW)
     )
     assert kept.read_text(encoding="utf-8") == "hand written\n"
@@ -109,10 +116,10 @@ def test_daily_report_phase_today_is_rewritten_by_the_next_tick(
     tmp_path: Path,
 ) -> None:
     root = _root(tmp_path)
-    HandlerDailyReportTick(_reader({})).handle(
+    _handler(_reader({})).handle(
         ModelDailyReportTickRequest(registry_root=str(root), now=NOW)
     )
-    HandlerDailyReportTick(_reader({("alpha", "2026-12-14"): ["x (#9)"]})).handle(
+    _handler(_reader({("alpha", "2026-12-14"): ["x (#9)"]})).handle(
         ModelDailyReportTickRequest(registry_root=str(root), now=NOW)
     )
     assert "| alpha | 0 | 1 |" in _report(root, "2026-12-14").read_text(
@@ -122,7 +129,7 @@ def test_daily_report_phase_today_is_rewritten_by_the_next_tick(
 
 def test_daily_report_phase_dry_run_writes_nothing(tmp_path: Path) -> None:
     root = _root(tmp_path)
-    result = HandlerDailyReportTick(_reader({})).handle(
+    result = _handler(_reader({})).handle(
         ModelDailyReportTickRequest(registry_root=str(root), now=NOW, dry_run=True)
     )
     assert result.exit_code == 0
@@ -138,7 +145,7 @@ def test_daily_report_phase_an_unreadable_clone_reads_unread_not_zero(
     def broken(repo: Path, since: str, until: str) -> list[str]:
         raise OSError("git failed")
 
-    HandlerDailyReportTick(broken).handle(
+    _handler(broken).handle(
         ModelDailyReportTickRequest(registry_root=str(root), now=NOW)
     )
     assert "| alpha | unread | unread |" in _report(root, "2026-12-14").read_text(
@@ -149,11 +156,11 @@ def test_daily_report_phase_an_unreadable_clone_reads_unread_not_zero(
 def test_daily_report_phase_refuses_a_missing_root_and_a_bad_timestamp(
     tmp_path: Path,
 ) -> None:
-    missing = HandlerDailyReportTick(_reader({})).handle(
+    missing = _handler(_reader({})).handle(
         ModelDailyReportTickRequest(registry_root=str(tmp_path / "nope"), now=NOW)
     )
     assert (missing.state, missing.exit_code) == ("REFUSED", 2)
-    bad = HandlerDailyReportTick(_reader({})).handle(
+    bad = _handler(_reader({})).handle(
         ModelDailyReportTickRequest(registry_root=str(_root(tmp_path)), now="yesterday")
     )
     assert (bad.state, bad.exit_code) == ("REFUSED", 2)
