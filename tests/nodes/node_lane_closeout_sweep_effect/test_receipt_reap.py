@@ -11,6 +11,12 @@ from pathlib import Path
 
 import pytest
 
+from omnimarket.models.lane_closeout.model_lane_closeout_sweep_request import (
+    ModelLaneCloseoutSweepRequest,
+)
+from omnimarket.models.lane_closeout.model_lane_closeout_sweep_result import (
+    ModelLaneCloseoutSweepResult,
+)
 from omnimarket.nodes.node_lane_closeout_sweep_effect.handlers.handler_lane_closeout_sweep import (
     HandlerLaneCloseoutSweep,
 )
@@ -42,7 +48,7 @@ def runner_command(pid: int) -> str | None:
     }.get(pid)
 
 
-def sweep_request(tmp_path: Path, **over: object) -> object:
+def sweep_request(tmp_path: Path, **over: object) -> ModelLaneCloseoutSweepRequest:
     receipts = settings(tmp_path).model_copy(
         update={"receipts_root": str(tmp_path / "receipts")}
     )
@@ -75,9 +81,9 @@ def receipt(
     return path
 
 
-def sweep(tmp_path: Path, **over: object):  # type: ignore[no-untyped-def]
+def sweep(tmp_path: Path, **over: object) -> ModelLaneCloseoutSweepResult:
     return HandlerLaneCloseoutSweep(runner_command=runner_command).handle(
-        sweep_request(tmp_path, **over)  # type: ignore[arg-type]
+        sweep_request(tmp_path, **over)
     )
 
 
