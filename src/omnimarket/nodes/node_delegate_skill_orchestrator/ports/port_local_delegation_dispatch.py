@@ -57,7 +57,7 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from functools import partial
 from pathlib import Path
-from typing import Any, ClassVar, Literal, TypedDict, cast
+from typing import Any, ClassVar, Literal, Protocol, TypedDict, cast
 from uuid import UUID
 
 import yaml
@@ -158,6 +158,7 @@ from omnimarket.handlers.handler_size_band_measurement import measure_size_band
 from omnimarket.handlers.local_snapshot_publisher import (
     LocalEvidenceNoRepublishPublisher as _LocalEvidenceNoRepublishPublisher,
 )
+from omnimarket.handlers.routing import routing_tiers_path as rtp
 from omnimarket.handlers.routing.byok_provider_backends import (
     ModelByokProviderBackend,
     byok_backend_max_retries,
@@ -260,6 +261,12 @@ from omnimarket.models.delegation.delegation_ticket_id import (
 from omnimarket.models.delegation.local_credential_refusal import (
     EnumLocalCredentialRefusalReason,
 )
+
+# Import the canonical effect via its public package surface (not its internal
+# models package) so this composition stays on the node boundary (OMN-13160).
+from omnimarket.models.delegation.model_delegation_routing_overlay import (
+    ModelDelegationRoutingOverlay,
+)
 from omnimarket.models.delegation.model_earlier_model_attempt import (
     ModelEarlierModelAttempt,
 )
@@ -327,6 +334,10 @@ from omnimarket.models.model_delegation_split_recombine import (
     EnumDelegationSizeBand,
     ModelDelegationSplitUnit,
 )
+from omnimarket.models.model_harness_backend_call import (
+    ModelHarnessBackendCallRequest,
+    ModelHarnessBackendCallResult,
+)
 from omnimarket.models.model_usage_call_event import ModelUsageCallEvent
 from omnimarket.nodes.node_delegate_skill_orchestrator.dispatch_progress import (
     current_dispatch_progress,
@@ -347,6 +358,11 @@ from omnimarket.nodes.node_delegate_skill_orchestrator.models.model_delegation_d
 )
 from omnimarket.nodes.node_delegate_skill_orchestrator.ports.evidence_db_resolution import (
     resolve_local_delegation_evidence_db,
+)
+from omnimarket.nodes.node_delegate_skill_orchestrator.ports.port_harness_delegation_dispatch import (
+    declares_harness,
+    harness_call_request,
+    terminal_from_result,
 )
 from omnimarket.nodes.node_delegate_skill_orchestrator.ports.port_routing_answer_judge import (
     routing_answer_judge,
@@ -435,9 +451,6 @@ from omnimarket.nodes.node_delegation_routing_reducer.handlers.handler_delegatio
 from omnimarket.nodes.node_delegation_shrink_retry_compute.handlers.handler_shrink_retry_policy import (
     next_best_configuration,
 )
-
-# Import the canonical effect via its public package surface (not its internal
-# models package) so this composition stays on the node boundary (OMN-13160).
 from omnimarket.nodes.node_llm_delegation_call_effect import (
     HandlerLlmDelegationCall,
     ModelLlmDelegationCallObservation,
@@ -446,6 +459,9 @@ from omnimarket.nodes.node_llm_delegation_call_effect import (
     current_call_observer,
     current_local_model_entry,
     slot_receipt_fields,
+)
+from omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_harness_delegation import (
+    HandlerHarnessDelegation,
 )
 from omnimarket.nodes.node_projection_delegation.handlers.handler_projection_delegation import (
     HandlerProjectionDelegation,
@@ -483,6 +499,14 @@ from omnimarket.routing.roi_overlay import (
     ModelRoutingRoiOverlay,
     resolve_roi_overlay,
 )
+
+
+class _HarnessHandler(Protocol):
+    """The harness handler the in-process port hands a ``kind: harness`` pin to (OMN-27099)."""
+
+    async def handle(
+        self, request: ModelHarnessBackendCallRequest
+    ) -> ModelHarnessBackendCallResult: ...
 
 
 class _ByokRoutingKwargs(TypedDict, total=False):
@@ -1878,7 +1902,13 @@ class LocalDelegationDispatchPort:
         capability_cell_reader: ProtocolCapabilityCellReader | None = None,
         sleep: Callable[[float], Awaitable[None]] | None = None,
         input_token_meter: ProtocolInputTokenMeter | None = None,
+        harness_overlay: ModelDelegationRoutingOverlay | None = None,
+        harness_handler: _HarnessHandler | None = None,
     ) -> None:
+        # OMN-27099: a pin the routing overlay declares ``kind: harness`` runs through the harness handler in this
+        # process (an in-memory bus has no harness consumer); both are injected by tests, else read per call.
+        self._harness_overlay = harness_overlay
+        self._harness_handler = harness_handler
         # OMN-26640: counts a request's input in the served model's own tokens, so a backend the code budget
         # overlay names in ``output_budgets`` is sent the window less that count less the declared margin.
         self._input_token_meter: ProtocolInputTokenMeter = (
@@ -2047,6 +2077,43 @@ class LocalDelegationDispatchPort:
             return self._injected_clock()
         return _ladder_clock()
 
+    async def _harness_pin(
+        self,
+        *,
+        prompt: str,
+        task_type: str,
+        correlation_id: UUID,
+        execution_timeout_seconds: int,
+        tenant_id: str | None,
+        backend_id: str,
+        attribution: Mapping[str, str] | None,
+    ) -> dict[str, object] | None:
+        """The terminal of a ``kind: harness`` pin run in this process, or ``None`` for any other pin (OMN-27099).
+
+        Measured 2026-12-16T02:45Z: the pin went down the generic path and was refused for a missing endpoint_url,
+        since an in-memory bus has no harness handler consuming the harness command. The harness handler runs here.
+        """
+        overlay = (
+            self._harness_overlay
+            if self._harness_overlay is not None
+            else rtp.load_delegation_routing_overlay()
+        )
+        if not declares_harness(overlay, backend_id):
+            return None
+        handler = self._harness_handler or HandlerHarnessDelegation()
+        result = await handler.handle(
+            harness_call_request(
+                prompt=prompt,
+                task_type=task_type,
+                correlation_id=correlation_id,
+                execution_timeout_seconds=execution_timeout_seconds,
+                tenant_id=tenant_id,
+                backend_id=backend_id,
+                attribution=attribution,
+            )
+        )
+        return terminal_from_result(result)
+
     async def dispatch(
         self,
         *,
@@ -2091,6 +2158,18 @@ class LocalDelegationDispatchPort:
         faults name answers its transport fault, so the order the run walks is
         the one production resolves.
         """
+        if probe_ladder is None and backend_id is not None:
+            pinned_harness = await self._harness_pin(
+                prompt=prompt,
+                task_type=task_type,
+                correlation_id=correlation_id,
+                execution_timeout_seconds=execution_timeout_seconds,
+                tenant_id=tenant_id,
+                backend_id=backend_id,
+                attribution=attribution,
+            )
+            if pinned_harness is not None:
+                return pinned_harness
         if probe_ladder is None:
             return await self._dispatch_rungs_naming_skips(
                 prompt=prompt,

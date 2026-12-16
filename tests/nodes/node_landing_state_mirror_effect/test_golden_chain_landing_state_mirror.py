@@ -7,6 +7,7 @@ The lab is a local directory: the fake runner runs the one ssh read's script and
 
 from __future__ import annotations
 
+import inspect
 import json
 import shutil
 import subprocess
@@ -269,7 +270,9 @@ def test_a_refused_run_records_why(tmp_path: Path) -> None:
 def test_the_node_entry_point_runs_the_pull_through_its_contract(
     tmp_path: Path,
 ) -> None:
-    assert NodeLandingStateMirrorEffect.contract_path.is_file()
+    assert (
+        Path(inspect.getfile(NodeLandingStateMirrorEffect)).with_name("contract.yaml")
+    ).is_file()
     lab = _lab(tmp_path, 4)
     result = NodeLandingStateMirrorEffect(_container(LabRunner(lab))).handle(
         _request(tmp_path)
