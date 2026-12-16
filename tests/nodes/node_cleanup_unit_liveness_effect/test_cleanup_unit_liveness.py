@@ -22,7 +22,7 @@ from typing import Any
 import pytest
 
 from omnimarket.handlers.cleanup_unit_liveness import (
-    ACTIVATING_PAST_TIMEOUT,
+    ACTIVATING_TOO_LONG,
     EXECSTART_PATH_MISSING,
     FAILED_LAST_3,
     STALE_CONDITION_DROPIN,
@@ -140,14 +140,14 @@ def test_activating_past_the_timeout_is_dead_and_a_young_activation_is_not() -> 
         TimeoutStartUSec="infinity",
         StateChangeTimestamp=_stamp(NOW - timedelta(minutes=10)),
     )
-    assert _classify("onex-disk-gc.service", long) == (ACTIVATING_PAST_TIMEOUT,)
+    assert _classify("onex-disk-gc.service", long) == (ACTIVATING_TOO_LONG,)
     assert _classify("onex-disk-gc.service", young) == ()
     finite = _show(
         ActiveState="activating",
         TimeoutStartUSec="1min 30s",
         StateChangeTimestamp=_stamp(NOW - timedelta(minutes=5)),
     )
-    assert _classify("a.service", finite) == (ACTIVATING_PAST_TIMEOUT,)
+    assert _classify("a.service", finite) == (ACTIVATING_TOO_LONG,)
 
 
 def test_a_healthy_unit_is_not_dead() -> None:
@@ -230,7 +230,7 @@ def test_the_tick_names_every_dead_unit_reads_only_and_keeps_history(
         record_history=True,
     )
     assert dict(dead) == {
-        "onex-disk-gc.service": (ACTIVATING_PAST_TIMEOUT,),
+        "onex-disk-gc.service": (ACTIVATING_TOO_LONG,),
         "onex-host-retention-uv-cache.service": (EXECSTART_PATH_MISSING,),
         "onex-retention-cleanup.service": (FAILED_LAST_3,),
         "onex-worktree-triage.service": (STALE_CONDITION_DROPIN,),

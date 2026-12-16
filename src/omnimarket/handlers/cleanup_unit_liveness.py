@@ -33,7 +33,7 @@ from pathlib import Path
 STALE_CONDITION_DROPIN = "stale-condition-dropin"
 EXECSTART_PATH_MISSING = "execstart-path-missing"
 FAILED_LAST_3 = "failed-last-3"
-ACTIVATING_PAST_TIMEOUT = "activating-past-timeout"
+ACTIVATING_TOO_LONG = "activating-past-timeout"
 
 DROPIN_MAX_AGE_S = 48 * 3600
 INFINITE_TIMEOUT_CAP_S = 6 * 3600
@@ -50,7 +50,6 @@ CLEANUP_UNIT_PATTERNS = (
     "onex-*triage*",
     "onex-*prune*",
 )
-SYSTEMCTL_TIMEOUT_S = 60
 
 Runner = Callable[..., subprocess.CompletedProcess[str]]
 
@@ -127,18 +126,20 @@ def classify_unit(
         limit = _seconds(show.get("TimeoutStartUSec", ""))
         limit = INFINITE_TIMEOUT_CAP_S if limit is None else limit
         if since is not None and (now - since).total_seconds() > limit:
-            reasons.append(ACTIVATING_PAST_TIMEOUT)
+            reasons.append(ACTIVATING_TOO_LONG)
     return tuple(reasons)
 
 
-def _run(argv: Sequence[str], **_: object) -> subprocess.CompletedProcess[str]:
+def _run(
+    argv: Sequence[str], *, wait_s: int = 60, **_: object
+) -> subprocess.CompletedProcess[str]:
     try:
         return subprocess.run(
             list(argv),
             capture_output=True,
             text=True,
             check=False,
-            timeout=SYSTEMCTL_TIMEOUT_S,
+            timeout=wait_s,
         )
     except subprocess.TimeoutExpired as exc:
         return subprocess.CompletedProcess(list(argv), 124, "", f"timed out: {exc}")
