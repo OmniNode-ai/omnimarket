@@ -8,7 +8,7 @@ summary: >-
   asyncio.run. The Valkey store's asyncio client binds its connections to the loop that first uses it, so the second read
   failed with "got Future attached to a different loop" on every run that reached the store and the check never judged
   the overlay. Both documents are now read in one loop on the first call of each check.
-delivers: ["AC1"]
+delivers: ["AC2"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -20,6 +20,13 @@ requirements:
     acceptance:
       - id: "AC1"
         statement: "AC1: with a store double that refuses a read from a second event loop, the check reads both documents and exits 0; at the merge base the second read raises -- falsifier: uv run --frozen pytest tests/nodes/node_automation_liveness_overlay_check_effect/test_overlay_check_store_one_loop_omn27155.py -q --no-cov -p no:randomly fails at the merge base and passes at the branch head"
+  - id: "req-omn27155-scan-write-target"
+    statement: >-
+      The installer scan counts a write verb only when its target is a unit-directory path, so a handler that only reads
+      the unit directories is not installer code.
+    acceptance:
+      - id: "AC2"
+        statement: "AC2: a code file that holds the unit directories to read them and writes an unrelated file classifies as no source, and installers writing into a unit directory stay installer code -- falsifier: uv run --frozen pytest src/omnimarket/nodes/node_automation_liveness_overlay_check_compute/tests/test_installer_scan_write_target.py -q --no-cov -p no:randomly fails at the merge base and passes at the branch head"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -47,4 +54,15 @@ dod_evidence:
     checks:
       - check_type: "command"
         check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-27155 --kind test -- sh -c 'uv run --frozen python -m omnimarket.nodes.node_automation_liveness_overlay_check_effect.runtime_automation_liveness_overlay_check_cli --internal-root \"$LIVENESS_INTERNAL_ROOT\" --internal-only | grep -q \"automation-liveness overlay:\"'"
+        cwd: "."
+  - id: "dod-omn27155-installer-scan-write-target"
+    description: >-
+      The installer scan counts a write verb only when its target is a unit-directory path: a handler that holds the unit
+      directories to read them and writes an unrelated file classifies as no source, and installers that write into a
+      unit directory (cp, tee, a redirect, a path variable, a clone sync with a distant unit table) stay installer code.
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest src/omnimarket/nodes/node_automation_liveness_overlay_check_compute/tests/test_installer_scan_write_target.py -q --no-cov -p no:randomly"
         cwd: "."
