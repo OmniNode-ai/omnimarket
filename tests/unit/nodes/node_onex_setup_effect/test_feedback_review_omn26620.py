@@ -74,6 +74,21 @@ class _Dashboard(sup.Backend):
         return await super().capture(argv, stdin)
 
 
+async def test_a_held_dashboard_start_waits_for_the_release() -> None:
+    """The fake backend begins at once and ends only when released, so a test
+    that looks away while the job runs does not depend on a fixed delay."""
+    backend = _Dashboard(hold=True)
+    job = asyncio.create_task(backend.capture(("dashboard", "start")))
+    await asyncio.wait_for(backend.begun.wait(), timeout=5.0)
+    await asyncio.sleep(0)
+    assert not job.done()
+    assert ("dashboard", "start") not in backend.calls
+    backend.release.set()
+    code, _, _ = await asyncio.wait_for(job, timeout=5.0)
+    assert code == 0
+    assert ("dashboard", "start") in backend.calls
+
+
 def _toasts(the_app: OnexTui) -> str:
     return " ".join(
         f"{t._notification.title} {t._notification.message}"
