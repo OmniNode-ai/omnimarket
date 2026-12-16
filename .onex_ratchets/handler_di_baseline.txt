@@ -229,6 +229,7 @@ src/omnimarket/nodes/node_binding_parity_orchestrator/conformance/suite_bus.py 2
 src/omnimarket/nodes/node_binding_parity_orchestrator/handlers/handler_parity_run.py 4
 src/omnimarket/nodes/node_binding_parity_orchestrator/handlers/handler_run_local.py 1
 src/omnimarket/nodes/node_binding_parity_orchestrator/handlers/handler_run_scenario.py 1
+src/omnimarket/nodes/node_boot_hotload_prove_running_compute/node.py 1
 src/omnimarket/nodes/node_branch_claim_check_effect/handlers/handler_branch_claim_check.py 7
 src/omnimarket/nodes/node_branch_deploy_command_effect/adapters/adapter_agent_key_check_node.py 1
 src/omnimarket/nodes/node_branch_deploy_command_effect/handlers/handler_branch_deploy_command.py 11
@@ -817,6 +818,7 @@ src/omnimarket/nodes/node_handshake_policy_gate_effect/handlers/handler_handshak
 src/omnimarket/nodes/node_handshake_policy_gate_effect/protocols/local_handshake_policy_gate_adapters.py 1
 src/omnimarket/nodes/node_handwritten_event_payload_check_effect/runtime_handwritten_event_payload_check.py 1
 src/omnimarket/nodes/node_harness_invocation_check_effect/handlers/handler_harness_invocation_check.py 3
+src/omnimarket/nodes/node_heavy_work_guard_compute/handlers/heavy_work_decision.py 1
 src/omnimarket/nodes/node_hook_chain_probe_effect/handlers/handler_hook_chain_probe.py 2
 src/omnimarket/nodes/node_hook_chain_probe_effect/live_probes.py 5
 src/omnimarket/nodes/node_hook_chain_probe_effect/models/model_hook_chain_probe.py 1
@@ -1177,7 +1179,7 @@ src/omnimarket/nodes/node_landing_private_reads_effect/handlers/handler_landing_
 src/omnimarket/nodes/node_landing_private_reads_effect/runtime_private_reads.py 1
 src/omnimarket/nodes/node_landing_proof_gate_compute/handlers/handler_landing_proof_gate.py 1
 src/omnimarket/nodes/node_landing_temporal_workflow/handlers/handler_landing_shadow_compare.py 1
-src/omnimarket/nodes/node_landing_temporal_workflow/runtime_landing_temporal.py 3
+src/omnimarket/nodes/node_landing_temporal_workflow/runtime_landing_temporal.py 4
 src/omnimarket/nodes/node_landing_tick_bounds_compute/handlers/handler_landing_tick_bounds.py 1
 src/omnimarket/nodes/node_landing_tick_speed_effect/__init__.py 1
 src/omnimarket/nodes/node_landing_tlc_receipt_effect/handlers/handler_landing_tlc_gate.py 5
@@ -1394,6 +1396,9 @@ src/omnimarket/nodes/node_morning_ground_state_orchestrator/handlers/phase_agent
 src/omnimarket/nodes/node_morning_ground_state_orchestrator/tools/base.py 2
 src/omnimarket/nodes/node_morning_ground_state_orchestrator/tools/server.py 1
 src/omnimarket/nodes/node_morning_handoff_generator/handlers/handler_morning_handoff_generator.py 2
+src/omnimarket/nodes/node_morning_tick_verdict_compute/node.py 1
+src/omnimarket/nodes/node_morning_tick_verdict_effect/handlers/handler_morning_tick_verdict_run.py 4
+src/omnimarket/nodes/node_morning_tick_verdict_effect/runtime_morning_tick_verdict.py 1
 src/omnimarket/nodes/node_morning_trigger_install_compute/node.py 1
 src/omnimarket/nodes/node_navigation_history_reducer/handlers/handler_navigation_history_reducer.py 5
 src/omnimarket/nodes/node_navigation_history_reducer/node_navigation_history_reducer.py 2
@@ -1752,6 +1757,7 @@ src/omnimarket/nodes/node_prove_running_workflow/runtime_prove_running.py 5
 src/omnimarket/nodes/node_provider_model_catalogue_effect/handlers/handler_provider_model_catalogue.py 1
 src/omnimarket/nodes/node_provider_rung_canary_effect/handlers/handler_provider_rung_canary.py 2
 src/omnimarket/nodes/node_provider_rung_canary_effect/models/model_provider_rung_canary.py 1
+src/omnimarket/nodes/node_prrp_snapshot_publish_effect/handlers/handler_prrp_snapshot_fetch.py 1
 src/omnimarket/nodes/node_prrp_snapshot_publish_effect/handlers/handler_prrp_snapshot_publish.py 1
 src/omnimarket/nodes/node_prune_binding_effect/handlers/handler_prune_binding.py 1
 src/omnimarket/nodes/node_public_boundary_check_compute/runtime_public_boundary_check.py 1

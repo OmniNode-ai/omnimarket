@@ -101,3 +101,40 @@ def test_handler_di_refuses_self_built(tmp_path: Path) -> None:
 def test_handler_di_accepts_injected(tmp_path: Path) -> None:
     result = _run_gate(tmp_path, INJECTED)
     assert result.returncode == 0, result.stderr
+
+
+BASELINED_FILES = (
+    "src/omnimarket/nodes/node_boot_hotload_prove_running_compute/node.py",
+    "src/omnimarket/nodes/node_heavy_work_guard_compute/handlers/heavy_work_decision.py",
+    "src/omnimarket/nodes/node_landing_temporal_workflow/runtime_landing_temporal.py",
+    "src/omnimarket/nodes/node_morning_tick_verdict_compute/node.py",
+    "src/omnimarket/nodes/node_morning_tick_verdict_effect/handlers/handler_morning_tick_verdict_run.py",
+    "src/omnimarket/nodes/node_morning_tick_verdict_effect/runtime_morning_tick_verdict.py",
+    "src/omnimarket/nodes/node_prrp_snapshot_publish_effect/handlers/handler_prrp_snapshot_fetch.py",
+)
+
+
+def test_handler_di_baseline_covers_files_added_by_dev() -> None:
+    rev, _ = _gate_hook()
+    result = subprocess.run(
+        [
+            "uv",
+            "run",
+            "--no-project",
+            "--with",
+            f"omnibase-core @ git+https://github.com/OmniNode-ai/omnibase_core@{rev}",
+            "python",
+            "-m",
+            RUNTIME,
+            "--repo-root",
+            str(REPO_ROOT),
+            "--baseline",
+            str(REPO_ROOT / ".onex_ratchets" / "handler_di_baseline.txt"),
+            *[str(REPO_ROOT / name) for name in BASELINED_FILES],
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=540,
+    )
+    assert result.returncode == 0, result.stderr
