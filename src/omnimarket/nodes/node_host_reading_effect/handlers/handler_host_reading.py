@@ -21,6 +21,7 @@ import yaml
 from pydantic import ValidationError
 
 from omnimarket.handlers.emission_sink import ProtocolEmissionSink
+from omnimarket.handlers.ledger_read_command_route import resolve_read_command
 from omnimarket.models.model_host_reading import (
     EnumHostProbe,
     ModelHostProbeOutcome,
@@ -236,8 +237,10 @@ class HandlerHostReading:
                 outcome=EnumReadingOutcome.SOURCE_UNREADABLE,
                 reasons=("durability-routes-not-wired",),
             )
+        absent = resolve_read_command(settings.read.command_env, self._environ).absent
         return read_durability(
             settings,
+            read_binary_absent=absent,
             host=self._host,
             actor=self._overlay.publish.actor,
             appender=self._probe_appender,
