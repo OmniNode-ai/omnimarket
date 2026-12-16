@@ -65,6 +65,14 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run pytest tests/unit/delegation/test_claude_api_routing_slots_omn27099.py tests/unit/nodes/node_overlay_setting_set/test_setting_set_claude_api_omn27099.py -q --no-cov -n 0
         cwd: .
+  - id: dod-omn27099-slot-workspace-optional
+    description: "AC1: a key slot may leave its workspace id undeclared; the backend still resolves by pin with every slot, the undeclared slot's call carries no anthropic-workspace-id header, a declared one still rides its slot, and an empty workspace id is refused. The resolve test fails at the merge base, where the overlay model requires a workspace id on every slot."
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/unit/delegation/test_claude_api_routing_slots_omn27099.py -q --no-cov -n 0 -k workspace
+        cwd: .
   - id: dod-omn27099-hard-issue-routes-to-claude-api
     description: "AC1: a stuck-class (five-whys, hard-issue) request that names no Claude API backend and has no declared hard_issue route is refused, a routed one resolves the backend's ordered key slots and the failover answers from slot 2 past a drained key 1; the check runs in the required lint-group-6 job and a pre-commit hook."
     source: manual

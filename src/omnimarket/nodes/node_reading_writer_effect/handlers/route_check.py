@@ -14,11 +14,12 @@ Both read only: a ledger read and a file stat.
 
 from __future__ import annotations
 
-import os
-import shlex
 from collections.abc import Mapping
 from datetime import datetime, timedelta
 
+from omnimarket.handlers.ledger_read_command_route import (
+    read_command_binary_absent as shared_read_command_binary_absent,
+)
 from omnimarket.nodes.node_reading_writer_effect.overlay import (
     ModelCommandLedgerReadRoute,
     ModelReadingOverlay,
@@ -72,14 +73,4 @@ def read_command_binary_absent(
     route = overlay.ledger_read
     if not isinstance(route, ModelCommandLedgerReadRoute):
         return None
-    value = environ.get(route.command_env, "")
-    try:
-        words = shlex.split(value)
-    except ValueError:
-        return None
-    if not words:
-        return None
-    path = words[0]
-    if os.path.isfile(path) and os.access(path, os.X_OK):
-        return None
-    return path
+    return shared_read_command_binary_absent(route.command_env, environ)
