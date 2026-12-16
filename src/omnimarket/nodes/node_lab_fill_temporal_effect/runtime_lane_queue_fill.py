@@ -60,6 +60,7 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
     ModelLaneQueuePlan,
     ModelLaneQueueSettings,
     ModelLineRefusal,
+    ended_status_row,
     launch_tick,
     place_argv,
     plan_tick,
@@ -140,6 +141,33 @@ def refusal_appender(
     return append
 
 
+def ended_appender(
+    config: Mapping[str, Any], environ: Mapping[str, str], now: Callable[[], datetime]
+) -> Callable[[str, str, str], None]:
+    """Append one STATUS row (``state=queue-ended``) for a line whose lane ended unfinished a second time, through the same
+    append command as a refused line; a row the ledger cannot take is named on stderr and never undoes the settled line."""
+    route = config["ledger_append"]
+    command = shlex.split(environ.get(str(route["command_env"]), ""))
+    host = environ.get(str(route["host_env"]), "").strip() or socket.gethostname()
+
+    def append(lane: str, ticket: str, outcome: str) -> None:
+        if not command:
+            sys.stderr.write(
+                f"lane-queue LEDGER-ROW-LOST {lane} ended {outcome}: {route['command_env']} is not set\n"
+            )
+            return
+        row = ended_status_row(lane, ticket, outcome, now())
+        result = CommandLedgerAppender(
+            command, str(route["lane"]), host, int(route["timeout_seconds"])
+        ).append(row, str(uuid5(NAMESPACE_URL, f"onex:queue-ended:{row}")))
+        if result.status not in ("accepted", "duplicate"):
+            sys.stderr.write(
+                f"lane-queue LEDGER-ROW-LOST {lane} ended {outcome}: append {result.status}: {result.message}\n"
+            )
+
+    return append
+
+
 def load_queue_config(registry_root: str) -> dict[str, Any]:
     document = cast(dict[str, Any], yaml.safe_load(CONTRACT.read_text()))
     values = {"registry_root": registry_root, "home": str(Path.home())}
@@ -158,7 +186,13 @@ def load_queue_config(registry_root: str) -> dict[str, Any]:
 
 #: The remote-lane runner's text for a lane that died, and the TERMINAL outcomes that name a finished lane.
 _CRASH_TEXT = "ended status=crashed"
-_FINISHED_OUTCOMES = frozenset({"done", "handed-off", "blocked", "partial"})
+_FINISHED_OUTCOMES = frozenset({"done", "handed-off", "blocked"})
+#: Outcomes that leave a fix unmerged: the lane ended, and its line is sent again (``partial`` and ``needs-pr-open`` on their
+#: own word, ``failed`` only when the runner names a lane error, which is not the crash text).
+_UNFINISHED_OUTCOMES = frozenset({"partial", "needs-pr-open"})
+_LANE_ERROR_TEXT = "ended status=lane-error"
+_NOTE_CELLS = ("blocker", "pr", "repo", "branch", "body")
+_NOTE_LIMIT = 1200
 
 
 class ModelLaneRows(NamedTuple):
@@ -170,6 +204,10 @@ class ModelLaneRows(NamedTuple):
     claim_at: Mapping[str, datetime] = {}
     terminal_at: Mapping[str, datetime] = {}
     crashed: frozenset[str] = frozenset()
+    #: For each lane in ``crashed``: why its line is reopened (``crashed`` or ``ended-<outcome>``) and the paragraph its
+    #: TERMINAL row gives the re-sent brief.
+    why: Mapping[str, str] = {}
+    notes: Mapping[str, Mapping[str, str]] = {}
 
     def crashed_after_claim(
         self, now: datetime, lookback_seconds: int
@@ -268,6 +306,16 @@ def lane_rows(
         crashed=frozenset(
             lane for lane, row in newest_terminal.items() if _crashed(row)
         ),
+        why={
+            lane: _end_why(row)
+            for lane, row in newest_terminal.items()
+            if _crashed(row)
+        },
+        notes={
+            lane: _end_note(row)
+            for lane, row in newest_terminal.items()
+            if _crashed(row)
+        },
     )
 
 
@@ -292,22 +340,47 @@ def _newest(rows: Sequence[Mapping[str, Any]]) -> dict[str, datetime]:
     return newest
 
 
-def _crashed(row: Mapping[str, Any]) -> bool:
-    """Whether a TERMINAL is the remote-lane runner's crash text and names no finished outcome.
+def _cells(row: Mapping[str, Any]) -> dict[str, str]:
+    """The ``key=value`` cells of a ledger row's text, the first of each key."""
+    cells: dict[str, str] = {}
+    for cell in str(row["raw_row"]).split(" | "):
+        key, sep, value = cell.partition("=")
+        if sep and key.strip() and key.strip() not in cells:
+            cells[key.strip()] = value.strip()
+    return cells
+
+
+def _end_why(row: Mapping[str, Any]) -> str:
+    """Why a TERMINAL reopens its lane's line: ``crashed`` (the runner's crash text, no finished outcome),
+    ``ended-partial`` / ``ended-needs-pr-open`` (a lane that left its work unmerged) or ``ended-failed`` (the runner's lane
+    error); empty for every other TERMINAL.
 
     The ledger rows the fill reads carry ``row_type``, ``row_lane`` and ``raw_row`` (and sometimes ``row_timestamp``),
     not parsed cells, so the outcome is read from the row text the way the lane result sweep reads its cells.
     """
     raw = str(row["raw_row"])
-    outcome = next(
-        (
-            c.partition("=")[2].strip().lower()
-            for c in raw.split(" | ")
-            if c.startswith("outcome=")
-        ),
-        "",
-    )
-    return _CRASH_TEXT in raw and outcome not in _FINISHED_OUTCOMES
+    outcome = _cells(row).get("outcome", "").lower()
+    if _CRASH_TEXT in raw and outcome not in _FINISHED_OUTCOMES:
+        return "crashed"
+    if outcome in _UNFINISHED_OUTCOMES:
+        return f"ended-{outcome}"
+    if outcome == "failed" and _LANE_ERROR_TEXT in raw:
+        return "ended-failed"
+    return ""
+
+
+def _crashed(row: Mapping[str, Any]) -> bool:
+    """Whether a TERMINAL ends its lane without the work finished, so its line is sent again."""
+    return bool(_end_why(row))
+
+
+def _end_note(row: Mapping[str, Any]) -> Mapping[str, str]:
+    """What the re-sent brief takes from a TERMINAL row: its blocker, pr, repo, branch and body cells, else the row text."""
+    cells = _cells(row)
+    named = {key: cells[key] for key in _NOTE_CELLS if cells.get(key)}
+    if named:
+        return {key: value[:_NOTE_LIMIT] for key, value in named.items()}
+    return {"row": str(row["raw_row"])[:_NOTE_LIMIT]}
 
 
 def _may_run(row: Mapping[str, Any], alive_since: datetime) -> bool:
@@ -458,6 +531,9 @@ def _answer(
             room=max(0, settings.max_running_lanes - len(lanes.running)),
             claimed=lanes.claimed,
             crashed=lanes.crashed_after_claim(now(), bounds.claim_lookback_seconds),
+            why=lanes.why,
+            notes=lanes.notes,
+            on_queue_ended=ended_appender(config, env, now),
             now=now(),
             bounds=bounds,
             gone_pr=reader_from_config(config["pr_state"]),
