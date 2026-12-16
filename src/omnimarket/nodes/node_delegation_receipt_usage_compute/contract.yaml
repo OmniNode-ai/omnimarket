@@ -1,0 +1,70 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_delegation_receipt_usage_compute
+node_type: compute
+runtime_profiles: [main]
+contract_version: {major: 1, minor: 0, patch: 0}
+node_version: "1.0.0"
+description: >-
+  Builds a delegation receipt's token usage from a harness usage block (OMN-27692).
+  Carries tokens_in, tokens_out, cache_read and cache_write as separate fields and a
+  total. A missing field is UNKNOWN, never 0. Codex cached_input_tokens is a subset of
+  input and is never added to the total. Pure; reads no files.
+input_model:
+  name: ModelDelegationReceiptUsageRequest
+  module: omnimarket.models.delegation.model_delegation_receipt_usage
+output_model:
+  name: ModelDelegationReceiptUsage
+  module: omnimarket.models.delegation.model_delegation_receipt_usage
+handler:
+  module: omnimarket.nodes.node_delegation_receipt_usage_compute.handlers.handler_delegation_receipt_usage
+  class: HandlerDelegationReceiptUsage
+  input_model: omnimarket.models.delegation.model_delegation_receipt_usage.ModelDelegationReceiptUsageRequest
+  output_model: omnimarket.models.delegation.model_delegation_receipt_usage.ModelDelegationReceiptUsage
+handler_routing:
+  routing_strategy: operation_match
+  default_handler: omnimarket.nodes.node_delegation_receipt_usage_compute.handlers.handler_delegation_receipt_usage:HandlerDelegationReceiptUsage
+  handlers:
+    - operation: build_receipt_usage
+      handler:
+        name: HandlerDelegationReceiptUsage
+        module: omnimarket.nodes.node_delegation_receipt_usage_compute.handlers.handler_delegation_receipt_usage
+descriptor:
+  node_archetype: compute
+  purity: pure
+  idempotent: true
+  timeout_ms: 500
+inputs:
+  harness: {type: str, required: true, enum: [claude, codex]}
+  usage: {type: object, required: true}
+outputs:
+  tokens_in: {type: object}
+  tokens_out: {type: object}
+  cache_read: {type: object}
+  cache_write: {type: object}
+  total_tokens: {type: int}
+  total_complete: {type: bool}
+terminal_event: onex.evt.omnimarket.delegation-receipt-usage-built.v1
+runtime_dispatch:
+  command_topic: onex.cmd.omnimarket.delegation-receipt-usage-requested.v1
+event_bus:
+  subscribe_topics:
+    - onex.cmd.omnimarket.delegation-receipt-usage-requested.v1
+  publish_topics:
+    - onex.evt.omnimarket.delegation-receipt-usage-built.v1
+externally_consumed_topics:
+  - onex.evt.omnimarket.delegation-receipt-usage-built.v1
+broker_acl_grants:
+  - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.delegation-receipt-usage-built.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.delegation-receipt-usage-built.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.delegation-receipt-usage-requested.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.delegation-receipt-usage-requested.v1, operation: DESCRIBE}
+
+metadata:
+  transport_type: inmemory
+  description: Delegation receipt token usage with cache fields and a total
+  author: OmniNode Team
+  created: "2026-12-16"
+  related_tickets: [OMN-27692]

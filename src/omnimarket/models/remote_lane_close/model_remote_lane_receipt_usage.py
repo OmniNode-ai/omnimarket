@@ -25,7 +25,7 @@ class ModelRemoteLaneReceiptUsage(BaseModel):
     """No missing measurement becomes a zero; unknown cost is absent on the wire.
 
     Codex input_tokens includes cached input; tokens_cached/cache_read are subsets,
-    not additional input. Claude cache_write is cache_creation_input_tokens.
+    not additional input. tokens_total counts them once (OMN-27692). Claude cache_write is cache_creation_input_tokens.
     Counters count assistant messages, tool-use blocks/command items, and identical
     calls repeated after a failed result. Engine num_turns is used only when the
     assistant message sequence was not supplied.
@@ -39,6 +39,7 @@ class ModelRemoteLaneReceiptUsage(BaseModel):
     tokens_cached: UsageCount = "UNKNOWN"
     cache_read: UsageCount = "UNKNOWN"
     cache_write: UsageCount = "UNKNOWN"
+    tokens_total: UsageCount = "UNKNOWN"
     turns: UsageCount = "UNKNOWN"
     tool_calls: UsageCount = "UNKNOWN"
     retries: UsageCount = "UNKNOWN"

@@ -234,6 +234,16 @@ def receipt_usage(
     for target, source in keys.items():
         values[target] = _sum_usage(usages, source)
     values["tokens_cached"] = values["cache_read"]
+    # OMN-27692: Claude input excludes cache tokens, so the total adds both cache
+    # counts; Codex input already includes cached input, so it is counted once.
+    parts = ["tokens_in", "tokens_out"] + (
+        ["cache_read", "cache_write"] if claude else []
+    )
+    values["tokens_total"] = (
+        "UNKNOWN"
+        if any(values[part] == "UNKNOWN" for part in parts)
+        else sum(values[part] for part in parts)
+    )
     values["tool_calls"] = _sum_usage(usages, "tool_calls")
     if counters.observed:
         values["turns"] = len(counters.turns)

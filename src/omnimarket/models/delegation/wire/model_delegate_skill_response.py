@@ -502,6 +502,16 @@ class ModelDelegateSkillResponseMetrics(BaseModel):
     )
     latency_ms: int = Field(default=0, ge=0)
 
+    @property
+    def token_total(self) -> int:
+        """The run's token total, read from total_tokens (cache tokens included).
+
+        OMN-27692: a producer that writes total_tokens carries the cache read and
+        write counts in it; input plus output alone undercounts a cached run.
+        Only a metrics block that wrote no total falls back to input plus output.
+        """
+        return self.total_tokens or (self.input_tokens + self.output_tokens)
+
 
 class ModelDelegateSkillResponse(BaseModel):
     """Typed delegation result returned to requesting adapters."""
