@@ -2481,12 +2481,6 @@ entries:
   - path: src/omnimarket/nodes/node_architecture_discovery_orchestrator/handlers/prompts/rules.txt
     family: M
     content_sha1: 51286350022b9eba60ed5e5ef1330de1b384a883
-  - path: src/omnimarket/nodes/node_baseline_capture/contract.yaml
-    family: M
-    content_sha1: ea77f95582ae8e1a95b8024aafd409fc914eebf5
-  - path: src/omnimarket/nodes/node_baseline_capture/contract.yaml
-    family: M
-    content_sha1: ea77f95582ae8e1a95b8024aafd409fc914eebf5
   - path: src/omnimarket/nodes/node_beacon_trace_capture_effect/models/model_beacon_hook_event.py
     family: N
     content_sha1: 4bc5e2a0a40afefc34d2e561e52f3fdf591a822d

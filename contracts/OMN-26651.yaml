@@ -5,6 +5,7 @@ summary: omnimarket hosts the hard-coded model guard's reusable workflow but ran
   reusable on every pull request over the whole tree, with --base so a grown baseline is refused; the job is a strict row of the CI Summary table; the pre-commit hook runs the same guard at the same
   omnibase_core commit; config/hardcoded_model_config_baseline.yaml holds the findings of the families that decide a model, an address or a provider (M, E, E-LAN, T, N). The operational-literal
   families (O, G, F, P, S, H, B) are not judged at that pinned commit and are not enrolled.
+delivers: ["AC1", "AC2", "AC3", "AC4"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
