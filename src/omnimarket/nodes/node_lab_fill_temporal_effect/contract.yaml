@@ -83,3 +83,56 @@ lab_fill_temporal:
     ONEX_STATE_DIR: "{registry_root}/.onex_state"
     # The overlay roots of the host's lab-fill tick unit (the schedule verb's --overlay-roots): the worker unit sets none for this overlay.
     ONEX_SKILL_OVERLAY_ROOTS: "{overlay_roots}"
+# The lane queue fill (OMN-26962): the same workflow and task queue, its plan step leasing lines of the shared work queue (the floor
+# fill's conditional store, so any host reads the same queue) and its launch step placing each with the remote-lane runner. The
+# operator's placement settings (the lane ceiling, the parent lane, the landing and scope flags, the brief check's secret names) are a row of the same
+# store, never in this file.
+lane_queue:
+  schedule_id: lane-queue-fill-every-10m
+  interval_seconds: 600
+  activity_timeout_seconds: 510
+  # A plan step whose ledger read was refused waits this long before it reads again.
+  retry_initial_seconds: 60
+  # Longer than one launch step, which starts the last of its lines well inside it.
+  lease_ttl_seconds: 600
+  bounds:
+    max_per_tick: 6
+    max_parallel: 3
+    max_attempts: 4
+    settle_seconds: 900
+    claim_grace_seconds: 900
+    claim_lookback_seconds: 10800
+    max_restarts: 1
+  # The lanes of the lookback, read over the bus: a line whose lane claimed is never sent, and the remote lanes with no TERMINAL
+  # count against the operator's ceiling. No host reading is taken here: the runner admits or refuses each lane itself, on its own
+  # live reading, so no second-hand reading can be stale or disagree with it.
+  lane_rows:
+    command_env: ONEX_LEDGER_BUS_READ_COMMAND
+    remote_lane_cell: "actor=script:onex-remote-lane"
+    # A remote lane holds room only while it can still be running: the runner ends a lane at its 90-minute default limit plus
+    # the guard's grace and the ssh backstop. A CLAIM older than this with no TERMINAL is a lane whose runner died before it
+    # wrote one, and counting it held the ceiling full (66 counted against 40 while 15 ran, 2026-12-15T17:25Z).
+    running_life_seconds: 7200
+    row_limit: 4000
+    # The ledger node refuses an answer over 917516 bytes; three hours of these rows passed it, so each hour is its own read.
+    window_seconds: 3600
+    # The bus reader queues its callers: one read took 11 to 44 s whatever its window, and some passed the reader's own 60 s.
+    command_args: ["--timeout", "150"]
+    timeout_seconds: 170
+  # The host's own secret-store identity; a secret value is read by reference and reaches only the runner's process.
+  identity_env_file: "{home}/.omnibase/.env"
+  identity_env: [INFISICAL_ADDR, INFISICAL_CLIENT_ID, INFISICAL_CLIENT_SECRET, INFISICAL_PROJECT_ID, INFISICAL_ENVIRONMENT_SLUG]
+  task_dir: "{registry_root}/.onex_state/lane-queue"
+  place_timeout_seconds: 220
+  # Each placement runs in its own scope: the lane's supervisor it starts outlives a restart of the worker unit.
+  launch_prefix: [systemd-run, --user, --scope, --quiet, --collect, --]
+  runner_python: python3
+  # The runner links the ledger's archive into its scratch directory, so scratch is on the volume of the host's registry state.
+  place_environment:
+    # The runner calls uv and onex on this host; the step's own PATH leaves the user's tools out.
+    PATH: "{registry_root}/omnibase_infra/scripts:{home}/.local/bin:/usr/local/bin:/usr/bin:/bin"
+    TMPDIR: "{registry_root}/.onex_state/lane-queue/tmp"
+    ONEX_LEDGER_WRITE_VIA: bus
+    # The runner stays on this host and asks every host with a slot. Started on another host it answers PLACED first and is pinned
+    # there: both lanes of the second scheduled run ended that way with no free slot and never started.
+    ONEX_REMOTE_LANE_HOST_RUNNER: "0"
