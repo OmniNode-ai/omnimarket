@@ -67,11 +67,13 @@ def handler(host: FakeHost, fs: Path) -> HandlerNetUnits:
 
 
 def request(overlay: Path, mode: str = "install") -> ModelNetUnitsRequest:
-    return ModelNetUnitsRequest(
-        unit="fallback-dns",
-        mode=mode,  # type: ignore[arg-type]
-        host_name="pool-a",
-        overlay_root=str(overlay),
+    return ModelNetUnitsRequest.model_validate(
+        {
+            "unit": "fallback-dns",
+            "mode": mode,
+            "host_name": "pool-a",
+            "overlay_root": str(overlay),
+        }
     )
 
 

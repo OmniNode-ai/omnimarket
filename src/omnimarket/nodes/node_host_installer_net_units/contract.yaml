@@ -33,6 +33,11 @@ entrypoint:
 execution:
   deterministic: false
   side_effects: true
+# A host's root-owned units change when a person or a lane installs one, never on a timer: the command below is the whole trigger.
+runtime_dispatch:
+  on_demand:
+    command: uv run python -m omnimarket.nodes.node_host_installer_net_units --help
+    owner: OmniNode Platform Team
 # The overlay file this node reads: `<overlay_root>/<units_file>`, schema `host_net_units.v1`. A request that names no `units_file`
 # reads `units_file` below; the overlays repository names `overlay.yaml` so that its ci loads the document through
 # ModelNetUnitsOverlay. The whole document is validated through that model before a unit is looked up.
