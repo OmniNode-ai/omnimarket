@@ -370,6 +370,51 @@ def delegation_group(ctx: click.Context) -> None:
     ctx.ensure_object(dict)
 
 
+#: S2 (YES OMN27629-CLAUDE-CLOUD): the onex CLI's own words; it may name commands.
+_CLOUD_REFUSED = {
+    "cloud_sign_in_first": "Cloud needs you to sign in to {where} first: run onex{flag} login.",
+    "cloud_not_set_up": (
+        "{where} needs a cloud key: run onex{flag} cloud login --api-key-stdin "
+        "and paste one from your OmniNode dashboard."
+    ),
+    "cloud_other_environment": (
+        "Your saved cloud key is for another environment, not {where}: run "
+        "onex{flag} cloud login --api-key-stdin and paste a key for {where}."
+    ),
+}
+
+
+@delegation_group.command("cloud")
+@click.argument("state", required=False, type=click.Choice(["on", "off"]))
+def cloud_command(state: str | None) -> None:
+    """Send Claude Code prompts and onex TUI tasks to onex cloud, for this environment."""
+    from omnimarket.nodes.node_onex_setup_effect.cli_cloud_mode import (
+        cloud_blocker,
+        cloud_saved,
+        cloud_where_and_flag,
+        save_cloud,
+    )
+
+    where, flag = cloud_where_and_flag()
+    if state == "on":
+        why = cloud_blocker()
+        if why is not None:
+            line = _CLOUD_REFUSED.get(
+                why, "Cloud cannot run for {where} now. Run: onex{flag} doctor"
+            )
+            raise click.ClickException(line.format(where=where, flag=flag))
+        save_cloud(True)
+    elif state == "off":
+        save_cloud(False)
+    if cloud_saved():
+        click.echo(
+            f"Cloud is on for {where}: Claude Code prompts and onex TUI tasks go "
+            "to the cloud."
+        )
+    else:
+        click.echo(f"Cloud is off for {where}: tasks run on this computer.")
+
+
 @delegation_group.command("status")
 @click.option("--json", "json_output", is_flag=True)
 def status_command(json_output: bool) -> None:

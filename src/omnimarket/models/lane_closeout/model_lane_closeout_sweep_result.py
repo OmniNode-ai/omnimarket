@@ -29,3 +29,7 @@ class ModelLaneCloseoutSweepResult(BaseModel):
     skipped_running: tuple[str, ...] = Field(default=())
     skipped_live: tuple[str, ...] = Field(default=())
     read_only: bool = False
+    receipts_lost: tuple[str, ...] = Field(
+        default=(),
+        description="Run ids of remote-lane receipts whose runner is gone; each is ended unless the sweep is read-only.",
+    )

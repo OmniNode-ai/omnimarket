@@ -7,7 +7,8 @@ line break) and model (empty for sonnet). The lines live in the fill's shared st
 reads the same queue and no file on one machine holds it.
 
 The plan step reopens a placed line whose lane never wrote its CLAIM, closes a line whose lane already claimed (another
-fill sent it), and leases at most ``room`` lines (the ceiling on running lanes less those running, never a fixed count), one per ticket.
+fill sent it), retires a line whose pull request is merged (done) or closed (refused with its reason), and leases at most
+``room`` lines (the ceiling on running lanes less those running, never a fixed count), one per ticket.
 The launch step marks each line started, places it and settles it, and keeps starting lines until the run's own deadline: a
 slot freed by a refused line takes the next leased line, and a line the deadline reaches first goes back uncounted. Either step may run again after its worker died: a repeated plan resumes the leases its run holds, and a line
 that was started but not settled is never started again until the ledger shows, after ``settle_seconds``, that no lane
@@ -31,11 +32,22 @@ from omnimarket.nodes.node_floor_fill_orchestrator.handlers.handler_floor_fill_w
     STATE_LEASED,
     HandlerFloorFillWorkQueue,
 )
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.gone_pr import (
+    MERGED,
+    MERGED_REASON_PREFIX,
+    GonePrReader,
+    ModelGonePr,
+    first_gone,
+    named_prs,
+)
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.placement_verdict import (
     judge,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import (
+    READ_AT_FIX,
+    KeptOut,
     intake_problems,
+    read_at,
 )
 
 
@@ -108,6 +120,9 @@ class ModelLaneQueuePlan(BaseModel):
     gave_up: tuple[str, ...] = ()
     unsettled: tuple[str, ...] = ()
     malformed: tuple[str, ...] = ()
+    #: Lines closed as done because the pull request they continue merged, and refused because it closed.
+    pr_merged: tuple[str, ...] = ()
+    pr_closed: tuple[str, ...] = ()
 
 
 class ModelLaneQueuePlacement(BaseModel):
@@ -190,6 +205,15 @@ REASON_CHARS = 300
 NO_TICKET = "-"
 
 
+def ended_status_row(lane: str, ticket: str, outcome: str, at: datetime) -> str:
+    """The ledger STATUS row of a line whose lane ended unfinished a second time: the queue sends it no more."""
+    stamp = at.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return (
+        f"{stamp} | STATUS | lane={lane} | state=queue-ended | ticket={ticket or NO_TICKET}"
+        f" | outcome={outcome}"
+    )
+
+
 def refusal_status_row(lane: str, ticket: str, reason: str, at: datetime) -> str:
     """The ledger STATUS row of a line that ended refused: a refusal otherwise lives only in the queue's own row."""
     said = " ".join(reason.replace(" | ", " ").split())[:REASON_CHARS]
@@ -200,7 +224,7 @@ def refusal_status_row(lane: str, ticket: str, reason: str, at: datetime) -> str
     )
 
 
-def parse_line(text: str) -> ModelLaneQueueLine:
+def parse_line(text: str, kept_out: KeptOut | None = None) -> ModelLaneQueueLine:
     cells = text.rstrip("\n").split("\t")
     if len(cells) not in (len(COLUMNS) - 1, len(COLUMNS)):
         raise LaneQueueError(
@@ -213,7 +237,9 @@ def parse_line(text: str) -> ModelLaneQueueLine:
         line = ModelLaneQueueLine(**values)
     except ValueError as exc:
         raise LaneQueueError(f"a queue line has a bad cell: {text[:80]!r}") from exc
-    if problems := intake_problems(line.ticket, line.pr, line.brief):
+    if problems := intake_problems(
+        line.ticket, line.pr, line.brief, model=line.model, kept_out=kept_out
+    ):
         raise LaneQueueError(f"{line.lane} refused at intake: " + "; ".join(problems))
     return line
 
@@ -235,9 +261,11 @@ def _cells_named(raw: str) -> tuple[str, str]:
     return lane, ticket or NO_TICKET
 
 
-def split_lines(text: str) -> tuple[dict[str, str], tuple[ModelLineRefusal, ...]]:
+def split_lines(
+    text: str, kept_out: KeptOut | None = None, *, require_read_at: bool = False
+) -> tuple[dict[str, str], tuple[ModelLineRefusal, ...]]:
     """The queue file's lines by lane name, and each refused line: one that is not a lane, one that the runner's brief check
-    will certainly refuse (``queue_intake``), or a name used for two lines. A refused line never stops the others."""
+    will certainly refuse (``queue_intake``), one with no Read at line when ``require_read_at``, or a name used for two lines. A refused line never stops the others."""
     out: dict[str, str] = {}
     refused: list[ModelLineRefusal] = []
     for raw in text.splitlines():
@@ -245,9 +273,18 @@ def split_lines(text: str) -> tuple[dict[str, str], tuple[ModelLineRefusal, ...]
             continue
         lane, ticket = _cells_named(raw)
         try:
-            line = parse_line(raw)
+            line = parse_line(raw, kept_out)
         except LaneQueueError as exc:
             refused.append(ModelLineRefusal(lane=lane, ticket=ticket, reason=str(exc)))
+            continue
+        if require_read_at and read_at(line.brief) is None:
+            refused.append(
+                ModelLineRefusal(
+                    lane=lane,
+                    ticket=ticket,
+                    reason=f"{line.lane} has no Read at line; fix: {READ_AT_FIX}",
+                )
+            )
             continue
         if out.get(line.lane, raw) != raw:
             refused.append(
@@ -261,16 +298,32 @@ def split_lines(text: str) -> tuple[dict[str, str], tuple[ModelLineRefusal, ...]
     return out, tuple(refused)
 
 
-def read_lines(text: str) -> dict[str, str]:
+def read_lines(text: str, kept_out: KeptOut | None = None) -> dict[str, str]:
     """The queue file's lines by lane name; any refused line (see ``split_lines``) refuses the whole read, each named."""
-    out, refused = split_lines(text)
+    out, refused = split_lines(text, kept_out)
     if refused:
         raise LaneQueueError("\n".join(r.reason for r in refused))
     return out
 
 
-def task_text(line: ModelLaneQueueLine) -> str:
-    """The brief, with the line's own pull request continued and every other one it names cited."""
+def queue_age(brief: str, placed: datetime) -> str | None:
+    """The launch text's age line: when the brief's state was read, when the lane is placed, and the minutes between."""
+    stamp = read_at(brief)
+    if stamp is None:
+        return None
+    read = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+    placed = placed.astimezone(UTC).replace(microsecond=0)
+    minutes = int((placed - read).total_seconds() // 60)
+    return (
+        f"queue-age: read {stamp}, placed {placed.strftime('%Y-%m-%dT%H:%M:%SZ')}, {minutes} minutes; "
+        "state claims are as of the read, re-measure each before acting"
+    )
+
+
+def task_text(line: ModelLaneQueueLine, placed: datetime | None = None) -> str:
+    """The brief, with the line's own pull request continued and every other one it names cited.
+
+    With ``placed`` it ends with the age of the brief's ``Read at`` time."""
     text = line.brief
     declared = set(_PR_DECLARED.findall(text))
     if line.pr != NO_PR and line.pr not in declared:
@@ -280,7 +333,8 @@ def task_text(line: ModelLaneQueueLine) -> str:
         if named not in declared:
             text += f"\ncites-pr={named}"
             declared.add(named)
-    return text + "\n"
+    age = None if placed is None else queue_age(line.brief, placed)
+    return text + "\n" + (age + "\n" if age else "")
 
 
 def _age(row: dict[str, Any], key: str, now: datetime) -> timedelta | None:
@@ -293,6 +347,34 @@ def _line_of(queue: HandlerFloorFillWorkQueue, lane: str) -> ModelLaneQueueLine:
     if document is None:
         raise LaneQueueError(f"{lane} has no document")
     return parse_line(document)
+
+
+def retire_gone_pr(
+    queue: HandlerFloorFillWorkQueue,
+    lane: str,
+    placer: str,
+    reader: GonePrReader,
+    *,
+    dry_run: bool = False,
+) -> ModelGonePr | None:
+    """Close a waiting line whose pull request is merged and refuse one whose request is closed: the runner starts a
+    continued request only from its head branch, which a merged or closed request has deleted (exit 70, 18 of 102
+    leased lines on 2026-12-15). None when the line stays: no request named is gone, the line is not a lane, or another
+    holder has it. With ``dry_run`` the answer is given and nothing is written."""
+    try:
+        line = _line_of(queue, lane)
+    except LaneQueueError:
+        return None
+    gone = first_gone(named_prs(line.pr, line.brief), reader)
+    if gone is None:
+        return None
+    if dry_run:
+        return gone
+    if not queue.lease(lane, placer):
+        return None
+    if gone.state == MERGED:
+        return gone if queue.complete(lane, placer, gone.reason) else None
+    return gone if queue.refuse(lane, placer, gone.reason) else None
 
 
 def _told(
@@ -308,6 +390,29 @@ def _told(
     on_refused(lane, ticket, reason)
 
 
+END_MARK = "Previous end of this lane"
+_PR_CELL = re.compile(r"^[\w.-]+#\d+$")
+
+
+def _carry_end(
+    queue: HandlerFloorFillWorkQueue, lane: str, note: Mapping[str, str]
+) -> None:
+    """Re-send brief: the line's own brief, one paragraph from the TERMINAL row it ended with, and the order to continue.
+
+    The pull request the row names becomes the line's continued one. An earlier paragraph is replaced, not stacked.
+    """
+    line = _line_of(queue, lane)
+    paragraph = "; ".join(f"{key}: {value}" for key, value in note.items())
+    base = line.brief.partition("\n\n" + END_MARK)[0]
+    brief = (
+        f"{base}\n\n{END_MARK}: {paragraph}\n"
+        "Continue, do not redo: read the pull request head and its open refusal first, then continue that pull request."
+    )
+    named = note.get("pr", "")
+    pr = named if _PR_CELL.match(named) else line.pr
+    queue.put_document(lane, line.model_copy(update={"brief": brief, "pr": pr}).raw)
+
+
 def plan_tick(
     queue: HandlerFloorFillWorkQueue,
     *,
@@ -317,14 +422,24 @@ def plan_tick(
     now: datetime,
     bounds: ModelLaneQueueBounds,
     crashed: Mapping[str, datetime] | None = None,
+    gone_pr: GonePrReader | None = None,
     on_refused: RefusedHook | None = None,
+    why: Mapping[str, str] | None = None,
+    notes: Mapping[str, Mapping[str, str]] | None = None,
+    on_queue_ended: Callable[[str, str, str], None] | None = None,
 ) -> ModelLaneQueuePlan:
     """Lease this run's lines. ``claimed`` is every lane name that wrote a CLAIM inside the lookback.
 
-    ``crashed`` maps a lane whose newest TERMINAL is a crash, later than its newest CLAIM, to that time: such a lane
-    is not claimed, and its done line is reopened like a never-started one, counted by the same restarts.
+    ``crashed`` maps a lane whose newest TERMINAL ended it unfinished (a crash, or an outcome of partial, needs-pr-open or a
+    lane error), later than its newest CLAIM, to that time: such a lane is not claimed, and its done line is reopened like a
+    never-started one, counted by the same restarts. ``why`` names the reason per lane (``crashed`` or ``ended-<outcome>``)
+    and ``notes`` the TERMINAL row's cells, which the re-sent brief carries with the order to continue. A line that ended a
+    second time is refused and ``on_queue_ended(lane, ticket, outcome)`` is told once.
+    ``gone_pr`` answers whether a pull request is merged or closed; a line continuing one that is never leased.
     """
     crashed = crashed or {}
+    why = why or {}
+    notes = notes or {}
     claimed = set(claimed) - crashed.keys()
     settle = timedelta(seconds=bounds.settle_seconds)
     grace = timedelta(seconds=bounds.claim_grace_seconds)
@@ -340,7 +455,7 @@ def plan_tick(
             if lane in crashed and placed is not None and crashed[lane] > placed
             else None
         )
-        why = "crashed" if crash_age is not None else "never-started"
+        reason = why.get(lane, "crashed") if crash_age is not None else "never-started"
         if (
             row.get("state") != STATE_DONE
             or age is None
@@ -351,21 +466,35 @@ def plan_tick(
             )
             or lane in claimed
             or (lane in crashed and crash_age is None)
-            or not queue.reopen(lane, why)
+            or str(row.get("reason", "")).startswith(MERGED_REASON_PREFIX)
+            or not queue.reopen(lane, reason)
         ):
             continue
         if int(row.get("restarts", 0)) < bounds.max_restarts:
+            if crash_age is not None and reason != "crashed":
+                _carry_end(queue, lane, notes.get(lane, {}))
             never_started.append(lane)
         elif queue.lease(lane, placer):
             sends = int(row.get("restarts", 0)) + 1
-            reason = f"{why} after {sends} sends"
+            reason = f"{reason} after {sends} sends"
             if queue.refuse(lane, placer, reason):
-                _told(on_refused, queue, lane, reason)
+                if on_queue_ended is not None and why.get(lane, "").startswith(
+                    "ended-"
+                ):
+                    on_queue_ended(
+                        lane,
+                        _cells_named(queue.document(lane) or "")[1],
+                        why[lane].removeprefix("ended-"),
+                    )
+                else:
+                    _told(on_refused, queue, lane, reason)
             gave_up.append(lane)
 
     take = list(queue.held_by(placer))
     tickets = {_line_of(queue, lane).ticket for lane in take}
     already, unsettled, malformed = [], [], []
+    pr_merged: list[str] = []
+    pr_closed: list[str] = []
     for lane in queue.pending():
         if lane in take:
             continue
@@ -377,6 +506,15 @@ def plan_tick(
         started = _age(row, "started_at", now)
         if started is not None and started < settle:
             unsettled.append(lane)
+            continue
+        if gone_pr is not None and (
+            gone := retire_gone_pr(queue, lane, placer, gone_pr)
+        ):
+            if gone.state == MERGED:
+                pr_merged.append(lane)
+            else:
+                pr_closed.append(lane)
+                _told(on_refused, queue, lane, gone.reason)
             continue
         if len(take) >= room:
             continue
@@ -404,6 +542,8 @@ def plan_tick(
         gave_up=tuple(gave_up),
         unsettled=tuple(unsettled),
         malformed=tuple(malformed),
+        pr_merged=tuple(pr_merged),
+        pr_closed=tuple(pr_closed),
     )
 
 
