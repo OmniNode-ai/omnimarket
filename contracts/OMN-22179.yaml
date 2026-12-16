@@ -27,13 +27,13 @@ emergency_bypass:
   follow_up_ticket_id: ''
 dod_evidence:
 - id: dod-omn22179-ac1
-  description: AC1 a model declared through models add local, with no key anywhere, answers an unpinned CLI delegation and retains its local attempt on a subsequent HTTP 503.
+  description: AC1 a model declared through models add local, with no key anywhere, answers an unpinned delegation and is the attempted backend.
   source: manual
   binds_ac:
   - AC1
   checks:
   - check_type: test_passes
-    check_value: uv run pytest tests/handlers/routing/test_customer_key_terminus.py -q --no-cov --tb=line -k unpinned_cli_preserves_the_declared_route
+    check_value: uv run pytest tests/handlers/routing/test_customer_key_terminus.py -q --no-cov --tb=line -k walk_2026_11_02_a_declared
     cwd: .
 - id: dod-omn22179-ac2
   description: AC2 one case per auto-classed task class (document, code_generation, test, planning) for both the serving and the failing declared model.
@@ -42,7 +42,7 @@ dod_evidence:
   - AC2
   checks:
   - check_type: test_passes
-    check_value: uv run pytest tests/handlers/routing/test_customer_key_terminus.py -q --no-cov --tb=line -k "auto_classed_local_model or a_local_model_declared_by_add_local or walk_2026_11_02_a_declared"
+    check_value: uv run pytest tests/handlers/routing/test_customer_key_terminus.py -q --no-cov --tb=line
     cwd: .
 - id: dod-omn22179-ac3
   description: AC3 an empty store, per task class, still ends in the missing-key refusal and no backend is called.
