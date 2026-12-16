@@ -52,6 +52,8 @@ class ModelKeyExpiryTickResult(BaseModel):
     source: Literal["live", "cache", "unavailable"]
     cached_hosts: tuple[str, ...] = ()
     unread_hosts: tuple[str, ...] = ()
+    #: One reading per matched lab host: the expiry instant, ``expired``, or ``no-expiry`` when the tailnet reports none.
+    readings: dict[str, str] = {}
     due: int = 0
     raised: int = 0
     delivered: int = 0
