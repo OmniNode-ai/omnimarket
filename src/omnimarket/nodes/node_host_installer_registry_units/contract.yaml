@@ -4051,6 +4051,37 @@ units:
       ONEX_WORKSPACE_CONFIG_ROOT: "{workspace_config_root}"
     evidence_file: .local/state/omni/lab-fill-tick/last-run.json
     state_directory: .onex_state/lab-fill-tick
+  # The daily better-than-yesterday report (OMN-27562, node_daily_report_tick_effect): every 21600 s, and at load, one pass writes
+  # better-than-yesterday-<UTC date>.md for today and any missing report of the previous three days under the reports directory of
+  # the registry root, so every day has its report with no session open. The unit holds no rule; the readings are the node's.
+  daily-report-systemd:
+    platform: systemd
+    kind: registry_module_tick
+    label: onex-daily-report-tick
+    template: templates/onex-registry-module-tick.service.tmpl
+    timer_template: templates/onex-registry-module-tick.timer.tmpl
+    schedule:
+      start_interval: 21600
+      run_timeout_s: 600
+      run_at_load: true
+      description: every 21600 s and at load
+    registry_project: omnimarket
+    tick_no_sync: true
+    interpreter_candidates:
+      - /usr/bin/python3.12
+      - /usr/bin/python3.13
+      - /usr/local/bin/python3.13
+    module: omnimarket.nodes.node_daily_report_tick_effect.runtime_daily_report_tick
+    entry_file: src/omnimarket/nodes/node_daily_report_tick_effect/runtime_daily_report_tick.py
+    # The start check runs the module's own argparse help request, which runs no pass and no write.
+    probe_argv: ["--help"]
+    project_path_override:
+      request_field: project_path
+      requires: clean git checkout that carries entry_file
+    environment:
+      ONEX_STATE_DIR: "{registry_root}/.onex_state"
+    evidence_file: .local/state/omni/daily-report/last-run.json
+    state_directory: .onex_state/daily-report
   # The friction rollup tick (OMN-22987, node_friction_rollup_tick_effect, the unit of OMN-19715 moved into the
   # node): every two hours one pass reads the ledger and archive files, rolls up the FRICTION rows by class,
   # writes the reports under the state directory and appends one STATUS row; the class rules are the overlay of
