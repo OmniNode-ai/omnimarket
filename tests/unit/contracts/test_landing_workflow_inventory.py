@@ -203,3 +203,19 @@ def test_queue_steps_replace_the_controller_queue_moves_with_their_own_command_t
         assert topic in (NODES / node / "contract.yaml").read_text(encoding="utf-8")
     workflow = _workflow()
     assert "node_landing_green_requeue_compute" not in workflow["private_nodes_to_move"]
+
+
+def test_the_escalation_plan_node_is_the_step_that_replaces_the_controller_escalation_step() -> (
+    None
+):
+    """Falsifier (OMN-27686 AC2): the step is absent, or names another node or a topic its contract does not declare."""
+    steps = {s["id"]: s for s in _workflow()["steps"]}
+    step = steps["escalation_plan"]
+    assert step["node"] == "node_pr_landing_escalation_plan_compute"
+    assert (
+        step["command_topic"]
+        == "onex.cmd.omnimarket.pr-landing-escalation-plan-requested.v1"
+    )
+    contract = (NODES / step["node"] / "contract.yaml").read_text(encoding="utf-8")
+    assert step["command_topic"] in contract
+    assert "escalation_plan" not in {i["id"] for i in _workflow()["to_build"]}

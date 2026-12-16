@@ -13,7 +13,6 @@ from __future__ import annotations
 import json
 from collections import Counter
 from pathlib import Path
-from typing import cast
 
 import pytest
 import yaml
@@ -92,12 +91,15 @@ def test_landing_act_inventory_rows_are_well_formed() -> None:
 
 
 def test_landing_act_inventory_nodes_exist() -> None:
-    missing = [
-        f"{row['kind']}: {node}"
-        for row in _rows()
-        for node in cast("list[object]", row["nodes"])
-        if not (NODES / str(node)).is_dir()
-    ]
+    missing = []
+    for row in _rows():
+        nodes = row["nodes"]
+        assert isinstance(nodes, list), row["kind"]
+        missing.extend(
+            f"{row['kind']}: {node}"
+            for node in nodes
+            if not (NODES / str(node)).is_dir()
+        )
     assert missing == []
 
 
@@ -135,3 +137,16 @@ def test_landing_act_inventory_queue_rows_are_ported_with_their_node() -> None:
         assert rows[kind]["status"] == "ported", kind
         assert node in rows[kind]["nodes"], kind
         assert (NODES / node).is_dir(), node
+
+
+def test_the_escalation_rows_are_ported_with_the_escalation_plan_node() -> None:
+    """Falsifier (OMN-27686 AC3): a covered escalation row that is not ported with its node."""
+    ported = {str(r["kind"]): r["nodes"] for r in _rows() if r["status"] == "ported"}
+    for kind in (
+        "escalation_decide",
+        "escalation_triage",
+        "escalation_conflict",
+        "escalation_superseded",
+        "cause_refused",
+    ):
+        assert ported.get(kind) == ["node_pr_landing_escalation_plan_compute"], kind
