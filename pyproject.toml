@@ -1466,6 +1466,7 @@ node_remote_lane_close_compute = "omnimarket.nodes.node_remote_lane_close_comput
 node_remote_lane_compute = "omnimarket.nodes.node_remote_lane_compute"
 node_remote_lane_effect = "omnimarket.nodes.node_remote_lane_effect"
 node_remote_lane_handoff_compute = "omnimarket.nodes.node_remote_lane_handoff_compute"
+node_remote_lane_prepare_compute = "omnimarket.nodes.node_remote_lane_prepare_compute"
 node_remote_lane_start_effect = "omnimarket.nodes.node_remote_lane_start_effect"
 node_remote_lane_start_orchestrator = "omnimarket.nodes.node_remote_lane_start_orchestrator"
 node_remote_lane_stop_effect = "omnimarket.nodes.node_remote_lane_stop_effect"
