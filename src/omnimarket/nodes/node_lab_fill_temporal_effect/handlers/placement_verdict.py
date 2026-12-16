@@ -29,6 +29,8 @@ LINE_OWN_REFUSALS = (
     "Required host must name",
     "Host-local inputs",
 )
+# The runner's status for a change the landing controller keeps out (OMN-27135): the answer does not change on a retry, so the line ends refused with the runner's words.
+CONTROLLER_KEEPS_OUT = "status=controller-keeps-out"
 HELD_TICKET_DELAY_SECONDS = 1800
 RETRY_DELAY_SECONDS = 300
 REASON_CHARS = 300
@@ -145,6 +147,8 @@ def judge(
         return verdict("release", NO_HOST, counted=False, stops_run=True)
     if HOST_FAULT in output and not any(m in output for m in LINE_OWN_REFUSALS):
         return verdict("release", reason, counted=False, stops_run=True)
+    if CONTROLLER_KEEPS_OUT in output:
+        return verdict("refuse", reason)
     if attempts + 1 >= max_attempts:
         return verdict("refuse", f"attempts={attempts + 1}: {reason}")
     if "REFUSED" not in refusal:
