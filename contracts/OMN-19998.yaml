@@ -199,6 +199,11 @@ requirements:
     acceptance:
       - id: AC4
         statement: 'AC4: a known-good PR is asked once with the via-agent footer and one SENT-ON-BEHALF row naming the PR and head; a second send for the same head, a draft, a PR with no hand-off, a held PR, a short head, no reviewer and a shared conversation are refused with nothing sent -- falsifier: uv run --frozen pytest tests/nodes/node_review_request_effect tests/ci/test_review_request_wired_omn19998.py -q --no-cov -n 0 -p no:randomly'
+  - id: req-omn19998-workflow-lane-orphan-claim
+    statement: A workflow lane whose agent ended with error authentication_failed leaves a TERMINAL row and a requeue request when its CLAIM is still open, and no other agent does.
+    acceptance:
+      - id: AC1
+        statement: 'AC1: of 9 recorded agents (6 error with authentication_failed, 3 done) the judge returns 6 TERMINAL rows (outcome=failed, cause=auth-lapse, closes-CLAIM=<claim time>) and 6 requeues, and returns none for another error, a closed claim or a completed agent -- falsifier: uv run --frozen pytest tests/nodes/node_workflow_lane_orphan_claim_compute -q --no-cov -n 0 -p no:randomly, which fails to collect at the merge base where the node does not exist'
 evidence_requirements:
   - kind: tests
     description: The apply creates the externally consumed publish topics of a contract, including the tenant key revoke completed topic.
@@ -1999,4 +2004,12 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_review_request_effect tests/ci/test_review_request_wired_omn19998.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn19998-workflow-lane-orphan-claim
+    description: The workflow lane orphan-CLAIM judge returns 6 TERMINAL rows and 6 requeues for the recorded 9-agent sample (6 authentication_failed errors, 3 done), none for another error, a closed claim or a completed agent, and its rows fed back close the claims. The tests fail to collect at the merge base, where the node does not exist.
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_workflow_lane_orphan_claim_compute -q --no-cov -n 0 -p no:randomly
         cwd: .
