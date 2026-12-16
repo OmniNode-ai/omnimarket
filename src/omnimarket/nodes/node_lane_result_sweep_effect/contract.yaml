@@ -34,7 +34,7 @@ descriptor:
   runtime_profiles: [effects]
   purity: impure
   idempotent: true
-  side_effects: [ledger-read, ledger-append]
+  side_effects: [ledger-read, ledger-append, receipt-read]
   timeout_ms: 120000
 
 input_model:

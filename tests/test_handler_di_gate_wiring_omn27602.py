@@ -105,7 +105,6 @@ def test_handler_di_accepts_injected(tmp_path: Path) -> None:
 
 BASELINED_FILES = (
     "src/omnimarket/nodes/node_closer_orphan_claim_compute/__main__.py",
-    "src/omnimarket/nodes/node_lab_fill_temporal_effect/handlers/queue_intake.py",
     "src/omnimarket/nodes/node_boot_hotload_prove_running_compute/node.py",
     "src/omnimarket/nodes/node_heavy_work_guard_compute/handlers/heavy_work_decision.py",
     "src/omnimarket/nodes/node_landing_temporal_workflow/runtime_landing_temporal.py",
@@ -140,3 +139,20 @@ def test_handler_di_baseline_covers_files_added_by_dev() -> None:
         timeout=540,
     )
     assert result.returncode == 0, result.stderr
+
+
+def test_handler_di_baseline_names_only_files_that_exist() -> None:
+    """A renamed or deleted file leaves its baseline entry behind and the moved file fails the gate.
+
+    The baseline keys files by path, so a node rename (OMN-25070 moved node_baseline_capture to
+    node_baseline_probe_capture) must move the entries in the same change, or the gate reports
+    the file at its new path as a new finding and every open pull request goes red on lint.
+    """
+    baseline = REPO_ROOT / ".onex_ratchets" / "handler_di_baseline.txt"
+    entries = [
+        line.rsplit(" ", 1)[0]
+        for line in baseline.read_text().splitlines()
+        if line.strip() and not line.startswith("#")
+    ]
+    missing = [path for path in entries if not (REPO_ROOT / path).is_file()]
+    assert not missing, f"baseline entries for files that do not exist: {missing}"

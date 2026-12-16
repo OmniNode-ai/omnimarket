@@ -66,6 +66,13 @@ _TOPICS = {
 }
 
 
+@pytest.fixture(autouse=True)
+def _runs_as_onex_dev(monkeypatch: pytest.MonkeyPatch) -> None:
+    """OMN-27629: plain onex is prod; these runs use the dev gateway, so they run as
+    ``onex --dev`` (the same rule test_cli_cloud.py's own fixture applies)."""
+    monkeypatch.setenv("ONEX_ENV", "dev")
+
+
 def _usage(
     *,
     prompt: int | None = 60,
@@ -307,7 +314,7 @@ def test_a_receipt_without_the_token_split_is_not_written_and_says_why(
 
 
 def test_the_old_failure_attribution_name_still_imports_from_cli_cloud() -> None:
-    """The helper moved to handlers/cloud_receipt_text.py (OMN-20304); its old name stays.
+    """The helper moved to node_onex_setup_effect/handlers/cloud_receipt.py; its old name stays.
 
     ``cli_cloud._failure_attribution_lines`` existed before that move, and anything
     importing it must keep working.

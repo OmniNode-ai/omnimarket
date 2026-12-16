@@ -81,6 +81,7 @@ WHY THE FILES ARE THE POINT
 
 from __future__ import annotations
 
+import getpass
 import json
 import socket
 import sys
@@ -89,6 +90,7 @@ from pathlib import Path
 from typing import Any, Final
 
 import click
+from omnibase_core.enums.enum_core_error_code import EnumCoreErrorCode
 from omnibase_core.errors.model_onex_error import ModelOnexError
 from omnibase_infra.gateway.client.store_gateway_credential import (
     StoreGatewayCredential,
@@ -103,24 +105,44 @@ from omnimarket.cloud.completion_bound import read_declared_completion_bound
 from omnimarket.cloud.migrate_legacy_cloud_block import (
     migrate_legacy_cloud_block,
 )
-from omnimarket.cloud.model_cloud_delegation import (
-    ModelCloudDelegationAck,
-    ModelCloudDelegationReceipt,
-    ModelCloudDelegationStatus,
-)
 from omnimarket.cloud.transport_cloud_delegation import (
-    CLOUD_DELEGATION_WORKFLOW_TYPE,
     DEFAULT_MAX_POLL_INTERVAL_SECONDS,
     DEFAULT_POLL_INTERVAL_SECONDS,
     TransportCloudDelegation,
 )
-from omnimarket.handlers.cloud_receipt_text import (
-    failure_attribution_lines as _failure_attribution_lines,
-)
 from omnimarket.inference.task_class_authority import load_task_class_authority
 from omnimarket.nodes.node_cloud_run_local_record_effect import record_gateway_run
+from omnimarket.nodes.node_onex_setup_effect.handlers.cloud_receipt import (
+    _another_environments_key,
+    _assert_binds_to_submission,
+    _assert_receipt_is_for,
+    _fail,
+    _failure_attribution_lines,
+    _login_command,
+    _named_by_gateway,
+    _needs_a_key,
+    _same_gateway,
+    _sign_in_command,
+    _where,
+    _write_run_files,
+)
+from omnimarket.nodes.node_onex_setup_effect.handlers.cloud_receipt import (
+    _rule_evaluation_lines as _rule_evaluation_lines,
+)
 from omnimarket.nodes.node_onex_sign_in_effect.handlers import (
     cloud_delegate_credential as cloud_credential,
+)
+from omnimarket.nodes.node_onex_sign_in_effect.handlers.environment_choice import (
+    chosen_environment_name,
+)
+from omnimarket.nodes.node_onex_sign_in_effect.handlers.sign_in_environments import (
+    load_sign_in_environments,
+)
+from omnimarket.nodes.node_onex_sign_in_effect.handlers.sign_in_session_store import (
+    StoreSignInSession,
+)
+from omnimarket.nodes.node_onex_sign_in_effect.models.model_sign_in_environment import (
+    ModelSignInEnvironment,
 )
 
 __all__ = ["cloud_group"]
@@ -149,120 +171,6 @@ _CLOUD_LOGIN_REMEDIATION: Final[str] = (
     "Run 'onex cloud login --base-url <gateway origin> --tenant-slug <slug> "
     "--api-key-stdin' and paste the onxk_ key you created in the dashboard."
 )
-
-
-def _fail(message: str) -> click.ClickException:
-    """Build the one exception shape this module raises for operator errors."""
-    return click.ClickException(message)
-
-
-def _assert_binds_to_submission(
-    document: ModelCloudDelegationReceipt | ModelCloudDelegationStatus,
-    *,
-    kind: str,
-    ack: ModelCloudDelegationAck,
-) -> None:
-    """Refuse a gateway answer that is not about the submission just made.
-
-    The run directory is named from the ack; every field written into it comes
-    from the response. Nothing else compares the two, so without this an answer
-    about another workflow is saved under this run's id and its
-    ``terminal_model_used`` is printed as the route that answered this prompt —
-    a relabelled stale answer, indistinguishable on disk from a real one.
-
-    Equality is the correct assertion against a correct server, not a guess:
-    the gateway mints one ``correlation_id`` per submission
-    (``routers/workflows.py`` — ``submission.correlation_id or uuid.uuid4()``),
-    writes it on the ``gateway_workflows`` row, returns it on the 202, and the
-    receipt renderer reads both ids back off that same row. An inequality is
-    therefore always a defect somewhere, never a legitimate shape.
-
-    Raised BEFORE anything is written. A mislabelled receipt on disk outlives
-    the session that could have explained it, and reads later as evidence.
-    """
-    if (
-        document.workflow_id == ack.workflow_id
-        and document.correlation_id == ack.correlation_id
-    ):
-        return
-    raise _fail(
-        f"the gateway answered with a {kind} for a different submission. "
-        f"Submitted workflow {ack.workflow_id} (correlation "
-        f"{ack.correlation_id}); the {kind} names workflow "
-        f"{document.workflow_id} (correlation {document.correlation_id}). "
-        "Nothing was written — a receipt filed under another run's id is not "
-        "evidence about this one. Re-run the delegation, or fetch that other "
-        f"workflow deliberately with 'onex cloud receipt {document.workflow_id}'."
-    )
-
-
-def _assert_receipt_is_for(
-    receipt: ModelCloudDelegationReceipt, *, requested: uuid.UUID
-) -> None:
-    """Refuse a fetched receipt that is not about the workflow that was asked for.
-
-    The same rule as ``_assert_binds_to_submission``, for the path that has no
-    ack to bind to. ``cloud receipt`` is handed one id on the command line and
-    nothing else, so that id IS the submission here: the run directory is named
-    from it while every field written inside comes from the response. Without
-    this comparison a gateway answering about another workflow is filed under
-    the requested id, and its ``terminal_model_used`` is printed as the route
-    that ran this workflow — a relabelled answer, indistinguishable on disk
-    from a real one once the session that could explain it is gone.
-
-    Only ``workflow_id`` is compared, and that is not an omission. A bare fetch
-    carries no correlation id of its own to compare against; the one on the
-    body is the correct one for the workflow it names, so asserting it would
-    refuse every legitimate fetch. ``requested`` is the PARSED ``uuid.UUID``,
-    not the argument string, so a braced or upper-case spelling of the same
-    workflow compares equal rather than being refused.
-
-    Raised BEFORE the run directory is created and before anything is written.
-    """
-    if receipt.workflow_id == requested:
-        return
-    raise _fail(
-        f"the gateway returned a receipt for a different workflow. Asked for "
-        f"{requested}; the receipt names {receipt.workflow_id}. Nothing was "
-        "written — a receipt filed under another run's id is not evidence "
-        "about this one. Fetch that workflow deliberately with 'onex cloud "
-        f"receipt {receipt.workflow_id}'."
-    )
-
-
-def _rule_evaluation_lines(
-    receipt: ModelCloudDelegationReceipt,
-) -> tuple[str, ...]:
-    """The per-rule quality record, as printable lines (OMN-18295).
-
-    Printed on EVERY terminal run, not only a failed one. That is the point of
-    the record: ``deciding_rules=`` inside the failure reason names the
-    blocking rules that rejected a run and is absent on a run that completed,
-    so before this a customer whose delegation passed could not see which
-    rules had been applied to it at all, and one whose delegation failed could
-    not see which rules had passed.
-
-    Each line names the rule, its own verdict, the authority it held, and the
-    threshold it applied where it declares one -- the 250-word limit that
-    rejected delegation ca144d1a-ea03-475f-bc81-650ccfa0495e was a literal
-    inside the gate and appeared on no receipt. A failed rule prints its
-    detail; a passed one has none to print and says nothing extra, rather than
-    being padded to look symmetrical.
-    """
-    lines: list[str] = []
-    for evaluation in receipt.rule_evaluations:
-        verdict = "pass" if evaluation.passed else "FAIL"
-        bound = (
-            f" (>{evaluation.threshold} {evaluation.threshold_unit or 'units'})"
-            if evaluation.threshold is not None
-            else ""
-        )
-        detail = f" -- {evaluation.detail}" if evaluation.detail else ""
-        lines.append(
-            f"{evaluation.rule:>24}: {verdict} [{evaluation.enforcement}]"
-            f"{bound}{detail}"
-        )
-    return tuple(lines)
 
 
 def _store(onex_home: Path | None) -> StoreGatewayCredential:
@@ -311,6 +219,48 @@ def _read_key_file(path: Path) -> str:
     return key
 
 
+def _run_environment(
+    onex_home: Path | None,
+) -> tuple[ModelSignInEnvironment | None, frozenset[str]]:
+    """The environment this run uses, and every gateway the environments file names.
+
+    OMN-27629: plain onex is prod, ``onex --dev``/``--staging`` pick the others. None
+    when the file cannot be read or names no such environment; the cloud commands
+    then behave as before and need ``--base-url``.
+    """
+    try:
+        default, environments = load_sign_in_environments()
+        saved = StoreSignInSession(onex_home=_onex_root(onex_home)).chosen_environment()
+    except Exception:  # an unreadable file or config: no environment, old behaviour
+        return None, frozenset()
+    gateways = frozenset(_same_gateway(e.gateway) for e in environments.values())
+    return environments.get(chosen_environment_name(saved, default)), gateways
+
+
+def _signed_in(onex_home: Path | None, environment: ModelSignInEnvironment) -> bool:
+    """Whether `onex login` saved a sign-in for ``environment``; disk only."""
+    try:
+        store = StoreSignInSession(onex_home=_onex_root(onex_home))
+        return store.load(environment.name) is not None
+    except Exception:  # a damaged sign-in is no sign-in
+        return False
+
+
+def _refusal_line(exc: ModelOnexError, onex_home: Path | None) -> str:
+    """The line for a failed cloud call. A key the gateway refuses is one plain
+    sentence naming the environment and the fix, never the gateway's error code or
+    its own text; anything else keeps its message."""
+    if exc.error_code != EnumCoreErrorCode.AUTHENTICATION_ERROR:
+        return str(exc)
+    environment, _ = _run_environment(onex_home)
+    if environment is None:
+        return str(exc)
+    return (
+        f"{_where(environment)} did not accept your cloud key: run "
+        f"{_login_command(environment)} and paste a new one from your OmniNode dashboard."
+    )
+
+
 def _resolve_credential(
     *,
     onex_home: Path | None,
@@ -330,10 +280,22 @@ def _resolve_credential(
     if explicit is not None:
         return explicit
 
+    environment, gateways = _run_environment(onex_home)
     try:
         _migrate_once(onex_home)
         credential = _store(onex_home).load_read_credential()
     except ModelOnexError as exc:
+        named = (
+            environment
+            if base_url is None
+            else _named_by_gateway(base_url)  # one of our own gateways
+        )
+        if named is not None:
+            # AC7: plain words with the fix, never the store's error code.
+            # (A self-hosted --base-url keeps OMN-27282's line naming both ways in.)
+            raise cloud_credential.MachineCredentialMissing(
+                _needs_a_key(named)
+            ) from exc
         raise cloud_credential.refusal(exc, _CLOUD_LOGIN_REMEDIATION) from exc
 
     if not isinstance(credential, ModelGatewayApiKeyCredential):
@@ -342,6 +304,37 @@ def _resolve_credential(
             f"API key this command presents. {_CLOUD_LOGIN_REMEDIATION}"
         )
 
+    stored = _same_gateway(credential.base_url)
+    target = _same_gateway(base_url) if base_url else None
+    if target is not None and target != stored and target in gateways:
+        # OMN-27629 (build review 3): a base URL from --base-url or ONEX_API_BASE_URL
+        # may point a self-hosted key anywhere, but never at one of our environments
+        # that is not the key's own: the key would go to the wrong gateway.
+        named = _named_by_gateway(target)
+        if named is not None:
+            raise _fail(_another_environments_key(stored, named))
+    if (
+        base_url is None
+        and environment is not None
+        and stored in gateways
+        and stored != _same_gateway(environment.gateway)
+    ):
+        # OMN-27629: the saved key belongs to another of our environments; sending
+        # it here would ask the wrong gateway.
+        raise _fail(_another_environments_key(stored, environment))
+    if (
+        base_url is None
+        and environment is not None
+        and stored == _same_gateway(environment.gateway)
+        and not _signed_in(onex_home, environment)
+    ):
+        # E17 (YES OMN27629-CLOUD-SIGNIN-EDGES): the saved OmniNode key goes to its
+        # OmniNode environment for a signed-in person only, as in the onex TUI.
+        # Explicit flags, machine credentials and self-hosted gateways are unchanged.
+        raise _fail(
+            f"Cloud work needs you to sign in to {_where(environment)} first: "
+            f"run {_sign_in_command(environment)}."
+        )
     # An explicit --base-url still wins over the stored one, so a customer can
     # point a stored key at a second environment without re-running login.
     return base_url or credential.base_url, credential.api_key
@@ -373,12 +366,12 @@ def cloud_group() -> None:  # stub-ok
 @cloud_group.command("login")
 @click.option(
     "--base-url",
-    required=True,
+    default=None,
     envvar="ONEX_API_BASE_URL",
     help=(
         "Gateway origin the key belongs to, e.g. https://dev.api.omninode.ai. "
-        "Required — no default origin exists, because a wrong default sends a "
-        "live key to the wrong host."
+        "Defaults to the gateway of the environment this onex uses (plain onex: "
+        "prod; onex --dev or --staging: those), never a guess."
     ),
 )
 @click.option(
@@ -393,7 +386,7 @@ def cloud_group() -> None:  # stub-ok
 )
 @click.option(
     "--tenant-slug",
-    required=True,
+    default=None,
     help=(
         "The tenant this key belongs to. Required, and no longer a free-text "
         "label: it is the same field 'onex auth login' verifies against the "
@@ -407,7 +400,10 @@ def cloud_group() -> None:  # stub-ok
     help="Override the ~/.onex root (test use).",
 )
 def cloud_login(
-    base_url: str, api_key_stdin: bool, tenant_slug: str, onex_home: Path | None
+    base_url: str | None,
+    api_key_stdin: bool,
+    tenant_slug: str | None,
+    onex_home: Path | None,
 ) -> None:
     """Store a dashboard API key by reference under ~/.onex.
 
@@ -423,8 +419,20 @@ def cloud_login(
     """
     if not api_key_stdin:  # pragma: no cover - click marks the flag required
         raise _fail("--api-key-stdin is required; the key is never taken from argv.")
+    if base_url is None:
+        environment, _ = _run_environment(onex_home)
+        if environment is None:
+            raise _fail(
+                "onex cannot tell which gateway this key belongs to; pass --base-url."
+            )
+        base_url = environment.gateway
 
-    api_key = sys.stdin.read().strip()
+    if sys.stdin.isatty():
+        # A person at a terminal types the key with echo off (the screen never shows
+        # it); piped input is read as before.
+        api_key = getpass.getpass("API key (typing is hidden): ").strip()
+    else:
+        api_key = sys.stdin.read().strip()
     if not api_key:
         raise _fail(
             "no API key on stdin. Pipe it, e.g.: "
@@ -432,11 +440,17 @@ def cloud_login(
         )
 
     try:
+        if tenant_slug is None:  # OMN-27629: the gateway says whose key it is
+            from omnimarket.nodes.node_onex_sign_in_effect.handlers.api_key_sign_in import (
+                verify_with_gateway,
+            )
+
+            tenant_slug = verify_with_gateway(base_url, api_key)
         _store(onex_home).save_api_key(
             tenant_slug=tenant_slug, api_key=api_key, base_url=base_url
         )
     except ModelOnexError as exc:
-        raise _fail(str(exc)) from exc
+        raise _fail(_refusal_line(exc, onex_home)) from exc
 
     click.echo(f"Stored the OmniNode API key for {base_url} (tenant '{tenant_slug}').")
     click.echo("Key written by reference to ~/.onex/credentials.json (mode 0600).")
@@ -459,6 +473,10 @@ def cloud_status(onex_home: Path | None) -> None:
         _migrate_once(onex_home)
         credential = _store(onex_home).load_read_credential()
     except ModelOnexError as exc:
+        environment, _ = _run_environment(onex_home)
+        if environment is not None:
+            # AC7: plain words with the fix, never the store's error code.
+            raise _fail(_needs_a_key(environment)) from exc
         raise _fail(str(exc)) from exc
     click.echo(f"gateway base_url: {credential.base_url}")
     click.echo(f"tenant_slug:      {credential.tenant_slug}")
@@ -484,88 +502,6 @@ def cloud_logout(onex_home: Path | None) -> None:
 # --------------------------------------------------------------------------
 # delegate
 # --------------------------------------------------------------------------
-
-
-def _write_run_files(
-    *,
-    output_dir: Path,
-    workflow_id: str,
-    prompt: str,
-    task_type: str,
-    max_tokens: int | None,
-    base_url: str,
-    terminal_status: str,
-    receipt: ModelCloudDelegationReceipt,
-) -> dict[str, Path]:
-    """Persist the run to disk and return what was written.
-
-    Three files, split by what each is for:
-
-    * ``result.txt`` — the generated output, verbatim, so it can be piped,
-      diffed and edited like any other file. Written ONLY when there is
-      content; an empty file would misrepresent a contentless run as an empty
-      answer.
-    * ``receipt.json`` — the server's receipt, unmodified, hashes included.
-    * ``run.json`` — what was asked and where, so the receipt can be tied back
-      to its request months later without the shell history.
-    """
-    run_dir = output_dir / workflow_id
-    run_dir.mkdir(parents=True, exist_ok=True)
-
-    written: dict[str, Path] = {}
-
-    if receipt.result_content is not None:
-        result_path = run_dir / "result.txt"
-        result_path.write_text(receipt.result_content, encoding="utf-8")
-        written["result"] = result_path
-
-    receipt_path = run_dir / "receipt.json"
-    receipt_path.write_text(
-        json.dumps(receipt.model_dump(mode="json"), indent=2, sort_keys=True),
-        encoding="utf-8",
-    )
-    written["receipt"] = receipt_path
-
-    run_path = run_dir / "run.json"
-    run_path.write_text(
-        json.dumps(
-            {
-                "workflow_id": workflow_id,
-                "workflow_type": CLOUD_DELEGATION_WORKFLOW_TYPE,
-                "base_url": base_url,
-                "prompt": prompt,
-                "task_type": task_type,
-                "max_tokens": max_tokens,
-                "terminal_status": terminal_status,
-                "model_used": receipt.terminal_model_used,
-                "total_tokens": receipt.terminal_total_tokens,
-                "latency_ms": receipt.terminal_latency_ms,
-                "projection_row_hash": receipt.projection_row_hash,
-                "terminal_event_hash": receipt.terminal_event_hash,
-                # OMN-17372: why a failed run failed, in the file that ties a
-                # receipt back to its request. None on a success, and None on a
-                # failure whose gateway carried no attribution.
-                "failure_code": receipt.terminal_failure_code,
-                "failure_class": receipt.terminal_failure_class,
-                "failure_reason": receipt.terminal_failure_reason,
-                "remediation": receipt.terminal_remediation,
-                # OMN-18295: the per-rule quality record, in the file that
-                # ties a receipt back to its request. An empty list means the
-                # gateway carried none -- no quality gate ran, or it predates
-                # the field -- which is a different fact from a rule failing.
-                "rule_evaluations": [
-                    evaluation.model_dump(mode="json")
-                    for evaluation in receipt.rule_evaluations
-                ],
-            },
-            indent=2,
-            sort_keys=True,
-        ),
-        encoding="utf-8",
-    )
-    written["run"] = run_path
-
-    return written
 
 
 @cloud_group.command("delegate")
@@ -673,6 +609,13 @@ def _write_run_files(
         "onex-cloud-delegate@<hostname>."
     ),
 )
+@click.option(
+    "--json",
+    "as_json",
+    is_flag=True,
+    default=False,
+    help="Print one JSON object (answer, run id, model, dashboard) instead of text.",
+)
 @click.pass_context
 def cloud_delegate(
     ctx: click.Context,
@@ -687,6 +630,7 @@ def cloud_delegate(
     poll_interval: float,
     max_poll_interval: float,
     runner_identity: str | None,
+    as_json: bool,
 ) -> None:
     """Delegate PROMPT to the platform, print the result, and save it locally.
 
@@ -750,7 +694,7 @@ def cloud_delegate(
             )
             receipt = client.receipt(workflow_id, runner_identity=identity)
     except ModelOnexError as exc:
-        raise _fail(str(exc)) from exc
+        raise _fail(_refusal_line(exc, onex_home)) from exc
 
     # Both envelopes, before the first byte is written: the status carries the
     # terminal disposition that lands in run.json, the receipt carries the
@@ -769,6 +713,31 @@ def cloud_delegate(
         receipt=receipt,
     )
 
+    if as_json:
+        environment, _ = _run_environment(onex_home)
+        click.echo(
+            json.dumps(
+                {
+                    "workflow_id": workflow_id,
+                    "status": status.status,
+                    "task_type": task_type,
+                    "response": receipt.result_content,
+                    "model": receipt.terminal_model_used,
+                    "total_tokens": receipt.terminal_total_tokens,
+                    "latency_ms": receipt.terminal_latency_ms,
+                    "run_dir": str(written["receipt"].parent),
+                    "environment": environment.name if environment else None,
+                    "dashboard": environment.dashboard if environment else None,
+                    "remediation": receipt.terminal_remediation,
+                    "failure_code": receipt.terminal_failure_code,
+                    # a run with no code is named only by its reason (run 40bb81de)
+                    "failure_reason": receipt.terminal_failure_reason,
+                }
+            )
+        )
+        if status.status != "completed":
+            sys.exit(1)
+        return
     if receipt.result_content is not None:
         click.echo(receipt.result_content)
 
@@ -921,7 +890,8 @@ def cloud_receipt(
         with transport_factory(base_url=resolved_base_url, api_key=api_key) as client:
             receipt = client.receipt(canonical_workflow_id, runner_identity=identity)
     except ModelOnexError as exc:
-        raise _fail(str(exc)) from exc
+        # OMN-27629 (re-review of 77c566ef): the same plain sentence as delegate.
+        raise _fail(_refusal_line(exc, onex_home)) from exc
 
     _assert_receipt_is_for(receipt, requested=workflow_id)
 

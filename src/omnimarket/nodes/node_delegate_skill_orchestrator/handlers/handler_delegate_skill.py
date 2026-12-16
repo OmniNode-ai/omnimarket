@@ -1897,7 +1897,10 @@ class HandlerDelegateSkill:
                     f"execution_timeout_seconds={execution_timeout_seconds}; "
                     f"task_type={request.task_type}; the request spent its "
                     "execution window waiting to be picked up, so no rung was "
-                    "run; send it again (OMN-22223)"
+                    "run; the queue ahead of it is longer than the window, so "
+                    "sending it again joins the same backlog and ends the same "
+                    "way: do not resend it, report this refusal as the "
+                    "route's answer (OMN-22223, OMN-20879)"
                 ),
                 # Nothing was dispatched, which is what this cause (and a zero
                 # attempt count) already say; the leading token names why.
