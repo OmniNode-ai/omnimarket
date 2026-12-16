@@ -105,7 +105,7 @@ friction:
   existing: OMN-26578
   cost: "~1 lane-hours per hour of unread readings"
 
-# The MSG a window appends for a piece red on one reason for `consecutive_runs` hourly runs (handler _escalate_unowned).
+# The MSG a window appends, before it reads any piece, for a piece whose last `consecutive_runs` reading rows on the ledger are red on one reason (handler _escalate_unowned).
 owner_escalation:
   to: orchestrator
   ticket: OMN-23588
