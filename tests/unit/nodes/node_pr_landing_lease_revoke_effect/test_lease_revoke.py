@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from pathlib import Path
 from typing import Any
+from unittest.mock import MagicMock
 
 import pytest
 import yaml
@@ -79,7 +80,9 @@ def _run(
         out_of_scope=out_of_scope or {},
         excused=excused or [],
     )
-    return HandlerPrLandingLeaseRevoke(writer=writer).handle(request), writer
+    container = MagicMock()
+    container.get_service.return_value = writer
+    return HandlerPrLandingLeaseRevoke(container).handle(request), writer
 
 
 def test_revoke_limit_exit() -> None:

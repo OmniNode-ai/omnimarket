@@ -28,8 +28,16 @@ handler:
   class: HandlerPrLandingLeaseRevoke
   input_model: omnimarket.models.pr_landing_lease_revoke.ModelRevokeRequest
 
-# HandlerPrLandingLeaseRevoke takes the lease writer as a constructor parameter, so the landing workflow composes it, not
-# handler_routing.
+# HandlerPrLandingLeaseRevoke takes the container and resolves the lease writer from it (ProtocolLeaseRevokeWriter).
+handler_routing:
+  routing_strategy: operation_match
+  handlers:
+    - operation: revoke
+      handler:
+        name: HandlerPrLandingLeaseRevoke
+        module: omnimarket.nodes.node_pr_landing_lease_revoke_effect.handlers.handler_pr_landing_lease_revoke
+      input_model: omnimarket.models.pr_landing_lease_revoke.ModelRevokeRequest
+      output_model: omnimarket.models.pr_landing_lease_revoke.ModelRevokeResult
 
 descriptor:
   node_archetype: effect

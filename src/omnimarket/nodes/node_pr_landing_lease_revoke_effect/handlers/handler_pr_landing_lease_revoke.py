@@ -9,7 +9,7 @@ and returns the revoked lease ids, the revocation rows, the journal rows and the
 from __future__ import annotations
 
 import re
-from typing import Any, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 from omnimarket.models.pr_landing_lease_revoke import (
     ModelRevokeFiles,
@@ -19,6 +19,9 @@ from omnimarket.models.pr_landing_lease_revoke import (
     ModelRevokeResult,
     ModelRevokeRow,
 )
+
+if TYPE_CHECKING:
+    from omnibase_core.container import ModelONEXContainer
 
 _SHA40 = re.compile(r"^[0-9a-fA-F]{40}$")
 _ROUTE_REFUSED = re.compile(
@@ -45,6 +48,10 @@ class ProtocolLeaseRevokeWriter(Protocol):
     """Port the handler calls to persist each revoked lease id."""
 
     def revoke(self, lease_id: int) -> None: ...
+
+
+# A Protocol is the container's service key; it is never instantiated here.
+WRITER_PROTOCOL: type[Any] = ProtocolLeaseRevokeWriter
 
 
 class InMemoryLeaseRevokeWriter:
@@ -106,8 +113,8 @@ def _classify_no_attempt(
 class HandlerPrLandingLeaseRevoke:
     """Applies the eight pre-decision revocations and returns the result."""
 
-    def __init__(self, writer: ProtocolLeaseRevokeWriter | None = None) -> None:
-        self._writer: ProtocolLeaseRevokeWriter = writer or InMemoryLeaseRevokeWriter()
+    def __init__(self, container: ModelONEXContainer) -> None:
+        self._container = container
 
     def handle(self, request: ModelRevokeRequest) -> ModelRevokeResult:
         now = request.now
@@ -359,10 +366,14 @@ class HandlerPrLandingLeaseRevoke:
             if current and _is_sha40(current) and current != le.dispatch_head:
                 _revoke(lid, "moved_head_timeout")
 
-        # Write revoked ids in ascending order
+        # Write revoked ids in ascending order, to the writer the container provides
         revoked_sorted = sorted(revoked)
-        for lid in revoked_sorted:
-            self._writer.revoke(lid)
+        if revoked_sorted:
+            writer: ProtocolLeaseRevokeWriter = self._container.get_service(
+                WRITER_PROTOCOL
+            )
+            for lid in revoked_sorted:
+                writer.revoke(lid)
 
         # Build kept_results: results whose lease is not revoked and not withheld
         kept_results: list[dict[str, Any]] = []
