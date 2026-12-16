@@ -151,21 +151,25 @@ def test_a_written_job_exit_brief_passes_the_lane_brief_check(tmp_path: Path) ->
     assert "lane job-exit-fix dispatched for episode" in friction
 
 
-def test_a_brief_the_check_refuses_puts_the_typed_refusal_in_the_row(
-    tmp_path: Path,
+def test_a_brief_the_check_refuses_puts_the_typed_refusal_in_the_childs_status_row(
+    tmp_path: Path, child_ledger_file: Path
 ) -> None:
+    import time
+
     options, calls = _options(tmp_path, 1, dispatch=True, rules="no rules heading here")
-    rows = _tick(options)
-    friction = next(r for r in rows if "class=job-exit" in r)
-    assert "REMOTE-LANE-BRIEF-UNCHECKED" in friction
-    assert "the standing rules block was not pasted" in friction
-    assert "dispatch unconfigured" not in friction
-    assert "lane job-exit-fix dispatched" not in friction
+    _tick(options)
+    deadline = time.monotonic() + 20
+    while not child_ledger_file.exists() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    status = child_ledger_file.read_text()
+    assert "| STATUS |" in status
+    assert "dispatched=no" in status
+    assert "REMOTE-LANE-BRIEF-UNCHECKED" in status
+    assert "the standing rules block was not pasted" in status
+    assert "dispatch unconfigured" not in status
     assert _dispatched(calls) == [], (
         "the runner was called for a brief the check refused"
     )
-    status = next(r for r in rows if "| STATUS |" in r and "dispatched=" in r)
-    assert "dispatched=no" in status
 
 
 def test_dispatch_is_capped_at_three_lanes_a_run_with_88_open_streaks(

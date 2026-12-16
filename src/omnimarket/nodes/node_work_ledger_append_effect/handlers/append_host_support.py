@@ -1,0 +1,75 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+"""OMN-19609: what the append host needs beside its bus plumbing.
+
+Waiting out a retry receipt for a mirrored row: nobody sends a mirrored row again, and the bus dead-letters a record after five
+quick redeliveries, so a retry receipt (the fence, or a database that does not
+answer) is waited out where the row is handled. Past the bound the retry receipt
+is returned and the caller withholds the offset.
+"""
+
+from __future__ import annotations
+
+import logging
+import time
+from collections.abc import Callable
+
+from omnimarket.models.work_ledger_append import (
+    EnumWorkLedgerAppendStatus,
+    ModelWorkLedgerAppendReceipt,
+    ModelWorkLedgerAppendRequest,
+    ModelWorkLedgerTerminalRefused,
+)
+
+logger = logging.getLogger("omnimarket.work_ledger_bus.bus")
+
+WRITE_PATH_FAILURES = (
+    EnumWorkLedgerAppendStatus.ERROR,
+    EnumWorkLedgerAppendStatus.RETRY,
+)
+
+
+def handle_waiting_out_retry(
+    handle: Callable[..., ModelWorkLedgerAppendReceipt],
+    request: ModelWorkLedgerAppendRequest,
+    writer_principal: str | None,
+    wait_s: float,
+    poll_s: float,
+) -> ModelWorkLedgerAppendReceipt:
+    """Handle ``request``; while the receipt is a retry, ask again every ``poll_s`` up to ``wait_s``."""
+    receipt = handle(request, writer_principal=writer_principal)
+    deadline = time.monotonic() + wait_s
+    while (
+        receipt.status == EnumWorkLedgerAppendStatus.RETRY
+        and time.monotonic() < deadline
+    ):
+        time.sleep(poll_s)
+        receipt = handle(request, writer_principal=writer_principal)
+    return receipt
+
+
+def error_receipt(
+    request: ModelWorkLedgerAppendRequest, message: str, host: str
+) -> ModelWorkLedgerAppendReceipt:
+    return ModelWorkLedgerAppendReceipt(
+        request_id=request.request_id,
+        status=EnumWorkLedgerAppendStatus.ERROR,
+        exit_code=70,
+        message=message[-2000:],
+        ledger_lines=[],
+        ledger_host=host,
+        duration_ms=0,
+    )
+
+
+def log_terminal_refused(refused: ModelWorkLedgerTerminalRefused) -> None:
+    logger.error(
+        "work-ledger host %s TERMINAL_REFUSED request %s lanes=%s tickets=%s "
+        "prs=%s: %s; the CLAIMs these rows close stay open until their lease TTL",
+        refused.ledger_host,
+        refused.request_id,
+        ",".join(refused.terminal_lanes) or "-",
+        ",".join(refused.tickets) or "-",
+        ",".join(refused.prs) or "-",
+        refused.reason,
+    )

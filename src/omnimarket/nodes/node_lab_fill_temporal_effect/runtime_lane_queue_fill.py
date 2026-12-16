@@ -1,0 +1,679 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+"""The lane queue fill's verbs (OMN-26962): the two steps the workflow runs, and the queue's load, read and settings.
+
+queue-plan      lease this run's lines (the plan step); its answer is the launch step's stdin
+queue-place     place each leased line with the remote-lane runner and settle it (the launch step)
+queue-load      load queue lines from a file, or ``-`` for stdin, each brief carrying a ``Read at: <ISO UTC>`` line, and store
+                the load time; ``--held`` stores them without making them placeable. A line the runner's brief check is sure
+                to refuse, or one with no Read at line, is refused here, named with its fix in the answer; the other lines are
+                stored, then exit 65
+queue-activate  make held lines placeable (``--lane`` names them, a refused line too once its cause is fixed; none is all held)
+queue-settings  store the operator's placement settings (JSON, from a file or ``-``); placing refuses without them
+queue-read      print the count per state and, with ``--reasons``, the reason of every line that is waiting or refused
+queue-retire-gone-prs
+                close each waiting line whose pull request merged (done) and refuse each whose request closed, the plan step's
+                own read; ``--dry-run`` names them and writes nothing, ``--state-file`` reads another PR watcher state
+
+The queue and its settings are rows of the floor fill's shared store, bound from the overlay roots. An input a pass cannot
+read (the CLAIM and TERMINAL rows, the settings) ends the step with exit 69 and the workflow tries it again. The fill keeps
+the running lanes under the operator's ceiling; which host takes a lane, or that none does, is the runner's own admission.
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import shlex
+import socket
+import subprocess
+import sys
+from collections.abc import Callable, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any, NamedTuple, cast
+from uuid import NAMESPACE_URL, uuid5
+
+import yaml
+from pydantic import ValidationError
+
+from omnimarket.handlers.process_environment import (
+    export_to_process_environment,
+    process_environment,
+)
+from omnimarket.nodes.node_floor_fill_orchestrator.handlers.handler_floor_fill_work_queue import (
+    HandlerFloorFillWorkQueue,
+)
+from omnimarket.nodes.node_floor_fill_orchestrator.orchestration.ports import (
+    ProtocolFloorStateStore,
+)
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.gone_pr import (
+    MERGED,
+    reader_from_config,
+)
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
+    LaneQueueError,
+    ModelLaneQueueBounds,
+    ModelLaneQueueLine,
+    ModelLaneQueuePlan,
+    ModelLaneQueueSettings,
+    ModelLineRefusal,
+    ended_status_row,
+    launch_tick,
+    place_argv,
+    plan_tick,
+    refusal_status_row,
+    retire_gone_pr,
+    split_lines,
+    start_until,
+    task_text,
+)
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.step_runner import (
+    ENV_STEP_KEY,
+)
+from omnimarket.nodes.node_lab_fill_temporal_effect.models.lab_fill_bounds import (
+    schedule_execution_timeout,
+)
+from omnimarket.nodes.node_reading_writer_effect.adapters.ledger_adapters import (
+    CommandLedgerAppender,
+)
+
+CONTRACT = Path(__file__).with_name("contract.yaml")
+VERBS = (
+    "queue-plan",
+    "queue-place",
+    "queue-load",
+    "queue-activate",
+    "queue-settings",
+    "queue-read",
+    "queue-retire-gone-prs",
+)
+EXIT_INPUT_UNAVAILABLE = 69
+#: A line the queue refuses at load: the text names each line and its fix, and none of the file is stored.
+EXIT_LINE_REFUSED = 65
+#: The settings row's key; a lane name starts with a letter or digit, so no line can take it.
+SETTINGS_KEY = "@placement-settings"
+#: Key prefix of the time a line was loaded; no lane name starts with ``@``.
+LOADED_AT_PREFIX = "@loaded-at/"
+
+
+class LoadRefusedError(Exception):
+    """A load that stored its passing lines and refused the others: the answer names each, the exit is 65."""
+
+    def __init__(self, answer: str, refused: Sequence[ModelLineRefusal]) -> None:
+        super().__init__(answer)
+        self.answer = answer
+        self.refused = tuple(refused)
+
+
+class LaneQueueInputError(Exception):
+    """An input of the pass could not be read; the text names the source."""
+
+
+def refusal_appender(
+    config: Mapping[str, Any], environ: Mapping[str, str], now: Callable[[], datetime]
+) -> Callable[[str, str, str], None]:
+    """Append one STATUS row for a line that ended refused, through the append command the step environment carries.
+
+    A row the ledger cannot take is named on stderr and never undoes the settled line: the next pass has no row to retry.
+    """
+    route = config["ledger_append"]
+    command = shlex.split(environ.get(str(route["command_env"]), ""))
+    host = environ.get(str(route["host_env"]), "").strip() or socket.gethostname()
+
+    def append(lane: str, ticket: str, reason: str) -> None:
+        if not command:
+            sys.stderr.write(
+                f"lane-queue LEDGER-ROW-LOST {lane} refused: {route['command_env']} is not set\n"
+            )
+            return
+        row = refusal_status_row(lane, ticket, reason, now())
+        outcome = CommandLedgerAppender(
+            command, str(route["lane"]), host, int(route["timeout_seconds"])
+        ).append(row, str(uuid5(NAMESPACE_URL, f"onex:queue-refused:{row}")))
+        if outcome.status not in ("accepted", "duplicate"):
+            sys.stderr.write(
+                f"lane-queue LEDGER-ROW-LOST {lane} refused: append {outcome.status}: {outcome.message}\n"
+            )
+
+    return append
+
+
+def ended_appender(
+    config: Mapping[str, Any], environ: Mapping[str, str], now: Callable[[], datetime]
+) -> Callable[[str, str, str], None]:
+    """Append one STATUS row (``state=queue-ended``) for a line whose lane ended unfinished a second time, through the same
+    append command as a refused line; a row the ledger cannot take is named on stderr and never undoes the settled line."""
+    route = config["ledger_append"]
+    command = shlex.split(environ.get(str(route["command_env"]), ""))
+    host = environ.get(str(route["host_env"]), "").strip() or socket.gethostname()
+
+    def append(lane: str, ticket: str, outcome: str) -> None:
+        if not command:
+            sys.stderr.write(
+                f"lane-queue LEDGER-ROW-LOST {lane} ended {outcome}: {route['command_env']} is not set\n"
+            )
+            return
+        row = ended_status_row(lane, ticket, outcome, now())
+        result = CommandLedgerAppender(
+            command, str(route["lane"]), host, int(route["timeout_seconds"])
+        ).append(row, str(uuid5(NAMESPACE_URL, f"onex:queue-ended:{row}")))
+        if result.status not in ("accepted", "duplicate"):
+            sys.stderr.write(
+                f"lane-queue LEDGER-ROW-LOST {lane} ended {outcome}: append {result.status}: {result.message}\n"
+            )
+
+    return append
+
+
+def load_queue_config(registry_root: str) -> dict[str, Any]:
+    document = cast(dict[str, Any], yaml.safe_load(CONTRACT.read_text()))
+    values = {"registry_root": registry_root, "home": str(Path.home())}
+
+    def filled(value: object) -> object:
+        if isinstance(value, str):
+            return value.format(**values)
+        if isinstance(value, list):
+            return [filled(item) for item in value]
+        if isinstance(value, dict):
+            return {key: filled(item) for key, item in value.items()}
+        return value
+
+    return cast(dict[str, Any], filled(document["lane_queue"]))
+
+
+#: The remote-lane runner's text for a lane that died, and the TERMINAL outcomes that name a finished lane.
+_CRASH_TEXT = "ended status=crashed"
+_FINISHED_OUTCOMES = frozenset({"done", "handed-off", "blocked"})
+#: Outcomes that leave a fix unmerged: the lane ended, and its line is sent again (``partial`` and ``needs-pr-open`` on their
+#: own word, ``failed`` only when the runner names a lane error, which is not the crash text).
+_UNFINISHED_OUTCOMES = frozenset({"partial", "needs-pr-open"})
+_LANE_ERROR_TEXT = "ended status=lane-error"
+_NOTE_CELLS = ("blocker", "pr", "repo", "branch", "body")
+_NOTE_LIMIT = 1200
+
+
+class ModelLaneRows(NamedTuple):
+    """The lanes of the lookback: every one that wrote a CLAIM, and the remote lanes among them with no TERMINAL yet."""
+
+    claimed: frozenset[str]
+    running: frozenset[str]
+    #: Each lane's newest CLAIM and newest TERMINAL time, and the lanes whose newest TERMINAL reads as a crash.
+    claim_at: Mapping[str, datetime] = {}
+    terminal_at: Mapping[str, datetime] = {}
+    crashed: frozenset[str] = frozenset()
+    #: For each lane in ``crashed``: why its line is reopened (``crashed`` or ``ended-<outcome>``) and the paragraph its
+    #: TERMINAL row gives the re-sent brief.
+    why: Mapping[str, str] = {}
+    notes: Mapping[str, Mapping[str, str]] = {}
+
+    def crashed_after_claim(
+        self, now: datetime, lookback_seconds: int
+    ) -> dict[str, datetime]:
+        """The lanes whose crash is the last word: a TERMINAL newer than every CLAIM, inside the lookback."""
+        oldest = now - timedelta(seconds=lookback_seconds)
+        return {
+            lane: self.terminal_at[lane]
+            for lane in self.crashed
+            if self.terminal_at[lane] > self.claim_at.get(lane, oldest)
+            and self.terminal_at[lane] > oldest
+        }
+
+
+def _stamp(moment: datetime) -> str:
+    return moment.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _rows_between(
+    config: Mapping[str, Any], argv: Sequence[str], since: datetime, until: datetime
+) -> list[dict[str, Any]]:
+    """The CLAIM and TERMINAL rows of one window; an answer that is not whole refuses."""
+    query = {
+        "query": "rows",
+        "kinds": ["CLAIM", "TERMINAL"],
+        "since": _stamp(since),
+        "until": _stamp(until),
+        "limit": int(config["row_limit"]),
+    }
+    try:
+        done = subprocess.run(
+            argv,
+            input=json.dumps(query),
+            capture_output=True,
+            text=True,
+            timeout=int(config["timeout_seconds"]),
+            check=False,
+        )
+        if done.returncode != 0:
+            said = (done.stderr.strip().splitlines() or ["no output"])[-1]
+            raise LaneQueueInputError(f"lane-rows: exit={done.returncode} {said[:200]}")
+        answer = json.loads(done.stdout)
+        if answer["status"] != "ok" or answer["truncated"]:
+            raise LaneQueueInputError(
+                f"lane-rows: status={answer['status']} truncated={answer['truncated']}"
+            )
+        return cast(list[dict[str, Any]], answer["rows"])
+    except (OSError, subprocess.TimeoutExpired, ValueError, KeyError) as exc:
+        raise LaneQueueInputError(f"lane-rows: {type(exc).__name__}") from exc
+
+
+def lane_rows(
+    config: Mapping[str, Any],
+    since: datetime,
+    until: datetime,
+    environ: Mapping[str, str],
+) -> ModelLaneRows:
+    """The lanes that claimed and the remote lanes still running between the two, read over the bus window by window."""
+    command = shlex.split(environ.get(str(config["command_env"]), ""))
+    if not command:
+        raise LaneQueueInputError(f"lane-rows: {config['command_env']} is not set")
+    argv = [*command, *map(str, config["command_args"])]
+    step = timedelta(seconds=int(config["window_seconds"]))
+    starts = [since]
+    while starts[-1] + step < until:
+        starts.append(starts[-1] + step)
+    with ThreadPoolExecutor(len(starts)) as pool:
+        windows = pool.map(
+            lambda start: _rows_between(config, argv, start, min(start + step, until)),
+            starts,
+        )
+        rows = [row for window in windows for row in window]
+    marker = str(config["remote_lane_cell"])
+    alive_since = until - timedelta(seconds=int(config["running_life_seconds"]))
+    claims = [row for row in rows if row["row_type"] == "CLAIM"]
+    terminals = [row for row in rows if row["row_type"] == "TERMINAL"]
+    ended = {str(row["row_lane"]) for row in terminals}
+    claim_at = _newest(claims)
+    terminal_at = _newest(terminals)
+    newest_terminal = {
+        lane: row
+        for row in sorted(terminals, key=_row_time)
+        for lane in [str(row["row_lane"])]
+    }
+    claimed = frozenset(str(row["row_lane"]) for row in claims)
+    remote = {
+        str(row["row_lane"])
+        for row in claims
+        if marker in str(row["raw_row"]) and _may_run(row, alive_since)
+    }
+    return ModelLaneRows(
+        claimed=claimed,
+        running=frozenset(remote - ended),
+        claim_at=claim_at,
+        terminal_at=terminal_at,
+        crashed=frozenset(
+            lane for lane, row in newest_terminal.items() if _crashed(row)
+        ),
+        why={
+            lane: _end_why(row)
+            for lane, row in newest_terminal.items()
+            if _crashed(row)
+        },
+        notes={
+            lane: _end_note(row)
+            for lane, row in newest_terminal.items()
+            if _crashed(row)
+        },
+    )
+
+
+def _row_time(row: Mapping[str, Any]) -> datetime:
+    """A row's stamp; one that cannot be read sorts first and so is never the newest."""
+    stamp = str(row.get("row_timestamp") or str(row["raw_row"]).split(" | ", 1)[0])
+    try:
+        return datetime.strptime(stamp.strip(), "%Y-%m-%dT%H:%M:%SZ").replace(
+            tzinfo=UTC
+        )
+    except ValueError:
+        return datetime.min.replace(tzinfo=UTC)
+
+
+def _newest(rows: Sequence[Mapping[str, Any]]) -> dict[str, datetime]:
+    newest: dict[str, datetime] = {}
+    for row in rows:
+        lane = str(row["row_lane"])
+        newest[lane] = max(
+            newest.get(lane, datetime.min.replace(tzinfo=UTC)), _row_time(row)
+        )
+    return newest
+
+
+def _cells(row: Mapping[str, Any]) -> dict[str, str]:
+    """The ``key=value`` cells of a ledger row's text, the first of each key."""
+    cells: dict[str, str] = {}
+    for cell in str(row["raw_row"]).split(" | "):
+        key, sep, value = cell.partition("=")
+        if sep and key.strip() and key.strip() not in cells:
+            cells[key.strip()] = value.strip()
+    return cells
+
+
+def _end_why(row: Mapping[str, Any]) -> str:
+    """Why a TERMINAL reopens its lane's line: ``crashed`` (the runner's crash text, no finished outcome),
+    ``ended-partial`` / ``ended-needs-pr-open`` (a lane that left its work unmerged) or ``ended-failed`` (the runner's lane
+    error); empty for every other TERMINAL.
+
+    The ledger rows the fill reads carry ``row_type``, ``row_lane`` and ``raw_row`` (and sometimes ``row_timestamp``),
+    not parsed cells, so the outcome is read from the row text the way the lane result sweep reads its cells.
+    """
+    raw = str(row["raw_row"])
+    outcome = _cells(row).get("outcome", "").lower()
+    if _CRASH_TEXT in raw and outcome not in _FINISHED_OUTCOMES:
+        return "crashed"
+    if outcome in _UNFINISHED_OUTCOMES:
+        return f"ended-{outcome}"
+    if outcome == "failed" and _LANE_ERROR_TEXT in raw:
+        return "ended-failed"
+    return ""
+
+
+def _crashed(row: Mapping[str, Any]) -> bool:
+    """Whether a TERMINAL ends its lane without the work finished, so its line is sent again."""
+    return bool(_end_why(row))
+
+
+def _end_note(row: Mapping[str, Any]) -> Mapping[str, str]:
+    """What the re-sent brief takes from a TERMINAL row: its blocker, pr, repo, branch and body cells, else the row text."""
+    cells = _cells(row)
+    named = {key: cells[key] for key in _NOTE_CELLS if cells.get(key)}
+    if named:
+        return {key: value[:_NOTE_LIMIT] for key, value in named.items()}
+    return {"row": str(row["raw_row"])[:_NOTE_LIMIT]}
+
+
+def _may_run(row: Mapping[str, Any], alive_since: datetime) -> bool:
+    """Whether a CLAIM is young enough for its lane to be running; a row whose stamp cannot be read counts as running."""
+    stamp = str(row.get("row_timestamp") or str(row["raw_row"]).split(" | ", 1)[0])
+    try:
+        claimed_at = datetime.strptime(stamp.strip(), "%Y-%m-%dT%H:%M:%SZ")
+    except ValueError:
+        return True
+    return claimed_at.replace(tzinfo=UTC) >= alive_since
+
+
+def placement_settings(queue: HandlerFloorFillWorkQueue) -> ModelLaneQueueSettings:
+    stored = queue.document(SETTINGS_KEY)
+    if stored is None:
+        raise LaneQueueInputError(
+            "placement-settings: the queue's store holds none; write them with queue-settings"
+        )
+    try:
+        return ModelLaneQueueSettings.model_validate_json(stored)
+    except ValidationError as exc:
+        raise LaneQueueInputError("placement-settings: the stored row is bad") from exc
+
+
+def store_secrets(
+    config: Mapping[str, Any], settings: ModelLaneQueueSettings
+) -> dict[str, str]:
+    """The named secrets of the runner's brief check, read by reference from the secret store under this host's identity."""
+    from omnibase_infra.runtime.models.model_secret_resolver_config import (
+        ModelSecretResolverConfig,
+    )
+
+    from omnimarket.inference.secret_store_resolver import (
+        secret_store_from_resolver_config,
+    )
+
+    wanted = set(config["identity_env"])
+    for raw in Path(str(config["identity_env_file"])).read_text().splitlines():
+        name, _, value = raw.strip().removeprefix("export ").partition("=")
+        if name in wanted:
+            export_to_process_environment(name, value.strip().strip("'\""))
+    folder = settings.secret_folder.rstrip("/")
+    store = secret_store_from_resolver_config(
+        ModelSecretResolverConfig.model_validate(
+            {
+                "enable_convention_fallback": False,
+                "mappings": [
+                    {
+                        "logical_name": name,
+                        "source": {
+                            "source_type": "infisical",
+                            "source_path": f"{folder}/{name}",
+                        },
+                    }
+                    for name in settings.secret_names
+                ],
+            }
+        )
+    )
+    out: dict[str, str] = {}
+    for name in settings.secret_names:
+        value = (asyncio.run(store.get_secret(name)) or "").strip()
+        if not value:
+            raise LaneQueueInputError(f"secret-store: {name} has no value")
+        out[name] = value
+    return out
+
+
+def runner_placer(
+    config: Mapping[str, Any],
+    settings: ModelLaneQueueSettings,
+    environ: Mapping[str, str],
+) -> Callable[[ModelLaneQueueLine], tuple[int, str] | None]:
+    """Place one line as its own process, its output in a file: a worker that stops does not cut a placement in half."""
+    task_dir = Path(str(config["task_dir"]))
+    (task_dir / "tmp").mkdir(parents=True, exist_ok=True)
+    env = {**environ, **{k: str(v) for k, v in config["place_environment"].items()}}
+
+    def place(line: ModelLaneQueueLine) -> tuple[int, str] | None:
+        task = task_dir / f"task-{line.lane}.txt"
+        answer = task_dir / f"place-{line.lane}.out"
+        task.write_text(task_text(line, datetime.now(UTC)), encoding="utf-8")
+        argv = place_argv(
+            [str(part) for part in config["launch_prefix"]],
+            str(config["runner_python"]),
+            settings.runner,
+            line,
+            str(task),
+            settings.place_flags,
+        )
+        with answer.open("wb") as out:
+            child = subprocess.Popen(
+                argv,
+                stdin=subprocess.DEVNULL,
+                stdout=out,
+                stderr=subprocess.STDOUT,
+                env=env,
+                start_new_session=True,
+            )
+        try:
+            code = child.wait(timeout=int(config["place_timeout_seconds"]))
+        except subprocess.TimeoutExpired:
+            return None
+        return code, answer.read_text(encoding="utf-8", errors="replace")
+
+    return place
+
+
+def add_arguments(parser: argparse.ArgumentParser, verb: str) -> None:
+    parser.add_argument("--registry-root", required=True)
+    if verb in ("queue-load", "queue-settings"):
+        parser.add_argument("--file", required=True)
+    if verb == "queue-load":
+        parser.add_argument("--held", action="store_true")
+    if verb == "queue-activate":
+        parser.add_argument("--lane", action="append", default=[])
+    if verb == "queue-read":
+        parser.add_argument("--reasons", action="store_true")
+    if verb == "queue-retire-gone-prs":
+        parser.add_argument("--dry-run", action="store_true")
+        parser.add_argument("--state-file")
+
+
+def _file_text(path: str) -> str:
+    return sys.stdin.read() if path == "-" else Path(path).read_text(encoding="utf-8")
+
+
+def _answer(
+    args: argparse.Namespace,
+    config: Mapping[str, Any],
+    queue: HandlerFloorFillWorkQueue,
+    env: Mapping[str, str],
+    now: Callable[[], datetime],
+) -> str:
+    bounds = ModelLaneQueueBounds.model_validate(config["bounds"])
+    if args.verb == "queue-plan":
+        placer = env.get(ENV_STEP_KEY, "").rpartition("/")[0]
+        if not placer:
+            raise LaneQueueInputError(f"placer: {ENV_STEP_KEY} names no run")
+        settings = placement_settings(queue)
+        # A minute ahead, so a row stamped by a host whose clock runs fast is inside the last window.
+        until = now() + timedelta(minutes=1)
+        since = until - timedelta(seconds=bounds.claim_lookback_seconds)
+        lanes = lane_rows(config["lane_rows"], since, until, env)
+        return plan_tick(
+            queue,
+            placer=placer,
+            room=max(0, settings.max_running_lanes - len(lanes.running)),
+            claimed=lanes.claimed,
+            crashed=lanes.crashed_after_claim(now(), bounds.claim_lookback_seconds),
+            why=lanes.why,
+            notes=lanes.notes,
+            on_queue_ended=ended_appender(config, env, now),
+            now=now(),
+            bounds=bounds,
+            gone_pr=reader_from_config(config["pr_state"]),
+            on_refused=refusal_appender(config, env, now),
+        ).model_dump_json()
+    if args.verb == "queue-place":
+        plan = ModelLaneQueuePlan.model_validate_json(sys.stdin.read())
+        settings = placement_settings(queue)
+        secrets = store_secrets(config, settings) if plan.take else {}
+        place = runner_placer(config, settings, {**env, **secrets})
+        start_by = start_until(
+            plan.placer,
+            now=now(),
+            execution_seconds=int(
+                schedule_execution_timeout(
+                    timedelta(seconds=int(config["interval_seconds"]))
+                ).total_seconds()
+            ),
+            activity_seconds=int(config["activity_timeout_seconds"]),
+            place_seconds=int(config["place_timeout_seconds"]),
+        )
+        launched = launch_tick(
+            plan,
+            queue,
+            place,
+            bounds,
+            start_by=start_by,
+            now=now,
+            on_refused=refusal_appender(config, env, now),
+        )
+        if launched.shortfall:
+            sys.stderr.write(f"lane-queue SHORTFALL {launched.shortfall}\n")
+        return launched.model_dump_json()
+    if args.verb == "queue-load":
+        lines, refused = split_lines(_file_text(args.file), require_read_at=True)
+        added = queue.enqueue_documents(lines, held=args.held)
+        loaded = _stamp(now())
+        for lane in lines:
+            queue.put_document(LOADED_AT_PREFIX + lane, loaded)
+        stored = sum(queue.document(lane) is not None for lane in lines)
+        append = refusal_appender(config, env, now)
+        for each in refused:
+            append(each.lane, each.ticket, each.reason)
+        loaded_answer = json.dumps(
+            {
+                "read": len(lines),
+                "added": added,
+                "stored": stored,
+                "refused": [each.model_dump() for each in refused],
+            }
+        )
+        if refused:
+            raise LoadRefusedError(loaded_answer, refused)
+        return loaded_answer
+    if args.verb == "queue-activate":
+        return json.dumps({"activated": queue.activate(args.lane or None)})
+    if args.verb == "queue-settings":
+        wanted = ModelLaneQueueSettings.model_validate_json(_file_text(args.file))
+        queue.put_document(SETTINGS_KEY, wanted.model_dump_json())
+        return json.dumps({"stored": placement_settings(queue) == wanted})
+    if args.verb == "queue-retire-gone-prs":
+        reader = reader_from_config(
+            config["pr_state"],
+            watcher_state=Path(args.state_file) if args.state_file else None,
+        )
+        sweeper = f"queue-retire-gone-prs-{now():%Y%m%dT%H%M%SZ}"
+        merged: list[str] = []
+        closed: list[str] = []
+        for lane in queue.pending():
+            gone = retire_gone_pr(queue, lane, sweeper, reader, dry_run=args.dry_run)
+            if gone is not None:
+                (merged if gone.state == MERGED else closed).append(lane)
+        return json.dumps(
+            {
+                "merged": merged,
+                "closed": closed,
+                "kept": len(queue.pending())
+                - (len(merged) + len(closed)) * bool(args.dry_run),
+                "dry_run": bool(args.dry_run),
+            }
+        )
+    answer: dict[str, object] = {"counts": queue.counts()}
+    if args.reasons:
+        answer["reasons"] = {
+            lane: f"{row.get('state')}: {row['reason']}"
+            for lane, row in queue.rows().items()
+            if row.get("reason")
+        }
+    return json.dumps(answer)
+
+
+def run_verb(
+    args: argparse.Namespace,
+    *,
+    store: ProtocolFloorStateStore | None = None,
+    environ: Mapping[str, str] | None = None,
+) -> int:
+    config = load_queue_config(args.registry_root)
+
+    def now() -> datetime:
+        return datetime.now(UTC)
+
+    if store is None:
+        from omnimarket.nodes.node_floor_fill_orchestrator.runtime_floor_fill_work_queue import (
+            live_store,
+        )
+
+        store = live_store(process_environment() if environ is None else environ)
+    queue = HandlerFloorFillWorkQueue(
+        store=store, now=now, lease_ttl_seconds=int(config["lease_ttl_seconds"])
+    )
+    try:
+        answer = _answer(
+            args,
+            config,
+            queue,
+            process_environment() if environ is None else environ,
+            now,
+        )
+    except LoadRefusedError as exc:
+        sys.stdout.write(exc.answer + "\n")
+        for each in exc.refused:
+            sys.stderr.write(f"lane-queue REFUSED {each.reason}\n")
+        return EXIT_LINE_REFUSED
+    except LaneQueueInputError as exc:
+        sys.stderr.write(f"lane-queue REFUSED {exc}\n")
+        return EXIT_INPUT_UNAVAILABLE
+    except LaneQueueError as exc:
+        sys.stderr.write(f"lane-queue REFUSED {exc}\n")
+        return EXIT_LINE_REFUSED
+    sys.stdout.write(answer + "\n")
+    return 0
+
+
+def queue_argv(
+    python: str, module: str, registry_root: str
+) -> tuple[Sequence[str], Sequence[str]]:
+    """The plan and launch step commands the schedule's plan carries."""
+    root = ("--registry-root", registry_root)
+    return (
+        (python, "-m", module, "queue-plan", *root),
+        (python, "-m", module, "queue-place", *root),
+    )

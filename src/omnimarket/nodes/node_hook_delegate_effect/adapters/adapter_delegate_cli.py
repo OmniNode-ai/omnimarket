@@ -57,4 +57,5 @@ class HandlerDelegateCli:
             state=EnumDelegateCliState.EXITED,
             exit_code=proc.returncode,
             stdout=proc.stdout,
+            stderr=proc.stderr,
         )

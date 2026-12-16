@@ -66,6 +66,12 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Literal, Protocol
 
+from omnimarket.nodes.node_model_setup_effect.handlers.delegate_receipt import (
+    delegate_envelope,
+    delegate_terminal,
+    verified_receipt,
+)
+
 HERE = Path(__file__).resolve().parent
 if str(HERE.parent.parent) not in sys.path:
     sys.path.insert(0, str(HERE.parent.parent))
@@ -200,10 +206,8 @@ def _mapping(value: object) -> dict[str, object]:
 
 def parse_deployed_receipt(receipt: dict[str, object]) -> Invocation:
     """Keep terminal failures as empty answers so the scorer counts them."""
-    result = _mapping(receipt.get("result"))
-    terminal = _mapping(result.get("terminal_payload"))
-    # Deployed-lane receipts nest the payload one level down; in-process ones do not.
-    payload = _mapping(terminal.get("payload")) or terminal or result
+    # The terminal rides in one of three carriers (see ``delegate_terminal``).
+    payload = _mapping(delegate_terminal(receipt))
     metrics = _mapping(payload.get("metrics"))
     raw_attempts = payload.get("attempts")
     attempts = (
@@ -232,7 +236,7 @@ def parse_deployed_receipt(receipt: dict[str, object]) -> Invocation:
     response = _as_str(payload.get("response")) or ""
     return Invocation(
         response=response if status == "completed" and response.strip() else "",
-        delegation_id=_as_str(result.get("correlation_id")),
+        delegation_id=_as_str(receipt.get("correlation_id")),
         tier=_as_str(answering.get("tier")),
         backend_id=_as_str(answering.get("backend_id")),
         model_id=_as_str(payload.get("model_name"))
@@ -257,18 +261,6 @@ def _no_answer(wall_ms: int, notes: str) -> Invocation:
     return replace(
         parse_deployed_receipt({}), wall_ms=wall_ms, refused=True, notes=notes
     )
-
-
-def _stdout_receipt(stdout: str) -> dict[str, object] | None:
-    for line in stdout.splitlines():
-        if line.strip().startswith("{"):
-            try:
-                parsed = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            if isinstance(parsed, dict):
-                return parsed
-    return None
 
 
 def invoke_pinned(
@@ -392,7 +384,7 @@ def invoke_pinned(
             )
         wall_ms = int((time.monotonic() - started) * 1000)
         if spec.kind == "onex_delegate":
-            receipt = _stdout_receipt(completed.stdout)
+            receipt = delegate_envelope(completed.stdout)
             if receipt is not None:
                 return replace(parse_deployed_receipt(receipt), wall_ms=wall_ms)
             return _no_answer(
@@ -506,7 +498,7 @@ def invoke_local(
         # text, no receipt line exists, and a successful run was scored as a
         # refusal with its answer discarded (OMN-18339). The receipt shape is
         # the deployed lane's, the same one the pinned path reads.
-        receipt = _stdout_receipt(completed.stdout)
+        receipt = delegate_envelope(completed.stdout)
         terminal_notes = ""
         terminal_attempts: list[dict[str, object]] = []
         if receipt is not None:
@@ -919,20 +911,19 @@ def parse_onex_stdout(
 ) -> dict[str, Any]:
     """Fields of one ``onex delegate --json`` run, or a ``failure_kind``."""
     rec: dict[str, Any] = {"response": ""}
-    line = next(
-        (ln for ln in reversed(stdout.splitlines()) if ln.strip().startswith("{")),
-        None,
-    )
-    if line is None:
+    doc = delegate_envelope(stdout)
+    if doc is None:
         rec["failure_kind"] = "no_receipt"
         rec["detail"] = (stderr.strip() or stdout.strip())[-300:]
         return rec
-    doc = json.loads(line)
-    rec["run_id"] = doc.get("run_id")
-    rec["receipt"] = f"{state_root}/runs/{doc.get('run_id')}/receipt.json"
-    payload = ((doc.get("result") or {}).get("terminal_payload") or {}).get(
-        "payload"
-    ) or {}
+    verified = verified_receipt(doc, state_root)
+    if verified.problem:
+        rec["failure_kind"] = "no_receipt"
+        rec["detail"] = verified.problem
+        return rec
+    rec["run_id"] = doc["run_id"]
+    rec["receipt"] = str(verified.path)
+    payload = delegate_terminal(doc) or {}
     if not payload:
         rec["failure_kind"] = "no_terminal_payload"
         rec["detail"] = json.dumps(doc.get("result"))[:300]

@@ -62,6 +62,16 @@ class HandlerRuntimeBootSet:
         excess_topics = tuple(t for t in subscribed if t not in declared_topics)
         missing = tuple(name for name in declared if name not in loaded)
 
+        owners: dict[str, list[str]] = {}
+        for name in loaded:
+            entry = announced.get(name)
+            if entry is None:
+                continue
+            for topic in entry.subscribe_topics:
+                if topic not in entry.passive_topics:
+                    owners.setdefault(topic, []).append(name)
+        contested = {t: names for t, names in owners.items() if len(names) > 1}
+
         rules: list[BootSetRule] = []
         unread = bool(observation.read_error) or not (loaded or subscribed)
         if unread:
@@ -79,6 +89,8 @@ class HandlerRuntimeBootSet:
                 rules.append("SUBSCRIBED_OUTSIDE_DECLARED_SET")
             if missing:
                 rules.append("DECLARED_NOT_LOADED")
+            if contested:
+                rules.append("TOPIC_HAS_MANY_OWNERS")
 
         status = "UNKNOWN" if unread else ("FAIL" if rules else "PASS")
         return ModelRuntimeBootSetVerdict(
@@ -101,6 +113,7 @@ class HandlerRuntimeBootSet:
             excess_topics=excess_topics,
             missing_contracts=missing,
             unannounced_contracts=unannounced,
+            topic_owners={t: names[0] for t, names in owners.items()},
             selection_env=",".join(declared),
             time_to_healthy_seconds=observation.time_to_healthy_seconds,
             memory_mib=observation.memory_mib,
@@ -111,6 +124,8 @@ class HandlerRuntimeBootSet:
                 observation.read_error,
                 missing,
                 excess_contracts,
+                owners,
+                contested,
             ),
         )
 
@@ -122,10 +137,15 @@ def _detail(
     read_error: str,
     missing: tuple[str, ...],
     extra: tuple[str, ...],
+    owners: dict[str, list[str]],
+    contested: dict[str, list[str]],
 ) -> str:
+    named = ",".join(f"{t}={names[0]}" for t, names in owners.items())
     if not rules:
-        return f"{deployment}: boot stayed inside its declared set"
+        return f"{deployment}: boot stayed inside its declared set; owners {named}"
     text = f"{deployment}: {status} on {','.join(rules)}"
+    for topic, names in contested.items():
+        text += f"; {topic} owned by {','.join(names)}"
     if missing:
         text += f"; missing {','.join(missing)}"
     if extra:

@@ -66,10 +66,13 @@ class HandlerAutomationLivenessOverlayCheckRun:
 
     def __init__(self, store: ProtocolOverlayStore | None = None) -> None:
         self._store = store
+        self._documents: dict[str, object | None] | None = None
 
     def handle(
         self, request: ModelAutomationLivenessOverlayCheckRunRequest
     ) -> ModelAutomationLivenessOverlayCheckRunResult:
+        # Each check reads the store afresh: a document read for an earlier check is never reused.
+        self._documents = None
         internal = request.internal_root
         overlay_path = request.overlay or self.find_private_file(
             internal, OVERLAY_FILENAME
@@ -166,20 +169,37 @@ class HandlerAutomationLivenessOverlayCheckRun:
         return yaml.safe_dump(document, sort_keys=False)
 
     def _stored_document(self, overlay_id: str) -> object | None:
-        """The store's document of ``overlay_id``, or None with no store or no record of it; any other failure raises."""
+        """The store's document of ``overlay_id``, or None with no store or no record of it; any other failure raises.
+
+        Both documents are read in one event loop, on the first call of a check (OMN-27155): the Valkey store's client binds
+        its connections to the loop that first uses it, so a second ``asyncio.run`` reading the sources declaration with the
+        same store failed with "attached to a different loop" on every run that reached the store.
+        """
         if self._store is None:
             return None
-        store = self._store
+        if self._documents is None:
+            self._documents = self._read_stored_documents(
+                self._store, (OVERLAY_ID, SOURCES_OVERLAY_ID)
+            )
+        return self._documents[overlay_id]
 
-        async def read() -> object:
-            return await StoreOverlayReader(store).read_document(overlay_id)
+    @staticmethod
+    def _read_stored_documents(
+        store: ProtocolOverlayStore, overlay_ids: tuple[str, ...]
+    ) -> dict[str, object | None]:
+        async def read() -> dict[str, object | None]:
+            reader = StoreOverlayReader(store)
+            found: dict[str, object | None] = {}
+            for overlay_id in overlay_ids:
+                try:
+                    found[overlay_id] = await reader.read_document(overlay_id)
+                except OverlayAbsentFromStoreError:
+                    found[overlay_id] = None
+            return found
 
-        try:
-            # A fresh loop on its own thread: the caller may already be inside a running loop.
-            with ThreadPoolExecutor(max_workers=1) as pool:
-                return pool.submit(asyncio.run, read()).result()
-        except OverlayAbsentFromStoreError:
-            return None
+        # A fresh loop on its own thread: the caller may already be inside a running loop.
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            return pool.submit(asyncio.run, read()).result()
 
     @staticmethod
     def find_private_file(root: Path, filename: str) -> Path:
