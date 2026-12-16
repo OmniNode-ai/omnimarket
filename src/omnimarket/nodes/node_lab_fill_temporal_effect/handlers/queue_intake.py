@@ -77,3 +77,19 @@ def intake_problems(ticket: str, pr: str, brief: str) -> tuple[str, ...]:
         if declared != pr
     )
     return tuple(problems)
+
+
+#: The line a brief carries so the lane knows when the state it claims was measured.
+READ_AT_RE = re.compile(
+    r"^Read at:\s*(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)\s*$", re.MULTILINE
+)
+READ_AT_FIX = (
+    "carry a `Read at: <ISO UTC>` line (for example `Read at: 2026-12-16T03:00:00Z`) stating when the state the brief "
+    "claims was read, so the lane can tell how old each claim is"
+)
+
+
+def read_at(brief: str) -> str | None:
+    """The brief's own ``Read at:`` time, or None when it states none."""
+    found = READ_AT_RE.search(_unfenced(brief))
+    return found.group(1) if found else None

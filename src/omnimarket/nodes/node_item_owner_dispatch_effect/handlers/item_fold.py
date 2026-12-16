@@ -263,6 +263,22 @@ def _live_cause_lane(
     return None
 
 
+def lane_activity(
+    rows: tuple[str, ...], lane: str
+) -> tuple[str | None, str | None, str | None]:
+    """The stamps of a lane's last CLAIM, last TERMINAL and last row of any kind, read from the ledger rows."""
+    claim = terminal = last = None
+    for row in _rows(rows):
+        if row.token("lane") != lane:
+            continue
+        last = row.stamp
+        if row.row_type == "CLAIM":
+            claim = row.stamp
+        elif row.row_type == "TERMINAL":
+            terminal = row.stamp
+    return claim, terminal, last
+
+
 def _record(
     seed: _Seed, index: _Index, policy: ModelItemOwnerPolicy, now: datetime
 ) -> ModelItemRecord:
@@ -327,4 +343,4 @@ def fold_items(
     return ModelItemFold(items=items, rows_read=len(parsed))
 
 
-__all__ = ["fold_items", "item_id_for", "moment", "stamp_of"]
+__all__ = ["fold_items", "item_id_for", "lane_activity", "moment", "stamp_of"]

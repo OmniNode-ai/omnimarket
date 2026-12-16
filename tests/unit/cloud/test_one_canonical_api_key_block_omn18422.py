@@ -95,7 +95,9 @@ def _seed_canonical_only(root: Path) -> None:
 # -- AC1 -------------------------------------------------------------------
 
 
-def test_ac1_cloud_resolver_reads_the_canonical_block(tmp_path: Path) -> None:
+def test_ac1_cloud_resolver_reads_the_canonical_block(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """The key stored by the OTHER login command resolves, instead of refusing.
 
     This is the reported defect in its smallest form: before the fix the cloud
@@ -105,6 +107,10 @@ def test_ac1_cloud_resolver_reads_the_canonical_block(tmp_path: Path) -> None:
     from omnimarket.cli.cli_cloud import _resolve_credential
 
     _seed_canonical_only(tmp_path)
+    monkeypatch.setenv("ONEX_ENV", "dev")  # a DEV key: `onex --dev` (OMN-27629)
+    from tests.unit.cli.test_cli_cloud import _signed_in_on_dev
+
+    _signed_in_on_dev(tmp_path)  # E17: the saved DEV key needs the DEV sign-in
 
     base_url, api_key = _resolve_credential(
         onex_home=tmp_path, base_url=None, api_key_file=None
@@ -169,11 +175,17 @@ def test_ac3_legacy_block_is_migrated_once_and_removed(tmp_path: Path) -> None:
     assert _top_level_keys(tmp_path) == ["gateway"]
 
 
-def test_ac3_migrated_machine_then_resolves(tmp_path: Path) -> None:
+def test_ac3_migrated_machine_then_resolves(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """The migration is only worth anything if the credential resolves after it."""
     from omnimarket.cli.cli_cloud import _resolve_credential
 
     _seed_legacy_only(tmp_path)
+    monkeypatch.setenv("ONEX_ENV", "dev")  # a DEV key: `onex --dev` (OMN-27629)
+    from tests.unit.cli.test_cli_cloud import _signed_in_on_dev
+
+    _signed_in_on_dev(tmp_path)  # E17: the saved DEV key needs the DEV sign-in
 
     base_url, api_key = _resolve_credential(
         onex_home=tmp_path, base_url=None, api_key_file=None
@@ -181,7 +193,8 @@ def test_ac3_migrated_machine_then_resolves(tmp_path: Path) -> None:
 
     assert base_url == _BASE_URL
     assert api_key.get_secret_value() == _KEY_VALUE
-    assert _top_level_keys(tmp_path) == ["gateway"]
+    # the legacy block is gone; the DEV sign-in is the sign-in node's, not cloud's
+    assert _top_level_keys(tmp_path) == ["gateway", "sign_in"]
 
 
 def test_ac3_migration_is_a_noop_on_a_machine_with_no_config(tmp_path: Path) -> None:

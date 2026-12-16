@@ -157,6 +157,14 @@
         {
           "key": "esc",
           "does": "close the / menu, or stop a task"
+        },
+        {
+          "key": "shift+tab",
+          "does": "local or cloud for the next task"
+        },
+        {
+          "key": "ctrl+t",
+          "does": "the cloud task type"
         }
       ]
     },

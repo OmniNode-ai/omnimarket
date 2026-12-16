@@ -2724,7 +2724,7 @@ repos:
       # OMN-26925: the check reads src/**/*.py and nothing else, so no other change can move its verdict.
       - id: normalization-symmetry
         name: normalization-symmetry
-        entry: uv run python -m omnibase_core.nodes.node_normalization_symmetry_check_compute.runtime_normalization_symmetry_check
+        entry: uv run python -m omnimarket.handlers.scoped_normalization_symmetry
         language: system
         files: ^src/.*\.py$
         pass_filenames: false

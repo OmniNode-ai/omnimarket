@@ -265,6 +265,19 @@ def _inbox_lines(
     return inbox_answer(_parsed(entities), lanes, now, stale_after)
 
 
+#: The opening CLAIM's cells the duplicate guard matches that the leading cells do not carry (OMN-26387). They ride at the TAIL of
+#: the line, each a pipe-separated cell so a value with spaces (``cause=<repo>:<check name>``) stays whole.
+_CLAIM_TAIL_CELLS = ("cause", "fix", "adopted")
+
+
+def _cell_text(row: replay.LedgerRow, key: str) -> str:
+    """The whole text of the first cell opening ``key=`` (``cell`` keeps only its first word)."""
+    for cell in row.cells:
+        if cell.startswith(f"{key}="):
+            return cell[len(key) + 1 :].strip()
+    return ""
+
+
 def _claim_lines(
     request: ModelWorkLedgerQueryRequest,
     entities: Sequence[ModelWorkLedgerStateEntity],
@@ -317,6 +330,11 @@ def _claim_lines(
             f"kind={newest_kind} "
             f"age={_age(now, newest_ts)} rows={rows_since} host={host} run={run} "
             f"leases={','.join(leases) or 'none'} liveness=unknown"
+            + "".join(
+                f" | {key}={value}"
+                for key in _CLAIM_TAIL_CELLS
+                if (value := _cell_text(row, key))
+            )
         )
     return {"matched": len(claims), "open_claims": tuple(claims), "lines": tuple(lines)}
 

@@ -127,6 +127,35 @@ def terminal_from_result(result: ModelHarnessBackendCallResult) -> dict[str, obj
     return answer
 
 
+def harness_call_request(
+    *,
+    prompt: str,
+    task_type: str,
+    correlation_id: UUID,
+    execution_timeout_seconds: int,
+    tenant_id: str | None,
+    backend_id: str,
+    attribution: Mapping[str, str] | None,
+) -> ModelHarnessBackendCallRequest:
+    """The harness handler's request for one pinned delegation, on the bus or in process (OMN-27099)."""
+    return ModelHarnessBackendCallRequest(
+        request_id=correlation_id,
+        task_class=task_type,
+        prompt=prompt,
+        tenant_slug=_tenant_slug(tenant_id),
+        surface=EnumDelegationBackendSurface.INTERNAL,
+        pinned_backend_id=backend_id,
+        timeout_seconds=float(execution_timeout_seconds),
+        caller_lane=(attribution or {}).get(DELEGATION_CALLER_LANE_METADATA_KEY),
+    )
+
+
+def declares_harness(overlay: ModelDelegationRoutingOverlay, backend_id: str) -> bool:
+    """True when the routing overlay declares ``backend_id`` a ``kind: harness`` backend."""
+    backend = overlay.backend_by_id().get(backend_id)
+    return backend is not None and backend.kind is EnumDelegationBackendKind.HARNESS
+
+
 class HarnessDelegationDispatch:
     """Publishes one harness-execute command and awaits the handler's result."""
 
@@ -150,10 +179,7 @@ class HarnessDelegationDispatch:
 
     def admits(self, backend_id: str | None) -> bool:
         """True when the overlay declares ``backend_id`` as a harness backend."""
-        if backend_id is None:
-            return False
-        backend = self._overlay.backend_by_id().get(backend_id)
-        return backend is not None and backend.kind is EnumDelegationBackendKind.HARNESS
+        return backend_id is not None and declares_harness(self._overlay, backend_id)
 
     async def dispatch(
         self,
@@ -167,15 +193,14 @@ class HarnessDelegationDispatch:
         backend_id: str,
         attribution: Mapping[str, str] | None,
     ) -> dict[str, object]:
-        request = ModelHarnessBackendCallRequest(
-            request_id=correlation_id,
-            task_class=task_type,
+        request = harness_call_request(
             prompt=prompt,
-            tenant_slug=_tenant_slug(tenant_id),
-            surface=EnumDelegationBackendSurface.INTERNAL,
-            pinned_backend_id=backend_id,
-            timeout_seconds=float(execution_timeout_seconds),
-            caller_lane=(attribution or {}).get(DELEGATION_CALLER_LANE_METADATA_KEY),
+            task_type=task_type,
+            correlation_id=correlation_id,
+            execution_timeout_seconds=execution_timeout_seconds,
+            tenant_id=tenant_id,
+            backend_id=backend_id,
+            attribution=attribution,
         )
         if not wait:
             with dispatch_stage("publish"):
@@ -254,4 +279,9 @@ class HarnessDelegationDispatch:
         )
 
 
-__all__ = ["HarnessDelegationDispatch", "terminal_from_result"]
+__all__ = [
+    "HarnessDelegationDispatch",
+    "declares_harness",
+    "harness_call_request",
+    "terminal_from_result",
+]

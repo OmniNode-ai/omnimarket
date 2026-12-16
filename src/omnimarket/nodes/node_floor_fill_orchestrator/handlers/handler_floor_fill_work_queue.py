@@ -207,8 +207,10 @@ class HandlerFloorFillWorkQueue:
             item, version, {k: v for k, v in row.items() if k != "started_at"}
         )
 
-    def complete(self, item: str, placer: str) -> bool:
-        """Mark ``item`` placed; only the current holder may, so a placer that lost its lease cannot."""
+    def complete(self, item: str, placer: str, reason: str = "") -> bool:
+        """Mark ``item`` placed; only the current holder may, so a placer that lost its lease cannot.
+
+        ``reason`` says why a line is done without a placement; it is kept on the row."""
         row, version = self._mine(item, placer)
         if row is None:
             return False
@@ -220,6 +222,7 @@ class HandlerFloorFillWorkQueue:
                 "holder": placer,
                 "state": STATE_DONE,
                 "placed_at": self._now().astimezone(UTC).isoformat(),
+                **({"reason": reason} if reason else {}),
             },
         )
 
