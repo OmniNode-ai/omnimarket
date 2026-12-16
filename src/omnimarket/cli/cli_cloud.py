@@ -419,7 +419,7 @@ def _record_on_local_dashboard(
             task_type=task_type,
             endpoint_url=endpoint_url,
             db=db,
-            projection=HandlerProjectionDelegation(),
+            projection_factory=HandlerProjectionDelegation,
         )
     except CloudRunNotRecordableError as exc:
         click.echo(f"    note: not added to the local dashboard: {exc}", err=True)

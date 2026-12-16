@@ -242,6 +242,30 @@ def test_a_split_that_does_not_add_up_to_the_total_is_not_written(
     assert "does not add up" in result.stderr
 
 
+def test_a_run_already_in_the_store_returns_silently_even_with_no_projection_contract(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The projection handler loads its contract when it is built. A run that is already
+    # stored needs no handler, so a missing contract must not turn a repeat fetch into
+    # a "not added" note: the earlier code returned before touching the handler.
+    from omnimarket.nodes.node_projection_delegation.handlers import (
+        handler_projection_delegation as handler_module,
+    )
+
+    store = tmp_path / "local.sqlite"
+    factory, made = _factory(receipt=_usage())
+    assert _delegate(tmp_path, factory, store).exit_code == 0
+    run = uuid.UUID(_run_id(made))
+    monkeypatch.setattr(
+        handler_module, "_CONTRACT_PATH", tmp_path / "no-such-contract.yaml"
+    )
+    same_run, _ = _factory(receipt=_usage(), receipt_correlation_id=run)
+    again = _fetch_receipt(tmp_path, same_run, store)
+    assert again.exit_code == 0, again.output
+    assert "not added to the local dashboard" not in again.stderr, again.stderr
+    assert _row_count(store) == 1
+
+
 def test_onex_cloud_receipt_adds_a_run_the_local_store_missed(tmp_path: Path) -> None:
     store = tmp_path / "local.sqlite"
     factory, made = _factory(receipt=_usage())

@@ -23,6 +23,8 @@ Decisions (the ticket owner, 2026-12-14):
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 from omnimarket.cloud.model_cloud_delegation import ModelCloudDelegationReceipt
 from omnimarket.events.topics import DELEGATION_COMPLETED_TOPIC_V1
 from omnimarket.local_deployment.tenant_identity import (
@@ -57,7 +59,7 @@ def record_cloud_run_locally(
     task_type: str,
     endpoint_url: str,
     db: SqliteDatabaseAdapter,
-    projection: HandlerProjectionDelegation,
+    projection_factory: Callable[[], HandlerProjectionDelegation],
 ) -> bool:
     """Write ``receipt``'s run into ``db``; return False when it was already there."""
     if receipt.prompt_tokens is None or receipt.completion_tokens is None:
@@ -104,7 +106,9 @@ def record_cloud_run_locally(
         fallback_to_claude=False,
         tenant_id=str(tenant),
     )
-    projection.handle(
+    # Built only now: the handler loads its projection contract when it is created,
+    # and a run already stored (or one refused above) needs no handler at all.
+    projection_factory().handle(
         {
             **result.model_dump(mode="json"),
             "_db": db,
