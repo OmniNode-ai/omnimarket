@@ -11,6 +11,7 @@ could not read.
 
 from __future__ import annotations
 
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -30,6 +31,11 @@ class FileBackedAlarmLedger:
 
     def read_rows(self, window_hours: int) -> str:
         self.windows.append(window_hours)
+        if not self.path.is_file():
+            raise LedgerRowsUnreadableError("the rows loader answered no rows")
+        return self.path.read_text(encoding="utf-8")
+
+    def read_range(self, since: datetime, until: datetime, kind: str) -> str:
         if not self.path.is_file():
             raise LedgerRowsUnreadableError("the rows loader answered no rows")
         return self.path.read_text(encoding="utf-8")

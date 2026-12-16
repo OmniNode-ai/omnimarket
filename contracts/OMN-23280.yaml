@@ -60,6 +60,33 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_host_installer_registry_units/test_alarm_dispatch_command.py -q --no-cov -k "marketplace or plugin_root or optional_key or cannot_name"
     cwd: .
+- id: dod-omn23280-stale-config-default
+  description: >-
+    An installed alarm config with no dispatch_command, loaded where HOME holds the marketplace runner and the lane-brief
+    script, gets the runner command and the plugin root from the options loader, an explicit config value wins, an absent
+    runner stays unset, and one tick with a launchctl exiting 1 sends one runner call. The named break is the merge base,
+    whose loader leaves dispatch_command unset, so the derivation tests fail there.
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_silent_failure_alarm_effect/test_dispatch_command_default_omn23280.py -q --no-cov
+    cwd: .
+- id: dod-omn23280-brief-ledger-over-bus
+  description: >-
+    With no ledger file declared in the unit environment, the alarm's fix-lane brief reads its window of ledger rows over
+    the bus (the tick's own read, and the landing RULING by its stamp), writes it beside the brief and hands it to
+    lane_brief.py as --ledger, so the brief check no longer refuses ONEX_LEDGER_PATH is not set; an unread window is a
+    typed REMOTE-LANE-BRIEF-UNCHECKED refusal. The named break is the merge base, whose brief step passes no ledger, so the
+    stand-in lane-brief that refuses without one fails the dispatch there.
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_silent_failure_alarm_effect/test_brief_ledger_over_bus_omn23280.py -q --no-cov
+    cwd: .
 - id: dod-omn23280-integration-proof
   description: The dispatch_command tests run on a lab host at the pushed head through the lab-work node.
   source: manual
@@ -68,3 +95,5 @@ dod_evidence:
   - check_type: command
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-23280 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_host_installer_registry_units/test_alarm_dispatch_command.py -q --no-cov
     cwd: .
+delivers:
+- AC1

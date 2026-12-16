@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+from contextlib import AbstractContextManager
 from typing import Protocol
 from uuid import UUID
 
@@ -18,6 +19,13 @@ class LedgerStoreUnavailableError(RuntimeError):
 
 class ProtocolBusLedgerStore(Protocol):
     """What the serve appends to once it has stopped appending to the file."""
+
+    def exclusive(self) -> AbstractContextManager[None]:
+        """Hold the ledger for one check-then-append step, against every other serve of it.
+
+        The next :meth:`append` commits and lets the ledger go; leaving the block without one changes nothing.
+        A holder that dies lets it go too, and can land nothing afterwards."""
+        ...
 
     def lookup(self, request_id: UUID) -> ModelBusAppend | None:
         """The rows this request already landed, or None."""

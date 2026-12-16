@@ -15,6 +15,7 @@ it, and the filler's readers import the scm package.
 
 from __future__ import annotations
 
+import json
 import os
 import re
 from collections.abc import Mapping
@@ -270,6 +271,54 @@ def answer_red_facts(
     )
 
 
+def run_id_red_job_ids(
+    *, repo: str, run_id: int, watcher_state_path: Path | None
+) -> tuple[int, ...] | None:
+    """The red job ids of a workflow run, when ``run_id`` is a ``ci.red_facts`` run id of the local watcher state.
+
+    ``red_facts`` rows are ``[name, conclusion, run_id, completed_at]``; every red job of one workflow run shares the
+    run id, while ``ci.detail`` rows ``[name, job_id, completed_at]`` carry the job ids (OMN-27139). None when the
+    state is unreadable, the id names no red run of ``repo``, or it is also a job id in the state, so the read goes on
+    as a job read. Nothing here reads GitHub or the job-log cache.
+    """
+    if watcher_state_path is None:
+        return None
+    try:
+        prs = (json.loads(watcher_state_path.read_text(encoding="utf-8"))).get("prs")
+    except (OSError, ValueError, AttributeError):
+        return None
+    if not isinstance(prs, dict):
+        return None
+    name = repo.split("/", 1)[-1].lower()
+    wanted = str(run_id)
+    jobs: set[int] = set()
+    for record in prs.values():
+        ci = record.get("ci") if isinstance(record, dict) else None
+        facts = record.get("facts") if isinstance(record, dict) else None
+        if not isinstance(ci, dict) or not isinstance(facts, dict):
+            continue
+        if str(facts.get("repo", "")).lower() != name:
+            continue
+        detail = [row for row in ci.get("detail") or [] if len(row) >= 2]
+        if any(str(row[1]) == wanted for row in detail):
+            return None
+        red_names = {
+            row[0]
+            for row in ci.get("red_facts") or []
+            if len(row) >= 3 and str(row[2]) == wanted
+        }
+        if not red_names:
+            continue
+        latest: dict[str, tuple[str, int]] = {}
+        for row in detail:
+            if row[0] in red_names and str(row[1]).isdigit():
+                stamp = str(row[2]) if len(row) > 2 else ""
+                if row[0] not in latest or stamp >= latest[row[0]][0]:
+                    latest[row[0]] = (stamp, int(row[1]))
+        jobs.update(job for _, job in latest.values())
+    return tuple(sorted(jobs)) if jobs else None
+
+
 def answer_job_log_record(
     *, repo: str, job_id: int, overlay: ModelJobLogFillerOverlay | None = None
 ) -> dict[str, object] | None:
@@ -371,4 +420,5 @@ __all__ = [
     "build_record",
     "load_red_facts_overlay",
     "not_cached_job_log_result",
+    "run_id_red_job_ids",
 ]
