@@ -9,8 +9,11 @@ claude-api-fable``). Which models, which endpoint and which keys are deployment
 facts, so the package declares only the shape; the values come from the routing
 overlay document the settings store holds.
 
-Each backend names its ordered key slots: the store key NAME of the key and the
-Anthropic workspace id it belongs to (slot 1 first). A name is never a value; a
+Each backend names its ordered key slots: the store key NAME of the key and,
+when declared, the Anthropic workspace id it belongs to (slot 1 first). A key
+belongs to one workspace and the Messages API serves it with no workspace header,
+so a slot whose workspace is not recorded declares none and its calls carry no
+``anthropic-workspace-id`` header. A name is never a value; a
 string shaped like a key is refused. Every backend is ``explicit_pin_only``,
 ``surface: internal`` and ``tenant_scope: house``, so neither the tier ladder
 nor the capability fallback selects one and a customer route can never reach a
@@ -30,12 +33,12 @@ _KEY_NAME = r"^llm\.[A-Za-z0-9_-]+\.[A-Za-z0-9_]+$"
 
 
 class ModelClaudeApiKeySlot(BaseModel):
-    """One ordered key slot: the store key name and its workspace id."""
+    """One ordered key slot: the store key name and, when declared, its workspace id."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     key_ref: str = Field(..., pattern=_KEY_NAME)
-    workspace_id: str = Field(..., min_length=1)
+    workspace_id: str | None = Field(default=None, min_length=1)
 
 
 class ModelClaudeApiBackend(BaseModel):
@@ -82,7 +85,11 @@ class ModelClaudeApiBackend(BaseModel):
             "inference_protocol": "anthropic_messages",
             "secret_ref": None,
             "credential_refs": [k.key_ref for k in self.keys],
-            "credential_workspace_ids": {k.key_ref: k.workspace_id for k in self.keys},
+            "credential_workspace_ids": {
+                k.key_ref: k.workspace_id
+                for k in self.keys
+                if k.workspace_id is not None
+            },
         }
 
 
