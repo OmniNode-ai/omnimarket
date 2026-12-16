@@ -1624,7 +1624,9 @@ def _outbound_user_prompt(
                 dod_heuristic=decision.dod_heuristic,
                 acceptance_criteria=workflow.request.acceptance_criteria,
                 quality_contract_mode=workflow.request.quality_contract_mode,
-            )
+            ),
+            # OMN-26044: a caller prompt that states no task gets no block.
+            prompt=workflow.request.prompt,
         )
         if workflow.effective_response_contract is None
         else None

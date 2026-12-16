@@ -422,6 +422,9 @@ from omnimarket.nodes.node_delegation_orchestrator.quality_bar_authority import 
     resolve_required_bar_authority,
     with_executed_check_verdict,
 )
+from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.acceptance_echo import (
+    ECHO_ONLY_GATE_FAILURE_REASON,
+)
 from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.handler_quality_gate import (
     delta as evaluate_quality_gate,
 )
@@ -3005,6 +3008,10 @@ class LocalDelegationDispatchPort:
                 "provenance": None,
             }
 
+        # OMN-26044: once a reply held nothing but the request's own rules
+        # repeated, every later attempt is sent without them, so the retry or
+        # the next rung answers the prompt instead of the rules.
+        state_acceptance_directives = True
         while True:
             attempt_temperature, attempt_max_tokens = temperature, max_tokens
             if swapped_configuration is not None and swapped_key == (
@@ -3458,7 +3465,14 @@ class LocalDelegationDispatchPort:
                 run_steps=run_steps,
                 # OMN-21077: every rung's answer is tested, not only the first.
                 named_tests=named_tests,
+                state_acceptance_directives=state_acceptance_directives,
             )
+            if (
+                attempt_outcome.gate_result is not None
+                and ECHO_ONLY_GATE_FAILURE_REASON
+                in attempt_outcome.gate_result.failure_reasons
+            ):
+                state_acceptance_directives = False
             _settle_in_flight_attempt(progress, attempt_outcome)
             backend = attempt_outcome.recorded_backend(backend)
             last_attempt_seconds = self._clock() - attempt_started
@@ -5494,8 +5508,13 @@ class LocalDelegationDispatchPort:
         named_tests: ModelNamedTestSpec | None = None,
         attempt_budget_seconds: float | None = None,
         deadline_at: float | None = None,
+        state_acceptance_directives: bool = True,
     ) -> _AttemptOutcome:
         """Run one resolve->effect->gate attempt for ``backend``.
+
+        OMN-26044: ``state_acceptance_directives=False`` sends the user turn
+        without the acceptance-rules block, after a reply that held only an
+        echo of it. The gate still grades the same rules.
 
         OMN-21214: ``deadline_at`` is the point on ``self._clock`` by which this
         rung's attempts must end. The call's timeout is cut so that, with the
@@ -5698,9 +5717,11 @@ class LocalDelegationDispatchPort:
                         dod_heuristic=dod_heuristic_for_prompt,
                         acceptance_criteria=acceptance_criteria,
                         quality_contract_mode=quality_contract_mode,
-                    )
+                    ),
+                    # OMN-26044: a prompt that states no task gets no block.
+                    prompt=prompt,
                 )
-                if effective_response_contract is None
+                if effective_response_contract is None and state_acceptance_directives
                 else None
             ),
             text_shape_instruction=(
@@ -6129,12 +6150,16 @@ class LocalDelegationDispatchPort:
                 named_tests_requested=named_tests_requested,
             )
         from omnimarket.delegation.deliverable_extraction import (
+            gate_result_for_echo_only_reply,
             gate_result_with_output_refusal,
         )
 
         gate_result = gate_result_with_output_refusal(
             gate_result, output_refusal, raw_content=raw_content
         )
+        # OMN-26044: a reply that held only our own rules repeated is refused as
+        # an echo (retry without the rules, or climb), never as an empty answer.
+        gate_result = gate_result_for_echo_only_reply(gate_result, extraction)
         # OMN-20489: the contract verdict is necessary, not sufficient. A text
         # answer also needs an independent judge's accept, a code answer its
         # named tests passing; a rejection fails the gate result, so the ladder

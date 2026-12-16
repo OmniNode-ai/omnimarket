@@ -70,3 +70,26 @@ def cut_echoed_directives(raw_content: str, start: int) -> tuple[int, int]:
     while end > start and raw_content[end - 1].isspace():
         end -= 1
     return end, echoed
+
+
+#: The gate check name recorded on a reply that held nothing but the echo.
+ECHO_ONLY_CHECK_NAME = "answer_present_after_echo_cut"
+
+#: The gate failure reason for a reply that held nothing but the echo (OMN-26044).
+#: ``WEAK_OUTPUT`` so the ladder retries or climbs; the reply is our own rules
+#: repeated, not an empty answer and not a spent output budget.
+ECHO_ONLY_GATE_FAILURE_REASON = (
+    "WEAK_OUTPUT: the reply only repeated the request's acceptance requirements "
+    "and held no answer, so the next attempt is sent without them"
+)
+
+
+def is_echo_only_reply(deliverable: str, echoed_directive_chars: int) -> bool:
+    """Whether the echo cut left nothing of the reply (OMN-26044).
+
+    Measured 2026-12-16 on the released client (omninode-onex 0.0.4), prompt
+    "go ahead" on OpenRouter (openai/gpt-4o-mini): the reply was the marker line
+    and the request's rules block, the cut left an empty answer, and the gate
+    vetoed it as an empty answer after spent output on both attempts.
+    """
+    return echoed_directive_chars > 0 and not deliverable.strip()

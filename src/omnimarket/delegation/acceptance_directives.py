@@ -24,11 +24,13 @@ model is told and what the gate enforces cannot be two values.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable, Sequence
 
 from omnimarket.inference.task_class_authority import (
     EnumPromptShape,
     EnumQualityRuleEnforcement,
+    resolve_acceptance_directives_policy,
     resolve_facts_first_prompt_policy,
     resolve_quality_rule,
     resolve_task_class_prompt_shape,
@@ -44,6 +46,7 @@ __all__ = [
     "ACCEPTANCE_DIRECTIVES_HEADER",
     "acceptance_rule_names",
     "compose_user_prompt_with_output_directives",
+    "prompt_states_no_task",
     "render_acceptance_directives",
     "state_prompt_for_task_class",
 ]
@@ -87,14 +90,39 @@ def acceptance_rule_names(
     )
 
 
-def render_acceptance_directives(rule_names: Iterable[str]) -> str | None:
+def prompt_states_no_task(prompt: str) -> bool:
+    """Whether ``prompt`` states no task, so it is sent no rules block (OMN-26044).
+
+    The patterns are the contract's ``acceptance_directives`` declaration: a
+    one- or two-word prompt, or one short plain question. An unreadable or
+    absent declaration omits nothing.
+    """
+    policy = resolve_acceptance_directives_policy()
+    if policy is None:
+        return False
+    return any(
+        re.search(pattern, prompt, re.IGNORECASE)
+        for pattern in policy.omitted_when_prompt_matches
+    )
+
+
+def render_acceptance_directives(
+    rule_names: Iterable[str], *, prompt: str | None = None
+) -> str | None:
     """Render the declared directive of every blocking rule named, or ``None``.
 
     Only a BLOCKING rule is stated as a requirement: a scored rule is a
     gradient and telling the model it is a veto would be false. A rule with no
     declared ``model_directive`` is not rendered, and neither is a name the
     contract does not declare.
+
+    OMN-26044: ``prompt`` is the caller's own prompt. One that states no task
+    (``prompt_states_no_task``) is sent no block: measured on the released
+    client, "go ahead" stated the document rules was answered with the rules
+    block itself. ``None`` (no prompt to judge) renders as before.
     """
+    if prompt is not None and prompt_states_no_task(prompt):
+        return None
     directives: list[str] = []
     for name in _first_occurrence_only(rule_names):
         rule = resolve_quality_rule(name)

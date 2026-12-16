@@ -661,6 +661,20 @@ quality_rules:
     model_directive: >-
       State only a cause the input gives. If the input does not say why, say the
       cause is unknown; if you offer a guess, write (unverified) right after it.
+    # OMN-26044: the rule judges an answer to a prompt that asks why. Measured
+    # 2026-12-16 on the released client (omninode-onex 0.0.4, omnimarket
+    # 0.4.344): "What is 2+2?" is classed research, was told this rule, and
+    # OpenRouter (openai/gpt-4o-mini) answered "The cause is unknown." while the
+    # local model appended "Cause: unknown". A prompt matching none of these
+    # asks for no cause: the directive is not stated and the gate does not veto
+    # on it. A prompt that asks why, or for a cause or reason, keeps the rule.
+    waived_unless_prompt_matches:
+      - '\bwhy\b'
+      - '\bhow come\b'
+      - '\bcaus(?:e|es|ed|ing)\b'
+      - '\breasons?\b'
+      - '\bwent wrong\b'
+      - '\bwhat (?:led to|happened)\b'
     rationale: >-
       Reject-only grounding. A cause the input does not hold is a fabricated
       explanation that no score can make usable; it can fail a response and
@@ -675,6 +689,29 @@ quality_rules:
       Use only numbers that appear in the input. Do not count, add up or
       derive new numbers; if a derived number is essential, write (derived)
       right after it.
+    # OMN-26044: this rule and operator_voice judge a document or a decision
+    # drafted from an input, not a short conversational prompt. Measured
+    # 2026-12-16 on the released client (omninode-onex 0.0.4): "go ahead" falls
+    # back to document and was told both rules; OpenRouter answered with the
+    # rules block itself and the local model refused for want of a deliverable.
+    # The rule applies when the prompt carries an input body (a second line, or
+    # 25 words and more), names a document to write, or asks for a decision. A
+    # prompt matching none is waived: the directive is not stated to the model
+    # and the gate does not veto on it.
+    waived_unless_prompt_matches: &document_or_decision_task
+      - '\n\s*\S'
+      - '(?:\S+\s+){24}\S'
+      - '\b(?:re)?(?:draft|write|compose)\b'
+      - '\b(?:reply|respond) to\b'
+      - '\bsummar(?:y|ies|i[sz]e\w*)\b'
+      - '\b(?:report|memo|e-?mail|letter|announcement|proposal|recap|digest|changelog|minutes)\b'
+      - '\bstatus update\b'
+      - '\brelease notes\b'
+      - '\bdocument(?:ation)?\b'
+      - '\b(?:approv\w*|consent\w*|authori[sz]\w*|decid\w*|decision\w*|recommend\w*)\b'
+      - '\bsign[- ]?off\b'
+      - '\bgo[ /-]no[ -]go\b'
+      - '\bshould (?:we|i|they|you)\b'
     rationale: >-
       Reject-only grounding. A number absent from the input is fabricated
       content that no score can make usable; it can fail a response and
@@ -689,6 +726,9 @@ quality_rules:
       Do not approve, consent to, authorize or tell anyone to go ahead or
       proceed unless the input already holds that grant. Report a grant the
       input holds as the input's own, and quote a refusal as a quotation.
+    # OMN-26044: the same trigger as numbers_grounded (declared there): a
+    # document or decision task, never a short conversational prompt.
+    waived_unless_prompt_matches: *document_or_decision_task
     rationale: >-
       Reject-only grounding. A decision the input does not hold is fabricated
       content that no score can make usable; it can fail a draft and never
@@ -915,6 +955,29 @@ size_band_thresholds:
 # class inherits this default; task_classes.<class>.escalation_policy.paid_from_size_band
 # may override it. Operator ruling 2026-11-08T13:46:43Z: large tasks only.
 paid_from_size_band: L
+
+# OMN-26044: a prompt that states no task is sent no acceptance-rules block.
+# Measured 2026-12-16 on the released client (omninode-onex 0.0.4, omnimarket
+# 0.4.344): sent "go ahead" and the document class's rules, OpenRouter
+# (openai/gpt-4o-mini) answered with the rules block itself, and the local
+# model refused for want of a deliverable. A one- or two-word prompt, or one
+# short plain question, has no input for a rule to judge; stating rules to it
+# makes the model answer the rules instead of the prompt. The rules a task's
+# words call for are declared on each rule (`waived_unless_prompt_matches`);
+# this list is the prompts no rule is stated to. A question that asks why, or
+# for a decision or a document, is not plain and keeps its block. Each pattern
+# is a case-insensitive Python `re` pattern searched in the caller's prompt.
+acceptance_directives:
+  omitted_when_prompt_matches:
+    # One or two words ("go ahead", "Say hello", "ok").
+    - '^\s*\S+(?:\s+\S+)?\s*$'
+    # One short line ending in a question mark, naming no cause, document or
+    # decision ("What is 2+2?", "Is Paris in France?").
+    - '^(?![^\n]*\b(?:why|how come|caus\w*|reasons?|draft|write|reply|respond|summar\w*|approv\w*|consent\w*|authori[sz]\w*|decid\w*|decision\w*|recommend\w*|should)\b)[^\n]{1,80}\?\s*$'
+  rationale: >-
+    A prompt that states no task carries no input for a rule to judge. Stating
+    the rules to it made a model answer the rules (an echo the gate then cut to
+    an empty answer and refused) or refuse the prompt.
 
 # OMN-19407: the class a prompt resolves to when no class's `selection`
 # predicate claims it. This is a GRADING decision, so the contract owns it: it

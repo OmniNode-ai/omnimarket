@@ -14,6 +14,10 @@ from omnibase_core.models.delegation.wire import (
     EnumDelegationOutputShape,
     ModelDelegationOutputRefusal,
 )
+from omnibase_core.models.delegation.wire.model_quality_gate import (
+    EnumQualityRuleEnforcement,
+    ModelQualityRuleEvaluation,
+)
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from omnimarket.enums.enum_requested_response_shape import EnumRequestedResponseShape
@@ -24,7 +28,10 @@ from omnimarket.inference.task_class_authority import (
 )
 from omnimarket.models.delegation.wire.model_quality_gate import ModelQualityGateResult
 from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.acceptance_echo import (
+    ECHO_ONLY_CHECK_NAME,
+    ECHO_ONLY_GATE_FAILURE_REASON,
     cut_echoed_directives,
+    is_echo_only_reply,
 )
 from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.json_deliverable_locator import (
     last_schema_conforming_json,
@@ -205,6 +212,15 @@ def extract_deliverable(
                 while start < len(raw_content) and raw_content[start].isspace():
                     start += 1
             end, echoed_directive_chars = cut_echoed_directives(raw_content, start)
+            if echoed_directive_chars and not raw_content[start:end].strip():
+                # OMN-26044: the cut left nothing behind the marker. The reply
+                # the model wrote before the marker, minus the echoed rules
+                # (already cut), is the answer it gave; an echo with nothing
+                # before it stays empty and the gate refuses it as an echo.
+                before = raw_content[:marker_start].strip()
+                if before:
+                    start = raw_content.index(before)
+                    end = start + len(before)
 
     deliverable = raw_content[start:end]
     if contract.plain_text_constraints is not None:
@@ -466,5 +482,42 @@ def gate_result_with_output_refusal(
                 *reasons,
             ),
             "fallback_recommended": True,
+        }
+    )
+
+
+def gate_result_for_echo_only_reply(
+    result: ModelQualityGateResult,
+    extraction: ModelDeliverableExtraction,
+) -> ModelQualityGateResult:
+    """Refuse a reply that only echoed the request's rules as an echo (OMN-26044).
+
+    The gate judged the empty text the echo cut left, and a provider that billed
+    output tokens for it read as a spent budget ("the response is empty after N
+    output tokens were spent"): measured 2026-12-16 on the released client,
+    prompt "go ahead", both attempts, and the customer was told no model
+    answered. The reply was our own rules repeated. It is refused under its own
+    ``WEAK_OUTPUT`` reason, so the ladder retries (without the rules) or climbs,
+    and never as an empty-answer veto. Any other result is returned unchanged.
+    """
+    if not is_echo_only_reply(
+        extraction.deliverable, extraction.echoed_directive_chars
+    ):
+        return result
+    return result.model_copy(
+        update={
+            "passed": False,
+            "fail_category": "fail_deterministic",
+            "quality_score": 0.0,
+            "failure_reasons": (ECHO_ONLY_GATE_FAILURE_REASON,),
+            "fallback_recommended": True,
+            "rule_evaluations": (
+                ModelQualityRuleEvaluation(
+                    rule=ECHO_ONLY_CHECK_NAME,
+                    enforcement=EnumQualityRuleEnforcement.BLOCKING,
+                    passed=False,
+                    detail=ECHO_ONLY_GATE_FAILURE_REASON,
+                ),
+            ),
         }
     )
