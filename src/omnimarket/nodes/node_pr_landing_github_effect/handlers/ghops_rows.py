@@ -19,10 +19,8 @@ from collections.abc import Sequence
 
 from pydantic import BaseModel, ConfigDict
 
-from omnimarket.nodes.node_pr_landing_class_plan_compute.handlers.handler_pr_landing_class_plan import (
-    CLASS_KIND,
-)
 from omnimarket.nodes.node_pr_landing_class_plan_compute.models.model_landing_class_plan import (
+    CLASS_KIND,
     ModelLandingClassPlanResult,
 )
 from omnimarket.nodes.node_pr_landing_github_effect.models import (

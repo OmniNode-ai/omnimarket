@@ -11,7 +11,7 @@ subjects and the sidecar memories, and the result is what the tick performs and 
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Literal
+from typing import Final, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -20,6 +20,16 @@ RetargetStep = Literal["retarget", "comment", "wait"]
 ClassStep = Literal[
     "rerun", "update_branch", "rerun_run", "rerun_cancelled", "retarget", "comment"
 ]
+
+# The summary key of each step.
+CLASS_KIND: Final[dict[ClassStep, str]] = {
+    "rerun": "stale_rerun",
+    "update_branch": "stale_refresh",
+    "rerun_run": "stale_copy_rerun",
+    "rerun_cancelled": "cancelled_rerun",
+    "retarget": "retarget",
+    "comment": "retarget_ask",
+}
 
 
 class ModelLandingStaleMemory(BaseModel):

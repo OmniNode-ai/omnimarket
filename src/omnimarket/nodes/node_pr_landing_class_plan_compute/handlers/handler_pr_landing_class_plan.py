@@ -22,6 +22,7 @@ from datetime import UTC
 from typing import Final
 
 from omnimarket.nodes.node_pr_landing_class_plan_compute.models.model_landing_class_plan import (
+    CLASS_KIND,
     ClassStep,
     ModelLandingClassAction,
     ModelLandingClassPlanRequest,
@@ -39,15 +40,6 @@ CLASS_COST: Final[dict[ClassStep, int]] = {
     "comment": 1,
     "rerun_run": 2,
     "rerun_cancelled": 2,
-}
-# The summary key of each step.
-CLASS_KIND: Final[dict[ClassStep, str]] = {
-    "rerun": "stale_rerun",
-    "update_branch": "stale_refresh",
-    "rerun_run": "stale_copy_rerun",
-    "rerun_cancelled": "cancelled_rerun",
-    "retarget": "retarget",
-    "comment": "retarget_ask",
 }
 CANCELLED_RERUN_MEMO: Final[str] = (
     "cancelled_rerun:"  # one cancelled required job's rerun, in the stale memory
