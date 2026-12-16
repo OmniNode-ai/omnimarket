@@ -1,0 +1,54 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+#
+# ONEX Node Contract
+# Node: NodeQueueStatusLinesCompute (OMN-26408)
+#
+# One pure operation: the text of the three files the queue-status readings node wrote (None for a missing file), plus the clock, give the three
+# queue-status lines (drain_map, landing delegation-share, liveness), each with its file's age. A missing,
+# old or unreadable file is a typed UNKNOWN line; the handler never raises.
+name: node_queue_status_lines_compute
+node_type: compute
+lifecycle: experimental
+runtime_profiles: []
+contract_version: {major: 1, minor: 0, patch: 0}
+node_version: {major: 1, minor: 0, patch: 0}
+description: >-
+  Reads the drain-map, delegation-share and liveness reading files written by the queue-status readings
+  effect node and returns the three queue-status lines with each file's age. A reading file that is missing,
+  unreadable or older than the request's bound is a typed UNKNOWN line naming why.
+input_model:
+  name: ModelQueueStatusLinesRequest
+  module: omnimarket.nodes.node_queue_status_lines_compute.models
+output_model:
+  name: ModelQueueStatusLinesResult
+  module: omnimarket.nodes.node_queue_status_lines_compute.models
+handler:
+  module: omnimarket.nodes.node_queue_status_lines_compute.handlers.handler_queue_status_lines
+  class: HandlerQueueStatusLines
+  input_model: omnimarket.nodes.node_queue_status_lines_compute.models.ModelQueueStatusLinesRequest
+  output_model: omnimarket.nodes.node_queue_status_lines_compute.models.ModelQueueStatusLinesResult
+handler_routing:
+  routing_strategy: operation_match
+  default_handler: omnimarket.nodes.node_queue_status_lines_compute.handlers.handler_queue_status_lines:HandlerQueueStatusLines
+  handlers:
+    - operation: queue_status_lines
+      handler:
+        name: HandlerQueueStatusLines
+        module: omnimarket.nodes.node_queue_status_lines_compute.handlers.handler_queue_status_lines
+      input_model: omnimarket.nodes.node_queue_status_lines_compute.models.ModelQueueStatusLinesRequest
+      output_model: omnimarket.nodes.node_queue_status_lines_compute.models.ModelQueueStatusLinesResult
+descriptor:
+  node_archetype: compute
+  purity: pure
+  idempotent: true
+  side_effects: []
+  runtime_profiles: []
+  timeout_ms: 2000
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+runtime_dispatch:
+  external_trigger: Direct Python invocation by the queue-status tick with the text of each readings file and the clock.
+metadata:
+  transport_type: local

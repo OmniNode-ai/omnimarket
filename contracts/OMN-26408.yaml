@@ -48,3 +48,14 @@ dod_evidence:
       - check_type: "command"
         check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-26408 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_queue_status_readings_effect -q --no-cov -p no:randomly"
         cwd: "."
+  - id: "dod-omn26408-queue-status-lines"
+    description: >-
+      The three queue-status lines (drain_map, landing delegation-share, liveness) are computed from files the real
+      readings node wrote, each with its age; a missing, old or unreadable file is a typed UNKNOWN line and the handler
+      never raises. The tests fail at the merge base, where node_queue_status_lines_compute does not exist.
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_queue_status_lines_compute -q --no-cov -p no:randomly"
+        cwd: "."
