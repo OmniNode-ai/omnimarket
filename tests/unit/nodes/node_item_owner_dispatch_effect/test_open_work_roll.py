@@ -277,7 +277,8 @@ def test_open_work_roll_cli_writes_only_when_a_row_rolled_unowned_reading(
                 "--now",
                 NOW,
                 "--write",
-            ]
+            ],
+            handler=HandlerOpenWorkRoll(),
         )
         == 0
     )
