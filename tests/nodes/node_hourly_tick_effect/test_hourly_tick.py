@@ -99,6 +99,7 @@ def request(home: Path, **kwargs: object) -> ModelHourlyTickRequest:
             "sweepStateFile": "pointer.txt",
             "now": "2026-09-16T21:40:57Z",
             "fireId": "fire-123",
+            "stateStore": "files",
             **kwargs,
         }
     )
