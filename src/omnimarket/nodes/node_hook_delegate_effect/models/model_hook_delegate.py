@@ -119,6 +119,8 @@ class ModelDelegateCliRun(BaseModel):
     state: EnumDelegateCliState
     exit_code: int | None = None
     stdout: str = ""
+    #: The onex CLI's refusal text; read for onex's own lines only (OMN-27629).
+    stderr: str = ""
 
 
 class ModelHookDelegateResult(BaseModel):

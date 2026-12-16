@@ -1711,7 +1711,7 @@ units:
     template: templates/onex-registry-module-tick.service.tmpl
     timer_template: templates/onex-registry-module-tick.timer.tmpl
     schedule:
-      # The systemd handler has no calendar form: start_interval only, and run_at_load false renders OnActiveSec=<interval>, so the first fire comes one interval after the timer starts.
+      # start_interval only: run_at_load false renders the calendar slot grid of the interval with Persistent=true, so the first fire is the next slot.
       start_interval: 86400
       # The run lasts up to about an hour; a hung run is ended at 3 h and exits 124, under the 86400 s interval.
       run_timeout_s: 10800
@@ -1751,7 +1751,7 @@ units:
     template: templates/onex-registry-module-tick.service.tmpl
     timer_template: templates/onex-registry-module-tick.timer.tmpl
     schedule:
-      # start_interval only: run_at_load false renders OnActiveSec=<interval>. A hung run is ended at 1 h, far under the interval.
+      # start_interval only: run_at_load false renders a persistent calendar slot grid. A hung run is ended at 1 h, far under the interval.
       start_interval: 86400
       run_timeout_s: 3600
       run_at_load: false
@@ -1787,7 +1787,7 @@ units:
     template: templates/onex-registry-module-tick.service.tmpl
     timer_template: templates/onex-registry-module-tick.timer.tmpl
     schedule:
-      # start_interval only: run_at_load false renders OnActiveSec=<interval>. A hung check is ended at 5 minutes, far under the interval.
+      # start_interval only: run_at_load false renders a persistent calendar slot grid. A hung check is ended at 5 minutes, far under the interval.
       start_interval: 3600
       run_timeout_s: 300
       run_at_load: false
@@ -3086,6 +3086,9 @@ units:
     cpu_quota_percent: 800
     registry_project: omnimarket
     tick_no_sync: true
+    # The landing controller tick and every fix worker it starts run inside this unit's cgroup and must outlive a restart
+    # of the unit: with the default KillMode=control-group systemd SIGTERMs every process left in the cgroup (OMN-24448).
+    kill_mode: process
     interpreter_candidates:
       - /usr/bin/python3.12
       - /usr/bin/python3.13
@@ -3275,6 +3278,7 @@ units:
   # host that serves the watcher, by the host installer's pr-watcher-serve unit, so the twins run on that host.
   job-log-filler-systemd:
     platform: systemd
+    exec_condition_active_unit: onex-pr-watcher-serve.service
     kind: registry_module_tick
     label: onex-job-log-filler
     template: templates/onex-registry-module-tick.service.tmpl
@@ -3308,6 +3312,7 @@ units:
     state_directory: .onex_state/job-log-filler
   review-gate-context-probe-systemd:
     platform: systemd
+    exec_condition_active_unit: onex-pr-watcher-serve.service
     kind: registry_module_tick
     label: onex-review-gate-context-probe
     template: templates/onex-registry-module-tick.service.tmpl
@@ -3344,6 +3349,7 @@ units:
     state_directory: .onex_state/review-gate-context-probe
   landing-join-j8-systemd:
     platform: systemd
+    exec_condition_active_unit: onex-pr-watcher-serve.service
     kind: registry_module_tick
     label: onex-landing-join-j8
     template: templates/onex-registry-module-tick.service.tmpl

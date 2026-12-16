@@ -111,6 +111,7 @@ from omnimarket.nodes.node_projection_work_ledger.parity_receipt import (
 from omnimarket.nodes.node_projection_work_ledger.parity_receipt import (
     receipt_row as receipt_row,
 )
+from omnimarket.nodes.node_projection_work_ledger.parity_text import text_summary
 from omnimarket.nodes.node_projection_work_ledger.parity_unsequenced import (
     load_projection_sources_json,
     load_sources_db,
@@ -120,6 +121,7 @@ from omnimarket.nodes.node_projection_work_ledger.parity_unsequenced import (
 from omnimarket.nodes.node_projection_work_ledger.parity_verbs import (
     day_verb_diff,
 )
+from omnimarket.nodes.node_projection_work_ledger.parity_via import bus_via_counts
 from omnimarket.nodes.node_work_ledger_emit_effect.handlers.row_parser import (
     LedgerRowRefusalError,
     parse_ledger_row,
@@ -822,7 +824,12 @@ def main(argv: list[str] | None = None) -> int:
             state_horizon=horizon,
             later_projection_rows=later_rows,
             projection_raw_rows=raw_rows,
-        ).model_copy(update={"projection_sources": sources})
+        ).model_copy(
+            update={
+                "projection_sources": sources,
+                **bus_via_counts(file_rows, since, until),
+            }
+        )
         if args.explain or args.receipt:
             missing = [
                 m.key
@@ -857,23 +864,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.format == "json":
         sys.stdout.write(report.model_dump_json(indent=2) + "\n")
     else:
-        sys.stdout.write(
-            f"window {report.window_since:%Y-%m-%dT%H:%M:%SZ}..{report.window_until:%Y-%m-%dT%H:%M:%SZ} "
-            f"file_rows={report.file_rows} projection_rows={report.projection_rows} "
-            f"unemittable={report.unemittable_rows} entities={report.state_entities_compared} "
-            f"state_after_horizon={len(report.state_after_horizon)} "
-            f"mismatches={len(report.mismatches)} exact={report.exact} "
-            f"text_rows={report.rows_text_compared} relations={report.relations_compared}\n"
-        )
-        for m in report.mismatches[:50]:
-            sys.stdout.write(f"  {m.kind.value} {m.key} {m.detail}\n")
-        if report.explain is not None:
-            e = report.explain
-            sys.stdout.write(
-                f"explain failure-log={e.failure_log} journal-dead-letter={e.journal_dead_letter} "
-                f"journal-pending={e.journal_pending} unexplained={e.unexplained} "
-                f"extra-unsequenced={e.extra_unsequenced} extra-sequenced={e.extra_sequenced}\n"
-            )
+        sys.stdout.write(text_summary(report))
     return 0 if report.exact else 1
 
 

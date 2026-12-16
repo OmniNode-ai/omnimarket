@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 """The projection ledger source: reads work_ledger_rows through the work-ledger query node.
 
-Every open claim inside the lookback window counts as live: only CLAIM, TERMINAL and
+Every open claim inside the projection window (at most 6 h) counts as live: only CLAIM, TERMINAL and
 RELEASE rows are read, so a claim with no heartbeat of any other kind is still live.
 """
 
@@ -73,7 +73,7 @@ class ProjectionLedgerReader(ProtocolLedgerReader):
         request = ModelWorkLedgerQueryRequest(
             correlation_id=uuid.uuid4(),
             query=EnumWorkLedgerQueryKind.ROWS,
-            since=now - timedelta(days=policy.ledger_lookback_days),
+            since=now - timedelta(hours=policy.projection_lookback_hours),
             until=now,
             kinds=settings.required_kinds,
             page_size=settings.page_size,
@@ -103,7 +103,7 @@ class ProjectionLedgerReader(ProtocolLedgerReader):
                 # Only CLAIM, TERMINAL and RELEASE rows are read, so no heartbeat of any
                 # other kind is known: every open claim inside the window counts as live.
                 return fold_ledger_lines(
-                    lines, now, quiet_hours=policy.ledger_lookback_days * 24.0
+                    lines, now, quiet_hours=policy.projection_lookback_hours
                 )
             request = request.model_copy(
                 update={"cursor": result.next_cursor, "correlation_id": uuid.uuid4()}

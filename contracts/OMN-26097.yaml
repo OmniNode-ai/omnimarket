@@ -6,6 +6,8 @@ ticket_id: OMN-26097
 title: The disk watermark scan skips an entry that vanishes mid-scan and ends inside the unit's start timeout; node_temp_retention_effect ages out pytest run folders and ends a slow pass inside its start timeout
 summary: 'The onex-disk-watermark user unit on h201 failed 93 of 620 runs from 2026-11-20T00:00-05:00 to 2026-11-23: 83 ended by the 600 s start timeout and 10 by exit 3, each a FileNotFoundError on a uv-cache archive-v0 entry or a worktree that another lane removed while the scan walked it (the owner read of a vanished entry raised). A class scan now skips an entry that is gone and counts it in the reading''s scan_skipped result, never raising. The class scan walked every file of the 149 GB uv cache each run (median unit run 527 s of the 600 s timeout), so it now takes a budget (scan_budget_percent of timeout_start_seconds, declared in the contract) and keeps the walk of each uv-cache entry, which is content addressed and written once, keyed by inode and change time, so a later run walks only what is new and a scan that spends its budget reads as an unread class with the reason and exits 0. A docker command that fails or times out was run again by each of the classes that read its output (docker system df feeds three, and it timed out at 60 s in the first run read after install), so its failure is now kept and run once per reading. The temp-directory retention node removed entries directly under /tmp, but pytest keeps its run folders under /tmp/pytest-of-<user>, a folder that changes whenever a run starts, so an old pytest-N folder inside it was never reached (h051 read 2026-11-19T21:33Z: 25 of 34 folders older than 12 hours, 3.9 GiB, root disk 87 percent used). The contract now lets an overlay declare a root named pytest-of-<user>, the node overlay declares it on h051, h053, h201 and h202, and a pass takes a time budget so a host whose disk cannot finish a scan inside the unit start timeout (h053: every run since 2026-11-19T19:47Z ended by the 900 s timeout) ends with a partial pass and exit 0.'
 is_seam_ticket: false
+delivers:
+- AC10
 interface_change: false
 interfaces_touched: []
 requirements:
@@ -34,6 +36,16 @@ requirements:
   acceptance:
   - id: AC8
     statement: 'AC8: the host retention units declare ONEX_RETENTION_ARCHIVE_ROOT as an optional input, an install refuses a root that is not a directory, and a lane_results pass whose first age class spends its share still removes from the last age class -- falsifier: uv run pytest tests/nodes/node_host_installer_registry_units/test_host_retention_archive_root_input.py tests/nodes/node_host_retention_effect/test_host_retention_age_class_budget_share.py -q --no-cov'
+- id: req-omn26097-timer-calendar
+  statement: The first run of a run_at_load false systemd registry timer is a calendar slot with Persistent=true, so a daemon-reload does not move it.
+  acceptance:
+  - id: AC9
+    statement: 'AC9: every run_at_load false systemd registry timer renders an OnCalendar slot with Persistent=true that systemd-analyze calendar accepts and no OnActiveSec first-run line, and an interval that does not divide a day is refused -- falsifier: uv run pytest tests/nodes/node_host_installer_registry_units/test_run_at_load_false_calendar_omn26097.py -q --no-cov; the tests fail at the merge base'
+- id: req-omn26097-dead-cleanup-units
+  statement: A dead cleanup unit (stale Condition drop-in, missing ExecStart path, three failed runs, activation past its timeout) is named on the disk watermark status line and pages with exit 2.
+  acceptance:
+  - id: AC10
+    statement: 'AC10: a fixture of the four dead cleanup-unit states classifies each as dead and a healthy unit as not, and the disk watermark names every dead unit and exits 2 with PAGE-CLEANUP-UNITS -- falsifier: uv run --frozen pytest tests/nodes/node_cleanup_unit_liveness_effect tests/nodes/node_lab_disk_watermark_effect/test_dead_cleanup_units_omn26097.py -q --no-cov -n 0 -p no:randomly; the tests fail at the merge base with ModuleNotFoundError'
 evidence_requirements:
 - kind: tests
   description: The pytest temp root and pass budget tests pass at the pushed head.
@@ -104,4 +116,21 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_host_installer_registry_units/test_host_retention_archive_root_input.py tests/nodes/node_host_retention_effect/test_host_retention_age_class_budget_share.py -q -p no:randomly --no-cov
+    cwd: .
+- id: dod-omn26097-dead-cleanup-units-named
+  description: 'A fixture of the four dead cleanup-unit states (a Condition drop-in older than 48 hours, a missing ExecStart path, three failed runs, an activation past its timeout) is classified dead each way and a healthy unit is not; the disk watermark names every dead unit on its status line and exits 2 with PAGE-CLEANUP-UNITS naming it.'
+  source: manual
+  binds_ac:
+  - AC10
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_cleanup_unit_liveness_effect tests/nodes/node_lab_disk_watermark_effect/test_dead_cleanup_units_omn26097.py -q --no-cov -n 0 -p no:randomly
+- id: dod-omn26097-timer-calendar
+  description: 'AC9: every run_at_load false systemd registry timer renders an OnCalendar slot with Persistent=true that systemd-analyze calendar accepts, with no OnActiveSec first-run line, and an interval that does not divide a day is refused.'
+  source: manual
+  binds_ac:
+  - AC9
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_host_installer_registry_units/test_run_at_load_false_calendar_omn26097.py -q -p no:randomly --no-cov
     cwd: .
