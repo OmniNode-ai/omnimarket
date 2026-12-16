@@ -20,25 +20,28 @@ description: >
 handler:
   module: omnimarket.nodes.node_cloud_run_local_record_effect.handlers.handler_cloud_run_local_record
   class: HandlerCloudRunLocalRecord
-  input_model: omnimarket.cloud.model_cloud_delegation.ModelCloudDelegationReceipt
+  input_model: omnimarket.nodes.node_cloud_run_local_record_effect.models.model_cloud_run_record.ModelCloudRunRecordRequest
+  output_model: omnimarket.nodes.node_cloud_run_local_record_effect.models.model_cloud_run_record.ModelCloudRunRecordResult
 
 handler_routing:
   routing_strategy: operation_match
   default_handler: omnimarket.nodes.node_cloud_run_local_record_effect.handlers.handler_cloud_run_local_record:HandlerCloudRunLocalRecord
   handlers:
     - operation: record_cloud_run
+      input_model: omnimarket.nodes.node_cloud_run_local_record_effect.models.model_cloud_run_record.ModelCloudRunRecordRequest
+      output_model: omnimarket.nodes.node_cloud_run_local_record_effect.models.model_cloud_run_record.ModelCloudRunRecordResult
       handler:
         name: HandlerCloudRunLocalRecord
         module: omnimarket.nodes.node_cloud_run_local_record_effect.handlers.handler_cloud_run_local_record
 
 input_model:
-  name: ModelCloudDelegationReceipt
-  module: omnimarket.cloud.model_cloud_delegation
-  description: The receipt the gateway served, already verified against the submission.
+  name: ModelCloudRunRecordRequest
+  module: omnimarket.nodes.node_cloud_run_local_record_effect.models.model_cloud_run_record
+  description: The receipt the gateway served, already verified against the submission, with the task type and endpoint of the command that fetched it.
 output_model:
-  name: bool
-  module: builtins
-  description: True when a row was written, False when the run was already stored.
+  name: ModelCloudRunRecordResult
+  module: omnimarket.nodes.node_cloud_run_local_record_effect.models.model_cloud_run_record
+  description: Whether a row was written (False when the run was already stored or could not be written).
 
 event_bus:
   subscribe_topics: []

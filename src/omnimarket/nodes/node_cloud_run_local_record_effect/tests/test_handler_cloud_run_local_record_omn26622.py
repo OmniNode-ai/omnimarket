@@ -23,6 +23,9 @@ from omnimarket.nodes.node_cloud_run_local_record_effect.container.container_clo
 from omnimarket.nodes.node_cloud_run_local_record_effect.handlers.handler_cloud_run_local_record import (
     CloudRunNotRecordableError,
 )
+from omnimarket.nodes.node_cloud_run_local_record_effect.models.model_cloud_run_record import (
+    ModelCloudRunRecordRequest,
+)
 from omnimarket.projection.sqlite_database import SqliteDatabaseAdapter
 from tests.unit.cli.test_cli_cloud import _receipt
 
@@ -76,3 +79,14 @@ def test_a_receipt_that_cannot_be_written_never_reaches_the_projection(
             db=_db(tmp_path),
         )
     assert projection.events == []
+
+
+def test_the_runtime_entry_records_the_receipt_and_says_so() -> None:
+    """The contract's handler must expose handle(): without it every dispatch raises."""
+    projection = _Projection()
+    result = build_handler(projection).handle(
+        ModelCloudRunRecordRequest(receipt=_with_split(), endpoint_url="u")
+    )
+    assert result.recorded is True
+    assert len(projection.events) == 1
+    assert projection.events[0]["task_type"] == "unknown"

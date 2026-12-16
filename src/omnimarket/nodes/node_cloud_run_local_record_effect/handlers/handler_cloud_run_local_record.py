@@ -36,6 +36,10 @@ from omnimarket.local_deployment.tenant_identity import (
 from omnimarket.models.model_tenant_routing_overlay_backend import (
     TENANT_OVERLAY_TIER_NAME,
 )
+from omnimarket.nodes.node_cloud_run_local_record_effect.models.model_cloud_run_record import (
+    ModelCloudRunRecordRequest,
+    ModelCloudRunRecordResult,
+)
 from omnimarket.nodes.node_cloud_run_local_record_effect.protocols.protocol_cloud_run_projection import (
     ProtocolCloudRunProjection,
 )
@@ -68,6 +72,14 @@ class HandlerCloudRunLocalRecord:
 
     def __init__(self, container: ModelONEXContainer) -> None:
         self._container = container
+
+    def handle(self, request: ModelCloudRunRecordRequest) -> ModelCloudRunRecordResult:
+        """The runtime's entry: record the receipt in this install's own local store."""
+        return ModelCloudRunRecordResult(
+            recorded=self.record_on_local_dashboard(
+                None, request.receipt, request.task_type, request.endpoint_url
+            )
+        )
 
     def record(
         self,
@@ -141,7 +153,7 @@ class HandlerCloudRunLocalRecord:
         receipt: ModelCloudDelegationReceipt,
         task_type: str | None,
         endpoint_url: str,
-    ) -> None:
+    ) -> bool:
         """Add the run to the local ``onex dashboard`` Runs page (OMN-26622 AC2).
 
         The run has already succeeded and its files are saved, so a local store that
@@ -158,8 +170,8 @@ class HandlerCloudRunLocalRecord:
             else:
                 db = resolve_local_delegation_evidence_db()
             if not isinstance(db, SqliteDatabaseAdapter):
-                return
-            self.record(
+                return False
+            return self.record(
                 receipt,
                 task_type=task_type or UNKNOWN_TASK_TYPE,
                 endpoint_url=endpoint_url,
@@ -167,9 +179,11 @@ class HandlerCloudRunLocalRecord:
             )
         except CloudRunNotRecordableError as exc:
             click.echo(f"    note: not added to the local dashboard: {exc}", err=True)
+            return False
         except Exception as exc:  # the run itself succeeded; say so and go on
             click.echo(
                 f"    note: not added to the local dashboard ({type(exc).__name__}); "
                 f"onex cloud receipt {receipt.workflow_id} adds it later",
                 err=True,
             )
+        return False
