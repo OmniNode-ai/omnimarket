@@ -30,6 +30,7 @@ _OPERATIONS = {
     "effects_held",
     "broker_listener",
     "dev_tag_heartbeat",
+    "dev_image_stale",
     "delegation_chain_canary",
     "work_ledger_projection_stale",
     "lane_drift",
@@ -39,6 +40,7 @@ _OPERATIONS = {
     "stale_indeterminate",
     "alarm_digest",
     "container_restarts",
+    "hygiene_last_run_stale",
 }
 _BOOT_INJECTABLE = {"event_bus", "container", "ownership_query"}
 

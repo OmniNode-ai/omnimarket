@@ -149,6 +149,34 @@ def test_lab_fill_settable_integration_rows_model_refuses_what_is_not_declared()
             ModelLabFillSettingsOverlay.model_validate(bad)
 
 
+def test_lab_fill_settable_integration_rows_topic_is_the_rows_topic() -> None:
+    """The store accepts only the rows topic: the floor-integration topic carries {as_of, origin, readings}, not rows."""
+    from omnimarket.models.overlay_documents.model_lab_fill_work_sources_settings_overlay import (
+        ModelLabFillSettingsOverlay,
+    )
+
+    wrong = "onex.snapshot.projection.floor-integration.v1"  # onex-topic-allow: the refused wrong topic
+    with pytest.raises(ValidationError, match="floor-integration-rows"):
+        ModelLabFillSettingsOverlay.model_validate(
+            {
+                "work_sources": {
+                    "integration_rows": {**ROWS_SETTING, "topic": wrong},
+                    "integration_ledger": None,
+                }
+            }
+        )
+    parsed = ModelLabFillSettingsOverlay.model_validate(
+        {
+            "work_sources": {
+                "integration_rows": {**ROWS_SETTING, "topic": TOPIC},
+                "integration_ledger": None,
+            }
+        }
+    )
+    assert parsed.work_sources.integration_rows is not None
+    assert parsed.work_sources.integration_rows.topic == TOPIC
+
+
 def test_lab_fill_settable_integration_rows_set_outside_the_list_is_refused() -> None:
     declared = {r["key"] for r in _rows()}
     assert "work_sources.pr_watcher" not in declared

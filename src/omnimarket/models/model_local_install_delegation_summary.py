@@ -134,12 +134,24 @@ DELEGATION_VIEW_REPLACE_STEPS: tuple[tuple[str, tuple[str, str], str], ...] = (
         ),
         "created the delegation-quality weekly view",
     ),
+    (
+        "omn26690_delegation_quality_weekly_ended_with_claude",
+        (
+            "projection_delegation_quality_weekly",
+            "sqlite/delegation_quality_weekly_view_v2.sql",
+        ),
+        "served the third weekly figure, the runs that ended with Claude",
+    ),
 )
 
 # OMN-26623: the weekly delegation-quality view reads these delegation_events columns,
 # so its store step waits until a store has them all
 # (a legacy store opens as before).
 DELEGATION_QUALITY_WEEKLY_STEP = "omn26623_delegation_quality_weekly_view"
+# OMN-26690: the v2 view also reads terminal_failure_cause, so its step waits for that column too.
+DELEGATION_QUALITY_WEEKLY_V2_STEP = (
+    "omn26690_delegation_quality_weekly_ended_with_claude"
+)
 DELEGATION_QUALITY_WEEKLY_COLUMNS = frozenset(
     {
         "attempt_history",
@@ -150,6 +162,9 @@ DELEGATION_QUALITY_WEEKLY_COLUMNS = frozenset(
         "task_type",
     }
 )
+DELEGATION_QUALITY_WEEKLY_V2_COLUMNS = DELEGATION_QUALITY_WEEKLY_COLUMNS | {
+    "terminal_failure_cause"
+}
 
 
 def view_replace_steps(
@@ -164,5 +179,9 @@ def view_replace_steps(
         if step == DELEGATION_QUALITY_WEEKLY_STEP:
             columns = existing_columns(conn, "delegation_events")
             if not DELEGATION_QUALITY_WEEKLY_COLUMNS.issubset(columns):
+                continue
+        if step == DELEGATION_QUALITY_WEEKLY_V2_STEP:
+            columns = existing_columns(conn, "delegation_events")
+            if not DELEGATION_QUALITY_WEEKLY_V2_COLUMNS.issubset(columns):
                 continue
         yield step, relation, done

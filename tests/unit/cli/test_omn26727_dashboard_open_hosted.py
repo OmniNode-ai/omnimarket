@@ -154,6 +154,7 @@ _STAGE = "https://stage.example.test"
 
 @pytest.fixture
 def person(opened: list[str], monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("ONEX_ENV", "dev")  # signed in on DEV: `onex --dev`
     from datetime import UTC, datetime, timedelta
 
     from pydantic import SecretStr

@@ -36,6 +36,7 @@ from omnimarket.nodes.node_pr_duplicate_snapshot_effect.handlers import (
 from omnimarket.nodes.node_pr_duplicate_snapshot_effect.handlers.ledger_claims_read import (
     load_ledger_read_config,
 )
+from tests.helpers.fake_ledger_rows import render_open_claims
 from tests.unit.handlers.scm.test_scm_duplicate_guard import (
     CAUSE,
     CREATE_ARGS,
@@ -89,7 +90,7 @@ class ReplayedReader:
 
     def __init__(self, recorded: dict[str, Any], stdout: Sequence[str] = ()) -> None:
         self.recorded = recorded
-        self.stdout = "\n".join(stdout)
+        self.stdout = "\n".join(render_open_claims(stdout))
         self.argvs: list[list[str]] = []
         self.timeouts: list[object] = []
 
@@ -165,31 +166,15 @@ def test_the_guard_reads_its_claims_through_the_reader_node_and_never_the_ledger
     answer = json.loads(result.stdout)
     assert answer["adopt_lane"] == "cause-core-0010"
     assert_no_ledger_file_opened(opened_files)
-    declared = load_ledger_read_config()
     head = [INTERPRETER, "-m", READER_MODULE, "--reader", snapshot_module.LEDGER_READER]
-    claim_kinds = [word for kind in declared.claim_kinds for word in ("--kind", kind)]
-    lanes = [
-        word
-        for lane in sorted({"cause-core-0010", LANE})
-        for word in ("--row-lane", lane)
-    ]
     assert replay.argvs == [
         [
             *head,
             "--query",
-            "rows",
-            "--window-hours",
-            str(declared.heartbeat_window_hours),
-        ],
-        [
-            *head,
-            "--query",
-            "rows",
+            "open-claims",
             "--window-hours",
             str(snapshot_module.LEDGER_WINDOW_HOURS),
-            *claim_kinds,
-            *lanes,
-        ],
+        ]
     ]
     assert snapshot_module.LEDGER_READER == "pr-duplicate-guard-claims"
 
@@ -308,4 +293,4 @@ def test_the_guard_waits_for_the_reader_as_long_as_a_loaded_host_needed(
     declared = load_ledger_read_config()
     assert loaded["elapsed_s"] > 120
     assert declared.primary_timeout_s > 120
-    assert replay.timeouts == [declared.primary_timeout_s] * 2
+    assert replay.timeouts == [declared.primary_timeout_s]
