@@ -39,6 +39,10 @@ ASSEMBLE_TIMEOUT_S = 120
 # The window of ledger rows the brief's inbox, holds and rulings readers see: a day, as the alarm's own tick reads.
 LEDGER_WINDOW_HOURS = 24
 SNAPSHOT_SUFFIX = ".ledger-window.md"
+# ``lane_brief.py check`` queues for one of two check slots for up to 900 s before it runs; its own bound is that wait
+# plus a margin, where the other assembly steps keep ASSEMBLE_TIMEOUT_S (OMN-23280).
+CHECK_QUEUE_WAIT_S = 900
+CHECK_TIMEOUT_S = CHECK_QUEUE_WAIT_S + 60
 _REFUSED = re.compile(r"^REFUSED (.+)$", re.MULTILINE)
 _REASON_CUT = 600
 
@@ -47,19 +51,22 @@ def _tail(text: str) -> str:
     return " ".join(text.split())[-_REASON_CUT:]
 
 
-def _run(argv: list[str], env: Mapping[str, str]) -> tuple[int, str, str]:
+def _run(
+    argv: list[str], env: Mapping[str, str], timeout_s: int | None = None
+) -> tuple[int, str, str]:
+    bound = ASSEMBLE_TIMEOUT_S if timeout_s is None else timeout_s
     try:
         done = subprocess.run(
             argv,
             capture_output=True,
             text=True,
             check=False,
-            timeout=ASSEMBLE_TIMEOUT_S,
+            timeout=bound,
             stdin=subprocess.DEVNULL,
             env=dict(env),
         )
     except subprocess.TimeoutExpired:
-        return -2, "", f"timed out after {ASSEMBLE_TIMEOUT_S} s"
+        return -2, "", f"timed out after {bound} s"
     except OSError as exc:
         return -1, "", str(exc)
     return done.returncode, done.stdout, done.stderr
@@ -194,6 +201,7 @@ def prepare_job_brief(
             run_env.get("LANE_BRIEF_CHECK_WHERE", "lab"),
         ],
         run_env,
+        CHECK_TIMEOUT_S,
     )
     if rc == 0:
         return None

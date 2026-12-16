@@ -1,0 +1,27 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_cleanup_unit_liveness_effect
+version: 1.0.0
+description: Name every cleanup systemd unit that is dead.
+pack: pr_lifecycle
+node_role: effect
+display_name: Cleanup Unit Liveness Effect
+omnibase_core_compat: '>=0.39.0,<1.0.0'
+entry_points:
+  onex.nodes:
+    node_cleanup_unit_liveness_effect: omnimarket.nodes.node_cleanup_unit_liveness_effect
+capabilities:
+  standalone: true
+  full_runtime: false
+  requires_network: false
+  requires_repo: false
+  requires_secrets: false
+  requires_docker: false
+  side_effect_class: subprocess
+dependencies: []
+authors:
+- OmniNode Platform Team
+license: MIT
+tags:
+- effect
+- cleanup-unit-liveness

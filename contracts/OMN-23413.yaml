@@ -808,3 +808,18 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest -q tests/unit/handlers/test_delegation_hook_switch_omn23413.py
     cwd: .
+- id: dod-omn23413-ac6-source-checkout-mod
+  description: A source checkout supplies the native delegation mod from src/index.ts, a bundled mod is never
+    replaced by it, and an installed or cached tree is read literally, so a src/index.ts above it never stands in
+    for a missing installed mod and a link that leaves the checkout is not supplied (omnimarket#7959).
+  source: manual
+  binds_ac:
+  - AC6
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest -q --no-cov -n 0 -p no:randomly tests/unit/nodes/node_onex_setup_effect/test_setup_legacy_hooks.py::test_a_source_checkout_supplies_the_mod_from_src_index_ts
+      tests/unit/nodes/node_onex_setup_effect/test_setup_legacy_hooks.py::test_a_bundled_mod_is_never_replaced_by_the_source_file
+      tests/unit/nodes/node_onex_setup_effect/test_setup_legacy_hooks.py::test_an_installed_tree_is_read_literally_never_from_a_source_file
+      tests/unit/nodes/node_onex_setup_effect/test_setup_legacy_hooks.py::test_the_recorded_install_does_not_count_a_source_file_as_the_installed_mod
+      tests/unit/nodes/node_onex_setup_effect/test_setup_legacy_hooks.py::test_a_source_file_that_points_outside_the_checkout_is_not_supplied
+    cwd: .

@@ -33,7 +33,11 @@ from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from omnimarket.nodes.node_hook_delegate_effect.handlers.cloud_route import (
+    cloud_first,
+)
 from omnimarket.nodes.node_hook_delegate_effect.handlers.handler_hook_delegate import (
+    CLI_PROTOCOL,
     HandlerHookDelegate,
     read_switches,
 )
@@ -113,7 +117,12 @@ _HISTORY_INTRO = (
 
 
 def answer_output(
-    answer: str, model: str, run_id: str, correlation_id: str = ""
+    answer: str,
+    model: str,
+    run_id: str,
+    correlation_id: str = "",
+    where: str = "",
+    note: str = "",
 ) -> str:
     """The delegated answer as non-blocking context that Claude replies with.
 
@@ -126,9 +135,13 @@ def answer_output(
     who answered, and the /workflow? fragment is left out because no page serves
     it (OMN-26688).
     """
+    # OMN-27629 C8: a cloud answer names its environment; C1/C3/C5: a prompt
+    # that ran here because Cloud could not says why on its own line.
+    who = f"in the cloud ({where}) with {model}" if where else f"with {model}"
     text = (
-        f"Answered by onex with {model}.\n"
+        f"Answered by onex {who}.\n"
         "\n"
+        + (f"{note}\n\n" if note else "")
         + answer.strip("\n")
         + "\n\n"
         + f"Details: run {run_id}"
@@ -145,6 +158,19 @@ def answer_output(
         "lines, and nothing else: no tool calls, no preface, no comment of your "
         "own.\n"
         f"<delegated-answer>\n{text}\n</delegated-answer>"
+    )
+
+
+def notice_output(line: str) -> str:
+    """One plain line instead of an answer (OMN-27629 C4): the cloud took the
+    prompt and did not answer it in time, so it is not run again here."""
+    return context_output(
+        "ONEX delegation did not answer the user's prompt. Reply with exactly the "
+        "text between the markers, and nothing else: no tool calls, no preface, "
+        "no comment of your own.\n"
+        f"<delegated-answer>\n{line}\n"
+        f"To ask Claude instead, start your prompt with {SKIP_PREFIX}.\n"
+        "</delegated-answer>"
     )
 
 
@@ -176,6 +202,7 @@ class HandlerPromptDelegate:
         sensitive: Callable[[str], bool] | None = None,
     ) -> None:
         self._delegate = HandlerHookDelegate(container)
+        self._container = container
         #: Accepted from callers built before Amendment 18 and no longer used:
         #: it checked the recent conversation, and none is sent now.
         del sensitive
@@ -249,6 +276,41 @@ class HandlerPromptDelegate:
         if decided.outcome is not None:
             return self._pass(request.session_id, decided.outcome, rule=decided.rule)
         rule = decided.rule
+        note = ""
+        # OMN-27629 (YES OMN27629-CLAUDE-CLOUD): Cloud saved on sends the prompt
+        # to onex cloud; None when it is off, and nothing below changes (C9).
+        cloud = cloud_first(
+            self._container.get_service(CLI_PROTOCOL),
+            request.prompt,
+            request.intent,
+            self._hook_request(request).timeout_seconds,
+        )
+        if cloud is not None:
+            if cloud.answer:
+                self._record(
+                    request.session_id,
+                    request.prompt,
+                    cloud.answer,
+                    cloud.model,
+                    cloud.run_id,
+                )
+                return ModelPromptDelegateResult(
+                    outcome=EnumPromptDelegateOutcome.ANSWERED,
+                    rule=rule,
+                    model=cloud.model,
+                    run_id=cloud.run_id,
+                    hook_output=answer_output(
+                        cloud.answer, cloud.model, cloud.run_id, where=cloud.where
+                    ),
+                )
+            if not cloud.run_here:  # C4: the cloud took it; never paid twice
+                return ModelPromptDelegateResult(
+                    outcome=EnumPromptDelegateOutcome.NOT_ANSWERED,
+                    rule=rule,
+                    detail="cloud",
+                    hook_output=notice_output(cloud.line),
+                )
+            note = cloud.line
         result = self._delegate.delegate(self._hook_request(request))
         refused = result.outcome is not EnumHookDelegateOutcome.DECLINED and (
             result.answered and bool(_CANNOT.match(result.answer))
@@ -293,7 +355,11 @@ class HandlerPromptDelegate:
             run_id=result.run_id,
             correlation_id=result.correlation_id,
             hook_output=answer_output(
-                result.answer, result.model, result.run_id, result.correlation_id
+                result.answer,
+                result.model,
+                result.run_id,
+                result.correlation_id,
+                note=note,
             ),
         )
 
