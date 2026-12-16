@@ -42,6 +42,7 @@ from omnimarket.handlers.rules_unit_roots import (
     UnitRootPinnedError,
     UnitRootRefusedError,
     pinned_plugin_cache_version,
+    under_branch_installs,
     under_worktrees,
 )
 from omnimarket.handlers.venv_build_aside import fingerprint, refresh_aside
@@ -527,7 +528,7 @@ class HandlerRegistryUnits:
                 f"project_path {request.project_path!r} is not an absolute path"
             )
         # OMN-26549: a unit that runs a worktree dies when the worktree is removed (uv exits 2 on every fire).
-        if under_worktrees(str(project)):
+        if under_worktrees(str(project)) or under_branch_installs(str(project)):
             raise UnitRootRefusedError(request.unit, [str(project)])
         # A lane's tree outside omni_worktrees (a remote lane's run directory) is removed the same way: the
         # silent-failure alarm unit on a lab host died on 2026-11-16 from one, so git is asked, not the path.

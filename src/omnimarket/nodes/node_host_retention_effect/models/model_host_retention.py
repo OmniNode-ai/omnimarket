@@ -568,6 +568,7 @@ class ModelRetentionKept(_Frozen):
         "receipt_not_final",
         "not_archivable",
         "archive_unavailable",
+        "scan_budget",
         "pending_sync",
         "excluded",
         "verify_failed",

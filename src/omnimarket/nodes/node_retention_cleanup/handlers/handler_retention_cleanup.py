@@ -180,6 +180,15 @@ _SCHEDULE_CACHE_MAX = 8
 _schedule_cache: dict[tuple[Path, str], RetentionSchedule] = {}
 
 
+def terminal_event_topic(contract_path: Path = _CONTRACT_PATH) -> str:
+    """The topic the contract declares as the node's terminal event (an errored run's alarm rides on it)."""
+    raw = yaml.safe_load(contract_path.read_text()) or {}
+    topic = raw.get("terminal_event")
+    if not isinstance(topic, str) or not topic.strip():
+        raise ValueError("the contract declares no terminal event")
+    return topic
+
+
 def contract_schedule(contract_path: Path = _CONTRACT_PATH) -> RetentionSchedule:
     """Return the contract's schedule, parsing an unchanged file once.
 

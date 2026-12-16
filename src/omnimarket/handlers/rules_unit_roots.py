@@ -25,6 +25,9 @@ from omnimarket.models.model_skipped_unit import ModelSkippedUnit
 
 #: The directory name every lane worktree sits under.
 WORKTREE_SEGMENT = "omni_worktrees"
+# A per-ticket checkout the branch install makes under the host's state folder: it goes when its ticket merges, as a worktree does
+# (a host retention unit ran from one after its ticket merged and failed on every fire).
+BRANCH_INSTALL_SEGMENT = "branch-installs"
 
 #: Unit settings whose value names a path the unit runs from or reads at run time.
 PATH_SETTINGS: frozenset[str] = frozenset(
@@ -70,7 +73,7 @@ class UnitRootRefusedError(ValueError):
         self.unit = unit
         self.paths = tuple(sorted(set(paths)))
         super().__init__(
-            f"{unit} runs from {WORKTREE_SEGMENT}, which the worktree reconcile removes: "
+            f"{unit} runs from {WORKTREE_SEGMENT} or {BRANCH_INSTALL_SEGMENT}, which are removed when their lane ends: "
             + ", ".join(self.paths)
         )
 
@@ -213,6 +216,11 @@ def environment_file_paths(text: str) -> frozenset[str]:
             if len(path) > 1:
                 found.add(path.rstrip("/"))
     return frozenset(found)
+
+
+def under_branch_installs(path: str) -> bool:
+    """True when the path has a ``branch-installs`` directory segment."""
+    return BRANCH_INSTALL_SEGMENT in PurePosixPath(path).parts
 
 
 def under_worktrees(path: str) -> bool:

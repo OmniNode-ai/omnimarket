@@ -55,6 +55,29 @@ class _Pass:
             return limit
         return max(0.001, min(limit, self.deadline - self.clock()))
 
+    def entry_spent(self, seconds: float) -> Callable[[], bool]:
+        """A check that turns true when ``seconds`` have passed or the class budget is spent; never true with no budget set.
+
+        It reads the clock once per 64 asks, the first read starting the entry's ``seconds``, so a small tree never reads it.
+        """
+        if self.clock is None or self.deadline is None:
+            return lambda: False
+        clock, deadline = self.clock, self.deadline
+        asked = 0
+        limit: list[float] = []
+
+        def spent() -> bool:
+            nonlocal asked
+            asked += 1
+            if asked % 64 != 0:
+                return False
+            now = clock()
+            if not limit:
+                limit.append(min(deadline, now + seconds))
+            return now >= limit[0]
+
+        return spent
+
     def keep(self, class_name: str, path: str, reason: str) -> None:
         self.kept.append(
             ModelRetentionKept(class_name=class_name, path=path, reason=reason)
@@ -81,7 +104,8 @@ class _Pass:
         self.uv_failed = self.uv_failed or class_name == "uv_cache"
         where = str(exc.filename) if exc.filename else path
         code = exc.errno
-        self.errors.append(f"{where}: {type(exc).__name__}")
+        # The cause rides with the path: a bare type name hid why `uv cache size` failed on a pool host.
+        self.errors.append(f"{where}: {describe_error(exc)}")
         self.error_details.append(
             ModelRetentionError(
                 class_name=class_name,

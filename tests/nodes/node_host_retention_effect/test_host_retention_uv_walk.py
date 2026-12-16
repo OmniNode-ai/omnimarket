@@ -82,9 +82,9 @@ def test_an_error_line_names_the_exception_message(tmp_path: Path) -> None:
 
     result = _run_uv(tmp_path, _uv_cache(path, cap_gib=30.0), ports=ports)
 
-    assert any(e.endswith("uv-cache/archive-v0: OSError") for e in result.errors), (
-        result.errors
-    )
+    assert any(
+        e.endswith("uv-cache/archive-v0: OSError: scan refused") for e in result.errors
+    ), result.errors
     assert result.error_details[0].path.endswith("uv-cache/archive-v0")
 
 

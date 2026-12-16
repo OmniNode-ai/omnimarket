@@ -70,6 +70,7 @@ from omnimarket.nodes.node_retention_cleanup.handlers.handler_file_retention imp
 )
 from omnimarket.nodes.node_temp_retention_effect.handlers.handler_temp_retention import (
     ProcessReferences,
+    ScanBudgetSpentError,
     _held_names,
     _remove,
     _scan,
@@ -328,6 +329,9 @@ def validate_declarations(
 
 _GIB = 2**30
 _DAY = 86400
+# The most one entry's tree walk may take: one huge or slow tree is kept and named, and the class goes on to the entries
+# after it (a recorded 502 s walk of one lane run root spent the class budget and removed 0 entries).
+_ENTRY_SCAN_SECONDS = 60.0
 
 
 def _held_by_mount(entry: Path, sources: set[str]) -> bool:
@@ -454,7 +458,19 @@ def _age_class(
                     age, entry.name, states or {}, receipts, now
                 )
             if reason is None:
-                scan = _scan(entry, device, cutoff)
+                try:
+                    scan = _scan(
+                        entry,
+                        device,
+                        cutoff,
+                        spent=out.entry_spent(_ENTRY_SCAN_SECONDS),
+                    )
+                except ScanBudgetSpentError:
+                    out.keep(age.name, path, "scan_budget")
+                    out.errors.append(
+                        f"{path}: scan did not finish in {_ENTRY_SCAN_SECONDS:.0f} s; entry kept"
+                    )
+                    continue
                 if scan.special:
                     reason = "special_file"
                 elif scan.newest >= cutoff:
@@ -478,7 +494,14 @@ def _age_class(
                 if not dry_run:
                     out.keep(age.name, path, "archive_unavailable")
                     unarchived_count += 1
-                    unarchived_bytes += tree_bytes(entry)
+                    try:
+                        unarchived_bytes += tree_bytes(
+                            entry, out.entry_spent(_ENTRY_SCAN_SECONDS)
+                        )
+                    except ScanBudgetSpentError:
+                        out.errors.append(
+                            f"{path}: size read did not finish in {_ENTRY_SCAN_SECONDS:.0f} s"
+                        )
                     continue
             else:
                 suffix = ".tar.gz" if entry.is_dir() else ".gz"
@@ -486,7 +509,14 @@ def _age_class(
                     "%Y%m%dT%H%M%SZ"
                 )
                 dest = archive_root / host / age.name / f"{entry.name}.{stamp}{suffix}"
-        size = tree_bytes(entry)
+        try:
+            size = tree_bytes(entry, out.entry_spent(_ENTRY_SCAN_SECONDS))
+        except ScanBudgetSpentError:
+            out.keep(age.name, path, "scan_budget")
+            out.errors.append(
+                f"{path}: size read did not finish in {_ENTRY_SCAN_SECONDS:.0f} s; entry kept"
+            )
+            continue
         out.propose(
             ModelRetentionItem(
                 class_name=age.name,
