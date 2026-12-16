@@ -160,6 +160,25 @@ class DevImageSourceUnreadableError(Exception):
         self.detail = detail
 
 
+class HygieneSourceUnreadableError(Exception):
+    """A host's hygiene evidence could not be read; ``host`` names the host, ``detail`` the cause."""
+
+    def __init__(self, host: str, detail: str) -> None:
+        super().__init__(f"{host}: {detail}")
+        self.host = host
+        self.detail = detail
+
+
+class ProtocolHygieneLastRunSource(Protocol):
+    def read(self, host: str) -> tuple[bool, int, int]:
+        """Read one host's evidence file mtime and the host clock; returns (missing, mtime, host_now).
+
+        When *missing* is True the evidence file does not exist and mtime is 0.
+        Raises HygieneSourceUnreadableError when the host cannot be reached.
+        """
+        ...
+
+
 class ProtocolDevImageSource(Protocol):
     def read(self) -> ModelDevImageReadings:
         """The running workloads, the registry tags and the newest merge time; raises DevImageSourceUnreadableError."""
@@ -299,6 +318,7 @@ __all__ = [
     "GroupNeverCommittedError",
     "GroupUnreadableError",
     "HeartbeatUnreadableError",
+    "HygieneSourceUnreadableError",
     "LaneDispatchError",
     "LedgerUnreadableError",
     "ListenerRefusedError",
@@ -319,6 +339,7 @@ __all__ = [
     "ProtocolGrowthStreakStore",
     "ProtocolHeartbeatSource",
     "ProtocolHeldStateStore",
+    "ProtocolHygieneLastRunSource",
     "ProtocolLabPassReceiptSource",
     "ProtocolLaneDispatcher",
     "ProtocolLedgerNewestReader",

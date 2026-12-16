@@ -59,6 +59,9 @@ from omnimarket.nodes.node_host_installer_registry_units.handlers.node_schedule_
 from omnimarket.nodes.node_host_installer_registry_units.handlers.serve_front_unit import (
     run_serve_fronts,
 )
+from omnimarket.nodes.node_host_installer_registry_units.handlers.watcher_state_sync_unit import (
+    run_state_sync,
+)
 from omnimarket.nodes.node_host_installer_registry_units.models.model_registry_units import (
     ModelCopiedUnitPayload,
     ModelRegistryUnitsRequest,
@@ -379,6 +382,10 @@ class HandlerRegistryUnits:
                     )
                 if unit.get("kind") == "tailnet_serve_fronts":
                     return run_serve_fronts(
+                        request, unit, run=lambda command: self.run(list(command))
+                    )
+                if unit.get("kind") == "watcher_state_sync":
+                    return run_state_sync(
                         request, unit, run=lambda command: self.run(list(command))
                     )
                 if unit.get("kind") == "node_schedule":

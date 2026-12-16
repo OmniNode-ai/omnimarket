@@ -335,6 +335,34 @@ def test_load_and_read_count_both_sides_and_a_plan_without_settings_is_refused(
     assert "placement-settings" in capsys.readouterr().err
 
 
+def test_a_load_with_no_umbrella_tickets_anywhere_exits_69(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Env, store and file all missing: the intake cannot read the umbrella set, so the step ends 69 (OMN-26962)."""
+    from omnimarket.handlers.node_overlay_reader import NodeOverlayError
+    from omnimarket.nodes.node_umbrella_ticket_compute.handlers import (
+        handler_umbrella_ticket as umbrella,
+    )
+
+    source = tmp_path / "queue.tsv"
+    source.write_text(LOADABLE, encoding="utf-8")
+    root = ["--registry-root", str(tmp_path)]
+    monkeypatch.delenv("ONEX_UMBRELLA_TICKETS")
+    with pytest.raises(NodeOverlayError):
+        umbrella.umbrella_tickets({})
+    store = InMemoryFloorStateStore()
+    step = {fill.ENV_STEP_KEY: "run-1/load"}
+    assert _run(["queue-load", "--file", str(source), *root], store, step) == (
+        fill.EXIT_INPUT_UNAVAILABLE
+    )
+    assert "umbrella_tickets" in capsys.readouterr().err
+    # Positive control: with the variable set the same load succeeds.
+    monkeypatch.setenv("ONEX_UMBRELLA_TICKETS", "OMN-17427")
+    assert _run(["queue-load", "--file", str(source), *root], store, step) == 0
+
+
 def _row(kind: str, lane: str, cells: str = "") -> dict[str, str]:
     return {
         "row_type": kind,
@@ -556,6 +584,37 @@ def test_a_line_s_own_brief_refusal_settles_that_line_refused_and_leaves_the_run
     assert reason in by_lane["q-a"].reason
     assert by_lane["q-c"].outcome == "placed"
     assert by_lane["q-d"].outcome == "placed"
+    assert "q-a" not in lab.plan("run-2").take
+
+
+def test_a_controller_keeps_out_refusal_settles_the_line_refused_at_once() -> None:
+    """The runner's status controller-keeps-out is final: no retry changes the landing controller's answer (OMN-27135)."""
+    reason = "REMOTE-LANE-CONTROLLER-KEEPS-OUT lane=q-a excluded_repo#2486: repository excluded_repo is excluded"
+    said = f"PLACEMENT lane=q-a status=controller-keeps-out host=none reason={reason}"
+
+    def place(line: lane_queue.ModelLaneQueueLine) -> tuple[int, str]:
+        if line.lane == "q-a":
+            return 2, said
+        return 0, f"PLACED lane={line.lane}"
+
+    verdict = judge("fix a", "-", 2, said, attempts=0, max_attempts=3)
+    assert verdict.action == "refuse"
+    assert reason in verdict.reason
+
+    lab = _Lab()
+    serial = BOUNDS.model_copy(update={"max_parallel": 1})
+    result = lane_queue.launch_tick(
+        lab.plan("run-1"),
+        lab.queue,
+        place,
+        serial,
+        start_by=lab.start_by,
+        now=lambda: lab.now,
+    )
+    by_lane = {p.lane: p for p in result.placements}
+    assert by_lane["q-a"].outcome == "refuse"
+    assert reason in by_lane["q-a"].reason
+    assert by_lane["q-c"].outcome == "placed"
     assert "q-a" not in lab.plan("run-2").take
 
 
