@@ -56,6 +56,14 @@ event_bus:
   publish_topics:
     - onex.evt.omnimarket.work-ledger-runtime-append-completed.v1
     - onex.evt.omnimarket.work-ledger-runtime-append-failed.v1
+# The writers (lane ledger CLIs, handoff nodes) send the command from outside any contract and read the receipt back
+# from outside any contract, so both edges are declared here instead of left to a phantom orphan.
+externally_produced_topics:
+  - topic: onex.cmd.omnimarket.work-ledger-runtime-append.v1
+    producer: "the lane ledger writers (onex-ledger and the handoff nodes), which publish the append command directly -- not a node contract"
+externally_consumed_topics:
+  - onex.evt.omnimarket.work-ledger-runtime-append-completed.v1
+  - onex.evt.omnimarket.work-ledger-runtime-append-failed.v1
 published_events:
   - event_type: ModelWorkLedgerAppendReceipt
     topic: onex.evt.omnimarket.work-ledger-runtime-append-completed.v1
