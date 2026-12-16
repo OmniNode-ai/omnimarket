@@ -114,7 +114,9 @@ from omnimarket.cloud.transport_cloud_delegation import (
     DEFAULT_POLL_INTERVAL_SECONDS,
     TransportCloudDelegation,
 )
-from omnimarket.handlers.cloud_receipt_text import failure_attribution_lines
+from omnimarket.handlers.cloud_receipt_text import (
+    failure_attribution_lines as _failure_attribution_lines,
+)
 from omnimarket.inference.task_class_authority import load_task_class_authority
 from omnimarket.nodes.node_cloud_run_local_record_effect import record_gateway_run
 from omnimarket.nodes.node_onex_sign_in_effect.handlers import (
@@ -791,7 +793,7 @@ def cloud_delegate(
         # OMN-17372: the gateway's own attribution, printed before the exit
         # message so the operator sees the code and what to do about it even
         # when the message itself scrolls past.
-        for line in failure_attribution_lines(receipt):
+        for line in _failure_attribution_lines(receipt):
             click.echo(line, err=True)
 
         # A terminal failure with no content used to be reported as the

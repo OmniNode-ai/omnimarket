@@ -4,7 +4,7 @@
 schema_version: "1.0.0"
 ticket_id: OMN-26622
 title: "A real request sent through the gateway shows on the local onex dashboard with the same run id as its receipt"
-summary: AC1 names the path a gateway run takes to the local dashboard's store and the point where it stops. AC2 to AC4 are open.
+summary: AC1 names the path a gateway run takes to the local dashboard's store and the point where it stops. AC2 is bound only for its recorded-receipt half; its live Chrome half, AC3 and AC4 are open.
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -14,6 +14,11 @@ requirements:
     acceptance:
       - id: AC1
         statement: "AC1: the path a gateway run takes to the local dashboard's store is named, or its absence is shown by a test that fails today"
+  - id: req-omn26622-ac2-client-records-run
+    statement: A gateway receipt handed to onex cloud delegate or onex cloud receipt appears on the local Runs exposure with the receipt's run id, model, tokens and cost.
+    acceptance:
+      - id: AC2
+        statement: "AC2, recorded-receipt half: a verified gateway receipt carrying the usage split and cost, handed to onex cloud delegate and onex cloud receipt, is read back through the served local Runs exposure with the receipt's run id, model, prompt and completion tokens and cost. The live half (a real dev-gateway request with the test customer's key, compared in Chrome) is not proved by this item."
 evidence_requirements:
   - kind: tests
     description: The gateway terminal is refused by the bus-less local store with the named tenant registry mirror cause; with the tenant mirrored the run shows with the receipt's model and tokens; another tenant's run never shows.
@@ -40,10 +45,11 @@ dod_evidence:
         check_value: uv run onex cloud delegate "Reply with the single word ok." --task-type summarization --output-dir "$HOME/.onex_state/omn26622-integration-proof"
         cwd: .
   - id: dod-omn26622-client-records-gateway-run-locally
-    description: "A gateway receipt carrying the usage split and cost, handed to `onex cloud delegate` and `onex cloud receipt`, is written to the local delegation store and read back through the served local Runs exposure with the receipt's run id, model, prompt and completion tokens and cost; a missing cost stays Not measured and a measured 0.0 stays 0; a receipt with no split or a split that does not add up is left off with the cause named; a repeat fetch adds no row and keeps the task type. This reads the exposure through the dashboard app, not the Chrome page AC2 names, so it binds no criterion."
+    description: "A gateway receipt carrying the usage split and cost, handed to `onex cloud delegate` and `onex cloud receipt`, is written to the local delegation store and read back through the served local Runs exposure with the receipt's run id, model, prompt and completion tokens and cost; a missing cost stays Not measured and a measured 0.0 stays 0; a receipt with no split or a split that does not add up is left off with the cause named; a repeat fetch adds no row and keeps the task type. It reads the exposure through the dashboard app with a recorded receipt, not the Chrome page the ticket's AC2 names, so the criterion it binds is stated as AC2's recorded-receipt half."
     source: manual
+    binds_ac: [AC2]
     checks:
-      - check_type: command
+      - check_type: test_passes
         check_value: uv run pytest tests/unit/cli/test_cloud_run_on_local_runs_omn26622.py src/omnimarket/nodes/node_cloud_run_local_record_effect/tests -q --no-cov
         cwd: .
   - id: dod-omn26622-deploy-probe

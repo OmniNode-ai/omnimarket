@@ -304,3 +304,17 @@ def test_a_receipt_without_the_token_split_is_not_written_and_says_why(
             ).fetchall()
         assert rows == []
     assert "no prompt/completion token split" in result.stderr
+
+
+def test_the_old_failure_attribution_name_still_imports_from_cli_cloud() -> None:
+    """The helper moved to handlers/cloud_receipt_text.py (OMN-20304); its old name stays.
+
+    ``cli_cloud._failure_attribution_lines`` existed before that move, and anything
+    importing it must keep working.
+    """
+    from omnimarket.cli.cli_cloud import _failure_attribution_lines
+
+    lines = _failure_attribution_lines(
+        _receipt(terminal_failure_code="no_key", terminal_failure_class="refused")
+    )
+    assert lines == ("    code: no_key", "   class: refused")
