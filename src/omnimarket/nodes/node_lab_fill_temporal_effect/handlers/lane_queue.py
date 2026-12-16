@@ -18,7 +18,7 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Collection, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from threading import Event
 from typing import Any
 
@@ -33,7 +33,9 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.placement_verdict i
     judge,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import (
+    READ_AT_FIX,
     intake_problems,
+    read_at,
 )
 
 COLUMNS = ("lane", "ticket", "repo", "host", "pr", "brief", "model")
@@ -171,7 +173,7 @@ def parse_line(text: str) -> ModelLaneQueueLine:
     return line
 
 
-def read_lines(text: str) -> dict[str, str]:
+def read_lines(text: str, *, require_read_at: bool = False) -> dict[str, str]:
     """The queue file's lines by lane name; a line that is not a lane, a line the runner's brief check is sure to refuse
     (``queue_intake``), or a name used for two lines, refuses the load, with every such line named."""
     out: dict[str, str] = {}
@@ -184,6 +186,9 @@ def read_lines(text: str) -> dict[str, str]:
         except LaneQueueError as exc:
             refused.append(str(exc))
             continue
+        if require_read_at and read_at(line.brief) is None:
+            refused.append(f"{line.lane} has no Read at line; fix: {READ_AT_FIX}")
+            continue
         if out.get(line.lane, raw) != raw:
             refused.append(f"two different lines are named {line.lane}")
         out[line.lane] = raw
@@ -192,8 +197,24 @@ def read_lines(text: str) -> dict[str, str]:
     return out
 
 
-def task_text(line: ModelLaneQueueLine) -> str:
-    """The brief, with the line's own pull request continued and every other one it names cited."""
+def queue_age(brief: str, placed: datetime) -> str | None:
+    """The launch text's age line: when the brief's state was read, when the lane is placed, and the minutes between."""
+    stamp = read_at(brief)
+    if stamp is None:
+        return None
+    read = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+    placed = placed.astimezone(UTC).replace(microsecond=0)
+    minutes = int((placed - read).total_seconds() // 60)
+    return (
+        f"queue-age: read {stamp}, placed {placed.strftime('%Y-%m-%dT%H:%M:%SZ')}, {minutes} minutes; "
+        "state claims are as of the read, re-measure each before acting"
+    )
+
+
+def task_text(line: ModelLaneQueueLine, placed: datetime | None = None) -> str:
+    """The brief, with the line's own pull request continued and every other one it names cited.
+
+    With ``placed`` it ends with the age of the brief's ``Read at`` time."""
     text = line.brief
     declared = set(_PR_DECLARED.findall(text))
     if line.pr != NO_PR and line.pr not in declared:
@@ -203,7 +224,8 @@ def task_text(line: ModelLaneQueueLine) -> str:
         if named not in declared:
             text += f"\ncites-pr={named}"
             declared.add(named)
-    return text + "\n"
+    age = None if placed is None else queue_age(line.brief, placed)
+    return text + "\n" + (age + "\n" if age else "")
 
 
 def _age(row: dict[str, Any], key: str, now: datetime) -> timedelta | None:
