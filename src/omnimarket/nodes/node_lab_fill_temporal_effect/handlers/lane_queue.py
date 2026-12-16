@@ -16,7 +16,7 @@ of its name claimed.
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Collection, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from threading import Event
@@ -248,8 +248,15 @@ def plan_tick(
     claimed: Collection[str],
     now: datetime,
     bounds: ModelLaneQueueBounds,
+    crashed: Mapping[str, datetime] | None = None,
 ) -> ModelLaneQueuePlan:
-    """Lease this run's lines. ``claimed`` is every lane name that wrote a CLAIM inside the lookback."""
+    """Lease this run's lines. ``claimed`` is every lane name that wrote a CLAIM inside the lookback.
+
+    ``crashed`` maps a lane whose newest TERMINAL is a crash, later than its newest CLAIM, to that time: such a lane
+    is not claimed, and its done line is reopened like a never-started one, counted by the same restarts.
+    """
+    crashed = crashed or {}
+    claimed = set(claimed) - crashed.keys()
     settle = timedelta(seconds=bounds.settle_seconds)
     grace = timedelta(seconds=bounds.claim_grace_seconds)
     lookback = timedelta(seconds=bounds.claim_lookback_seconds)
@@ -258,19 +265,32 @@ def plan_tick(
     gave_up: list[str] = []
     for lane, row in queue.rows().items():
         age = _age(row, "placed_at", now)
+        # A crash older than the line's own last send is the lane's earlier life: the re-send gets its chance.
+        placed = None if age is None else now - age
+        crash_age = (
+            now - crashed[lane]
+            if lane in crashed and placed is not None and crashed[lane] > placed
+            else None
+        )
+        why = "crashed" if crash_age is not None else "never-started"
         if (
             row.get("state") != STATE_DONE
             or age is None
-            or not grace < age < lookback
+            or (
+                not crash_age < lookback
+                if crash_age is not None
+                else not grace < age < lookback
+            )
             or lane in claimed
-            or not queue.reopen(lane, "never-started")
+            or (lane in crashed and crash_age is None)
+            or not queue.reopen(lane, why)
         ):
             continue
         if int(row.get("restarts", 0)) < bounds.max_restarts:
             never_started.append(lane)
         elif queue.lease(lane, placer):
             sends = int(row.get("restarts", 0)) + 1
-            queue.refuse(lane, placer, f"never-started after {sends} sends")
+            queue.refuse(lane, placer, f"{why} after {sends} sends")
             gave_up.append(lane)
 
     take = list(queue.held_by(placer))
