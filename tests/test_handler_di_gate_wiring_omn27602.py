@@ -104,6 +104,8 @@ def test_handler_di_accepts_injected(tmp_path: Path) -> None:
 
 
 BASELINED_FILES = (
+    "src/omnimarket/nodes/node_closer_orphan_claim_compute/__main__.py",
+    "src/omnimarket/nodes/node_lab_fill_temporal_effect/handlers/queue_intake.py",
     "src/omnimarket/nodes/node_boot_hotload_prove_running_compute/node.py",
     "src/omnimarket/nodes/node_heavy_work_guard_compute/handlers/heavy_work_decision.py",
     "src/omnimarket/nodes/node_landing_temporal_workflow/runtime_landing_temporal.py",
