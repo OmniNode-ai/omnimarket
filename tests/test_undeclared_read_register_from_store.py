@@ -57,15 +57,18 @@ def _ceiling(tmp_path: Path, count: int) -> Path:
     return path
 
 
+class _Reader:
+    def __init__(self, document: Mapping[str, Any]) -> None:
+        self.seen: list[str] = []
+        self._document = document
+
+    def __call__(self, overlay_id: str) -> Mapping[str, Any]:
+        self.seen.append(overlay_id)
+        return self._document
+
+
 def _reader(document: Mapping[str, Any]) -> Any:
-    seen: list[str] = []
-
-    def read(overlay_id: str) -> Mapping[str, Any]:
-        seen.append(overlay_id)
-        return document
-
-    read.seen = seen  # type: ignore[attr-defined]
-    return read
+    return _Reader(document)
 
 
 def _run(repo: Path, roots: Path, ceiling: Path, reader: Any) -> int:
