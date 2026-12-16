@@ -75,6 +75,23 @@ effects_held:
 broker_listener:
   bootstrap_servers: example-host:9092
   timeout_seconds: 10
+# The dev image staleness condition (OMN-27647). Needed by the dev-image-stale verbs only. Read through host_command:
+# the dev namespace's runtime workloads (tag, image id, declared replicas), the registry's tags and the newest dev merge time.
+# Both bounds are required: there is no default. Hosts and addresses belong here, never in the code.
+onex_dev_image_stale:
+  host_command: [ssh, -o, BatchMode=yes, example-host]
+  namespace: example-dev
+  workload_selector: app.kubernetes.io/part-of=example-runtime
+  registry_tags_url: http://example-registry:5000/v2/example-runtime/tags/list
+  clone_path: /srv/example/omnimarket
+  branch: origin/dev
+  timeout_seconds: 20
+  tag_lag_bound_seconds: 3600
+  merge_lag_bound_seconds: 3600
+  persistence:
+    persist_runs: 1
+    streak_path: .onex_state/lab-alarm/dev-image-stale-streaks.json
+
 # The dev-tag heartbeat condition (OMN-24400). Needed by the dev-tag-heartbeat verbs only; the other verbs run without it.
 # The deploy agent re-reads every followed repository each minute and publishes a beat every 15 minutes, so the alarm script's
 # 30 minute bound (two publish periods) is held here as data. A repository alarms only after persist_runs consecutive

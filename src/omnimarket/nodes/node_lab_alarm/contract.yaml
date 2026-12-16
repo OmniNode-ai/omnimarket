@@ -51,6 +51,14 @@ description: >
   inactive for a missing unit too) and a state that cannot be read are INDETERMINATE, never ALARM and never OK.
   The verdict is handed to the alarm delivery when the overlay's alarm_delivery block turns it on.
 
+  The dev-image-stale condition (HandlerOnexDevImageStale, verb dev-image-stale, OMN-27647) reads, through
+  the overlay's host_command, the image tag and declared replicas of the dev runtime workloads, the registry's
+  tags and the newest dev merge time. A registry tag newer than the oldest running tag, past the overlay's
+  tag_lag_bound_seconds, breaches under the subject newer-tag; a newest merge that is in no registry tag, past
+  merge_lag_bound_seconds with no newer tag, breaches under unbuilt-merge. A workload declared at zero replicas is
+  skipped; an unreadable or empty source is INDETERMINATE, never OK and never ALARM. A breach alarms once its streak
+  reaches the persistence bound, and the verdict is handed to the alarm delivery.
+
   The delegation-chain-canary condition (HandlerDelegationChainCanary, verb delegation-chain-canary, OMN-24400) reads the
   runs of the overlay's canary workflow through the GitHub gateway node. The newest completed run of an admitted event
   decides, in both directions: red, or older than the overlay's bound, or no completed run, is a breach; an unreadable
@@ -112,6 +120,10 @@ cli_handlers:
     handler:
       name: HandlerDevTagHeartbeat
       module: omnimarket.nodes.node_lab_alarm.handlers.handler_dev_tag_heartbeat
+  - operation: onex_dev_image_stale
+    handler:
+      name: HandlerOnexDevImageStale
+      module: omnimarket.nodes.node_lab_alarm.handlers.handler_onex_dev_image_stale
   - operation: delegation_chain_canary
     handler:
       name: HandlerDelegationChainCanary
@@ -202,6 +214,10 @@ topics:
   dev_tag_heartbeat_run_started: onex.evt.omnimarket.lab-alarm-dev-tag-heartbeat-started.v1
   dev_tag_heartbeat_run_completed: onex.evt.omnimarket.lab-alarm-dev-tag-heartbeat-completed.v1
   dev_tag_heartbeat_run_failed: onex.evt.omnimarket.lab-alarm-dev-tag-heartbeat-failed.v1
+  onex_dev_image_stale_requested: onex.cmd.omnimarket.lab-alarm-dev-image-stale-requested.v1
+  onex_dev_image_stale_run_started: onex.evt.omnimarket.lab-alarm-dev-image-stale-started.v1
+  onex_dev_image_stale_run_completed: onex.evt.omnimarket.lab-alarm-dev-image-stale-completed.v1
+  onex_dev_image_stale_run_failed: onex.evt.omnimarket.lab-alarm-dev-image-stale-failed.v1
   delegation_chain_canary_requested: onex.cmd.omnimarket.lab-alarm-delegation-chain-canary-requested.v1
   delegation_chain_canary_run_started: onex.evt.omnimarket.lab-alarm-delegation-chain-canary-started.v1
   delegation_chain_canary_run_completed: onex.evt.omnimarket.lab-alarm-delegation-chain-canary-completed.v1
@@ -261,6 +277,9 @@ externally_consumed_topics:
   - onex.evt.omnimarket.lab-alarm-dev-tag-heartbeat-started.v1
   - onex.evt.omnimarket.lab-alarm-dev-tag-heartbeat-completed.v1
   - onex.evt.omnimarket.lab-alarm-dev-tag-heartbeat-failed.v1
+  - onex.evt.omnimarket.lab-alarm-dev-image-stale-started.v1
+  - onex.evt.omnimarket.lab-alarm-dev-image-stale-completed.v1
+  - onex.evt.omnimarket.lab-alarm-dev-image-stale-failed.v1
   - onex.evt.omnimarket.lab-alarm-delegation-chain-canary-started.v1
   - onex.evt.omnimarket.lab-alarm-delegation-chain-canary-completed.v1
   - onex.evt.omnimarket.lab-alarm-delegation-chain-canary-failed.v1
@@ -328,6 +347,8 @@ alarm_sources:
      raised_at: omnimarket/src/omnimarket/nodes/node_lab_alarm/handlers/handler_broker_listener.py:39}
   - {condition: dev_tag_heartbeat, severity: page, review_name: dev deploy agent failing, basis: nearest, posts_via: router, operation: dev_tag_heartbeat,
      raised_at: omnimarket/src/omnimarket/nodes/node_lab_alarm/handlers/handler_dev_tag_heartbeat.py:41}
+  - {condition: onex_dev_image_stale, severity: page, review_name: dev runtime image stale, basis: nearest, posts_via: router, operation: onex_dev_image_stale,
+     raised_at: omnimarket/src/omnimarket/nodes/node_lab_alarm/handlers/handler_onex_dev_image_stale.py:178}
   - {condition: delegation_chain_canary, severity: digest, review_name: none (delegation chain canary workflow red or old), basis: default, posts_via: router, operation: delegation_chain_canary,
      raised_at: omnimarket/src/omnimarket/nodes/node_lab_alarm/handlers/handler_delegation_chain_canary.py:42}
   - {condition: work_ledger_projection_stale, severity: page, review_name: STALE PROJECTION (hook capture feed dead), basis: nearest, posts_via: router, operation: work_ledger_projection_stale,
