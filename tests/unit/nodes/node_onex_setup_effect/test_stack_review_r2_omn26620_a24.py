@@ -35,6 +35,7 @@ from tests.unit.nodes.node_onex_setup_effect.dplus_support import (
     ExitsBackend,
     StackCliBackend,
     app,
+    click_when_shown,
     command,
     offline,
     panels,
@@ -342,7 +343,7 @@ async def _stop(backend: Backend, *, quit_docker: bool) -> str:
         await _open(pilot)
         await pilot.press("s")
         await settle(pilot)
-        await pilot.click("#stop-docker" if quit_docker else "#stop-yes")
+        await click_when_shown(pilot, "#stop-docker" if quit_docker else "#stop-yes")
         await settle(pilot, 16)
         return _stack_panel(made)
 
@@ -474,7 +475,7 @@ async def test_f6_each_docker_key_runs_the_compose_arguments_of_its_cli_command(
         elif name == "stop":
             await pilot.press("s")
             await settle(pilot, 12)
-            await pilot.click("#stop-yes")
+            await click_when_shown(pilot, "#stop-yes")
         elif name == "restart":
             await pilot.press("ctrl+r")
         elif name == "logs":
