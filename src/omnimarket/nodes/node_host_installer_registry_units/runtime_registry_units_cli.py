@@ -124,6 +124,8 @@ def build_request(
         "--serve-upstream", action="append", type=_set_option, default=[]
     )
     parser.add_argument("--list-units", action="store_true")
+    # The declared hold (OMN-27660): a unit an operator stopped on purpose stays stopped through the install.
+    parser.add_argument("--held", action="store_true")
     parser.add_argument("--json", action="store_true")
     str_fields = [
         name
@@ -139,6 +141,8 @@ def build_request(
     resolved: dict[str, str] = {"home": home}
     values: dict[str, object] = {"unit": args.unit, "home": home}
     chosen_mode, plan_verb = resolve_mode(args.modes, held)
+    if args.held:
+        values["held"] = True
     if chosen_mode is not None:
         values["mode"] = chosen_mode
     if plan_verb is not None:

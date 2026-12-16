@@ -19,7 +19,12 @@ from pathlib import Path
 
 import pytest
 
-from omnimarket.nodes.node_baseline_capture.models.model_baseline import (
+from omnimarket.nodes.node_baseline_compare.handlers.handler_baseline_compare import (
+    HandlerBaselineCompare,
+    ModelBaselineCompareRequest,
+    ModelBaselineCompareResult,
+)
+from omnimarket.nodes.node_baseline_probe_capture.models.model_baseline import (
     BaselineProbeType,
     ModelBaselineDelta,
     ModelBaselineSnapshot,
@@ -31,19 +36,14 @@ from omnimarket.nodes.node_baseline_capture.models.model_baseline import (
     ModelServiceHealthSnapshot,
     ProbeSnapshotItem,
 )
-from omnimarket.nodes.node_baseline_compare.handlers.handler_baseline_compare import (
-    HandlerBaselineCompare,
-    ModelBaselineCompareRequest,
-    ModelBaselineCompareResult,
-)
 
 _NOW = datetime.now(UTC)
 
 
 @pytest.fixture(autouse=True)
-def _omni_home_env(monkeypatch, tmp_path: Path) -> None:
+def _workspace_root_env(monkeypatch, tmp_path: Path) -> None:
     """Baseline compare defaults should resolve from OMNI_HOME in tests."""
-    monkeypatch.setenv("OMNI_HOME", str(tmp_path / "omni_home"))
+    monkeypatch.setenv("OMNI_HOME", str(tmp_path / "workspace_root"))
 
 
 # ---------------------------------------------------------------------------
@@ -121,7 +121,7 @@ def _make_mock_probe(probe_name: str, items: list[ProbeSnapshotItem]) -> object:
     class _MockProbe:
         name = probe_name
 
-        async def collect(self, omni_home: str) -> list[ProbeSnapshotItem]:
+        async def collect(self, workspace_root: str) -> list[ProbeSnapshotItem]:
             return items
 
     return _MockProbe()
@@ -342,7 +342,7 @@ class TestBaselineCompareGoldenChain:
         request = ModelBaselineCompareRequest(
             baseline_id="test-baseline",
             baseline_path=str(baseline_file),
-            omni_home=str(tmp_path),
+            workspace_root=str(tmp_path),
             current_snapshot=current_snapshot,
             dry_run=False,
         )
@@ -372,7 +372,7 @@ class TestBaselineCompareGoldenChain:
         request = ModelBaselineCompareRequest(
             baseline_id="test-baseline",
             baseline_path=str(baseline_file),
-            omni_home=str(tmp_path),
+            workspace_root=str(tmp_path),
             current_snapshot=current_snapshot,
             dry_run=True,
         )
@@ -437,7 +437,7 @@ class TestBaselineCompareGoldenChain:
 
         result = await handler.handle(request)
 
-        from omnimarket.nodes.node_baseline_capture.models.model_baseline import (
+        from omnimarket.nodes.node_baseline_probe_capture.models.model_baseline import (
             ModelGitBranchDelta,
         )
 

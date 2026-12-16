@@ -411,6 +411,7 @@ def test_the_topic_contract_declares_the_typed_message_and_its_refusals() -> Non
         "text",
         "sent_at",
         "platform",
+        "target_message_id",
         "message_schema_version",
         "sender_proof",
     }
