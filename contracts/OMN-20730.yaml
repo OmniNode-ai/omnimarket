@@ -162,10 +162,10 @@ dod_evidence:
     description: >-
       Tests (Split 13/20) is red on omnimarket#7748 and omnimarket#7828 for one base cause: the dashboard key test looked away
       (app_focus False) after a fixed 0.6 s job delay, so a starved runner notified while the app still had focus and wrote no
-      desktop notification. The test now holds the command until it has looked away. It binds no acceptance criterion.
+      desktop notification. The test now holds the command until it has looked away. It binds no acceptance criterion; it is a
+      hosted command check so the repo-evidence verdict has one check of this pull request's own that the hosted runner can run.
     source: "manual"
-    execution_scope: "local_done_gate"
     checks:
-      - check_type: "test_passes"
-        check_value: "uv run pytest tests/unit/nodes/node_onex_setup_effect/test_feedback_review_omn26620.py -k dashboard_key_says -q -p no:randomly --no-cov"
+      - check_type: "command"
+        check_value: "uv run pytest tests/unit/nodes/node_onex_setup_effect/test_feedback_review_omn26620.py -k dashboard_key_says -q -p no:randomly --no-cov -n 0"
         cwd: "${OMNI_HOME}/omnimarket"
