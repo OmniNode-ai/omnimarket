@@ -713,6 +713,18 @@ settable_settings:
     document_model: "omnimarket.nodes.node_gateway_command_door_effect.overlay:ModelCommandDoorOverlay"
     first_document: {}
     whole_document: true
+  # OMN-27508: the gateway workflow terminal writer (node_gateway_workflow_terminal_effect) reads its overlay from the store only
+  # (OMN-27465) and has no contract default, so a store with no record of it refuses every delegation terminal and the gateway row
+  # stays published (C16 red on the stability lane since 2026-12-15). The loader's copy sits at revision 0 in the table, which a
+  # projection without OMN-27590 cannot mirror into the store. The value is the whole document: the logical DSN name, the secret
+  # resolver path, the pool and timeout bounds and the broker variable name, none of them a secret. The first set creates the record.
+  - overlay_id: node_gateway_workflow_terminal_effect
+    loader_asserted: false
+    key: terminal
+    path: terminal
+    document_model: "omnimarket.nodes.node_gateway_workflow_terminal_effect.models.model_gateway_terminal_overlay:ModelGatewayTerminalOverlay"
+    first_document: {}
+    whole_document: true
   # OMN-18925: the C15 and C28 check triggers' probe values, in the store in place of the unit's environment file
   # (ONEX_C15_PROBE_URL, ONEX_C15_TENANT, ONEX_C28_COMPOSE_PROJECT, ONEX_C28_BASE_URL). None of them is a secret.
   - overlay_id: node_c15_check_trigger_effect
@@ -788,6 +800,10 @@ config:
   # set refused it as stale). The read now stays open until records stop arriving for this long, bounded by the maximum.
   read_idle_stop_s: 3
   read_max_window_s: 180
+  # OMN-24028: a broker pause part way through the replay outlasted the idle stop and a read answered revision 33 while the
+  # store held 56. The loader asserts every overlay each cycle, so the end of the topic holds records minutes old: a quiet
+  # spell ends the read only once the newest record delivered was loaded within this many seconds (the live-age bound above).
+  read_tail_max_age_s: 7200
   group_prefix: node_overlay_setting_set_effect.live
   # The store's reply to a write is waited for this long; with none, the same write id is published again (the store applies it once).
   reply_timeout_s: 30

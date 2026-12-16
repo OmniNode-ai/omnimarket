@@ -21,7 +21,9 @@ from omnimarket.enums.enum_agent_message_verification_reason import (
 from omnimarket.nodes.node_agent_message_client_effect.cli import agent_message_group
 from omnimarket.nodes.node_agent_message_client_effect.mcp_server import (
     READ_TOOL,
+    RETRACT_TOOL,
     SEND_TOOL,
+    UPVOTE_TOOL,
 )
 from omnimarket.nodes.node_agent_message_client_effect.models.model_agent_message_request import (
     ModelAgentMessageReadResult,
@@ -62,9 +64,20 @@ def test_readme_command_line_examples_run(
     monkeypatch.chdir(tmp_path)
     (tmp_path / "answer.txt").write_text("the diff is fine\n")
     commands = [c for c in _commands(README.read_text()) if c[0] != "serve-mcp"]
-    assert [c[0] for c in commands] == ["send", "send", "read"]
+    assert [c[0] for c in commands] == [
+        "send",
+        "send",
+        "read",
+        "post",
+        "read",
+        "upvote",
+        "remove",
+    ]
     node = FakeAgentMessageNode()
+    posted_id = ""
     for args in commands:
+        # The README names a posted message by a placeholder; the run swaps in the id of the post just made.
+        args = [posted_id if a == "<message-id>" else a for a in args]
         result = CliRunner().invoke(
             agent_message_group,
             args,
@@ -72,8 +85,9 @@ def test_readme_command_line_examples_run(
             catch_exceptions=False,
         )
         assert result.exit_code == 0, f"{args}: {result.output}"
-    assert node.sends == 2
-    assert node.reads == 1
+        if args[0] == "post":
+            posted_id = json.loads(result.output)["sent"]["message_id"]
+    assert [m.kind.value for m in node.topic][-2:] == ["upvote", "retract"]
 
 
 def test_readme_registrations_name_the_real_server_command() -> None:
@@ -92,7 +106,7 @@ def test_readme_registrations_name_the_real_server_command() -> None:
     approvals = tomllib.loads(_blocks("toml", text)[1])["mcp_servers"]["agent-message"][
         "tools"
     ]
-    assert set(approvals) == {SEND_TOOL, READ_TOOL}
+    assert set(approvals) == {SEND_TOOL, READ_TOOL, RETRACT_TOOL, UPVOTE_TOOL}
     gemini = json.loads(_blocks("json", text)[0])["mcpServers"]["agent-message"]
     assert [gemini["command"], *gemini["args"]] == [
         "onex",
@@ -102,7 +116,8 @@ def test_readme_registrations_name_the_real_server_command() -> None:
         "dev",
     ]
     assert f"mcp__agent-message__{SEND_TOOL}" in text
-    assert f"mcp__agent-message__{READ_TOOL}" in text
+    for tool in (READ_TOOL, RETRACT_TOOL, UPVOTE_TOOL):
+        assert f"mcp__agent-message__{tool}" in text
 
 
 def test_readme_enum_values_and_exit_codes_match_the_code() -> None:
