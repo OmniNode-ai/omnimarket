@@ -68,6 +68,23 @@ runtime_dispatch:
   # unit's environment (OMN-26109).
   host_unit:
     unit: host-retention-uv-cache-systemd
+env_dependencies:
+  ONEX_HOST_RETENTION_MAX_ENTRIES:
+    required: false
+    default: "100"
+    description: "The most entries one age class judges in one tick (0 is no cap); the tick saves where it stopped and resumes there (OMN-22290)."
+  ONEX_HOST_RETENTION_BUDGET_LANE_RESULTS:
+    required: false
+    default: "500"
+    description: "Seconds the lane_results class may spend in one tick."
+  ONEX_HOST_RETENTION_BUDGET_PRE_COMMIT_STORE:
+    required: false
+    default: "300"
+    description: "Seconds the pre_commit_store class may spend in one tick."
+  ONEX_HOST_RETENTION_BUDGET_UV_CACHE:
+    required: false
+    default: "2700"
+    description: "Seconds the uv_cache class may spend in one tick."
 externally_consumed_topics:
   - onex.evt.omnimarket.host-retention-completed.v1
   - onex.evt.omnimarket.host-retention-failed.v1

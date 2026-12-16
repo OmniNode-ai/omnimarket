@@ -48,6 +48,35 @@ _CLASS_BUDGET_SECONDS = {
     "uv_cache": 2700.0,
 }
 
+# Settings (OMN-22290): the budget of a class is ONEX_HOST_RETENTION_BUDGET_<CLASS> seconds (the class name upper-cased), and the
+# most entries an age class judges in one pass is ONEX_HOST_RETENTION_MAX_ENTRIES. The pass saves where a bounded walk stopped in
+# the state directory, so the next tick resumes there instead of judging the same oldest folders again.
+_DEFAULT_MAX_ENTRIES = 100
+_CURSOR_FILE_NAME = "host-retention-cursor.json"
+
+
+def _budgets(environ: Mapping[str, str]) -> dict[str, float]:
+    budgets = dict(_CLASS_BUDGET_SECONDS)
+    for name in budgets:
+        raw = environ.get(f"ONEX_HOST_RETENTION_BUDGET_{name.upper()}", "")
+        if raw:
+            value = float(raw)
+            if value <= 0:
+                raise ValueError(f"budget for {name} must be above 0: {raw}")
+            budgets[name] = value
+    return budgets
+
+
+def _max_entries(environ: Mapping[str, str]) -> int:
+    raw = environ.get("ONEX_HOST_RETENTION_MAX_ENTRIES", "")
+    if not raw:
+        return _DEFAULT_MAX_ENTRIES
+    value = int(raw)
+    if value < 0:
+        raise ValueError(f"ONEX_HOST_RETENTION_MAX_ENTRIES must not be negative: {raw}")
+    return value
+
+
 _CLASS_CHOICES = (
     "lane_scratch",
     "lane_results",
@@ -113,6 +142,8 @@ def run_once(
     handler: HandlerHostRetention | None = None,
     budgets: Mapping[str, float] | None = None,
     clock: Callable[[], float] = time.monotonic,
+    max_entries_per_class: int = 0,
+    cursor_file: Path | None = None,
 ) -> tuple[int, dict[str, object]]:
     """Run one retention pass, class by class in the order given, and return the exit code and the line to print."""
     handler = handler or HandlerHostRetention()
@@ -134,6 +165,8 @@ def run_once(
                 classes=(class_name,),
                 lane_run_roots_only=lane_run_roots_only,
                 class_budget_seconds=budgets.get(class_name, 0.0),
+                max_entries_per_class=max_entries_per_class,
+                resume_cursor_file=str(cursor_file) if cursor_file else "",
             )
         )
         host = result.host
@@ -213,7 +246,13 @@ def main(argv: list[str], handler: HandlerHostRetention | None = None) -> int:
             classes=classes,
             lane_run_roots_only=lane_run_roots_only,
             handler=handler,
-            budgets=_CLASS_BUDGET_SECONDS if not args.classes else None,
+            budgets=_budgets(os.environ) if not args.classes else None,
+            max_entries_per_class=_max_entries(os.environ) if not args.classes else 0,
+            cursor_file=(
+                args.state_dir / _CURSOR_FILE_NAME
+                if args.state_dir is not None and not args.classes
+                else None
+            ),
         )
     except (
         NodeOverlayError,

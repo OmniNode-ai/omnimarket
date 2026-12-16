@@ -522,6 +522,10 @@ class ModelHostRetentionRequest(_Frozen):
     ] = ()
     lane_run_roots_only: bool = False
     class_budget_seconds: float = Field(default=0, ge=0)
+    # OMN-22290: the most entries one age class judges per pass (0 is no cap), oldest first, and the file the pass saves where it
+    # stopped so the next pass resumes there. A stop on the cap, or on the budget with a cursor file saved, is progress, not an error.
+    max_entries_per_class: int = Field(default=0, ge=0)
+    resume_cursor_file: str = ""
 
 
 class ModelRetentionItem(_Frozen):

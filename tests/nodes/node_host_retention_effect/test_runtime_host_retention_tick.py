@@ -269,3 +269,34 @@ def test_a_real_run_prints_no_would_remove_line(
     handler = FakeHandler(_ok())
     assert main([], handler=_as_handler(handler)) == 0
     assert "would_remove" not in capsys.readouterr().out
+
+
+def test_the_walk_is_bounded_with_a_cap_and_a_cursor_in_the_state_dir(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+) -> None:
+    monkeypatch.setenv("ONEX_HOST_NAME", "h-test")
+    handler = FakeHandler(_ok())
+    assert main(["--state-dir", str(tmp_path)], handler=_as_handler(handler)) == 0
+    first = handler.requests[0]
+    assert first.max_entries_per_class > 0
+    assert first.resume_cursor_file == str(tmp_path / "host-retention-cursor.json")
+    capsys.readouterr()
+
+
+def test_the_class_budget_and_the_entry_cap_are_settings(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+) -> None:
+    monkeypatch.setenv("ONEX_HOST_NAME", "h-test")
+    monkeypatch.setenv("ONEX_HOST_RETENTION_BUDGET_LANE_RESULTS", "123")
+    monkeypatch.setenv("ONEX_HOST_RETENTION_MAX_ENTRIES", "7")
+    handler = FakeHandler(_ok())
+    assert main(["--state-dir", str(tmp_path)], handler=_as_handler(handler)) == 0
+    by_class = {r.classes[0]: r for r in handler.requests}
+    assert by_class["lane_results"].class_budget_seconds == 123
+    assert by_class["pre_commit_store"].class_budget_seconds == 300
+    assert all(r.max_entries_per_class == 7 for r in handler.requests)
+    capsys.readouterr()

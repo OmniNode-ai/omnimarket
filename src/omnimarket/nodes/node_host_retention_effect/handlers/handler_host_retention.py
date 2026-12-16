@@ -11,6 +11,7 @@ and freed.
 from __future__ import annotations
 
 import fnmatch
+import json
 import os
 import re
 import time
@@ -386,6 +387,40 @@ def _finished(
     return "", "receipt_not_final"
 
 
+def _read_cursor(path: Path | None, class_name: str) -> tuple[int, str] | None:
+    """Where the last bounded pass of this class stopped, or None to start from the oldest entry."""
+    if path is None:
+        return None
+    try:
+        row = json.loads(path.read_text()).get(class_name)
+        return (int(row[0]), str(row[1])) if row else None
+    except (OSError, ValueError, TypeError, IndexError, AttributeError):
+        return None
+
+
+def _write_cursor(
+    path: Path, class_name: str, position: tuple[int, str] | None
+) -> None:
+    """Save (or clear, with None) this class's resume position; other classes' positions stay."""
+    try:
+        data = json.loads(path.read_text())
+        if not isinstance(data, dict):
+            data = {}
+    except (OSError, ValueError):
+        data = {}
+    if position is None:
+        data.pop(class_name, None)
+    else:
+        data[class_name] = list(position)
+    if not data:
+        path.unlink(missing_ok=True)
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(data, sort_keys=True))
+    tmp.replace(path)
+
+
 def _age_class(
     age: ModelAgeClass,
     bounds: ModelRetentionBounds,
@@ -403,6 +438,8 @@ def _age_class(
     archive: ArchivePort,
     host: str,
     out: _Pass,
+    max_entries: int = 0,
+    cursor_file: Path | None = None,
 ) -> None:
     root = Path(age.root)
     out.begin(age.name)
@@ -418,10 +455,31 @@ def _age_class(
     archive_unavailable_reported = False
     unarchived_count = 0
     unarchived_bytes = 0
-    for entry in sorted(root.iterdir(), key=lambda item: item.name):
-        if out.spent():
-            out.errors.append(f"{age.name}: time budget spent")
+    resume = _read_cursor(cursor_file, age.name)
+    stamped: list[tuple[int, str, Path]] = []
+    for item in root.iterdir():
+        try:
+            stamped.append((item.lstat().st_mtime_ns, item.name, item))
+        except OSError:
+            continue
+    # Oldest first, so a bounded pass takes the entries most likely to be finished and a resume is a position in this order.
+    stamped.sort(key=lambda row: (row[0], row[1]))
+    judged = 0
+    stopped_at: tuple[int, str] | None = None
+    walk_ended = True
+    for mtime_ns, entry_name, entry in stamped:
+        if resume is not None and (mtime_ns, entry_name) <= resume:
+            continue
+        if max_entries and judged >= max_entries:
+            walk_ended = False
             break
+        if out.spent():
+            walk_ended = False
+            if cursor_file is None:
+                out.errors.append(f"{age.name}: time budget spent")
+            break
+        judged += 1
+        stopped_at = (mtime_ns, entry_name)
         try:
             info = entry.lstat()
         except OSError:
@@ -525,6 +583,10 @@ def _age_class(
             out.errors.append(f"{entry}: {describe_error(exc)}")
             continue
         out.done(age.name, size, path)
+    if cursor_file is not None:
+        _write_cursor(
+            cursor_file, age.name, None if walk_ended else stopped_at or resume
+        )
     if unarchived_count:
         # One error per class, not per entry: the real run kept these and removed nothing, so the pass must not read ok.
         out.errors.append(
@@ -909,6 +971,12 @@ class HandlerHostRetention:
                         archive=ports.archive,
                         host=request.host_name,
                         out=out,
+                        max_entries=request.max_entries_per_class,
+                        cursor_file=(
+                            Path(request.resume_cursor_file)
+                            if request.resume_cursor_file
+                            else None
+                        ),
                     )
         out.deadline = total_deadline
         if runs("runner_work"):
