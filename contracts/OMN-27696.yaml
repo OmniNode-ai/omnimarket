@@ -1,0 +1,48 @@
+schema_version: "1.0.0"
+ticket_id: "OMN-27696"
+title: "The cloud delegation client retries the receipt fetch on a 429 so the customer-pass walk no longer fails on it"
+summary: "Binds the code part: TransportCloudDelegation.receipt waits out a 429 within a budget, sharing the throttle backoff with the status poll through handler_throttle_backoff. AC2 (the release, the client pin bump and three green scheduled runs) is not claimed here."
+delivers: ["AC1"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn27696-receipt-429-backoff"
+    statement: "The receipt fetch treats a 429 as back-pressure within the delegation's remaining budget."
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: a unit test where the receipt fetch meets 429 twice then 200 returns the receipt, and a 429 past the remaining budget raises the throttled error naming the receipt fetch, fails today and passes after the fix -- falsifier: uv run pytest tests/cloud -q -k receipt_throttle"
+evidence_requirements:
+  - kind: "tests"
+    description: "The receipt throttle tests pass."
+    command: "uv run pytest tests/cloud/test_receipt_throttle_omn27696.py -q --no-cov"
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn27696-receipt-throttle"
+    description: "Binds AC1: the receipt_throttle tests pass at the head."
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/cloud/test_receipt_throttle_omn27696.py -k receipt_throttle -q -n 0 --no-cov -p no:cacheprovider"
+        cwd: "."
+  - id: "dod-omn27696-integration-proof"
+    description: "The pushed head, run on a lab host, passes the receipt throttle tests. Hosted CI cannot reach the lab, so only the local Done gate runs this unbound check."
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: |-
+          env onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane q-receipt429-1915 -- uv run --frozen pytest tests/cloud/test_receipt_throttle_omn27696.py -q --no-cov
+        cwd: "."
+  - id: "dod-omn27696-deploy-probe"
+    description: "Deploy probe: the handler at the checked-out commit carries next_throttle_pause, which the merge base does not."
+    source: "manual"
+    checks:
+      - check_type: "command"
+        check_value: |-
+          bash -o pipefail -c 'gh api "repos/OmniNode-ai/omnimarket/contents/src/omnimarket/handlers/handler_throttle_backoff.py?ref=$(git rev-parse HEAD)" --jq .content | base64 -d | grep -F "def next_throttle_pause" > /dev/null'
+        cwd: "."
