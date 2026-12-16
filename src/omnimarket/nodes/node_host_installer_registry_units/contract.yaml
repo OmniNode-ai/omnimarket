@@ -1906,6 +1906,44 @@ units:
     required_environment_inputs: [ONEX_LEDGER_HOST_NAME]
     evidence_file: .local/state/omni/secret-reading/last-run.json
     state_directory: .onex_state/secret-reading
+  # OMN-27013: the pr-open unit. A lane on another host pushes its branch and its closeout leaves a needs=pr-open MSG or a
+  # TERMINAL (outcome=needs-pr-open or pr-state=unknown) naming repo, branch and a saved body that only the launching host can
+  # read. Every 300 s this tick reads the last 48 hours of rows through the ledger reader node, skips and answers a branch that
+  # already has a PR or whose body is unreadable, opens the rest through node_lane_pr_open_effect and appends one ACK or FRICTION
+  # row per branch. The unit holds only where the appender and host name are on this host.
+  lane-pr-open:
+    platform: systemd
+    kind: registry_module_tick
+    label: onex-lane-pr-open
+    template: templates/onex-registry-module-tick.service.tmpl
+    timer_template: templates/onex-registry-module-tick.timer.tmpl
+    schedule:
+      start_interval: 300
+      run_timeout_s: 280
+      run_at_load: false
+      description: every 300 s
+    registry_project: omnimarket
+    tick_no_sync: true
+    interpreter_candidates:
+      - /usr/bin/python3.12
+      - /usr/bin/python3.13
+      - /usr/local/bin/python3.13
+    module: omnimarket.nodes.node_lane_pr_open_effect.runtime_lane_pr_open_tick
+    entry_file: src/omnimarket/nodes/node_lane_pr_open_effect/runtime_lane_pr_open_tick.py
+    probe_argv: ["--probe"]
+    project_path_override:
+      request_field: project_path
+      requires: clean git checkout that carries entry_file
+    environment:
+      ONEX_STATE_DIR: "{registry_root}/.onex_state"
+      ONEX_LEDGER_BUS_APPEND_COMMAND: "{registry_root}/.onex_state/installed-units/dev-deploy-reading/omnimarket/.venv/bin/python -m omnimarket.work_ledger_bus.cli append --bus-lane dev --omnibase-path {registry_root}"
+      ONEX_WORKSPACE_CONFIG_ROOT: "{workspace_config_root}"
+    # The name the ledger knows this host by: the rows loader reads as it and a unit installed without it ends exit 3 every tick.
+    environment_inputs:
+      ONEX_LEDGER_HOST_NAME: ledger_host_name
+    required_environment_inputs: [ONEX_LEDGER_HOST_NAME]
+    evidence_file: .local/state/omni/lane-pr-open/last-run.json
+    state_directory: .onex_state/lane-pr-open
   # The node's daily read of the copies of the lab host table; its copies, row lane and ledger route are in the node's
   # overlay (found under ONEX_SKILL_OVERLAY_ROOTS); the unit holds only where the appender and host name are on this host (OMN-25159).
   host-table-copies-drift-systemd:
