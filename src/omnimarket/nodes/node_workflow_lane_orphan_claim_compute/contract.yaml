@@ -59,7 +59,9 @@ runtime_dispatch:
   invocation_mode: local
   reason: Pure judge; the launching host calls the handler in process and no bus topic reaches it.
   external_trigger: The caller of a finished workflow hands the agent records and the ledger rows to the handler.
-terminal_event: onex.evt.omnimarket.workflow-lane-orphan-claim-judged.v1
+  on_demand:
+    command: the launching host builds HandlerWorkflowLaneOrphanClaim in process after a workflow finishes and passes it the agent records and the ledger rows
+    owner: OmniNode Platform Team
 event_bus:
   subscribe_topics: []
   publish_topics: []
