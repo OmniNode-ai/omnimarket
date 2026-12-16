@@ -87,3 +87,19 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/ci/test_node_names_unique_across_packages_omn27213.py -q -k node_names_unique_across_packages
     cwd: ${OMNI_HOME}/omnimarket
+- id: dod-omn27213-ac3-handler-di
+  description: >-
+    Check the renamed baseline probe handler and model against the shrink-only
+    handler DI baseline. The old paths leave both files without their allowances.
+  source: manual
+  binds_ac: [AC3]
+  checks:
+  - check_type: command
+    check_value: >-
+      uv run --no-project --with 'omnibase-core @ git+https://github.com/OmniNode-ai/omnibase_core@dev-20261215093528-3d3e0889e3e6'
+      python -m omnibase_core.nodes.node_handler_di_check_effect.runtime_handler_di_check
+      --baseline .onex_ratchets/handler_di_baseline.txt
+      .onex_ratchets/handler_di_baseline.txt
+      src/omnimarket/nodes/node_baseline_probe_capture/handlers/handler_baseline_capture.py
+      src/omnimarket/nodes/node_baseline_probe_capture/models/model_baseline.py
+    cwd: ${OMNI_HOME}/omnimarket
