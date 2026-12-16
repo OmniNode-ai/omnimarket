@@ -1,0 +1,116 @@
+schema_version: "1.0.0"
+ticket_id: "OMN-27629"
+title: "onex 0.0.5 talks to dev, staging and prod, each with its own sign-in, and runs cloud work from the CLI and TUI"
+summary: "Binds the omnimarket part of onex 0.0.5 cloud: plain onex uses prod and onex --staging / onex --dev pick staging or dev for that run, each environment keeps its own sign-in, the TUI shows DEV or STAGING off prod, has a Local or Cloud switch with a Cloud panel, cloud failures show one plain line with the fix, and onex doctor checks the cloud. A saved provider key is sent only to the gateway it was saved for, compared by host whatever the spelling. AC4 (cloud work on the onex login account), AC5 (the cloud delegate command's wording), AC9 and AC11 (recorded end-to-end runs) and AC13 are not claimed here; AC10 landed on omnimarket#7851 and AC14 on omnidash#564."
+delivers: ["AC1", "AC2", "AC3", "AC6", "AC7", "AC8", "AC12"]
+is_seam_ticket: false
+interface_change: true
+interfaces_touched: ["public_api"]
+requirements:
+  - id: "req-omn27629-environments-and-cloud"
+    statement: "onex reaches dev, staging and prod with a sign-in for each, and runs cloud work from the CLI and TUI with plain failure lines."
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: dev, staging and prod each have their own sign-in, app, dashboard and gateway, with prod the default -- falsifier: uv run pytest tests -q -k onex_login_env_staging in omnimarket, failing when staging resolves to another environment's addresses"
+      - id: "AC2"
+        statement: "AC2: switching environments keeps each environment's sign-in -- falsifier: uv run pytest tests -q -k environment_switch_keeps_sign_in in omnimarket, failing when a switch drops or reuses another environment's sign-in"
+      - id: "AC3"
+        statement: "AC3: DEV or STAGING is shown whenever onex is not on prod -- falsifier: uv run pytest tests -q -k environment_badge_shown_off_prod in omnimarket, failing when the badge is missing off prod or shown on prod"
+      - id: "AC6"
+        statement: "AC6: the TUI has a Local or Cloud switch, a task-type picker, the answer and receipt, and a Cloud panel with recent runs and a dashboard link -- falsifier: uv run pytest tests -q -k tui_cloud_switch_and_panel in omnimarket"
+      - id: "AC7"
+        statement: "AC7: every cloud failure shows one plain line with the fix and no raw provider, HTTP or Python text -- falsifier: uv run pytest tests -q -k cloud_error_lines_plain in omnimarket"
+      - id: "AC8"
+        statement: "AC8: onex doctor checks the cloud sign-in, gateway and key for the current environment -- falsifier: uv run pytest tests -q -k doctor_checks_cloud in omnimarket"
+      - id: "AC12"
+        statement: "AC12: plain onex uses prod, onex --staging and onex --dev use staging and dev for that run, each keeps its own sign-in, and local work runs signed out while cloud work asks for sign-in -- falsifier: uv run pytest tests -q -k onex_env_flags in omnimarket"
+evidence_requirements:
+  - kind: "tests"
+    description: "The onex environment, sign-in and cloud tests pass."
+    command: "uv run pytest tests/nodes/node_onex_sign_in_effect/test_onex_environments_omn27629.py tests/nodes/node_onex_sign_in_effect/test_sign_in_omn25070.py tests/unit/cli/test_cli_cloud_key_handling_omn27629.py tests/unit/nodes/node_onex_setup_effect/test_tui_cloud_omn27629.py tests/unit/nodes/node_onex_setup_effect/test_doctor_checks_cloud_omn27629.py tests/unit/nodes/node_onex_setup_effect/test_tabs_dashboard.py -q --no-cov"
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn27629-env-staging"
+    description: "Binds AC1: the onex_login_env_staging test passes at the head."
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_onex_sign_in_effect/test_sign_in_omn25070.py -k onex_login_env_staging -q -n 0 --no-cov -p no:cacheprovider"
+        cwd: "."
+  - id: "dod-omn27629-switch-keeps-sign-in"
+    description: "Binds AC2: the environment_switch_keeps_sign_in test passes at the head."
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_onex_sign_in_effect/test_sign_in_omn25070.py -k environment_switch_keeps_sign_in -q -n 0 --no-cov -p no:cacheprovider"
+        cwd: "."
+  - id: "dod-omn27629-badge-off-prod"
+    description: "Binds AC3: the environment_badge_shown_off_prod tests pass at the head."
+    source: "manual"
+    binds_ac: ["AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_onex_sign_in_effect/test_onex_environments_omn27629.py tests/unit/nodes/node_onex_setup_effect/test_tui_cloud_omn27629.py -k environment_badge_shown_off_prod -q -n 0 --no-cov -p no:cacheprovider"
+        cwd: "."
+  - id: "dod-omn27629-tui-cloud"
+    description: "Binds AC6: the tui_cloud_switch_and_panel tests pass at the head."
+    source: "manual"
+    binds_ac: ["AC6"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_onex_setup_effect/test_tui_cloud_omn27629.py tests/unit/nodes/node_onex_setup_effect/test_tabs_dashboard.py -k tui_cloud_switch_and_panel -q -n 0 --no-cov -p no:cacheprovider"
+        cwd: "."
+  - id: "dod-omn27629-plain-errors"
+    description: "Binds AC7: the cloud_error_lines_plain tests pass at the head."
+    source: "manual"
+    binds_ac: ["AC7"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_onex_sign_in_effect/test_onex_environments_omn27629.py tests/unit/nodes/node_onex_setup_effect/test_tui_cloud_omn27629.py -k cloud_error_lines_plain -q -n 0 --no-cov -p no:cacheprovider"
+        cwd: "."
+  - id: "dod-omn27629-doctor-cloud"
+    description: "Binds AC8: the doctor_checks_cloud tests pass at the head."
+    source: "manual"
+    binds_ac: ["AC8"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_onex_setup_effect/test_doctor_checks_cloud_omn27629.py -k doctor_checks_cloud -q -n 0 --no-cov -p no:cacheprovider"
+        cwd: "."
+  - id: "dod-omn27629-env-flags"
+    description: "Binds AC12: the onex_env_flags tests pass at the head."
+    source: "manual"
+    binds_ac: ["AC12"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_onex_sign_in_effect/test_onex_environments_omn27629.py -k onex_env_flags -q -n 0 --no-cov -p no:cacheprovider"
+        cwd: "."
+  - id: "dod-omn27629-key-handling"
+    description: "Binds AC1: a saved provider key goes only to the gateway of the environment it was saved for, whatever the spelling of the gateway address."
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/cli/test_cli_cloud_key_handling_omn27629.py -q -n 0 --no-cov -p no:cacheprovider"
+        cwd: "."
+  - id: "dod-omn27629-deploy-probe"
+    description: "Deploy probe: the cloud receipt handler at the checked-out commit carries _same_gateway, which the merge base does not."
+    source: "manual"
+    checks:
+      - check_type: "command"
+        check_value: |-
+          bash -o pipefail -c 'gh api "repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_onex_setup_effect/handlers/cloud_receipt.py?ref=$(git rev-parse HEAD)" --jq .content | base64 -d | grep -F "def _same_gateway" > /dev/null'
+        cwd: "."
+  - id: "dod-omn27629-integration-proof"
+    description: "The pushed head, run on a lab host, passes the onex environment, sign-in, cloud and key-handling tests. Hosted CI cannot reach the lab, so only the local Done gate runs this unbound check. The recorded cloud dev runs of AC9 and AC11 are tracked on the ticket, not here."
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: |-
+          uv run onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane q-onex005cloud-27629 -- uv run --frozen pytest tests/nodes/node_onex_sign_in_effect/test_onex_environments_omn27629.py tests/nodes/node_onex_sign_in_effect/test_sign_in_omn25070.py tests/unit/cli/test_cli_cloud_key_handling_omn27629.py tests/unit/nodes/node_onex_setup_effect/test_tui_cloud_omn27629.py tests/unit/nodes/node_onex_setup_effect/test_doctor_checks_cloud_omn27629.py -q --no-cov
+        cwd: "."
