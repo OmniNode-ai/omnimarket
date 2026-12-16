@@ -71,6 +71,10 @@ steps:
     node: node_fixer_dispatcher
     command_topic: onex.cmd.omnimarket.fixer-dispatch-start.v1
     role: routes a red, conflicted or behind pull request to its fixer
+  - id: escalation_plan
+    node: node_pr_landing_escalation_plan_compute
+    command_topic: onex.cmd.omnimarket.pr-landing-escalation-plan-requested.v1
+    role: replaces the controller's escalation step (escalation_plan, escalation_slot, escalation_actions, superseded_close, release_misparked_causes); plans the conflict, triage and decide worker or the superseded close for each head whose worker budget is spent, and records the delivery rows; the worker start is the spawn node's and the close operation is the close node's
   - id: write
     node: node_pr_landing_github_effect
     command_topic: onex.cmd.omnimarket.pr-landing-github-requested.v1
@@ -106,9 +110,6 @@ to_build:
   - id: worker_lease
     node: node_pr_landing_worker_lease_effect
     what: spawn, probe, kill and revoke detached fix workers under leases keyed repo#pr
-  - id: escalation_plan
-    node: node_pr_landing_escalation_plan_compute
-    what: the escalation and park plan and its delivery
   - id: heal
     node: node_pr_landing_heal_effect
     what: window, merge-conflict and change-control re-drives over node_rebase_effect and node_ticket_contract_merge_compute

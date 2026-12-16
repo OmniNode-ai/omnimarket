@@ -144,3 +144,16 @@ def test_the_post_decision_github_writes_read_ported_with_the_effect_node() -> N
     for kind in GHOPS_KINDS:
         assert rows[kind]["status"] == "ported", kind
         assert "node_pr_landing_github_effect" in _row_nodes(rows[kind]), kind
+
+
+def test_the_escalation_rows_are_ported_with_the_escalation_plan_node() -> None:
+    """Falsifier (OMN-27686 AC3): a covered escalation row that is not ported with its node."""
+    ported = {str(r["kind"]): r["nodes"] for r in _rows() if r["status"] == "ported"}
+    for kind in (
+        "escalation_decide",
+        "escalation_triage",
+        "escalation_conflict",
+        "escalation_superseded",
+        "cause_refused",
+    ):
+        assert ported.get(kind) == ["node_pr_landing_escalation_plan_compute"], kind

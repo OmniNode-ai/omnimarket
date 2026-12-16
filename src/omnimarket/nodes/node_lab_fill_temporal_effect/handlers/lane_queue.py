@@ -32,6 +32,9 @@ from omnimarket.nodes.node_floor_fill_orchestrator.handlers.handler_floor_fill_w
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.placement_verdict import (
     judge,
 )
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import (
+    intake_problems,
+)
 
 COLUMNS = ("lane", "ticket", "repo", "host", "pr", "brief", "model")
 DEFAULT_MODEL = "sonnet"
@@ -160,21 +163,32 @@ def parse_line(text: str) -> ModelLaneQueueLine:
     values["model"] = values.get("model") or DEFAULT_MODEL
     values["brief"] = values["brief"].replace("\\n", "\n")
     try:
-        return ModelLaneQueueLine(**values)
+        line = ModelLaneQueueLine(**values)
     except ValueError as exc:
         raise LaneQueueError(f"a queue line has a bad cell: {text[:80]!r}") from exc
+    if problems := intake_problems(line.ticket, line.pr, line.brief):
+        raise LaneQueueError(f"{line.lane} refused at intake: " + "; ".join(problems))
+    return line
 
 
 def read_lines(text: str) -> dict[str, str]:
-    """The queue file's lines by lane name; a line that is not a lane, or a name used for two lines, refuses the load."""
+    """The queue file's lines by lane name; a line that is not a lane, a line the runner's brief check is sure to refuse
+    (``queue_intake``), or a name used for two lines, refuses the load, with every such line named."""
     out: dict[str, str] = {}
+    refused: list[str] = []
     for raw in text.splitlines():
         if not raw.strip() or raw.startswith("#"):
             continue
-        line = parse_line(raw)
+        try:
+            line = parse_line(raw)
+        except LaneQueueError as exc:
+            refused.append(str(exc))
+            continue
         if out.get(line.lane, raw) != raw:
-            raise LaneQueueError(f"two different lines are named {line.lane}")
+            refused.append(f"two different lines are named {line.lane}")
         out[line.lane] = raw
+    if refused:
+        raise LaneQueueError("\n".join(refused))
     return out
 
 
