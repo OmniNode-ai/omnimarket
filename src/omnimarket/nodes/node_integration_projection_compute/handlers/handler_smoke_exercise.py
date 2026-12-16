@@ -18,8 +18,8 @@ from omnimarket.models.integration_reading import (
     ModelSmokeTriggerRequest,
     ModelSmokeTriggerResult,
 )
-from omnimarket.nodes.node_integration_projection_compute.handlers.handler_smoke_trigger_step import (
-    HandlerSmokeTriggerStep,
+from omnimarket.nodes.node_integration_projection_compute.smoke_trigger_step import (
+    plan_smoke_trigger,
 )
 
 
@@ -29,7 +29,6 @@ class HandlerSmokeExercise:
     def handle(self, request: ModelSmokeExerciseRequest) -> ModelSmokeExerciseResult:
         if request.build_tag == request.previous_build_tag:
             return ModelSmokeExerciseResult(exercised=False, commands=(), rows=())
-        step = HandlerSmokeTriggerStep()
         commands: list[ModelSmokeTriggerResult] = []
         rows: list[ModelSmokeExerciseRow] = []
         for change in request.changes:
@@ -43,7 +42,7 @@ class HandlerSmokeExercise:
                     )
                 )
                 continue
-            trigger = step.handle(
+            trigger = plan_smoke_trigger(
                 ModelSmokeTriggerRequest(
                     node=change.node,
                     smoke_request=change.smoke_request,
