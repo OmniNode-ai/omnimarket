@@ -27,7 +27,7 @@ from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any, NamedTuple, cast
+from typing import Any, NamedTuple, Protocol, cast
 
 import yaml
 from pydantic import ValidationError
@@ -163,31 +163,130 @@ def _rows_between(
         raise LaneQueueInputError(f"lane-rows: {type(exc).__name__}") from exc
 
 
+class ProtocolWindowCache(Protocol):
+    """The fill's shared store, where a read hour's digest is kept for the next plan, on whichever host it runs."""
+
+    def document(self, item: str) -> str | None: ...
+
+    def put_document(self, item: str, text: str) -> None: ...
+
+
+def _digest(rows: Sequence[Mapping[str, Any]], marker: str) -> dict[str, Any]:
+    """What the plan keeps of one window: each CLAIM's lane, stamp and remote flag, each TERMINAL's lane, stamp and crash flag."""
+    return {
+        "marker": marker,
+        "claims": [
+            [str(r["row_lane"]), _stamp_of(r), marker in str(r["raw_row"])]
+            for r in rows
+            if r["row_type"] == "CLAIM"
+        ],
+        "terminals": [
+            [str(r["row_lane"]), _stamp_of(r), _crashed(r)]
+            for r in rows
+            if r["row_type"] == "TERMINAL"
+        ],
+    }
+
+
+def _stamp_of(row: Mapping[str, Any]) -> str:
+    return str(
+        row.get("row_timestamp") or str(row["raw_row"]).split(" | ", 1)[0]
+    ).strip()
+
+
+def _window_key(start: datetime) -> str:
+    """The cache key of the hour; it starts with ``@``, which no lane name does."""
+    return f"@lane-rows/{_stamp(start)}"
+
+
+def _cached_digest(
+    cache: ProtocolWindowCache | None, start: datetime, marker: str
+) -> dict[str, Any] | None:
+    if cache is None:
+        return None
+    try:
+        text = cache.document(_window_key(start))
+        found = None if text is None else json.loads(text)
+    except (ValueError, RuntimeError):
+        return None
+    if not isinstance(found, dict) or found.get("marker") != marker:
+        return None
+    return cast(dict[str, Any], found)
+
+
 def lane_rows(
     config: Mapping[str, Any],
     since: datetime,
     until: datetime,
     environ: Mapping[str, str],
+    cache: ProtocolWindowCache | None = None,
 ) -> ModelLaneRows:
-    """The lanes that claimed and the remote lanes still running between the two, read over the bus window by window."""
+    """The lanes that claimed and the remote lanes still running between the two, read over the bus window by window.
+
+    The windows are the clock's own hours, so the same hour is the same read on every run (the first reaches back to the start of
+    the hour ``since`` falls in, never short of it). An hour that ended more than
+    ``seal_seconds`` ago is read once and its digest kept in ``cache``; the next plan reads the open hour only. An hour
+    that was read when another was refused stays kept, so the retry reads the one that failed.
+    """
     command = shlex.split(environ.get(str(config["command_env"]), ""))
     if not command:
         raise LaneQueueInputError(f"lane-rows: {config['command_env']} is not set")
     argv = [*command, *map(str, config["command_args"])]
-    step = timedelta(seconds=int(config["window_seconds"]))
-    starts = [since]
-    while starts[-1] + step < until:
-        starts.append(starts[-1] + step)
-    with ThreadPoolExecutor(len(starts)) as pool:
-        windows = pool.map(
-            lambda start: _rows_between(config, argv, start, min(start + step, until)),
-            starts,
-        )
-        rows = [row for window in windows for row in window]
     marker = str(config["remote_lane_cell"])
+    step = int(config["window_seconds"])
+    seal = timedelta(seconds=int(config["seal_seconds"]))
+    first = int(since.timestamp()) // step * step
+    starts = [
+        datetime.fromtimestamp(at, UTC)
+        for at in range(first, int(until.timestamp()), step)
+    ]
+
+    def sealed(start: datetime) -> bool:
+        return start + timedelta(seconds=step) <= until - seal
+
+    digests: dict[datetime, dict[str, Any]] = {}
+    unread: list[datetime] = []
+    for start in starts:
+        found = _cached_digest(cache, start, marker) if sealed(start) else None
+        if found is None:
+            unread.append(start)
+        else:
+            digests[start] = found
+
+    def read(start: datetime) -> dict[str, Any] | LaneQueueInputError:
+        end = min(start + timedelta(seconds=step), until)
+        try:
+            return _digest(_rows_between(config, argv, start, end), marker)
+        except LaneQueueInputError as exc:
+            return exc
+
+    with ThreadPoolExecutor(max(1, len(unread))) as pool:
+        answers = list(pool.map(read, unread))
+    refused: LaneQueueInputError | None = None
+    for start, answer in zip(unread, answers, strict=True):
+        if isinstance(answer, LaneQueueInputError):
+            refused = refused or answer
+            continue
+        digests[start] = answer
+        if cache is not None and sealed(start):
+            try:
+                cache.put_document(_window_key(start), json.dumps(answer))
+            except RuntimeError as exc:
+                sys.stderr.write(f"lane-rows: hour {_stamp(start)} not kept: {exc}\n")
+    if refused is not None:
+        raise refused
     alive_since = until - timedelta(seconds=int(config["running_life_seconds"]))
-    claims = [row for row in rows if row["row_type"] == "CLAIM"]
-    terminals = [row for row in rows if row["row_type"] == "TERMINAL"]
+
+    claims = [
+        {"row_lane": lane, "row_timestamp": stamp, "raw_row": marker if remote else ""}
+        for start in starts
+        for lane, stamp, remote in digests[start]["claims"]
+    ]
+    terminals = [
+        {"row_lane": lane, "row_timestamp": stamp, "crashed": crashed}
+        for start in starts
+        for lane, stamp, crashed in digests[start]["terminals"]
+    ]
     ended = {str(row["row_lane"]) for row in terminals}
     claim_at = _newest(claims)
     terminal_at = _newest(terminals)
@@ -200,7 +299,7 @@ def lane_rows(
     remote = {
         str(row["row_lane"])
         for row in claims
-        if marker in str(row["raw_row"]) and _may_run(row, alive_since)
+        if row["raw_row"] and _may_run(row, alive_since)
     }
     return ModelLaneRows(
         claimed=claimed,
@@ -208,14 +307,16 @@ def lane_rows(
         claim_at=claim_at,
         terminal_at=terminal_at,
         crashed=frozenset(
-            lane for lane, row in newest_terminal.items() if _crashed(row)
+            lane for lane, row in newest_terminal.items() if row["crashed"]
         ),
     )
 
 
 def _row_time(row: Mapping[str, Any]) -> datetime:
     """A row's stamp; one that cannot be read sorts first and so is never the newest."""
-    stamp = str(row.get("row_timestamp") or str(row["raw_row"]).split(" | ", 1)[0])
+    stamp = str(
+        row.get("row_timestamp") or str(row.get("raw_row", "")).split(" | ", 1)[0]
+    )
     try:
         return datetime.strptime(stamp.strip(), "%Y-%m-%dT%H:%M:%SZ").replace(
             tzinfo=UTC
@@ -254,7 +355,9 @@ def _crashed(row: Mapping[str, Any]) -> bool:
 
 def _may_run(row: Mapping[str, Any], alive_since: datetime) -> bool:
     """Whether a CLAIM is young enough for its lane to be running; a row whose stamp cannot be read counts as running."""
-    stamp = str(row.get("row_timestamp") or str(row["raw_row"]).split(" | ", 1)[0])
+    stamp = str(
+        row.get("row_timestamp") or str(row.get("raw_row", "")).split(" | ", 1)[0]
+    )
     try:
         claimed_at = datetime.strptime(stamp.strip(), "%Y-%m-%dT%H:%M:%SZ")
     except ValueError:
@@ -390,7 +493,7 @@ def _answer(
         # A minute ahead, so a row stamped by a host whose clock runs fast is inside the last window.
         until = now() + timedelta(minutes=1)
         since = until - timedelta(seconds=bounds.claim_lookback_seconds)
-        lanes = lane_rows(config["lane_rows"], since, until, env)
+        lanes = lane_rows(config["lane_rows"], since, until, env, cache=queue)
         return plan_tick(
             queue,
             placer=placer,
