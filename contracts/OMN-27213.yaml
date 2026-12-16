@@ -92,7 +92,6 @@ dod_evidence:
     Check the renamed baseline probe handler and model against the shrink-only
     handler DI baseline. The old paths leave both files without their allowances.
   source: manual
-  binds_ac: [AC3]
   checks:
   - check_type: command
     check_value: >-
