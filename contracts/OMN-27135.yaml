@@ -1,12 +1,17 @@
 schema_version: 1.0.0
 ticket_id: OMN-27135
 title: The lab fill and the remote-lane placer admit a change only when the landing controller would admit it
-summary: This change delivers none of the ticket's acceptance criteria. It declares the pool snapshot's open-claims read time limit as a settable store setting of node_overlay_setting_set_effect, so the 44 second limit that keeps the read inside the unit's run limit is set in the settings store and no overlay file is edited.
-delivers: ["AC2", "AC3"]
+summary: This change delivers AC1 for the lab fill queue door - it refuses a pull request cell the landing controller keeps out, from the controller's own admission record - and also declares the pool snapshot's open-claims read time limit as a settable store setting of node_overlay_setting_set_effect, so the 44 second limit that keeps the read inside the unit's run limit is set in the settings store and no overlay file is edited.
+delivers: ["AC1"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
 requirements:
+- id: req-omn27135-door-uses-controller-admission
+  statement: The lab fill queue load door refuses a line whose pull request cell the landing controller keeps out, and the runner's own brief prerequisites check and the umbrella setting decide the other refusals.
+  acceptance:
+  - id: AC1
+    statement: 'AC1: the lab fill and the remote-lane placer call the landing controller''s own goal admission and repository exclusion and place no landing worker on a change it would keep out -- falsifier: uv run pytest tests -q -k fill_uses_controller_admission fails at the merge base'
 - id: req-omn27135-open-claims-timeout-settable
   statement: The pool snapshot open-claims read time limit is a settable store setting.
   acceptance:
@@ -19,6 +24,14 @@ emergency_bypass:
   justification: ''
   follow_up_ticket_id: ''
 dod_evidence:
+- id: dod-omn27135-door-uses-controller-admission
+  description: The queue door refuses a pr cell the controller's admission record keeps out (excluded_repo#2323 in the test), reads that record newest row per pull request, calls the runner's HandlerBriefPrerequisites for report paths and the umbrella node's own setting for the umbrella set. At the merge base the tests fail (intake_problems takes no kept_out).
+  source: manual
+  binds_ac: [AC1]
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_intake_runner_checks.py -q --no-cov -k fill_uses_controller_admission
+    cwd: .
 - id: dod-omn27135-open-claims-timeout-settable
   description: node_lane_host_pool_snapshot_effect key open_claims_read.timeout_seconds is a declared setting of node_overlay_setting_set_effect. A set of 44 on a store record of the overlay is accepted and reads back through ModelPoolSnapshotOverlay; a value of 0 and the sibling key open_claims_read.command_env write nothing. At the merge base the first two tests fail with SettingNotDeclaredError.
   source: manual

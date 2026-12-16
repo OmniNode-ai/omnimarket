@@ -32,6 +32,7 @@ from typing import Any, NamedTuple, cast
 import yaml
 from pydantic import ValidationError
 
+from omnimarket.handlers.overlay_store.overlay_errors import NodeOverlayError
 from omnimarket.handlers.process_environment import (
     export_to_process_environment,
     process_environment,
@@ -53,6 +54,9 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
     plan_tick,
     read_lines,
     task_text,
+)
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import (
+    controller_kept_out_reader,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.step_runner import (
     ENV_STEP_KEY,
@@ -403,7 +407,7 @@ def _answer(
         place = runner_placer(config, settings, {**env, **secrets})
         return launch_tick(plan, queue, place, bounds).model_dump_json()
     if args.verb == "queue-load":
-        lines = read_lines(_file_text(args.file))
+        lines = read_lines(_file_text(args.file), controller_kept_out_reader(env))
         added = queue.enqueue_documents(lines, held=args.held)
         stored = sum(queue.document(lane) is not None for lane in lines)
         return json.dumps({"read": len(lines), "added": added, "stored": stored})
@@ -451,7 +455,7 @@ def run_verb(
             process_environment() if environ is None else environ,
             now,
         )
-    except LaneQueueInputError as exc:
+    except (LaneQueueInputError, NodeOverlayError) as exc:
         sys.stderr.write(f"lane-queue REFUSED {exc}\n")
         return EXIT_INPUT_UNAVAILABLE
     except LaneQueueError as exc:

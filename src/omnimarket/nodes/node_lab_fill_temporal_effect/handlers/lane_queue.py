@@ -33,6 +33,7 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.placement_verdict i
     judge,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import (
+    KeptOut,
     intake_problems,
 )
 
@@ -153,7 +154,7 @@ class ModelLaneQueueSettings(BaseModel):
 Placer = Callable[[ModelLaneQueueLine], tuple[int, str] | None]
 
 
-def parse_line(text: str) -> ModelLaneQueueLine:
+def parse_line(text: str, kept_out: KeptOut | None = None) -> ModelLaneQueueLine:
     cells = text.rstrip("\n").split("\t")
     if len(cells) not in (len(COLUMNS) - 1, len(COLUMNS)):
         raise LaneQueueError(
@@ -166,12 +167,14 @@ def parse_line(text: str) -> ModelLaneQueueLine:
         line = ModelLaneQueueLine(**values)
     except ValueError as exc:
         raise LaneQueueError(f"a queue line has a bad cell: {text[:80]!r}") from exc
-    if problems := intake_problems(line.ticket, line.pr, line.brief):
+    if problems := intake_problems(
+        line.ticket, line.pr, line.brief, model=line.model, kept_out=kept_out
+    ):
         raise LaneQueueError(f"{line.lane} refused at intake: " + "; ".join(problems))
     return line
 
 
-def read_lines(text: str) -> dict[str, str]:
+def read_lines(text: str, kept_out: KeptOut | None = None) -> dict[str, str]:
     """The queue file's lines by lane name; a line that is not a lane, a line the runner's brief check is sure to refuse
     (``queue_intake``), or a name used for two lines, refuses the load, with every such line named."""
     out: dict[str, str] = {}
@@ -180,7 +183,7 @@ def read_lines(text: str) -> dict[str, str]:
         if not raw.strip() or raw.startswith("#"):
             continue
         try:
-            line = parse_line(raw)
+            line = parse_line(raw, kept_out)
         except LaneQueueError as exc:
             refused.append(str(exc))
             continue
