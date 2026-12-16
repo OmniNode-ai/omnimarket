@@ -6,8 +6,8 @@ title: "The remote lane close and ledger admission nodes accept delegation_reaso
 summary: >-
   The lane brief tells lanes to write delegated=0 reason=not-attempted:<why>. The close node and the ledger admission
   node refused it, so a lane's own partial or blocked outcome closed as rejected-no-delegation. Both reason regexes and
-  the declared reason lists now carry not-attempted:<why>. This change delivers no acceptance criterion of the ticket. The lane result sweep also closes every finished lane that holds an open CLAIM and wrote no TERMINAL, from its run receipt.
-delivers: []
+  the declared reason lists now carry not-attempted:<why>. This change delivers AC2 and leaves AC1 unbound. The lane result sweep also closes every finished lane that holds an open CLAIM and wrote no TERMINAL, from its run receipt.
+delivers: ["AC2"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
