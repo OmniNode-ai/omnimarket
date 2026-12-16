@@ -66,8 +66,11 @@ def _handle(
     handler_class = resolve_handler(
         f"{HandlerLandingStateMirror.__module__}:{HandlerLandingStateMirror.__name__}"
     )
-    handler = handler_class(cast(ModelONEXContainer, _RunnerContainer(run)))
-    return cast(ModelLandingStateMirrorResult, handler.handle(request))  # type: ignore[attr-defined]
+    handler = cast(
+        HandlerLandingStateMirror,
+        handler_class(cast(ModelONEXContainer, _RunnerContainer(run))),
+    )
+    return handler.handle(request)
 
 
 def controller_loaded(run: Runner, uid: int) -> bool:
