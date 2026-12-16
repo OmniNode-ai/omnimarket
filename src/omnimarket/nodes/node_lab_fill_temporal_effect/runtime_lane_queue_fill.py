@@ -94,11 +94,32 @@ def load_queue_config(registry_root: str) -> dict[str, Any]:
     return cast(dict[str, Any], filled(document["lane_queue"]))
 
 
+#: The remote-lane runner's text for a lane that died, and the TERMINAL outcomes that name a finished lane.
+_CRASH_TEXT = "ended status=crashed"
+_FINISHED_OUTCOMES = frozenset({"done", "handed-off", "blocked", "partial"})
+
+
 class ModelLaneRows(NamedTuple):
     """The lanes of the lookback: every one that wrote a CLAIM, and the remote lanes among them with no TERMINAL yet."""
 
     claimed: frozenset[str]
     running: frozenset[str]
+    #: Each lane's newest CLAIM and newest TERMINAL time, and the lanes whose newest TERMINAL reads as a crash.
+    claim_at: Mapping[str, datetime] = {}
+    terminal_at: Mapping[str, datetime] = {}
+    crashed: frozenset[str] = frozenset()
+
+    def crashed_after_claim(
+        self, now: datetime, lookback_seconds: int
+    ) -> dict[str, datetime]:
+        """The lanes whose crash is the last word: a TERMINAL newer than every CLAIM, inside the lookback."""
+        oldest = now - timedelta(seconds=lookback_seconds)
+        return {
+            lane: self.terminal_at[lane]
+            for lane in self.crashed
+            if self.terminal_at[lane] > self.claim_at.get(lane, oldest)
+            and self.terminal_at[lane] > oldest
+        }
 
 
 def _stamp(moment: datetime) -> str:
@@ -162,14 +183,69 @@ def lane_rows(
     marker = str(config["remote_lane_cell"])
     alive_since = until - timedelta(seconds=int(config["running_life_seconds"]))
     claims = [row for row in rows if row["row_type"] == "CLAIM"]
-    ended = {str(row["row_lane"]) for row in rows if row["row_type"] == "TERMINAL"}
+    terminals = [row for row in rows if row["row_type"] == "TERMINAL"]
+    ended = {str(row["row_lane"]) for row in terminals}
+    claim_at = _newest(claims)
+    terminal_at = _newest(terminals)
+    newest_terminal = {
+        lane: row
+        for row in sorted(terminals, key=_row_time)
+        for lane in [str(row["row_lane"])]
+    }
     claimed = frozenset(str(row["row_lane"]) for row in claims)
     remote = {
         str(row["row_lane"])
         for row in claims
         if marker in str(row["raw_row"]) and _may_run(row, alive_since)
     }
-    return ModelLaneRows(claimed=claimed, running=frozenset(remote - ended))
+    return ModelLaneRows(
+        claimed=claimed,
+        running=frozenset(remote - ended),
+        claim_at=claim_at,
+        terminal_at=terminal_at,
+        crashed=frozenset(
+            lane for lane, row in newest_terminal.items() if _crashed(row)
+        ),
+    )
+
+
+def _row_time(row: Mapping[str, Any]) -> datetime:
+    """A row's stamp; one that cannot be read sorts first and so is never the newest."""
+    stamp = str(row.get("row_timestamp") or str(row["raw_row"]).split(" | ", 1)[0])
+    try:
+        return datetime.strptime(stamp.strip(), "%Y-%m-%dT%H:%M:%SZ").replace(
+            tzinfo=UTC
+        )
+    except ValueError:
+        return datetime.min.replace(tzinfo=UTC)
+
+
+def _newest(rows: Sequence[Mapping[str, Any]]) -> dict[str, datetime]:
+    newest: dict[str, datetime] = {}
+    for row in rows:
+        lane = str(row["row_lane"])
+        newest[lane] = max(
+            newest.get(lane, datetime.min.replace(tzinfo=UTC)), _row_time(row)
+        )
+    return newest
+
+
+def _crashed(row: Mapping[str, Any]) -> bool:
+    """Whether a TERMINAL is the remote-lane runner's crash text and names no finished outcome.
+
+    The ledger rows the fill reads carry ``row_type``, ``row_lane`` and ``raw_row`` (and sometimes ``row_timestamp``),
+    not parsed cells, so the outcome is read from the row text the way the lane result sweep reads its cells.
+    """
+    raw = str(row["raw_row"])
+    outcome = next(
+        (
+            c.partition("=")[2].strip().lower()
+            for c in raw.split(" | ")
+            if c.startswith("outcome=")
+        ),
+        "",
+    )
+    return _CRASH_TEXT in raw and outcome not in _FINISHED_OUTCOMES
 
 
 def _may_run(row: Mapping[str, Any], alive_since: datetime) -> bool:
@@ -316,6 +392,7 @@ def _answer(
             placer=placer,
             room=max(0, settings.max_running_lanes - len(lanes.running)),
             claimed=lanes.claimed,
+            crashed=lanes.crashed_after_claim(now(), bounds.claim_lookback_seconds),
             now=now(),
             bounds=bounds,
         ).model_dump_json()
