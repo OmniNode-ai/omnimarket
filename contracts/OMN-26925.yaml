@@ -88,3 +88,14 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/ci/test_commit_hook_scope_omn26925.py -q -n 0 --no-cov -p no:cacheprovider"
         cwd: "."
+  - id: "dod-omn26925-normalization-symmetry-scoped"
+    description: >-
+      The normalization-symmetry hook parses the files that name TopicBase and the files that define a model those files pass
+      as an argument, not every file under src, and gives the whole-tree scan's verdict on recorded two-file inputs, refused
+      and passed. The test fails at the merge base, where the scoped scan module does not exist.
+    source: "manual"
+    binds_ac: [AC3]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/ci/test_normalization_symmetry_scoped_omn26925.py -q -n 0 --no-cov -p no:cacheprovider"
+        cwd: "."
