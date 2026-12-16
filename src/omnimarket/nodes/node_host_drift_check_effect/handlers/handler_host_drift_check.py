@@ -5,7 +5,10 @@
 from datetime import UTC, datetime, timedelta
 
 from omnimarket.handlers.handler_host_profile import (
+    WATCHER_STATE_MAX_AGE_S,
+    WATCHER_STATE_SYNC_SUBJECT,
     HandlerHostProfileCompute,
+    carries_state_sync,
     liveness_row,
     prepush_target_files,
 )
@@ -131,6 +134,16 @@ class HandlerHostDriftCheck:
                             ),
                         )
                     )
+        if carries_state_sync(profile) and (
+            seen.watcher_state_age_seconds is None
+            or seen.watcher_state_age_seconds > WATCHER_STATE_MAX_AGE_S
+        ):
+            findings.append(
+                ModelDriftFinding(
+                    kind=EnumDriftKind.STALE_WATCHER_STATE,
+                    subject=WATCHER_STATE_SYNC_SUBJECT,
+                )
+            )
         if not seen.errors:
             declared_units = set(derived.systemd_units)
             for name in derived.systemd_units:

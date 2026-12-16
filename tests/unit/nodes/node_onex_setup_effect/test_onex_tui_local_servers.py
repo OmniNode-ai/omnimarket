@@ -332,7 +332,9 @@ async def test_a_delegated_task_does_not_change_the_model_shown_as_first() -> No
     )
     runner = _Runner([], captured=answer)
     app = OnexTui(root=_root, runner=runner, load_status=_status)
-    async with app.run_test() as pilot:
+    # OMN-27629: the bar starts with Local now; at 80 columns the last run
+    # keeps only its cost, so the answering model is read at 100.
+    async with app.run_test(size=(100, 24)) as pilot:
         await pilot.pause()
         await _type(pilot, "hello")
         await pilot.press("enter")

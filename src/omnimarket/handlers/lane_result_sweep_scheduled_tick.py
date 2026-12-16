@@ -20,6 +20,7 @@ from omnimarket.nodes.node_lane_result_sweep_effect.handlers.handler_lane_result
     HandlerLaneResultSweep,
 )
 from omnimarket.nodes.node_lane_result_sweep_effect.overlay import load_overlay
+from omnimarket.nodes.node_lane_result_sweep_effect.receipts import NoLaneRunReceipts
 from omnimarket.nodes.node_reading_writer_effect.adapters.ledger_adapters import (
     LedgerRouteError,
     build_appender,
@@ -56,7 +57,11 @@ def run_lane_result_sweep_tick(
     if appender is None:
         appender = build_appender(overlay.ledger_append, overlay.publish.lane, environ)
     handler = HandlerLaneResultSweep(
-        overlay=overlay, ledger=ledger, appender=appender, clock=clock
+        overlay=overlay,
+        ledger=ledger,
+        appender=appender,
+        clock=clock,
+        run_receipts=NoLaneRunReceipts(),
     )
     result = handler.handle(
         ModelLaneResultSweepCommand(

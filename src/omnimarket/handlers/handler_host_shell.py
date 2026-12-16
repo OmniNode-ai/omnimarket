@@ -9,7 +9,9 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 
 from omnimarket.handlers.handler_host_profile import (
+    WATCHER_STATE_FIRST_PATH,
     HandlerHostProfileCompute,
+    carries_state_sync,
     prepush_target_files,
 )
 from omnimarket.models.model_host_profile import (
@@ -91,6 +93,11 @@ def measure_script(profile: ModelHostProfile) -> str:
         lines.append(
             f'[ -f {hooks} ] && printf "H\\t%s\\n" "$(stat -c %Y {hooks})"; true'
         )
+    if carries_state_sync(profile):
+        state = q(f"{profile.registry_root.rstrip('/')}/{WATCHER_STATE_FIRST_PATH}")
+        lines.append(
+            f'[ -f {state} ] && printf "A\\t%s\\n" "$(( $(date +%s) - $(stat -c %Y {state}) ))"; true'
+        )
     glob = q(profile.unit_prefix + "*")
     for scope in ("--user", "--system"):
         lines.append(
@@ -115,6 +122,7 @@ def parse_measurement(profile: ModelHostProfile, output: str) -> ModelHostMeasur
     overlay_dirty = False
     sessions: list[ModelClaudeSession] = []
     hooks_changed: datetime | None = None
+    state_age: int | None = None
     for raw in output.splitlines():
         tag, _, rest = raw.partition("\t")
         if tag == "E":
@@ -132,6 +140,8 @@ def parse_measurement(profile: ModelHostProfile, output: str) -> ModelHostMeasur
             rows.setdefault(target, []).append(line)
         elif tag == "L":
             native_ids.append(rest.strip())
+        elif tag == "A":
+            state_age = int(rest)
         elif tag == "U":
             units.append(rest)
         elif tag == "S":
@@ -160,6 +170,7 @@ def parse_measurement(profile: ModelHostProfile, output: str) -> ModelHostMeasur
         prepush_rows={k: tuple(v) for k, v in rows.items()},
         liveness_native_ids=tuple(native_ids),
         units=tuple(sorted(set(units))),
+        watcher_state_age_seconds=state_age,
         overlay_clone_measured=overlay_measured,
         overlay_clone_behind=overlay_behind,
         overlay_clone_dirty=overlay_dirty,
