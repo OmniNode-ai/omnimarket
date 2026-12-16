@@ -15,10 +15,13 @@ from __future__ import annotations
 import re
 import sys
 from collections.abc import Sequence
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
 
 from omnibase_core.validation.checker_normalization_symmetry import (
+    ModelAlias,
+    ModelPydanticSchema,
+    ModelRegistry,
     NormalizationSymmetryChecker,
     SourceModule,
     SymmetryFinding,
@@ -27,18 +30,21 @@ from omnibase_core.validation.checker_normalization_symmetry import (
 )
 
 
-class _RecordingRegistry:
-    """Duck-type replacement for ``ModelRegistry``.
+@dataclass(frozen=True)
+class _RecordingRegistry(ModelRegistry):
+    """A ``ModelRegistry`` that resolves nothing and records the model names asked for.
 
-    ``resolve(alias, module_names)`` records ``alias.model_name`` and
-    returns ``None`` so the checker never needs real Pydantic schemas.
+    ``resolve(alias, module_names)`` records ``alias.model_name`` and returns
+    ``None`` so the checker never needs real Pydantic schemas.
     """
 
-    def __init__(self) -> None:
-        self.candidates: set[str] = set()
+    candidates: set[str] = field(default_factory=set)
 
-    def resolve(self, alias: Any, current_module_names: Any) -> None:
+    def resolve(
+        self, alias: ModelAlias, current_module_names: frozenset[str]
+    ) -> ModelPydanticSchema | None:
         self.candidates.add(alias.model_name)
+        return None
 
 
 def _read_py_files(root: Path) -> list[tuple[Path, str]]:
@@ -76,7 +82,7 @@ def scoped_scan(root: Path) -> list[SymmetryFinding]:
 
     # Step 2 - parse topic files and collect candidate model names.
     topic_modules: list[SourceModule] = []
-    registry = _RecordingRegistry()
+    registry = _RecordingRegistry(by_name={}, by_qualified_name={})
     for path, source in topic_files:
         module = parse_source_module(root, path, source)
         if module is not None:
@@ -84,7 +90,7 @@ def scoped_scan(root: Path) -> list[SymmetryFinding]:
             checker = NormalizationSymmetryChecker(
                 str(path),
                 module_names=module.module_names,
-                model_registry=registry,  # type: ignore[arg-type]  # NOTE(OMN-26925): duck-typed recorder, only resolve() is called
+                model_registry=registry,
             )
             checker.visit(module.tree)
 

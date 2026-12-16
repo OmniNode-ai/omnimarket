@@ -16,7 +16,10 @@ from pathlib import Path
 
 import pytest
 import yaml
-from omnibase_core.validation.checker_normalization_symmetry import scan_source_tree
+from omnibase_core.validation.checker_normalization_symmetry import (
+    SymmetryFinding,
+    scan_source_tree,
+)
 
 from omnimarket.handlers.scoped_normalization_symmetry import main, scoped_scan
 
@@ -57,7 +60,7 @@ def _tree(tmp_path: Path, files: dict[str, str]) -> Path:
     return root
 
 
-def _messages(findings: list) -> list[str]:  # type: ignore[type-arg]
+def _messages(findings: list[SymmetryFinding]) -> list[str]:
     return [finding.message for finding in findings]
 
 
