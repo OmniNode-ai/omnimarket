@@ -215,8 +215,8 @@ src/omnimarket/nodes/node_autopilot_orchestrator/handlers/handler_autopilot_orch
 src/omnimarket/nodes/node_autopilot_orchestrator/models/model_autopilot_phase_result.py 1
 src/omnimarket/nodes/node_awaiting_reply_effect/adapters/adapter_linear_comment_port.py 1
 src/omnimarket/nodes/node_awaiting_reply_effect/handlers/handler_awaiting_reply_send.py 3
-src/omnimarket/nodes/node_baseline_capture/handlers/handler_baseline_capture.py 1
-src/omnimarket/nodes/node_baseline_capture/models/model_baseline.py 1
+src/omnimarket/nodes/node_baseline_probe_capture/handlers/handler_baseline_capture.py 1
+src/omnimarket/nodes/node_baseline_probe_capture/models/model_baseline.py 1
 src/omnimarket/nodes/node_baseline_cluster_ticket_effect/handlers/handler_baseline_cluster_ticket.py 1
 src/omnimarket/nodes/node_baseline_cluster_ticket_effect/handlers/handler_baseline_cluster_ticket_bus.py 2
 src/omnimarket/nodes/node_baseline_compare/handlers/handler_baseline_compare.py 3
