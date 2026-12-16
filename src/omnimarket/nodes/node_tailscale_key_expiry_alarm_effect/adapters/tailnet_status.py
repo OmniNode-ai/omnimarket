@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import ipaddress
 import json
+import re
 import shutil
 import subprocess
 from collections.abc import Mapping
@@ -48,7 +49,8 @@ def _label(name: str) -> str:
     try:
         return str(ipaddress.ip_address(machine))
     except ValueError:
-        return event_label(machine)
+        # The tailnet names a peer by its device name ("Some Host") and its DNS label ("some-host"): one label for both.
+        return re.sub(r"[^a-z0-9]+", "-", event_label(machine)).strip("-")
 
 
 def host_aliases(
