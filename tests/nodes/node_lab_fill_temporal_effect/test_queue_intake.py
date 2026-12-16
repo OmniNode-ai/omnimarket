@@ -1,0 +1,194 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+"""OMN-27594: a queue line the runner's brief check is sure to refuse is refused at load, and takes no placement slot.
+
+Between 18:04Z and 21:10Z on 2026-12-15 the Temporal fill leased 102 lines, and 22 ended exit 3 after a placement of 40 to
+110 seconds each. The recorded lines are the ones the runner refused (and two it placed, which intake
+must not refuse): the text the runner read with the private repository names and the registry folder name replaced by
+public ones, the recorded refusal in each ``recorded`` cell.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from omnimarket.nodes.node_floor_fill_orchestrator.handlers.handler_floor_fill_work_queue import (
+    HandlerFloorFillWorkQueue,
+)
+from omnimarket.nodes.node_floor_fill_orchestrator.orchestration.store import (
+    InMemoryFloorStateStore,
+)
+from omnimarket.nodes.node_lab_fill_temporal_effect import (
+    runtime_lane_queue_fill as fill,
+)
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers import lane_queue
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import (
+    intake_problems,
+)
+from tests.nodes.node_lab_fill_temporal_effect.recorded_exit3_lines import RECORDED
+
+pytestmark = pytest.mark.unit
+
+# The recorded path sits under a Mac user's folder; the fixture holds a placeholder so no file here names a person.
+MAC_USER_HOME = "/" + "Users" + "/someone"
+NOW = datetime(2026, 12, 15, 21, 30, tzinfo=UTC)
+
+
+def _line(lane: str, **changes: str) -> str:
+    row = {**RECORDED[lane], **changes}
+    brief = row["brief"].replace("{MAC_USER_HOME}", MAC_USER_HOME)
+    return "\t".join(
+        (
+            row["lane"],
+            row["ticket"],
+            row["repo"],
+            row["host"],
+            row["pr"],
+            brief.replace("\n", "\\n"),
+            row["model"],
+        )
+    )
+
+
+def test_the_umbrella_line_the_runner_refused_by_lane_kind_rule_3_is_refused_at_load() -> (
+    None
+):
+    with pytest.raises(lane_queue.LaneQueueError) as refused:
+        lane_queue.read_lines(_line("q-5wqsreaders-1830c"))
+    assert "q-5wqsreaders-1830c refused at intake" in str(refused.value)
+    assert "umbrella ticket OMN-17427" in str(refused.value)
+    assert "child ticket" in str(refused.value)
+
+
+def test_the_line_naming_a_report_path_on_the_mac_is_refused_at_load() -> None:
+    with pytest.raises(lane_queue.LaneQueueError) as refused:
+        lane_queue.read_lines(_line("q-5wctldispatch-1205c-frz"))
+    text = str(refused.value)
+    assert "LAB-INPUT-MISSING" in text
+    assert f"{MAC_USER_HOME}/Code/registry/.claude_scratch/reports/" in text
+
+
+def test_the_line_continuing_a_pull_request_its_pr_cell_lacks_is_refused_at_load() -> (
+    None
+):
+    with pytest.raises(lane_queue.LaneQueueError) as refused:
+        lane_queue.read_lines(_line("q-owalarm-2240r"))
+    assert "declares continues-pr=omnimarket#7893 but the pr cell is -" in str(
+        refused.value
+    )
+    assert lane_queue.read_lines(_line("q-owalarm-2240r", pr="omnimarket#7893"))
+
+
+def test_the_recorded_lines_the_runner_placed_are_not_refused() -> None:
+    """The report path relative to the registry and the path under a lab host's own home are the host's to answer."""
+    for lane in ("q-owprove1-2150c", "q-5wsecoptional-0520c"):
+        assert list(lane_queue.read_lines(_line(lane))) == [lane]
+
+
+def test_an_umbrella_line_carrying_its_evidence_or_a_child_ticket_passes() -> None:
+    plain = RECORDED["q-5wqsreaders-1830c"]["brief"]
+    assert intake_problems("OMN-17427", "-", plain)
+    assert not intake_problems(
+        "OMN-17427", "-", plain + "\nUmbrella evidence: no child"
+    )
+    assert intake_problems("OMN-17427", "-", plain + "\nUmbrella evidence: <reason>")
+    assert not intake_problems("OMN-9", "-", plain)
+    quoted = plain + "\n```\nUmbrella evidence: shown as an example\n```\n"
+    assert intake_problems("OMN-17427", "-", quoted)
+
+
+def test_a_fenced_example_declares_and_names_nothing() -> None:
+    fenced = f"fix it\n```\ncontinues-pr=omnimarket#1\n{MAC_USER_HOME}/x/y.md\n```\n"
+    assert not intake_problems("OMN-9", "-", fenced)
+
+
+def test_a_load_names_every_refused_line_at_once() -> None:
+    text = "\n".join(
+        _line(lane)
+        for lane in (
+            "q-5wqsreaders-1830c",
+            "q-5wctldispatch-1205c-frz",
+            "q-owalarm-2240r",
+        )
+    )
+    with pytest.raises(lane_queue.LaneQueueError) as refused:
+        lane_queue.read_lines(text)
+    named = str(refused.value).splitlines()
+    assert [n.split(" ")[0] for n in named] == [
+        "q-5wqsreaders-1830c",
+        "q-5wctldispatch-1205c-frz",
+        "q-owalarm-2240r",
+    ]
+
+
+def _run(
+    argv: list[str], store: InMemoryFloorStateStore, environ: dict[str, str]
+) -> int:
+    parser = argparse.ArgumentParser()
+    sub = parser.add_subparsers(dest="verb", required=True)
+    for verb in fill.VERBS:
+        fill.add_arguments(sub.add_parser(verb), verb)
+    return fill.run_verb(parser.parse_args(argv), store=store, environ=environ)
+
+
+def test_queue_load_stores_the_passing_lines_of_a_file_with_a_refused_line_and_says_which(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    store = InMemoryFloorStateStore()
+    source = tmp_path / "queue.tsv"
+    source.write_text(
+        _line("q-owprove1-2150c") + "\n" + _line("q-5wqsreaders-1830c") + "\n",
+        encoding="utf-8",
+    )
+    root = ["--registry-root", str(tmp_path)]
+    assert _run(["queue-load", "--file", str(source), *root], store, {}) == (
+        fill.EXIT_LINE_REFUSED
+    )
+    out, err = capsys.readouterr()
+    assert "q-5wqsreaders-1830c refused at intake" in err
+    assert "q-owprove1-2150c" not in err
+    assert [r["lane"] for r in json.loads(out)["refused"]] == ["q-5wqsreaders-1830c"]
+    assert _run(["queue-read", *root], store, {}) == 0
+    assert json.loads(capsys.readouterr().out) == {"counts": {"queued": 1}}
+
+
+def test_a_refused_line_already_in_the_store_takes_no_slot_of_the_run() -> None:
+    """Lines stored before intake refused them are refused by the plan step's malformed-line path, ahead of the room."""
+    queue = HandlerFloorFillWorkQueue(
+        store=InMemoryFloorStateStore(), now=lambda: NOW, lease_ttl_seconds=600
+    )
+    good = lane_queue.read_lines(_line("q-owprove1-2150c"))
+    stored: dict[str, Any] = {
+        "q-5wqsreaders-1830c": _line("q-5wqsreaders-1830c"),
+        "q-5wctldispatch-1205c-frz": _line("q-5wctldispatch-1205c-frz"),
+        "q-owalarm-2240r": _line("q-owalarm-2240r"),
+        **good,
+    }
+    queue.enqueue_documents(stored)
+    bounds = lane_queue.ModelLaneQueueBounds(
+        shortfall_percent=25,
+        max_parallel=1,
+        max_attempts=3,
+        settle_seconds=900,
+        claim_grace_seconds=900,
+        claim_lookback_seconds=10800,
+        max_restarts=1,
+    )
+    plan = lane_queue.plan_tick(
+        queue, placer="run-1", room=1, claimed=set(), now=NOW, bounds=bounds
+    )
+    assert plan.take == ("q-owprove1-2150c",)
+    assert set(plan.malformed) == {
+        "q-5wqsreaders-1830c",
+        "q-5wctldispatch-1205c-frz",
+        "q-owalarm-2240r",
+    }
+    row = queue.row("q-5wqsreaders-1830c") or {}
+    assert row["state"] == "refused"
+    assert "umbrella ticket OMN-17427" in str(row["reason"])

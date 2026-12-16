@@ -1,0 +1,58 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-22598"
+title: "The heavy-work guard reads one focused test file with a redirect or -n 0 as a single-file run and names a command that exists"
+summary: >-
+  A node holds the heavy-work guard's decision as a stdlib-only module. A single pytest file with a redirect or -n 0 is not
+  heavy; the refusal names the installed onex_lab_run.py shim and reads --repo, --sha and the push hint from the directory the
+  command runs in (its last cd path), not from the hook payload's cwd.
+delivers: ["AC1", "AC2"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn22598-heavy-work-guard-node"
+    statement: >-
+      The guard classifies single-file pytest runs as light and prints a lab command that names the real shim and the command's own repository and head.
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: a single pytest file with a redirect or -n 0 is not heavy, while a directory, two files, -n 4, -nauto and -m stay heavy -- falsifier: uv run pytest tests/test_heavy_work_guard.py -q"
+      - id: "AC2"
+        statement: "AC2: the refusal text names the installed onex_lab_run.py shim and not onex\x2dlab-run --via bus -- falsifier: uv run pytest tests/test_heavy_work_guard.py -q -k refusal"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn22598-classify-and-refusal"
+    description: >-
+      The node module does not exist at the merge base, so the guard test fails at import there. With it, a single pytest file
+      with a redirect or -n 0 classifies as light and a directory, two files, -n 4, -nauto and -m as heavy.
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/test_heavy_work_guard.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn22598-refusal-names-shim-and-cd-directory"
+    description: >-
+      The refusal names the installed onex_lab_run.py shim, never the retired bus command, and for a command that runs cd into
+      another clone it prints that clone's repository, head and push hint, not the payload cwd's.
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/test_heavy_work_guard.py -q --no-cov -p no:randomly -k 'refusal or cd'"
+        cwd: "."
+  - id: "dod-omn22598-integration-proof"
+    description: >-
+      On a lab host, at the pushed sha, the guard's test file runs through the lab work unit (hosted CI holds no lab bus, so only
+      the local Done gate runs this unbound check). It binds no acceptance criterion; the Lab line carries the reading.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-22598 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/test_heavy_work_guard.py -q --no-cov -p no:randomly"
+        cwd: "."

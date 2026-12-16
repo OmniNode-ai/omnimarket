@@ -4,6 +4,7 @@ schema_version: 1.0.0
 ticket_id: OMN-26026
 title: A node reads each lab node's Tailscale key expiry and raises an ALARM with an owner 14 days ahead, delivered on a path that does not ride the bus it watches
 summary: The scheduled host unit checks Self and lab peers and uses the existing direct Slack push for owned expiry alarms. It keeps timestamped local status readings so an expiry can enter the warning window during a tailnet outage.
+delivers: [AC2, AC3]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -68,6 +69,22 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest -q -n 0 --no-cov tests/nodes/node_tailscale_key_expiry_alarm_effect/test_key_expiry.py -k key_expiry_delivery_from_cache_when_status_command_fails
+        cwd: .
+  - id: dod-omn26026-store-settings-and-delivery-node
+    description: The owner role, alert-channel path and host aliases are declared settable in the settings store; a matched peer with no expiry is a reading and only a host no peer matches is unread; the alarm is handed to node_lab_alarm_deliver_effect and a push counts as delivered when its channel step delivered even if its ledger step refused. The checks fail at the base, where none of the three holds.
+    source: manual
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest -q -n 0 --no-cov tests/nodes/node_tailscale_key_expiry_alarm_effect/test_key_expiry_store_settings.py
+        cwd: .
+  - id: dod-omn26026-lab-unit
+    description: The key-expiry alarm declares a systemd unit a lab host loads, every six hours, and its status fails with NOT LOADED when the timer is absent. The check fails at the base, which declares no such unit.
+    source: manual
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest -q -n 0 --no-cov tests/nodes/node_tailscale_key_expiry_alarm_effect/test_key_expiry_systemd_unit.py
         cwd: .
   - id: dod-omn26026-deploy
     description: The hosted runner checks that the PR head declares the exact launchd unit label. The check fails at the base without the declaration.

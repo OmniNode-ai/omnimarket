@@ -1,0 +1,78 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-27585"
+title: "The metering fold counts a customer-key run's priced spend as measured, so a tenant's all-time row on cloud dev shows spend"
+summary: >-
+  A completed customer-key terminal carries its tokens and a cost of 0.0. The delegation projection prices it from its
+  endpoint, and the metering fold must read that stored cost as spend and the run as measured, so the all-time row of a
+  tenant with such a run shows spend instead of NULL.
+delivers: ["AC1"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn27585-priced-customer-key-run-folds-measured"
+    statement: >-
+      A priced customer-key run folds as one measured run with its tokens and a positive spend, and a run with no named
+      price source still folds as unknown spend.
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: a completed customer-key terminal (tier tenant_overlay, route byok-openrouter, tokens present, cost 0.0, no backend_id) built from the orchestrator's own result model, projected through the cost step and read by the metering fold, folds as one measured run with its tokens and a positive spend, for openai/gpt-4o-mini and google/gemini-2.5-flash-lite -- falsifier: uv run pytest tests/unit/nodes/node_projection_delegation/test_cloud_dev_byok_terminal_spend_fold_omn27553.py -q"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn27585-priced-run-folds-measured"
+    description: >-
+      The terminal, projected through the cost step and folded, reads runs_measured 1 and a positive spend for both models.
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_projection_delegation/test_cloud_dev_byok_terminal_spend_fold_omn27585.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27585-unpriced-stays-unknown"
+    description: >-
+      A zero-priced model and a run with no price source stay unknown spend. This is an unchanged guard: it passes
+      before and after the change, so it binds no criterion and has no must-fail control.
+    source: "manual"
+    checks:
+      - check_type: "command"
+        check_value: "uv run pytest tests/unit/nodes/node_projection_delegation/test_cloud_dev_byok_terminal_spend_fold_omn27585.py -q --no-cov -p no:randomly -k unpriced"
+        cwd: "."
+  - id: "dod-omn27585-cloud-dev-row-shows-spend"
+    description: >-
+      After the dev roll the newest metering-summary-applied event on the dev bus names a tenant row with spend.
+    source: "manual"
+    checks:
+      - check_type: "command"
+        check_value: "uv run pytest tests/unit/nodes/node_projection_delegation/test_cloud_dev_byok_terminal_spend_fold_omn27585.py -q --no-cov -p no:randomly -k measured"
+        cwd: "."
+  - id: "dod-omn27585-real-database-read"
+    description: >-
+      The pushed head ran the real PostgreSQL metering store refresh test on a lab host against a throwaway Postgres
+      container started and removed by the same command, and exited 0: a priced customer-key run reads as one measured
+      run with its spend. The hosted evidence gate gives no Postgres, where the test skips and so passes at the merge
+      base too; only the local Done gate runs this check, so it binds no criterion.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: |-
+          uv run onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27585-db -- bash -c 'set -eu; N=omn27585-pg-$$; PW=$(openssl rand -hex 12); docker run -d --rm --name "$N" -e POSTGRES_PASSWORD="$PW" -p 127.0.0.1::5432 postgres:16-alpine >/dev/null; trap "docker rm -f $N >/dev/null" EXIT; P=$(docker port "$N" 5432/tcp | head -1 | sed "s/.*://"); for i in $(seq 1 60); do docker exec "$N" pg_isready -U postgres -h 127.0.0.1 >/dev/null 2>&1 && break; sleep 1; done; sleep 2; INTEGRATION_POSTGRES_HOST=127.0.0.1 INTEGRATION_POSTGRES_PORT="$P" INTEGRATION_POSTGRES_USER=postgres INTEGRATION_POSTGRES_PASSWORD="$PW" INTEGRATION_POSTGRES_DB=postgres uv run --frozen pytest tests/test_omn17427_metering_store_refresh_real_postgres.py -q -n 0 -p no:randomly --no-cov -k priced_customer_key'
+        cwd: "."
+  - id: "dod-omn27585-integration-proof"
+    description: >-
+      Run the focused fold tests at the pushed revision on a lab host through onex lab-work. The projection cost step
+      and the metering fold run on a terminal built from the orchestrator's own result model, and the projection and
+      savings price-source tests beside them hold. Scoped local_done_gate, so it binds no criterion; the bound
+      evidence above runs on the hosted check.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-27585 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest -q -n 0 --no-cov tests/unit/nodes/node_projection_delegation/test_cloud_dev_byok_terminal_spend_fold_omn27585.py tests/unit/projection"
+        cwd: "."

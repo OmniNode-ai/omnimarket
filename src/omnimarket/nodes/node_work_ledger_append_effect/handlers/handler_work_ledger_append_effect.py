@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: MIT
 """Validate, deduplicate and append ledger rows; no bus code (OMN-20275)."""
 
+import contextlib
 import hashlib
 import logging
 import re
@@ -9,6 +10,7 @@ import socket
 import time
 from collections.abc import Callable, Iterable
 from datetime import datetime
+from functools import partial
 from typing import Literal
 
 from omnimarket.events.model_ledger_row_event import work_ledger_row_id
@@ -429,14 +431,23 @@ class HandlerWorkLedgerAppendEffect:
         unstamped_legacy = "".join(legacy_lines)
         stamped_rows = _via_stamped(unstamped_rows, cell, via_cell)
         legacy_with_via = _via_stamped(unstamped_legacy, cell, via_cell)
+        # What the database holds for this request; its row events go out once both locks are free.
+        held_rows: list[ModelBusAppend] = []
         locked = (
-            self._append_bus_locked
+            partial(self._append_bus_locked, held_rows)
             if mode is EnumLedgerAppendMode.BUS
             else self._append_locked
         )
         try:
-            with self._append_lock.hold():
-                return locked(
+            # OMN-19609: another host may serve this ledger too. On the database the step is taken under the
+            # database's lock as well, so the two never judge and append at the same time.
+            ledger_held = (
+                self._require_bus_store().exclusive()
+                if mode is EnumLedgerAppendMode.BUS
+                else contextlib.nullcontext()
+            )
+            with self._append_lock.hold(), ledger_held:
+                answer = locked(
                     request,
                     receipt,
                     rows,
@@ -445,6 +456,9 @@ class HandlerWorkLedgerAppendEffect:
                     stamped_rows,
                     (legacy_with_via, unstamped_rows, unstamped_legacy),
                 )
+            for held in held_rows:
+                self._hand_on(held)
+            return answer
         except LedgerLockTimeoutError as exc:
             return receipt(EnumWorkLedgerAppendStatus.ERROR, 75, str(exc))
         except LedgerStoreUnavailableError as exc:
@@ -609,6 +623,7 @@ class HandlerWorkLedgerAppendEffect:
 
     def _append_bus_locked(
         self,
+        held_rows: list[ModelBusAppend],
         request: ModelWorkLedgerAppendRequest,
         receipt: Callable[..., ModelWorkLedgerAppendReceipt],
         rows: list[str],
@@ -617,13 +632,20 @@ class HandlerWorkLedgerAppendEffect:
         stamped_rows: str,
         earlier_renderings: tuple[str, ...],
     ) -> ModelWorkLedgerAppendReceipt:
-        """After the flip: the rows land on the bus store with a ledger_seq and the file is only read."""
+        """After the flip: the rows land on the bus store with a ledger_seq and the file is only read.
+
+        ``held_rows`` takes what the store holds for the request, landed now or before."""
         store = self._require_bus_store()
         held = store.lookup(request.request_id)
         if held is not None:
-            return self._bus_duplicate(
+            answer = self._bus_duplicate(
                 request, receipt, cell, stamped_rows, earlier_renderings, held
             )
+            if answer.status is EnumWorkLedgerAppendStatus.DUPLICATE:
+                # The serve that landed these rows may have died before it handed them on (OMN-19609). Its events
+                # are keyed by row, so handing them on twice changes nothing and not at all loses them.
+                held_rows.append(held)
+            return answer
         # A request the file took before the flip is answered from the file, never landed twice.
         landed_receipt = self._landed_in_file(
             request, receipt, rows, cell, stamped_rows, earlier_renderings
@@ -651,23 +673,27 @@ class HandlerWorkLedgerAppendEffect:
             return receipt(EnumWorkLedgerAppendStatus.REFUSED, 65, refusal)
         landed = store.append(request.request_id, len(rows), stamped_rows)
         self._record_bus_acceptance(request, stamped_rows, cell, landed)
-        if self._bus_accepted is not None:
-            try:
-                self._bus_accepted.accepted(landed)
-            except (
-                Exception
-            ):  # the database holds the row; the handover drains it through fence_seq
-                self._unpublished.append(landed)
-                logger.exception(
-                    "work-ledger request %s: accepted rows not handed on",
-                    request.request_id,
-                )
+        held_rows.append(landed)
         return receipt(
             EnumWorkLedgerAppendStatus.ACCEPTED,
             0,
             "",
             seq=landed.ledger_seqs[0],
         )
+
+    def _hand_on(self, landed: ModelBusAppend) -> None:
+        """Give the accepted rows to the sink of row events, when one is bound."""
+        if self._bus_accepted is None:
+            return
+        try:
+            self._bus_accepted.accepted(landed)
+        except (
+            Exception
+        ):  # the database holds the row; the handover drains it through fence_seq
+            self._unpublished.append(landed)
+            logger.exception(
+                "work-ledger request %s: accepted rows not handed on", landed.request_id
+            )
 
     def _record_bus_acceptance(
         self,

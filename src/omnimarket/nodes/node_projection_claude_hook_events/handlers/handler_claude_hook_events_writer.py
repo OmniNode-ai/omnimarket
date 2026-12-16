@@ -405,6 +405,13 @@ class ClaudeHookEventsProjectionWriter(BaseProjectionRunner):
     #: no error.
     onex_runtime_inprocess_dispatch = True
 
+    #: Every statement runs on the one loop of this writer's pool host, so
+    #: messages in flight share nothing across loops. Without this the runtime's
+    #: ``owned_database_gate`` sees ``self.db`` (connect and close) and admits
+    #: one message at a time, so every batch is a batch of one: the dev lane
+    #: drained 0.41 records a second against 2.3 arriving (OMN-19513).
+    onex_projection_single_loop_database = True
+
     def __init__(
         self,
         contract_path: Path | None = None,
