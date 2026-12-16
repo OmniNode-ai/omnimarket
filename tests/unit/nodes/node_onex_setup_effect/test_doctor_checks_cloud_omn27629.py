@@ -1,0 +1,149 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+"""OMN-27629 AC8: `onex doctor` reports the environment, the sign-in, the cloud
+gateway and whether a cloud key is saved.
+
+Failures these catch: the rows not registered, so doctor never shows them; a
+plain-onex run reporting dev (or a --dev run probing prod's gateway); a person who
+only works locally shown a failure for having no account or key; a key saved for
+dev reported as ready under plain onex; an unreadable store raising instead of
+being said; a next step written as a terminal command instead of onex TUI words.
+"""
+
+from __future__ import annotations
+
+from importlib.metadata import entry_points
+from pathlib import Path
+
+import pytest
+from omnibase_core.enums.enum_health_status_value import EnumHealthStatusValue
+
+from omnimarket.nodes.node_onex_setup_effect import doctor_check_cloud as rows
+from omnimarket.nodes.node_onex_setup_effect.doctor_check_cloud import (
+    CheckCloudGateway,
+    CheckCloudKey,
+    CheckOnexEnvironment,
+    CheckOnexSignIn,
+)
+
+pytestmark = pytest.mark.unit
+
+_PROD = "https://api.omninode.ai"
+_DEV = "https://dev.api.omninode.ai"
+
+
+@pytest.fixture
+def probed(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> list[str]:
+    """An empty home on plain onex; the gateways asked are recorded."""
+    for name in ("ONEX_ENV", "ONEX_ENVIRONMENTS_FILE", "ONEX_API_BASE_URL"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    asked: list[str] = []
+
+    def answers(gateway: str) -> bool:
+        asked.append(gateway)
+        return True
+
+    monkeypatch.setattr(rows, "gateway_answers", answers)
+    return asked
+
+
+def _save_key(base_url: str) -> None:
+    from omnibase_infra.gateway.client.store_gateway_credential import (
+        StoreGatewayCredential,
+    )
+
+    StoreGatewayCredential(onex_home=Path.home() / ".onex").save_api_key(
+        tenant_slug="acme", api_key="onxk_testkey", base_url=base_url
+    )
+
+
+def _all() -> dict[str, object]:
+    return {
+        check.check_name: check().run()
+        for check in (
+            CheckOnexEnvironment,
+            CheckOnexSignIn,
+            CheckCloudGateway,
+            CheckCloudKey,
+        )
+    }
+
+
+def test_doctor_checks_cloud_are_registered_for_onex_doctor() -> None:
+    names = {ep.name for ep in entry_points(group="onex.doctor")}
+    assert {"onex_environment", "onex_sign_in", "cloud_gateway", "cloud_key"} <= names
+
+
+def test_doctor_checks_cloud_plain_onex_local_only_shows_no_failure(
+    probed: list[str],
+) -> None:
+    said = _all()
+    assert said["onex environment"].message.startswith("prod")
+    assert probed == [_PROD]
+    assert said["Cloud gateway"].status is EnumHealthStatusValue.HEALTHY
+    assert _PROD in said["Cloud gateway"].message
+    assert said["Sign-in"].message.startswith("Not signed in.")
+    assert said["Cloud key"].message.startswith("Not set up.")
+    assert all(r.status is not EnumHealthStatusValue.UNHEALTHY for r in said.values())
+
+
+@pytest.mark.parametrize(
+    ("env", "gateway"), [("dev", _DEV), ("staging", "https://staging.api.omninode.ai")]
+)
+def test_doctor_checks_cloud_a_flagged_run_reports_and_probes_its_own_environment(
+    env: str, gateway: str, probed: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("ONEX_ENV", env)
+    said = _all()
+    assert said["onex environment"].message.startswith(env)
+    assert probed == [gateway]
+
+
+def test_doctor_checks_cloud_a_key_counts_only_in_its_own_environment(
+    probed: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _save_key(_DEV)
+    monkeypatch.setenv("ONEX_ENV", "dev")
+    assert CheckCloudKey().run().status is EnumHealthStatusValue.HEALTHY
+    monkeypatch.delenv("ONEX_ENV")
+    on_prod = CheckCloudKey().run()
+    assert on_prod.status is not EnumHealthStatusValue.HEALTHY
+    assert "another environment" in on_prod.message
+
+
+def test_doctor_checks_cloud_a_silent_gateway_fails_only_someone_set_up_for_it(
+    probed: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(rows, "gateway_answers", lambda _gateway: False)
+    local_only = CheckCloudGateway().run()
+    assert local_only.status is EnumHealthStatusValue.UNKNOWN
+    assert "Not answering" in local_only.message
+    _save_key(_PROD)
+    set_up = CheckCloudGateway().run()
+    assert set_up.status is EnumHealthStatusValue.UNHEALTHY
+
+
+def test_doctor_checks_cloud_an_unreadable_sign_in_is_said_not_raised(
+    probed: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from omnimarket.nodes.node_onex_sign_in_effect import cli as sign_in_cli
+
+    def broken(**_kwargs: object) -> dict[str, object]:
+        raise RuntimeError("damaged config.yaml")
+
+    monkeypatch.setattr(sign_in_cli, "settings_view", broken)
+    for row in (CheckOnexEnvironment().run(), CheckOnexSignIn().run()):
+        assert row.status is EnumHealthStatusValue.UNKNOWN
+        assert "damaged" not in row.message
+
+
+def test_doctor_checks_cloud_next_steps_are_onex_tui_words_not_commands(
+    probed: list[str],
+) -> None:
+    for row in _all().values():
+        assert "onex login" not in row.message
+        assert " --" not in row.message
+        assert "Run:" not in row.message
+    assert "/login" in CheckOnexSignIn().run().message
+    assert "/settings" in CheckCloudKey().run().message

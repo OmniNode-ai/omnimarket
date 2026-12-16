@@ -364,6 +364,10 @@ store_valkey = "omnimarket.handlers.overlay_store.backend_valkey:BackendValkey"
 [project.entry-points."onex.doctor"]
 dashboard = "omnimarket.nodes.node_onex_setup_effect.doctor_check_dashboard:CheckDashboard"
 delegation = "omnimarket.nodes.node_onex_setup_effect.doctor_check_delegation:CheckDelegationLog"
+onex_environment = "omnimarket.nodes.node_onex_setup_effect.doctor_check_cloud:CheckOnexEnvironment"
+onex_sign_in = "omnimarket.nodes.node_onex_setup_effect.doctor_check_cloud:CheckOnexSignIn"
+cloud_gateway = "omnimarket.nodes.node_onex_setup_effect.doctor_check_cloud:CheckCloudGateway"
+cloud_key = "omnimarket.nodes.node_onex_setup_effect.doctor_check_cloud:CheckCloudKey"
 
 [project.entry-points."onex.nodes"]
 node_ab_compare_orchestrator = "omnimarket.nodes.node_ab_compare_orchestrator"
