@@ -34,6 +34,13 @@ _COMMANDS: dict[EnumDockerEngineOperation, tuple[str, ...]] = {
         "-e",
         'quit app "Docker"',
     ),
+    # Each running container and its compose project, one per line (AC160).
+    EnumDockerEngineOperation.RUNNING_CONTAINERS: (
+        "docker",
+        "ps",
+        "--format",
+        '{{.Names}}\t{{.Label "com.docker.compose.project"}}',
+    ),
 }
 
 

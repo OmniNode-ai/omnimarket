@@ -190,3 +190,41 @@ def test_installed_and_observed_is_ok(declaration: ModelInstallDeclaration) -> N
     assert result.verdict == "OK"
     assert "installed=h201:abc1234" in result.detail
     assert "source=lab" in result.detail
+
+
+@pytest.mark.parametrize(
+    "files",
+    [
+        (
+            ".github/scripts/check_no_hardcoded_aws_ci_identifiers.py",
+            ".github/scripts/check_no_hardcoded_aws_ci_identifiers_test.sh",
+        ),
+        (".github/workflows/ci.yml",),
+        (".github/actions/setup/action.yml", ".github/scripts/bin/run.sh"),
+    ],
+)
+def test_github_ci_files_never_need_install_proof(
+    declaration: ModelInstallDeclaration, files: tuple[str, ...]
+) -> None:
+    """Recorded refusal: a PR whose only host-install candidates are .github/scripts files
+    (they run only inside CI) must pass the install-first read."""
+    for repo in ("repo-a", "repo-b"):
+        result = _handler(declaration).handle(
+            ModelInstallProofRequest(repo=repo, head="abc1234", files=files)
+        )
+        assert result.verdict == "NA", result
+        assert result.required_files == ()
+
+
+def test_github_file_beside_a_real_host_file_keeps_only_the_host_file(
+    declaration: ModelInstallDeclaration,
+) -> None:
+    result = _handler(declaration).handle(
+        ModelInstallProofRequest(
+            repo="repo-a",
+            head="abc1234",
+            files=(".github/scripts/check_x.py", "scripts/tool.sh"),
+        )
+    )
+    assert result.verdict == "NO"
+    assert result.required_files == ("scripts/tool.sh",)
