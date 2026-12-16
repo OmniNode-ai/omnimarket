@@ -38,6 +38,7 @@ handler_routing:
 descriptor:
   node_archetype: effect
   purity: effectful
+  runtime_profiles: [effects]
   idempotent: true
   timeout_ms: 60000
 # The runtime login reads the command topic and writes both answer topics (OMN-24005 coverage gate).
