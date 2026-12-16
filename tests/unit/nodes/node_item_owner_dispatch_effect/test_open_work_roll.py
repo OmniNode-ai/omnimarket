@@ -144,3 +144,22 @@ def test_open_work_roll_park_and_running_receipt_one_owner_per_item() -> None:
     assert "live work" in result.rolled
     assert "ended work" in result.rolled
     assert "2026-12-20T00:00Z" in _row(result.table_text, "ended work")
+
+
+def test_node_open_work_roll_compute_contract_publishes_completed_topic() -> None:
+    """node_open_work_roll_compute declares its one terminal topic in contract.yaml."""
+    from pathlib import Path
+
+    import yaml
+
+    import omnimarket.nodes.node_open_work_roll_compute as node_pkg
+
+    contract = yaml.safe_load(
+        (Path(node_pkg.__file__).parent / "contract.yaml").read_text()
+    )
+    assert contract["event_bus"]["publish_topics"] == [
+        "onex.evt.omnimarket.open-work-roll-completed.v1"
+    ]
+    assert (
+        contract["terminal_event"] == "onex.evt.omnimarket.open-work-roll-completed.v1"
+    )
