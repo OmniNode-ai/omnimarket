@@ -38,6 +38,8 @@ SONNET = "harness-claude-sonnet"
 # Not real tokens: the fake claude below answers by which one it was handed.
 LIMITED = "tok-limited-not-a-real-value"
 GOOD = "tok-good-not-a-real-value"
+# Measured 2026-12-16T04:15Z: one pool login's organization had disabled subscription access for Claude Code.
+DISABLED = "tok-disabled-not-a-real-value"
 
 
 class Environment:
@@ -84,6 +86,10 @@ def fake_claude(directory: Path) -> Path:
         f"open({str(seen)!r}, 'a').write(json.dumps({{'token': token}}) + '\\n')\n"
         "if token is None or 'limited' in token:\n"
         "    print(json.dumps({'type': 'result', 'result': 'Claude usage limit reached', 'is_error': True}))\n"
+        "    sys.exit(1)\n"
+        "if 'disabled' in token:\n"
+        "    print(json.dumps({'type': 'result', 'is_error': True, 'result': 'Your organization has disabled'\n"
+        "      ' Claude subscription access for Claude Code'}))\n"
         "    sys.exit(1)\n"
         "print(json.dumps({'type': 'result', 'result': 'ok', 'is_error': False,\n"
         "  'usage': {'input_tokens': 3, 'output_tokens': 2},\n"
@@ -187,3 +193,13 @@ async def test_each_pool_launch_carries_its_own_token_not_an_inherited_one(
     got = await runner(tmp_path, pool, ["pool"], extra=inherited).run(sonnet(), "p", 20)
     assert got.exit_cause == "completed"
     assert launches(seen) == [LIMITED, GOOD]
+
+
+async def test_a_login_whose_organization_disabled_subscription_access_moves_on(
+    tmp_path: Path,
+) -> None:
+    seen = fake_claude(tmp_path)
+    pool = FakePool({"acct-a": DISABLED, "acct-b": GOOD})
+    got = await runner(tmp_path, pool, ["pool"]).run(sonnet(), "p", 20)
+    assert got.exit_cause == "completed"
+    assert launches(seen) == [DISABLED, GOOD]

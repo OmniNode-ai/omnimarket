@@ -78,6 +78,8 @@ _LOGIN_UNUSABLE_MARKERS = (
     "rate limit",
     "session limit",
     "credit balance",
+    # OMN-27099, measured 2026-12-16T04:15Z: a pool login whose organization turned off Claude Code on the subscription.
+    "disabled claude subscription access",
 )
 
 
