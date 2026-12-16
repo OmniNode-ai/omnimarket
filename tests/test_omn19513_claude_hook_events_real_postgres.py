@@ -604,6 +604,39 @@ async def test_a_batch_stores_the_actor_and_repairs_a_legacy_null_actor() -> Non
 
 
 @pytest.mark.integration
+async def test_the_envelope_and_an_undeclared_payload_key_read_back_from_the_jsonb_payload() -> (
+    None
+):
+    """OMN-27212: what the producer stamped and no contract names is stored, not dropped."""
+    conn = await _connect_or_skip()
+    try:
+        await _setup(conn)
+        writer = _scoped_writer(conn)
+        event = json.loads(
+            (_FIXTURES / "events" / "PreToolUse.json").read_text("utf-8")
+        )
+        event["cwd"] = "/work/area/some-checkout/sub dir"
+        event["workspace_path"] = "sub dir"
+        event["hook_input"] = {"prompt": "PLANT-PROMPT-27212\nsecond line"}
+        event["payload"]["prompt"] = "PLANT-PAYLOAD-27212"
+        await writer._project(writer.db, SOURCE_TOPIC, event)
+        stored = await conn.fetchval(
+            f"SELECT payload FROM {_SCHEMA}.claude_hook_events WHERE event_id = $1::uuid",
+            event["event_id"],
+        )
+        payload = json.loads(stored) if isinstance(stored, str) else stored
+        assert payload["prompt"] == "PLANT-PAYLOAD-27212"
+        assert payload["envelope"] == {
+            "cwd": "/work/area/some-checkout/sub dir",
+            "workspace_path": "sub dir",
+            "hook_input": {"prompt": "PLANT-PROMPT-27212\nsecond line"},
+        }
+    finally:
+        await conn.execute(f"DROP SCHEMA IF EXISTS {_SCHEMA} CASCADE")
+        await conn.close()
+
+
+@pytest.mark.integration
 async def test_a_writer_the_runtime_admits_concurrently_lands_twelve_events_in_one_batch() -> (
     None
 ):

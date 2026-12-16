@@ -40,6 +40,7 @@ _OPERATIONS = {
     "stale_indeterminate",
     "alarm_digest",
     "container_restarts",
+    "hygiene_last_run_stale",
 }
 _BOOT_INJECTABLE = {"event_bus", "container", "ownership_query"}
 

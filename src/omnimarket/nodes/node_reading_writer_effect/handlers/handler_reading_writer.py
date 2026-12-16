@@ -72,6 +72,8 @@ _BUDGET_SPENT = "read-budget-spent"
 _DEFERRED = "deferred-final-read"
 #: The ledger token of a piece whose replay check could not read the ledger; the read error follows it.
 _REPLAY_CHECK_FAILED = "append-failed:replay-check-"
+#: How far back the reading rows are read that the owner escalation counts.
+_ESCALATION_WINDOW_HOURS = 24
 #: How far back a MSG with the same piece-and-reason key is looked for before another is appended.
 _ESCALATION_LOOKBACK_DAYS = 30
 #: The row type and source cell of every reading row; other handlers of this node import them.
@@ -253,6 +255,7 @@ class HandlerReadingWriter:
             return self._failed(
                 command, f"unknown-pieces:{unknown}", start, end, cutoff
             )
+        escalation = self._escalate_unowned(start, now) if command.write else ""
         wanted = command.pieces or tuple(self._overlay.order)
         retry = self._overlay.read_retry
         reread = retry.reread_budget_seconds if retry is not None else None
@@ -277,7 +280,6 @@ class HandlerReadingWriter:
                 )
             outcomes = self._retry_failed(outcomes, start, end, cutoff, now)
             self._record_friction(outcomes, start, now)
-            self._escalate_unowned(outcomes, start, now)
         return ModelReadingWindowResult(
             correlation_id=command.correlation_id,
             status="completed",
@@ -285,6 +287,7 @@ class HandlerReadingWriter:
             window_end=end,
             cutoff=cutoff,
             pieces=outcomes,
+            escalation=escalation,
         )
 
     def _record_friction(
@@ -315,39 +318,25 @@ class HandlerReadingWriter:
         )
         self._appender.append(row + "\n", request_id)
 
-    def _escalate_unowned(
-        self,
-        outcomes: tuple[ModelReadingPieceOutcome, ...],
-        start: datetime,
-        now: datetime,
-    ) -> None:
-        """One MSG to the orchestrator for each piece red on one reason for the last N hourly runs (OMN-23588).
+    def _escalate_unowned(self, start: datetime, now: datetime) -> str:
+        """One MSG to the orchestrator for each piece whose last N reading rows on the ledger are red on one reason.
 
-        A reading that stays NOT_WORKING or UNKNOWN used to end as a ledger row nobody owned. A piece counts when this
-        run's reading and the readings of the N-1 windows before it are red on the same reason; a drill row never
-        counts and a piece with no producer yet (``no-producer:``) is left alone. The MSG is keyed by piece and reason:
-        a key already on the ledger appends nothing, and the request id is fixed by the key as a second guard. A cycle
-        with a failed read, a read or an append that fails changes no outcome: the readings above are the node's output.
+        A reading that stays NOT_WORKING or UNKNOWN used to end as a ledger row nobody owned. This reads only rows
+        already on the ledger, before any piece of the run is read, so a run the unit kills at its time limit still
+        escalates: the last N non-drill reading rows of a piece within a day of this run (one per window, any
+        windows, not only consecutive ones) count when they share one red reason. A piece with no producer yet
+        (``no-producer:``) is left alone. The MSG is keyed by piece and reason: a key already on the ledger appends
+        nothing, and the request id is fixed by the key as a second guard. The MSG carries the ``id=`` cell the
+        ledger judge requires. Returns ``""``, or ``refused:<text>`` for the first append the ledger did not take, so
+        the run can print it; a read that fails changes no outcome: the readings are the node's output.
         """
         settings = load_escalation()
         runs = int(settings["consecutive_runs"])
-        red = (EnumReadingVerdict.NOT_WORKING, EnumReadingVerdict.UNKNOWN)
-        stuck = [
-            piece
-            for piece in outcomes
-            if piece.verdict in red
-            and piece.ledger in ("written", "already-written")
-            and not any(reason.startswith("no-producer:") for reason in piece.reasons)
-            and "drill=yes" not in (piece.row or "")
-        ]
-        # A cycle with a failed read means the ledger is not answering: two more reads would spend the unit's time on it.
-        if not stuck or self._failed_read_seconds > 0:
-            return
-        length = timedelta(seconds=self._overlay.window.length_seconds)
+        red = {EnumReadingVerdict.NOT_WORKING.value, EnumReadingVerdict.UNKNOWN.value}
         publish = self._overlay.publish
-        history = self._source.read(
+        history = self._read(
             ModelLedgerQuery(
-                since=start - (runs - 1) * length,
+                since=now - timedelta(hours=_ESCALATION_WINDOW_HOURS),
                 until=now + timedelta(seconds=1),
                 row_type=_ROW_TYPE,
                 lane=publish.lane,
@@ -355,23 +344,32 @@ class HandlerReadingWriter:
             )
         )
         if history.error is not None:
-            return
-        for piece in stuck:
-            reason = ",".join(piece.reasons)
-            red_windows = {
-                row.cells.get("window_start")
-                for row in history.rows
-                if row.cells.get("piece") == str(piece.piece)
-                and row.cells.get("reason") == reason
-                and row.cells.get("verdict") in {v.value for v in red}
-                and row.cells.get("drill") != "yes"
-            }
-            if any(
-                stamp_text(start - back * length) not in red_windows
-                for back in range(1, runs)
+            return ""
+        by_piece: dict[str, dict[str, tuple[datetime, dict[str, str]]]] = {}
+        for row in history.rows:
+            piece = row.cells.get("piece")
+            window = row.cells.get("window_start")
+            if piece is None or window is None or row.cells.get("drill") == "yes":
+                continue
+            kept = by_piece.setdefault(piece, {}).get(window)
+            if kept is None or row.stamp > kept[0]:
+                by_piece[piece][window] = (row.stamp, row.cells)
+        refused = ""
+        for piece in sorted(by_piece, key=lambda text: (len(text), text)):
+            last = sorted(by_piece[piece].values(), key=lambda item: item[0])[-runs:]
+            reasons = {cells.get("reason", "") for _, cells in last}
+            if (
+                len(last) < runs
+                or len(reasons) != 1
+                or any(cells.get("verdict") not in red for _, cells in last)
             ):
                 continue
-            key = f"piece-{piece.piece}-{reason_token(reason)}"
+            reason = reasons.pop()
+            if not reason or any(
+                part.startswith("no-producer:") for part in reason.split(",")
+            ):
+                continue
+            key = f"piece-{piece}-{reason_token(reason)}"
             known = self._source.read(
                 ModelLedgerQuery(
                     since=now - timedelta(days=_ESCALATION_LOOKBACK_DAYS),
@@ -382,17 +380,27 @@ class HandlerReadingWriter:
             )
             if known.error is not None or known.rows:
                 continue
-            name = self._overlay.spec(piece.piece).name
-            row = (
-                f"{stamp_text(now)} | MSG | from={publish.lane} | to={settings['to']} | "
-                f"ticket={settings['ticket']} | piece={piece.piece} | key={key} | "
+            number = int(piece) if piece.isdigit() else None
+            name = (
+                self._overlay.spec(number).name
+                if number in {spec.piece for spec in self._overlay.pieces}
+                else f"piece {piece}"
+            )
+            verdict = last[-1][1].get("verdict", "")
+            msg = (
+                f"{stamp_text(now)} | MSG | from={publish.lane} | "
+                f"id={stamp_text(now)}-{publish.lane} | to={settings['to']} | "
+                f"ticket={settings['ticket']} | piece={piece} | key={key} | "
                 + _clean(
-                    f"piece {piece.piece} ({name}) read {piece.verdict.value} on the one reason {reason} "
-                    f"for {runs} consecutive hourly runs and has no owner: take it as owned work"
+                    f"piece {piece} ({name}) read {verdict} on the one reason {reason} "
+                    f"in its last {runs} readings and has no owner: take it as owned work"
                 )
             )
             request_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"unowned-reading|{key}"))
-            self._appender.append(row + "\n", request_id)
+            outcome = self._appender.append(msg + "\n", request_id)
+            if not outcome.ok and not refused:
+                refused = f"refused:{_clean(outcome.message or outcome.status)}"
+        return refused
 
     def _retry_failed(
         self,
