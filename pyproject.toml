@@ -548,6 +548,7 @@ node_commitment_check_runner_effect = "omnimarket.nodes.node_commitment_check_ru
 node_commitment_check_scheduled_effect = "omnimarket.nodes.node_commitment_check_scheduled_effect"
 node_commitment_ledger_compute = "omnimarket.nodes.node_commitment_ledger_compute"
 node_commitment_writer_effect = "omnimarket.nodes.node_commitment_writer_effect"
+node_compact_live_state_effect = "omnimarket.nodes.node_compact_live_state_effect"
 node_compact_package_read_effect = "omnimarket.nodes.node_compact_package_read_effect"
 node_compaction_action_score_compute = "omnimarket.nodes.node_compaction_action_score_compute"
 node_compaction_arm_assignment_compute = "omnimarket.nodes.node_compaction_arm_assignment_compute"
