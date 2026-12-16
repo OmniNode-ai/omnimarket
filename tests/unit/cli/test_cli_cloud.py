@@ -53,6 +53,8 @@ _CLI_ENV_VARS = ("ONEX_API_BASE_URL", "ONEX_API_KEY_FILE")
 def _isolate_cli_env(monkeypatch: pytest.MonkeyPatch) -> None:
     for name in _CLI_ENV_VARS:
         monkeypatch.delenv(name, raising=False)
+    # OMN-27629: these runs use the dev gateway, so they run as `onex --dev`.
+    monkeypatch.setenv("ONEX_ENV", "dev")
 
 
 def _ack(*, correlation_id: uuid.UUID) -> ModelCloudDelegationAck:
@@ -244,7 +246,41 @@ def _logged_in(tmp_path: Path) -> Path:
     StoreGatewayCredential(onex_home=home).save_api_key(
         tenant_slug="default", api_key=_KEY, base_url=_BASE_URL
     )
+    _signed_in_on_dev(home)
     return home
+
+
+def _signed_in_on_dev(home: Path) -> None:
+    """The DEV sign-in a saved key needs (OMN-27629 E17)."""
+    from datetime import UTC, datetime, timedelta
+
+    from pydantic import SecretStr
+
+    from omnimarket.nodes.node_onex_sign_in_effect.handlers.sign_in_environments import (
+        load_sign_in_environments,
+    )
+    from omnimarket.nodes.node_onex_sign_in_effect.handlers.sign_in_session_store import (
+        StoreSignInSession,
+    )
+    from omnimarket.nodes.node_onex_sign_in_effect.models.model_sign_in_session import (
+        ModelSignInSession,
+    )
+
+    dev = load_sign_in_environments()[1]["dev"]
+    StoreSignInSession(onex_home=home).save(
+        ModelSignInSession(
+            environment="dev",
+            issuer=dev.issuer,
+            client_id=dev.client_id,
+            email="you@example.com",
+            subject="s",
+            token_endpoint=f"{dev.issuer}/token",
+            revocation_endpoint=f"{dev.issuer}/revoke",
+            access_token=SecretStr("a"),
+            refresh_token=SecretStr("r"),
+            access_expires_at=datetime.now(UTC) + timedelta(minutes=5),
+        )
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -394,7 +430,8 @@ def test_delegate_refuses_when_no_credential_is_configured(tmp_path: Path) -> No
     )
 
     assert result.exit_code != 0
-    assert "onex cloud login" in result.stderr
+    # OMN-27629: the fix names the environment the run uses (here `onex --dev`).
+    assert "onex --dev cloud login" in result.stderr
 
 
 def test_delegate_refuses_a_key_file_with_no_base_url(tmp_path: Path) -> None:
@@ -648,6 +685,33 @@ def test_a_refused_run_writes_the_attribution_into_receipt_and_run_json(
     assert run_doc["failure_class"] == "CustomerKeyRefusedError"
     assert run_doc["remediation"] == _REFUSAL_REMEDIATION
     assert _REFUSAL_CODE in run_doc["failure_reason"]
+
+
+def test_a_failed_run_hands_its_reason_to_the_onex_tui(tmp_path: Path) -> None:
+    """The onex TUI reads `--json`; a run with no code is named only by its reason
+    (run 40bb81de, 2026-12-15), so the reason must be in that document."""
+    home = _logged_in(tmp_path)
+    factory, _made = _factory(terminal_status="failed", receipt=_refused_receipt())
+    result = CliRunner().invoke(
+        cloud_group,
+        [
+            "delegate",
+            "p",
+            "--task-type",
+            "summarization",
+            "--output-dir",
+            str(tmp_path / "runs"),
+            "--onex-home",
+            str(home),
+            "--poll-interval",
+            "0.5",
+            "--json",
+        ],
+        obj={"transport_factory": factory},
+    )
+    assert result.exit_code != 0
+    document = json.loads(result.stdout.strip().splitlines()[-1])
+    assert _REFUSAL_CODE in document["failure_reason"]
 
 
 def test_the_redacted_remediation_variant_never_reaches_the_customer(
@@ -1089,7 +1153,8 @@ def test_logout_removes_the_stored_key(tmp_path: Path) -> None:
     result = CliRunner().invoke(cloud_group, ["logout", "--onex-home", str(home)])
 
     assert result.exit_code == 0, result.output
-    assert json.loads((home / "credentials.json").read_text()) == {}
+    left = json.loads((home / "credentials.json").read_text())
+    assert not [name for name in left if not name.startswith("sign-in-")], left
 
 
 def test_delegate_offers_only_the_gateway_declared_task_types() -> None:

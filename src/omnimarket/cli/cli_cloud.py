@@ -118,6 +118,19 @@ from omnimarket.inference.task_class_authority import load_task_class_authority
 from omnimarket.nodes.node_onex_sign_in_effect.handlers import (
     cloud_delegate_credential as cloud_credential,
 )
+from omnimarket.nodes.node_onex_sign_in_effect.handlers.environment_choice import (
+    badge_for,
+    chosen_environment_name,
+)
+from omnimarket.nodes.node_onex_sign_in_effect.handlers.sign_in_environments import (
+    load_sign_in_environments,
+)
+from omnimarket.nodes.node_onex_sign_in_effect.handlers.sign_in_session_store import (
+    StoreSignInSession,
+)
+from omnimarket.nodes.node_onex_sign_in_effect.models.model_sign_in_environment import (
+    ModelSignInEnvironment,
+)
 
 __all__ = ["cloud_group"]
 
@@ -331,6 +344,57 @@ def _read_key_file(path: Path) -> str:
     return key
 
 
+def _run_environment(
+    onex_home: Path | None,
+) -> tuple[ModelSignInEnvironment | None, frozenset[str]]:
+    """The environment this run uses, and every gateway the environments file names.
+
+    OMN-27629: plain onex is prod, ``onex --dev``/``--staging`` pick the others. None
+    when the file cannot be read or names no such environment; the cloud commands
+    then behave as before and need ``--base-url``.
+    """
+    try:
+        default, environments = load_sign_in_environments()
+        saved = StoreSignInSession(onex_home=_onex_root(onex_home)).chosen_environment()
+    except Exception:  # an unreadable file or config: no environment, old behaviour
+        return None, frozenset()
+    gateways = frozenset(e.gateway.rstrip("/") for e in environments.values())
+    return environments.get(chosen_environment_name(saved, default)), gateways
+
+
+def _where(environment: ModelSignInEnvironment) -> str:
+    """How a line names the environment: DEV or STAGING, or OmniNode on prod."""
+    return badge_for(environment.name) or "OmniNode"
+
+
+def _signed_in(onex_home: Path | None, environment: ModelSignInEnvironment) -> bool:
+    """Whether `onex login` saved a sign-in for ``environment``; disk only."""
+    try:
+        store = StoreSignInSession(onex_home=_onex_root(onex_home))
+        return store.load(environment.name) is not None
+    except Exception:  # a damaged sign-in is no sign-in
+        return False
+
+
+def _sign_in_command(environment: ModelSignInEnvironment) -> str:
+    flag = "" if not badge_for(environment.name) else f" --{environment.name}"
+    return f"onex{flag} login"
+
+
+def _login_command(environment: ModelSignInEnvironment) -> str:
+    flag = "" if not badge_for(environment.name) else f" --{environment.name}"
+    return f"onex{flag} cloud login --api-key-stdin"
+
+
+def _how_to_add_a_key(environment: ModelSignInEnvironment) -> str:
+    """The one line for a computer with no cloud key: the command (the key is read
+    from stdin, never typed on the command line) and where the key comes from."""
+    return (
+        f"Run: {_login_command(environment)}, "
+        "then paste an API key from your OmniNode dashboard."
+    )
+
+
 def _resolve_credential(
     *,
     onex_home: Path | None,
@@ -350,10 +414,17 @@ def _resolve_credential(
     if explicit is not None:
         return explicit
 
+    environment, gateways = _run_environment(onex_home)
     try:
         _migrate_once(onex_home)
         credential = _store(onex_home).load_read_credential()
     except ModelOnexError as exc:
+        if environment is not None:
+            # AC7: plain words with the fix, never the store's error code.
+            raise cloud_credential.MachineCredentialMissing(
+                f"Cloud work needs sign-in to {_where(environment)}. "
+                f"{_how_to_add_a_key(environment)}"
+            ) from exc
         raise cloud_credential.refusal(exc, _CLOUD_LOGIN_REMEDIATION) from exc
 
     if not isinstance(credential, ModelGatewayApiKeyCredential):
@@ -362,6 +433,32 @@ def _resolve_credential(
             f"API key this command presents. {_CLOUD_LOGIN_REMEDIATION}"
         )
 
+    stored = credential.base_url.rstrip("/")
+    if (
+        base_url is None
+        and environment is not None
+        and stored in gateways
+        and stored != environment.gateway.rstrip("/")
+    ):
+        # OMN-27629: the saved key belongs to another of our environments; sending
+        # it here would ask the wrong gateway. Say which, and how to sign in here.
+        raise _fail(
+            f"Your saved cloud sign-in is for {stored}, not {_where(environment)}. "
+            f"Run: {_login_command(environment)}"
+        )
+    if (
+        base_url is None
+        and environment is not None
+        and stored == environment.gateway.rstrip("/")
+        and not _signed_in(onex_home, environment)
+    ):
+        # E17 (YES OMN27629-CLOUD-SIGNIN-EDGES): the saved OmniNode key goes to its
+        # OmniNode environment for a signed-in person only, as in the onex TUI.
+        # Explicit flags, machine credentials and self-hosted gateways are unchanged.
+        raise _fail(
+            f"Cloud work needs you to sign in to {_where(environment)} first. "
+            f"Run: {_sign_in_command(environment)}"
+        )
     # An explicit --base-url still wins over the stored one, so a customer can
     # point a stored key at a second environment without re-running login.
     return base_url or credential.base_url, credential.api_key
@@ -393,12 +490,12 @@ def cloud_group() -> None:  # stub-ok
 @cloud_group.command("login")
 @click.option(
     "--base-url",
-    required=True,
+    default=None,
     envvar="ONEX_API_BASE_URL",
     help=(
         "Gateway origin the key belongs to, e.g. https://dev.api.omninode.ai. "
-        "Required — no default origin exists, because a wrong default sends a "
-        "live key to the wrong host."
+        "Defaults to the gateway of the environment this onex uses (plain onex: "
+        "prod; onex --dev or --staging: those), never a guess."
     ),
 )
 @click.option(
@@ -413,7 +510,7 @@ def cloud_group() -> None:  # stub-ok
 )
 @click.option(
     "--tenant-slug",
-    required=True,
+    default=None,
     help=(
         "The tenant this key belongs to. Required, and no longer a free-text "
         "label: it is the same field 'onex auth login' verifies against the "
@@ -427,7 +524,10 @@ def cloud_group() -> None:  # stub-ok
     help="Override the ~/.onex root (test use).",
 )
 def cloud_login(
-    base_url: str, api_key_stdin: bool, tenant_slug: str, onex_home: Path | None
+    base_url: str | None,
+    api_key_stdin: bool,
+    tenant_slug: str | None,
+    onex_home: Path | None,
 ) -> None:
     """Store a dashboard API key by reference under ~/.onex.
 
@@ -443,6 +543,13 @@ def cloud_login(
     """
     if not api_key_stdin:  # pragma: no cover - click marks the flag required
         raise _fail("--api-key-stdin is required; the key is never taken from argv.")
+    if base_url is None:
+        environment, _ = _run_environment(onex_home)
+        if environment is None:
+            raise _fail(
+                "onex cannot tell which gateway this key belongs to; pass --base-url."
+            )
+        base_url = environment.gateway
 
     api_key = sys.stdin.read().strip()
     if not api_key:
@@ -452,6 +559,12 @@ def cloud_login(
         )
 
     try:
+        if tenant_slug is None:  # OMN-27629: the gateway says whose key it is
+            from omnimarket.nodes.node_onex_sign_in_effect.handlers.api_key_sign_in import (
+                verify_with_gateway,
+            )
+
+            tenant_slug = verify_with_gateway(base_url, api_key)
         _store(onex_home).save_api_key(
             tenant_slug=tenant_slug, api_key=api_key, base_url=base_url
         )
@@ -479,6 +592,13 @@ def cloud_status(onex_home: Path | None) -> None:
         _migrate_once(onex_home)
         credential = _store(onex_home).load_read_credential()
     except ModelOnexError as exc:
+        environment, _ = _run_environment(onex_home)
+        if environment is not None:
+            # AC7: plain words with the fix, never the store's error code.
+            raise _fail(
+                f"Not signed in for cloud work on {_where(environment)}. "
+                f"{_how_to_add_a_key(environment)}"
+            ) from exc
         raise _fail(str(exc)) from exc
     click.echo(f"gateway base_url: {credential.base_url}")
     click.echo(f"tenant_slug:      {credential.tenant_slug}")
@@ -693,6 +813,13 @@ def _write_run_files(
         "onex-cloud-delegate@<hostname>."
     ),
 )
+@click.option(
+    "--json",
+    "as_json",
+    is_flag=True,
+    default=False,
+    help="Print one JSON object (answer, run id, model, dashboard) instead of text.",
+)
 @click.pass_context
 def cloud_delegate(
     ctx: click.Context,
@@ -707,6 +834,7 @@ def cloud_delegate(
     poll_interval: float,
     max_poll_interval: float,
     runner_identity: str | None,
+    as_json: bool,
 ) -> None:
     """Delegate PROMPT to the platform, print the result, and save it locally.
 
@@ -789,6 +917,31 @@ def cloud_delegate(
         receipt=receipt,
     )
 
+    if as_json:
+        environment, _ = _run_environment(onex_home)
+        click.echo(
+            json.dumps(
+                {
+                    "workflow_id": workflow_id,
+                    "status": status.status,
+                    "task_type": task_type,
+                    "response": receipt.result_content,
+                    "model": receipt.terminal_model_used,
+                    "total_tokens": receipt.terminal_total_tokens,
+                    "latency_ms": receipt.terminal_latency_ms,
+                    "run_dir": str(written["receipt"].parent),
+                    "environment": environment.name if environment else None,
+                    "dashboard": environment.dashboard if environment else None,
+                    "remediation": receipt.terminal_remediation,
+                    "failure_code": receipt.terminal_failure_code,
+                    # a run with no code is named only by its reason (run 40bb81de)
+                    "failure_reason": receipt.terminal_failure_reason,
+                }
+            )
+        )
+        if status.status != "completed":
+            sys.exit(1)
+        return
     if receipt.result_content is not None:
         click.echo(receipt.result_content)
 
