@@ -79,6 +79,7 @@ from omnimarket.handlers.routing.byok_provider_backends import (
 from omnimarket.handlers.routing.registered_endpoint_backend import (
     registered_endpoint_backend,
 )
+from omnimarket.handlers.tenant_identity_forms import async_tenant_identity_forms
 from omnimarket.models.delegation.wire.model_delegate_skill_terminal_projection import (
     terminal_event_time,
 )
@@ -473,26 +474,33 @@ class HandlerTenantCredentialsProjectionRunner(BaseProjectionRunner):
                 data.get("correlation_id"),
             )
             return True
+        tenant_forms = await async_tenant_identity_forms(
+            self.db_for("tenant_registry_mirror", operation="read"), tenant
+        )
         for api_key_ref in api_key_refs:
-            rows = await self.db_for(
-                self._table_credentials, operation="write"
-            ).execute(
-                f"""
-                UPDATE {self._table_credentials}
-                   SET last_used_at = $2
-                 WHERE api_key_ref = $1
-                   AND tenant_id = $3
-                   AND (last_used_at IS NULL OR last_used_at < $2)
-                RETURNING {_CREDENTIAL_STATE_COLUMNS}
-                """,
-                api_key_ref,
-                used_at,
-                tenant,
-                tenant=tenant,
-            )
-            await self._publish_snapshot_if_available(
-                rows[0] if rows else None, meta, data, required_column="last_used_at"
-            )
+            for tenant_form in tenant_forms:
+                rows = await self.db_for(
+                    self._table_credentials, operation="write"
+                ).execute(
+                    f"""
+                    UPDATE {self._table_credentials}
+                       SET last_used_at = $2
+                     WHERE api_key_ref = $1
+                       AND tenant_id = $3
+                       AND (last_used_at IS NULL OR last_used_at < $2)
+                    RETURNING {_CREDENTIAL_STATE_COLUMNS}
+                    """,
+                    api_key_ref,
+                    used_at,
+                    tenant_form,
+                    tenant=tenant_form,
+                )
+                await self._publish_snapshot_if_available(
+                    rows[0] if rows else None,
+                    meta,
+                    data,
+                    required_column="last_used_at",
+                )
         return True
 
     async def _apply_credential_state(self, data: dict[str, Any]) -> bool:
@@ -1091,36 +1099,42 @@ class HandlerTenantCredentialsProjectionRunner(BaseProjectionRunner):
         ``_project_routing_overlay``'s ``ON CONFLICT DO UPDATE`` writes it over
         the NULL.
         """
-        rows = await self.db_for(
-            self._table_routing_overlay, operation="write"
-        ).execute(
-            f"""
-            UPDATE {self._table_routing_overlay}
-               SET secret_ref = NULL, version = version + 1,
-                   updated_at = NOW()
-             WHERE tenant_id = $1::TEXT
-               AND secret_ref = $2::TEXT
-            RETURNING {_OVERLAY_STATE_COLUMNS}
-            """,
-            tenant_id,
-            api_key_ref,
-            # OMN-15919: bind app.tenant_id to the tenant this statement
-            # actually names. The adapter previously derived the GUC on its
-            # own from resolve_read_tenant(None) -- a second resolver that
-            # has never seen this row -- so the RLS policy compared a value
-            # this writer chose against one it did not.
-            tenant=str(tenant_id),
+        tenant_forms = await async_tenant_identity_forms(
+            self.db_for("tenant_registry_mirror", operation="read"), tenant_id
         )
-        if rows:
-            logger.info(
-                "credential-revoked un-pointed %d BYOK delegation route(s) for "
-                "tenant_id=%s -- the row is KEPT with a NULL secret_ref so the "
-                "tenant does not fall back to the platform default ladder.",
-                len(rows),
-                tenant_id,
+        revoked_routes: list[dict[str, Any]] = []
+        for tenant_form in tenant_forms:
+            rows = await self.db_for(
+                self._table_routing_overlay, operation="write"
+            ).execute(
+                f"""
+                UPDATE {self._table_routing_overlay}
+                   SET secret_ref = NULL, version = version + 1,
+                       updated_at = NOW()
+                 WHERE tenant_id = $1::TEXT
+                   AND secret_ref = $2::TEXT
+                RETURNING {_OVERLAY_STATE_COLUMNS}
+                """,
+                tenant_form,
+                api_key_ref,
+                # OMN-15919: bind app.tenant_id to the tenant this statement
+                # actually names. The adapter previously derived the GUC on its
+                # own from resolve_read_tenant(None) -- a second resolver that
+                # has never seen this row -- so the RLS policy compared a value
+                # this writer chose against one it did not.
+                tenant=str(tenant_form),
             )
+            if rows:
+                logger.info(
+                    "credential-revoked un-pointed %d BYOK delegation route(s) for "
+                    "tenant_id=%s -- the row is KEPT with a NULL secret_ref so the "
+                    "tenant does not fall back to the platform default ladder.",
+                    len(rows),
+                    tenant_form,
+                )
+                revoked_routes.extend(dict(row) for row in rows)
         # The blanked routes, each to be published as it now stands (OMN-21217).
-        return [dict(row) for row in rows or []]
+        return revoked_routes
 
 
 if __name__ == "__main__":

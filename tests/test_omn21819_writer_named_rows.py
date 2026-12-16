@@ -82,10 +82,12 @@ class _FakeMirrorAndOverlayWorld:
     async def fetchval(self, sql: str, *args: object) -> object:
         assert "tenant_registry_mirror" in sql
         param = args[0]
+        select_clause = sql.split("FROM", 1)[0]
+        want_slug = "tenant_slug" in select_clause
         if isinstance(param, UUID):
-            matches = [u for _, u in self.mirror if u == param]
+            matches = [s if want_slug else u for s, u in self.mirror if u == param]
             return matches[0] if len(matches) == 1 else None
-        matches = [u for s, u in self.mirror if s == str(param)]
+        matches = [s if want_slug else u for s, u in self.mirror if s == str(param)]
         return matches[0] if len(matches) == 1 else None
 
     async def fetch(self, sql: str, *args: object) -> list[dict[str, object]]:
@@ -112,6 +114,9 @@ class _FakeMirrorAndOverlayWorld:
     ) -> list[dict[str, Any]]:
         tenant_guc = kwargs.get("tenant")
         self.rls_tenants.append(None if tenant_guc is None else str(tenant_guc))
+
+        if f"FROM {TENANT_REGISTRY_MIRROR_TABLE}" in sql:
+            return await self.fetch(sql, *args)
 
         if f"INSERT INTO {TENANT_CREDENTIALS_TABLE}" in sql:
             ref = str(args[0])
@@ -336,7 +341,7 @@ def test_resolve_tenant_overlay_prefers_uuid_row_over_stale_named_row() -> None:
     "mirror",
     [
         [],
-        [(SLUG, TENANT_UUID), (SLUG, OTHER_UUID)],
+        [(SLUG, TENANT_UUID), (OTHER_SLUG, TENANT_UUID)],
     ],
     ids=["missing", "ambiguous"],
 )

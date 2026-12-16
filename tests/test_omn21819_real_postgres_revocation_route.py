@@ -23,11 +23,17 @@ from uuid import uuid4
 import asyncpg
 import pytest
 
+from omnimarket.adapters.asyncpg_adapter import AsyncpgAdapter
+from omnimarket.events.topics import DELEGATE_SKILL_COMPLETED_TOPIC_V1
+from omnimarket.nodes.node_projection_tenant_credentials.handlers.handler_tenant_credentials_projection import (
+    HandlerTenantCredentialsProjectionRunner,
+)
 from omnimarket.nodes.node_projection_tenant_credentials.handlers.handler_tenant_credentials_store import (
     apply_credential_registered,
     apply_credential_revoked,
 )
 from omnimarket.projection.postgres_sync_database import PostgresSyncProjectionAdapter
+from omnimarket.projection.runner import MessageMeta
 
 pytestmark = pytest.mark.integration
 
@@ -207,3 +213,105 @@ async def test_revoke_blanks_routes_stored_in_both_forms_real_postgres(
             adapter(),
         )
         assert await _routes_left(conn, ref) == 0
+
+
+@asynccontextmanager
+async def _async_runner(
+    schema: str,
+) -> AsyncIterator[HandlerTenantCredentialsProjectionRunner]:
+    pool = await asyncpg.create_pool(
+        _dsn(),
+        min_size=1,
+        max_size=2,
+        server_settings={"search_path": f"{schema},public"},
+    )
+    adapter = AsyncpgAdapter(dsn=_dsn())
+    adapter._pool = pool
+    runner = HandlerTenantCredentialsProjectionRunner()
+    runner._db = adapter
+    try:
+        yield runner
+    finally:
+        await pool.close()
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+@pytest.mark.parametrize("revoked_as", [SLUG, TENANT_UUID])
+async def test_async_runner_revokes_named_route_on_real_postgres(
+    revoked_as: str,
+) -> None:
+    async with _schema() as (conn, schema):
+        await conn.execute(
+            "INSERT INTO tenant_registry_mirror (tenant_slug, tenant_uuid, status)"
+            " VALUES ($1, $2::uuid, 'active')",
+            SLUG,
+            TENANT_UUID,
+        )
+        ref = f"cred_{SLUG}_{uuid4().hex}"
+        await asyncio.to_thread(
+            apply_credential_registered,
+            _registered(SLUG, ref),
+            PostgresSyncProjectionAdapter(_dsn(), schema=schema),
+        )
+        assert await _routes_left(conn, ref) >= 1
+        async with _async_runner(schema) as runner:
+            assert (
+                await runner.project_event(
+                    "onex.evt.omnimarket.credential-revoked.v1",
+                    {"api_key_ref": ref, "tenant_id": revoked_as},
+                    MessageMeta(
+                        partition=0,
+                        offset=1,
+                        fallback_id="omn21819-pg-revoke",
+                        topic="onex.evt.omnimarket.credential-revoked.v1",
+                    ),
+                )
+                is True
+            )
+        assert await _routes_left(conn, ref) == 0
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_async_runner_updates_last_used_on_named_credential_real_postgres() -> (
+    None
+):
+    async with _schema() as (conn, schema):
+        await conn.execute(
+            "INSERT INTO tenant_registry_mirror (tenant_slug, tenant_uuid, status)"
+            " VALUES ($1, $2::uuid, 'active')",
+            SLUG,
+            TENANT_UUID,
+        )
+        ref = f"cred_{SLUG}_{uuid4().hex}"
+        await asyncio.to_thread(
+            apply_credential_registered,
+            _registered(SLUG, ref),
+            PostgresSyncProjectionAdapter(_dsn(), schema=schema),
+        )
+        async with _async_runner(schema) as runner:
+            assert (
+                await runner.project_event(
+                    DELEGATE_SKILL_COMPLETED_TOPIC_V1,
+                    {
+                        "tenant_id": TENANT_UUID,
+                        "secret_ref": ref,
+                        "emitted_at": "2026-12-16T00:00:00Z",
+                        "correlation_id": "corr-omn21819-pg-last-used",
+                    },
+                    MessageMeta(
+                        partition=0,
+                        offset=2,
+                        fallback_id="omn21819-pg-last-used",
+                        topic=DELEGATE_SKILL_COMPLETED_TOPIC_V1,
+                    ),
+                )
+                is True
+            )
+        last_used = await conn.fetchval(
+            "SELECT last_used_at FROM tenant_inference_credentials"
+            " WHERE api_key_ref = $1",
+            ref,
+        )
+        assert last_used is not None
