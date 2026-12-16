@@ -1,0 +1,78 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_review_request_effect
+node_type: effect
+runtime_profiles: [effects]
+contract_version: {major: 1, minor: 0, patch: 0}
+node_version: "1.0.0"
+description: >-
+  Asks the reviewing teammate for a review or approval on each open PR that needs a person, with the
+  via-agent footer, once per PR head. The reviewer is the one CODEOWNERS names, else the standing
+  reviewer list of the Slack conversation; the PR needs the landing controller hand-off MSG, is not
+  a draft and is not held. One SENT-ON-BEHALF row names the PR and head, and a head with such a row
+  is never asked again. Sends are off unless the request sets dry_run false. The Slack transport is
+  injected: with none wired a send is a typed refusal.
+input_model:
+  name: ModelReviewRequestBatch
+  module: omnimarket.nodes.node_review_request_effect.models.model_review_request
+output_model:
+  name: ModelReviewRequestResult
+  module: omnimarket.nodes.node_review_request_effect.models.model_review_request
+handler:
+  module: omnimarket.nodes.node_review_request_effect.handlers.handler_review_request
+  class: HandlerReviewRequest
+  input_model: omnimarket.nodes.node_review_request_effect.models.model_review_request.ModelReviewRequestBatch
+  output_model: omnimarket.nodes.node_review_request_effect.models.model_review_request.ModelReviewRequestResult
+handler_routing:
+  routing_strategy: operation_match
+  default_handler: omnimarket.nodes.node_review_request_effect.handlers.handler_review_request:HandlerReviewRequest
+  handlers:
+    - operation: request_reviews
+      handler:
+        name: HandlerReviewRequest
+        module: omnimarket.nodes.node_review_request_effect.handlers.handler_review_request
+descriptor:
+  node_archetype: effect
+  purity: impure
+  idempotent: false
+  timeout_ms: 60000
+  runtime_profiles: [effects]
+inputs:
+  correlation_id: {type: uuid, required: true}
+  lane: {type: str, required: true}
+  operator_first_name: {type: str, required: true}
+  prs: {type: array, required: true, description: Open PRs the watcher state says need a person.}
+  reviewers: {type: array, required: true, description: The standing reviewer list with each Slack conversation.}
+  ledger_rows: {type: array, required: false, description: Ledger rows already written; the dedupe record.}
+  dry_run: {type: bool, required: false, description: Defaults to true; nothing is sent.}
+outputs:
+  correlation_id: {type: uuid}
+  dry_run: {type: bool}
+  records: {type: array}
+  sent_count: {type: int}
+  unlogged_count: {type: int}
+  refused_count: {type: int}
+terminal_event: onex.evt.omnimarket.review-request-sent.v1
+runtime_dispatch:
+  command_topic: onex.cmd.omnimarket.review-request-requested.v1
+event_bus:
+  subscribe_topics:
+    - onex.cmd.omnimarket.review-request-requested.v1
+  publish_topics:
+    - onex.evt.omnimarket.review-request-sent.v1
+externally_consumed_topics:
+  - onex.evt.omnimarket.review-request-sent.v1
+# The broker grants the node's two topics need (coverage gate): the runtime login reads the request and writes the answer.
+broker_acl_grants:
+  - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.review-request-requested.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.review-request-requested.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.review-request-sent.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.review-request-sent.v1, operation: DESCRIBE}
+metadata:
+  transport_type: inmemory
+  description: Asks the reviewing teammate for each PR head that needs a person
+  author: OmniNode Team
+  created: "2026-12-16"
+  related_tickets: [OMN-19998]
