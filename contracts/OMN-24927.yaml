@@ -55,6 +55,11 @@ requirements:
   acceptance:
   - id: AC12
     statement: 'AC12: a closed hour of the plan''s ledger lookback is read once and kept in the fill''s shared store, so the next plan reads only the open hour, and an hour read while another was refused stays kept for the retry -- falsifier: `uv run pytest -m unit tests/nodes/node_lab_fill_temporal_effect/test_lane_queue_fill.py -k "closed_hour or hours_that_were or plan_run_again"` fails when the plan reads the whole lookback every run'
+- id: req-omn24927-queue-plan-one-reading
+  statement: The queue plan reads the lookback in 10 minute slots, at most the contract's parallel reads in flight, and reads the queue once for every question it asks of it.
+  acceptance:
+  - id: AC13
+    statement: 'AC13: a cold plan keeps at most max_parallel_reads bus reads in flight and each queued key is loaded at most twice per plan -- falsifier: `uv run pytest -m unit tests/nodes/node_lab_fill_temporal_effect/test_lane_queue_fill.py -k "never_has_more_bus_reads or reads_each_queued_key_once"` fails when the plan opens one read per slot or sweeps the queue per question'
 evidence_requirements:
 - kind: tests
   description: The workflow tests against Temporal's time-skipping test server and the SDK's local dev server.
@@ -228,4 +233,13 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest -m unit tests/nodes/node_lab_fill_temporal_effect/test_lane_queue_fill.py -q --no-cov -p no:randomly -k 'closed_hour or hours_that_were or plan_run_again'
+    cwd: .
+- id: dod-omn24927-queue-plan-one-reading
+  description: 'The queue plan reads the ledger lookback in 10 minute slots with at most max_parallel_reads in flight, and sweeps the queue once per plan (722 keys took 24 s a sweep and the plan swept four times).'
+  source: manual
+  binds_ac:
+  - AC13
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest -m unit tests/nodes/node_lab_fill_temporal_effect/test_lane_queue_fill.py -q --no-cov -p no:randomly -k 'never_has_more_bus_reads or reads_each_queued_key_once'
     cwd: .

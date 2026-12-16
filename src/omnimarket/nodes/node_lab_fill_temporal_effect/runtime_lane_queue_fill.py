@@ -334,9 +334,9 @@ def lane_rows(
 ) -> ModelLaneRows:
     """The lanes that claimed and the remote lanes still running between the two, read over the bus window by window.
 
-    The windows are the clock's own hours, so the same hour is the same read on every run (the first reaches back to the start of
-    the hour ``since`` falls in, never short of it). An hour that ended more than
-    ``seal_seconds`` ago is read once and its digest kept in ``cache``; the next plan reads the open hour only. An hour
+    The windows are the clock's own ``window_seconds`` slots, so the same slot is the same read on every run (the first reaches back to the start of
+    the slot ``since`` falls in, never short of it). A slot that ended more than
+    ``seal_seconds`` ago is read once and its digest kept in ``cache``; the next plan reads the open slots only. A slot
     that was read when another was refused stays kept, so the retry reads the one that failed.
     """
     command = shlex.split(environ.get(str(config["command_env"]), ""))
@@ -371,7 +371,9 @@ def lane_rows(
         except LaneQueueInputError as exc:
             return exc
 
-    with ThreadPoolExecutor(max(1, len(unread))) as pool:
+    with ThreadPoolExecutor(
+        max(1, min(len(unread), int(config["max_parallel_reads"])))
+    ) as pool:
         answers = list(pool.map(read, unread))
     refused: LaneQueueInputError | None = None
     for start, answer in zip(unread, answers, strict=True):

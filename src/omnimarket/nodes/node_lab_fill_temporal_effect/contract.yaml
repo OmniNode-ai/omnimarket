@@ -123,10 +123,12 @@ lane_queue:
     # wrote one, and counting it held the ceiling full (66 counted against 40 while 15 ran, 2026-12-15T17:25Z).
     running_life_seconds: 7200
     row_limit: 4000
-    # The ledger node refuses an answer over 917516 bytes; three hours of these rows passed it, so each hour is its own read.
-    window_seconds: 3600
-    # The windows are the clock's own hours. An hour that ended this long ago (late rows have landed) is read once and its digest is
-    # kept in the fill's shared store, so the plan reads the open hour and never the whole lookback again (OMN-24927: three reads at
+    # The ledger node refuses an answer over 917516 bytes; three hours of these rows passed it, so the lookback is read in slots.
+    window_seconds: 600
+    # A cold plan reads every slot of the lookback; at most this many bus reads are in flight, so one plan never queues the reader behind itself.
+    max_parallel_reads: 6
+    # The windows are the clock's own 10 minute slots (a one hour read of 433 KB took 120 to 153 s on 2026-12-16; the node's byte bound still holds). A slot that ended this long ago (late rows have landed) is read once and its digest is
+    # kept in the fill's shared store, so the plan reads the open slots and never the whole lookback again (OMN-24927: three reads at
     # once, each 11 to 120 s, took the plan to 187 to 272 s and a refused one made the 60 s retry read all three again).
     seal_seconds: 900
     # The bus reader queues its callers: one read took 11 to 44 s whatever its window, and some passed the reader's own 60 s.
