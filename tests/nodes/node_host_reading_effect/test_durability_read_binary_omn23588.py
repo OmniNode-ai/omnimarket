@@ -98,12 +98,16 @@ def test_without_an_absent_binary_the_probe_reads_as_before() -> None:
 def _handler(
     world: World, environ: dict[str, str], store: InMemoryLedger
 ) -> HandlerHostReading:
+    # The clock moves only when the probe sleeps, so a handler that polls past the deadline ends
+    # at once instead of looping on a frozen clock (a frozen clock hung the control at the base).
+    clock = Clock(RUN_AT)
     return HandlerHostReading(
         overlay=durability_overlay(),
         host=LEDGER_HOST,
         files=world.files,
         appender=None,
-        clock=lambda: RUN_AT,
+        clock=clock,
+        sleep=clock.sleep,
         environ=environ,
         probe_appender=store,
         durable_reader=store,
