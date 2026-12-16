@@ -17,7 +17,10 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field
 
 from omnimarket.handlers.rules_lab_fill_closer import CLOSER_EXEMPT_KINDS, CLOSER_NODE
-from omnimarket.models.lab_fill.model_lab_fill_closer import ModelLabFillBuiltReport
+from omnimarket.models.lab_fill.model_lab_fill_closer import (
+    ModelLabFillBuiltReport,
+    ModelLabFillTerminalRow,
+)
 
 _FROZEN = ConfigDict(frozen=True, extra="forbid")
 
@@ -74,6 +77,8 @@ class EnumLabFillSendVerdict(StrEnum):
     MAC_BOUND = "mac-bound"
     # OMN-27371: the brief's repo is ruled no-new-work and the brief neither continues a PR nor is patch-only; the work goes to the destination.
     REPO_FROZEN = "repo-frozen"
+    # OMN-27371: the ticket's newest TERMINAL ended blocked on a hook of the brief's repo and nothing records the gate cleared.
+    GATE_BLOCKED = "gate-blocked"
 
 
 class ModelLabFillSendGateRequest(BaseModel):
@@ -104,6 +109,11 @@ class ModelLabFillSendGateRequest(BaseModel):
     frozen_repos: Mapping[str, str] = Field(
         default_factory=lambda: dict(DEFAULT_FROZEN_REPOS)
     )
+    # OMN-27371: the ticket's TERMINAL rows, the hook ids the repo's .pre-commit-config.yaml declares at its default branch tip,
+    # and the merge time (ISO, UTC) of each pull request named in a "Gate cleared:" line; the caller reads all three.
+    terminal_rows: tuple[ModelLabFillTerminalRow, ...] = ()
+    repo_hook_ids: tuple[str, ...] = ()
+    merged_at: Mapping[str, str] = Field(default_factory=dict)
 
 
 class ModelLabFillSendGateResult(BaseModel):

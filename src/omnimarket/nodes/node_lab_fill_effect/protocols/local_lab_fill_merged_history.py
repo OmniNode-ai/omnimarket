@@ -8,6 +8,7 @@ import os
 import subprocess
 from pathlib import Path
 
+import yaml
 from omnibase_core.validators.no_unguarded_git_subprocess import scrub_git_location_env
 
 from omnimarket.handlers.rules_lab_fill_closer import merges_from_clone_log
@@ -86,6 +87,37 @@ class LocalMergedHistory:
         if not read:
             raise LabFillPortError("merged history unreadable: no clone could be read")
         return tuple(sorted(names))
+
+    def hook_ids(self, repo: str) -> tuple[str, ...]:
+        """The hook ids ``.pre-commit-config.yaml`` declares at the default branch tip of the repo's clone (OMN-27371).
+
+        Raises ``LabFillPortError`` when the clone, its base ref or the file cannot be read: unread is never clear."""
+        short = repo.split("/")[-1]
+        path = self._clones().get(short)
+        if path is None:
+            raise LabFillPortError(f"hook ids unreadable: no clone of {short}")
+        for ref in self._settings.base_refs:
+            text = self._git(path, "show", f"{ref}:.pre-commit-config.yaml")
+            if text is None:
+                continue
+            try:
+                config = yaml.safe_load(text) or {}
+            except yaml.YAMLError as exc:
+                raise LabFillPortError(
+                    f"hook ids unreadable: {short} config is not YAML"
+                ) from exc
+            repos = config.get("repos") if isinstance(config, dict) else None
+            ids = {
+                str(hook["id"])
+                for entry in repos or []
+                if isinstance(entry, dict)
+                for hook in entry.get("hooks") or []
+                if isinstance(hook, dict) and hook.get("id")
+            }
+            return tuple(sorted(ids))
+        raise LabFillPortError(
+            f"hook ids unreadable: no .pre-commit-config.yaml at a base ref of {short}"
+        )
 
     @staticmethod
     def _git(path: Path, *args: str) -> str | None:
