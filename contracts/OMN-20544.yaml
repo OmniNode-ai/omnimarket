@@ -1,8 +1,8 @@
 schema_version: 1.0.0
 ticket_id: OMN-20544
 title: Every writer sets ONEX_LEDGER_WRITE_VIA=bus, and a local append is refused except from the serve process
-summary: The daily work-ledger parity receipt counts the UTC day's rows that do not carry via=bus (RULING and OPERATOR-CONSENT apart), as no_via= and exempt_no_via=, so one STATUS row answers both halves of AC2. A row is a bus row when the last via= cell of its first line names the bus. exact= is unchanged. The live day's reading is a host reading and stays unread here.
-delivers: [AC2]
+summary: The daily work-ledger parity receipt counts the UTC day's rows that do not carry via=bus (RULING and OPERATOR-CONSENT apart), as no_via= and exempt_no_via=, so one STATUS row answers both halves of AC2. A row is a bus row when the last via= cell of its first line names the bus. exact= is unchanged. The live day's reading is a host reading and stays unread here. The same contract binds AC4, the worktree reconcile projection read window of at most 6 hours; AC1 and AC3 are not claimed.
+delivers: [AC2, AC4]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -12,10 +12,18 @@ requirements:
     acceptance:
       - id: AC2
         statement: 'AC2: over one UTC day every row except RULING and OPERATOR-CONSENT carries via=bus, and the daily parity receipt for that day is all zeros -- falsifier: the receipt of that day shows no_via=0 with exact=yes (a count of rows without via= on that day equal to the count of the two exempt row types)'
+  - id: req-omn20544-projection-window
+    statement: The projection ledger reader of the worktree reconcile node reads at most 6 hours of bus rows, so its read fits the answerer budget.
+    acceptance:
+      - id: AC4
+        statement: 'AC4: the worktree reconcile projection read takes lane liveness from a window of at most 6 hours, so the recorded 270 s read of 11751 rows fits the 150 s facts timeout -- falsifier: uv run pytest tests/test_worktree_reconcile_ledger_projection.py -k answerer_budget -q in omnimarket'
 evidence_requirements:
   - kind: tests
     description: The via-cell tests and the parity receipt suites run on a lab host at the pushed head.
     command: uv run pytest tests/unit/nodes/node_projection_work_ledger tests/nodes/node_work_ledger_parity_receipt_effect -q --no-cov
+  - kind: tests
+    description: The projection window tests pass.
+    command: uv run pytest tests/test_worktree_reconcile_ledger_projection.py -q --no-cov
 emergency_bypass:
   enabled: false
   justification: ''
@@ -46,4 +54,21 @@ dod_evidence:
       - check_type: command
         check_value: |-
           bash -o pipefail -c 'gh api "repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_projection_work_ledger/parity_receipt.py?ref=$(git rev-parse HEAD)" --jq .content | base64 -d | grep -F "no_via=" > /dev/null'
+        cwd: .
+  - id: dod-omn20544-projection-window-budget
+    description: The recorded 72 h read (30 s fixed plus 20 ms a row, 11751 rows, 270 s) failed the 150 s budget before the change; the 6 h window passes it, and the policy refuses a window above 6 hours.
+    source: manual
+    binds_ac:
+      - AC4
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/test_worktree_reconcile_ledger_projection.py -k 'answerer_budget or never_be_set_above_six_hours or in_the_window_stays_live' -q -n 0 --no-cov -p no:cacheprovider
+        cwd: .
+  - id: dod-omn20544-projection-window-deploy-probe
+    description: 'Deploy probe: the projection ledger reader at the checked-out commit reads the policy window projection_lookback_hours, which the merge base does not.'
+    source: manual
+    checks:
+      - check_type: command
+        check_value: |-
+          bash -o pipefail -c 'gh api "repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_worktree_reconcile_effect/handlers/adapter_ledger_projection.py?ref=$(git rev-parse HEAD)" --jq .content | base64 -d | grep -F "projection_lookback_hours" > /dev/null'
         cwd: .
