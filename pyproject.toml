@@ -510,6 +510,7 @@ node_claude_review_budget_compute = "omnimarket.nodes.node_claude_review_budget_
 node_claude_review_budget_reducer = "omnimarket.nodes.node_claude_review_budget_reducer"
 node_claude_review_gateway_effect = "omnimarket.nodes.node_claude_review_gateway_effect"
 node_claude_token_pool_effect = "omnimarket.nodes.node_claude_token_pool_effect"
+node_cleanup_unit_liveness_effect = "omnimarket.nodes.node_cleanup_unit_liveness_effect"
 node_clone_parity_compute = "omnimarket.nodes.node_clone_parity_compute"
 node_close_out = "omnimarket.nodes.node_close_out"
 node_closeout_effect = "omnimarket.nodes.node_closeout_effect"
