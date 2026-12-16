@@ -17,7 +17,6 @@ from collections.abc import Mapping
 from pydantic import BaseModel
 
 from omnimarket.events.topics import (
-    CODE_GRAPH_LOOKUP_REQUESTED_TOPIC_V1,
     PR_HANDOFF_ACCEPTED_TOPIC_V1,
     PR_HANDOFF_FAILED_TOPIC_V1,
     PR_HANDOFF_HANDED_OFF_TOPIC_V1,
@@ -29,6 +28,10 @@ from omnimarket.models.pr_handoff import (
     ModelPrHandoffFailed,
     ModelPrHandoffHandedOff,
     ModelPrHandoffLedgerAppendCommand,
+)
+from omnimarket.models.pr_handoff.model_code_graph_lookup_topics import (
+    CODE_GRAPH_LOOKUP_ANSWERED_TOPIC_V1,
+    CODE_GRAPH_LOOKUP_REQUESTED_TOPIC_V1,
 )
 
 PR_HANDOFF_EVENT_TOPICS: Mapping[type[BaseModel], str] = {
@@ -51,4 +54,9 @@ def publish_topic_for(event: BaseModel) -> str:
         raise ValueError(msg) from exc
 
 
-__all__: list[str] = ["PR_HANDOFF_EVENT_TOPICS", "publish_topic_for"]
+__all__: list[str] = [
+    "CODE_GRAPH_LOOKUP_ANSWERED_TOPIC_V1",
+    "CODE_GRAPH_LOOKUP_REQUESTED_TOPIC_V1",
+    "PR_HANDOFF_EVENT_TOPICS",
+    "publish_topic_for",
+]

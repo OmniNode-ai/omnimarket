@@ -24,7 +24,6 @@ from omnibase_infra.event_bus.event_bus_inmemory import EventBusInmemory
 from pydantic import BaseModel
 
 from omnimarket.events.topics import (
-    CODE_GRAPH_LOOKUP_ANSWERED_TOPIC_V1,
     PR_HANDOFF_LEDGER_APPENDED_TOPIC_V1,
     PR_HANDOFF_REQUESTED_TOPIC_V1,
     PR_STATE_OBSERVED_TOPIC_V1,
@@ -46,7 +45,10 @@ from omnimarket.models.work_ledger_append import (
 from omnimarket.nodes.node_pr_handoff_ledger_effect.handlers.handler_pr_handoff_ledger_effect import (
     HandlerPrHandoffLedgerEffect,
 )
-from omnimarket.nodes.node_pr_handoff_orchestrator.event_topics import publish_topic_for
+from omnimarket.nodes.node_pr_handoff_orchestrator.event_topics import (
+    CODE_GRAPH_LOOKUP_ANSWERED_TOPIC_V1,
+    publish_topic_for,
+)
 from omnimarket.nodes.node_pr_handoff_orchestrator.handlers.handler_pr_handoff_orchestrator import (
     HandlerPrHandoffOrchestrator,
 )

@@ -18,10 +18,6 @@ from uuid import UUID
 import pytest
 from pydantic import ValidationError
 
-from omnimarket.events.topics import (
-    CODE_GRAPH_LOOKUP_ANSWERED_TOPIC_V1,
-    CODE_GRAPH_LOOKUP_REQUESTED_TOPIC_V1,
-)
 from omnimarket.models.model_code_graph_lookup import (
     EnumCodeGraphQuestion,
     ModelCodeGraphLookupCommand,
@@ -32,7 +28,11 @@ from omnimarket.models.pr_handoff import (
     ModelPrHandoffLandingScopeReading,
 )
 from omnimarket.models.work_ledger_append import EnumWorkLedgerAppendStatus
-from omnimarket.nodes.node_pr_handoff_orchestrator.event_topics import publish_topic_for
+from omnimarket.nodes.node_pr_handoff_orchestrator.event_topics import (
+    CODE_GRAPH_LOOKUP_ANSWERED_TOPIC_V1,
+    CODE_GRAPH_LOOKUP_REQUESTED_TOPIC_V1,
+    publish_topic_for,
+)
 from omnimarket.nodes.node_pr_handoff_orchestrator.models.model_pr_handoff_impact_answer_ingress import (
     ModelPrHandoffImpactAnswerIngress,
 )
