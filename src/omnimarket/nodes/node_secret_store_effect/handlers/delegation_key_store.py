@@ -138,7 +138,7 @@ def declared_store_local_install_refs(
         onex_home=onex_home,
         unconfigured_overlay=ModelSecretStoreOverlay(provider=LOCAL_PROVIDER),
     )
-    folder = handler.namespace_folder(_TENANT_NAMESPACE)
+    folder = handler.declared_namespace_folder(_TENANT_NAMESPACE)
     if folder is None:
         return {}
     request = ModelSecretStoreRequest(

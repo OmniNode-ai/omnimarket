@@ -254,7 +254,7 @@ class HandlerSecretStore:
         self._namespaces = _load_namespaces(contract_path or _CONTRACT_PATH)
         self._unconfigured_overlay = unconfigured_overlay
 
-    def namespace_folder(self, namespace: str) -> str | None:
+    def declared_namespace_folder(self, namespace: str) -> str | None:
         """The folder the contract's ``reference_namespaces`` maps ``namespace`` to, or ``None``."""
         declared = self._namespaces.get(namespace)
         return declared.folder if declared is not None else None
@@ -327,6 +327,10 @@ class HandlerSecretStore:
         if relative.is_absolute() or ".." in relative.parts:
             raise _InvalidRequestError("identity_file is a path under the user's home")
         return IdentityFileStore(Path.home() / relative)
+
+    def namespace_folder(self, namespace: str) -> str:
+        """The folder the contract declares for ``namespace`` (a folder, never a value); ``KeyError`` when undeclared."""
+        return self._namespaces[namespace].folder
 
     def configured_provider(self) -> str | None:
         """The provider this machine's overlay names, or ``None`` when it names none.
