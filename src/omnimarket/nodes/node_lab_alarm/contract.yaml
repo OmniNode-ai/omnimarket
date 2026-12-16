@@ -120,7 +120,7 @@ cli_handlers:
     handler:
       name: HandlerDevTagHeartbeat
       module: omnimarket.nodes.node_lab_alarm.handlers.handler_dev_tag_heartbeat
-  - operation: onex_dev_image_stale
+  - operation: dev_image_stale
     handler:
       name: HandlerOnexDevImageStale
       module: omnimarket.nodes.node_lab_alarm.handlers.handler_onex_dev_image_stale
@@ -347,7 +347,7 @@ alarm_sources:
      raised_at: omnimarket/src/omnimarket/nodes/node_lab_alarm/handlers/handler_broker_listener.py:39}
   - {condition: dev_tag_heartbeat, severity: page, review_name: dev deploy agent failing, basis: nearest, posts_via: router, operation: dev_tag_heartbeat,
      raised_at: omnimarket/src/omnimarket/nodes/node_lab_alarm/handlers/handler_dev_tag_heartbeat.py:41}
-  - {condition: onex_dev_image_stale, severity: page, review_name: dev runtime image stale, basis: nearest, posts_via: router, operation: onex_dev_image_stale,
+  - {condition: onex_dev_image_stale, severity: page, review_name: dev runtime image stale, basis: nearest, posts_via: router, operation: dev_image_stale,
      raised_at: omnimarket/src/omnimarket/nodes/node_lab_alarm/handlers/handler_onex_dev_image_stale.py:178}
   - {condition: delegation_chain_canary, severity: digest, review_name: none (delegation chain canary workflow red or old), basis: default, posts_via: router, operation: delegation_chain_canary,
      raised_at: omnimarket/src/omnimarket/nodes/node_lab_alarm/handlers/handler_delegation_chain_canary.py:42}
