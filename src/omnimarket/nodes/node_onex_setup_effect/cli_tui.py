@@ -2723,7 +2723,8 @@ class KeyScreen(ModalScreen[str | None]):
        columns (screen review R1-09). */
     #ks-box { width: 78; max-width: 90%; height: auto; border: round $primary; border-title-color: $primary; border-title-style: bold; padding: 1 2; background: $background; }
     #ks-rail { height: 1; margin-bottom: 1; }
-    #ks-host, #ks-hint { height: auto; color: $text-muted; }
+    #ks-host, #ks-hint, #ks-examples { height: auto; color: $text-muted; }
+    #ks-examples { margin-top: 1; }
     #ks-box .-empty { display: none; }
     #ks-row { height: 3; margin-top: 1; border: round $border; border-title-color: $text-muted; }
     #ks-row:focus-within { border: round $primary; }
@@ -2806,6 +2807,8 @@ class KeyScreen(ModalScreen[str | None]):
                     id="ks-field",
                 )
                 yield Static("", id="ks-mark")
+            if not hosted:  # OMN-27629 AC16: what an address looks like
+                yield Static(Text(_say("local_examples")), id="ks-examples")
             yield Static("", id="ks-check", classes="-empty")
             with Horizontal(id="ks-buttons"):
                 yield Button(_say("button_cancel"), id="ks-cancel")

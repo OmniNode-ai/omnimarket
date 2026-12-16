@@ -1497,7 +1497,15 @@ words:
   card_unknown: "Its models are read once your key is in."
   card_newest: "Newest  {models}"
   card_host: "Your key is sent only to {host}."
-  card_local: "Runs on a server you name by URL. Nothing is sent anywhere else."
+  card_local: "Any server that speaks the OpenAI API, on this computer, your network or your tailnet. Nothing is sent anywhere else."
+  # OMN-27629 AC16 (screen 2, approved 2026-12-16): greyed under the Address box. Placeholders only:
+  # this is a public repository, so another machine is never named.
+  local_examples: |-
+    Ollama           http://localhost:11434
+    LM Studio        http://localhost:1234
+    vLLM             http://localhost:8000
+    llama.cpp        http://localhost:8080
+    Another machine  http://<its name or address>:8000
   # Under the provider list (operator 2026-11-26: "show count too").
   provider_count: "{total} providers"
   provider_count_shown: "{shown} of {total}"
