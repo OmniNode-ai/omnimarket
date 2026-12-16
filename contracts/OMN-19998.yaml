@@ -194,6 +194,11 @@ requirements:
     acceptance:
       - id: AC2
         statement: 'AC2: of two hosts that read one request exactly one serves the tick and the other writes nothing; a tick whose host died is retaken after its lease deadline and not before; the next tick on another host decides from the state the first recorded on the bus; a holder past its deadline cannot record state over the tick that replaced it -- falsifier: uv run --frozen pytest tests/nodes/node_pr_landing_bus_tick_effect -q --no-cov -n 0 -p no:randomly -m "not kafka"'
+  - id: req-omn19998-workflow-lane-orphan-claim
+    statement: A workflow lane whose agent ended with error authentication_failed leaves a TERMINAL row and a requeue request when its CLAIM is still open, and no other agent does.
+    acceptance:
+      - id: AC1
+        statement: 'AC1: of 9 recorded agents (6 error with authentication_failed, 3 done) the judge returns 6 TERMINAL rows (outcome=failed, cause=auth-lapse, closes-CLAIM=<claim time>) and 6 requeues, and returns none for another error, a closed claim or a completed agent -- falsifier: uv run --frozen pytest tests/nodes/node_workflow_lane_orphan_claim_compute -q --no-cov -n 0 -p no:randomly, which fails to collect at the merge base where the node does not exist'
 evidence_requirements:
   - kind: tests
     description: The apply creates the externally consumed publish topics of a contract, including the tenant key revoke completed topic.
@@ -1986,4 +1991,12 @@ dod_evidence:
     checks:
       - check_type: command
         check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-19998-landbus --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_pr_landing_bus_tick_effect -q --no-cov
+        cwd: .
+  - id: dod-omn19998-workflow-lane-orphan-claim
+    description: The workflow lane orphan-CLAIM judge returns 6 TERMINAL rows and 6 requeues for the recorded 9-agent sample (6 authentication_failed errors, 3 done), none for another error, a closed claim or a completed agent, and its rows fed back close the claims. The tests fail to collect at the merge base, where the node does not exist.
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_workflow_lane_orphan_claim_compute -q --no-cov -n 0 -p no:randomly
         cwd: .

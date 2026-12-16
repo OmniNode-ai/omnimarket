@@ -345,6 +345,8 @@ async def _stop(backend: Backend, *, quit_docker: bool) -> str:
         await settle(pilot)
         await click_when_shown(pilot, "#stop-docker" if quit_docker else "#stop-yes")
         await settle(pilot, 16)
+        # The page redraws its panels once the stop reply has come back.
+        assert await until(pilot, lambda: "Self-hosted stack" in panels(made))
         return _stack_panel(made)
 
 
