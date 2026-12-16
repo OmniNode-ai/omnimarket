@@ -2026,4 +2026,3 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/ci/test_dod_evidence_binds_hosted_omn19998.py -q --no-cov -n 0 -p no:randomly
         cwd: .
-

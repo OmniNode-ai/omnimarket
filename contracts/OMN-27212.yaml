@@ -9,6 +9,8 @@ interfaces_touched: []
 delivers:
   - AC1
   - AC2
+  - AC3
+  - AC4
 requirements:
   - id: req-omn27212-full-payload
     statement: The four hook topics publish the full payload, with no redaction or digest.
@@ -17,6 +19,13 @@ requirements:
         statement: 'AC1: the four hook topics (session started, session ended, prompt submitted, tool executed) publish the prompt, command and assistant text in full, not a digest -- falsifier: a test emits each of the four events with known text and asserts the published payload carries that text unchanged'
       - id: AC2
         statement: 'AC2: no redaction or hashing default remains on the hook emit path -- falsifier: a test with the default settings asserts no field of the published payload is a digest of an input field'
+  - id: req-omn27212-projection-and-refusal-whole
+    statement: The hook-event projection keeps what the producer sent and a refusal row carries the whole text.
+    acceptance:
+      - id: AC3
+        statement: 'AC3: the hook-event projection stores every stamp and every undeclared payload or top-level key under payload.envelope instead of dropping or refusing it -- falsifier: a test folds an event with a planted undeclared key and asserts the stored payload carries it'
+      - id: AC4
+        statement: 'AC4: a hook refusal row carries the whole detail text as one JSON string with no length cap -- falsifier: a test passes a long credential-looking detail and asserts json.loads of the row cell equals the input'
 evidence_requirements:
   - kind: tests
     description: The route tests fail on the redact_capture routes and pass with the passthrough routes.
@@ -43,4 +52,22 @@ dod_evidence:
     checks:
       - check_type: command
         check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27212 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/ci/test_omn27212_hook_topics_full_payload.py -q --no-cov
+        cwd: .
+  - id: dod-omn27212-projection-keeps-envelope
+    description: AC3. The hook-event projection keeps the producer's stamps and undeclared keys in the envelope. Fails at the merge base, where the wire model drops or refuses them.
+    source: manual
+    binds_ac:
+      - AC3
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/test_omn19513_claude_hook_events_projection.py -q -n 0 --no-cov -p no:cacheprovider -k "undeclared or envelope or stamps"
+        cwd: .
+  - id: dod-omn27212-refusal-detail-whole
+    description: AC4. The refusal row detail is the whole text as one JSON string. Fails at the merge base, where the detail is capped and unescaped.
+    source: manual
+    binds_ac:
+      - AC4
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/test_hook_refusal_row_compute.py -q -n 0 --no-cov -p no:cacheprovider -k "whole or one_line"
         cwd: .
