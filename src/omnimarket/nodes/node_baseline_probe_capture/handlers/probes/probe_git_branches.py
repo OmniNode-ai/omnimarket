@@ -1,4 +1,4 @@
-"""Git branch probe — scans omni_home/worktrees for active worktree branches."""
+"""Git branch probe — scans workspace_root/worktrees for active worktree branches."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from omnimarket.handlers.node_timeouts_reader import load_node_timeouts
-from omnimarket.nodes.node_baseline_capture.models.model_baseline import (
+from omnimarket.nodes.node_baseline_probe_capture.models.model_baseline import (
     ModelGitBranchSnapshot,
     ProbeSnapshotItem,
 )
@@ -25,7 +25,7 @@ def _get_branch_age_days(worktree_path: Path) -> float:
             ["git", "-C", str(worktree_path), "log", "-1", "--format=%ct"],
             capture_output=True,
             text=True,
-            timeout=load_node_timeouts("node_baseline_capture").get(
+            timeout=load_node_timeouts("node_baseline_probe_capture").get(
                 "git_branch_age_timeout_seconds"
             ),
         )
@@ -45,7 +45,7 @@ def _get_current_branch(worktree_path: Path) -> str | None:
             ["git", "-C", str(worktree_path), "rev-parse", "--abbrev-ref", "HEAD"],
             capture_output=True,
             text=True,
-            timeout=load_node_timeouts("node_baseline_capture").get(
+            timeout=load_node_timeouts("node_baseline_probe_capture").get(
                 "git_branch_name_timeout_seconds"
             ),
         )
@@ -58,16 +58,16 @@ def _get_current_branch(worktree_path: Path) -> str | None:
 
 
 class ProbeGitBranches:
-    """Probe that scans omni_home/worktrees/ for active feature branches."""
+    """Probe that scans workspace_root/worktrees/ for active feature branches."""
 
     name: str = "git_branches"
 
-    async def collect(self, omni_home: str) -> list[ProbeSnapshotItem]:
+    async def collect(self, workspace_root: str) -> list[ProbeSnapshotItem]:
         """Scan worktrees directory and collect branch snapshots.
 
         Returns empty list on any failure — probe errors are non-fatal.
         """
-        worktrees_root = Path(omni_home) / _WORKTREES_SUBDIR
+        worktrees_root = Path(workspace_root) / _WORKTREES_SUBDIR
         if not worktrees_root.exists():
             logger.warning("Worktrees directory not found at %s", worktrees_root)
             return []

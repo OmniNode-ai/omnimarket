@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 import pytest
 from pydantic import ValidationError
 
-from omnimarket.nodes.node_baseline_capture.models.model_baseline import (
+from omnimarket.nodes.node_baseline_probe_capture.models.model_baseline import (
     BaselineProbeType,
     ModelBaselineDelta,
     ModelBaselineSnapshot,
@@ -74,7 +74,7 @@ def test_snapshot_probe_union_round_trips_all_probe_types() -> None:
                 ModelGitBranchSnapshot(
                     repo="omnimarket",
                     branch="jonah/omn-11427-proof",
-                    worktree_path="/tmp/omni_worktrees/OMN-11427/omnimarket",
+                    worktree_path="worktrees/OMN-11427/omnimarket",
                     age_days=0.01,
                 )
             ],
