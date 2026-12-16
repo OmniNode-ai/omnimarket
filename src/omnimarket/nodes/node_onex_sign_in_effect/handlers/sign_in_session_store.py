@@ -146,6 +146,7 @@ class StoreSignInSession:
                 access_expires_at=datetime.fromisoformat(
                     str(entry.get("access_expires_at"))
                 ),
+                long_lived=entry.get("long_lived") is True,
             )
         except (ValidationError, ValueError) as exc:
             raise ModelOnexError(
@@ -181,6 +182,7 @@ class StoreSignInSession:
             "token_endpoint": session.token_endpoint,
             "revocation_endpoint": session.revocation_endpoint,
             "access_expires_at": session.access_expires_at.isoformat(),
+            **({"long_lived": True} if session.long_lived else {}),
             _ACCESS_REF_KEY: _access_ref(environment),
             _REFRESH_REF_KEY: _refresh_ref(environment),
         }
