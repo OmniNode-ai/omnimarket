@@ -1,0 +1,86 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+"""Builds the lab rollout handler with its five ports bound from the settings store (OMN-27589)."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from datetime import UTC, datetime
+from importlib import resources
+
+import yaml
+
+from omnimarket.nodes.node_lab_rollout_scheduled_effect.adapters.adapter_lab_rollout_ports import (
+    DeclaredApplier,
+    DeclaredCheck,
+    DeclaredStatusWriter,
+    LabRolloutContext,
+    ProtocolCommandRunner,
+    ProtocolLabSettingsReader,
+    RegistryTagReader,
+    WorkloadReader,
+)
+from omnimarket.nodes.node_lab_rollout_scheduled_effect.handlers.handler_lab_rollout_scheduled import (
+    HandlerLabRolloutScheduled,
+)
+from omnimarket.nodes.node_lab_rollout_scheduled_effect.models import (
+    ModelLabRolloutSettings,
+)
+from omnimarket.nodes.node_lab_rollout_scheduled_effect.protocols.protocol_lab_rollout_ports import (
+    LabRolloutPorts,
+)
+
+
+def _contract() -> dict[str, object]:
+    loaded = yaml.safe_load(
+        resources.files("omnimarket.nodes.node_lab_rollout_scheduled_effect")
+        .joinpath("contract.yaml")
+        .read_text()
+    )
+    assert isinstance(loaded, dict)
+    return loaded
+
+
+def load_lab_rollout_keys() -> dict[str, str]:
+    """The settings-store key name of every logical value, as the node contract declares them."""
+    block = _contract()["settings_store"]
+    assert isinstance(block, dict)
+    return {str(name): str(key) for name, key in block.items()}
+
+
+def create_handler(
+    *,
+    reader: ProtocolLabSettingsReader,
+    runner: ProtocolCommandRunner,
+    clock: Callable[[], datetime] | None = None,
+) -> HandlerLabRolloutScheduled:
+    """The handler with all five ports and its settings read from the store.
+
+    An unset namespace key leaves the settings unbound, which the handler logs; every other unset key is a failed
+    run event that names it when its port is first used.
+    """
+    keys = load_lab_rollout_keys()
+    ctx = LabRolloutContext(reader, keys, runner)
+    ports = LabRolloutPorts(
+        registry=RegistryTagReader(ctx),
+        workloads=WorkloadReader(ctx),
+        applier=DeclaredApplier(ctx),
+        check=DeclaredCheck(ctx),
+        status=DeclaredStatusWriter(ctx),
+    )
+    namespace = reader.read(keys["namespace"])
+    config = _contract()["config"]
+    assert isinstance(config, dict)
+    defaults = config["lab_rollout"]
+    assert isinstance(defaults, dict)
+    settings = (
+        ModelLabRolloutSettings(namespace=namespace.strip(), **defaults)
+        if namespace and namespace.strip()
+        else None
+    )
+    return HandlerLabRolloutScheduled(
+        settings=settings, ports=ports, clock=clock or (lambda: datetime.now(UTC))
+    )
+
+
+__all__: list[str] = ["create_handler", "load_lab_rollout_keys"]
