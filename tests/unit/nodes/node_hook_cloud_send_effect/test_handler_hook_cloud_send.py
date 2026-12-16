@@ -365,3 +365,37 @@ def test_a_tick_past_its_hard_deadline_starts_no_cycle(
     )
     assert summary["cycles"] == 0
     assert spool.depth() == 2
+
+
+def test_a_tick_started_with_the_declared_budget_ends_with_one_summary_line_past_200_seconds(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    import time
+
+    from omnimarket.nodes.node_hook_cloud_send_effect import (
+        runtime_hook_cloud_send_tick as tick,
+    )
+
+    _spool_events(tmp_path, 2)
+    handler, spool, _, _ = _handler(tmp_path, _status(202))
+    source = HookCloudSettingsSource(
+        lambda: _direct().model_dump(mode="json"), lambda: None
+    )
+    # The process launched 201 s ago: the declared 200 s deadline has passed before the first cycle.
+    monkeypatch.setattr(tick, "_launch_monotonic", lambda: time.monotonic() - 201.0)
+    monkeypatch.setattr(tick, "default_spool_dir", lambda env: tmp_path)
+    monkeypatch.setattr(tick, "build", lambda spool_dir: (spool, handler))
+    monkeypatch.setattr(tick, "HookCloudSettingsSource", lambda *a, **kw: source)
+
+    code = tick.main(["--state-dir", str(tmp_path / "state")])
+
+    assert code == 0
+    lines = [ln for ln in capsys.readouterr().out.splitlines() if ln.strip()]
+    assert len(lines) == 1
+    assert json.loads(lines[0])["cycles"] == 0
+    assert spool.depth() == 2
+    assert (tmp_path / "state" / "last-run.json").read_text(
+        encoding="utf-8"
+    ).strip() == lines[0]
