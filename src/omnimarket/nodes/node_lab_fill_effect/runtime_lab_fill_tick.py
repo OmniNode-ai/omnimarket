@@ -37,6 +37,8 @@ from pathlib import Path
 from typing import TextIO
 
 from omnibase_spi.contracts.services import ModelLaneHostPoolRequest
+from omnibase_spi.protocols.storage import ProtocolOverlayStore
+from pydantic import ValidationError
 
 from omnimarket.handlers.floor_projection.integration_rows import (
     read_integration_publications,
@@ -47,6 +49,8 @@ from omnimarket.handlers.floor_projection.snapshot_source import (
 from omnimarket.handlers.node_overlay_reader import (
     NodeOverlayError,
     NodeOverlayNotFoundError,
+    _declared_store,
+    _document_from_store,
     load_structured_overlay,
 )
 from omnimarket.handlers.overlay_store.bus_opener import workspace_root
@@ -55,6 +59,9 @@ from omnimarket.models.lab_fill.model_lab_fill_selection_overlay import (
 )
 from omnimarket.models.model_lane_host_pool_unreadable import (
     LaneHostPoolUnreadableError,
+)
+from omnimarket.models.overlay_documents.model_lab_fill_work_sources_settings_overlay import (
+    ModelLabFillSettingsOverlay,
 )
 from omnimarket.nodes.node_friction_rollup_tick_effect.handlers.friction_rollup_tick_io import (
     write_atomic,
@@ -143,6 +150,61 @@ def _missing_line(
     age = "absent" if absent else "unknown" if age_s is None else str(age_s)
     bound = "unknown" if bound_s is None else str(bound_s)
     return f"MISSING {source} age={age} bound={bound}"
+
+
+def load_lab_fill_overlay(
+    environ: Mapping[str, str],
+    *,
+    store: ProtocolOverlayStore | None = None,
+    declared_store: bool = True,
+) -> ModelLabFillTickOverlay:
+    """The unit's overlay file with the settings store's work sources laid over it (OMN-27693).
+
+    The store holds two settable keys, not the document: ``work_sources.integration_rows`` replaces the file's and a null
+    ``work_sources.integration_ledger`` removes the retired ledger source. A store with no record leaves the file; a store
+    that does not answer, or holds an invalid record, refuses and never reads as absent. ``store`` injects one; otherwise
+    the process's declared store is read when ``declared_store`` is true.
+    """
+    overlay = load_structured_overlay(
+        OVERLAY_ID,
+        ModelLabFillTickOverlay,
+        environ,
+        file_env=OVERLAY_FILE_ENV,
+        store=None,
+    )
+    if store is None and declared_store:
+        store = _declared_store(OVERLAY_ID, environ)
+    if store is None:
+        return overlay
+    raw = _document_from_store(store, OVERLAY_ID)
+    if raw is None:
+        return overlay
+    try:
+        held = ModelLabFillSettingsOverlay.model_validate(raw)
+    except ValidationError:
+        raise NodeOverlayError(
+            f"settings store overlay {OVERLAY_ID} is invalid (ValidationError)"
+        ) from None
+    sources = overlay.work_sources
+    if sources is None:
+        return overlay
+    update: dict[str, object] = {}
+    fields = held.work_sources.model_fields_set
+    if "integration_rows" in fields:
+        update["integration_rows"] = held.work_sources.integration_rows
+    if "integration_ledger" in fields:
+        update["integration_ledger"] = None
+    if not update:
+        return overlay
+    laid = ModelLabFillWorkSources.model_validate(
+        {**sources.model_dump(), **{k: _dump(v) for k, v in update.items()}}
+    )
+    return overlay.model_copy(update={"work_sources": laid})
+
+
+def _dump(value: object) -> object:
+    dump = getattr(value, "model_dump", None)
+    return dump() if callable(dump) else value
 
 
 def _overlay_detail(exc: Exception) -> str:
@@ -546,6 +608,7 @@ def main(
     selector: HandlerLabFillSelect | None = None,
     ticker: HandlerLabFillTick | None = None,
     snapshot_source: ProtocolSnapshotSource | None = None,
+    overlay_store: ProtocolOverlayStore | None = None,
     stdout: TextIO | None = None,
     stderr: TextIO | None = None,
 ) -> int:
@@ -559,9 +622,7 @@ def main(
     env = os.environ if environ is None else environ
     refused: list[_RefusedError] = []
     try:
-        overlay = load_structured_overlay(
-            OVERLAY_ID, ModelLabFillTickOverlay, env, file_env=OVERLAY_FILE_ENV
-        )
+        overlay = load_lab_fill_overlay(env, store=overlay_store)
     except (NodeOverlayError, ValueError) as exc:
         err.write(
             f"lab-fill unit: step={_STEP} REFUSED reason=overlay detail={_overlay_detail(exc)}\n"
@@ -587,7 +648,7 @@ def main(
     return code
 
 
-__all__: list[str] = ["main", "run_once"]
+__all__: list[str] = ["load_lab_fill_overlay", "main", "run_once"]
 
 if __name__ == "__main__":
     raise SystemExit(main(sys.argv[1:]))

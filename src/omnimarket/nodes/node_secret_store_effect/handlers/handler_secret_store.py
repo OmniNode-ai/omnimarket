@@ -323,6 +323,10 @@ class HandlerSecretStore:
             raise _InvalidRequestError("identity_file is a path under the user's home")
         return IdentityFileStore(Path.home() / relative)
 
+    def namespace_folder(self, namespace: str) -> str:
+        """The folder the contract declares for ``namespace`` (a folder, never a value); ``KeyError`` when undeclared."""
+        return self._namespaces[namespace].folder
+
     def configured_provider(self) -> str | None:
         """The provider this machine's overlay names, or ``None`` when it names none.
 
