@@ -93,3 +93,12 @@ dod_evidence:
         cwd: "."
     binds_ac:
       - AC1
+  - id: dod-omn20804-one-loop-store-reads
+    description: "The check reads the store's entries and its sources declaration on one event loop: a store that binds its connection to the loop of its first read serves both reads. The private registry CI step failed with an attached-to-a-different-loop error while the two reads ran on separate loops. Fails at the merge base."
+    source: manual
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_automation_liveness_overlay_check_effect/test_overlay_check_one_loop_omn20804.py -q
+        cwd: "."
+    binds_ac:
+      - AC1

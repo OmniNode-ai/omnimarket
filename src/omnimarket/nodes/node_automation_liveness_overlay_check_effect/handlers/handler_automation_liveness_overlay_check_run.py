@@ -66,10 +66,12 @@ class HandlerAutomationLivenessOverlayCheckRun:
 
     def __init__(self, store: ProtocolOverlayStore | None = None) -> None:
         self._store = store
+        self._documents: dict[str, object] | None = None
 
     def handle(
         self, request: ModelAutomationLivenessOverlayCheckRunRequest
     ) -> ModelAutomationLivenessOverlayCheckRunResult:
+        self._documents = None
         internal = request.internal_root
         overlay_path = request.overlay or self.find_private_file(
             internal, OVERLAY_FILENAME
@@ -166,20 +168,33 @@ class HandlerAutomationLivenessOverlayCheckRun:
         return yaml.safe_dump(document, sort_keys=False)
 
     def _stored_document(self, overlay_id: str) -> object | None:
-        """The store's document of ``overlay_id``, or None with no store or no record of it; any other failure raises."""
+        """The store's document of ``overlay_id``, or None with no store or no record of it; any other failure raises.
+
+        Both documents are read together on one event loop and kept for the run: a store client such as redis's keeps a
+        connection bound to the loop of its first read, so a second ``asyncio.run`` for the next document failed with
+        "attached to a different loop" and "Event loop is closed".
+        """
         if self._store is None:
             return None
-        store = self._store
+        if self._documents is None:
+            self._documents = self._read_store_documents(self._store)
+        return self._documents.get(overlay_id)
 
-        async def read() -> object:
-            return await StoreOverlayReader(store).read_document(overlay_id)
+    @staticmethod
+    def _read_store_documents(store: ProtocolOverlayStore) -> dict[str, object]:
+        async def read_all() -> dict[str, object]:
+            reader = StoreOverlayReader(store)
+            documents: dict[str, object] = {}
+            for overlay_id in (OVERLAY_ID, SOURCES_OVERLAY_ID):
+                try:
+                    documents[overlay_id] = await reader.read_document(overlay_id)
+                except OverlayAbsentFromStoreError:
+                    continue
+            return documents
 
-        try:
-            # A fresh loop on its own thread: the caller may already be inside a running loop.
-            with ThreadPoolExecutor(max_workers=1) as pool:
-                return pool.submit(asyncio.run, read()).result()
-        except OverlayAbsentFromStoreError:
-            return None
+        # A fresh loop on its own thread: the caller may already be inside a running loop.
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            return pool.submit(asyncio.run, read_all()).result()
 
     @staticmethod
     def find_private_file(root: Path, filename: str) -> Path:
