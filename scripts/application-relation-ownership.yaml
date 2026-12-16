@@ -1380,6 +1380,15 @@ database_objects:
     domain: TENANT
     owner_declaration: service:omnimarket_projection_migration_runner
     writers: []
+  # omnibase_infra vendors the tenant_projection_writer grant on this sequence
+  # first; the SQL gate needs the sequence that GRANT names to have one owner here.
+  - name: agent_messages_projection_cursor_seq
+    kind: sequence
+    database_ref: application
+    schema: public
+    domain: TENANT
+    owner_declaration: service:omnimarket_projection_migration_runner
+    writers: []
   - name: contract_registry_id_seq
     kind: sequence
     database_ref: application
