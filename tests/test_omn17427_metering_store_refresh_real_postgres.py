@@ -73,7 +73,9 @@ CREATE TABLE {_SCHEMA}.delegation_events (
     cost_usd NUMERIC,
     cost_savings_usd NUMERIC NOT NULL DEFAULT 0,
     data_source TEXT NOT NULL DEFAULT 'real',
-    terminal_failure_cause TEXT
+    terminal_failure_cause TEXT,
+    cost_tier_name TEXT NOT NULL DEFAULT '',
+    cost_measurement_source TEXT NOT NULL DEFAULT ''
 );
 -- OMN-26444: the refresh refills the manifest's priced models first, as
 -- node_projection_savings migration 102 creates them.
@@ -605,6 +607,70 @@ async def test_the_fill_runs_on_a_declared_table_binding_in_standalone_mode() ->
         }
         with pytest.raises(KeyError):
             writer.db_for("savings_priced_models")
+    finally:
+        try:
+            await conn.execute(f"DROP SCHEMA IF EXISTS {_SCHEMA} CASCADE")
+        finally:
+            await conn.close()
+
+
+@pytest.mark.integration
+async def test_a_priced_customer_key_run_is_stored_as_measured_with_spend() -> None:
+    """OMN-27585: the read selects the price-source columns, so a priced overlay run has spend.
+
+    The delegation projection stores a customer-key run (tier tenant_overlay, the terminal naming
+    no backend) at the cost it priced from the endpoint, with source ``metered``. The stored
+    summary books it as one measured run with that spend; the same cost with no source stays
+    unknown spend.
+    """
+    conn = await _connect_or_skip()
+    try:
+        await conn.execute(f"DROP SCHEMA IF EXISTS {_SCHEMA} CASCADE")
+        await conn.execute(f"CREATE SCHEMA {_SCHEMA}")
+        for migration in _MIGRATIONS:
+            await conn.execute(_scoped(migration.read_text(encoding="utf-8")))
+        await conn.execute(_DELEGATION_EVENTS)
+        await conn.execute(
+            f"INSERT INTO {_SCHEMA}.delegation_events (correlation_id, tenant_id, "
+            "created_at, delegated_to, model_name, task_type, tokens_input, tokens_output, "
+            "cost_usd, cost_tier_name, cost_measurement_source) "
+            "VALUES ('byok', $1::uuid, $2, 'openai/gpt-4o-mini', 'openai/gpt-4o-mini', "
+            "'summarization', 219, 5, 0.00003585, 'tenant_overlay', 'metered')",
+            _TENANT,
+            datetime(2026, 10, 19, 9, tzinfo=UTC),
+        )
+        await conn.execute(
+            f"INSERT INTO {_SCHEMA}.delegation_events (correlation_id, tenant_id, "
+            "created_at, delegated_to, model_name, task_type, tokens_input, tokens_output, "
+            "cost_usd) "
+            "VALUES ('no-source', $1::uuid, $2, 'openai/gpt-4o-mini', 'openai/gpt-4o-mini', "
+            "'summarization', 219, 5, 0.00003585)",
+            _TENANT,
+            datetime(2026, 10, 19, 9, 1, tzinfo=UTC),
+        )
+        writer = MeteringSummaryProjectionWriter.__new__(
+            MeteringSummaryProjectionWriter
+        )
+        writer._db = cast(Any, _ScopedConnectionAdapter(conn))
+        writer._standalone_bindings = None
+
+        await writer._refresh(
+            ModelMeteringSummaryRefreshRequested(
+                refresh_id="priced-overlay-test",
+                reason=EnumMeteringRefreshReason.BACKFILL,
+                requested_at=datetime(2026, 10, 19, 10, tzinfo=UTC),
+            )
+        )
+
+        row = await conn.fetchrow(
+            f"SELECT runs_total, runs_measured, runs_unknown_spend, spend_usd "
+            f"FROM {_SCHEMA}.metering_summary WHERE window_kind = 'all'"
+        )
+        assert row is not None
+        assert row["runs_total"] == 2
+        assert row["runs_measured"] == 1
+        assert row["runs_unknown_spend"] == 1
+        assert Decimal(row["spend_usd"]) == Decimal("0.00003585")
     finally:
         try:
             await conn.execute(f"DROP SCHEMA IF EXISTS {_SCHEMA} CASCADE")

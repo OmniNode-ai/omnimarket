@@ -196,6 +196,11 @@ def _wire_message(message: ModelAgentMessage) -> dict[str, object]:
         "text": message.text,
         "sent_at": message.sent_at.isoformat(),
         "platform": message.platform.value,
+        **(
+            {"target_message_id": message.target_message_id}
+            if message.target_message_id
+            else {}
+        ),
     }
 
 
@@ -245,6 +250,7 @@ class _NodeBackedBusNode:
                 platform=message.platform,
                 text=message.text,
                 sent_at=message.sent_at,
+                target_message_id=message.target_message_id,
             )
             for message in result.messages
         )
