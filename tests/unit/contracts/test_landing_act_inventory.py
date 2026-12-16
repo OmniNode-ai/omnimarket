@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 from collections import Counter
 from pathlib import Path
+from typing import cast
 
 import pytest
 import yaml
@@ -94,7 +95,7 @@ def test_landing_act_inventory_nodes_exist() -> None:
     missing = [
         f"{row['kind']}: {node}"
         for row in _rows()
-        for node in row["nodes"]  # type: ignore[attr-defined]
+        for node in cast("list[object]", row["nodes"])
         if not (NODES / str(node)).is_dir()
     ]
     assert missing == []

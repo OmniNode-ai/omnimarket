@@ -52,6 +52,9 @@ runtime_dispatch:
   terminal_events:
     success: "onex.evt.omnimarket.landing-green-requeue-completed.v1"
     failure: "onex.evt.omnimarket.landing-green-requeue-failed.v1"
+  # A step of the landing workflow; its runner dispatches this node in process.
+  callers:
+    - path: src/omnimarket/contracts/landing_workflow/landing_workflow.v1.yaml
 descriptor:
   node_archetype: compute
   purity: pure
