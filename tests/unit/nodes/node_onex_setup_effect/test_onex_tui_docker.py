@@ -57,6 +57,10 @@ async def test_docker_is_in_the_palette_and_the_tab_bar_from_the_design(
             "Docker isn't running,",
         ),
     ],
+    # Both are compose failing after the engine probe passed (Docker went away
+    # between the two), so both say "isn't running". A Docker missing at the
+    # probe is AC2's not-installed case in test_onex_tui_docker_bindings_omn26689.py.
+    ids=["compose-not-found-after-the-probe", "compose-daemon-down"],
 )
 async def test_start_names_the_cause_without_raw_error_text(
     stderr: str, cause: str, monkeypatch: pytest.MonkeyPatch

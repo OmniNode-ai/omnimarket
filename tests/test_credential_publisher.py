@@ -158,6 +158,11 @@ def test_credential_registered_event_never_carries_a_secret_field() -> None:
         "bound_host",
         # OMN-20967: the Anthropic workspace id, an id and not a credential.
         "workspace_id",
+        # OMN-26992 AC16: the key slot and the writer's revision for it; a
+        # slot name, a member id and a number, none of them the key.
+        "key_slot",
+        "member_id",
+        "winner_revision",
     }
     assert set(ModelCredentialRegisteredEvent.model_fields) == allowed_fields
 

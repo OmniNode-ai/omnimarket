@@ -736,7 +736,7 @@ words:
   stack_logs_empty: "No log lines yet."
   # onex stack status: no services, or why the stack could not be read (review w3-rev2 note 2).
   stack_status_no_services: "The self-hosted stack has no services yet. Start it from /docker in onex."
-  stack_status_unavailable: "Docker is not running or not installed."
+  stack_status_unavailable: "Docker isn't running or isn't installed, so start Docker or get it at docker.com and try again."
   stack_status_permission: "Docker refused access. Check your permission to use Docker."
   stack_status_unreadable: "The stack could not be read. Run docker compose version to check Docker."
   stack_reset_warning: "This removes the task history and events kept on this computer. It cannot be undone."
@@ -745,12 +745,17 @@ words:
   stack_reset_failed: "The stack's data was not removed. Try again."
   stack_reset_done: "The stack's data is removed. The next start begins empty."
   stack_docker_quit_question: "Quitting Docker also stops every other container on this computer. Quit Docker?"
+  stack_docker_quit_question_names: "Quitting Docker also stops these other containers: {names}. Quit Docker?"
+  stack_docker_quit_question_none: "No other containers are running. Quit Docker?"
+  stack_docker_quit_more: " and {count} more"
   stack_docker_quit_kept: "Nothing was stopped."
   stack_docker_quit_linux: "To stop Docker too, run sudo systemctl stop docker."
   stack_docker_quit_failed: "Docker did not quit. Quit it from the Docker menu."
   stack_docker_quit_done: "Docker is quitting."
   button_quit_docker: "Also quit Docker"
   docker_quit_note: "Also quit Docker stops every other container on this computer too."
+  docker_quit_note_names: "Also quit Docker stops these other containers too: {names}."
+  docker_quit_note_none: "No other containers are running."
   docker_restart_failed: "The stack did not restart. Start Docker, then press ctrl+r to retry."
   docker_reset_failed: "The stack's data was not removed. Press delete to retry."
   docker_logs_title: "Service logs"
@@ -778,6 +783,7 @@ words:
   docker_use_redpanda: "events"
   docker_engine_ok: "● Docker is running"
   docker_engine_off: "○ Docker isn't running"
+  docker_engine_missing: "○ Docker isn't installed"
   docker_engine_denied: "✗ Docker refused access"
   docker_last_start: "Last start"
   docker_last_none: "None yet in this session."
@@ -1024,7 +1030,47 @@ words:
   dash_on_this: "on this computer"
   dash_cloud: "Cloud"
   # Amendment 23, item 37: Cloud on the local dashboard's line below 30 rows.
-  dash_cloud_line: "Cloud: coming soon"
+  dash_cloud_line: "Cloud: no runs yet"
+  # OMN-27629 C1-C5: cloud work from the onex TUI.
+  dash_cloud_line_runs: "Cloud: {count} today"
+  dash_cloud_none: "No cloud runs yet."
+  dash_cloud_row: "{time}  {task_type}  {status}"
+  dash_cloud_open: "Open {host}"
+  # The status bar always says where the next task runs (operator 2026-12-15).
+  mode_local: Local
+  mode_cloud: "Cloud{where} · {task_type}"
+  mode_cloud_where: " ({badge})"
+  cloud_on: "Cloud: tasks go to {where}. Press ctrl+t to change the task type."
+  cloud_off: "Local: tasks run on this computer."
+  cloud_type_set: "Cloud task type: {task_type}"
+  cloud_open_dashboard: "Open on dashboard: {url}"
+  # No terminal commands in the onex TUI (operator 2026-12-15): cloud is set up in Settings.
+  cloud_needs_setup: "Cloud needs an API key: choose Set up cloud in /settings and paste one."
+  cloud_other_environment: "Your cloud key is for another environment, not {where}: choose Set up cloud in /settings and paste a key for {where}."
+  cloud_unknown_environment: "onex can't tell which cloud to use. Quit onex and start it again."
+  # Cloud needs the onex sign-in and a cloud key (YES OMN27629-CLOUD-SIGNIN-EDGES).
+  cloud_sign_in_first: "Cloud needs you to sign in to {where} first: type /login, then press shift+tab again."
+  cloud_not_set_up: "{where} needs a cloud key: choose Set up cloud in /settings and paste one."
+  cloud_off_signed_out: "You are not signed in to {where}, so tasks run on this computer: type /login to use cloud again."
+  cloud_key_rejected: "{where} did not accept your cloud key: choose Set up cloud in /settings and paste a new one."
+  settings_cloud_button: Set up cloud
+  cloud_setup_title: Set up cloud
+  cloud_setup_about: "Cloud tasks run on {where}. Paste an API key from your OmniNode dashboard. onex checks it with the cloud and keeps it safe on this computer."
+  cloud_setup_placeholder: "API key (starts with onxk_)"
+  cloud_setup_save: Save
+  cloud_setup_cancel: Cancel
+  cloud_setup_checking: Checking the key with the cloud...
+  cloud_setup_empty: Paste your API key first.
+  cloud_setup_failed: "That key didn't work: check it on your dashboard and try again."
+  cloud_setup_done: Cloud is ready. Press shift+tab to send your next task to the cloud.
+  card_where: "  ·  {where}"
+  card_where_local: Local
+  card_where_cloud: "Cloud{where}"
+  cloud_failed: "The cloud task did not finish (run {run}). Send it again in a moment."
+  cloud_no_provider_key: "Your team has no model provider key on {where} yet, so the cloud has no model to run this task. Add one in the OmniNode app under Provider keys, then send the task again."
+  cloud_provider_key_rejected: "The model provider refused your team's provider key on {where}. Add a new one in the OmniNode app under Provider keys, then send the task again."
+  cloud_could_not_start: "The cloud task could not start. Run /doctor, or press F2 for the log."
+  last_cloud_run: "last run {model}"
   dash_cloud_about: "The same figures for all your computers, from any browser."
   dash_week: "Last 7 days"
   # AC48: the Usage panel, the figures of `onex metering`.
@@ -1545,7 +1591,10 @@ words:
   gate_title: Welcome to onex
   gate_about: onex sends your coding work to the model that fits it and shows what it cost.
   # A23 item 22 (AC134): a browser opens, and a person with no account makes one there.
-  gate_please: "Sign in with your OmniNode account. Your browser opens to finish.\nNo account yet? Create one on the same page."
+  gate_please: "Sign in to use the OmniNode cloud and your dashboard. Your browser opens to finish.\nJust working on this computer? You don't need an account. You can sign in any time with /login."
+  # OMN-27629 (ruling 2026-12-15): sign-in is optional for local work, required for cloud work.
+  gate_local: Continue without signing in
+  gate_local_toast: "You're all set to work on this computer. Sign in any time with /login to use the cloud."
   gate_keys: "↑↓ move · enter choose · ctrl+c quit"
   # Why a sign-in failed, each its own sentence (A23 item 22).
   gate_failed_offline: Could not reach OmniNode. Check your connection, then choose Sign in.
@@ -1592,6 +1641,11 @@ words:
   settings_environment: "Environment    {environment}"
   settings_switch: "Switch to"
   settings_dashboard: "Dashboard      {dashboard}"
+  # OMN-27629 (ruling 2026-12-15): local work needs no sign-in; cloud work does.
+  settings_local: "Local          No sign-in needed"
+  settings_cloud_ready: "Cloud          Ready"
+  settings_cloud_setup: "Cloud          Not set up yet"
+  settings_sign_in: Sign in
   settings_theme: "Theme          {theme}"
   # A theme by its plain name; the others by their own, in words (screen review R1-16).
   theme_name_onex_dark: "Dark"
@@ -1735,6 +1789,7 @@ words:
   run_id: "run {run}"
   last_run: "last run {model} ${cost}"
   last_run_cost: "last run ${cost}"
+  last_run_cost_tight: "last ${cost}"
   last_run_unmeasured: "last run {model} · cost not measured"
 
 # Compact header on the start screen (OMN-26620 AC2): two rows, one per
@@ -1856,6 +1911,8 @@ keys:
       - ["c", "copy the answer you moved to"]
       - ["f2", "show or hide the debug drawer"]
       - ["esc", "close the / menu, or stop a task"]
+      - ["shift+tab", "local or cloud for the next task"]
+      - ["ctrl+t", "the cloud task type"]
   - title: Providers
     page: config
     rows:
@@ -2275,16 +2332,12 @@ messages:
 # and code, and the test checks onex has them. Older entries name commands onex no
 # longer has in plain words, never as markers.
 changelog:
-  - version: "0.0.6"
-    summary: onex now installs the latest omnibase-infra release.
-    changes:
-      - "onex now installs omnibase-infra 0.38.102, the latest release."
   - version: "0.0.5"
     summary: Fixes for onex uninstall, on the latest OmniNode releases.
     changes:
       - "onex uninstall also switches off the Claude Code plugin when it was installed under its older name."
       - "In a basic terminal, onex uninstall prints plain lines."
-      - "onex now installs omnibase-infra 0.38.99 and omnimarket 0.4.345, the latest releases."
+      - "onex now installs omnibase-infra 0.38.105 and omnimarket 0.4.348."
   - version: "0.0.4"
     summary: Install, update and remove onex in one line, and run your own stack in Docker.
     changes:

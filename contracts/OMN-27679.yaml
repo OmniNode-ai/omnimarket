@@ -1,0 +1,70 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-27679"
+title: "The landing pass moves a declared cause's pull request to the head of its merge queue, dequeues peers of a red base and re-admits a green head the queue dropped"
+summary: >-
+  A new node, node_pr_landing_queue_plan_compute, plans the queue jump of a declared cause fix, the dequeue of the peers of a
+  red base and the base's gate clock. The green requeue node moves into omnimarket as node_landing_green_requeue_compute. Both
+  are steps of the landing workflow contract with their own command topics, and the act inventory reads their rows as ported.
+delivers: ["AC1", "AC2", "AC3"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn27679-queue-moves"
+    statement: >-
+      The landing pass plans the merge queue moves of a tick in omnimarket nodes that are steps of the landing workflow.
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: a test built from the recorded controller ticks (green_requeue readmitted 16468 16553; queue_jump and red_base_dequeue have no row in the window, so build their rows from the S-series scenario ticks and the red-base gate clock cases) fails at the merge base and passes once the node performs the merge queue moves -- falsifier: uv run --frozen pytest -q --no-cov -p no:randomly -k queue run at the merge base fails and at the branch head passes"
+      - id: "AC2"
+        statement: "AC2: the landing workflow contract names the node as the step that replaces the controller step, with the command topic its own contract declares, and a test fails when the step is absent -- falsifier: uv run --frozen pytest tests/unit/contracts/test_landing_workflow_inventory.py -q --no-cov -p no:randomly"
+      - id: "AC3"
+        statement: "AC3: the inventory row for each covered action reads ported with its node name, and a test fails when a named node does not exist -- falsifier: uv run --frozen pytest tests/unit/contracts/test_landing_act_inventory.py -q --no-cov -p no:randomly"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn27679-queue-plan-tests"
+    description: >-
+      Runs the queue plan and green requeue tests: the queue jump, the red-base dequeue and its gate clock, and seven green
+      requeue re-admissions from the recorded count. At the merge base neither node exists and the tests fail to import.
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest -q --no-cov -p no:randomly -k queue tests/unit/nodes/node_pr_landing_queue_plan_compute tests/unit/nodes/node_landing_green_requeue_compute"
+        cwd: "."
+  - id: "dod-omn27679-workflow-steps"
+    description: >-
+      Runs the landing workflow inventory test, which fails when the queue_plan or green_requeue step is absent or names a
+      topic its node's contract does not declare. The steps are absent at the merge base.
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/contracts/test_landing_workflow_inventory.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27679-act-inventory"
+    description: >-
+      Runs the act inventory test, which fails when the queue_jump, red_base_dequeue or green_requeue row is not ported with
+      its node or a named node does not exist. The rows read partial, to_build and private_to_move at the merge base.
+    source: "manual"
+    binds_ac: ["AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/contracts/test_landing_act_inventory.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27679-integration-proof-lab"
+    description: >-
+      Runs the queue plan and green requeue tests at the pushed head on a lab host through the lab work runner. Hosted CI
+      cannot reach the lab runner, so only the local Done gate runs this unbound item.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27679 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest -q --no-cov -p no:randomly -k queue tests/unit/nodes/node_pr_landing_queue_plan_compute tests/unit/nodes/node_landing_green_requeue_compute'
+        cwd: "."

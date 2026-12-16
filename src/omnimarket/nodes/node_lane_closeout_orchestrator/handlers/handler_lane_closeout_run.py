@@ -15,6 +15,9 @@ from typing import Protocol, cast
 import yaml
 from pydantic import BaseModel
 
+from omnimarket.models.lane_closeout.enum_lane_guard_verdict import (
+    EnumLaneGuardVerdict as Verdict,
+)
 from omnimarket.models.lane_closeout.model_lane_closeout_request import (
     ModelLaneCloseoutRequest,
 )
@@ -42,6 +45,37 @@ INVENTORY_EDGE: tuple[str, str] = (
 )
 CLOSEOUT_EDGE: tuple[str, str] = ("node_lane_closeout_effect", "close_lane_tree")
 EDGES: tuple[tuple[str, str], ...] = (INVENTORY_EDGE, CLOSEOUT_EDGE)
+
+
+SUMMARY_MAX_CHARS = 4000  # the TERMINAL text cell the summary is pasted into
+SUMMARY_LEAD = "lane closeout: "
+
+
+def _capped_summary(parts: list[str], closeouts: list[ModelLaneCloseoutResult]) -> str:
+    """Join the cells, kept and WIP trees first, and name the trees left out past the cap."""
+    full = SUMMARY_LEAD + "; ".join(parts)
+    if len(full) <= SUMMARY_MAX_CHARS:
+        return full
+    order = sorted(
+        range(len(parts)),
+        key=lambda i: (closeouts[i].verdict is Verdict.OK, i),
+    )
+    reserve = len("; +000 more trees (not listed, all closed out)") + 10
+    chosen: list[int] = []
+    used = len(SUMMARY_LEAD)
+    for i in order:
+        add = len(parts[i]) + (2 if chosen else 0)
+        if used + add > SUMMARY_MAX_CHARS - reserve:
+            break
+        chosen.append(i)
+        used += add
+    chosen.sort()
+    left = len(parts) - len(chosen)
+    return (
+        SUMMARY_LEAD
+        + "; ".join(parts[i] for i in chosen)
+        + f"; +{left} more trees (not listed)"
+    )
 
 
 class _ContractHandler(Protocol):
@@ -143,7 +177,7 @@ class HandlerLaneCloseoutRun:
             parts.append(part)
 
         summary = (
-            "lane closeout: " + "; ".join(parts)
+            _capped_summary(parts, closeouts)
             if parts
             else "lane closeout: the lane made no worktrees"
         )

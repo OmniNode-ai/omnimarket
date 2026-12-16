@@ -101,6 +101,20 @@ class ModelLaneReceipt(BaseModel):
         return f"{self.lane}@{self.finished_at.strftime('%Y-%m-%dT%H:%M:%SZ')}"
 
 
+class ModelLaneRunReceipt(BaseModel):
+    """One lane's own run receipt file: what the runner recorded when the engine ended (OMN-27494)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    lane: str = Field(min_length=1)
+    ticket: str = ""
+    #: ``done`` or ``failed`` once the engine ended; anything else is not a finished run.
+    status: str
+    #: The engine's exit code; ``None`` when the receipt does not carry one.
+    exit_code: int | None = None
+    run_id: str = ""
+
+
 class ModelReceiptVerdict(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -143,6 +157,11 @@ class ModelLaneResultSweepResult(BaseModel):
     rows_written: tuple[str, ...] = ()
     #: Receipts that needed a triage row and got none because ``max_open_triage`` was reached.
     triage_over: int = 0
+    #: Lanes a finished receipt shows with an open CLAIM and no TERMINAL (OMN-27494): the closing
+    #: TERMINAL rows a writing run would append, counted by a read-only run.
+    would_close: tuple[str, ...] = ()
+    #: Lanes whose closing TERMINAL this run appended.
+    closed: tuple[str, ...] = ()
     failure: str = ""
 
 
@@ -152,5 +171,6 @@ __all__ = [
     "ModelLaneReceipt",
     "ModelLaneResultSweepCommand",
     "ModelLaneResultSweepResult",
+    "ModelLaneRunReceipt",
     "ModelReceiptVerdict",
 ]

@@ -25,7 +25,7 @@ ROOT = Path(__file__).resolve().parents[2]
 WORKFLOWS = ROOT / ".github/workflows"
 CALLER = WORKFLOWS / "imperative-contract-guard.yml"
 ALLOWLIST = ROOT / "imperative-contract-allowlist.yaml"
-CORE_REF = "dev-20261110125852-e6bc5e13e9e7"
+CORE_REF = "dev-20261215151459-45092b31854f"
 CORE_HOOK_SHA = "031148215620031436cba30619bbae67c0bb38ad"
 CORE_USES = "OmniNode-ai/omnibase_core/.github/workflows/imperative-contract-guard.yml"
 RECORDED_PATHS = [
@@ -41,13 +41,13 @@ RECORDED_PATHS = [
     "omnimarket/nodes/node_architectural_invariant_loop/handlers/handler_architectural_invariant_loop.py",
     "omnimarket/nodes/node_audit_trail_compactor/handlers/handler_audit_trail_compactor.py",
     "omnimarket/nodes/node_auto_merge_effect/handlers/handler_auto_merge_effect.py",
-    "omnimarket/nodes/node_baseline_capture/handlers/handler_baseline_capture.py",
-    "omnimarket/nodes/node_baseline_capture/handlers/probes/probe_db_row_counts.py",
-    "omnimarket/nodes/node_baseline_capture/handlers/probes/probe_git_branches.py",
-    "omnimarket/nodes/node_baseline_capture/handlers/probes/probe_github_prs.py",
-    "omnimarket/nodes/node_baseline_capture/handlers/probes/probe_kafka_topics.py",
-    "omnimarket/nodes/node_baseline_capture/handlers/probes/probe_linear_tickets.py",
-    "omnimarket/nodes/node_baseline_capture/handlers/probes/probe_system_health.py",
+    "omnimarket/nodes/node_baseline_probe_capture/handlers/handler_baseline_capture.py",
+    "omnimarket/nodes/node_baseline_probe_capture/handlers/probes/probe_db_row_counts.py",
+    "omnimarket/nodes/node_baseline_probe_capture/handlers/probes/probe_git_branches.py",
+    "omnimarket/nodes/node_baseline_probe_capture/handlers/probes/probe_github_prs.py",
+    "omnimarket/nodes/node_baseline_probe_capture/handlers/probes/probe_kafka_topics.py",
+    "omnimarket/nodes/node_baseline_probe_capture/handlers/probes/probe_linear_tickets.py",
+    "omnimarket/nodes/node_baseline_probe_capture/handlers/probes/probe_system_health.py",
     "omnimarket/nodes/node_baseline_compare/handlers/handler_baseline_compare.py",
     "omnimarket/nodes/node_budget_policy_compute/handlers/handler_budget_policy.py",
     "omnimarket/nodes/node_build_dispatch_effect/handlers/dispatch_history_store.py",

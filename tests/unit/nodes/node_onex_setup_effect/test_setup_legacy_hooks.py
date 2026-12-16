@@ -19,6 +19,7 @@ import json
 import shlex
 import shutil
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -27,6 +28,10 @@ from omnimarket.nodes.node_onex_setup_effect.handlers import (
 )
 from omnimarket.nodes.node_onex_setup_effect.models.model_setup_plan import (
     ModelSetupPlan,
+)
+from omnimarket.nodes.node_onex_setup_effect.setup_legacy_hooks import (
+    _files,
+    _installed,
 )
 
 pytestmark = pytest.mark.unit
@@ -351,3 +356,78 @@ def test_every_observation_says_which_hooks_are_installed(tmp_path, monkeypatch)
     record_installed_hooks(profile)
     older = owner.observe(plan).evidence
     assert older["prompt_hook"] == "missing"
+
+
+def checkout(tmp_path):
+    """An omniclaude source checkout: its plugin tree, and the mod at src/index.ts."""
+    plugin = tmp_path / "checkout/plugins/onex"
+    for name in ("hooks/scripts/x.sh", "lib/guard.sh"):
+        (plugin / name).parent.mkdir(parents=True, exist_ok=True)
+        (plugin / name).write_text("")
+    source = tmp_path / "checkout/src/index.ts"
+    source.parent.mkdir(parents=True)
+    source.write_text("export default {}")
+    return plugin, source
+
+
+def test_a_source_checkout_supplies_the_mod_from_src_index_ts(tmp_path):
+    """A source checkout keeps the mod at src/index.ts; reading any other path
+    leaves the mod out, so delegation is never installed as native."""
+    plugin, source = checkout(tmp_path)
+    assert (
+        _files(plugin, source_checkout=True)[Path("hooks/lib/native_delegation_mod.js")]
+        == source
+    )
+
+
+def test_a_bundled_mod_is_never_replaced_by_the_source_file(tmp_path):
+    """A bundle that carries the built mod installs that file, not the source."""
+    plugin, _ = checkout(tmp_path)
+    bundled = plugin / "hooks/lib/native_delegation_mod.js"
+    bundled.parent.mkdir(parents=True)
+    bundled.write_text("")
+    assert (
+        _files(plugin, source_checkout=True)[Path("hooks/lib/native_delegation_mod.js")]
+        == bundled
+    )
+
+
+_MOD = Path("hooks/lib/native_delegation_mod.js")
+
+
+def test_an_installed_tree_is_read_literally_never_from_a_source_file(tmp_path):
+    """Review 1 of #7959: setup compares what is installed with what the source
+    supplies. If the installed tree were read with the source fallback, a src/index.ts
+    in a folder above it would stand in for an installed mod that is missing, and
+    verification would report the install complete while Claude has no module."""
+    plugin, _source = checkout(tmp_path)
+    assert _MOD not in _files(plugin)
+
+
+def test_the_recorded_install_does_not_count_a_source_file_as_the_installed_mod(
+    tmp_path, monkeypatch
+):
+    """The record of what was installed (setup_legacy_hooks._installed) walks the
+    installed plugin folder; a src/index.ts above it must not appear as its mod."""
+    home = tmp_path / "home"
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("ONEX_STATE_DIR", str(tmp_path / "state"))
+    installed = home / ".omninode/delegation/plugin/plugins/onex"
+    (installed / "hooks/scripts").mkdir(parents=True)
+    (installed / "hooks/scripts/x.sh").write_text("")
+    (installed / "lib").mkdir()
+    ancestor = home / ".omninode/delegation/plugin/src/index.ts"
+    ancestor.parent.mkdir(parents=True)
+    ancestor.write_text("export default {}")
+    assert str(_MOD) not in _installed(home / ".claude")["files"]
+
+
+def test_a_source_file_that_points_outside_the_checkout_is_not_supplied(tmp_path):
+    """A src/index.ts that is a link to a file outside the checkout is not the
+    checkout's module; it is left out so setup names the module as missing."""
+    plugin, source = checkout(tmp_path)
+    outside = tmp_path / "elsewhere.ts"
+    outside.write_text("export default {}")
+    source.unlink()
+    source.symlink_to(outside)
+    assert _MOD not in _files(plugin, source_checkout=True)

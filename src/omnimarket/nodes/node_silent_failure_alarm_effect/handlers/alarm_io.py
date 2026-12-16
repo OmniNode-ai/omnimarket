@@ -14,7 +14,10 @@ from omnimarket.handlers.ledger_append_via_node import (
     append_row_via_bus,
     request_id_for,
 )
-from omnimarket.handlers.ledger_rows_via_node import read_ledger_rows_via_node
+from omnimarket.handlers.ledger_rows_via_node import (
+    read_ledger_rows_range_via_node,
+    read_ledger_rows_via_node,
+)
 
 CONTROLLER_STALE = timedelta(minutes=20)
 #: The reader name the rows loader answers this alarm's window under (the reader overlay lists it).
@@ -78,6 +81,11 @@ class BusAlarmLedger:
 
     def read_rows(self, window_hours: int) -> str:
         return "\n".join(read_ledger_rows_via_node(READER, window_hours))
+
+    def read_range(self, since: datetime, until: datetime, kind: str) -> str:
+        return "\n".join(
+            read_ledger_rows_range_via_node(READER, since, until, kinds=(kind,))
+        )
 
     def append(self, row: str) -> tuple[bool, str]:
         ok, detail = append_row_via_bus(

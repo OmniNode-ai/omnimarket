@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import hashlib
 import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
 from uuid import UUID
 
 from omnimarket.models.work_ledger_append import ModelBusAppend
@@ -26,6 +28,7 @@ class InMemoryBusLedgerStore:
             else hashlib.sha256(head_row.strip().encode("utf-8")).hexdigest()
         )
         self._lock = threading.Lock()
+        self._step = threading.Lock()
         self._head = head
         self._by_request: dict[UUID, ModelBusAppend] = {}
         self._ordered: list[ModelBusAppend] = []
@@ -34,6 +37,11 @@ class InMemoryBusLedgerStore:
     def head(self) -> int:
         with self._lock:
             return self._head
+
+    @contextmanager
+    def exclusive(self) -> Iterator[None]:
+        with self._step:
+            yield
 
     def lookup(self, request_id: UUID) -> ModelBusAppend | None:
         with self._lock:
@@ -63,6 +71,9 @@ class InMemoryBusLedgerStore:
             if landed_seq == seq:
                 return hashlib.sha256(line.strip().encode("utf-8")).hexdigest()
         return None
+
+    def holds_cell(self, cell: str) -> bool:
+        return any(f" | {cell} | " in f"{line} | " for line in self.text().splitlines())
 
     def text(self) -> str:
         with self._lock:

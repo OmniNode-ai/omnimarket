@@ -59,3 +59,14 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/nodes/node_host_installer_registry_units/test_secret_reading_unit.py -q --no-cov -p no:randomly"
         cwd: "."
+  - id: "dod-omn23497-secret-reading-overlay-id"
+    description: >-
+      The secret reading unit's rendered environment pins ONEX_SECRET_READING_OVERLAY_ID to node_secret_reading_effect_<ledger host>,
+      the host's own overlay document. It fails at the merge base, where the
+      unit omits the variable and every tick read the default document.
+    source: "manual"
+    binds_ac: ["AC4"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_host_installer_registry_units/test_secret_reading_unit.py -q --no-cov -p no:randomly -k dry_run_renders"
+        cwd: "."

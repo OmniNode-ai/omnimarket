@@ -85,7 +85,7 @@ def run_once(
     facts, write, recorder, publisher_ = build_snapshot_ports(
         overlay, now=now, publisher=publisher
     )
-    controller = build_controller_source(overlay, now=now)
+    controller = build_controller_source(overlay, now=now, facts_source=facts)
     try:
         tick = facts.current_tick()
     except SnapshotSourceError as exc:

@@ -1,0 +1,46 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-27655"
+title: "The brief check, the scenario runs on the PC pool and the closeout summary each have a measured result, and each miss gets a test written first"
+summary: >-
+  The lane closeout summary joined one cell per worktree with no length limit, so a lane with many trees produced a
+  summary far over 4,000 characters. The summary now stops at 4,000 characters, lists kept and WIP trees first and
+  names how many trees it left out. This change delivers AC3 for that one miss; AC1 and AC2 are left unbound.
+delivers: ["AC3"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn27655-closeout-summary-cap"
+    statement: >-
+      The lane closeout summary never exceeds 4,000 characters and says how many trees it did not list.
+    acceptance:
+      - id: "AC3"
+        statement: "AC3: for each miss a test written first is red at the merge base and green on the change -- falsifier: uv run pytest on the new test at the merge base passes"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn27655-closeout-summary-cap"
+    description: >-
+      A lane directory with 60 trees closes out to a summary of at most 4,000 characters that names the trees left out.
+      The new test fails at the merge base, where the summary is 11,043 characters.
+    source: "manual"
+    binds_ac: ["AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_lane_closeout_orchestrator/test_summary_length_cap.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn27655-integration-proof"
+    description: >-
+      On a lab host, at the pushed sha, the closeout summary test runs through the lab work unit. It binds no
+      acceptance criterion; the Lab line carries the reading.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-27655 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lane_closeout_orchestrator/test_summary_length_cap.py -q --no-cov -p no:randomly"
+        cwd: "."

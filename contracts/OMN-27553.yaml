@@ -45,3 +45,15 @@ dod_evidence:
       - check_type: "command"
         check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-27553 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_workflow_gateway_effect/test_receipt_usage_split_omn27553.py -q --no-cov -p no:randomly"
         cwd: "."
+  - id: "dod-omn27553-terminal-parses-split"
+    description: >-
+      The terminal writer reads the optional prompt_tokens and completion_tokens of a terminal event into its update, null
+      when absent, and dead-letters a boolean or negative count. The store still
+      writes no split until the gateway_workflows columns exist, so AC1 stays unbound. The item binds AC2
+      because the same run keeps the frozen receipt and status field sets passing on this head.
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_gateway_workflow_terminal_effect/test_terminal_token_split_omn27553.py tests/nodes/node_workflow_gateway_effect/test_receipt_usage_split_omn27553.py -q --no-cov -p no:randomly"
+        cwd: "."

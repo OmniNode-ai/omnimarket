@@ -14,6 +14,10 @@ Every reading carries the time it was read.
 
 from __future__ import annotations
 
+from collections import Counter
+from collections.abc import Sequence
+from datetime import datetime
+
 from omnimarket.models.integration_reading import (
     EnumIntegrationGapClass,
     EnumIntegrationState,
@@ -47,6 +51,25 @@ def _running_path(
     if reading.nodes:
         return reading.nodes[0].node
     return cfg.store_running_path
+
+
+def not_running_by_layer_line(
+    readings: Sequence[ModelIntegrationReading],
+    *,
+    window_from: datetime | None,
+    as_of: datetime,
+) -> str:
+    """One line: the NOT RUNNING count of the pass by layer (the reading's target), with the window it read."""
+    counts = Counter(
+        r.target for r in readings if r.state == EnumIntegrationState.NOT_RUNNING
+    )
+    layers = ", ".join(f"{layer}={n}" for layer, n in sorted(counts.items())) or "none"
+    window = (
+        f"window {window_from.isoformat()} to {as_of.isoformat()}"
+        if window_from is not None
+        else f"full read at {as_of.isoformat()}"
+    )
+    return f"NOT RUNNING {sum(counts.values())} by layer: {layers} ({window})"
 
 
 class HandlerRunnerReadingIntegration:

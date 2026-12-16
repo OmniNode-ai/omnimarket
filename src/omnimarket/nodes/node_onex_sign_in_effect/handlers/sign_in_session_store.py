@@ -31,6 +31,9 @@ from omnibase_core.enums.enum_core_error_code import EnumCoreErrorCode
 from omnibase_core.errors.model_onex_error import ModelOnexError
 from pydantic import SecretStr, ValidationError
 
+from omnimarket.nodes.node_onex_sign_in_effect.handlers.environment_choice import (
+    sign_in_command,
+)
 from omnimarket.nodes.node_onex_sign_in_effect.handlers.handler_onex_sign_in import (
     SignInTokenFile,
     write_whole,
@@ -46,7 +49,10 @@ _ENVIRONMENT_KEY: Final[str] = "environment"
 _SESSIONS_KEY: Final[str] = "sessions"
 _ACCESS_REF_KEY: Final[str] = "access_ref"
 _REFRESH_REF_KEY: Final[str] = "refresh_ref"
-_SIGN_IN_AGAIN: Final[str] = "Run onex login to sign in again."
+
+
+def _sign_in_again(environment: str) -> str:
+    return f"Run {sign_in_command(environment)} to sign in again."
 
 
 def _access_ref(environment: str) -> str:
@@ -128,7 +134,7 @@ class StoreSignInSession:
         if not access or not refresh:
             raise ModelOnexError(
                 f"{self.config_path} names a sign-in for {environment} whose tokens "
-                f"are missing from {self.credentials_path}. {_SIGN_IN_AGAIN}",
+                f"are missing from {self.credentials_path}. {_sign_in_again(environment)}",
                 error_code=EnumCoreErrorCode.CONFIGURATION_NOT_FOUND,
             )
         try:
@@ -146,11 +152,12 @@ class StoreSignInSession:
                 access_expires_at=datetime.fromisoformat(
                     str(entry.get("access_expires_at"))
                 ),
+                long_lived=entry.get("long_lived") is True,
             )
         except (ValidationError, ValueError) as exc:
             raise ModelOnexError(
                 f"{self.config_path}: the sign-in for {environment} is incomplete. "
-                f"{_SIGN_IN_AGAIN}",
+                f"{_sign_in_again(environment)}",
                 error_code=EnumCoreErrorCode.INVALID_CONFIGURATION,
             ) from exc
 
@@ -181,6 +188,7 @@ class StoreSignInSession:
             "token_endpoint": session.token_endpoint,
             "revocation_endpoint": session.revocation_endpoint,
             "access_expires_at": session.access_expires_at.isoformat(),
+            **({"long_lived": True} if session.long_lived else {}),
             _ACCESS_REF_KEY: _access_ref(environment),
             _REFRESH_REF_KEY: _refresh_ref(environment),
         }
