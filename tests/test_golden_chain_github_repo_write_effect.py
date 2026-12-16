@@ -87,6 +87,7 @@ from omnimarket.nodes.node_github_repo_write_effect.services.repo_variable impor
 from omnimarket.nodes.node_github_repo_write_effect.services.runner_registration import (
     get_runner_group_request,
     list_runner_group_repositories_request,
+    list_runner_group_runners_request,
     list_runners_request,
 )
 
@@ -732,7 +733,15 @@ async def test_a_runner_list_is_published_as_completed() -> None:
     page = list_runners_request(_RUNNER_ORG, 1)
     body = {
         "total_count": 1,
-        "runners": [{"id": 9, "name": _RUNNER, "status": "offline", "busy": False}],
+        "runners": [
+            {
+                "id": 9,
+                "name": _RUNNER,
+                "status": "offline",
+                "busy": False,
+                "labels": [{"id": 1, "name": "self-hosted"}, {"name": "example-label"}],
+            }
+        ],
     }
     fake = _Recorded(
         [(page, ModelGithubHttpResponse(status=200, headers=_HEADERS, body=body))]
@@ -749,8 +758,8 @@ async def test_a_runner_list_is_published_as_completed() -> None:
     assert completed.operation is EnumRepoWriteOperation.RUNNER_LIST
     assert completed.mode is EnumRepoWriteMode.ENFORCE
     assert completed.runners is not None
-    assert [(r.id, r.name, r.status, r.busy) for r in completed.runners] == [
-        (9, _RUNNER, "offline", False)
+    assert [(r.id, r.name, r.status, r.busy, r.labels) for r in completed.runners] == [
+        (9, _RUNNER, "offline", False, ("self-hosted", "example-label"))
     ]
     assert completed.requests == (page,)
     assert fake.sent == [page]
@@ -814,6 +823,8 @@ async def test_a_runner_group_get_is_published_as_completed() -> None:
     }
     group_req = get_runner_group_request(_RUNNER_ORG, 7)
     repos_req = list_runner_group_repositories_request(_RUNNER_ORG, 7, 1)
+    members_req = list_runner_group_runners_request(_RUNNER_ORG, 7, 1)
+    members_body = {"total_count": 2, "runners": [{"id": 21}, {"id": 22}]}
     repos_body = {
         "total_count": 1,
         "repositories": [{"full_name": "example-org/example-repo"}],
@@ -827,6 +838,12 @@ async def test_a_runner_group_get_is_published_as_completed() -> None:
             (
                 repos_req,
                 ModelGithubHttpResponse(status=200, headers=_HEADERS, body=repos_body),
+            ),
+            (
+                members_req,
+                ModelGithubHttpResponse(
+                    status=200, headers=_HEADERS, body=members_body
+                ),
             ),
         ]
     )
@@ -858,8 +875,9 @@ async def test_a_runner_group_get_is_published_as_completed() -> None:
         "example-org/example-repo/.github/workflows/build.yml@refs/heads/main",
     )
     assert completed.runner_group.repositories == ("example-org/example-repo",)
-    assert completed.requests == (group_req, repos_req)
-    assert fake.sent == [group_req, repos_req]
+    assert completed.runner_group.runner_ids == (21, 22)
+    assert completed.requests == (group_req, repos_req, members_req)
+    assert fake.sent == [group_req, repos_req, members_req]
     assert fake.exchanges == []
     assert _on(broker, _FAILED) == []
 

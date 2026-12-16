@@ -78,3 +78,23 @@ dod_evidence:
         check_value: "uv run pytest tests/nodes/node_ci_state_verdict_compute/test_golden_chain_ci_state_verdict_compute.py -q -p no:randomly"
         cwd: "${OMNI_HOME}/omnimarket"
     binds_ac: ["AC6"]
+  - id: "dod-omn20686-ci-state-queued-runner-eligibility"
+    description: "A required check-run queued 30 minutes is a stuck suite and the verdict names QUEUED_NO_ELIGIBLE_RUNNER (label set, online and idle count, group id and name, missing repository) or QUEUED_RUNNER_BUSY; runner_list entries carry labels and runner_group_get carries the group's runner ids."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_ci_state_verdict_compute/test_required_queued_runner_eligibility.py tests/test_golden_chain_github_repo_write_effect.py -q -p no:randomly -k 'queued or runner'"
+        cwd: "${OMNI_HOME}/omnimarket"
+    binds_ac: ["AC6"]
+  - id: "dod-omn20686-integration-proof"
+    description: >-
+      On a lab host, at the pushed sha, the queued-runner and write-node runner tests run through the lab work unit
+      (hosted CI holds no lab bus, so only the local Done gate runs this unbound check). It binds no acceptance
+      criterion; the Lab line carries the reading.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-20686 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_ci_state_verdict_compute tests/nodes/node_runner_group_exposure_effect tests/test_golden_chain_github_repo_write_effect.py -q --no-cov -p no:randomly"
+        cwd: "."
+delivers: ["AC6"]

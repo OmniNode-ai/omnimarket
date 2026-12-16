@@ -55,6 +55,7 @@ from omnimarket.nodes.node_github_repo_write_effect.overlay import (
 from omnimarket.nodes.node_github_repo_write_effect.services.runner_registration import (
     get_runner_group_request,
     list_runner_group_repositories_request,
+    list_runner_group_runners_request,
 )
 from omnimarket.nodes.node_runner_group_exposure_effect.adapters import (
     write_node_group_reader as reader_module,
@@ -215,6 +216,10 @@ class _Node:
                                 ]
                             }
                         ),
+                    ),
+                    (
+                        list_runner_group_runners_request(ORG, GROUP, 1),
+                        _ok({"runners": []}),
                     ),
                 ]
             )
@@ -511,6 +516,7 @@ def _old_shape_completed() -> type[ModelRepoWriteCompleted]:
         _RETIRED_FLAG: (bool, ...),
         "selected_workflows": (tuple[str, ...], ...),
         "repositories": (tuple[str, ...], ...),
+        "runner_ids": (tuple[int, ...], ()),
     }
     old_group: Any = create_model(
         "ModelOldRunnerGroup",

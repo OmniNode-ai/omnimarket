@@ -49,3 +49,13 @@ def list_runner_group_repositories_request(
         method="GET",
         path=f"/orgs/{organization}/actions/runner-groups/{group_id}/repositories?per_page=100&page={page}",
     )
+
+
+def list_runner_group_runners_request(
+    organization: str, group_id: int, page: int
+) -> ModelGithubHttpRequest:
+    """One page of the runners that belong to a runner group."""
+    return ModelGithubHttpRequest(
+        method="GET",
+        path=f"/orgs/{organization}/actions/runner-groups/{group_id}/runners?per_page=100&page={page}",
+    )

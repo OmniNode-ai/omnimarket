@@ -242,6 +242,7 @@ from omnimarket.nodes.node_github_repo_write_effect.services.runner_registration
     delete_runner_request,
     get_runner_group_request,
     list_runner_group_repositories_request,
+    list_runner_group_runners_request,
     list_runners_request,
 )
 
@@ -1610,6 +1611,17 @@ async def _repo_variable_get(run: _Run) -> ModelRepoWriteCompleted:
     )
 
 
+def _label_names(raw: object) -> tuple[str, ...]:
+    """The label names of a runner's ``labels`` list (objects with a ``name``)."""
+    if not isinstance(raw, list):
+        return ()
+    return tuple(
+        str(label["name"])
+        for label in raw
+        if isinstance(label, dict) and isinstance(label.get("name"), str)
+    )
+
+
 async def _runners_pages(run: _Run, organization: str) -> list[ModelRepoWriteRunner]:
     """Every runner the organization has registered, page after page.
 
@@ -1635,6 +1647,7 @@ async def _runners_pages(run: _Run, organization: str) -> list[ModelRepoWriteRun
                     name=name,
                     status=str(entry.get("status", "")),
                     busy=entry.get("busy") is True,
+                    labels=_label_names(entry.get("labels")),
                 )
             )
         if len(entries) < _RUNNERS_PAGE_SIZE:
@@ -1701,6 +1714,23 @@ async def _runner_group_get(run: _Run) -> ModelRepoWriteCompleted:
         if len(entries) < _RUNNERS_PAGE_SIZE:
             break
         page += 1
+    runner_ids: list[int] = []
+    page = 1
+    while True:
+        body = (
+            await run.send(
+                list_runner_group_runners_request(organization, group_id, page)
+            )
+        ).body or {}
+        members = body.get("runners")
+        entries = members if isinstance(members, list) else []
+        for entry in entries:
+            runner_id = _int_at(entry, "id") if isinstance(entry, dict) else None
+            if runner_id is not None:
+                runner_ids.append(runner_id)
+        if len(entries) < _RUNNERS_PAGE_SIZE:
+            break
+        page += 1
     name = meta.get("name")
     allows_public = meta.get("allows_public_repositories")
     restricted = meta.get("restricted_to_workflows")
@@ -1735,6 +1765,7 @@ async def _runner_group_get(run: _Run) -> ModelRepoWriteCompleted:
                 str(w) for w in (selected if isinstance(selected, list) else ())
             ),
             repositories=tuple(repositories),
+            runner_ids=tuple(runner_ids),
         )
     )
 
