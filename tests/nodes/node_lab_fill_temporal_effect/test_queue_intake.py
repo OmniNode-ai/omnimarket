@@ -43,6 +43,7 @@ NOW = datetime(2026, 12, 15, 21, 30, tzinfo=UTC)
 def _line(lane: str, **changes: str) -> str:
     row = {**RECORDED[lane], **changes}
     brief = row["brief"].replace("{MAC_USER_HOME}", MAC_USER_HOME)
+    brief += "\nRead at: 2026-12-15T21:00:00Z"
     return "\t".join(
         (
             row["lane"],
@@ -137,7 +138,7 @@ def _run(
     return fill.run_verb(parser.parse_args(argv), store=store, environ=environ)
 
 
-def test_queue_load_stores_none_of_a_file_with_a_refused_line_and_says_which(
+def test_queue_load_stores_the_passing_lines_of_a_file_with_a_refused_line_and_says_which(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     store = InMemoryFloorStateStore()
@@ -150,11 +151,12 @@ def test_queue_load_stores_none_of_a_file_with_a_refused_line_and_says_which(
     assert _run(["queue-load", "--file", str(source), *root], store, {}) == (
         fill.EXIT_LINE_REFUSED
     )
-    err = capsys.readouterr().err
+    out, err = capsys.readouterr()
     assert "q-5wqsreaders-1830c refused at intake" in err
     assert "q-owprove1-2150c" not in err
+    assert [r["lane"] for r in json.loads(out)["refused"]] == ["q-5wqsreaders-1830c"]
     assert _run(["queue-read", *root], store, {}) == 0
-    assert json.loads(capsys.readouterr().out) == {"counts": {}}
+    assert json.loads(capsys.readouterr().out) == {"counts": {"queued": 1}}
 
 
 def test_a_refused_line_already_in_the_store_takes_no_slot_of_the_run() -> None:
@@ -171,7 +173,7 @@ def test_a_refused_line_already_in_the_store_takes_no_slot_of_the_run() -> None:
     }
     queue.enqueue_documents(stored)
     bounds = lane_queue.ModelLaneQueueBounds(
-        max_per_tick=1,
+        shortfall_percent=25,
         max_parallel=1,
         max_attempts=3,
         settle_seconds=900,
