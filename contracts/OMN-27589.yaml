@@ -34,6 +34,19 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/nodes/node_lab_rollout_decision_compute/test_golden_chain_lab_rollout_decision.py tests/nodes/node_lab_rollout_scheduled_effect/test_golden_chain_lab_rollout_scheduled.py tests/nodes/node_lab_rollout_scheduled_effect/test_contract_topics.py -q --no-cov -p no:randomly"
         cwd: "."
+  - id: "dod-omn27589-production-ports-factory"
+    description: >-
+      A factory builds the scheduled rollout handler with all five ports bound from the settings store; the applier runs the
+      declared apply command with the four image arguments and no in-place verb; a rollback re-runs it with the previous
+      tag set; an unset deploy-credential key gives a failed run event that names the key. The test file fails at the merge
+      base, where neither the port module nor the factory exists.
+    source: "manual"
+    binds_ac: ["AC4"]
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lab_rollout_scheduled_effect/test_lab_rollout_factory.py -q --no-cov -p no:randomly"
+        cwd: "."
   - id: "dod-omn27589-integration-proof"
     description: >-
       On a lab host, at the pushed sha, the two test directories run through the lab work unit. It binds no acceptance
