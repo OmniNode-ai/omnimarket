@@ -223,13 +223,10 @@ def resolve_tenant_overlay(
     if not tenant_id or db is None:
         return None
     try:
-        for form, task in overlay_lookup_keys(
-            db, tenant_id, task_type, BYOK_ALL_TASK_TYPES
-        ):
-            rows = db.query(
-                TENANT_OVERLAY_TABLE,
-                filters={"tenant_id": form, "task_type": task},
-            )
+        keys = overlay_lookup_keys(db, tenant_id, task_type, BYOK_ALL_TASK_TYPES)
+        for form, task in keys:
+            filters: dict[str, object] = {"tenant_id": form, "task_type": task}
+            rows = db.query(TENANT_OVERLAY_TABLE, filters=filters)
             if rows:
                 break
         else:
