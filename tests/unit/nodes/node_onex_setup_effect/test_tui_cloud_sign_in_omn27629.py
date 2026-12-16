@@ -25,7 +25,9 @@ from pathlib import Path
 
 import pytest
 from pydantic import SecretStr
+from textual.pilot import Pilot
 
+from omnimarket.nodes.node_onex_setup_effect.cli_tui import OnexTui
 from tests.unit.nodes.node_onex_setup_effect.test_onex_tui import (
     _app,
     _commands,
@@ -124,12 +126,12 @@ def _ready(tmp_path: Path) -> None:
     _cloud_key(tmp_path)
 
 
-def _status_line(app: object) -> str:
-    return str(app.query_one("#status").render())  # type: ignore[attr-defined]
+def _status_line(app: OnexTui) -> str:
+    return str(app.query_one("#status").render())
 
 
-def _said(app: object) -> str:
-    toasts = [str(n.message) for n in app._notifications]  # type: ignore[attr-defined]
+def _said(app: OnexTui) -> str:
+    toasts = [str(n.message) for n in app._notifications]
     return _log_text(app) + "\n" + "\n".join(toasts)
 
 
@@ -137,16 +139,16 @@ def _cloud_calls(runner: _Runner) -> list[tuple[str, ...]]:
     return [c for c in _commands(runner) if c[:2] == ("cloud", "delegate")]
 
 
-async def _send(pilot: object, text: str) -> None:
+async def _send(pilot: Pilot[None], text: str) -> None:
     for key in text:
-        await pilot.press(key)  # type: ignore[attr-defined]
-    await pilot.press("enter")  # type: ignore[attr-defined]
-    await pilot.pause()  # type: ignore[attr-defined]
+        await pilot.press(key)
+    await pilot.press("enter")
+    await pilot.pause()
 
 
-async def _toggle(pilot: object) -> None:
-    await pilot.press("shift+tab")  # type: ignore[attr-defined]
-    await pilot.pause()  # type: ignore[attr-defined]
+async def _toggle(pilot: Pilot[None]) -> None:
+    await pilot.press("shift+tab")
+    await pilot.pause()
 
 
 def _no_terminal_command(text: str) -> None:
@@ -305,7 +307,9 @@ async def test_e14_a_cloud_task_that_outlives_the_sign_in_shows_its_answer(
     _ready(tmp_path)
 
     class _SignsOutMidRun(_Runner):
-        async def capture(self, argv, stdin=None):  # type: ignore[no-untyped-def]
+        async def capture(
+            self, argv: tuple[str, ...], stdin: str | None = None
+        ) -> tuple[int, str, str]:
             if argv[:2] == ("cloud", "delegate"):
                 _sign_out(tmp_path)
             return await super().capture(argv, stdin)

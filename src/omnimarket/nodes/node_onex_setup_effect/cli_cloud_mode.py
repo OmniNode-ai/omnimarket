@@ -206,7 +206,9 @@ def cloud_blocker() -> str | None:
 
 def team_run() -> bool:
     """Whether this onex was started with --dev or --staging (the team's flags)."""
-    from omnimarket.cli.run_environment import run_environment
+    from omnimarket.handlers.adapter_run_environment import (
+        run_environment,
+    )
 
     return bool(run_environment())
 
@@ -234,6 +236,10 @@ def next_task_type(current: str, types: list[str]) -> str:
 
 def recent_cloud_runs(limit: int = 5, root: Path | None = None) -> list[dict[str, str]]:
     """The newest cloud runs saved here: time, task type and how it ended."""
+    from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import (
+        tui_design,
+    )
+
     folder = root or cloud_runs_dir()
     try:
         runs = sorted(
@@ -255,7 +261,9 @@ def recent_cloud_runs(limit: int = 5, root: Path | None = None) -> list[dict[str
             {
                 "time": when,
                 "task_type": str(document.get("task_type") or ""),
-                "status": "done" if status == "completed" else (status or "unknown"),
+                "status": tui_design().words["resume_ok"]
+                if status == "completed"
+                else (status or "unknown"),
             }
         )
     return found
@@ -263,6 +271,7 @@ def recent_cloud_runs(limit: int = 5, root: Path | None = None) -> list[dict[str
 
 def runs_today(root: Path | None = None) -> int:
     """How many cloud runs were saved here since midnight, local time."""
+
     folder = root or cloud_runs_dir()
     start = time.mktime((*time.localtime()[:3], 0, 0, 0, 0, 0, -1))
     try:

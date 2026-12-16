@@ -17,7 +17,10 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Final
 
-from omnimarket.cli.run_environment import RUN_ENVIRONMENT_ENV, run_environment
+from omnimarket.handlers.adapter_run_environment import (
+    RUN_ENVIRONMENT_ENV,
+    run_environment,
+)
 
 __all__ = [
     "ENVIRONMENT_FLAGS",

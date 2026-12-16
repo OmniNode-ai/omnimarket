@@ -109,6 +109,24 @@ from omnimarket.handlers.routing.provider_feature_flags import provider_turned_o
 from omnimarket.models.model_catalog_entry import Deployment, ModelCatalogEntry
 from omnimarket.models.model_local_server_details import ModelLocalServerDetails
 from omnimarket.nodes.node_onex_setup_effect import cli_config_page
+from omnimarket.nodes.node_onex_setup_effect.cli_cloud_mode import (
+    CLOUD_SIGN_IN_FIRST,
+    cloud_blocker,
+    cloud_failure_line,
+    cloud_failure_turns_off,
+    cloud_ready,
+    cloud_reason_turns_off,
+    cloud_refusal_line,
+    cloud_runs_dir,
+    cloud_saved,
+    next_task_type,
+    recent_cloud_runs,
+    run_environment,
+    runs_today,
+    save_cloud,
+    task_types,
+    team_run,
+)
 from omnimarket.nodes.node_onex_setup_effect.cli_config_page import (
     GivenModel,
     provider_state,
@@ -268,6 +286,12 @@ from omnimarket.nodes.node_onex_setup_effect.models.model_tui_usage import (
 )
 from omnimarket.nodes.node_onex_setup_effect.plain_messages import (
     plain_message,
+)
+from omnimarket.nodes.node_onex_sign_in_effect.cli import (
+    choose_local_only,
+)
+from omnimarket.nodes.node_onex_sign_in_effect.handlers.environment_choice import (
+    badge_for,
 )
 
 if TYPE_CHECKING:
@@ -536,31 +560,6 @@ def _quits(text: str) -> bool:
 
 
 _LOG = logging.getLogger(__name__)
-
-from omnimarket.nodes.node_onex_setup_effect.cli_cloud_mode import (  # noqa: E402
-    CLOUD_SIGN_IN_FIRST,
-    cloud_blocker,
-    cloud_failure_line,
-    cloud_failure_turns_off,
-    cloud_ready,
-    cloud_reason_turns_off,
-    cloud_refusal_line,
-    cloud_runs_dir,
-    cloud_saved,
-    next_task_type,
-    recent_cloud_runs,
-    run_environment,
-    runs_today,
-    save_cloud,
-    task_types,
-    team_run,
-)
-from omnimarket.nodes.node_onex_sign_in_effect.cli import (  # noqa: E402
-    choose_local_only,
-)
-from omnimarket.nodes.node_onex_sign_in_effect.handlers.environment_choice import (  # noqa: E402
-    badge_for,
-)
 
 #: Crash text a page never shows (OMN-26620 AC9; A23 f3 item 7).
 _BROKEN_OUTPUT = re.compile(
@@ -8858,7 +8857,9 @@ def _cloud_panel() -> Text:
         if index:
             text.append("\n")
         style = (
-            _style("error") if run["status"] not in ("done",) else _style("foreground")
+            _style("error")
+            if run["status"] != _say("resume_ok")
+            else _style("foreground")
         )
         text.append(_say("dash_cloud_row", **run), style=style)
     dashboard = run_environment()[1]

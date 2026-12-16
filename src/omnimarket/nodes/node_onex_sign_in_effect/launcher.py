@@ -26,7 +26,10 @@ from typing import Final
 
 import click
 
-from omnimarket.cli.run_environment import run_environment, set_run_environment
+from omnimarket.handlers.adapter_run_environment import (
+    run_environment,
+    set_run_environment,
+)
 from omnimarket.nodes.node_onex_sign_in_effect.handlers.environment_choice import (
     EnvironmentFlagError,
     badge_for,

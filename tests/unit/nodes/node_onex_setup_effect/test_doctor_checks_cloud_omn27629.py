@@ -147,3 +147,24 @@ def test_doctor_checks_cloud_next_steps_are_onex_tui_words_not_commands(
         assert "Run:" not in row.message
     assert "/login" in CheckOnexSignIn().run().message
     assert "/settings" in CheckCloudKey().run().message
+
+
+@pytest.mark.parametrize(
+    ("status", "healthy"), [(200, True), (302, False), (503, False), (None, False)]
+)
+def test_doctor_checks_cloud_health_request(
+    monkeypatch: pytest.MonkeyPatch, status: int | None, healthy: bool
+) -> None:
+    import httpx
+
+    requests = []
+
+    def get(url: str, *, timeout: float, follow_redirects: bool) -> httpx.Response:
+        requests.append((url, timeout, follow_redirects))
+        if status is None:
+            raise httpx.ReadTimeout("gateway did not answer")
+        return httpx.Response(status)
+
+    monkeypatch.setattr(httpx, "get", get)
+    assert rows.gateway_answers(_DEV + "/") is healthy
+    assert requests == [(_DEV + "/health", 8.0, False)]

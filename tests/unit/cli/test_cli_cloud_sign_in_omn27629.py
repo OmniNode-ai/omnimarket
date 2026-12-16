@@ -14,7 +14,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from click.testing import CliRunner
+from click.testing import CliRunner, Result
 
 from omnimarket.cli.cli_cloud import cloud_group
 from tests.unit.cli.test_cli_cloud import _BASE_URL, _KEY, _factory
@@ -43,7 +43,7 @@ def _saved_key(tmp_path: Path) -> None:
     )
 
 
-def _delegate(tmp_path: Path, *extra: str) -> tuple[object, list[object]]:
+def _delegate(tmp_path: Path, *extra: str) -> tuple[Result, list[object]]:
     factory, made = _factory()
     result = CliRunner().invoke(
         cloud_group,
@@ -64,8 +64,8 @@ def _delegate(tmp_path: Path, *extra: str) -> tuple[object, list[object]]:
 def test_e17_a_saved_key_without_the_sign_in_sends_nothing(tmp_path: Path) -> None:
     _saved_key(tmp_path)
     result, made = _delegate(tmp_path)
-    assert result.exit_code != 0  # type: ignore[attr-defined]
-    out = result.output  # type: ignore[attr-defined]
+    assert result.exit_code != 0
+    out = result.output
     assert "Cloud work needs you to sign in to DEV first: run" in out, out
     assert "run onex --dev login" in out, out
     assert not made
@@ -75,8 +75,8 @@ def test_e17_a_sign_in_for_prod_does_not_count_on_dev(tmp_path: Path) -> None:
     _saved_key(tmp_path)
     _sign_in(tmp_path, "prod")
     result, made = _delegate(tmp_path)
-    assert result.exit_code != 0  # type: ignore[attr-defined]
-    assert "sign in to DEV first" in result.output  # type: ignore[attr-defined]
+    assert result.exit_code != 0
+    assert "sign in to DEV first" in result.output
     assert not made
 
 
@@ -84,7 +84,7 @@ def test_e17_signed_in_with_a_saved_key_sends_the_task(tmp_path: Path) -> None:
     _saved_key(tmp_path)
     _sign_in(tmp_path)
     result, made = _delegate(tmp_path)
-    assert result.exit_code == 0, result.output  # type: ignore[attr-defined]
+    assert result.exit_code == 0, result.output
     assert len(made) == 1
 
 
@@ -95,5 +95,5 @@ def test_e17_explicit_key_and_gateway_flags_need_no_sign_in(tmp_path: Path) -> N
     result, made = _delegate(
         tmp_path, "--api-key-file", str(key_file), "--base-url", _BASE_URL
     )
-    assert result.exit_code == 0, result.output  # type: ignore[attr-defined]
+    assert result.exit_code == 0, result.output
     assert len(made) == 1

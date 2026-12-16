@@ -22,10 +22,11 @@ from omnibase_core.models.doctor.model_doctor_check_result import (
     ModelDoctorCheckResult,
 )
 
-_LOG = logging.getLogger(__name__)
+from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_preflight import (
+    gateway_answers,
+)
 
-#: Seconds to wait for a gateway's health answer; prod took up to 4s on 2026-12-15.
-_GATEWAY_WAIT = 8.0
+_LOG = logging.getLogger(__name__)
 
 _SIGN_IN_NEXT = "To use the cloud, open onex and type /login."
 _SET_UP_NEXT = "To use the cloud, open onex, type /settings and choose Set up cloud."
@@ -58,22 +59,6 @@ def _saved_gateway() -> str | None:
         return None
     base = str(getattr(saved, "base_url", "") or "").rstrip("/")
     return base or None
-
-
-def gateway_answers(gateway: str) -> bool:
-    """Whether ``gateway``'s health address answers 200; any failure is False."""
-    import httpx
-
-    try:
-        response = httpx.get(
-            f"{gateway.rstrip('/')}/health",
-            timeout=_GATEWAY_WAIT,
-            follow_redirects=False,
-        )
-    except Exception as error:
-        _LOG.info("the cloud gateway did not answer: %r", error)
-        return False
-    return response.status_code == 200
 
 
 class _Row(DoctorCheckBase):

@@ -23,9 +23,11 @@ import io
 import threading
 import time
 from pathlib import Path
+from typing import Any
 
 import click
 import pytest
+from textual.widgets import Button, OptionList
 
 from omnimarket.nodes.node_onex_setup_effect import cli_tui
 from omnimarket.nodes.node_onex_setup_effect.cli_tui import (
@@ -66,10 +68,9 @@ def _said(app: cli_tui.OnexTui) -> str:
 
 
 def _choices(app: cli_tui.OnexTui) -> list[str]:
-    box = app.screen.query_one("#gate-choices")
+    box = app.screen.query_one("#gate-choices", OptionList)
     return [
-        str(box.get_option_at_index(i).prompt).strip()  # type: ignore[attr-defined]
-        for i in range(box.option_count)  # type: ignore[attr-defined]
+        str(box.get_option_at_index(i).prompt).strip() for i in range(box.option_count)
     ]
 
 
@@ -150,13 +151,14 @@ async def test_p5_login_while_a_task_runs_starts_nothing(
     app = _app(onex)
     async with app.run_test() as pilot:
         await pilot.pause(0.3)
-        app._active_task = asyncio.get_running_loop().create_future()  # type: ignore[assignment]
+        app._active_task = app.run_worker(asyncio.sleep(60))
         try:
             await app._shortcut("login")
             await pilot.pause(0.3)
             assert not isinstance(app.screen, SignInScreen)
             assert not [c for c in onex.calls if c[:1] == ("login",)]
         finally:
+            app._active_task.cancel()
             app._active_task = None
 
 
@@ -177,10 +179,10 @@ async def test_p6_settings_sign_in_starts_at_once_with_close_not_quit(
         await pilot.pause(0.6)
         button = next(
             b
-            for b in app.screen.query("Button")
-            if str(b.label) == words["settings_sign_in"]  # type: ignore[attr-defined]
+            for b in app.screen.query(Button)
+            if str(b.label) == words["settings_sign_in"]
         )
-        button.press()  # type: ignore[attr-defined]
+        button.press()
         await pilot.pause(0.6)
         assert isinstance(app.screen, SignInScreen)
         assert [c[0] for c in onex.calls].count("login") == 1
@@ -192,7 +194,7 @@ async def test_p6_settings_sign_in_starts_at_once_with_close_not_quit(
 
 
 def _status(**kw: object) -> ModelTuiStatus:
-    base: dict[str, object] = {
+    base: dict[str, Any] = {
         "model": None,
         "models": 0,
         "delegation": "off",
@@ -200,7 +202,7 @@ def _status(**kw: object) -> ModelTuiStatus:
         "account": None,
     }
     base.update(kw)
-    return ModelTuiStatus(**base)  # type: ignore[arg-type]
+    return ModelTuiStatus(**base)
 
 
 def test_p7_welcome_asks_for_sign_in_only_while_it_is_required(

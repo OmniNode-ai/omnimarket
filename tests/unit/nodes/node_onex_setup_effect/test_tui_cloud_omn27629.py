@@ -16,6 +16,7 @@ import json
 from pathlib import Path
 
 import pytest
+from textual.pilot import Pilot
 
 from omnimarket.nodes.node_onex_setup_effect.cli_cloud_mode import (
     cloud_failure_line,
@@ -23,7 +24,7 @@ from omnimarket.nodes.node_onex_setup_effect.cli_cloud_mode import (
     recent_cloud_runs,
     runs_today,
 )
-from omnimarket.nodes.node_onex_setup_effect.cli_tui import CloudSetupScreen
+from omnimarket.nodes.node_onex_setup_effect.cli_tui import CloudSetupScreen, OnexTui
 from tests.unit.nodes.node_onex_setup_effect.test_onex_tui import (
     _DELEGATED,
     _app,
@@ -65,15 +66,15 @@ def _dev(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     _ready(tmp_path)
 
 
-async def _send(pilot: object, text: str) -> None:
+async def _send(pilot: Pilot[None], text: str) -> None:
     for key in text:
-        await pilot.press(key)  # type: ignore[attr-defined]
-    await pilot.press("enter")  # type: ignore[attr-defined]
-    await pilot.pause()  # type: ignore[attr-defined]
+        await pilot.press(key)
+    await pilot.press("enter")
+    await pilot.pause()
 
 
-def _status_line(app: object) -> str:
-    return str(app.query_one("#status").render())  # type: ignore[attr-defined]
+def _status_line(app: OnexTui) -> str:
+    return str(app.query_one("#status").render())
 
 
 async def test_tui_cloud_switch_and_panel_shift_tab_sends_the_task_to_the_cloud() -> (
