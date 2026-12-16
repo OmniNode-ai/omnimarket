@@ -216,7 +216,7 @@ def read_open_prs_list(
     transport: GitHubReadTransportProtocol, repo: str
 ) -> ModelOpenPrsResult:
     """List open PRs for a repo (repo-scoped canary read)."""
-    raw = transport.fetch_open_prs(repo)
+    raw = transport.fetch_open_pr_summaries(repo)
     prs = [
         ModelOpenPrSummary(
             number=pr["number"],

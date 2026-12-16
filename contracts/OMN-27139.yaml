@@ -1,63 +1,50 @@
-schema_version: 1.0.0
-ticket_id: OMN-27139
+schema_version: "1.0.0"
+ticket_id: "OMN-27139"
 title: "The job-log read lists the run's jobs when a run id returns 404"
-summary: "A gateway job-log read that gets a 404 on an id that is a run id of the repo lists that run's jobs and names their ids; a 404 on an id that is no run id keeps the old message."
-delivers: [AC1]
+summary: "Binds the state-reader guard follow-up: the job-log filler bounds the PR watcher state age by default, and the three state-reader systemd twins run only where the watcher serve unit is active. AC1 (the 404 fallback) is not claimed here."
+delivers: ["AC2", "AC3"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
 requirements:
-  - id: req-omn27139-job-log-run-id
-    statement: A job-log read that gets a 404 on an id that is a run id of the repo names the run's job ids.
+  - id: "req-omn27139-state-reader-bound"
+    statement: "The state-reader twins refuse a frozen PR watcher state and run only where the watcher serve unit is active."
     acceptance:
-      - id: AC1
-        statement: "AC1: a job-log read for a run id that answers 404 falls back to listing that run's jobs and returns their ids -- falsifier: the 404 fallback test added by omnimarket#7268 fails at the merge base"
+      - id: "AC2"
+        statement: "AC2: an overlay that omits max_state_age_seconds ends a pass over a 12 h old watcher state failed with one alarm row -- falsifier: uv run pytest tests/nodes/node_job_log_filler_effect/test_job_log_filler_state_age.py -q exits non-zero on the merge base"
+      - id: "AC3"
+        statement: "AC3: the job-log-filler, review-gate-context-probe and landing-join-j8 systemd units render ExecCondition on onex-pr-watcher-serve.service -- falsifier: uv run pytest tests/nodes/node_host_installer_registry_units/test_exec_condition_units.py -q exits non-zero on the merge base"
 evidence_requirements:
-  - kind: tests
-    description: The run-id 404 tests pass at the pushed head.
-    command: uv run --frozen pytest tests/nodes/node_github_repo_gateway_effect/test_job_log_run_id_404.py tests/nodes/node_github_repo_gateway_effect/test_job_log_fill_on_miss.py -q --no-cov -n 0 -p no:randomly
+  - kind: "tests"
+    description: "The state-age default and the ExecCondition render tests pass."
+    command: "uv run pytest tests/nodes/node_job_log_filler_effect/test_job_log_filler_state_age.py tests/nodes/node_host_installer_registry_units/test_exec_condition_units.py -q --no-cov"
 emergency_bypass:
   enabled: false
   justification: ""
   follow_up_ticket_id: ""
 dod_evidence:
-  - id: dod-omn27139-job-log-run-id-404
-    description: 'A gateway job-log read that gets a 404 on an id that is a run id of the repo fails with "this is a run id; its jobs are: <ids>" (run 46802802764 style input); a 404 on an id that is no run id keeps "job log not cached: HTTP 404". At the merge base the new test fails; with the change it passes. This scoped proof does not assert the live dev gateway.'
-    source: manual
-    binds_ac: [AC1]
+  - id: "dod-omn27139-state-reader-bound"
+    description: "The filler overlay defaults max_state_age_seconds to 3600 and the job-log-filler, review-gate-context-probe and landing-join-j8 systemd units render ExecCondition on the watcher serve unit; the new tests fail at the merge base and pass at the head."
+    source: "manual"
+    binds_ac: ["AC2", "AC3"]
     checks:
-      - check_type: test_passes
-        check_value: uv run --frozen pytest tests/nodes/node_github_repo_gateway_effect/test_job_log_run_id_404.py tests/nodes/node_github_repo_gateway_effect/test_job_log_fill_on_miss.py -q --no-cov -n 0 -p no:randomly
-        cwd: .
-  - id: dod-omn27139-run-id-step-tail
-    description: 'A job-log read for a run id whose run has exactly one failed job reads that job instead of refusing, and a named step with tail_bytes and no offset returns the last tail_bytes of the step (a 1 MB step followed by a service dump returns the step last 4096 bytes); a run id with two failed jobs still lists them. The tests fail at the merge base and pass with the change.'
-    source: manual
-    binds_ac: [AC1]
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_job_log_filler_effect/test_job_log_filler_state_age.py tests/nodes/node_host_installer_registry_units/test_exec_condition_units.py -q -n 0 --no-cov -p no:cacheprovider"
+        cwd: "."
+  - id: "dod-omn27139-integration-proof"
+    description: "The pushed head, run on a lab host, passes the state-age default and ExecCondition render tests. Hosted CI cannot reach the lab, so only the local Done gate runs this unbound check."
+    source: "manual"
+    execution_scope: "local_done_gate"
     checks:
-      - check_type: test_passes
-        check_value: uv run --frozen pytest tests/nodes/node_github_repo_gateway_effect/test_job_log_step_tail.py tests/nodes/node_github_repo_gateway_effect/test_job_log_run_id_404.py -q --no-cov -n 0 -p no:randomly
-        cwd: .
-  - id: dod-omn27139-integration-proof
-    description: On a lab host, at the pushed sha, the run-id 404 tests pass outside the lane's own tree. It binds no acceptance criterion.
-    source: manual
-    execution_scope: local_done_gate
+      - check_type: "command"
+        check_value: |-
+          uv run onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane q-5wjoblogfollow-1830c -- uv run --frozen pytest tests/nodes/node_job_log_filler_effect/test_job_log_filler_state_age.py tests/nodes/node_host_installer_registry_units/test_exec_condition_units.py -q --no-cov
+        cwd: "."
+  - id: "dod-omn27139-deploy-probe"
+    description: "Deploy probe: the overlay model at the checked-out commit defaults max_state_age_seconds to 3600, which the merge base does not."
+    source: "manual"
     checks:
-      - check_type: command
-        check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27139 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_github_repo_gateway_effect/test_job_log_run_id_404.py tests/nodes/node_github_repo_gateway_effect/test_job_log_fill_on_miss.py -q --no-cov -n 0 -p no:randomly
-        cwd: .
-  - id: dod-omn27139-run-id-resolves-locally
-    description: 'A job-log read whose id equals a ci.red_facts run id of the lane local watcher state reads the run single red job, or refuses naming the run red job ids from ci.detail, with no GitHub read and no miss-fill spent; a job id that is no run id is read as before. The new tests fail at the merge base and pass with the change.'
-    source: manual
-    binds_ac: [AC1]
-    checks:
-      - check_type: test_passes
-        check_value: uv run --frozen pytest tests/nodes/node_github_repo_gateway_effect/test_job_log_run_id_local_resolve.py tests/nodes/node_github_repo_gateway_effect/test_job_log_run_id_404.py -q --no-cov -n 0 -p no:randomly
-        cwd: .
-  - id: dod-omn27139-filler-state-age
-    description: 'A filler pass whose watcher state last_tick is older than the overlay key max_state_age_seconds ends failed naming the file and the age, the tick exits 1 and appends one alarms.jsonl row. It binds no acceptance criterion; the tests fail at the merge base and pass with the change.'
-    source: manual
-    execution_scope: local_done_gate
-    checks:
-      - check_type: command
-        check_value: uv run --frozen pytest tests/nodes/node_job_log_filler_effect/test_job_log_filler_state_age.py -q --no-cov -n 0 -p no:randomly
-        cwd: .
+      - check_type: "command"
+        check_value: |-
+          bash -o pipefail -c 'gh api "repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_job_log_filler_effect/models/model_job_log_filler.py?ref=$(git rev-parse HEAD)" --jq .content | base64 -d | grep -F "max_state_age_seconds: int | None = Field(default=3600" > /dev/null'
+        cwd: "."

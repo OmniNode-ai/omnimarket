@@ -90,7 +90,7 @@ class _Conn:
 
 def _reader(conn: _Conn, source: ModelWorkLedgerQuerySource = SOURCE) -> Any:
     reader = PostgresWorkLedgerQueryReader(source)
-    reader._conn = conn
+    reader._idle.append(conn)
     return reader
 
 
