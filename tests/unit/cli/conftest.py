@@ -68,3 +68,23 @@ def _hosted_run_without_a_hosted_bus(monkeypatch: pytest.MonkeyPatch) -> None:
 @pytest.fixture(autouse=True)
 def _operator_surface(operator_command_surface: None) -> None:
     """OMN-26706: the tests in this folder drive the operator commands (``onex setup``, ``onex models``)."""
+
+
+@pytest.fixture(autouse=True)
+def _cloud_runs_go_to_the_session_store(monkeypatch: pytest.MonkeyPatch) -> None:
+    """OMN-26622: ``onex cloud delegate`` and ``onex cloud receipt`` record the run locally.
+
+    The session fixture in tests/conftest.py already points the tenant identity at a tmp
+    store; the recorder resolves its store through the delegation evidence-db helper, so
+    that default is pointed at the same tmp store for the CLI tests only. Patching it for
+    the whole run would break the tests that assert the real default path (OMN-14015).
+    """
+    from omnimarket.local_deployment import tenant_identity
+    from omnimarket.nodes.node_delegate_skill_orchestrator.ports import (
+        evidence_db_resolution,
+    )
+
+    store = tenant_identity.default_evidence_db_path()
+    monkeypatch.setattr(
+        evidence_db_resolution, "default_evidence_db_path", lambda: store
+    )

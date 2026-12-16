@@ -64,8 +64,8 @@ protocol_dependencies:
     required: true
     implementations:
       - handler:
-          name: AdapterCloudRunProjection
-          module: omnimarket.nodes.node_cloud_run_local_record_effect.adapters.adapter_cloud_run_projection
+          name: LazyCloudRunProjection
+          module: omnimarket.nodes.node_cloud_run_local_record_effect.container.lazy_cloud_run_projection
 
 descriptor:
   node_archetype: effect

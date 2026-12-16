@@ -8,8 +8,8 @@ from omnibase_core.container import ModelONEXContainer
 from omnibase_core.utils.util_run_coro_sync import run_coro_sync
 
 from omnimarket.cloud.model_cloud_delegation import ModelCloudDelegationReceipt
-from omnimarket.nodes.node_cloud_run_local_record_effect.adapters.adapter_cloud_run_projection import (
-    AdapterCloudRunProjection,
+from omnimarket.nodes.node_cloud_run_local_record_effect.container.lazy_cloud_run_projection import (
+    LazyCloudRunProjection,
 )
 from omnimarket.nodes.node_cloud_run_local_record_effect.handlers.handler_cloud_run_local_record import (
     PROJECTION_PROTOCOL,
@@ -26,8 +26,7 @@ def build_handler(projection: object | None = None) -> HandlerCloudRunLocalRecor
     run_coro_sync(
         container.service_registry.register_instance(
             interface=PROJECTION_PROTOCOL,
-            instance=projection
-            or AdapterCloudRunProjection(HandlerProjectionDelegation),
+            instance=projection or LazyCloudRunProjection(HandlerProjectionDelegation),
         )
     )
     return HandlerCloudRunLocalRecord(container)

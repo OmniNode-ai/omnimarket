@@ -8,7 +8,7 @@ from collections.abc import Callable
 from typing import Any
 
 
-class AdapterCloudRunProjection:
+class LazyCloudRunProjection:
     """Builds the projection writer on first use, never before.
 
     The writer loads its projection contract when it is created, and a run already

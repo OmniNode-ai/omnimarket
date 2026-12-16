@@ -28,6 +28,7 @@ from typing import TYPE_CHECKING, Any
 import click
 
 from omnimarket.cloud.model_cloud_delegation import ModelCloudDelegationReceipt
+from omnimarket.events.delegation import ModelDelegationResult
 from omnimarket.events.topics import DELEGATION_COMPLETED_TOPIC_V1
 from omnimarket.local_deployment.tenant_identity import (
     ensure_install_identity_mirrored,
@@ -45,9 +46,6 @@ from omnimarket.nodes.node_cloud_run_local_record_effect.protocols.protocol_clou
 )
 from omnimarket.nodes.node_delegate_skill_orchestrator.ports.evidence_db_resolution import (
     resolve_local_delegation_evidence_db,
-)
-from omnimarket.nodes.node_delegation_orchestrator.models.model_delegation_result import (
-    ModelDelegationResult,
 )
 from omnimarket.projection.sqlite_database import SqliteDatabaseAdapter
 

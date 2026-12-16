@@ -1245,16 +1245,10 @@ def _session_local_deployment_identity(
     tmp_path_factory: pytest.TempPathFactory,
 ) -> Generator[Path, None, None]:
     from omnimarket.local_deployment import tenant_identity as _tenant_identity
-    from omnimarket.nodes.node_delegate_skill_orchestrator.ports import (
-        evidence_db_resolution as _evidence_db,
-    )
 
     store = tmp_path_factory.mktemp("local-install") / "delegation.sqlite"
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(_tenant_identity, "default_evidence_db_path", lambda: store)
-        # OMN-26622: onex cloud now writes its runs to the local store too; keep
-        # every such write in this tmp store, never the developer's real one.
-        patch.setattr(_evidence_db, "default_evidence_db_path", lambda: store)
         _tenant_identity.reset_local_tenant_identity_cache()
         _tenant_identity.mint_local_tenant_identity(db_path=store)
         _tenant_identity.reset_local_tenant_identity_cache()
