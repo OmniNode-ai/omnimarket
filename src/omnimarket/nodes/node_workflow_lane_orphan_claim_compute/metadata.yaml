@@ -1,0 +1,22 @@
+name: node_workflow_lane_orphan_claim_compute
+version: "0.1.0"
+description: "Workflow lane orphan CLAIM judge: closes the CLAIM of a lane a login lapse ended and requests its requeue"
+omnibase_core_compat: ">=0.47.31,<0.48.0"
+entry_points:
+  onex.nodes:
+    node_workflow_lane_orphan_claim_compute: "omnimarket.nodes.node_workflow_lane_orphan_claim_compute"
+capabilities:
+  standalone: true
+  full_runtime: false
+  requires_network: false
+  requires_repo: false
+  requires_secrets: false
+  requires_docker: false
+  side_effect_class: read_only
+dependencies: []
+authors: ["OmniNode Platform Team"]
+license: "MIT"
+tags: ["compute", "workflow-lane", "auth-lapse", "pure"]
+pack: "operator_tooling"
+display_name: "Workflow Lane Orphan Claim"
+node_role: "compute"

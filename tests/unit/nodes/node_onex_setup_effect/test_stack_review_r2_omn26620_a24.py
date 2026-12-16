@@ -342,8 +342,14 @@ async def _stop(backend: Backend, *, quit_docker: bool) -> str:
         await _open(pilot)
         await pilot.press("s")
         await settle(pilot)
-        await pilot.click("#stop-docker" if quit_docker else "#stop-yes")
+        target = "#stop-docker" if quit_docker else "#stop-yes"
+        # The stop window opens after the page has asked which containers run; a
+        # fixed pause clicks the page behind it on a loaded runner.
+        assert await until(pilot, lambda: bool(made.screen.query(target))), target
+        await pilot.click(target)
         await settle(pilot, 16)
+        # The page redraws its panels once the stop reply has come back.
+        assert await until(pilot, lambda: "Self-hosted stack" in panels(made))
         return _stack_panel(made)
 
 
