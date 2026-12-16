@@ -22,6 +22,13 @@ EXIT_NO_HOST = 75
 NO_HOST = "no-host"
 # The runner's words for a fault of the host it runs on (a tool or a login it needs is missing): no line can place until it is fixed.
 HOST_FAULT = "prerequisite-unavailable"
+# The same status and prefix carry the runner's refusals of a line's own brief; no retry and no other host fixes those.
+LINE_OWN_REFUSALS = (
+    "REMOTE-LANE-INPUT-MISSING",
+    "conflicting host prerequisites",
+    "Required host must name",
+    "Host-local inputs",
+)
 HELD_TICKET_DELAY_SECONDS = 1800
 RETRY_DELAY_SECONDS = 300
 REASON_CHARS = 400
@@ -149,7 +156,7 @@ def judge(
         return verdict("placed", "lane-already-live")
     if exit_code == EXIT_NO_HOST or f"exit={EXIT_NO_HOST}" in output:
         return verdict("release", NO_HOST, counted=False, stops_run=True)
-    if HOST_FAULT in output:
+    if HOST_FAULT in output and not any(m in output for m in LINE_OWN_REFUSALS):
         return verdict("release", reason, counted=False, stops_run=True)
     if attempts + 1 >= max_attempts:
         return verdict("refuse", f"attempts={attempts + 1}: {reason}")
