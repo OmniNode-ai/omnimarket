@@ -80,10 +80,12 @@ def test_one_pass_reads_the_shared_facts_file_once(
     reads: list[str] = []
     original = Path.read_text
 
-    def counting(self: Path, *args: object, **kwargs: object) -> str:
+    def counting(
+        self: Path, encoding: str | None = None, errors: str | None = None
+    ) -> str:
         if self == facts_path:
             reads.append(str(self))
-        return original(self, *args, **kwargs)  # type: ignore[arg-type]
+        return original(self, encoding=encoding, errors=errors)
 
     monkeypatch.setattr(Path, "read_text", counting)
     code, line = run_once(
