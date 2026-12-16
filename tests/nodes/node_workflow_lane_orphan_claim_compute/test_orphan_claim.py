@@ -354,3 +354,24 @@ def test_partial_open_claims_only_terminalize_open_lanes() -> None:
     assert len(result.requeues) == 1
     assert "lane=lane-open" in result.terminal_rows[0]
     assert result.requeues[0].lane == "lane-open"
+
+
+# ── the node entry point is the handler and judges the same request alike ─
+
+
+def test_node_entry_point_judges_like_the_handler() -> None:
+    from omnimarket.nodes.node_workflow_lane_orphan_claim_compute.node import (
+        NodeWorkflowLaneOrphanClaimCompute,
+    )
+
+    request = _make_request(
+        agents=(
+            _agent(label="agent-1", lane="lane-1", claim_time="2026-12-14T18:31:00Z"),
+        ),
+        ledger_lines=(_claim_line(lane="lane-1", claim_time="2026-12-14T18:31:00Z"),),
+    )
+    node = NodeWorkflowLaneOrphanClaimCompute()
+    assert isinstance(node, HandlerWorkflowLaneOrphanClaim)
+    result = node.handle(request)
+    assert result == _handle(request)
+    assert len(result.terminal_rows) == 1
