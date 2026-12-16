@@ -47,6 +47,8 @@ from ..models import (
 OVERLAY_FILENAME = "automation_liveness_overlay.yaml"
 #: The settings store's overlay id of the declared entries; a setting of it is added by the setting-set node.
 OVERLAY_ID = "automation_liveness"
+#: The settings store's overlay id of the sources declaration; set whole, or by its ``sources`` list, by the same node.
+SOURCES_OVERLAY_ID = "automation_liveness_sources"
 SOURCES_FILENAME = "automation_liveness_sources.yaml"
 _MAX_FILE_BYTES = 1_000_000
 _COMMAND = "onex-automation-liveness-check"
@@ -56,16 +58,21 @@ class HandlerAutomationLivenessOverlayCheckRun:
     """Check the private overlay against the installers of the registry clones.
 
     The overlay file only bootstraps (RULING 2026-12-10T12:18:31Z): the entries the settings store holds under
-    ``OVERLAY_ID`` are declared entries too, and a store entry replaces the file's entry of the same process id. With no
-    store, or a store that holds no record of the overlay, the file alone is in force.
+    ``OVERLAY_ID`` are declared entries too, and a store entry replaces the file's entry of the same process id. The sources
+    declaration the store holds under ``SOURCES_OVERLAY_ID`` is the declaration, and the file's is not read beside it: a line
+    for a deleted installer has to be able to leave, and a merge could only add. With no store, or a store that holds no
+    record of an overlay, that overlay's file alone is in force.
     """
 
     def __init__(self, store: ProtocolOverlayStore | None = None) -> None:
         self._store = store
+        self._documents: dict[str, object | None] | None = None
 
     def handle(
         self, request: ModelAutomationLivenessOverlayCheckRunRequest
     ) -> ModelAutomationLivenessOverlayCheckRunResult:
+        # Each check reads the store afresh: a document read for an earlier check is never reused.
+        self._documents = None
         internal = request.internal_root
         overlay_path = request.overlay or self.find_private_file(
             internal, OVERLAY_FILENAME
@@ -79,7 +86,7 @@ class HandlerAutomationLivenessOverlayCheckRun:
                     exit_code=2,
                     stderr_lines=(f"{_COMMAND}: {required} is missing",),
                 )
-        sources_text = self._read_text(sources_path)
+        sources_text = self._stored_sources(self._read_text(sources_path))
         repositories = self._declared_repositories(sources_text)
         private_repository = request.private_repository or internal.resolve().name
 
@@ -127,19 +134,7 @@ class HandlerAutomationLivenessOverlayCheckRun:
 
     def _with_store_entries(self, overlay_text: str) -> str:
         """The overlay text with the store's declared entries merged in; the text itself when there are none."""
-        if self._store is None:
-            return overlay_text
-        store = self._store
-
-        async def read() -> object:
-            return await StoreOverlayReader(store).read_document(OVERLAY_ID)
-
-        try:
-            # A fresh loop on its own thread: the caller may already be inside a running loop.
-            with ThreadPoolExecutor(max_workers=1) as pool:
-                document = pool.submit(asyncio.run, read()).result()
-        except OverlayAbsentFromStoreError:
-            return overlay_text
+        document = self._stored_document(OVERLAY_ID)
         stored = document.get("processes") if isinstance(document, dict) else None
         if not isinstance(stored, list) or not stored:
             return overlay_text
@@ -162,6 +157,49 @@ class HandlerAutomationLivenessOverlayCheckRun:
         return yaml.safe_dump(
             {**loaded, "processes": [*kept, *stored]}, sort_keys=False
         )
+
+    def _stored_sources(self, sources_text: str) -> str:
+        """The sources declaration the store holds; the file's text when it holds none.
+
+        The stored document is handed on as it is, so one the declaration model refuses is a finding of the check.
+        """
+        document = self._stored_document(SOURCES_OVERLAY_ID)
+        if document is None:
+            return sources_text
+        return yaml.safe_dump(document, sort_keys=False)
+
+    def _stored_document(self, overlay_id: str) -> object | None:
+        """The store's document of ``overlay_id``, or None with no store or no record of it; any other failure raises.
+
+        Both documents are read in one event loop, on the first call of a check (OMN-27155): the Valkey store's client binds
+        its connections to the loop that first uses it, so a second ``asyncio.run`` reading the sources declaration with the
+        same store failed with "attached to a different loop" on every run that reached the store.
+        """
+        if self._store is None:
+            return None
+        if self._documents is None:
+            self._documents = self._read_stored_documents(
+                self._store, (OVERLAY_ID, SOURCES_OVERLAY_ID)
+            )
+        return self._documents[overlay_id]
+
+    @staticmethod
+    def _read_stored_documents(
+        store: ProtocolOverlayStore, overlay_ids: tuple[str, ...]
+    ) -> dict[str, object | None]:
+        async def read() -> dict[str, object | None]:
+            reader = StoreOverlayReader(store)
+            found: dict[str, object | None] = {}
+            for overlay_id in overlay_ids:
+                try:
+                    found[overlay_id] = await reader.read_document(overlay_id)
+                except OverlayAbsentFromStoreError:
+                    found[overlay_id] = None
+            return found
+
+        # A fresh loop on its own thread: the caller may already be inside a running loop.
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            return pool.submit(asyncio.run, read()).result()
 
     @staticmethod
     def find_private_file(root: Path, filename: str) -> Path:

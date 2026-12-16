@@ -58,6 +58,18 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/unit/nodes/node_work_ledger_query_effect/test_rows_read_row_bound.py -q --no-cov -k ledger_read_over_bound_refused"
         cwd: "."
+  - id: "dod-omn27462-pr-point-query"
+    description: >-
+      A handoff or the freeze gate reads one pull request's newest rows by a pr subject of the latest-state
+      table (one keyed read), not by scanning a window of rows; the
+      reader is asked for exactly that subject in the store query, the same narrowing AC2 names for a lane.
+    source: "manual"
+    execution_scope: "hosted_and_local"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/nodes/node_work_ledger_query_effect/test_latest_state_pr_subject.py -q --no-cov -k ledger_pr_point_query"
+        cwd: "."
   - id: "dod-omn27462-integration-proof"
     description: >-
       On a lab host, at the pushed sha, the work ledger query node tests run (hosted CI holds no lab bus, so only the
@@ -68,4 +80,15 @@ dod_evidence:
     checks:
       - check_type: "command"
         check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-27462 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_work_ledger_query_effect -q --no-cov"
+        cwd: "."
+  - id: "dod-omn27462-reader-concurrency-bounded"
+    description: >-
+      One slow window scan does not delay a concurrent point read: the contract declares a bounded number of requests
+      in flight, the reader holds one connection per request in flight, and a request over the bound is refused with
+      the named reason reader_concurrency_exceeded. It binds no acceptance criterion (AC4 is read on the lab).
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/nodes/node_work_ledger_query_effect/test_reader_concurrency.py -q --no-cov"
         cwd: "."

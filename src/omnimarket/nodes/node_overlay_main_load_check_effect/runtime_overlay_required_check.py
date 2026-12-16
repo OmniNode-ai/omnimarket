@@ -29,6 +29,7 @@ from __future__ import annotations
 import argparse
 import io
 import os
+import re
 import subprocess
 import sys
 import tarfile
@@ -191,8 +192,10 @@ def _sibling_clone_url(repo: Path) -> str | None:
     return None
 
 
-def _fetch_overlays_clone(repo: Path, args: argparse.Namespace, into: Path) -> Path:
-    """Shallow-fetch the overlay repo default branch into ``into``; raises ``ValueError`` naming the URL and the error."""
+def _fetch_overlays_clone(
+    repo: Path, args: argparse.Namespace, into: Path
+) -> tuple[Path, str]:
+    """Shallow-fetch the overlay repo default branch into ``into``; returns the clone and the URL; raises ``ValueError`` naming the URL and the error."""
     url = args.overlays_url or _sibling_clone_url(repo)
     if not url:
         raise ValueError(
@@ -205,7 +208,12 @@ def _fetch_overlays_clone(repo: Path, args: argparse.Namespace, into: Path) -> P
         raise ValueError(
             f"shallow fetch (depth 1) of {url} failed: {done.stderr.decode().strip()}"
         )
-    return target
+    return target, url
+
+
+def _redact(url: str) -> str:
+    """The URL without any ``user:password@`` part, so the hook output never carries a credential."""
+    return re.sub(r"(?<=://)[^/@]*@", "", url)
 
 
 def _pre_push(args: argparse.Namespace) -> int:
@@ -226,20 +234,25 @@ def _pre_push(args: argparse.Namespace) -> int:
         return 0
     named = Path(args.overlays_clone) if args.overlays_clone else None
     if named is not None and (named / ".git").exists():
-        return _judge_pre_push(args, repo, nodes, named)
+        return _judge_pre_push(args, repo, nodes, needing, named)
     with tempfile.TemporaryDirectory() as fetched:
         try:
-            clone = _fetch_overlays_clone(repo, args, Path(fetched))
+            clone, url = _fetch_overlays_clone(repo, args, Path(fetched))
         except ValueError as exc:
             sys.stderr.write(
                 f"INDETERMINATE: no overlay-repo clone at {named}; fetching one failed: {exc}\n"
             )
             return 3
-        return _judge_pre_push(args, repo, nodes, clone)
+        sys.stdout.write(f"overlay-pair-pre-push: fetched {_redact(url)} (depth 1)\n")
+        return _judge_pre_push(args, repo, nodes, needing, clone)
 
 
 def _judge_pre_push(
-    args: argparse.Namespace, repo: Path, nodes: tuple[str, ...], clone: Path
+    args: argparse.Namespace,
+    repo: Path,
+    nodes: tuple[str, ...],
+    needing: tuple[str, ...],
+    clone: Path,
 ) -> int:
     ref = args.overlays_ref or _overlays_default_ref(clone)
     archive = _git_out(clone, "archive", "--format=tar", ref, DOCUMENTS_DIR)
@@ -248,6 +261,10 @@ def _judge_pre_push(
             f"INDETERMINATE: git archive {ref} {DOCUMENTS_DIR} failed: {archive.stderr.decode().strip()}\n"
         )
         return 3
+    pair_sha = _git_out(clone, "rev-parse", ref).stdout.decode().strip()[:12]
+    sys.stdout.write(
+        f"overlay-pair-pre-push: judged {', '.join(needing)} against {ref}@{pair_sha}\n"
+    )
     head = _git_out(repo, "rev-parse", "HEAD").stdout.decode().strip()
     raw_pr = os.environ.get(PAIR_PR_ENV, "")
     if raw_pr and not raw_pr.isdigit():

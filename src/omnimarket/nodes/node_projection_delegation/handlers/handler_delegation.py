@@ -32,6 +32,9 @@ from omnimarket.handlers.handler_projection_derived_write import (
     HandlerProjectionDerivedWrite,
 )
 from omnimarket.handlers.projection_dlq_source import route_malformed_with_source
+from omnimarket.models.boundary_failure_terminal import (
+    acknowledge_boundary_failure_terminal,
+)
 from omnimarket.models.delegation.quality_bar_evidence import (
     extract_quality_bar_evidence,
 )
@@ -116,6 +119,7 @@ from omnimarket.nodes.node_projection_delegation.models.model_attempt_reduction 
 )
 from omnimarket.nodes.node_projection_delegation.models.model_terminal_precedence import (
     apply_terminal_precedence,
+    canonical_terminal_data_source,
     fold_terminal_ownership,
     rung_verdict_fill,
 )
@@ -127,7 +131,6 @@ from omnimarket.projection.envelope import (
     envelope_data_source,
     envelope_event_timestamp,
     envelope_tenant_identity,
-    is_boundary_failure_terminal,
     strip_runner_injected_keys,
 )
 from omnimarket.projection.models import ProjectionTableConfig
@@ -1707,18 +1710,15 @@ class DelegationProjectionRunner(CoalescingProjectionBase):
         meta: MessageMeta,
         *,
         canonical_counterfactual: ModelPremiumCounterfactual | None = None,
+        data_source: str | None = None,
     ) -> bool:
         """Async port of ``HandlerProjectionDelegation.project()`` (OMN-15905).
 
         Shared by the compat task-delegated path and the canonical
-        delegation-completed/failed terminal path -- both build the same typed
+        delegation-completed/failed terminal path: both build the same typed
         ``ModelProjectionTaskDelegatedEvent`` and must reach the SAME parity on
-        tenant stamping, measured-cost re-pricing, evidence preservation, and
-        budget-state materialization the sync ``project()`` already proves
-        correct. Porting logic into this single shared method (rather than
-        duplicating it per caller) is what keeps the two call sites from
-        re-diverging the way ``DelegationProjectionRunner`` diverged from
-        ``HandlerProjectionDelegation`` in the first place (plan §4.1).
+        tenant stamping, cost re-pricing, evidence preservation and budget state
+        (plan §4.1). ``data_source`` is the label the terminal's provenance owes (OMN-23175).
         """
         measurement = _measure_actual_cost(event)
         row: dict[str, object] = {
@@ -1810,6 +1810,7 @@ class DelegationProjectionRunner(CoalescingProjectionBase):
             row["premium_counterfactual"] = canonical_counterfactual.model_dump(
                 mode="json"
             )
+        row.update({"data_source": data_source} if data_source else {})
         await self._write_delegation_row(
             row, meta, insert_only_columns=tenant_insert_only
         )
@@ -1856,6 +1857,7 @@ class DelegationProjectionRunner(CoalescingProjectionBase):
                     data, counterfactual_builder=build_premium_counterfactual
                 )
             ),
+            data_source=canonical_terminal_data_source(data),
         )
 
     async def _project_task_delegated(
@@ -1895,16 +1897,12 @@ class DelegationProjectionRunner(CoalescingProjectionBase):
     async def _project_delegate_skill_terminal(
         self, data: dict[str, Any], meta: MessageMeta
     ) -> bool:
-        if is_boundary_failure_terminal(data):
+        if acknowledge_boundary_failure_terminal(
+            data, node="node_projection_delegation", fallback_id=meta.fallback_id
+        ):
             # OMN-18389: the runtime's answer to a command it refused before any
             # handler ran. It is not a delegation (no task_type, no tenant), so
             # it is neither projected nor malformed; the offset advances.
-            logger.info(
-                "OMN-18389: skipping boundary failure terminal "
-                "(correlation_id=%s, failure_code=%s): not a delegation terminal",
-                data.get("correlation_id", meta.fallback_id),
-                data.get("failure_code"),
-            )
             return True
         try:
             terminal = ModelDelegateSkillTerminalProjection.from_payload(data)

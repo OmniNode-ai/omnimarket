@@ -127,8 +127,8 @@ KNOWN_PROJECTION_TABLES: frozenset[str] = frozenset(
 #: snapshot; the state topic's exposure does not list it and never carries it.
 _CREDENTIAL_STATE_COLUMNS = (
     "api_key_ref, tenant_id, name, provider, created_at, revoked_at, "
-    "fingerprint, set_at, expires_at, bound_host, workspace_id, models, version, "
-    "last_used_at"
+    "fingerprint, set_at, expires_at, bound_host, workspace_id, key_slot, "
+    "member_id, winner_revision, models, version, last_used_at"
 )
 
 
@@ -185,6 +185,16 @@ def _terminal_secret_refs(data: dict[str, Any]) -> list[str]:
 
 def _optional_text(value: object) -> str | None:
     return None if value is None else str(value)
+
+
+def _optional_revision(value: object) -> int | None:
+    """OMN-26992 AC16: a writer revision is a positive integer or absent."""
+    if value is None or isinstance(value, bool):
+        return None
+    revision = int(str(value))
+    if revision < 1:
+        raise ValueError("credential winner_revision must be a positive integer")
+    return revision
 
 
 def _optional_timestamp(value: object) -> datetime | None:
@@ -514,9 +524,10 @@ class HandlerTenantCredentialsProjectionRunner(BaseProjectionRunner):
             INSERT INTO {self._table_credentials} (
               api_key_ref, tenant_id, name, provider, created_at, revoked_at,
               fingerprint, set_at, expires_at, bound_host, workspace_id, models,
-              version
+              version, key_slot, member_id, winner_revision
             ) VALUES (
-              $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::JSONB, $13
+              $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::JSONB, $13,
+              $14, $15, $16
             )
             ON CONFLICT (api_key_ref) DO UPDATE SET
               tenant_id = EXCLUDED.tenant_id,
@@ -531,7 +542,10 @@ class HandlerTenantCredentialsProjectionRunner(BaseProjectionRunner):
               bound_host = EXCLUDED.bound_host,
               workspace_id = EXCLUDED.workspace_id,
               models = EXCLUDED.models,
-              version = EXCLUDED.version
+              version = EXCLUDED.version,
+              key_slot = EXCLUDED.key_slot,
+              member_id = EXCLUDED.member_id,
+              winner_revision = EXCLUDED.winner_revision
             WHERE {self._table_credentials}.version <= EXCLUDED.version
             """,
             str(api_key_ref),
@@ -547,6 +561,10 @@ class HandlerTenantCredentialsProjectionRunner(BaseProjectionRunner):
             _optional_text(row.get("workspace_id")),
             None if row.get("models") is None else json.dumps(row["models"]),
             version,
+            # OMN-26992 AC16: a rebuilt registry keeps each key's slot revision.
+            _optional_text(row.get("key_slot")),
+            _optional_text(row.get("member_id")),
+            _optional_revision(row.get("winner_revision")),
             tenant=str(tenant_id),
         )
         return True
@@ -689,9 +707,10 @@ class HandlerTenantCredentialsProjectionRunner(BaseProjectionRunner):
             f"""
             INSERT INTO {self._table_credentials} (
               api_key_ref, tenant_id, name, provider, created_at,
-              fingerprint, set_at, expires_at, bound_host, workspace_id
+              fingerprint, set_at, expires_at, bound_host, workspace_id,
+              key_slot, member_id, winner_revision
             ) VALUES (
-              $1, $2, $3, $4, NOW(), $5, $6, $7, $8, $9
+              $1, $2, $3, $4, NOW(), $5, $6, $7, $8, $9, $10, $11, $12
             )
             ON CONFLICT (api_key_ref) DO UPDATE SET
               tenant_id = EXCLUDED.tenant_id,
@@ -702,6 +721,9 @@ class HandlerTenantCredentialsProjectionRunner(BaseProjectionRunner):
               expires_at = COALESCE(EXCLUDED.expires_at, {self._table_credentials}.expires_at),
               bound_host = COALESCE(EXCLUDED.bound_host, {self._table_credentials}.bound_host),
               workspace_id = COALESCE(EXCLUDED.workspace_id, {self._table_credentials}.workspace_id),
+              key_slot = COALESCE(EXCLUDED.key_slot, {self._table_credentials}.key_slot),
+              member_id = COALESCE(EXCLUDED.member_id, {self._table_credentials}.member_id),
+              winner_revision = COALESCE(EXCLUDED.winner_revision, {self._table_credentials}.winner_revision),
               version = {self._table_credentials}.version + 1
             RETURNING {_CREDENTIAL_STATE_COLUMNS}
             """,
@@ -719,6 +741,10 @@ class HandlerTenantCredentialsProjectionRunner(BaseProjectionRunner):
             _optional_text(data.get("bound_host")),
             # OMN-20967: the Anthropic workspace the key belongs to.
             _optional_text(data.get("workspace_id")),
+            # OMN-26992 AC16: the key slot and the writer's revision for it.
+            _optional_text(data.get("key_slot")),
+            _optional_text(data.get("member_id")),
+            _optional_revision(data.get("winner_revision")),
             # OMN-15919: bind app.tenant_id to the tenant this statement
             # actually names. The adapter previously derived the GUC on its
             # own from resolve_read_tenant(None) -- a second resolver that

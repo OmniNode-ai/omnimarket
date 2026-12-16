@@ -6,7 +6,7 @@ Defines the narrow read surface the gateway's read functions depend on and a
 real implementation that REUSES the existing typed GitHub transport — never a
 subprocess ``gh`` shell-out:
 
-* repo-scoped reads (``fetch_open_prs`` / ``fetch_branch_protection``) delegate
+* repo-scoped reads (``fetch_open_pr_summaries`` / ``fetch_branch_protection``) delegate
   verbatim to :class:`GitHubHttpTransport`;
 * PR-scoped reads use the module-level :func:`omnimarket.github_api.graphql`
   helper with a single-PR query, normalized to the same stable shapes
@@ -100,6 +100,11 @@ class GitHubReadTransportProtocol(Protocol):
 
     def fetch_open_prs(self, repo: str) -> list[dict[str, Any]]:
         """Return open PRs for ``repo`` (org/name)."""
+        ...
+
+    def fetch_open_pr_summaries(self, repo: str) -> list[dict[str, Any]]:
+        """Return number, title, isDraft, mergeStateStatus, reviewDecision and
+        headRefName of every open PR for ``repo`` (org/name), with no nested data."""
         ...
 
     def fetch_branch_protection(self, repo: str) -> int | None:
@@ -225,6 +230,12 @@ class RealGitHubReadTransport(GitHubReadTransportProtocol):
     def fetch_open_prs(self, repo: str) -> list[dict[str, Any]]:
         try:
             return self._client.fetch_open_prs(repo)
+        except GitHubApiError as exc:
+            raise GitHubTransportError(f"GitHub request failed: {exc}") from exc
+
+    def fetch_open_pr_summaries(self, repo: str) -> list[dict[str, Any]]:
+        try:
+            return self._client.fetch_open_pr_summaries(repo)
         except GitHubApiError as exc:
             raise GitHubTransportError(f"GitHub request failed: {exc}") from exc
 

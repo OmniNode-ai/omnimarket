@@ -5225,7 +5225,7 @@
       "partitioning": [],
       "producer": "node_projection_delegation",
       "readers": [
-        "node_baseline_capture",
+        "node_baseline_probe_capture",
         "node_c30_claude_code_plugin_probe_effect",
         "node_database_sweep",
         "node_delegate_skill_orchestrator",
@@ -7843,6 +7843,7 @@
       "partitioning": [],
       "producer": "node_projection_work_ledger",
       "readers": [
+        "node_work_ledger_copy_effect",
         "service:omnimarket_projection_migration_runner"
       ],
       "target_schema": "omninode_internal",
@@ -9200,6 +9201,7 @@
       "readers": [
         "node_automation_liveness_overlay_check_effect",
         "node_branch_deploy_command_effect",
+        "node_branch_deploy_orchestrator",
         "node_claude_token_pool_effect",
         "node_delegation_check_probe_effect",
         "node_delegation_check_regression_effect",
@@ -9212,6 +9214,7 @@
         "node_floor_projection_read_effect",
         "node_floor_simple_effect",
         "node_gateway_batch_ingest_effect",
+        "node_gateway_batch_pull_effect",
         "node_gateway_command_door_effect",
         "node_gateway_workflow_terminal_effect",
         "node_goal_scope_admission_compute",
@@ -9223,8 +9226,10 @@
         "node_host_observability_install_effect",
         "node_host_table_keys_ingest_effect",
         "node_host_table_keys_read_effect",
+        "node_item_owner_dispatch_effect",
         "node_lab_disk_watermark_effect",
         "node_lab_fill_effect",
+        "node_lab_fill_temporal_effect",
         "node_overlay_assertion_stale_compute",
         "node_overlay_drift_effect",
         "node_overlay_main_load_check_effect",
@@ -9235,6 +9240,7 @@
         "node_pr_landing_snapshot_effect",
         "node_pr_landing_tick_orchestrator",
         "node_prove_running_workflow",
+        "node_queue_status_readings_effect",
         "node_remote_lane_start_orchestrator",
         "node_settings_store_acl_apply_effect",
         "node_settings_store_provision_effect",
@@ -9947,6 +9953,7 @@
         "node_factory_floor_publish_effect",
         "node_floor_fill_alarm_effect",
         "node_github_webhook_ingress_effect",
+        "node_lab_fill_temporal_effect",
         "node_lab_job_check_effect",
         "node_legacy_worktree_audit_effect",
         "node_linear_triage",
@@ -9959,6 +9966,7 @@
         "node_pr_state_emit_effect",
         "node_pr_state_read_effect",
         "node_reading_writer_effect",
+        "node_remote_lane_prepare_compute",
         "node_wip_admission_compute"
       ],
       "target_schema": "omninode_internal",
@@ -11267,7 +11275,7 @@
       "partitioning": [],
       "producer": "node_projection_session_outcome",
       "readers": [
-        "node_baseline_capture",
+        "node_baseline_probe_capture",
         "node_projection_baselines",
         "node_projection_delegation",
         "node_projection_live_events",
@@ -12334,6 +12342,7 @@
       "partitioning": [],
       "producer": "node_projection_work_ledger",
       "readers": [
+        "node_work_ledger_copy_effect",
         "node_work_ledger_query_effect"
       ],
       "target_schema": "omninode_internal",
@@ -12430,6 +12439,7 @@
         "node_projection_freshness_alert_effect",
         "node_session_context_sources_effect",
         "node_work_ledger_append_effect",
+        "node_work_ledger_copy_effect",
         "node_work_ledger_emit_effect",
         "node_work_ledger_graph_query_effect",
         "node_work_ledger_query_effect",
@@ -12488,7 +12498,9 @@
       "owner_declaration": "node_projection_work_ledger",
       "partitioning": [],
       "producer": "node_projection_work_ledger",
-      "readers": [],
+      "readers": [
+        "node_work_ledger_copy_effect"
+      ],
       "target_schema": "omninode_internal",
       "writers": [
         "node_projection_work_ledger"
@@ -12546,6 +12558,7 @@
       "producer": "node_projection_work_ledger",
       "readers": [
         "node_pr_landing_orchestrator",
+        "node_work_ledger_copy_effect",
         "node_work_ledger_query_effect",
         "node_work_ledger_reducer_compute"
       ],

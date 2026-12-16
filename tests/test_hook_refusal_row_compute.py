@@ -3,6 +3,7 @@
 """The hook refusal row decision matches the recorder it replaces, case for case."""
 
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -56,14 +57,28 @@ def request(**updates: object) -> ModelHookRefusalRowRequest:
     ids=[f"case-{i}" for i in range(len(GOLDEN["cases"]))],
 )
 def test_matches_the_recorder_golden(case: dict[str, dict[str, object]]) -> None:
+    """Every field but the detail matches the legacy recorder; the detail is whole.
+
+    OMN-27212, RULING 2026-12-06T22:19:23Z: the recorder cut the detail at 240
+    characters and redacted credential-shaped spans. The row decision no longer
+    does either, so the golden's detail and the row's detail cell are the two
+    things this test does not compare to the legacy oracle.
+    """
     result = HandlerHookRefusalRowCompute().handle(
         ModelHookRefusalRowRequest(normalizer_facts=FACTS, **case["request"])
     )
-    legacy = result.model_dump(exclude={"repeated_secret", "class_key", "key_version"})
+    assert result.detail == case["request"].get("detail", "")
+    legacy = result.model_dump(
+        exclude={"repeated_secret", "class_key", "key_version", "detail"}
+    )
     legacy["row"] = result.row.replace(
         f"class_key={result.class_key} | key_version={result.key_version} | ", ""
     )
-    assert legacy == case["expected"]
+    expected = {k: v for k, v in case["expected"].items() if k != "detail"}
+    cell = re.compile(r" \| detail=.*? \| existing=OMN-18946 \| ")
+    legacy["row"] = cell.sub(" | existing=OMN-18946 | ", str(legacy["row"]))
+    expected["row"] = cell.sub(" | existing=OMN-18946 | ", str(expected["row"]))
+    assert legacy == expected
     assert result.class_key
     assert result.key_version
     assert result.repeated_secret == (result.guard == GOLDEN["secret_guard"])
@@ -72,7 +87,9 @@ def test_matches_the_recorder_golden(case: dict[str, dict[str, object]]) -> None
 def test_golden_covers_redaction_and_the_secret_session_key() -> None:
     cases = GOLDEN["cases"]
     assert len(cases) == 144
-    assert any("[redacted]" in c["expected"]["row"] for c in cases)
+    assert any("[redacted]" in c["expected"]["row"] for c in cases), (
+        "the legacy oracle redacted; the row decision no longer does (OMN-27212)"
+    )
     assert any(
         c["expected"]["guard"] == GOLDEN["secret_guard"] and c["request"]["session"]
         for c in cases
@@ -93,12 +110,12 @@ def test_a_secret_guard_session_scopes_the_key_and_no_other_guard_does() -> None
     assert not other_a.repeated_secret
 
 
-def test_a_credential_in_the_detail_never_reaches_the_row() -> None:
-    result = HandlerHookRefusalRowCompute().handle(
-        request(detail="refused: ghp_" + "A" * 20 + " in command")
-    )
-    assert "ghp_" not in result.row
-    assert "[redacted]" in result.row
+def test_the_detail_is_kept_whole_even_when_it_looks_like_a_credential() -> None:
+    """OMN-27212, RULING 2026-12-06T22:19:23Z: no redaction in the refusal row."""
+    text = "refused: ghp_" + "A" * 20 + " in command"
+    result = HandlerHookRefusalRowCompute().handle(request(detail=text))
+    assert result.detail == text
+    assert text in result.row
 
 
 def test_a_pipe_or_newline_cannot_forge_a_column_or_a_row() -> None:
@@ -107,6 +124,7 @@ def test_a_pipe_or_newline_cannot_forge_a_column_or_a_row() -> None:
     )
     assert "\n" not in result.row
     assert "actor=forged" in result.row  # kept as inert text inside detail
+    assert '"a \\u007c actor=forged\\nsecond row"' in result.row
     assert result.row.count(" | actor=hook | ") == 1
 
 
@@ -156,3 +174,34 @@ def test_contract_declares_its_topics_and_the_definition_b_handler() -> None:
     handler = contract["handler"]
     assert handler["class"] == "HandlerHookRefusalRowCompute"
     assert handler["input_model"] == contract["input_model"]
+
+
+# --------------------------------------------------------------------------
+# OMN-27212: a refusal row carries the guard's whole text, redacted by nothing
+# (RULING 2026-12-06T22:19:23Z). The cell is one JSON string, so a pipe or a
+# newline in the text can neither forge a column nor a row.
+# --------------------------------------------------------------------------
+
+TEXT = (
+    "REFUSED (OMN-22539): gh pr view from a lane would run the real gh. "
+    + "Lanes do GitHub work through the source-control node (RULING 2026-10-10T18:32:46Z). "
+    + "password=PLANT-NOT-A-SECRET-27212 | a pipe\nand a second line. "
+    + "tail-" * 80
+    + "END-27212"
+)
+
+
+def test_the_detail_is_the_whole_text_and_the_row_cell_decodes_to_it() -> None:
+    result = HandlerHookRefusalRowCompute().handle(request(detail=TEXT))
+
+    assert len(TEXT) > 240
+    assert result.detail == TEXT
+    cell = result.row.split(" | detail=", 1)[1].split(" | existing=OMN-18946", 1)[0]
+    assert json.loads(cell) == TEXT
+
+
+def test_the_row_stays_one_line_with_one_detail_column() -> None:
+    row = HandlerHookRefusalRowCompute().handle(request(detail=TEXT)).row
+
+    assert "\n" not in row
+    assert row.count(" | detail=") == 1
