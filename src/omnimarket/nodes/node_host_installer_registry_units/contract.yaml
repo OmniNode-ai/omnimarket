@@ -112,6 +112,7 @@ command_line:
     marketplace_root: ONEX_MARKETPLACE_ROOT
     ledger_path: ONEX_LEDGER_PATH
     source_root: ONEX_PLUGIN_ROOT
+    watcher_serve_host: ONEX_PR_WATCHER_SERVE_HOST
   defaults: {}
 # The registry_module_tick units this node renders. Placeholders in `environment` values: {home}, {registry_root},
 # {workspace_config_root}, {plans_path}, {marketplace_root} (request inputs, refused when named and not given), and
@@ -3310,6 +3311,21 @@ units:
       ONEX_WORKSPACE_CONFIG_ROOT: "{workspace_config_root}"
     evidence_file: .local/state/omni/job-log-filler/last-run.json
     state_directory: .onex_state/job-log-filler
+  # The state-sync twin of the serve host's own watcher write: on every pool host that does not run the watcher, a 60 s
+  # timer copies the watcher state file to the first path the reader twins above read (rsync -a --update from the serve host
+  # named by watcher_serve_host). The host drift check fails a non-serve host that lacks this unit or whose first-path file is
+  # older than 180 s. No ExecCondition: the unit runs where the watcher does not.
+  pr-watcher-state-sync:
+    platform: systemd
+    kind: watcher_state_sync
+    label: onex-pr-watcher-state-sync
+    schedule:
+      start_interval: 60
+      run_timeout_s: 50
+      description: every 60 s and at load
+    rsync_args: ["-a", "--update"]
+    state_path: .claude_scratch/pr-watcher/state.json
+    state_directory: .onex_state/pr-watcher-state-sync
   review-gate-context-probe-systemd:
     platform: systemd
     exec_condition_active_unit: onex-pr-watcher-serve.service
