@@ -7,6 +7,7 @@ summary: >-
   The omnimarket slice found while measuring hook capture on the lab: the lab alarm's fix-cause STATUS row carried a
   hook capture queue count frozen in node_lab_alarm's contract, and now reads the live journal depth. The hook-preflight
   detach itself is a change in another repository and is not delivered here.
+delivers: [AC3]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
