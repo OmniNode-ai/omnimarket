@@ -125,6 +125,7 @@
   "tests/ci/test_gh_shim_coverage_table_omn20914.py": 3.63,
   "tests/ci/test_github_nodes_placement_any_omn21423.py": 0.17,
   "tests/ci/test_governance_readiness.py": 0.16,
+  "tests/ci/test_handler_di_baseline_paths_omn27213.py": 9.7,
   "tests/ci/test_handwritten_event_payload_check.py": 4.74,
   "tests/ci/test_hardcoded_model_config_reusable_host.py": 0.07,
   "tests/ci/test_harness_invocation_check_wired_omn21289.py": 0.68,
