@@ -71,6 +71,22 @@ def _toasts(the_app: OnexTui) -> str:
     )
 
 
+def _stay_unfocused(the_app: OnexTui) -> None:
+    """Keep the window looked away from when a job ends.
+
+    Textual sets the app focused again for any key it handles while it is not,
+    so on a starved runner the "s" press can be handled after the test has
+    looked away, and the end of the job then finds a focused window and writes
+    no notification (omnimarket#7820, TUI Pilot split 2)."""
+    notify = the_app._notify_desktop
+
+    def _looked_away(what: str, *, ok: bool, started: float) -> None:
+        the_app.app_focus = False
+        notify(what, ok=ok, started=started)
+
+    the_app._notify_desktop = _looked_away  # type: ignore[method-assign]
+
+
 async def _chip_after_a_while(the_app: OnexTui, pilot: Pilot[int]) -> list[str]:
     await pilot.pause(0.8)
     return [sup.text_in(the_app, chip) for chip in the_app.screen.query("#job-chip")]
@@ -106,6 +122,7 @@ async def test_the_dashboard_key_says_how_it_went(
 
         monkeypatch.setattr(the_app, "put_up_toast", _keep)
 
+        _stay_unfocused(the_app)
         await pilot.press("s")
         the_app.app_focus = False  # the user looks elsewhere while it runs
         word = "Failed" if fail else "Done"
@@ -274,3 +291,21 @@ async def test_a_docker_failure_toast_names_one_fix(
         said = " ".join(_toasts(the_app).split())
         assert said.lower().endswith(("press s to retry.", "then press s.")), said
         assert "onex doctor" not in said, said
+
+
+async def test_a_key_handled_after_looking_away_still_ends_with_a_notification(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A late key refocuses the window; the helper looks away again at the end."""
+    the_app = sup.app(_Dashboard(fail=False, delay=0.0))
+    async with the_app.run_test(size=(120, 34)) as pilot:
+        await sup.start(pilot)
+        assert the_app._driver is not None
+        written: list[str] = []
+        monkeypatch.setattr(the_app._driver, "write", written.append)
+        _stay_unfocused(the_app)
+        the_app.app_focus = False
+        await pilot.press("x")  # handled after the blur, as on a starved runner
+        assert the_app.app_focus is True
+        the_app._notify_desktop("Dashboard start", ok=True, started=0.0)
+        assert "]777;notify;" in "".join(written)
