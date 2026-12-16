@@ -18,6 +18,8 @@ import sys
 from collections.abc import Mapping
 from pathlib import Path
 
+from ..models.model_silent_failure_alarm_options import PLUGIN_UNDER_HOME
+
 UNCHECKED = "REMOTE-LANE-BRIEF-UNCHECKED"
 LANE_BRIEF_SCRIPT = Path("skills/lane-brief/scripts/lane_brief.py")
 RULES_BLOCK_SCRIPT = Path("scripts/lane_rules_block.py")
@@ -61,6 +63,8 @@ def skill_root(declared: Path | None, env: Mapping[str, str]) -> Path | None:
     candidates = [declared] if declared else []
     if env.get("OMNI_PLUGIN_ROOT"):
         candidates.append(Path(env["OMNI_PLUGIN_ROOT"]))
+    # An install older than the unit's OMNI_PLUGIN_ROOT still has the marketplace copy (OMN-23280).
+    candidates.append(Path.home() / PLUGIN_UNDER_HOME)
     return next(
         (
             c
