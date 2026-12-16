@@ -10,6 +10,8 @@ only ``input_tokens`` reports 2 for the whole run.
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 from pydantic import ValidationError
 
@@ -38,7 +40,7 @@ def _handle(harness: str, usage: dict[str, object]) -> ModelHarnessUsageReceipt:
     )
 
 
-def test_claude_cache_tokens_are_separate_fields_with_a_total() -> None:
+def test_delegation_receipt_cache_tokens_are_separate_fields_with_a_total() -> None:
     receipt = _handle("claude", RECORDED_CLAUDE_USAGE)
     assert receipt.input_tokens == 2
     assert receipt.output_tokens == 311
@@ -61,7 +63,7 @@ def test_missing_cache_fields_are_zero_and_input_is_never_inflated() -> None:
     assert receipt.total_tokens == 10
 
 
-def test_codex_input_includes_cache_so_it_is_split_not_double_counted() -> None:
+def test_delegation_receipt_codex_cached_once_split_from_input() -> None:
     receipt = _handle(
         "codex",
         {"input_tokens": 1000, "cached_input_tokens": 800, "output_tokens": 50},
@@ -97,3 +99,14 @@ def test_receipt_total_must_equal_the_parts() -> None:
             cache_write_tokens=1,
             total_tokens=2,
         )
+
+
+def test_contract_publishes_the_built_event_topic() -> None:
+    import yaml
+
+    from omnimarket.nodes import node_harness_usage_receipt_compute as pkg
+
+    contract = yaml.safe_load((Path(pkg.__file__).parent / "contract.yaml").read_text())
+    built = "onex.evt.omnimarket.harness-usage-receipt-built.v1"
+    assert contract["terminal_event"] == built
+    assert contract["event_bus"]["publish_topics"] == [built]

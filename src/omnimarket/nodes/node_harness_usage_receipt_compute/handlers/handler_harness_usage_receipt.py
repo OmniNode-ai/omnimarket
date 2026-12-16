@@ -16,8 +16,6 @@ from omnimarket.nodes.node_harness_usage_receipt_compute.models.model_harness_us
     ModelHarnessUsageRequest,
 )
 
-_CLAUDE = ("claude", "claude-glm")
-
 
 def _count(usage: dict[str, Any], key: str) -> int:
     value = usage.get(key)
@@ -28,32 +26,52 @@ def _count(usage: dict[str, Any], key: str) -> int:
     return value
 
 
+def _receipt(
+    input_tokens: int, output_tokens: int, cache_read: int, cache_write: int
+) -> ModelHarnessUsageReceipt:
+    return ModelHarnessUsageReceipt(
+        input_tokens=input_tokens,
+        output_tokens=output_tokens,
+        cache_read_tokens=cache_read,
+        cache_write_tokens=cache_write,
+        total_tokens=input_tokens + output_tokens + cache_read + cache_write,
+    )
+
+
+def _read_anthropic(usage: dict[str, Any]) -> ModelHarnessUsageReceipt:
+    return _receipt(
+        _count(usage, "input_tokens"),
+        _count(usage, "output_tokens"),
+        _count(usage, "cache_read_input_tokens"),
+        _count(usage, "cache_creation_input_tokens"),
+    )
+
+
+def _read_openai_cached_subset(usage: dict[str, Any]) -> ModelHarnessUsageReceipt:
+    reported = _count(usage, "input_tokens")
+    cache_read = _count(usage, "cached_input_tokens")
+    if cache_read > reported:
+        raise ValueError("cached_input_tokens exceeds input_tokens")
+    return _receipt(
+        reported - cache_read, _count(usage, "output_tokens"), cache_read, 0
+    )
+
+
+def _read_prompt_candidates(usage: dict[str, Any]) -> ModelHarnessUsageReceipt:
+    return _receipt(_count(usage, "prompt"), _count(usage, "candidates"), 0, 0)
+
+
+# Usage-block shape per harness, looked up by name, never compared by name.
+_READERS = {
+    "claude": _read_anthropic,
+    "claude-glm": _read_anthropic,
+    "codex": _read_openai_cached_subset,
+}
+
+
 class HandlerHarnessUsageReceipt:
     """Anthropic input excludes cache; Codex input includes it and is split here."""
 
     def handle(self, request: ModelHarnessUsageRequest) -> ModelHarnessUsageReceipt:
-        usage = request.usage
-        cache_write = 0
-        if request.harness in _CLAUDE:
-            input_tokens = _count(usage, "input_tokens")
-            output_tokens = _count(usage, "output_tokens")
-            cache_read = _count(usage, "cache_read_input_tokens")
-            cache_write = _count(usage, "cache_creation_input_tokens")
-        elif request.harness == "codex":
-            reported = _count(usage, "input_tokens")
-            cache_read = _count(usage, "cached_input_tokens")
-            if cache_read > reported:
-                raise ValueError("cached_input_tokens exceeds input_tokens")
-            input_tokens = reported - cache_read
-            output_tokens = _count(usage, "output_tokens")
-        else:
-            input_tokens = _count(usage, "prompt")
-            output_tokens = _count(usage, "candidates")
-            cache_read = 0
-        return ModelHarnessUsageReceipt(
-            input_tokens=input_tokens,
-            output_tokens=output_tokens,
-            cache_read_tokens=cache_read,
-            cache_write_tokens=cache_write,
-            total_tokens=input_tokens + output_tokens + cache_read + cache_write,
-        )
+        reader = _READERS.get(request.harness, _read_prompt_candidates)
+        return reader(request.usage)

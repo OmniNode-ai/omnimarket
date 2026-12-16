@@ -44,6 +44,9 @@ event_bus:
   publish_topics:
   - onex.evt.omnimarket.harness-usage-receipt-built.v1
 terminal_event: onex.evt.omnimarket.harness-usage-receipt-built.v1
+# No node contract subscribes to this yet; the receipt writer reads it off the bus.
+externally_consumed_topics:
+  - onex.evt.omnimarket.harness-usage-receipt-built.v1
 metadata:
   author: OmniNode Team
   related_tickets:

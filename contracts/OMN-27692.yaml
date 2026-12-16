@@ -1,0 +1,41 @@
+schema_version: "1.0.0"
+ticket_id: "OMN-27692"
+title: "Delegation run receipts carry input, output, cache read and cache write tokens as separate fields with a total"
+summary: "Binds the omnimarket node part: node_harness_usage_receipt_compute builds a receipt with input, output, cache read and cache write as separate fields and a total equal to their sum, and declares its command topic. AC3 to AC7 are not claimed here."
+delivers: ["AC1", "AC2"]
+is_seam_ticket: false
+interface_change: true
+interfaces_touched: ["events"]
+requirements:
+  - id: "req-omn27692-harness-usage-receipt"
+    statement: "A harness usage receipt keeps the four token counts apart with a total equal to their sum."
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: a delegation receipt built from a recorded Claude Code usage block with cache tokens (input_tokens 2, cache reads and cache writes summing to 19,084) carries tokens_in, tokens_out, cache_read and cache_write as separate fields and a total equal to their sum -- falsifier: uv run pytest tests -q -k delegation_receipt_cache_tokens in omnimarket, failing when the builder keeps only input_tokens"
+      - id: "AC2"
+        statement: "AC2: a recorded Codex usage block with cached_input_tokens is read as cache_read that is a subset of input, and the total never counts it twice -- falsifier: uv run pytest tests -q -k delegation_receipt_codex_cached_once in omnimarket, failing when the cached count is added to input"
+evidence_requirements:
+  - kind: "tests"
+    description: "The harness usage receipt tests pass at the pushed head."
+    command: "uv run pytest tests/nodes/node_harness_usage_receipt_compute -q --no-cov -n 0 -p no:randomly"
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn27692-receipt-cache-tokens"
+    description: "Binds AC1: the delegation_receipt_cache_tokens test passes at the head."
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_harness_usage_receipt_compute -k delegation_receipt_cache_tokens -q -n 0 --no-cov -p no:cacheprovider"
+        cwd: "."
+  - id: "dod-omn27692-codex-cached-once"
+    description: "Binds AC2: the delegation_receipt_codex_cached_once test passes at the head."
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_harness_usage_receipt_compute -k delegation_receipt_codex_cached_once -q -n 0 --no-cov -p no:cacheprovider"
+        cwd: "."
