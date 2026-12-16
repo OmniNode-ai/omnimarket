@@ -1,0 +1,55 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-22290"
+title: "The host retention units finish their scan inside the class budget, run from a path that outlives a lane, and a failed tick is an alarm"
+summary: >-
+  A retention class kept one slow tree from spending its whole time budget and walks trees without a per-file set; the
+  scheduled host retention tick and the retention cleanup run put every failed run on their declared failure topic; an
+  error line names its cause; the registry unit installer refuses a project under a per-ticket branch install. This change
+  delivers no acceptance criterion of the ticket, which names the tmp reaper.
+delivers: []
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn22290-retention-failed-tick"
+    statement: "A failed host retention tick is an alarm, and a retention class scan finishes inside its budget."
+    acceptance:
+      - id: "AC5"
+        statement: "AC5: a failed host retention tick or retention cleanup run publishes an alarm and one slow tree no longer spends a class budget -- falsifier: uv run pytest tests -k omn22290 -q"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn22290-retention-failed-tick-alarm"
+    description: >-
+      One slow tree is kept and named while the entries after it are removed; a tick that exits 2 or 3 and a retention
+      cleanup that ends in error publish on a declared topic and a clean run publishes nothing; a unit project
+      under branch-installs is refused at install. These fail at the merge base, which has none of them.
+    source: "manual"
+    execution_scope: "hosted_and_local"
+    binds_ac: ["AC5"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_host_retention_effect/test_host_retention_failed_tick_alarm_omn22290.py tests/test_omn22290_retention_cleanup_failed_tick_alarm.py tests/nodes/node_host_installer_registry_units/test_project_never_a_worktree.py -q --no-cov -p no:randomly"
+        cwd: "."
+  - id: "dod-omn22290-integration-proof"
+    description: "The pushed head, run on a lab host, passes the failed-tick alarm, scan budget and branch-install refusal tests. Hosted CI cannot reach the lab, so only the local Done gate runs this unbound check."
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: |-
+          onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane q-labdisk-retfail-1045c -- uv run --frozen pytest tests/nodes/node_host_retention_effect/test_host_retention_failed_tick_alarm_omn22290.py tests/test_omn22290_retention_cleanup_failed_tick_alarm.py tests/nodes/node_host_installer_registry_units/test_project_never_a_worktree.py -q --no-cov
+        cwd: "."
+  - id: "dod-omn22290-deploy-probe"
+    description: "Deploy probe: the temp retention handler at the checked-out commit carries the scan budget error the retention class relies on, which the merge base does not."
+    source: "manual"
+    checks:
+      - check_type: "command"
+        check_value: |-
+          bash -o pipefail -c 'gh api "repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_temp_retention_effect/handlers/handler_temp_retention.py?ref=$(git rev-parse HEAD)" --jq .content | base64 -d | grep -F "class ScanBudgetSpentError" > /dev/null'
+        cwd: "."
