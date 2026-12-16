@@ -235,6 +235,22 @@ settable_settings:
     path: serve/bus_lane
     document_model: "omnimarket.models.overlay_documents.model_stability_lane_refresh_overlay:ModelStabilityLaneRefreshSettingsOverlay"
     first_document: {schema_version: 1, serve: {}}
+  # OMN-27693: the lab-fill unit's work sources. The tick lays the store's work_sources.integration_rows (the floor_integration_rows
+  # snapshot topic, its age bound and read window) over the overlay file's work_sources, and a null integration_ledger removes the
+  # retired ledger file source, so the pass stops refusing with work-source:integration-rows. The store holds these keys alone;
+  # the unit's other facts stay in the overlay file. A declared setting holds no secret.
+  - overlay_id: node_lab_fill_effect
+    loader_asserted: false
+    key: work_sources.integration_rows
+    path: work_sources/integration_rows
+    document_model: "omnimarket.models.overlay_documents.model_lab_fill_work_sources_settings_overlay:ModelLabFillSettingsOverlay"
+    first_document: {schema_version: 1, work_sources: {}}
+  - overlay_id: node_lab_fill_effect
+    loader_asserted: false
+    key: work_sources.integration_ledger
+    path: work_sources/integration_ledger
+    document_model: "omnimarket.models.overlay_documents.model_lab_fill_work_sources_settings_overlay:ModelLabFillSettingsOverlay"
+    first_document: {schema_version: 1, work_sources: {}}
   # OMN-27500: the units the unit tree installer installs (host, clone, ref, install path, record path, sync and smoke commands). The
   # installer reads this list from the store; a row added here (the central test harness unit) is the next install's unit. A first
   # set creates the record with the root variable name the installer's overlay carries. A declared setting holds no secret.
@@ -340,6 +356,26 @@ settable_settings:
     key: node_actor_id
     path: node_actor_id
     document_model: "omnimarket.models.overlay_documents.model_ticket_hand_edit_alarm_overlay:ModelTicketHandEditAlarmOverlay"
+    first_document: {schema_version: 1}
+  # OMN-26026: the Tailscale key-expiry alarm's owner role, alert-channel path and lab host aliases (lab host name to tailnet names). The
+  # tick reads them from the store on every run; a key the store lacks is refused by name. A declared setting holds no secret.
+  - overlay_id: node_tailscale_key_expiry_alarm_effect
+    loader_asserted: false
+    key: owner
+    path: owner
+    document_model: "omnimarket.models.overlay_documents.model_key_expiry_alarm_overlay:ModelKeyExpiryAlarmOverlay"
+    first_document: {schema_version: 1}
+  - overlay_id: node_tailscale_key_expiry_alarm_effect
+    loader_asserted: false
+    key: channel_library
+    path: channel_library
+    document_model: "omnimarket.models.overlay_documents.model_key_expiry_alarm_overlay:ModelKeyExpiryAlarmOverlay"
+    first_document: {schema_version: 1}
+  - overlay_id: node_tailscale_key_expiry_alarm_effect
+    loader_asserted: false
+    key: host_aliases
+    path: host_aliases
+    document_model: "omnimarket.models.overlay_documents.model_key_expiry_alarm_overlay:ModelKeyExpiryAlarmOverlay"
     first_document: {schema_version: 1}
   # OMN-26521: the floor fill's live seam keys (the pool snapshot file and its read-at record, the ticket deadline, the andon stop queue
   # directory). Each is optional in the overlay: a seam whose key is absent answers UNKNOWN naming it. A declared setting holds no secret.
@@ -687,6 +723,18 @@ settable_settings:
     document_model: "omnimarket.nodes.node_gateway_command_door_effect.overlay:ModelCommandDoorOverlay"
     first_document: {}
     whole_document: true
+  # OMN-27508: the gateway workflow terminal writer (node_gateway_workflow_terminal_effect) reads its overlay from the store only
+  # (OMN-27465) and has no contract default, so a store with no record of it refuses every delegation terminal and the gateway row
+  # stays published (C16 red on the stability lane since 2026-12-15). The loader's copy sits at revision 0 in the table, which a
+  # projection without OMN-27590 cannot mirror into the store. The value is the whole document: the logical DSN name, the secret
+  # resolver path, the pool and timeout bounds and the broker variable name, none of them a secret. The first set creates the record.
+  - overlay_id: node_gateway_workflow_terminal_effect
+    loader_asserted: false
+    key: terminal
+    path: terminal
+    document_model: "omnimarket.nodes.node_gateway_workflow_terminal_effect.models.model_gateway_terminal_overlay:ModelGatewayTerminalOverlay"
+    first_document: {}
+    whole_document: true
   # OMN-18925: the C15 and C28 check triggers' probe values, in the store in place of the unit's environment file
   # (ONEX_C15_PROBE_URL, ONEX_C15_TENANT, ONEX_C28_COMPOSE_PROJECT, ONEX_C28_BASE_URL). None of them is a secret.
   - overlay_id: node_c15_check_trigger_effect
@@ -762,6 +810,10 @@ config:
   # set refused it as stale). The read now stays open until records stop arriving for this long, bounded by the maximum.
   read_idle_stop_s: 3
   read_max_window_s: 180
+  # OMN-24028: a broker pause part way through the replay outlasted the idle stop and a read answered revision 33 while the
+  # store held 56. The loader asserts every overlay each cycle, so the end of the topic holds records minutes old: a quiet
+  # spell ends the read only once the newest record delivered was loaded within this many seconds (the live-age bound above).
+  read_tail_max_age_s: 7200
   group_prefix: node_overlay_setting_set_effect.live
   # The store's reply to a write is waited for this long; with none, the same write id is published again (the store applies it once).
   reply_timeout_s: 30
