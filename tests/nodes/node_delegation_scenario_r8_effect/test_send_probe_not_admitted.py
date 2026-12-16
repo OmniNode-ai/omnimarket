@@ -26,6 +26,7 @@ from omnimarket.nodes.node_delegation_scenario_r8_effect.handlers import (
 from omnimarket.nodes.node_delegation_scenario_r8_effect.handlers.adapter_r8_lane import (
     LaneReadError,
     ModelSendRequest,
+    ProtocolR8Lane,
 )
 from omnimarket.nodes.node_delegation_scenario_r8_effect.handlers.handler_scenario_r8 import (
     load_lane_settings,
@@ -65,7 +66,7 @@ def _success() -> str:
 
 def _lane(
     monkeypatch: pytest.MonkeyPatch, outputs: list[str]
-) -> tuple[object, list[float], list[object]]:
+) -> tuple[ProtocolR8Lane, list[float], list[object]]:
     """The real bus lane; each delegate call prints the next of ``outputs``; sleeps are recorded."""
     assert SETTINGS.bus is not None
     runs: list[object] = []
@@ -98,7 +99,7 @@ def test_golden_not_admitted_waits_the_declared_interval_and_retries_once(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     lane, sleeps, runs = _lane(monkeypatch, [_failed(NOT_ADMITTED), _success()])
-    assert lane.send(_request()) == "run-2"  # type: ignore[attr-defined]
+    assert lane.send(_request()) == "run-2"
     assert sleeps == [SETTINGS.probe_retry_wait_seconds]
     assert len(runs) == 2
 
@@ -110,7 +111,7 @@ def test_error_chain_not_admitted_twice_fails_with_the_typed_reason(
         monkeypatch, [_failed(NOT_ADMITTED), _failed(NOT_ADMITTED)]
     )
     with pytest.raises(LaneReadError) as raised:
-        lane.send(_request())  # type: ignore[attr-defined]
+        lane.send(_request())
     assert "probe_not_admitted" in str(raised.value)
     assert "check_ran_within_minimum_interval" in str(raised.value)
     assert len(sleeps) == 1
@@ -122,7 +123,7 @@ def test_error_chain_another_failure_is_not_retried(
 ) -> None:
     lane, sleeps, runs = _lane(monkeypatch, [_failed("no provider key")])
     with pytest.raises(LaneReadError):
-        lane.send(_request())  # type: ignore[attr-defined]
+        lane.send(_request())
     assert sleeps == []
     assert len(runs) == 1
 
