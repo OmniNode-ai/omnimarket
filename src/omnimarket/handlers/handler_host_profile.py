@@ -18,6 +18,17 @@ from omnimarket.models.model_host_profile import (
 
 VENV_DIRNAME = ".venv"
 
+# OMN-21718: the three ticks that read the PR watcher's state file are gated on the watcher serve unit (ExecCondition in
+# the registry units), so a host that carries the serve unit must carry them. The labels are the registry units
+# job-log-filler-systemd, review-gate-context-probe-systemd and landing-join-j8-systemd; a test keeps this list equal
+# to the registry units that name the serve unit.
+WATCHER_SERVE_UNIT = "onex-pr-watcher-serve.service"
+WATCHER_READER_TWIN_LABELS = (
+    "onex-job-log-filler",
+    "onex-review-gate-context-probe",
+    "onex-landing-join-j8",
+)
+
 
 def parse_host_profile(text: str, host: str) -> ModelHostProfile:
     """Parse one host's profile out of a profiles YAML text keyed by host name."""
@@ -110,10 +121,17 @@ def prepush_target_files(profile: ModelHostProfile) -> dict[str, str]:
 
 
 def declared_units(profile: ModelHostProfile) -> tuple[str, ...]:
-    """Every systemd unit the profile declares, sorted."""
+    """Every systemd unit the profile declares, sorted; a serve host also declares the watcher reader twins."""
     units = profile.liveness.units if profile.liveness else ()
     found = {u.native_id for u in units if u.trigger_kind.startswith("systemd")}
-    return tuple(sorted(found | set(profile.systemd_units)))
+    declared = found | set(profile.systemd_units)
+    if WATCHER_SERVE_UNIT in declared:
+        declared |= {
+            f"{label}.{kind}"
+            for label in WATCHER_READER_TWIN_LABELS
+            for kind in ("service", "timer")
+        }
+    return tuple(sorted(declared))
 
 
 class HandlerHostProfileCompute:
