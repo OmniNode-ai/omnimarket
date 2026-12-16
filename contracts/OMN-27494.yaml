@@ -19,6 +19,12 @@ requirements:
     acceptance:
       - id: "AC1"
         statement: "AC1: a resolved, wired mechanism enforces RULING 2026-12-12T17:51:35Z lane=orchestrator-31d9-swarm, linked to it by a CORRECTION row carrying mechanism=<repo path> -- falsifier: `python3 plugins/omni/skills/queue-status/scripts/ruling_mechanisms.py` no longer lists 2026-12-12T17:51:35Z as unmechanized"
+  - id: "req-omn27494-sweep-close"
+    statement: >-
+      The lane result sweep closes a finished lane that holds an open CLAIM and wrote no TERMINAL, from its run receipt.
+    acceptance:
+      - id: "AC2"
+        statement: "AC2: the lane result sweep closes every finished lane that holds an open CLAIM and wrote no TERMINAL, with one closing TERMINAL carrying a closed-list reason -- falsifier: tests/nodes/node_lane_result_sweep_effect/test_lane_result_sweep_close_finished.py fails at the merge base"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -43,9 +49,10 @@ dod_evidence:
       The lane result sweep tests run a recorded receipt with its CLAIM and the runner row the ledger refused: one closing
       TERMINAL with a closed-list reason, a dry run that counts and writes nothing, a failed receipt, a lane already
       closed, an unfinished receipt, a claim naming a worktree, and a second sweep that closes nothing more. They fail at
-      the merge base, where the receipt source and the closing step do not exist. It binds no acceptance criterion: the ticket's one criterion is the ruling mechanism, which this change does not deliver.
+      the merge base, where the receipt source and the closing step do not exist. It binds AC2, the sweep criterion this contract adds; AC1, the ruling mechanism, stays unbound because this change does not deliver it.
     source: "manual"
-    execution_scope: "local_done_gate"
+    execution_scope: "hosted_and_local"
+    binds_ac: ["AC2"]
     checks:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/nodes/node_lane_result_sweep_effect/test_lane_result_sweep_close_finished.py -q --no-cov -p no:randomly"
