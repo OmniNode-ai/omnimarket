@@ -104,3 +104,15 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_intake.py -q --no-cov -p no:randomly"
         cwd: "."
+  - id: "dod-omn27594-queue-crashed-lane-reopen"
+    description: >-
+      A queue line whose lane claimed and then ended with the remote-lane runner's crash text (a TERMINAL newer than its
+      newest CLAIM, no finished outcome) is reopened once by the plan step, counted by the restarts counter and refused
+      with "crashed after N sends" at the bound; a finished outcome, a later CLAIM, a TERMINAL with no text and a crash
+      older than the lookback leave the line alone. The tests were written red first.
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_lane_queue_fill.py -k 'crash or claim_after or newest or no_outcome or ended_with or re_send' -q --no-cov -p no:randomly"
+        cwd: "."
