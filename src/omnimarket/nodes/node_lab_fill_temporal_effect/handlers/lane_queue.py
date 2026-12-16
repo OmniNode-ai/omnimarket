@@ -204,6 +204,15 @@ REASON_CHARS = 300
 NO_TICKET = "-"
 
 
+def ended_status_row(lane: str, ticket: str, outcome: str, at: datetime) -> str:
+    """The ledger STATUS row of a line whose lane ended unfinished a second time: the queue sends it no more."""
+    stamp = at.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return (
+        f"{stamp} | STATUS | lane={lane} | state=queue-ended | ticket={ticket or NO_TICKET}"
+        f" | outcome={outcome}"
+    )
+
+
 def refusal_status_row(lane: str, ticket: str, reason: str, at: datetime) -> str:
     """The ledger STATUS row of a line that ended refused: a refusal otherwise lives only in the queue's own row."""
     said = " ".join(reason.replace(" | ", " ").split())[:REASON_CHARS]
@@ -378,6 +387,29 @@ def _told(
     on_refused(lane, ticket, reason)
 
 
+END_MARK = "Previous end of this lane"
+_PR_CELL = re.compile(r"^[\w.-]+#\d+$")
+
+
+def _carry_end(
+    queue: HandlerFloorFillWorkQueue, lane: str, note: Mapping[str, str]
+) -> None:
+    """Re-send brief: the line's own brief, one paragraph from the TERMINAL row it ended with, and the order to continue.
+
+    The pull request the row names becomes the line's continued one. An earlier paragraph is replaced, not stacked.
+    """
+    line = _line_of(queue, lane)
+    paragraph = "; ".join(f"{key}: {value}" for key, value in note.items())
+    base = line.brief.partition("\n\n" + END_MARK)[0]
+    brief = (
+        f"{base}\n\n{END_MARK}: {paragraph}\n"
+        "Continue, do not redo: read the pull request head and its open refusal first, then continue that pull request."
+    )
+    named = note.get("pr", "")
+    pr = named if _PR_CELL.match(named) else line.pr
+    queue.put_document(lane, line.model_copy(update={"brief": brief, "pr": pr}).raw)
+
+
 def plan_tick(
     queue: HandlerFloorFillWorkQueue,
     *,
@@ -389,14 +421,22 @@ def plan_tick(
     crashed: Mapping[str, datetime] | None = None,
     gone_pr: GonePrReader | None = None,
     on_refused: RefusedHook | None = None,
+    why: Mapping[str, str] | None = None,
+    notes: Mapping[str, Mapping[str, str]] | None = None,
+    on_queue_ended: Callable[[str, str, str], None] | None = None,
 ) -> ModelLaneQueuePlan:
     """Lease this run's lines. ``claimed`` is every lane name that wrote a CLAIM inside the lookback.
 
-    ``crashed`` maps a lane whose newest TERMINAL is a crash, later than its newest CLAIM, to that time: such a lane
-    is not claimed, and its done line is reopened like a never-started one, counted by the same restarts.
+    ``crashed`` maps a lane whose newest TERMINAL ended it unfinished (a crash, or an outcome of partial, needs-pr-open or a
+    lane error), later than its newest CLAIM, to that time: such a lane is not claimed, and its done line is reopened like a
+    never-started one, counted by the same restarts. ``why`` names the reason per lane (``crashed`` or ``ended-<outcome>``)
+    and ``notes`` the TERMINAL row's cells, which the re-sent brief carries with the order to continue. A line that ended a
+    second time is refused and ``on_queue_ended(lane, ticket, outcome)`` is told once.
     ``gone_pr`` answers whether a pull request is merged or closed; a line continuing one that is never leased.
     """
     crashed = crashed or {}
+    why = why or {}
+    notes = notes or {}
     claimed = set(claimed) - crashed.keys()
     settle = timedelta(seconds=bounds.settle_seconds)
     grace = timedelta(seconds=bounds.claim_grace_seconds)
@@ -412,7 +452,7 @@ def plan_tick(
             if lane in crashed and placed is not None and crashed[lane] > placed
             else None
         )
-        why = "crashed" if crash_age is not None else "never-started"
+        reason = why.get(lane, "crashed") if crash_age is not None else "never-started"
         if (
             row.get("state") != STATE_DONE
             or age is None
@@ -424,16 +464,27 @@ def plan_tick(
             or lane in claimed
             or (lane in crashed and crash_age is None)
             or str(row.get("reason", "")).startswith(MERGED_REASON_PREFIX)
-            or not queue.reopen(lane, why)
+            or not queue.reopen(lane, reason)
         ):
             continue
         if int(row.get("restarts", 0)) < bounds.max_restarts:
+            if crash_age is not None and reason != "crashed":
+                _carry_end(queue, lane, notes.get(lane, {}))
             never_started.append(lane)
         elif queue.lease(lane, placer):
             sends = int(row.get("restarts", 0)) + 1
-            reason = f"{why} after {sends} sends"
+            reason = f"{reason} after {sends} sends"
             if queue.refuse(lane, placer, reason):
-                _told(on_refused, queue, lane, reason)
+                if on_queue_ended is not None and why.get(lane, "").startswith(
+                    "ended-"
+                ):
+                    on_queue_ended(
+                        lane,
+                        _cells_named(queue.document(lane) or "")[1],
+                        why[lane].removeprefix("ended-"),
+                    )
+                else:
+                    _told(on_refused, queue, lane, reason)
             gave_up.append(lane)
 
     take = list(queue.held_by(placer))
