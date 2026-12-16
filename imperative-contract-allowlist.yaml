@@ -49,34 +49,34 @@ allowlisted_handlers:
     violations:
       - missing_handler_routing
     ticket: OMN-11883
-  - path: omnimarket/nodes/node_baseline_capture/handlers/handler_baseline_capture.py
+  - path: omnimarket/nodes/node_baseline_probe_capture/handlers/handler_baseline_capture.py
     violations:
       - missing_handler_routing
     ticket: OMN-11883
-  - path: omnimarket/nodes/node_baseline_capture/handlers/probes/probe_db_row_counts.py
-    violations:
-      - undeclared_transport
-      - missing_handler_routing
-    ticket: OMN-11883
-  - path: omnimarket/nodes/node_baseline_capture/handlers/probes/probe_git_branches.py
-    violations:
-      - missing_handler_routing
-    ticket: OMN-11883
-  - path: omnimarket/nodes/node_baseline_capture/handlers/probes/probe_github_prs.py
-    violations:
-      - missing_handler_routing
-    ticket: OMN-11883
-  - path: omnimarket/nodes/node_baseline_capture/handlers/probes/probe_kafka_topics.py
+  - path: omnimarket/nodes/node_baseline_probe_capture/handlers/probes/probe_db_row_counts.py
     violations:
       - undeclared_transport
       - missing_handler_routing
     ticket: OMN-11883
-  - path: omnimarket/nodes/node_baseline_capture/handlers/probes/probe_linear_tickets.py
+  - path: omnimarket/nodes/node_baseline_probe_capture/handlers/probes/probe_git_branches.py
+    violations:
+      - missing_handler_routing
+    ticket: OMN-11883
+  - path: omnimarket/nodes/node_baseline_probe_capture/handlers/probes/probe_github_prs.py
+    violations:
+      - missing_handler_routing
+    ticket: OMN-11883
+  - path: omnimarket/nodes/node_baseline_probe_capture/handlers/probes/probe_kafka_topics.py
     violations:
       - undeclared_transport
       - missing_handler_routing
     ticket: OMN-11883
-  - path: omnimarket/nodes/node_baseline_capture/handlers/probes/probe_system_health.py
+  - path: omnimarket/nodes/node_baseline_probe_capture/handlers/probes/probe_linear_tickets.py
+    violations:
+      - undeclared_transport
+      - missing_handler_routing
+    ticket: OMN-11883
+  - path: omnimarket/nodes/node_baseline_probe_capture/handlers/probes/probe_system_health.py
     violations:
       - undeclared_transport
       - missing_handler_routing

@@ -391,13 +391,14 @@ class HandlerOnexSignIn:
 
     # -- code sign-in ------------------------------------------------------
 
-    def start_device_sign_in(self) -> DeviceSignIn:
+    def start_device_sign_in(self, *, extra_scope: str | None = None) -> DeviceSignIn:
+        """Start a code sign-in; ``extra_scope`` (the contract's long-lived token scope, OMN-26044) is added."""
         verifier = secrets.token_urlsafe(64)
         response = self._post(
             "device_authorization_endpoint",
             {
                 "client_id": self._environment.client_id,
-                "scope": _SCOPE,
+                "scope": f"{_SCOPE} {extra_scope}" if extra_scope else _SCOPE,
                 "code_challenge": _b64url(
                     hashlib.sha256(verifier.encode("ascii")).digest()
                 ),
@@ -584,6 +585,10 @@ class HandlerOnexSignIn:
         body = self._body(response)
         access = str(body.get("access_token") or "")
         refresh = str(body.get("refresh_token") or "")
+        # The realm marks an offline (long-lived) refresh token with a lifetime of 0 (OMN-26044).
+        long_lived = body.get("refresh_expires_in") == 0 or (
+            previous is not None and previous.long_lived
+        )
         if not refresh and previous is not None:
             # A refresh can leave the existing refresh token in force.
             refresh = previous.refresh_token.get_secret_value()
@@ -629,6 +634,7 @@ class HandlerOnexSignIn:
             refresh_token=SecretStr(refresh),
             access_expires_at=self._clock()
             + timedelta(seconds=_lasts(body.get("expires_in"))),
+            long_lived=long_lived,
         )
 
     def _require_issuer(self, token: str, *, what: str) -> object:

@@ -7230,6 +7230,11 @@ class StopStackScreen(ModalScreen[str]):
         # ? works in every window, dialogs too (A23 f4, item 1).
         self.app.push_screen(KeysScreen(page="docker"))
 
+    def __init__(self, others: list[str] | None = None) -> None:
+        super().__init__()
+        #: The running containers that are not the stack's own (AC160).
+        self._others = others
+
     def compose(self) -> ComposeResult:
         with Vertical(id="stop-box"):
             from omnimarket.nodes.node_onex_setup_effect import cli_stack
@@ -7238,8 +7243,12 @@ class StopStackScreen(ModalScreen[str]):
             yield Static(_say("docker_stop_question"), id="stop-question")
             # Amendment 24 (AC160): quitting Docker is a choice that says what it stops;
             # on Linux onex runs nothing and names the command.
-            note = "docker_quit_note" if quits else "stack_docker_quit_linux"
-            yield Static(Text(_say(note), style=_style("muted")), id="stop-docker-note")
+            note = (
+                cli_stack.quit_warning(self._others, question=False)
+                if quits
+                else _say("stack_docker_quit_linux")
+            )
+            yield Static(Text(note, style=_style("muted")), id="stop-docker-note")
             with Horizontal(id="stop-buttons"):
                 yield Button(_say("button_cancel"), id="stop-cancel")
                 yield Button(_say("button_stop"), id="stop-yes")
@@ -7690,6 +7699,29 @@ class DockerScreen(_TabbedScreen[None]):
         self.query_one("#docker-action", Static).display = False
         self._show_engine(problem)
         self._show_last(app.docker_log, app.docker_note)
+        self._drop_settled_start_note()
+
+    def _drop_settled_start_note(self) -> None:
+        """Start's note says the stack is starting; once a read shows every
+        service ready it is no longer true, so it goes (OMN-26689, the AC6 live
+        run of 2026-12-15 showed it under two Ready rows)."""
+        app = cast(OnexTui, self.app)
+        started = " ".join(tui_design().docker.started.split())
+        # The app's start note, not this page's: a page opened again during
+        # startup never showed it, but its Last start panel says it.
+        if not self._services or " ".join(app.docker_note.split()) != started:
+            return
+        # Every row the page draws: the design's services, one missing from the
+        # read as Stopped, and any other service read (review 2026-12-15).
+        states = dict.fromkeys(tui_design().docker.names, "exited")
+        states.update(self._services)
+        if not all(state == STATE_RUNNING for state in states.values()):
+            return
+        app.docker_start_settled = True
+        if " ".join(self._noted.split()) == started:
+            self._note("")
+        else:
+            self._fold_last()
 
     #: Lines of the last start shown under the services; enter shows them all.
     _LAST_LINES = 8
@@ -7700,6 +7732,7 @@ class DockerScreen(_TabbedScreen[None]):
             None: ("docker_engine_ok", "success"),
             "docker_unavailable": ("docker_engine_off", "warning"),
             "docker_permission": ("docker_engine_denied", "warning"),
+            "docker_missing": ("docker_engine_missing", "warning"),
         }.get(problem, ("", ""))
         engine = self.query_one("#docker-engine", Static)
         engine.display = bool(key)
@@ -7747,8 +7780,16 @@ class DockerScreen(_TabbedScreen[None]):
                 and reason
                 and (self._noted == reason or reason in self._last_shown)
             )
+            started = " ".join(tui_design().docker.started.split())
             self.query_one("#docker-last", Static).display = not (
-                self._noted and self._last_shown == (self._noted,)
+                (self._noted and self._last_shown == (self._noted,))
+                # A start whose only line was its note, since seen ready: the
+                # panel would say the stack is starting under Ready rows.
+                or (
+                    app.docker_start_settled
+                    and tuple(" ".join(line.split()) for line in self._last_shown)
+                    == (started,)
+                )
             )
 
     def on_resize(self) -> None:
@@ -7819,7 +7860,14 @@ class DockerScreen(_TabbedScreen[None]):
                 choice = ""
                 if self._up:
                     # Stopping asks first (AC40); Cancel holds the keyboard.
-                    choice = await app.push_screen_wait(StopStackScreen())
+                    from omnimarket.nodes.node_onex_setup_effect import cli_stack
+
+                    others = (
+                        await asyncio.to_thread(cli_stack.other_containers)
+                        if cli_stack.docker_can_quit()
+                        else None
+                    )
+                    choice = await app.push_screen_wait(StopStackScreen(others))
                     if not choice:
                         return
                 stopping = self._up
@@ -7839,6 +7887,7 @@ class DockerScreen(_TabbedScreen[None]):
                     with contextlib.suppress(NoMatches):
                         self.query_one("#docker-steps").display = False
                 self._note(result)
+                self._drop_settled_start_note()
             except Exception as error:
                 self._problem(error)
             finally:
@@ -10979,6 +11028,8 @@ class OnexTui(ToastApp):
         self.docker_log = ""
         #: The last start in onex's own words, shown when docker's say nothing plain.
         self.docker_note = ""
+        #: Start's note was dropped because every service then read ready.
+        self.docker_start_settled = False
         self.docker_start_reason = ""
         self.docker_problem: str | None = None
         self.docker_since: datetime | None = None
@@ -13605,6 +13656,7 @@ class OnexTui(ToastApp):
         # this page's own key, as before amendment 24.
         note = words.started
         self.docker_start_reason = ""
+        self.docker_start_settled = False
         if code:
             cause, problem = report.get("cause"), report.get("problem")
             if isinstance(cause, str) and cause:
@@ -13640,6 +13692,8 @@ class OnexTui(ToastApp):
             problem = engine_problem(code, err or out)
         if problem in ("permission", "unavailable"):
             self.docker_problem = f"docker_{problem}"
+            if problem == "unavailable" and report.get("docker") == "missing":
+                self.docker_problem = "docker_missing"  # OMN-26689 AC2: its own cause
         elif code or problem or not isinstance(found, list):
             self.docker_problem = "docker_unreadable"
 

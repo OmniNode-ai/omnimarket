@@ -37,6 +37,15 @@ emergency_bypass:
   justification: ''
   follow_up_ticket_id: ''
 dod_evidence:
+- id: dod-omn26316-local-file-bus-read-scan-tests
+  description: 'The local-file bus-read scan (RULING 2026-12-09T22:06:48Z): the committed list equals the tree today, a new reader, a stale entry and a list grown past the merge base are each refused, the scheduled run completes on the committed tree and fails on a new reader, and the CI Summary replay still holds with the job registered.'
+  source: manual
+  binds_ac:
+  - AC3
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/ci/test_omn26316_local_file_bus_read_scan.py tests/nodes/node_local_file_bus_read_scan_scheduled_effect tests/unit/scripts/ci/test_ci_summary_rules_replay_omn23079.py -q --no-cov -p no:randomly
+    cwd: .
 - id: dod-omn26316-gate-batch-completion-tests
   description: 'The gate batch completion: the 23:38Z replay ends the roll on a non-newest released command, outside-batch and held and abandoned-batch completions change nothing, and the deadline abandon and held-age alarm tests of the node pass unchanged.'
   source: manual

@@ -17,6 +17,7 @@ import builtins
 import io
 import json
 import subprocess
+import sys
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
@@ -75,7 +76,8 @@ FIXTURE = (
 )
 RECORDS: list[dict[str, Any]] = json.loads(FIXTURE.read_text())["recorded"]
 LAB_HOSTS = ("h051", "h105")
-INTERPRETER = "/lab/venv/bin/python"
+# A real executable: the adapter skips an interpreter that is not one; the subprocess itself is replayed.
+INTERPRETER = sys.executable
 
 
 def record(host: str, state: str) -> dict[str, Any]:

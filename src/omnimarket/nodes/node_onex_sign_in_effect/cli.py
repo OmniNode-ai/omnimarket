@@ -5,6 +5,7 @@
     onex login                 sign in to the chosen environment (browser, or a code)
     onex login --no-browser    sign in with a short code typed on a web page
     onex login --api-key-stdin sign in with an OmniNode API key, no browser (OMN-26044)
+    onex login --create-token  make a long-lived token with a link and a code opened on any device
     onex logout                sign out of the chosen environment
     onex settings              the signed-in account, the environment, the dashboard
     onex settings --environment dev|staging|prod
@@ -21,6 +22,7 @@ and, when it cannot, stops with "run onex login" instead of a stack trace.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -43,6 +45,7 @@ from omnimarket.nodes.node_onex_sign_in_effect.handlers.api_key_sign_in import (
     key_from_environment,
     key_from_stdin,
     sign_in_with_api_key,
+    stored_api_key_tenant,
 )
 from omnimarket.nodes.node_onex_sign_in_effect.handlers.environment_choice import (
     chosen_environment_name,
@@ -61,6 +64,7 @@ from omnimarket.nodes.node_onex_sign_in_effect.handlers.sign_in_session_store im
 )
 from omnimarket.nodes.node_onex_sign_in_effect.handlers.sign_in_settings import (
     browser_login_required,
+    read_sign_in_settings,
 )
 from omnimarket.nodes.node_onex_sign_in_effect.models.model_sign_in_environment import (
     ModelSignInEnvironment,
@@ -73,6 +77,7 @@ __all__ = [
     "browser_can_open",
     "login_command",
     "logout_command",
+    "offer_long_lived_token",
     "settings_command",
     "settings_view",
     "sign_in_required",
@@ -107,6 +112,15 @@ def _next_sign_in(environment: str) -> str:
     return f"Run {sign_in_command(environment)} to sign in."
 
 
+#: OMN-26044: `onex login` with nothing to sign in with and nobody to ask: the one command that gets a sign-in.
+_NO_CREDENTIAL: Final[str] = (
+    "No sign-in found on this computer. Run onex login --no-browser, open the link it prints on any "
+    "device and enter the code. With an API key instead: printf '%s' \"$ONEX_API_KEY\" | onex login --api-key-stdin"
+)
+_NO_LONG_LIVED: Final[str] = (
+    "OmniNode's sign-in server did not make a long-lived token, so nothing was stored and your current "
+    "sign-in is unchanged. An API key still signs you in: printf '%s' \"$ONEX_API_KEY\" | onex login --api-key-stdin"
+)
 _NO_KEY_ON_STDIN: Final[str] = (
     "no API key on stdin. Pipe it, e.g.: printf '%s' \"$ONXK\" | onex login --api-key-stdin"
 )
@@ -114,6 +128,8 @@ _NO_KEY_ON_STDIN: Final[str] = (
 
 #: `onex login` with no connection: the onex TUI's sentence, with the command;
 #: the service by its name, as no address is written in this code.
+_WAITING_FOR_APPROVAL = "Waiting for you to approve the sign-in..."
+
 _OFFLINE = (
     "Could not reach {service}. Check your connection, then run onex login again."
 )
@@ -380,18 +396,34 @@ def _refreshed(
     default=False,
     help="Sign in with an OmniNode API key piped on stdin. No browser is opened.",
 )
+@click.option(
+    "--create-token",
+    "create_token",
+    is_flag=True,
+    default=False,
+    help=(
+        "Make a long-lived sign-in token so later commands need no new sign-in. Prints a link and a "
+        "code to open on any device; no browser is opened here."
+    ),
+)
 def login_command(
     no_browser: bool,
     with_code: bool,
     again: bool,
     timeout_seconds: float,
     api_key_stdin: bool,
+    create_token: bool,
 ) -> None:
     """Sign in to OmniNode with an API key (no browser), or with a code, or in your browser."""
     store = _store()
     environment = _current_environment(store)
+    if create_token:
+        _create_long_lived_token(store, environment)
+        return
     if _key_sign_in(environment, api_key_stdin=api_key_stdin):
         return
+    # OMN-26044: asking for a code or a fresh sign-in is choosing an OAuth sign-in; nothing else is.
+    chose_oauth = no_browser or with_code or again
     # OMN-26044: a browser only when the contract requires one, and never with no terminal on stdin.
     no_browser = no_browser or not browser_login_required() or not _stdin_is_terminal()
     with _http() as client:
@@ -430,6 +462,17 @@ def login_command(
                         "Run onex logout first to sign in as someone else."
                     )
                     return
+        if not chose_oauth and not browser_login_required():
+            # OMN-26044: a stored API key is a valid sign-in; with none and nobody at a terminal, say what to run.
+            tenant = stored_api_key_tenant(_onex_home())
+            if tenant is not None:
+                click.echo(
+                    f"Already signed in to {environment.display_name} with an API key for tenant "
+                    f"'{tenant}'. Run onex login --create-token for a sign-in that renews itself."
+                )
+                return
+            if not _stdin_is_terminal():
+                raise click.ClickException(_NO_CREDENTIAL)
         try:
             session = None
             can_open = browser_can_open(
@@ -453,7 +496,7 @@ def login_command(
                     f"{device.verification_uri} and enter the code {device.user_code}"
                 )
                 click.echo(f"Or open {device.verification_uri_complete}")
-                click.echo("Waiting for you to approve the sign-in...")
+                click.echo(_WAITING_FOR_APPROVAL)
                 session = service.finish_device_sign_in(device)
         except ModelOnexError as exc:
             if exc.error_code == EnumCoreErrorCode.NETWORK_ERROR:
@@ -482,6 +525,118 @@ def login_command(
     ):
         _revoke_replaced(environment, existing)
     click.echo(f"Signed in to {environment.display_name} as {session.email}.")
+
+
+def _create_long_lived_token(
+    store: StoreSignInSession,
+    environment: ModelSignInEnvironment,
+    *,
+    say: Callable[[str], None] = click.echo,
+) -> str:
+    """Make a long-lived (offline) sign-in token with the device grant; "created" or "already".
+
+    A link and a code are printed to open on any device, so no browser is needed here. The scope that asks
+    for the long-lived token is the contract's ``long_lived_token_scope``. A server that does not make one
+    leaves the stored sign-in as it was.
+    """
+    scope = read_sign_in_settings().long_lived_token_scope
+    with _http() as client:
+        service = HandlerOnexSignIn(environment=environment, http=client)
+        try:
+            existing = store.load(environment.name)
+        except ModelOnexError:
+            existing = None
+        if existing is not None and existing.long_lived:
+            try:
+                with store.one_at_a_time():
+                    current = store.load(environment.name)
+                    fresh = current and _refreshed(store, service, current)
+            except ModelOnexError as exc:
+                if exc.error_code != EnumCoreErrorCode.AUTHENTICATION_ERROR:
+                    raise click.ClickException(_plain(exc)) from exc
+            else:
+                if fresh is not None and fresh.long_lived:
+                    say(
+                        f"You already have a long-lived token for {environment.display_name} as "
+                        f"{fresh.email}. Run onex logout to remove it."
+                    )
+                    return "already"
+        try:
+            device = service.start_device_sign_in(extra_scope=scope)
+            say(
+                f"To create a long-lived sign-in for {environment.display_name}, open "
+                f"{device.verification_uri} on any device and enter the code {device.user_code}"
+            )
+            say(f"Or open {device.verification_uri_complete}")
+            say(_WAITING_FOR_APPROVAL)
+            session = service.finish_device_sign_in(device)
+        except ModelOnexError as exc:
+            if exc.error_code == EnumCoreErrorCode.NETWORK_ERROR:
+                raise click.ClickException(
+                    _OFFLINE.format(service=_SERVICE_NAME)
+                ) from exc
+            if exc.error_code == EnumCoreErrorCode.AUTHENTICATION_ERROR and (
+                "refused a code sign-in" in _plain(exc)
+            ):
+                raise click.ClickException(_NO_LONG_LIVED) from exc
+            raise click.ClickException(_login_words(exc)) from exc
+        except KeyboardInterrupt:
+            raise click.ClickException(
+                "sign-in cancelled; nothing was stored."
+            ) from None
+        if not session.long_lived:
+            with contextlib.suppress(ModelOnexError):
+                service.revoke(session)
+            raise click.ClickException(_NO_LONG_LIVED)
+    try:
+        with store.one_at_a_time():
+            _say_kept(store.set_aside_damaged())
+            store.save(session)
+    except ModelOnexError as exc:
+        raise click.ClickException(_plain(exc)) from exc
+    if existing is not None and not same_server_session(
+        existing.access_token.get_secret_value(),
+        session.access_token.get_secret_value(),
+    ):
+        _revoke_replaced(environment, existing)
+    say(
+        f"Created a long-lived sign-in for {environment.display_name} as {session.email}. "
+        "It renews itself; run onex logout to remove it."
+    )
+    return "created"
+
+
+def offer_long_lived_token(*, interactive: bool) -> str:
+    """Offer the long-lived token as a yes or no question, default no (OMN-26044); what happened.
+
+    "not-asked": setup is not interactive or stdin is not a terminal, so the answer is no. "not-offered": the
+    contract's ``offer_long_lived_token_at_setup`` is false. "already": one is stored. "declined", "created"
+    or "failed" (said in a sentence, never an error: setup does not fail over this).
+    """
+    if not interactive or not _stdin_is_terminal():
+        return "not-asked"
+    try:
+        if not read_sign_in_settings().offer_long_lived_token_at_setup:
+            return "not-offered"
+        store = _store()
+        environment = _current_environment(store)
+        existing = store.load(environment.name)
+    except (click.ClickException, ModelOnexError):
+        return "not-offered"
+    if existing is not None and existing.long_lived:
+        return "already"
+    if not click.confirm(
+        "Create a long-lived sign-in token, so later onex commands need no new sign-in? "
+        "You get a link and a code to open on any device.",
+        default=False,
+    ):
+        click.echo("Skipped. Run onex login --create-token any time.")
+        return "declined"
+    try:
+        return _create_long_lived_token(store, environment)
+    except click.ClickException as exc:
+        click.echo(exc.message)
+        return "failed"
 
 
 def _stdin_is_terminal() -> bool:

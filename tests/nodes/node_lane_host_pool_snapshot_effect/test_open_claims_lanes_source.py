@@ -459,3 +459,67 @@ def test_failing_control_a_non_timeout_answer_error_is_not_masked_by_the_last_go
     ).handle(pool_request())
     assert result.status is EnumPoolSnapshotStatus.FAILED
     assert result.failure_reason is EnumPoolSnapshotFailureReason.LANES_UNREAD
+
+
+# The 2026-12-16T04:45Z reading from the ledger copy: 48 open CLAIMs named a host, 26 of them had a ledger row inside 45 minutes,
+# 22 had none (the lanes died when the Mac login lapsed about 02:40Z). The fill counted all 48 as running and read its room as 4.
+_RECORDED_NOW = datetime.fromisoformat("2026-12-16T04:45:00+00:00")
+_RECORDED_LIVE = {"host-a": 11, "host-b": 8, "host-c": 5, "host-d": 2}
+_RECORDED_DEAD = {"host-a": 13, "host-b": 5, "host-c": 2, "host-d": 2}
+
+
+def _claim_at(lane: str, host: str, newest_minutes_ago: int) -> str:
+    newest = (_RECORDED_NOW - timedelta(minutes=newest_minutes_ago)).strftime(
+        "%Y-%m-%dT%H:%M:%SZ"
+    )
+    return (
+        f"OPEN-CLAIM lane={lane} claim=2026-12-16T01:00:00Z db:1 ticket=OMN-1 newest-row={newest} "
+        f"kind=STATUS age={newest_minutes_ago}m rows=3 host={host} run=none leases=none liveness=unknown"
+    )
+
+
+def _recorded_lines() -> tuple[str, ...]:
+    lines = [_HEADER]
+    for host, n in _RECORDED_LIVE.items():
+        lines += [_claim_at(f"live-{host}-{i}", host, 10 + i) for i in range(n)]
+    for host, n in _RECORDED_DEAD.items():
+        lines += [_claim_at(f"dead-{host}-{i}", host, 60 + 20 * i) for i in range(n)]
+    return tuple(lines)
+
+
+def test_golden_a_claim_with_no_row_in_45_minutes_is_not_a_running_lane() -> None:
+    read = ScriptedPointRead(ModelPointAnswer(lines=_recorded_lines()))
+    counts = LedgerOpenClaimsLanesSource(read, 6).running_lanes(_RECORDED_NOW)
+    assert counts == _RECORDED_LIVE
+    assert sum(counts.values()) == 26
+
+
+def test_control_the_recorded_open_claims_without_a_liveness_bound_count_all_48() -> (
+    None
+):
+    read = ScriptedPointRead(ModelPointAnswer(lines=_recorded_lines()))
+    counts = LedgerOpenClaimsLanesSource(
+        read, 6, liveness_max_age_seconds=None
+    ).running_lanes(_RECORDED_NOW)
+    assert sum(counts.values()) == 48
+
+
+def test_boundary_a_row_exactly_45_minutes_old_still_counts_and_46_does_not() -> None:
+    read = ScriptedPointRead(
+        ModelPointAnswer(
+            lines=(
+                _HEADER,
+                _claim_at("edge-in", "h1", 45),
+                _claim_at("edge-out", "h1", 46),
+            )
+        )
+    )
+    assert LedgerOpenClaimsLanesSource(read, 6).running_lanes(_RECORDED_NOW) == {
+        "h1": 1
+    }
+
+
+def test_error_a_claim_line_with_no_newest_row_is_not_counted_as_live() -> None:
+    line = _claim("lane-x", "h1").replace("newest-row=2026-11-14T08:30:00Z ", "")
+    read = ScriptedPointRead(ModelPointAnswer(lines=(_HEADER, line)))
+    assert LedgerOpenClaimsLanesSource(read, 6).running_lanes(T0) == {}

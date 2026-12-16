@@ -274,8 +274,11 @@ def test_ac160_stop_docker_asks_and_cancel_quits_nothing(
         docker_engine, "_run", lambda cmd, **_: _record(ran, cmd, (0, "", ""))
     )
     result = _invoke(["stop", "--docker"], stdin="n\n")
-    assert "every other container" in result.output
+    # The question names the other containers (test_stop_names_containers);
+    # Docker lists none here, so it says so (operator 2026-12-15: list them).
+    assert "No other containers are running. Quit Docker?" in result.output
     assert not any(c[:3] == ["docker", "desktop", "stop"] for c in ran)
+    assert not any(c[:1] == ["osascript"] for c in ran)
     assert docker.compose_verbs() == []
 
 
