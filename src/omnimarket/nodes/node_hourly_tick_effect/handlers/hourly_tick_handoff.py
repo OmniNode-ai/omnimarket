@@ -14,7 +14,6 @@ pending until ``mark_pushed`` is told its push went out, so a failed push is ret
 from __future__ import annotations
 
 import json
-import os
 import re
 from pathlib import Path
 
@@ -27,19 +26,18 @@ from omnimarket.nodes.node_hourly_tick_effect.models.model_hourly_tick import (
 FIRE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 
 
-def state_dir() -> Path:
-    configured = os.environ.get("ONEX_STATE_DIR")
-    return Path(configured) if configured else Path.home() / ".local/state/onex"
+def state_dir(root: Path) -> Path:
+    return root / ".onex_state"
 
 
-def ledger_path() -> Path:
-    return state_dir() / "hourly-tick/handoffs.json"
+def ledger_path(root: Path) -> Path:
+    return state_dir(root) / "hourly-tick/handoffs.json"
 
 
-def drafts_path(fire_id: str) -> Path:
+def drafts_path(root: Path, fire_id: str) -> Path:
     if not FIRE_ID.fullmatch(fire_id):
         raise ValueError("hourly-tick: a handoff needs a valid fire id")
-    return state_dir() / "awaiting-reply" / f"{fire_id}-held-drafts.md"
+    return state_dir(root) / "awaiting-reply" / f"{fire_id}-held-drafts.md"
 
 
 def _plain(text: str) -> str:
@@ -51,8 +49,8 @@ def _plain(text: str) -> str:
     )
 
 
-def _load() -> dict[str, dict[str, str | None]]:
-    path = ledger_path()
+def _load(root: Path) -> dict[str, dict[str, str | None]]:
+    path = ledger_path(root)
     if not path.is_file():
         return {}
     data = json.loads(path.read_text())
@@ -61,8 +59,8 @@ def _load() -> dict[str, dict[str, str | None]]:
     return data
 
 
-def _save(state: dict[str, dict[str, str | None]]) -> None:
-    path = ledger_path()
+def _save(root: Path, state: dict[str, dict[str, str | None]]) -> None:
+    path = ledger_path(root)
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_suffix(".json.tmp")
     temporary.write_text(json.dumps(state, indent=1, sort_keys=True) + "\n")
@@ -104,14 +102,14 @@ def _push_for(comment_id: str, row: dict[str, str | None]) -> ModelHandoffPush:
 
 
 def record_handoffs(
-    items: list[ModelHeldHandoff], fire_id: str
+    root: Path, items: list[ModelHeldHandoff], fire_id: str
 ) -> ModelHandoffReport | None:
     """Write the handoffs not yet written and report every one still waiting for its push."""
     if not items:
         return None
-    state = _load()
+    state = _load(root)
     fresh = [item for item in items if item.comment_id not in state]
-    path = drafts_path(fire_id)
+    path = drafts_path(root, fire_id)
     if fresh:
         header = f"# Held human asks from the hourly tick {fire_id}\n\n"
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -125,7 +123,7 @@ def record_handoffs(
                 "drafts_file": str(path),
                 "pushed_at": None,
             }
-        _save(state)
+        _save(root, state)
     held_ids = {item.comment_id for item in items}
     pending = [
         _push_for(comment_id, row)
@@ -143,13 +141,13 @@ def record_handoffs(
     )
 
 
-def mark_pushed(comment_ids: list[str], now: str) -> list[str]:
+def mark_pushed(root: Path, comment_ids: list[str], now: str) -> list[str]:
     """Record that the push went out; an unknown id is refused, so a typo hides no pending one."""
-    state = _load()
+    state = _load(root)
     unknown = [c for c in comment_ids if c not in state]
     if unknown:
         raise ValueError(f"hourly-tick: no handoff for comment {', '.join(unknown)}")
     for comment_id in comment_ids:
         state[comment_id]["pushed_at"] = now
-    _save(state)
+    _save(root, state)
     return comment_ids

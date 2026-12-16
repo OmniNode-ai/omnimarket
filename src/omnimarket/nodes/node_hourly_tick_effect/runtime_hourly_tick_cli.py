@@ -19,7 +19,7 @@ from omnimarket.nodes.node_hourly_tick_effect.handlers.handler_hourly_tick impor
     build_record_request,
     prepared_result_path,
 )
-from omnimarket.nodes.node_hourly_tick_effect.handlers.handler_hourly_tick_handoff import (
+from omnimarket.nodes.node_hourly_tick_effect.handlers.hourly_tick_handoff import (
     mark_pushed,
 )
 from omnimarket.nodes.node_hourly_tick_effect.models.model_hourly_tick import (
@@ -111,15 +111,6 @@ def main(argv: list[str] | None = None) -> int:
         help="Comma-separated comment ids whose handoff push went out; touches nothing else",
     )
     args = parser.parse_args(argv)
-    if args.mark_pushed:
-        marked = mark_pushed(
-            [c for c in args.mark_pushed.split(",") if c],
-            datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        )
-        sys.stdout.write(
-            json.dumps({"marked_pushed": marked}, separators=(",", ":")) + "\n"
-        )
-        return 0
     if args.input and args.request_json:
         parser.error("choose --input or --request-json")
     if args.record and (
@@ -133,6 +124,18 @@ def main(argv: list[str] | None = None) -> int:
     if args.build_only and not args.record:
         parser.error("--build-only needs --record")
     root_value = os.environ.get("OMNI_HOME")
+    if args.mark_pushed:
+        if not root_value:
+            raise ValueError("hourly-tick: set OMNI_HOME")
+        marked = mark_pushed(
+            Path(root_value),
+            [c for c in args.mark_pushed.split(",") if c],
+            datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        )
+        sys.stdout.write(
+            json.dumps({"marked_pushed": marked}, separators=(",", ":")) + "\n"
+        )
+        return 0
     if args.record:
         if not root_value:
             raise ValueError("hourly-tick: set OMNI_HOME")
