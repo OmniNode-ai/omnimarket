@@ -15,8 +15,12 @@ from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_effects_held import 
     ModelEffectsGroupReading,
     ModelEscalationBrief,
 )
+from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_onex_dev_image_stale import (
+    ModelDevImageReadings,
+)
 from omnimarket.nodes.node_lab_alarm.protocols import (
     CanaryRunsUnreadableError,
+    DevImageSourceUnreadableError,
     EffectsGroupReadError,
     GroupNeverCommittedError,
     GroupUnreadableError,
@@ -208,6 +212,27 @@ class InMemoryUnitStateSource:
         return self.load_state, self.active_state
 
 
+class InMemoryDevImageSource:
+    """Serves one set of dev image readings, or refuses as the named source (``registry``, ``workloads``, ``merge``) that cannot be read."""
+
+    def __init__(
+        self,
+        readings: ModelDevImageReadings | None = None,
+        unreadable: str | None = None,
+    ) -> None:
+        self.readings = readings
+        self.unreadable = unreadable
+        self.reads = 0
+
+    def read(self) -> ModelDevImageReadings:
+        self.reads += 1
+        if self.unreadable is not None:
+            raise DevImageSourceUnreadableError(self.unreadable, "injected: unreadable")
+        if self.readings is None:
+            raise DevImageSourceUnreadableError("workloads", "no readings were given")
+        return self.readings
+
+
 class InMemoryCanaryRunSource:
     """Serves the canary workflow's runs, or refuses as a surface that cannot be read."""
 
@@ -257,6 +282,7 @@ class InMemoryProjectionNewest:
 
 __all__ = [
     "InMemoryCanaryRunSource",
+    "InMemoryDevImageSource",
     "InMemoryDispatcher",
     "InMemoryEffectsGroups",
     "InMemoryGrowthStreaks",
