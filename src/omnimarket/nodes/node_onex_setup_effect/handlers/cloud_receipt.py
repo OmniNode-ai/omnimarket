@@ -8,6 +8,7 @@ import contextlib
 import json
 import uuid
 from pathlib import Path
+from typing import Protocol
 from urllib.parse import urlsplit
 
 import click
@@ -25,9 +26,6 @@ from omnimarket.nodes.node_onex_sign_in_effect.handlers.environment_choice impor
 )
 from omnimarket.nodes.node_onex_sign_in_effect.handlers.sign_in_environments import (
     load_sign_in_environments,
-)
-from omnimarket.nodes.node_onex_sign_in_effect.models.model_sign_in_environment import (
-    ModelSignInEnvironment,
 )
 
 
@@ -190,22 +188,35 @@ def _same_gateway(url: str) -> str:
     return host.rstrip(".").lower()
 
 
-def _where(environment: ModelSignInEnvironment) -> str:
+class _Environment(Protocol):
+    """What these lines read from a sign-in environment: its name and gateway.
+
+    Typed structurally so this node does not import the sign-in node's model.
+    """
+
+    @property
+    def name(self) -> str: ...
+
+    @property
+    def gateway(self) -> str: ...
+
+
+def _where(environment: _Environment) -> str:
     """How a line names the environment: DEV or STAGING, or OmniNode on prod."""
     return badge_for(environment.name) or "OmniNode"
 
 
-def _sign_in_command(environment: ModelSignInEnvironment) -> str:
+def _sign_in_command(environment: _Environment) -> str:
     flag = "" if not badge_for(environment.name) else f" --{environment.name}"
     return f"onex{flag} login"
 
 
-def _login_command(environment: ModelSignInEnvironment) -> str:
+def _login_command(environment: _Environment) -> str:
     flag = "" if not badge_for(environment.name) else f" --{environment.name}"
     return f"onex{flag} cloud login --api-key-stdin"
 
 
-def _needs_a_key(environment: ModelSignInEnvironment) -> str:
+def _needs_a_key(environment: _Environment) -> str:
     """The one sentence for a computer with no cloud key: the command (the key is
     read with no echo, never typed on the command line) and where the key comes from."""
     return (
@@ -214,7 +225,7 @@ def _needs_a_key(environment: ModelSignInEnvironment) -> str:
     )
 
 
-def _named_by_gateway(gateway: str) -> ModelSignInEnvironment | None:
+def _named_by_gateway(gateway: str) -> _Environment | None:
     """The environment whose gateway this is, or None for a self-hosted one."""
     try:
         _, environments = load_sign_in_environments()
@@ -226,7 +237,7 @@ def _named_by_gateway(gateway: str) -> ModelSignInEnvironment | None:
     return None
 
 
-def _another_environments_key(stored: str, target: ModelSignInEnvironment) -> str:
+def _another_environments_key(stored: str, target: _Environment) -> str:
     """The one sentence for a saved key that belongs to another gateway than ``target``'s."""
     owner = _named_by_gateway(stored)
     belongs = _where(owner) if owner is not None else "another gateway"
