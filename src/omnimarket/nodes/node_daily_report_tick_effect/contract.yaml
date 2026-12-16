@@ -1,0 +1,80 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_daily_report_tick_effect
+node_type: effect
+runtime_profiles: [effects]
+contract_version: {major: 1, minor: 0, patch: 0}
+node_version: "1.0.0"
+description: >-
+  One daily better-than-yesterday report tick (OMN-27562), the durable scheduled unit that replaces the session-only
+  cron: reads merges per repository from the canonical clones for today and the days before, writes
+  better-than-yesterday-<UTC date>.md atomically for today on every tick, and writes any missing report of the
+  previous days. Exit codes: 0 done, 2 usage or unreadable input.
+input_model:
+  name: ModelDailyReportTickRequest
+  module: omnimarket.nodes.node_daily_report_tick_effect.models.model_daily_report_tick
+output_model:
+  name: ModelDailyReportTickResult
+  module: omnimarket.nodes.node_daily_report_tick_effect.models.model_daily_report_tick
+handler:
+  module: omnimarket.nodes.node_daily_report_tick_effect.handlers.handler_daily_report_tick
+  class: HandlerDailyReportTick
+  input_model: omnimarket.nodes.node_daily_report_tick_effect.models.model_daily_report_tick.ModelDailyReportTickRequest
+  output_model: omnimarket.nodes.node_daily_report_tick_effect.models.model_daily_report_tick.ModelDailyReportTickResult
+handler_routing:
+  routing_strategy: operation_match
+  default_handler: omnimarket.nodes.node_daily_report_tick_effect.handlers.handler_daily_report_tick:HandlerDailyReportTick
+  handlers:
+    - operation: run_daily_report_tick
+      handler:
+        name: HandlerDailyReportTick
+        module: omnimarket.nodes.node_daily_report_tick_effect.handlers.handler_daily_report_tick
+descriptor:
+  node_archetype: effect
+  purity: effectful
+  idempotent: true
+  timeout_ms: 120000
+  runtime_profiles:
+    - effects
+inputs:
+  registry_root: {type: str, required: true, description: Root that holds the canonical clones and the reports directory.}
+  now: {type: str, required: false, description: UTC timestamp used instead of the clock.}
+  dry_run: {type: bool, required: false, description: Compute the reports and write nothing.}
+  backfill_days: {type: int, required: false, description: Previous days whose missing report is written.}
+  reports_dir: {type: str, required: false, description: Where the reports are written.}
+outputs:
+  status: {type: str}
+  state: {type: str}
+  exit_code: {type: int}
+  date: {type: str}
+  written: {type: list}
+  log_line: {type: str}
+  error_message: {type: str}
+  report_text: {type: str}
+terminal_event: onex.evt.omnimarket.daily-report-tick-completed.v1
+runtime_dispatch:
+  command_topic: onex.cmd.omnimarket.daily-report-tick-requested.v1
+  # Nothing on the bus produces the command topic. The tick runs every 6 hours from the host timer unit, which runs the
+  # node's runtime_daily_report_tick module (the unit is declared in the host installer contract).
+  host_unit:
+    unit: daily-report-systemd
+event_bus:
+  subscribe_topics:
+    - onex.cmd.omnimarket.daily-report-tick-requested.v1
+  publish_topics:
+    - onex.evt.omnimarket.daily-report-tick-completed.v1
+externally_consumed_topics:
+  - onex.evt.omnimarket.daily-report-tick-completed.v1
+metadata:
+  transport_type: inmemory
+  description: Scheduled daily better-than-yesterday report tick
+  author: OmniNode Team
+  created: "2026-12-14"
+  related_tickets: [OMN-27562]
+broker_acl_grants:
+  - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.daily-report-tick-completed.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.daily-report-tick-completed.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.daily-report-tick-requested.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.daily-report-tick-requested.v1, operation: DESCRIBE}

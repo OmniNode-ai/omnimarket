@@ -39,6 +39,7 @@ from uuid import NAMESPACE_URL, uuid5
 import yaml
 from pydantic import ValidationError
 
+from omnimarket.handlers.overlay_store.overlay_errors import NodeOverlayError
 from omnimarket.handlers.process_environment import (
     export_to_process_environment,
     process_environment,
@@ -69,6 +70,9 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
     split_lines,
     start_until,
     task_text,
+)
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import (
+    controller_kept_out_reader,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.step_runner import (
     ENV_STEP_KEY,
@@ -568,7 +572,11 @@ def _answer(
             sys.stderr.write(f"lane-queue SHORTFALL {launched.shortfall}\n")
         return launched.model_dump_json()
     if args.verb == "queue-load":
-        lines, refused = split_lines(_file_text(args.file), require_read_at=True)
+        lines, refused = split_lines(
+            _file_text(args.file),
+            controller_kept_out_reader(env),
+            require_read_at=True,
+        )
         added = queue.enqueue_documents(lines, held=args.held)
         loaded = _stamp(now())
         for lane in lines:
@@ -658,7 +666,7 @@ def run_verb(
         for each in exc.refused:
             sys.stderr.write(f"lane-queue REFUSED {each.reason}\n")
         return EXIT_LINE_REFUSED
-    except LaneQueueInputError as exc:
+    except (LaneQueueInputError, NodeOverlayError) as exc:
         sys.stderr.write(f"lane-queue REFUSED {exc}\n")
         return EXIT_INPUT_UNAVAILABLE
     except LaneQueueError as exc:

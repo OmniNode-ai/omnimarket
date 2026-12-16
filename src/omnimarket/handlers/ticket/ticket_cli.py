@@ -74,7 +74,13 @@ def _bus_unavailable_answer(
 # A Done transition runs the done gate's verifier on the consumer, bounded at 540 s
 # (done_write_verify_seconds, OMN-26927); its terminal, a completion or a refusal, comes after
 # that run. The wait outlasts it, or the caller reads no_terminal for a refusal.
-_DEFAULT_WAIT_S = {"create": 60.0, "read": 60.0, "comment": 60.0, "transition": 570.0}
+_DEFAULT_WAIT_S = {
+    "create": 60.0,
+    "read": 60.0,
+    "comment": 60.0,
+    "transition": 570.0,
+    "append_criteria": 60.0,
+}
 
 
 @click.group("ticket")
@@ -99,12 +105,16 @@ def _command(operation: str) -> click.Command:
             for name in ("omnibase_path", "bus", "bus_lane", "kafka_bootstrap")
         }
         # read_bytes preserves CRLF and the caller's exact UTF-8 description/body.
-        for name in ("description", "body"):
+        for name in ("description", "body", "line"):
             path = fields.pop(f"{name}_file", None)
             if path is not None:
                 if fields.get(name):
                     raise click.UsageError(f"give --{name} or --{name}-file, not both")
                 fields[name] = Path(str(path)).read_bytes().decode("utf-8")
+        if "line" in fields:
+            fields["criterion_line"] = fields.pop("line")
+        if "label" in fields:
+            fields["criterion_label"] = fields.pop("label")
         draft_path = fields.pop("draft_file", None)
         draft_id = fields.pop("draft_id", None)
         if draft_path is not None:
@@ -151,6 +161,7 @@ def _command(operation: str) -> click.Command:
                     request=request,
                     correlation_id=correlation_id,
                     timeout_s=timeout_s,
+                    exclude_unset=True,
                 )
 
         try:
@@ -218,7 +229,18 @@ def _command(operation: str) -> click.Command:
         )(decorated)
     if operation == "transition":
         decorated = click.option("--state", required=True)(decorated)
-    return click.command(operation, help=_HELP[operation])(decorated)
+    if operation == "append_criteria":
+        decorated = click.option(
+            "--label", required=True, help="Criterion label, e.g. AC3."
+        )(decorated)
+        decorated = click.option("--line", default=None, help="The criterion line.")(
+            decorated
+        )
+        decorated = click.option(
+            "--line-file", type=click.Path(exists=True, dir_okay=False)
+        )(decorated)
+        decorated = click.option("--requesting-principal", default=None)(decorated)
+    return click.command(operation.replace("_", "-"), help=_HELP[operation])(decorated)
 
 
 _HELP: dict[str, str] = {
@@ -226,9 +248,10 @@ _HELP: dict[str, str] = {
     "read": "Read one ticket.",
     "comment": "Add a comment to a ticket.",
     "transition": "Move a ticket to another state.",
+    "append_criteria": "Append one acceptance criterion line to a ticket.",
 }
 
-for _operation in ("create", "read", "comment", "transition"):
+for _operation in ("create", "read", "comment", "transition", "append_criteria"):
     ticket_group.add_command(_command(_operation))
 
 

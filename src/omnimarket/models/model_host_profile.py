@@ -122,6 +122,13 @@ class ModelHostProfile(_Frozen):
         default=(),
         description="systemd units the host carries besides its liveness units",
     )
+    watcher_serve_host: str | None = Field(
+        default=None,
+        description=(
+            "the one setting naming the host that serves the PR watcher; a host that does not carry the serve unit "
+            "carries the pr-watcher-state-sync unit that copies the watcher state from it"
+        ),
+    )
     clones: tuple[ModelProfileClone, ...]
     overlay_clone: ModelProfileOverlayClone | None = None
     prepush: ModelProfilePrepush | None = None
@@ -191,6 +198,7 @@ class EnumDriftKind(StrEnum):
     OVERLAY_CLONE_DIRTY = "overlay_clone_dirty"
     OVERLAY_CLONE_UNMEASURED = "overlay_clone_unmeasured"
     UNDECLARED_UNIT = "undeclared_unit"
+    STALE_WATCHER_STATE = "stale_watcher_state"
 
 
 class ModelHostMeasurement(_Frozen):
@@ -215,6 +223,10 @@ class ModelHostMeasurement(_Frozen):
         default=(), description="native ids found in the declared liveness rows target"
     )
     units: tuple[str, ...] = Field(description="systemd unit names the host carries")
+    watcher_state_age_seconds: int | None = Field(
+        default=None,
+        description="age of the watcher state file at its first path under the registry root; None when absent",
+    )
     overlay_clone_measured: bool = Field(
         default=False, description="the overlay clone's state was read"
     )

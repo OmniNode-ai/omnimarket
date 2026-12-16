@@ -1,0 +1,81 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# ONEX Node Contract - Work Ledger Runtime Append Effect (OMN-19609)
+#
+# The ONEX runtime hosts this node: two replicas of the runtime each take commands in one consumer group, and the
+# check-then-append step of every replica runs under the database's advisory lock, injected with the store connection.
+# node_work_ledger_append_effect stays the node of the serve process; this one declares an event_bus block, so runtime
+# auto-wiring attaches it, and nothing here opens a database or takes a process lock.
+name: "node_work_ledger_runtime_append_effect"
+lifecycle: experimental
+node_type: "EFFECT_GENERIC"
+runtime_profiles: [effects]
+contract_version: {major: 0, minor: 1, patch: 0}
+node_version: "0.1.0"
+description: >
+  Appends the rows of one work-ledger append request to the injected ledger store, once per request id, under the
+  injected lock, and answers the receipt. The writer is the runtime's own broker principal, injected.
+input_model:
+  name: "ModelWorkLedgerAppendRequest"
+  module: "omnimarket.models.work_ledger_append.model_work_ledger_append"
+  description: "Request id, rows, ledger id, lane, host and time, plus an optional row id for append_if_absent."
+output_model:
+  name: "ModelWorkLedgerAppendReceipt"
+  module: "omnimarket.models.work_ledger_append.model_work_ledger_append"
+  description: "Status, exit code, output tail, ledger lines, host, duration and the writer principal."
+handler:
+  module: "omnimarket.nodes.node_work_ledger_runtime_append_effect.handlers.handler_work_ledger_runtime_append"
+  class: "HandlerWorkLedgerRuntimeAppend"
+  input_model: "omnimarket.models.work_ledger_append.model_work_ledger_append.ModelWorkLedgerAppendRequest"
+handler_routing:
+  routing_strategy: "operation_match"
+  default_handler: "omnimarket.nodes.node_work_ledger_runtime_append_effect.handlers.handler_work_ledger_runtime_append:HandlerWorkLedgerRuntimeAppend"
+  handlers:
+    - operation: "append_work_ledger_runtime"
+      handler:
+        name: "HandlerWorkLedgerRuntimeAppend"
+        module: "omnimarket.nodes.node_work_ledger_runtime_append_effect.handlers.handler_work_ledger_runtime_append"
+descriptor:
+  node_archetype: effect
+  purity: effectful
+  runtime_profiles: [effects]
+  idempotent: true
+  timeout_ms: 60000
+# The runtime login reads the command topic and writes both answer topics (OMN-24005 coverage gate).
+broker_acl_grants:
+  - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.work-ledger-runtime-append.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.work-ledger-runtime-append.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.work-ledger-runtime-append-completed.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.work-ledger-runtime-append-completed.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.work-ledger-runtime-append-failed.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.work-ledger-runtime-append-failed.v1, operation: DESCRIBE}
+event_bus:
+  subscribe_topics:
+    - onex.cmd.omnimarket.work-ledger-runtime-append.v1
+  publish_topics:
+    - onex.evt.omnimarket.work-ledger-runtime-append-completed.v1
+    - onex.evt.omnimarket.work-ledger-runtime-append-failed.v1
+# The writers (lane ledger CLIs, handoff nodes) send the command from outside any contract and read the receipt back
+# from outside any contract, so both edges are declared here instead of left to a phantom orphan.
+externally_produced_topics:
+  - topic: onex.cmd.omnimarket.work-ledger-runtime-append.v1
+    producer: "the lane ledger writers (onex-ledger and the handoff nodes), which publish the append command directly -- not a node contract"
+externally_consumed_topics:
+  - onex.evt.omnimarket.work-ledger-runtime-append-completed.v1
+  - onex.evt.omnimarket.work-ledger-runtime-append-failed.v1
+published_events:
+  - event_type: ModelWorkLedgerAppendReceipt
+    topic: onex.evt.omnimarket.work-ledger-runtime-append-completed.v1
+    description: "The receipt of an accepted, duplicate, refused or errored append."
+  - event_type: ModelWorkLedgerAppendCommandFailure
+    topic: onex.evt.omnimarket.work-ledger-runtime-append-failed.v1
+    description: "A handler crash."
+metadata:
+  transport_type: kafka
+  description: "Hosted by the ONEX runtime with its store connection and lock injected"
+  author: "OmniNode Team"
+  created: "2026-12-16"
+  tags: ["effect", "work-ledger", "OMN-19609"]
+  related_tickets: ["OMN-19609"]
