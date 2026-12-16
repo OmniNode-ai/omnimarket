@@ -87,6 +87,27 @@ def test_the_workflow_writes_only_through_the_github_landing_effect() -> None:
     assert workflow["overlay"]["keys"]["act_enabled"].startswith("false")
 
 
+def test_the_post_decision_github_writes_are_a_step_on_the_github_landing_effect() -> (
+    None
+):
+    """OMN-27675: the step that replaces the script's close, comment, retarget and re-run writes."""
+    steps = {s["id"]: s for s in _workflow()["steps"]}
+    assert "class_writes" in steps
+    step = steps["class_writes"]
+    assert step["node"] == "node_pr_landing_github_effect"
+    contract = (NODES / step["node"] / "contract.yaml").read_text(encoding="utf-8")
+    assert step["command_topic"] in contract
+    for operation in (
+        "close",
+        "comment",
+        "retarget",
+        "rerun_cancelled_job",
+        "rerun_summary_job",
+        "rerun_check_copy",
+    ):
+        assert f"- name: {operation}\n" in contract, operation
+
+
 def test_to_build_nodes_are_not_built_yet_and_private_nodes_are_not_in_omnimarket() -> (
     None
 ):

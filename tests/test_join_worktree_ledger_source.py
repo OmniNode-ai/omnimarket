@@ -37,13 +37,13 @@ from omnimarket.nodes.node_worktree_reconcile_effect.handlers.adapter_ledger_pro
 
 pytestmark = pytest.mark.unit
 
-NOW = datetime(2026, 11, 15, 12, 0, 0, tzinfo=UTC)
+NOW = datetime(2026, 11, 15, 3, 0, 0, tzinfo=UTC)
 TREE = Path("/w/OMN-5/repo")
 ROOT = Path("/w")
-CLAIM = "2026-11-14T09:00:00Z | CLAIM | lane=lane-a | ticket=OMN-5 | worktree=omni_worktrees/OMN-5/repo"
-DONE = "2026-11-14T10:00:00Z | TERMINAL | lane=lane-a | ticket=OMN-5 | outcome=done | worktree=removed:/w/OMN-5/repo"
-KEPT = "2026-11-14T10:00:00Z | TERMINAL | lane=lane-a | ticket=OMN-5 | outcome=partial | worktree=kept:/w/OMN-5/repo:x"
-ACTIVITY = "2026-11-15T10:00:00Z | CLAIM | lane=lane-b | ticket=OMN-9 | worktree=omni_worktrees/OMN-9/repo"
+CLAIM = "2026-11-14T22:00:00Z | CLAIM | lane=lane-a | ticket=OMN-5 | worktree=omni_worktrees/OMN-5/repo"
+DONE = "2026-11-14T23:00:00Z | TERMINAL | lane=lane-a | ticket=OMN-5 | outcome=done | worktree=removed:/w/OMN-5/repo"
+KEPT = "2026-11-14T23:00:00Z | TERMINAL | lane=lane-a | ticket=OMN-5 | outcome=partial | worktree=kept:/w/OMN-5/repo:x"
+ACTIVITY = "2026-11-15T02:00:00Z | CLAIM | lane=lane-b | ticket=OMN-9 | worktree=omni_worktrees/OMN-9/repo"
 
 
 def _receipt(day: str, written: str, kinds: str) -> str:
@@ -63,10 +63,9 @@ def _store(rows: list[str], *, receipts: dict[str, str]) -> HandlerWorkLedgerQue
     reader = InMemoryWorkLedgerQueryReader(
         parity_receipt_lane="work-ledger-parity", now=lambda: NOW
     )
-    written = {"2026-11-12": "13", "2026-11-13": "14", "2026-11-14": "15"}
+    # The receipt of day D is appended after D ends: the one for 2026-11-14 at 00:30Z on the 15th.
     texts = rows + [
-        _receipt(day, f"2026-11-{written[day]}T05:00:00Z", kinds)
-        for day, kinds in receipts.items()
+        _receipt(day, "2026-11-15T00:30:00Z", kinds) for day, kinds in receipts.items()
     ]
     for index, text in enumerate(texts):
         assert reader.ingest({"raw_row": text, "row_id": f"row-{index}"})
@@ -103,7 +102,7 @@ def _command() -> ModelWorktreeReconcileCommand:
     )
 
 
-FULL = {"2026-11-12": ALL_YES, "2026-11-13": ALL_YES, "2026-11-14": ALL_YES}
+FULL = {"2026-11-14": ALL_YES}
 
 
 def test_complete_parity_lets_a_finished_owner_vouch_for_its_tree() -> None:
@@ -116,7 +115,7 @@ def test_complete_parity_lets_a_finished_owner_vouch_for_its_tree() -> None:
 
 
 def test_a_terminal_kind_the_parity_marks_incomplete_leaves_the_ledger_unread() -> None:
-    receipts = FULL | {"2026-11-14": TERMINAL_NO}
+    receipts = {"2026-11-14": TERMINAL_NO}
     handler = _store([CLAIM, DONE, ACTIVITY], receipts=receipts)
     read = _reader(handler).read(_command(), NOW)
     assert read is not None
@@ -133,9 +132,10 @@ def test_a_terminal_that_keeps_the_worktree_does_not_finish_the_owner() -> None:
     assert owner_finished(TREE, ROOT, read) is False
 
 
-def test_a_day_with_no_receipt_before_a_measured_day_is_a_hole() -> None:
-    receipts = {"2026-11-12": ALL_YES, "2026-11-14": ALL_YES}
-    handler = _store([CLAIM, DONE, ACTIVITY], receipts=receipts)
+def test_a_window_with_both_of_its_days_unreceipted_is_unmeasured() -> None:
+    # The 6 h window crosses midnight: 2026-11-14 and 2026-11-15 both lack a receipt, one more
+    # than the one unmeasured day the settings allow.
+    handler = _store([CLAIM, DONE, ACTIVITY], receipts={})
     read = _reader(handler).read(_command(), NOW)
     assert read is not None
     assert read.reason == "projection_unmeasured"
