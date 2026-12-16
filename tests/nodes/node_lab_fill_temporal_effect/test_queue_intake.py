@@ -144,7 +144,7 @@ def _run(
     return fill.run_verb(parser.parse_args(argv), store=store, environ=environ)
 
 
-def test_queue_load_stores_none_of_a_file_with_a_refused_line_and_says_which(
+def test_queue_load_stores_the_passing_lines_of_a_file_with_a_refused_line_and_says_which(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     store = InMemoryFloorStateStore()
@@ -157,11 +157,12 @@ def test_queue_load_stores_none_of_a_file_with_a_refused_line_and_says_which(
     assert _run(["queue-load", "--file", str(source), *root], store, {}) == (
         fill.EXIT_LINE_REFUSED
     )
-    err = capsys.readouterr().err
+    out, err = capsys.readouterr()
     assert "q-5wqsreaders-1830c refused at intake" in err
     assert "q-5wsecoptional-0520c" not in err
+    assert [r["lane"] for r in json.loads(out)["refused"]] == ["q-5wqsreaders-1830c"]
     assert _run(["queue-read", *root], store, {}) == 0
-    assert json.loads(capsys.readouterr().out) == {"counts": {}}
+    assert json.loads(capsys.readouterr().out) == {"counts": {"queued": 1}}
 
 
 def test_a_refused_line_already_in_the_store_takes_no_slot_of_the_run() -> None:

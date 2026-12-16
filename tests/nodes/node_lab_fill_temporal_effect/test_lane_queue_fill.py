@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import json
+import math
 import sys
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
@@ -316,7 +317,12 @@ def test_load_and_read_count_both_sides_and_a_plan_without_settings_is_refused(
     source.write_text(QUEUE, encoding="utf-8")
     root = ["--registry-root", str(tmp_path)]
     assert _run(["queue-load", "--file", str(source), "--held", *root], store, {}) == 0
-    assert json.loads(capsys.readouterr().out) == {"read": 4, "added": 4, "stored": 4}
+    assert json.loads(capsys.readouterr().out) == {
+        "read": 4,
+        "added": 4,
+        "stored": 4,
+        "refused": [],
+    }
     assert _run(["queue-read", *root], store, {}) == 0
     assert json.loads(capsys.readouterr().out) == {"counts": {"held": 4}}
     step = {fill.ENV_STEP_KEY: "run-1/plan"}
@@ -731,6 +737,21 @@ def test_the_contract_holds_no_per_run_count_and_the_deadline_leaves_a_placement
     execution = schedule_execution_timeout(timedelta(seconds=cfg["interval_seconds"]))
     assert int(cfg["place_timeout_seconds"]) < execution.total_seconds()
     assert int(cfg["place_timeout_seconds"]) <= int(cfg["activity_timeout_seconds"])
+
+
+def test_the_workers_start_ten_lines_before_the_cutoff_at_the_measured_plan_and_placement_times(
+    tmp_path: Path,
+) -> None:
+    """2026-12-16 02:00Z to 03:00Z (OMN-24927): six runs leased 14 to 25 lines and placed 5 to 12, the rest returned
+    "not tried: the run had too little time left". The plan step ended 150 to 192 s into the run, a placement took 72 to
+    128 s, and the cutoff is 320 s: one wave of workers, so ``max_parallel`` was the number of lines a run placed."""
+    cfg = fill.load_queue_config(str(tmp_path))
+    bounds = lane_queue.ModelLaneQueueBounds.model_validate(cfg["bounds"])
+    execution = schedule_execution_timeout(timedelta(seconds=cfg["interval_seconds"]))
+    cutoff = execution.total_seconds() - int(cfg["place_timeout_seconds"])
+    slowest_plan, longest_placement, ten_lines = 192, 128, 10
+    waves = math.ceil((cutoff - slowest_plan) / longest_placement)
+    assert bounds.max_parallel * waves >= ten_lines
 
 
 def test_a_line_whose_own_input_file_is_missing_does_not_stop_the_run() -> None:
