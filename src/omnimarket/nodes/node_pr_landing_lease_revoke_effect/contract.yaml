@@ -52,6 +52,7 @@ terminal_event: onex.evt.omnimarket.pr-landing-lease-revoke-completed.v1
 
 # The trigger: the landing workflow's lease_revoke step runs this node on every landing pass, before the decision.
 runtime_dispatch:
+  command_topic: onex.cmd.omnimarket.pr-landing-lease-revoke-requested.v1
   external_trigger: true
   callers:
     - path: src/omnimarket/contracts/landing_workflow/landing_workflow.v1.yaml
