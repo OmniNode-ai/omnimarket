@@ -59,7 +59,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-import yaml
+from omnimarket.handlers.libyaml_loader import load_yaml_text
 
 #: The one key the runtime counts a write under.
 ROWS_UPSERTED_KEY = "rows_upserted"
@@ -203,7 +203,7 @@ def scan_node(nodes_root: Path, node_dir: Path) -> tuple[list[Finding], int]:
     contract_path = node_dir / "contract.yaml"
     if not contract_path.is_file():
         return [], 0
-    contract = yaml.safe_load(contract_path.read_text(encoding="utf-8")) or {}
+    contract = load_yaml_text(contract_path.read_text(encoding="utf-8")) or {}
     if not isinstance(contract, dict):
         return [], 0
 
