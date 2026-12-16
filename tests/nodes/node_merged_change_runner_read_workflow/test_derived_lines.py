@@ -4,7 +4,7 @@
 
 import os
 import subprocess
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -24,7 +24,8 @@ from omnimarket.nodes.node_merged_change_runner_read_workflow.runtime_runner_rea
 
 pytestmark = pytest.mark.unit
 
-NOW = datetime(2026, 12, 16, 3, tzinfo=UTC)
+# The commits the tests make carry the wall clock, so the read time is an hour past it.
+NOW = datetime.now(UTC) + timedelta(hours=1)
 DERIVED = contract_config()["derived_lines"]
 KEYS = {"nodes_dir": DERIVED["nodes_dir"], "tick_mark": DERIVED["tick_topic_mark"]}
 NODE_FILE = "src/omnimarket/nodes/node_a/handlers/handler_a.py"
