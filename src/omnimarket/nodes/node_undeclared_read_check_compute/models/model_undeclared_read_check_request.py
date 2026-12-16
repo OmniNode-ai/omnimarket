@@ -18,6 +18,10 @@ class ModelUndeclaredReadCheckRequest(BaseModel):
     overlay_documents: dict[str, Any] = Field(
         description="Overlay document name to its parsed content, every overlay of the roots the caller read"
     )
+    contract_documents: dict[str, Any] = Field(
+        default_factory=dict,
+        description="Node directory (src/<package>/nodes/<node>) to its parsed contract.yaml; only the reading node's own contract can declare an env read",
+    )
 
 
 __all__ = ["ModelUndeclaredReadCheckRequest"]

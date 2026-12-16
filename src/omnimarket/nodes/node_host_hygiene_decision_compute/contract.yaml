@@ -51,6 +51,8 @@ event_bus:
   publish_topics: []
 runtime_dispatch:
   external_trigger: "Direct Python invocation of the handler by node_host_hygiene_orchestrator with the decision request."
+  callers:
+    - path: src/omnimarket/nodes/node_host_hygiene_orchestrator/handlers/host_hygiene_run.py
 descriptor:
   runtime_profiles: []
   node_archetype: compute

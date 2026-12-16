@@ -1,0 +1,31 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_standup_milestone_effect
+version: 1.0.0
+description: >-
+  Read the milestone a standup leads with, as the standup_milestone overlay declares it: whether it works step by step, the merged changes that sit under its blocking work, its recorded date and the live state of the pull requests a draft names.
+pack: operator_tooling
+node_role: effect
+display_name: Standup Milestone Effect
+omnibase_core_compat: '>=0.40.0,<1.0.0'
+entry_points:
+  onex.nodes:
+    node_standup_milestone_effect: omnimarket.nodes.node_standup_milestone_effect
+capabilities:
+  standalone: true
+  full_runtime: false
+  requires_network: true
+  requires_repo: false
+  requires_secrets: true
+  requires_docker: false
+  side_effect_class: external_read
+dependencies:
+- omnibase_core>=0.40.0
+authors:
+- OmniNode Platform Team
+license: MIT
+tags:
+- effect
+- standup
+- milestone
+- read-only

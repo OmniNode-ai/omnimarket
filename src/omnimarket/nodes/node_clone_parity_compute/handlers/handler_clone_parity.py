@@ -86,6 +86,14 @@ print("PARITY-GITIDENT %s %s" % git_identity())
 # The default branch is re-read from the remote first (OMN-20266): refs/remotes/origin/HEAD is cut at clone time and fetch never moves it, so a
 # clone kept on dev by the host reconciler was refused as "not the default branch main" after the remote default became dev.
 PROVISION_FAST_FORWARD_SH = r"""if [ -n "$D" ] && [ "$NEW" = 0 ]; then
+  cw=$(git -C "$D" config --local --get core.worktree) || cw=""
+  if [ -n "$cw" ]; then
+    case "$cw" in /*) cwp="$cw";; *) cwp="$D/.git/$cw";; esac
+    gd=$(cd "$D/.git" 2>/dev/null && pwd -P) || gd=""
+    ptr=$(sed -n "s/^gitdir: //p" "$cwp/.git" 2>/dev/null | head -n 1)
+    case "$ptr" in /*) ptr=$(cd "$ptr" 2>/dev/null && pwd -P) || ptr="";; esac
+    case "$ptr" in "$gd"/worktrees/*) [ -n "$gd" ] && git -C "$D" config --local --unset core.worktree && printf "PROVISIONED clone:%s core-worktree unset (was the linked worktree %s)\n" "$n" "$cw";; esac
+  fi
   git -C "$D" fetch -q origin >/dev/null 2>&1 || true
   case "$(git -C "$D" config --get remote.origin.url)" in git@github.com:*|https://github.com/*|ssh://git@github.com/*)
     ONEX_CANONICAL_CONVERGE=1 git -C "$D" remote set-head origin --auto >/dev/null 2>&1 || true;; esac
@@ -96,8 +104,28 @@ PROVISION_FAST_FORWARD_SH = r"""if [ -n "$D" ] && [ "$NEW" = 0 ]; then
   elif [ "$cur" != "$def" ]; then fail "clone:$n" fast-forward "checked out ${cur:-a detached HEAD}, not the default branch $def"
   else
     dirty=$(git -C "$D" status --porcelain 2>&1 | cut -c4-); nd=$(printf "%s" "$dirty" | grep -c .)
+    out=$(git -C "$D" merge --ff-only -q "$ref" 2>&1) && ok=1 || ok=0
+    if [ "$ok" = 0 ] && [ "$nd" -gt 0 ]; then
+      restored=0
+      while IFS= read -r line; do
+        st=$(printf "%s" "$line" | cut -c1-2); p=$(printf "%s" "$line" | cut -c4-)
+        case "$p" in ""|\"*|*" -> "*) continue;; esac
+        if [ "$st" = "??" ]; then
+          [ -f "$D/$p" ] && git -C "$D" show "$ref:$p" 2>/dev/null | cmp -s - "$D/$p" && rm -f -- "$D/$p" && restored=$((restored+1))
+        else
+          case "$st" in *D*|*A*|*R*|*C*|*U*) continue;; esac
+          if git -C "$D" diff --quiet "$ref" -- "$p" && git -C "$D" diff --cached --quiet -- "$p" && git -C "$D" checkout -q HEAD -- "$p"; then restored=$((restored+1)); fi
+        fi
+      done <<EOF2
+$(git -C "$D" status --porcelain -uall 2>/dev/null)
+EOF2
+      if [ "$restored" -gt 0 ]; then
+        dirty=$(git -C "$D" status --porcelain 2>&1 | cut -c4-); nd=$(printf "%s" "$dirty" | grep -c .)
+        out=$(git -C "$D" merge --ff-only -q "$ref" 2>&1) && ok=1 || ok=0
+      fi
+    fi
     names=$(printf "%s\n" "$dirty" | head -n 10 | tr "\n" " " | sed "s/ *$//"); [ "$nd" -gt 10 ] && names="$names ..."
-    if out=$(git -C "$D" merge --ff-only -q "$ref" 2>&1); then kept=""
+    if [ "$ok" = 1 ]; then kept=""
       [ "$nd" -gt 0 ] && kept=" (kept $nd local change(s): $names)"
       printf "PROVISIONED clone:%s fast-forward %s%s\n" "$n" "$(git -C "$D" rev-parse --short=12 HEAD)" "$kept"
     elif [ "$nd" -gt 0 ]; then fail "clone:$n" fast-forward "the clone has $nd uncommitted path(s): $names; git: $out"
@@ -111,6 +139,8 @@ PROVISION_HOOK_SH = r"""if [ -n "$D" ]; then
   [ -n "$hp" ] || hp=$(git -C "$D" rev-parse --git-path hooks)
   case "$hp" in /*) H="$hp/pre-commit";; *) H="$D/$hp/pre-commit";; esac
   if [ -f "$H" ] && [ -x "$H" ]; then :
+  elif [ ! -f "$D/.pre-commit-config.yaml" ] && ! git -C "$D" cat-file -e "$(git -C "$D" symbolic-ref -q refs/remotes/origin/HEAD || echo refs/remotes/origin/main):.pre-commit-config.yaml" 2>/dev/null \
+       && ! git -C "$D" cat-file -e "refs/remotes/origin/dev:.pre-commit-config.yaml" 2>/dev/null; then printf "PROVISIONED hook:%s hook none\n" "$n"
   elif [ ! -f "$D/.pre-commit-config.yaml" ]; then fail "hook:$n" hook "the clone has no .pre-commit-config.yaml to install a hook from"
   elif [ -n "$(git -C "$D" config --get core.hooksPath)" ]; then
     fail "hook:$n" hook "core.hooksPath is $hp, which holds no executable pre-commit, and pre-commit install refuses while it is set"

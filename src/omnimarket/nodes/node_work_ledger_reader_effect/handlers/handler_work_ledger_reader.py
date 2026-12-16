@@ -101,10 +101,50 @@ def merge_pages(
     )
 
 
+# The query node's answer-bound refusal ("... against the bound of N bytes") and the bus session's
+# own words for it ("answer over the bound").
+_OVER_BOUND = re.compile(r"against the bound of|over[ -]the[ -]bound", re.I)
+
+
+def _is_over_bound(error: str) -> bool:
+    return _OVER_BOUND.search(error) is not None
+
+
 def _token(text: str) -> str:
     """A reason cell: lower-case words joined by hyphens, bounded."""
     out = "".join(c if c.isalnum() else "-" for c in text.lower())
     return "-".join(part for part in out.split("-") if part)[:80] or "unknown"
+
+
+# The query node's row-bound refusal ("the read would take over N rows from the store"): the window holds more rows than
+# one read may take, so the window is read as two halves (OMN-27273).
+_OVER_ROWS = re.compile(r"the read would take over \d+ rows")
+MIN_SLICE = timedelta(hours=1)
+MAX_SLICE_READS = 64
+
+
+def _stamp(instant: datetime) -> str:
+    return instant.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+_RULING_LOOKUPS = frozenset({EnumReaderQuery.RULING_SINCE, EnumReaderQuery.RULING_ON})
+# A refusal the node names, carried through the bus client's message (OMN-18645).
+_REFUSED = re.compile(r"refused the request: (?P<why>.+)$", re.S)
+
+
+def failure_reason(error: str) -> str:
+    """The reason cell of a failed read; a timeout and a node refusal keep their cause in the cell.
+
+    ``node-read-failed-timeout-...`` when the node did not answer within the route's bound,
+    ``node-read-failed-refused-<the node's reason>`` when it refused (for example a missing table or
+    index), and ``node-read-failed-<error>`` otherwise; the cause stays inside the bounded cell.
+    """
+    refused = _REFUSED.search(error)
+    if refused:
+        return f"node-read-failed-refused-{_token(refused['why'])}"
+    if "TimeoutError" in error or "timed out" in error.lower():
+        return f"node-read-failed-timeout-{_token(error)}"
+    return f"node-read-failed-{_token(error)}"
 
 
 class HandlerWorkLedgerReader:
@@ -153,12 +193,16 @@ class HandlerWorkLedgerReader:
         if request.query is EnumReaderQuery.OPEN_RULINGS and not request.ticket:
             raise ValueError("an open-rulings read names its ticket")
         now = self._clock().astimezone(UTC)
-        answer = self._read_open_set(request, now)
+        answer = (
+            self._read_ruling_lookup(request)
+            if request.query in _RULING_LOOKUPS
+            else self._read_open_set(request, now)
+        )
         if answer.error is not None:
             return self._finish(
                 request,
                 EnumReaderStatus.UNREADABLE,
-                f"node-read-failed-{_token(answer.error)}",
+                failure_reason(answer.error),
                 answer=None,
                 age=None,
                 parity=EnumReaderParity.UNREAD,
@@ -199,11 +243,68 @@ class HandlerWorkLedgerReader:
         not end within max_pages is an error, never a cut-short answer. A rows read names its
         window: since is the injected clock's now minus window_hours, read once at the start
         of handle and used for every page. An open-claims read names its window the same way:
-        claims_since is now minus window_hours, so only claims opened inside it are sent."""
+        claims_since is now minus window_hours, so only claims opened inside it are sent.
+
+        A rows window the query node refuses for its row bound is cut in half by [since, until], each half
+        read the same way and the halves merged in time order without a repeat (OMN-27273). A slice under
+        MIN_SLICE, or the MAX_SLICE_READS-th read, ends as a typed refusal naming the window.
+        """
+        since, until = self._range(request, now)
+        return self._read_slice(request, now, since, until, [0])
+
+    def _read_slice(
+        self,
+        request: ModelReaderRequest,
+        now: datetime,
+        since: datetime | None,
+        until: datetime | None,
+        reads: list[int],
+    ) -> ModelPointAnswer:
+        reads[0] += 1
+        answer = self._read_pages(request, now, since, until)
+        if (
+            answer.error is None
+            or request.query is not EnumReaderQuery.ROWS
+            or since is None
+            or _OVER_ROWS.search(answer.error) is None
+        ):
+            return answer
+        end = (until or now).astimezone(UTC)
+        start = since.astimezone(UTC)
+        window = f"{_stamp(start)}/{_stamp(end)}"
+        if end - start < 2 * MIN_SLICE or reads[0] >= MAX_SLICE_READS:
+            return ModelPointAnswer(error=f"read-window-over-row-bound:{window}")
+        mid = (start + (end - start) / 2).replace(microsecond=0)
+        halves = [
+            self._read_slice(request, now, start, mid, reads),
+            self._read_slice(request, now, mid, until, reads),
+        ]
+        for half in halves:
+            if half.error is not None:
+                return half
+        seen: set[str] = set()
+        lines: list[str] = []
+        for half in halves:
+            fresh = [line for line in half.lines if line not in seen]
+            seen.update(half.lines)
+            lines.extend(fresh)
+        marks = [h.watermark for h in halves if h.watermark is not None]
+        return ModelPointAnswer(
+            lines=tuple(lines),
+            matched=len(lines),
+            watermark=min(marks) if len(marks) == len(halves) else None,
+        )
+
+    def _read_pages(
+        self,
+        request: ModelReaderRequest,
+        now: datetime,
+        since: datetime | None,
+        until: datetime | None,
+    ) -> ModelPointAnswer:
         pages: list[ModelPointAnswer] = []
         cursor: str | None = None
         is_rows = request.query in (EnumReaderQuery.ROWS, EnumReaderQuery.ROW_AT)
-        since, until = self._range(request, now)
         max_pages = self._overlay.max_pages
         if (
             request.query is EnumReaderQuery.ROWS
@@ -211,7 +312,11 @@ class HandlerWorkLedgerReader:
             and self._overlay.range_max_pages is not None
         ):
             max_pages = self._overlay.range_max_pages
-        for _ in range(max_pages):
+        page_size = self._overlay.page_size_by_query.get(
+            request.query, self._overlay.page_size
+        )
+        # A refused page is read again smaller and does not count against max_pages: the page budget counts answers.
+        while len(pages) < max_pages:
             page = self._read.read(
                 ModelPointQuery(
                     query="rows" if is_rows else request.query.value,
@@ -231,20 +336,47 @@ class HandlerWorkLedgerReader:
                     ),
                     kinds=request.kinds,
                     term=request.term,
-                    page_size=self._overlay.page_size_by_query.get(
-                        request.query, self._overlay.page_size
-                    ),
+                    page_size=page_size,
                     cursor=cursor,
                     lines_only=self._overlay.rows_lines_only and is_rows,
                 )
             )
             if page.error is not None:
-                return page
+                if not _is_over_bound(page.error):
+                    return page
+                # The node refused this page for its answer bound (OMN-27273): read the same cursor again at half
+                # the page size, and keep the smaller size for the pages after it, so no answer passes the bound.
+                if page_size <= 1:
+                    return ModelPointAnswer(
+                        error="page-over-answer-bound-at-page-size-1"
+                    )
+                page_size //= 2
+                continue
             pages.append(page)
             cursor = page.next_cursor
             if cursor is None:
                 return merge_pages(request.query, pages)
         return ModelPointAnswer(error=f"open-set-longer-than-{max_pages}-pages")
+
+    def _read_ruling_lookup(self, request: ModelReaderRequest) -> ModelPointAnswer:
+        """A direct ruling lookup (OMN-18645): one open-rulings request by lane or by key, one page."""
+        row_ref = None
+        if request.query is EnumReaderQuery.RULING_ON:
+            assert request.at is not None
+            row_ref = request.at.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ") + (
+                f":{request.lane}" if request.lane else ""
+            )
+        page = self._read.read(
+            ModelPointQuery(
+                query="open-rulings",
+                lane=request.lane if row_ref is None else None,
+                row_ref=row_ref,
+                since=request.since,
+            )
+        )
+        if page.error is None and page.next_cursor is not None:
+            return ModelPointAnswer(error="ruling-lookup-answered-more-than-one-page")
+        return page
 
     @staticmethod
     def _range(

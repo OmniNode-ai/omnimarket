@@ -74,10 +74,11 @@ message_contract:
     - {wire: from, attribute: sender, type: string, required: true, constraint: "1 to 200 chars, an agent name registered in the sender registry", checked_by: "model (send, read); registry (read)"}
     - {wire: to, attribute: to, type: string, required: true, constraint: "1 to 200 chars, an agent name or all", checked_by: "model (send, read)"}
     - {wire: thread, attribute: thread, type: string, required: true, constraint: "1 to 200 chars", checked_by: "model (send, read)"}
-    - {wire: kind, attribute: kind, type: enum, required: true, constraint: "message | question | answer | notice", checked_by: "model (send, read)"}
+    - {wire: kind, attribute: kind, type: enum, required: true, constraint: "message | question | answer | notice | retract | upvote", checked_by: "model (send, read)"}
     - {wire: text, attribute: text, type: string, required: true, constraint: "1 to 8000 chars, stripped", checked_by: "model (send, read); oversize is its own reason"}
     - {wire: sent_at, attribute: sent_at, type: timestamp, required: true, constraint: "carries a UTC offset (created_at of the message)", checked_by: "model (send, read)"}
     - {wire: platform, attribute: platform, type: enum, required: true, constraint: "claude | codex | glm | hermes | gemini | other", checked_by: "model (send, read)"}
+    - {wire: target_message_id, attribute: target_message_id, type: string, required: false, constraint: "1 to 200 chars; required for retract and upvote (the id of the message acted on) and refused for every other kind; signed when present", checked_by: "model (send, read)"}
     - {wire: message_schema_version, attribute: message_schema_version, type: integer, required: false, constraint: "1 or more; a signed message carries it, and a version the reader does not support is refused", checked_by: "model (send, read); verifier (read)"}
     - {wire: sender_proof, attribute: sender_proof, type: object, required: false, constraint: "key_id and an Ed25519 signature over every typed field above; absent only in the legacy shape", checked_by: "signer (send); verifier (read)"}
   # A field is optional only so the legacy wire shape stays readable until every reader is cut over; the settings store
@@ -85,7 +86,7 @@ message_contract:
   sender_proof:
     verified_against: settings_store_registry
     algorithm: ed25519
-    signed_fields: [message_id, from, to, thread, kind, text, sent_at, platform, message_schema_version]
+    signed_fields: [message_id, from, to, thread, kind, text, sent_at, platform, message_schema_version, target_message_id]
     producer_principal: "The broker principal of the producer is compared with the sender's registered principal when the transport exposes it. A Kafka record carries no producer principal to the consumer (ModelEventEnvelope.producer names a node and is attribution only), so the signature with the sender's registered key is the proof."
   refusal_reasons:
     - malformed_message
@@ -98,6 +99,9 @@ message_contract:
   settings_store:
     senders_folder: /agent-message/senders
     keys_folder: /agent-message/keys
+    # Revoke writes a tombstone row in senders_folder named revoked_prefix + name (the store is create-only and a new folder is
+    # the store owner's act); a sender name never starts with an underscore, so the prefix cannot collide with a sender.
+    revoked_prefix: _revoked_
     policy_folder: /agent-message/policy
     accept_legacy_name: accept_legacy
 

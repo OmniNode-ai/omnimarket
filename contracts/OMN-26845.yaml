@@ -1,0 +1,66 @@
+---
+schema_version: "1.0.0"
+ticket_id: OMN-26845
+title: The MCP server lists and admits write and destructive tools only with an explicit grant, and never an unclassed row
+summary: node_mcp_server_effect applies the tool access class, refuses an ambiguous tool name, decodes capabilities.mcp leniently and applies the full listing predicate
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+delivers: [AC1, AC2, AC3, AC4]
+requirements:
+  - id: req-omn26845-access-class-grant
+    statement: "The MCP server node lists and admits a write or destructive tool only for a caller whose grant names it, never lists an unclassed row, refuses an ambiguous tool name, and applies the full listing predicate to listing and admission alike."
+    acceptance:
+      - id: AC1
+        statement: "AC1: a credential with tool_names unset lists cognee_recall and cognee_cognify_status and not cognee_remember or cognee_forget, its direct call to cognee_forget refuses tool_not_listed, and a credential whose grant names it lists and is admitted -- falsifier: uv run pytest on the listing and admission tests shows a write tool, an admitted route, or a refusal of the granted call"
+      - id: AC2
+        statement: "AC2: two eligible rows exposing one tool_name list neither and a direct call refuses tool_name_ambiguous -- falsifier: either row is listed or a call reaches one of them"
+      - id: AC3
+        statement: "AC3: the registry reader decodes capabilities.mcp through a lenient model whose access_class is optional, and an unclassed legacy entry is excluded from listing in a mixed projection -- falsifier: decoding raises or a legacy entry is listed"
+      - id: AC4
+        statement: "AC4: listing and admission both apply the full predicate (ACTIVE, mcp-enabled, committed generation, sealed-roster member), a withdrawn or superseded row is refused tool_not_listed, and an unstamped row counts as committed only before its announcer's first commit -- falsifier: either differs for the same fixture row made current"
+evidence_requirements:
+  - kind: "ci"
+    description: "CI passes on merge PR"
+    command: "gh pr checks"
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn26845-access-class-grant"
+    description: "An unset grant lists the read tools only, a destructive direct call refuses tool_not_listed, a granted write tool lists and is admitted"
+    source: "manual"
+    binds_ac: [AC1]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_mcp_server_effect/test_access_class_omn26845.py -q -k access_class -p no:cacheprovider"
+  - id: "dod-omn26845-tool-name-ambiguous"
+    description: "Two eligible rows with one tool name list neither and a call refuses tool_name_ambiguous"
+    source: "manual"
+    binds_ac: [AC2]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_mcp_server_effect/test_access_class_omn26845.py -q -k 'two_eligible or ineligible_twin' -p no:cacheprovider"
+  - id: "dod-omn26845-lenient-decode"
+    description: "The registry reader decodes an entry with no access_class and the unclassed entry is not listed in a mixed projection"
+    source: "manual"
+    binds_ac: [AC3]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_mcp_server_effect/test_access_class_omn26845.py -q -k lenient_decode -p no:cacheprovider"
+  - id: "dod-omn26845-full-predicate"
+    description: "Listing and admission agree on every generation, roster and withdrawn fixture row"
+    source: "manual"
+    binds_ac: [AC4]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_mcp_server_effect/test_access_class_omn26845.py -q -k full_predicate -p no:cacheprovider"
+  - id: "dod-omn26845-integration-proof"
+    description: "Local Done gate only, so it binds no criterion here: the pushed head carries the shared listing and admission resolver (the lab test run's host, sha and exit code are in the pull request body)"
+    source: "manual"
+    execution_scope: local_done_gate
+    checks:
+      - check_type: "command"
+        check_value: "bash -c 'gh api \"repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_mcp_server_effect/handlers/handler_mcp_tools_list.py?ref=$(git rev-parse HEAD)\" --jq .content | base64 -d | grep -q \"def resolve\"'"
+        cwd: "."

@@ -47,7 +47,11 @@ class InMemoryRestartReader:
     def __init__(self) -> None:
         self.readings: dict[str, tuple[int, str]] = {}
         self.unreadable: dict[str, str] = {}
+        self.crash_lines: dict[str, str] = {}
         self.calls: list[str] = []
+
+    def crash_line(self, container: str, timeout: float) -> str:
+        return self.crash_lines.get(container, "")
 
     def read(self, container: str, timeout: float) -> tuple[int, str]:
         self.calls.append(container)
@@ -59,6 +63,13 @@ class InMemoryRestartReader:
 
 
 _INSPECT_FORMAT = "{{.RestartCount}} {{.State.Status}}"
+_LOG_TAIL_LINES = "400"
+_CRASH_MARKER = re.compile(
+    r"segmentation fault|sigsegv|sigabrt|assert(ion)? (failed|failure)|"
+    r"\bfatal\b|\baborting\b|terminate called|core dumped|out of memory|\boom\b",
+    re.IGNORECASE,
+)
+_CRASH_LINE_LIMIT = 200
 
 
 class SshDockerRestartReader:
@@ -74,12 +85,35 @@ class SshDockerRestartReader:
     def __init__(self, docker_command: Sequence[str]) -> None:
         self._prefix = list(docker_command)
 
+    def _argv(self, args: Sequence[str]) -> list[str]:
+        if self._prefix == ["docker"]:
+            return [*self._prefix, *args]
+        return [*self._prefix, *(shlex.quote(part) for part in args)]
+
+    def crash_line(self, container: str, timeout: float) -> str:
+        """The last log line of the container that names a crash, or an empty string; never raises.
+
+        A crash line is evidence for the alarm, not a reading: a docker that cannot answer, or a log with no
+        crash marker, yields an empty string and the alarm names it as not found.
+        """
+        argv = self._argv(["logs", "--tail", _LOG_TAIL_LINES, container])
+        try:
+            result = subprocess.run(
+                argv, capture_output=True, text=True, check=False, timeout=timeout
+            )
+        except (subprocess.TimeoutExpired, OSError):
+            return ""
+        if result.returncode != 0:
+            return ""
+        lines = ((result.stdout or "") + "\n" + (result.stderr or "")).splitlines()
+        for line in reversed(lines):
+            if _CRASH_MARKER.search(line):
+                return line.strip()[:_CRASH_LINE_LIMIT]
+        return ""
+
     def read(self, container: str, timeout: float) -> tuple[int, str]:
         inspect = ["inspect", "-f", _INSPECT_FORMAT, container]
-        if self._prefix == ["docker"]:
-            argv = [*self._prefix, *inspect]
-        else:
-            argv = [*self._prefix, *(shlex.quote(part) for part in inspect)]
+        argv = self._argv(inspect)
         try:
             result = subprocess.run(
                 argv, capture_output=True, text=True, check=False, timeout=timeout

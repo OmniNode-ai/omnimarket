@@ -12,6 +12,7 @@ clobber a newer terminal even if two deliveries race past the fold.
 from __future__ import annotations
 
 import asyncio
+import logging
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -19,6 +20,10 @@ from uuid import UUID
 
 import yaml
 
+from omnimarket.handlers.delivery_timing import log_delivery_duration
+from omnimarket.models.boundary_failure_terminal import (
+    acknowledge_boundary_failure_terminal,
+)
 from omnimarket.models.model_projection_request import ModelProjectionRequest
 from omnimarket.nodes.node_projection_delegation_budget_readings.handlers.handler_projection_delegation_budget_readings import (
     HandlerProjectionDelegationBudgetReadings,
@@ -30,9 +35,12 @@ from omnimarket.nodes.node_projection_delegation_budget_readings.models import (
 )
 from omnimarket.projection.envelope import (
     envelope_event_timestamp,
+    is_boundary_failure_terminal,
     strip_runner_injected_keys,
 )
 from omnimarket.projection.runner import BaseProjectionRunner, MessageMeta
+
+logger = logging.getLogger(__name__)
 
 TABLE_DELEGATION_BUDGET_READINGS = "omninode_internal.delegation_budget_readings"
 
@@ -142,9 +150,16 @@ class DelegationBudgetReadingsProjectionWriter(BaseProjectionRunner):
         topics = self.subscribe_topics
         topic = request.topic_or(topics[0] if topics else "")
         meta = request.message_meta(topic)
-        return asyncio.run(
-            self._project_one_message({**request.payload, "_topic": topic}, meta)
-        )
+        data = {**request.payload, "_topic": topic}
+        if acknowledge_boundary_failure_terminal(
+            data,
+            node="node_projection_delegation_budget_readings",
+            fallback_id=meta.fallback_id,
+        ):
+            # OMN-27557: answered before the pool opens; it has no budget to record.
+            return {"rows_upserted": 0, "row": None}
+        with log_delivery_duration("node_projection_delegation_budget_readings", topic):
+            return asyncio.run(self._project_one_message(data, meta))
 
     async def _project_one_message(
         self, data: dict[str, Any], meta: MessageMeta
@@ -166,6 +181,15 @@ class DelegationBudgetReadingsProjectionWriter(BaseProjectionRunner):
     async def _project_terminal(
         self, data: dict[str, Any], meta: MessageMeta
     ) -> dict[str, Any] | None:
+        if is_boundary_failure_terminal(data):
+            # OMN-27370: the runtime's answer to a command it refused before any
+            # handler ran rides the failed topic with no task_type. It is not a
+            # delegation run, so it has no budget to record and is not malformed.
+            logger.info(
+                "OMN-27370: skipping boundary failure terminal (correlation_id=%s)",
+                data.get("correlation_id", meta.fallback_id),
+            )
+            return None
         event = event_from_delivery(data)
         prior = await self.db.execute(_SELECT_PRIOR, event.correlation_id)
         result = self._fold.handle(

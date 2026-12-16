@@ -95,7 +95,6 @@ from omnimarket.models.delegation.wire.model_routing_decision import (
 )
 from omnimarket.models.delegation.wire.model_token_limits import (
     DELEGATION_DEFAULT_MAX_TOKENS,
-    DELEGATION_MAX_TOKENS_HARD_LIMIT,
 )
 
 
@@ -116,8 +115,42 @@ def _parse_tier_cost(raw_cost: object) -> ModelTierCost | None:
     )
 
 
+# OMN-19215: the lane delegate path (the in-process ``onex delegate`` caller)
+# reads the code budget overlay files for a packaged local rung's window; the
+# customer runtime keeps the store-only read (OMN-27465).
+_lane_overlay_files: bool = False
+
+
+def allow_lane_overlay_files() -> None:
+    """Let this process read overlay files for the packaged local rungs' windows."""
+    global _lane_overlay_files
+    _lane_overlay_files = True
+
+
+def lane_overlay_files_allowed() -> bool:
+    """Whether :func:`allow_lane_overlay_files` was called in this process."""
+    return _lane_overlay_files
+
+
 def parse_delegation_config_yaml(yaml_text: str) -> ModelDelegationConfig:
     """Parse routing_tiers.yaml into the canonical delegation config DTO."""
+    return parse_delegation_config_yaml_reporting_unoffered(yaml_text)[0]
+
+
+def parse_delegation_config_yaml_reporting_unoffered(
+    yaml_text: str, *, files: bool = False
+) -> tuple[ModelDelegationConfig, frozenset[str]]:
+    """Parse routing_tiers.yaml, and name the rungs left out for an undeclared window.
+
+    ``files=False`` is the customer-path read (OMN-27465): a local rung's window
+    comes from the settings store only. ``files=True`` is the lane delegate path
+    (OMN-19215): the code budget overlay files a lane process names are read
+    too. A packaged local rung whose window
+    no source declares is not offered, and its ``backend_id`` is returned so a
+    placement that names it as a fallback can tell it from a rung the file never
+    declared.
+    """
+    unoffered: set[str] = set()
     raw = yaml.safe_load(yaml_text)
     if not isinstance(raw, dict):
         raise ValueError(
@@ -163,11 +196,14 @@ def parse_delegation_config_yaml(yaml_text: str) -> ModelDelegationConfig:
                 )
 
                 try:
-                    max_context_tokens = local_input_window(model_data["backend_id"])
+                    max_context_tokens = local_input_window(
+                        model_data["backend_id"], files=files
+                    )
                 except CodeBudgetOverlayAbsentError:
                     # An install no overlay root names declares no local window,
                     # so the packaged local rung is not offered (a customer's own
                     # local backend carries its own declaration).
+                    unoffered.add(model_data["backend_id"])
                     continue
             models.append(
                 ModelTierModel(
@@ -191,12 +227,11 @@ def parse_delegation_config_yaml(yaml_text: str) -> ModelDelegationConfig:
                 cost=_parse_tier_cost(tier_data.get("cost")),
             )
         )
-    return ModelDelegationConfig(tiers=tuple(tiers))
+    return ModelDelegationConfig(tiers=tuple(tiers)), frozenset(unoffered)
 
 
 __all__: list[str] = [
     "DELEGATION_DEFAULT_MAX_TOKENS",
-    "DELEGATION_MAX_TOKENS_HARD_LIMIT",
     "MAX_WORDS_PER_SENTENCE_RE",
     "SUPPORTED_ACCEPTANCE_CRITERIA",
     "TASK_DELEGATED_TOPIC_V1",
@@ -243,6 +278,9 @@ __all__: list[str] = [
     "ModelTaskDelegatedEvent",
     "ModelTierCost",
     "ModelTierModel",
+    "allow_lane_overlay_files",
+    "lane_overlay_files_allowed",
     "parse_delegation_config_yaml",
+    "parse_delegation_config_yaml_reporting_unoffered",
     "validate_acceptance_criteria",
 ]

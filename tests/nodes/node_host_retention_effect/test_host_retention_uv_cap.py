@@ -301,7 +301,7 @@ def test_scan_failure_adds_error_and_evicts_nothing(tmp_path: Path) -> None:
 
     result = _run_uv(tmp_path, cache, ports=ports)
 
-    assert result.status == "ok"
+    assert result.status == "failed"
     assert any("OSError" in e for e in result.errors)
     assert archive.removed == []
     assert uv.prunes, "the prune still ran"
@@ -436,13 +436,17 @@ def test_seam_real_archive_scan_past_its_deadline_is_an_error_not_a_partial_list
         FilesystemUvArchive().scan(str(bucket), 1, -1.0)
 
 
-def test_seam_real_uv_layout_names_two_buckets_and_the_overlay_example_loads() -> None:
-    """The contract names uv's two growing folders with their depths; the overlay example's cap buckets are all among them."""
+def test_seam_real_uv_layout_names_its_buckets_and_the_overlay_example_loads() -> None:
+    """The contract names uv's growing folders with their depths; the overlay example's cap buckets are all among them."""
     bounds = load_bounds()
     assert {
         name: (bound.depth, bound.keep_linked)
         for name, bound in bounds.uv_evictable_buckets.items()
-    } == {"archive-v0": (1, True), "git-v0/checkouts": (2, False)}
+    } == {
+        "archive-v0": (1, True),
+        "git-v0/checkouts": (2, False),
+        "git-v1/checkouts": (2, False),
+    }
     overlay = yaml.safe_load(
         (CONTRACT_PATH.parent / "overlay.example.yaml").read_text(encoding="utf-8")
     )
@@ -460,7 +464,7 @@ def test_seam_real_uv_layout_names_two_buckets_and_the_overlay_example_loads() -
 def test_oldest_first_runs_across_both_buckets_and_scans_each_at_its_depth(
     tmp_path: Path,
 ) -> None:
-    """A revision checkout older than every wheel goes first; each bucket is scanned at the depth the contract declares."""
+    """Each bucket is walked in the contract's order, its entries oldest first and removed as read; each bucket is scanned at the depth the contract declares."""
     path = tmp_path / "uv-cache"
     path.mkdir()
     day = 86400.0
@@ -482,8 +486,8 @@ def test_oldest_first_runs_across_both_buckets_and_scans_each_at_its_depth(
     result = _run_uv(tmp_path, cache, ports=make_ports(uv=uv, uv_archive=archive))
 
     assert archive.removed == [
-        "git-v0/checkouts/repoA/rev-oldest",
         "archive-v0/wheel-old",
+        "git-v0/checkouts/repoA/rev-oldest",
         "git-v0/checkouts/repoA/rev-mid",
     ]
     assert sorted(archive.scans) == [
@@ -537,7 +541,7 @@ def test_one_bucket_failing_to_scan_is_an_error_and_the_other_still_evicts(
         fail_buckets=("git-v0/checkouts",),
     )
     uv = FakeUv(size=40 * _GIB, after=40 * _GIB)
-    cache = _uv_cache(path, cap_gib=35.0, buckets=("archive-v0", "git-v0/checkouts"))
+    cache = _uv_cache(path, cap_gib=25.0, buckets=("archive-v0", "git-v0/checkouts"))
 
     result = _run_uv(tmp_path, cache, ports=make_ports(uv=uv, uv_archive=archive))
 

@@ -58,7 +58,7 @@ def test_golden_chain_onex_installer_render_compute() -> None:
     result = handler_type().handle(request_type.model_validate(data))
     assert isinstance(result, result_type)
     assert result.script.startswith("#!/usr/bin/env bash\n")
-    assert f'ONEX_VERSION="{data["version"]}"' in result.script
+    assert 'ONEX_VERSION=""' in result.script  # read from the index (amendment 6)
     assert len(result.sha256) == 64
 
 

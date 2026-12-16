@@ -44,6 +44,9 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  UV_VERSION: "0.8.3"
+
 jobs:
   byok-catalogue-no-house-entry:
     name: BYOK Catalogue No House Entry
@@ -54,6 +57,8 @@ jobs:
 
       - name: Set up uv
         uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78  # v7
+        with:
+          version: ${{ env.UV_VERSION }}
 
       - name: Assert no customer catalogue row resolves to a house credential
         run: uv run python -m omnimarket.validators.byok_catalogue_no_house_entry

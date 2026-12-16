@@ -1,0 +1,13 @@
+{
+  "recorded": "2026-12-09T10:05Z integration pass 623, dev lane host omni-201 (h201)",
+  "scan_error": "ledger read: read-command-exit-1:ProtocolConfigurationError",
+  "reader_stderr": "Error: Work-ledger read refused (ProtocolConfigurationError)",
+  "reader_cause": "ProtocolConfigurationError [ONEX_CORE_041_INVALID_CONFIGURATION] sasl_mechanism='SCRAM-SHA-256' requires both sasl_plain_username and sasl_plain_password",
+  "runtime_login_env": {
+    "KAFKA_SASL_MECHANISM": "SCRAM-SHA-256",
+    "KAFKA_SECURITY_PROTOCOL": "SASL_PLAINTEXT",
+    "KAFKA_BOOTSTRAP_SERVERS": "redpanda:9092",
+    "KAFKA_SASL_USERNAME": "fixture-login",
+    "KAFKA_SASL_PASSWORD": "fixture-not-a-credential"
+  }
+}

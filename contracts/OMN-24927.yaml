@@ -1,0 +1,217 @@
+schema_version: 1.0.0
+ticket_id: OMN-24927
+title: 'Temporal workflow 2: the floor fill runs on a Temporal schedule'
+summary: 'node_floor_fill_temporal_workflow: a Temporal Schedule every 15 minutes (one contract field, every_seconds) with overlap policy skip starts a workflow whose every step is one activity running a node command: read the pool through
+  the fill node''s declared read, run the fill node once through its declared one-run command, read back each placed lane''s CLAIM within 10 minutes, and write an alarm row through the ledger CLI when
+  free slots stay above 5 with 0 lanes placed for 2 runs in a row or when a placed lane never claims.'
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+- id: req-omn24927-floor-fill-schedule
+  statement: The floor fill runs on a Temporal Schedule whose every step is one of our nodes, and an alarm row is written when it stops placing lanes or a placed lane never claims.
+  acceptance:
+  - id: AC1
+    statement: 'AC1: a Temporal Schedule fires every 5 minutes with overlap policy skip and starts the fill workflow, and a run still in progress at the next fire is skipped, not queued -- falsifier:
+      `uv run pytest -m unit <workflow test file> -k schedule_overlap_skip` against Temporal''s test server'
+  - id: AC2
+    statement: 'AC2: every step is an activity that calls one of our nodes through onex run-node or the node''s declared CLI, and the workflow body holds no inline fill logic -- falsifier: `uv run pytest
+      -m unit <workflow test file> -k activities_call_nodes` fails when an activity is replaced by inline code'
+  - id: AC3
+    statement: 'AC3: a worker restart in the middle of a run does not run any activity a second time -- falsifier: `uv run pytest -m unit <workflow test file> -k worker_restart_mid_run` against Temporal''s
+      test server, counting step keys'
+  - id: AC4
+    statement: 'AC4: an alarm row is written through the ledger node when free slots stay above 5 and the fill placed 0 lanes for 2 runs in a row, and when a placed lane writes no CLAIM within 10 minutes,
+      and no alarm row is written when either condition is absent -- falsifier: `uv run pytest -m unit <workflow test file> -k "alarm_no_placement or alarm_no_claim or no_alarm"`'
+  - id: AC5
+    statement: 'AC5: the workflow ran on h051 under the Schedule, only after lane temporal-up-1600 reported the server up, and two scheduled runs and the CLAIM row of each lane they placed are read on the
+      ledger -- falsifier: grep of the ledger for the two scheduled run ids and the CLAIM rows of the placed lanes, each with its read time'
+  - id: AC7
+    statement: 'AC7: placement is multi-host: the queue of work is read from the fill''s shared store, never a file on one machine, and one lease per work item lets exactly one of two racing placers send it -- falsifier: `uv run pytest -m unit src/omnimarket/nodes/node_floor_fill_orchestrator/tests/test_floor_fill_work_queue.py -k two_placers_racing`'
+  - id: AC6
+    statement: 'AC6: the draft pull request body carries a Lab: line and the lane handed off nothing -- falsifier: `onex scm pr-view <repo>#<n>` body read for the Lab: line'
+- id: req-omn24927-capacity-judges-by-pressure
+  statement: Lab host capacity is judged by measured CPU and I/O pressure when the reading carries it, and by load per core only when it does not.
+  acceptance:
+  - id: AC8
+    statement: 'AC8: with pressure low and load high a host is admitted, with pressure high it is refused, with pressure unread and load high it is refused, and with pressure unread and load low it is admitted -- falsifier: `uv run pytest -m unit tests/nodes/node_host_capacity_compute/test_pressure_judgement.py` fails when the judgement ignores pressure'
+- id: req-omn24927-claim-liveness
+  statement: The fill counts a lane as running only while its lane is live, so a CLAIM left open by a dead lane does not hold the pool's room.
+  acceptance:
+  - id: AC9
+    statement: 'AC9: an open CLAIM counts as a running lane only while its lane wrote a ledger row within 45 minutes, so the recorded 04:45Z reading of 48 open claims counts 26 -- falsifier: `uv run pytest -m unit tests/nodes/node_lane_host_pool_snapshot_effect/test_open_claims_lanes_source.py -k a_claim_with_no_row_in_45_minutes` fails when dead claims are counted'
+- id: req-omn24927-queue-refusal-carries-cause
+  statement: A queue line refused by the runner with NOT-PLACED exit 70 keeps the runner's own cause in its refusal reason.
+  acceptance:
+  - id: AC10
+    statement: 'AC10: a queue line the runner refuses with NOT-PLACED exit 70 keeps the runner''s own cause (pr-head-unreadable or repo-unresolved) in its refusal reason -- falsifier: `uv run pytest -m unit tests/nodes/node_lab_fill_temporal_effect/test_lane_queue_fill.py -k not_placed_exit_70`'
+- id: req-omn24927-fill-starts-ten-lines
+  statement: A lab fill run starts at least ten placements before its cutoff at the measured plan and placement times.
+  acceptance:
+  - id: AC11
+    statement: 'AC11: with the measured plan step end (192 s), the longest placement (128 s) and the cutoff (320 s), the fill''s max_parallel starts at least ten lines before the cutoff -- falsifier: `uv run pytest -m unit tests/nodes/node_lab_fill_temporal_effect/test_lane_queue_fill.py -k the_workers_start_ten_lines_before_the_cutoff` fails at max_parallel 6'
+evidence_requirements:
+- kind: tests
+  description: The workflow tests against Temporal's time-skipping test server and the SDK's local dev server.
+  command: uv run pytest -m unit tests/nodes/node_floor_fill_temporal_workflow -q --no-cov -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+delivers: [AC1, AC2, AC3, AC4, AC5, AC6, AC7, AC8, AC9, AC10, AC11]
+dod_evidence:
+- id: dod-omn24927-ac1
+  description: a Temporal Schedule fires at the contract's interval (900 s; 300 s is tested too) with overlap policy skip and a run still in progress at the next fire is skipped, not queued
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest -m unit tests/nodes/node_floor_fill_temporal_workflow/test_floor_fill_temporal_workflow.py -q --no-cov -p no:randomly -k 'schedule_overlap_skip'
+    cwd: .
+- id: dod-omn24927-ac2
+  description: every step is an activity that calls one of our nodes through the node's declared CLI, and the workflow body holds no inline fill logic
+  source: manual
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest -m unit tests/nodes/node_floor_fill_temporal_workflow/test_floor_fill_temporal_workflow.py -q --no-cov -p no:randomly -k 'activities_call_nodes'
+    cwd: .
+- id: dod-omn24927-ac3
+  description: a worker restart in the middle of a run does not run any activity a second time, counting step keys
+  source: manual
+  binds_ac:
+  - AC3
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest -m unit tests/nodes/node_floor_fill_temporal_workflow/test_floor_fill_temporal_workflow.py -q --no-cov -p no:randomly -k 'worker_restart_mid_run'
+    cwd: .
+- id: dod-omn24927-ac4
+  description: an alarm row is written for 2 zero-placement runs with free slots above 5 and for a placed lane with no CLAIM within 10 minutes, and none when either condition is absent
+  source: manual
+  binds_ac:
+  - AC4
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest -m unit tests/nodes/node_floor_fill_temporal_workflow/test_floor_fill_temporal_workflow.py -q --no-cov -p no:randomly -k 'alarm_no_placement or alarm_no_claim or no_alarm'
+    cwd: .
+- id: dod-omn24927-ac4-counts-and-unread
+  description: every run writes one STATUS counts row (free slots read, lanes placed, claims read back, alarm decision), and a source the fill could not read is an unread run, never zero free slots
+  source: manual
+  binds_ac:
+  - AC4
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest -m unit tests/nodes/node_floor_fill_temporal_workflow/test_floor_fill_temporal_workflow.py -q --no-cov -p no:randomly -k 'status_counts or not_read or could_not_read or real_fill'
+    cwd: .
+- id: dod-omn24927-ac2-fill-entry-answer
+  description: the fill node's runtime entry ends with one typed JSON answer line (free slots, unowned work, lanes placed, unread, why none), including for a refused store
+  source: manual
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest -m unit tests/nodes/node_floor_fill_orchestrator/test_node_floor_fill_orchestrator_step_answer.py -q --no-cov -p no:randomly
+    cwd: .
+- id: dod-omn24927-ac5-row-shape
+  description: 'The rows a scheduled run reads and writes: each placed lane''s CLAIM row inside the window and the alarm rows. The live h051 runs are the unbound local Done gate check below.'
+  source: manual
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest -m unit tests/nodes/node_floor_fill_temporal_workflow/test_floor_fill_temporal_workflow.py -q --no-cov -p no:randomly -k 'alarm_no_claim or no_alarm_when_every_placed_lane_claims'
+    cwd: .
+- id: dod-omn24927-capacity-judges-by-pressure
+  description: 'The lab host capacity judgement uses CPU and I/O pressure when the reading carries it and load per core only when it does not: pressure low with load high admits, pressure high refuses, pressure unread with load high refuses, pressure unread with load low admits; the advertisement producer reads /proc/pressure.'
+  source: manual
+  binds_ac:
+  - AC8
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest -m unit tests/nodes/node_host_capacity_compute/test_pressure_judgement.py -q --no-cov -p no:randomly
+    cwd: .
+- id: dod-omn24927-capacity-pressure-deploy-check
+  description: 'Deploy check: the pushed head carries the pressure reading the capacity node judges by, read from GitHub at the head and grepped for the field this change adds.'
+  source: manual
+  checks:
+  - check_type: command
+    check_value: bash -c 'gh api "repos/OmniNode-ai/omnimarket/contents/src/omnimarket/models/model_host_capacity.py?ref=$(git rev-parse HEAD)" --jq .content | base64 -d | grep -q cpu_psi_avg60'
+    cwd: .
+- id: dod-omn24927-integration-proof
+  description: 'Hosted CI cannot reach the h051 Temporal server, so only the local Done gate runs this unbound check: on a lab host at the sha, the Schedule is described against the live Temporal server
+    and its recent scheduled runs are listed with their run ids.'
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: env PYTHONDONTWRITEBYTECODE=1 uv run onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-24927 --kind test -- sh -c 'uv run --frozen python -m omnimarket.nodes.node_floor_fill_temporal_workflow
+      schedule describe --target-host "$ONEX_TEMPORAL_TARGET"'
+    cwd: .
+- id: dod-omn24927-deploy-check
+  description: 'Deploy check, local Done gate only (the hosted runner has no route to the h051 Temporal server): the Schedule exists on h051 with overlap skip and the contract interval, and its recent actions are listed.'
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: env PYTHONDONTWRITEBYTECODE=1 uv run onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-deploy-check-24927 --kind test -- sh -c 'uv run --frozen python -m omnimarket.nodes.node_floor_fill_temporal_workflow
+      schedule describe --target-host "$ONEX_TEMPORAL_TARGET" | python3 -c "import json,sys; d=json.load(sys.stdin); assert d[\"schedule_id\"]==\"onex-floor-fill\" and d[\"num_actions\"]>=1, d"'
+    cwd: .
+- id: dod-omn24927-ac6-lab-line
+  description: 'The draft pull request body carries a Lab: line.'
+  source: manual
+  binds_ac:
+  - AC6
+  checks:
+  - check_type: command
+    check_value: 'test -f src/omnimarket/nodes/node_floor_fill_temporal_workflow/contract.yaml && gh pr view omn-24927-floor-fill-temporal-schedule --repo OmniNode-ai/omnimarket --json body --jq .body | grep -Eq ''^Lab: '''
+    cwd: .
+  - check_type: test_passes
+    check_value: uv run pytest -m unit tests/nodes/node_floor_fill_temporal_workflow/test_floor_fill_temporal_workflow.py -q --no-cov -p no:randomly -k 'activities_call_nodes'
+    cwd: .
+- id: dod-omn24927-multihost-lease
+  description: 'Placement is multi-host: the queue of work is held in the fill''s shared store and one lease per work item lets exactly one of two racing placers send it; the host worker unit serves the fill''s task queue. AC5, the live two-run reading, stays open.'
+  source: manual
+  binds_ac:
+  - AC7
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest -m unit src/omnimarket/nodes/node_floor_fill_orchestrator/tests/test_floor_fill_work_queue.py tests/nodes/node_floor_fill_temporal_workflow/test_floor_fill_queue_is_served.py tests/nodes/node_temporal_health_alarm_effect/test_temporal_worker_supervisor.py -q --no-cov -p no:randomly
+    cwd: .
+- id: dod-omn24927-work-queue-handler-bound
+  description: 'The work queue handler is bound by the fill node''s contract.yaml, so the canonical-file-shape ratchet reads it as a node handler rather than one outside a node.'
+  source: manual
+  binds_ac:
+  - AC7
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest -m unit src/omnimarket/nodes/node_floor_fill_orchestrator/tests/test_floor_fill_work_queue.py -q --no-cov -p no:randomly -k 'contract_binds_the_work_queue_handler'
+    cwd: .
+- id: dod-omn24927-claim-liveness
+  binds_ac:
+  - AC9
+  description: 'The pool snapshot counts an open CLAIM as a running lane only while its lane wrote a ledger row within 45 minutes: the recorded 2026-12-16T04:45Z reading (48 open claims with a host, 26 live, 22 dead) counts 26, and a row exactly 45 minutes old counts while 46 minutes does not.'
+  source: manual
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest -m unit tests/nodes/node_lane_host_pool_snapshot_effect/test_open_claims_lanes_source.py -q --no-cov -p no:randomly -k 'a_claim_with_no_row_in_45_minutes or recorded_open_claims or 45_minutes_old or no_newest_row'
+    cwd: .
+- id: dod-omn24927-queue-refusal-carries-runner-cause
+  description: 'A queue line the runner refuses with NOT-PLACED exit 70 keeps the runner''s own cause (pr-head-unreadable, repo-unresolved) in its refusal reason instead of only the generic NOT-PLACED line.'
+  source: manual
+  binds_ac:
+  - AC10
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest -m unit tests/nodes/node_lab_fill_temporal_effect/test_lane_queue_fill.py -q --no-cov -p no:randomly -k 'not_placed_exit_70'
+    cwd: .
+- id: dod-omn24927-fill-starts-ten-lines
+  description: 'With the plan step ending 192 s into the run, the longest placement 128 s and the cutoff 320 s (the measured 2026-12-16 02:00Z to 03:00Z runs), the fill''s max_parallel starts at least ten lines before the cutoff; at max_parallel 6 one wave of 6 started and runs placed 5 to 12 of the 14 to 25 lines they leased.'
+  source: manual
+  binds_ac:
+  - AC11
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest -m unit tests/nodes/node_lab_fill_temporal_effect/test_lane_queue_fill.py -q --no-cov -p no:randomly -k 'the_workers_start_ten_lines_before_the_cutoff'
+    cwd: .

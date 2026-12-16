@@ -182,10 +182,12 @@ class TestAdd:
         result = _run(["add", "openai"], stdin=f"{_OPENAI_KEY}\n")
 
         assert result.exit_code == 1
-        assert (
-            f"{_label('openai')} ✗ provider_error: insufficient_quota: add credits"
-            in result.output
+        # Amended 2026-12-06 (OMN-26620 Amendment 23, item 2): the cause in plain words,
+        # never the typed reason; nothing was saved, so the next step is said too.
+        assert f"{_label('openai')} ✗ OpenAI says this account has no credit." in (
+            result.output
         )
+        assert "Nothing was saved. Add credit with the provider" in result.output
 
     def test_an_answer_from_another_backend_is_a_failure(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
@@ -214,7 +216,7 @@ class TestAdd:
         result = _run(["add", "ollama"])
 
         assert result.exit_code != 0
-        assert "'ollama' is not one of" in result.output
+        assert "'ollama' is not a provider onex offers" in result.output
         assert "ollama" not in _run(["add", "--help"]).output.lower()
         assert fake.pins == []
 
@@ -253,7 +255,10 @@ class TestListTestRemove:
         _run(["add", "openai"], stdin=f"{_OPENAI_KEY}\n")
         result = _run(["list"])
 
-        lines = result.output.splitlines()
+        # The list's own stdout: a daemon thread another test left behind (the pool
+        # snapshot's step reader) can write its trace line to the stderr this runner
+        # captures, and result.output interleaves both streams.
+        lines = result.stdout.splitlines()
         # OMN-23413: the TUI's /config order, then the CLI-only providers; one
         # Local Model row and no Ollama row of its own.
         assert lines == [
@@ -261,9 +266,9 @@ class TestListTestRemove:
             lines[1],
             f"{_label('openrouter')} not set up",
             f"{_label('reflection')} not set up",
-            f"{_label('local')} not set up",
             f"{_label('anthropic')} not set up",
             f"{_label('glm')} not set up",
+            f"{_label('local')} not set up",
             f"{_label('openai_compatible')} not set up",
         ]
         assert lines[1].startswith(f"{_label('openai')} set up, last test passed ")

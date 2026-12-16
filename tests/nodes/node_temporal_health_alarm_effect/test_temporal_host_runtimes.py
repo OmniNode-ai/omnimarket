@@ -85,6 +85,16 @@ def test_server_store_is_under_the_durable_home_directory(tmp_path: Path) -> Non
 
 
 @pytest.mark.unit
+def test_server_listens_on_every_interface_so_lab_hosts_reach_it(
+    tmp_path: Path,
+) -> None:
+    """A server bound to loopback was unreachable from every other lab host and the launching host (OMN-27594)."""
+    argv = server.server_argv(server.server_settings(), tmp_path, tmp_path / "temporal")
+    assert argv[argv.index("--ip") + 1] == "0.0.0.0"
+    assert "--ui-ip" not in argv
+
+
+@pytest.mark.unit
 def test_probes_accept_the_unit_arguments(capsys: pytest.CaptureFixture[str]) -> None:
     unit_args = ["--omni-home", "/x", "--state-dir", "/y", "--probe"]
     assert server.main(unit_args) == 0
@@ -152,3 +162,40 @@ def test_worker_unit_declares_the_overlay_root_its_read_step_needs() -> None:
     assert unit["environment"]["ONEX_SKILL_OVERLAY_ROOTS"] == "{overlays_root}"
     assert "ONEX_SKILL_OVERLAY_ROOTS" in unit["environment_path_overrides"]
     assert unit["environment_refuse_worktree_paths"] == ["ONEX_SKILL_OVERLAY_ROOTS"]
+
+
+@pytest.mark.unit
+def test_worker_unit_declares_the_host_identity_the_landing_pass_decides_under() -> (
+    None
+):
+    """The landing pass decide step serves a bus tick as this host; with no host identity it answers overlay_refused."""
+    unit = yaml.safe_load(UNITS.read_text(encoding="utf-8"))["units"][
+        "temporal-worker-systemd"
+    ]
+    assert unit["environment_inputs"]["ONEX_HOST_NAME"] == "ledger_host_name"
+    assert "ONEX_HOST_NAME" in unit["required_environment_inputs"]
+
+
+@pytest.mark.unit
+def test_worker_unit_declares_the_config_root_its_ledger_append_needs() -> None:
+    """The write steps append through the bus append command, which resolves the lane declaration under the workspace
+    config root; a worker unit without it fails every per-change write step with append-command-exit-69."""
+    unit = yaml.safe_load(UNITS.read_text(encoding="utf-8"))["units"][
+        "temporal-worker-systemd"
+    ]
+    assert unit["environment_inputs"]["ONEX_WORKSPACE_CONFIG_ROOT"] == (
+        "workspace_config_root"
+    )
+    assert "ONEX_WORKSPACE_CONFIG_ROOT" in unit["required_environment_inputs"]
+
+
+@pytest.mark.unit
+def test_worker_unit_declares_the_workspace_root_the_closer_bus_call_needs() -> None:
+    """The closer's ticket-node call opens the dev bus lane from the workspace config root; with none the call is refused."""
+    unit = yaml.safe_load(UNITS.read_text(encoding="utf-8"))["units"][
+        "temporal-worker-systemd"
+    ]
+    assert (
+        unit["environment_inputs"]["ONEX_WORKSPACE_CONFIG_ROOT"]
+        == "workspace_config_root"
+    )

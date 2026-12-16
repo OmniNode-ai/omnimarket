@@ -27,7 +27,14 @@ from typing import Any, Protocol
 from pydantic import BaseModel, JsonValue, ValidationError
 
 from omnimarket.handlers.node_overlay_reader import NodeOverlayError
-from omnimarket.handlers.overlay_store.setting_paths import escape_key
+from omnimarket.handlers.overlay_store.setting_paths import (
+    _Missing,
+    escape_key,
+    get_at,
+)
+from omnimarket.handlers.overlay_store.setting_paths import (
+    set_at as put_at,
+)
 from omnimarket.models.overlay_store import (
     EnumOverlayWriteOutcome,
     ModelOverlaySettingAudit,
@@ -130,10 +137,6 @@ def _document_model(spec: ModelSettableSetting) -> type[BaseModel]:
             f"{spec.overlay_id}: {spec.document_model} is not a model"
         )
     return model
-
-
-def _unescape(segment: str) -> str:
-    return segment.replace("~1", "/").replace("~0", "~")
 
 
 def _utc_now() -> datetime:
@@ -244,7 +247,7 @@ class HandlerOverlaySettingSet:
         else:
             live_loaded_at = datetime.fromisoformat(str(live["loaded_at"]))
             age = (now - live_loaded_at).total_seconds()
-            if age > self._max_live_age_s:
+            if spec.loader_asserted and age > self._max_live_age_s:
                 raise LiveRecordStaleError(
                     f"{request.overlay_id}: the live record read was loaded {age:.0f}s ago, over the bound "
                     f"{self._max_live_age_s:.0f}s: the read did not reach the newest record; nothing was written"
@@ -267,18 +270,18 @@ class HandlerOverlaySettingSet:
             document = copy.deepcopy(request.value)
             set_paths = tuple(escape_key(k) for k in document)
         else:
-            *parents, last = [_unescape(part) for part in path.split("/")]
-            parent: Any = document
-            for segment in parents:
-                parent = parent.get(segment) if isinstance(parent, dict) else None
+            *parents, _last = path.split("/")
+            parent_path = "/".join(parents)
+            parent = get_at(document, parent_path) if parents else document
             if not isinstance(parent, dict):
                 raise SettingParentMissingError(
-                    f"{request.overlay_id}: the live document has no mapping at {'/'.join(parents)!r}, "
+                    f"{request.overlay_id}: the live document has no mapping at {parent_path!r}, "
                     f"the parent of {request.key}; nothing was written"
                 )
-            previous_present = last in parent
-            previous_value = copy.deepcopy(parent.get(last))
-            parent[last] = copy.deepcopy(request.value)
+            held = get_at(document, path)
+            previous_present = not isinstance(held, _Missing)
+            previous_value = None if isinstance(held, _Missing) else copy.deepcopy(held)
+            put_at(document, path, copy.deepcopy(request.value))
             set_paths = (path,)
         model = _document_model(spec)
         try:

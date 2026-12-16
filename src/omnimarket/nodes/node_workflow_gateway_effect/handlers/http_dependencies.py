@@ -26,6 +26,7 @@ from omnimarket.handlers.edge_bearer_jwt_identity import (
     BearerJwtTenantIdentity,
     JwksSigningKeyProvider,
 )
+from omnimarket.handlers.lazy_kafka_bus_provider import LazyKafkaBusProvider
 from omnimarket.handlers.node_overlay_reader import (
     OVERLAY_ROOTS_ENV,
     NodeOverlayError,
@@ -54,7 +55,7 @@ from omnimarket.nodes.node_workflow_gateway_effect.handlers.handler_workflow_sub
     HandlerWorkflowSubmit,
 )
 from omnimarket.nodes.node_workflow_gateway_effect.handlers.identity_api_key_postgres import (
-    PostgresApiKeyTenantIdentity,
+    DeferredApiKeyTenantIdentity,
 )
 from omnimarket.nodes.node_workflow_gateway_effect.handlers.publisher_bus import (
     KafkaWorkflowPublisher,
@@ -218,14 +219,16 @@ class OverlayWorkflowGatewayDependencies:
             clock=lambda: datetime.now(UTC),
         )
         publisher = KafkaWorkflowPublisher(
-            bootstrap_servers_env=config["broker"]["bootstrap_servers_env"],
+            bus_provider=LazyKafkaBusProvider(
+                bootstrap_servers_env=config["broker"]["bootstrap_servers_env"]
+            ),
             timeout_seconds=overlay.publish_timeout_seconds,
         )
         identity = CompositeCallerIdentity(
             bearer=BearerJwtTenantIdentity(
                 overlay.identity, JwksSigningKeyProvider(overlay.identity)
             ),
-            api_key=PostgresApiKeyTenantIdentity(
+            api_key=DeferredApiKeyTenantIdentity(
                 pool=pool, header=overlay.api_key.header, prefix=overlay.api_key.prefix
             ),
             api_key_header=overlay.api_key.header,

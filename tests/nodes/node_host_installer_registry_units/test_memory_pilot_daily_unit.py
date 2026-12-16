@@ -112,9 +112,9 @@ def test_dry_run_renders_a_daily_timer_running_the_pilot_module(tmp_path: Path) 
     assert '"--no-sync"' in exec_line
     assert f'"--project" "{path}"' in exec_line
     assert "TimeoutStartSec=10800" in result.rendered
-    # Once a day: OnUnitActiveSec=86400, and run_at_load false renders OnActiveSec=86400, not a fire at load.
+    # Once a day: OnUnitActiveSec=86400, and run_at_load false renders the midnight calendar slot, not a fire at load.
     assert "OnUnitActiveSec=86400" in result.rendered
-    assert "OnActiveSec=86400" in result.rendered
+    assert "OnCalendar=*-*-* 00:00:00" in result.rendered
     assert f"Unit={LABEL}.service" in result.rendered
     assert (
         f'"ONEX_SKILL_OVERLAY_ROOTS={tmp_path}/omni/overlays/overlays"'

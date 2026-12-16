@@ -5,6 +5,13 @@ summary: load_structured_overlay built its message for an absent overlay file fr
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn23536-ac1-accepted-20261130t0945z:
+    - label: AC1
+      criterion_hash: 40d3d50fcd45226b099ab965bd358090e9e4fbc15d5eebdea925eaf8dbfc4666
+      proposed_by: lane=dod-closeout-bind-2026-11-30T0945Z-c1
+      accepted_by: lane=dod-closeout-accept-2026-11-30T0945Z-c1
 requirements:
 - id: req-omn23536-absent-file-message
   statement: When no overlay file is found, the refusal names the missing file and the roots searched, not the model's fields.
@@ -29,7 +36,7 @@ dod_evidence:
   - AC1
   checks:
   - check_type: test_passes
-    check_value: uv run --frozen pytest tests/unit/handlers/test_node_overlay_reader_structured.py tests/nodes/node_delegation_receipt_verdict_compute/test_golden_chain_receipt_verdict.py -q --no-cov -n 0 -p no:randomly
+    check_value: uv run pytest tests/unit/handlers/test_node_overlay_reader_structured.py tests/nodes/node_delegation_receipt_verdict_compute/test_golden_chain_receipt_verdict.py -q --no-cov -n 0 -p no:randomly
     cwd: .
 - id: dod-omn23536-ac2-step-refusal
   description: The snapshot step's main, run in process with no overlay root and with an empty one, refuses with a line that names the overlay file and the roots searched. With node_overlay_reader.py at origin/dev both tests fail (the line lists every model field). The same refusal printed on the floor host is read by the local Done gate item below.
@@ -38,7 +45,7 @@ dod_evidence:
   - AC2
   checks:
   - check_type: test_passes
-    check_value: uv run --frozen pytest tests/nodes/node_pr_landing_snapshot_effect/test_snapshot_absent_overlay.py -q --no-cov -n 0 -p no:randomly
+    check_value: uv run pytest tests/nodes/node_pr_landing_snapshot_effect/test_snapshot_absent_overlay.py -q --no-cov -n 0 -p no:randomly
     cwd: .
 - id: dod-omn23536-floor-refusal
   description: The step's printed refusal on the floor host names the file and the roots. Hosted CI cannot reach the floor host, so only the local Done gate runs this unbound check.
@@ -55,4 +62,13 @@ dod_evidence:
   checks:
   - check_type: command
     check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-23536 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/handlers/test_node_overlay_reader_structured.py tests/nodes/node_delegation_receipt_verdict_compute/test_golden_chain_receipt_verdict.py -q --no-cov'
+    cwd: .
+- id: dod-omn23536-ac1-accepted-20261130t0945z
+  description: 'AC1 accepted binding: the structured loader tests pass at merged dev; with node_overlay_reader.py at the fix''s parent three of them fail (absent file names only the file and roots, says no root, names the file variable).'
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/handlers/test_node_overlay_reader_structured.py tests/nodes/node_delegation_receipt_verdict_compute/test_golden_chain_receipt_verdict.py -q --no-cov -n 0 -p no:randomly
     cwd: .

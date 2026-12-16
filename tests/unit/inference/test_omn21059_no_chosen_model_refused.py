@@ -166,7 +166,10 @@ def test_models_add_from_a_script_with_no_model_is_refused_and_stores_nothing(
     result = CliRunner().invoke(models_group, ["add", provider, "--json"], input=key)
 
     assert result.exit_code != 0, result.output
-    assert BYOK_MODEL_NOT_CHOSEN in result.output
+    # Amended 2026-12-06 (OMN-26620 Amendment 23, item 1): the onex CLI says this in plain words,
+    # never the internal code; the code stays on the delegation machine channel.
+    assert BYOK_MODEL_NOT_CHOSEN not in result.output
+    assert "needs you to choose the model your key runs" in result.output
     assert f"onex models add {provider} --model" in result.output
     assert models.calls == []
     assert pinned_tests == []

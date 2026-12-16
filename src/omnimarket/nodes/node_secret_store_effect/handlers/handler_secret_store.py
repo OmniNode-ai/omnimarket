@@ -55,6 +55,14 @@ from omnibase_spi.protocols.services import ProtocolSecretStore
 from pydantic import SecretStr
 
 from omnimarket.config.service_endpoints import service_endpoint_url
+from omnimarket.handlers.node_overlay_reader import (
+    NodeOverlayError,
+    NodeOverlayNotFoundError,
+    load_structured_overlay,
+)
+from omnimarket.models.overlay_documents.model_secret_store_references_overlay import (
+    ModelSecretStoreReferencesOverlay,
+)
 from omnimarket.models.secret_store.model_secret_store_overlay import (
     ModelSecretStoreOverlay,
     load_secret_store_overlay,
@@ -111,6 +119,25 @@ class _Resolved:
     references: Mapping[str, str] | None = None
     refusal: EnumSecretStoreOutcome | None = None
     detail: str | None = None
+
+
+#: The overlay the settings store renders for this node (OMN-20266): ``secret_store.references`` set through the node command.
+_RENDERED_OVERLAY_ID = "node_secret_store_effect"
+
+
+def _rendered_references() -> Mapping[str, str]:
+    """The references the store-rendered overlay holds, or none when no root renders one.
+
+    Raises:
+        NodeOverlayError: the rendered overlay is present and invalid; the message names fields, never a value.
+    """
+    try:
+        document = load_structured_overlay(
+            _RENDERED_OVERLAY_ID, ModelSecretStoreReferencesOverlay
+        )
+    except NodeOverlayNotFoundError:
+        return {}
+    return document.secret_store.references
 
 
 class _InvalidRequestError(ValueError):
@@ -203,6 +230,9 @@ class HandlerSecretStore:
         contract_path: The node contract, for ``reference_namespaces``.
         unconfigured_overlay: The overlay a machine with no ``secret_store``
             block is read as. With none, such a machine is ``not_configured``.
+        environment: The store environment this handler reads and writes, in
+            place of the overlay's ``environment`` (OMN-26566). With none, the
+            overlay's.
     """
 
     def __init__(
@@ -214,13 +244,20 @@ class HandlerSecretStore:
         bootstrap_store: ProtocolSecretStore | None = None,
         contract_path: Path | None = None,
         unconfigured_overlay: ModelSecretStoreOverlay | None = None,
+        environment: str | None = None,
     ) -> None:
+        self._environment = environment
         self._store = store
         self._overlay = overlay
         self._onex_home = onex_home
         self._bootstrap_store = bootstrap_store
         self._namespaces = _load_namespaces(contract_path or _CONTRACT_PATH)
         self._unconfigured_overlay = unconfigured_overlay
+
+    def declared_namespace_folder(self, namespace: str) -> str | None:
+        """The folder the contract's ``reference_namespaces`` maps ``namespace`` to, or ``None``."""
+        declared = self._namespaces.get(namespace)
+        return declared.folder if declared is not None else None
 
     # ------------------------------------------------------------------ naming
 
@@ -291,6 +328,10 @@ class HandlerSecretStore:
             raise _InvalidRequestError("identity_file is a path under the user's home")
         return IdentityFileStore(Path.home() / relative)
 
+    def namespace_folder(self, namespace: str) -> str:
+        """The folder the contract declares for ``namespace`` (a folder, never a value); ``KeyError`` when undeclared."""
+        return self._namespaces[namespace].folder
+
     def configured_provider(self) -> str | None:
         """The provider this machine's overlay names, or ``None`` when it names none.
 
@@ -336,14 +377,21 @@ class HandlerSecretStore:
                     detail=f"no secret_store block in {files.config_path}",
                 )
             self._overlay = overlay
+        if self._environment is not None and overlay.environment != self._environment:
+            # OMN-26566: the caller names the store environment of this write
+            # (a stability tenant key lands where stability reads), not the
+            # one the machine's overlay happens to carry.
+            overlay = overlay.model_copy(update={"environment": self._environment})
         try:
             root = _folder(overlay.root_folder)
         except _InvalidRequestError as exc:
             return _Resolved(refusal=misconfigured, detail=f"root_folder: {exc}")
+        try:
+            references = {**overlay.references, **_rendered_references()}
+        except NodeOverlayError as exc:
+            return _Resolved(refusal=misconfigured, detail=_safe_detail(exc))
         if self._store is not None:
-            return _Resolved(
-                store=self._store, root=root, references=overlay.references
-            )
+            return _Resolved(store=self._store, root=root, references=references)
         missing = missing_overlay_fields(overlay)
         if missing:
             return _Resolved(
@@ -394,7 +442,7 @@ class HandlerSecretStore:
                 detail=f"no adapter for provider '{overlay.provider}'",
             )
         self._store = store
-        return _Resolved(store=store, root=root, references=overlay.references)
+        return _Resolved(store=store, root=root, references=references)
 
     @staticmethod
     def _remapped(target: _Target, references: Mapping[str, str] | None) -> _Target:
@@ -485,6 +533,15 @@ class HandlerSecretStore:
                 )
                 return result(EnumSecretStoreOutcome.LISTED, folder=folder, keys=names)
             full_key = f"{folder.rstrip('/')}/{key}"
+            if request.operation is EnumSecretStoreOperation.DELETE:
+                removed = await store.delete_secret(full_key)
+                return result(
+                    EnumSecretStoreOutcome.DELETED
+                    if removed
+                    else EnumSecretStoreOutcome.NOT_FOUND,
+                    folder=folder,
+                    key=key,
+                )
             if request.operation is EnumSecretStoreOperation.RESOLVE:
                 value = await store.get_secret(full_key)
                 if value is None:

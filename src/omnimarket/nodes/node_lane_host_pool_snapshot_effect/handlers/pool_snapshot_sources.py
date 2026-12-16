@@ -18,7 +18,7 @@ import re
 import subprocess
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import uuid4
 
@@ -33,6 +33,7 @@ from omnimarket.models.model_point_query import ModelPointQuery
 from omnimarket.models.model_reading import ModelLedgerEvidenceRow
 from omnimarket.models.overlay_keys import ModelLabHostRow
 from omnimarket.nodes.node_lane_host_pool_snapshot_effect.handlers.snapshot_errors import (
+    PoolSnapshotReadTimedOutError,
     PoolSnapshotSourceError,
 )
 from omnimarket.nodes.node_lane_host_pool_snapshot_effect.models.model_pool_snapshot import (
@@ -205,6 +206,23 @@ class LedgerRunningLanesSource:
 
 
 _OPEN_CLAIM_LINE = re.compile(r"^OPEN-CLAIM lane=(?P<lane>\S+) .*\bhost=(?P<host>\S+)")
+_NEWEST_ROW = re.compile(r"\bnewest-row=(?P<stamp>\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)\b")
+
+#: A claim whose lane wrote no ledger row for this long is a dead lane, not a running one (45 minutes).
+DEFAULT_CLAIM_LIVENESS_MAX_AGE_SECONDS = 2700
+
+
+def _claim_is_live(line: str, now: datetime, max_age_seconds: int | None) -> bool:
+    """True when the claim's lane wrote a ledger row within ``max_age_seconds`` of ``now``; None counts every claim."""
+    if max_age_seconds is None:
+        return True
+    found = _NEWEST_ROW.search(line)
+    if found is None:
+        return False
+    newest = datetime.strptime(found["stamp"], "%Y-%m-%dT%H:%M:%SZ").replace(
+        tzinfo=now.tzinfo or UTC
+    )
+    return (now - newest).total_seconds() <= max_age_seconds
 
 
 class LedgerOpenClaimsLanesSource:
@@ -213,13 +231,24 @@ class LedgerOpenClaimsLanesSource:
     The node answers the open set from its state table with the claim's host cell, so the question is one small call and not the
     TERMINAL, RELEASE and CLAIM rows of the whole lookback (about two thousand rows, over the node's answer bound and past the read
     time limit on 2026-11-14). A lane counts once; a claim with no host names no host. The answer's next cursor is followed to the end.
+
+    A claim counts only while its lane is live: its newest ledger row is no older than ``liveness_max_age_seconds`` (45 minutes by
+    default). Lanes that died with their session leave their CLAIM open, and counting those held the fill's room at 4 of 40 on
+    2026-12-16 while 22 of 48 counted lanes had written nothing for over 45 minutes. ``None`` counts every open claim.
     """
 
     name = "ledger-open-claims"
 
-    def __init__(self, read: ProtocolLedgerPointRead, lookback_hours: float) -> None:
+    def __init__(
+        self,
+        read: ProtocolLedgerPointRead,
+        lookback_hours: float,
+        *,
+        liveness_max_age_seconds: int | None = DEFAULT_CLAIM_LIVENESS_MAX_AGE_SECONDS,
+    ) -> None:
         self._read = read
         self._lookback = timedelta(hours=lookback_hours)
+        self._liveness_max_age_seconds = liveness_max_age_seconds
 
     def running_lanes(self, now: datetime) -> dict[str, int]:
         since = now - self._lookback
@@ -231,12 +260,20 @@ class LedgerOpenClaimsLanesSource:
                 ModelPointQuery(query="open-claims", claims_since=since, cursor=cursor)
             )
             if answer.error is not None:
-                raise PoolSnapshotSourceError(
-                    f"ledger open claims unread: {answer.error}"
+                # A read the subprocess limit ended (TimeoutExpired) and one the read command ended on its own bus limit
+                # (``Work-ledger read refused (TimeoutError)``, exit 1) are both a slow read, which the last good claims cover (OMN-27528).
+                error_type = (
+                    PoolSnapshotReadTimedOutError
+                    if "TimeoutExpired" in answer.error
+                    or "TimeoutError" in answer.error
+                    else PoolSnapshotSourceError
                 )
+                raise error_type(f"ledger open claims unread: {answer.error}")
             for line in answer.lines:
                 found = _OPEN_CLAIM_LINE.match(line)
                 if found is None or found["host"] == "none" or found["lane"] in counted:
+                    continue
+                if not _claim_is_live(line, now, self._liveness_max_age_seconds):
                     continue
                 counted.add(found["lane"])
                 counts[found["host"]] = counts.get(found["host"], 0) + 1

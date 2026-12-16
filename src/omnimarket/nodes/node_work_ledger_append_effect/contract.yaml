@@ -2,17 +2,18 @@
 # SPDX-License-Identifier: MIT
 # ONEX Node Contract - Work Ledger Append Effect (OMN-20275)
 #
-# WHO HOSTS THIS NODE. One process on the ledger host (`onex work-ledger serve`)
-# runs the append command locally. Shared runtimes must NEVER attach it: a
-# runtime container would race the ledger host for rows it cannot append.
+# WHO HOSTS THIS NODE. The `onex work-ledger serve` process, on each lab host that
+# runs its unit (the `lab_serve` block below; OMN-19609). Shared runtimes must NEVER
+# attach it: a runtime container would take commands it has no database login to land.
 # The contract therefore declares runtime_dispatch and NO event_bus block;
 # runtime auto-wiring attaches only contracts declaring both handler_routing
 # and event_bus, just like node_lab_work_unit_effect.
 #
 # ADDRESSING. The serve process reads the writer topics in ONE consumer group and
 # handles each command inside its subscription callback, so the group's position
-# passes a command only after its receipt is published. A lock beside the ledger
-# file admits one serve process per ledger. The handler dedups on the request's
+# passes a command only after its receipt is published. A lock file admits one serve
+# process per host, and the database's advisory lock one check-then-append step at a
+# time across hosts. The handler dedups on the request's
 # req= cell, so a command redelivered after a crash is answered, never appended
 # twice (TLA+ model and review: omnibase_internal tla/ledger_bus_append).
 # IDENTITY. Rows are attributed to the broker principal of the producing
@@ -100,6 +101,15 @@ service_writers:
   config_root_env: "ONEX_WORKSPACE_CONFIG_ROOT"
   config_root_relative: "../overlays/overlays"
   schema_version: "service_writers.v1"
+# OMN-19609: the serve of a lab host (runtime_work_ledger_serve, the work-ledger-serve-systemd unit). It has no ledger file:
+# the database is the ledger. Two hosts run it in the one consumer group, so the writers' commands are shared out between
+# them and the broker gives a dead host's topics to the other; the database's advisory lock keeps one check-then-append
+# step at a time across both. Nothing here names a machine or a login: the host's name is in the variable named below and
+# the operator's login is `operator_principal` of the service_writers overlay.
+lab_serve:
+  bus_lane: dev
+  host_name_env: ONEX_LEDGER_HOST_NAME
+  operator_capture: true
 # OMN-20275: the serve host watches that its consumers hold partition assignments. When they do not for
 # `unhealthy_probes_before_degraded` probes in a row the host reports degraded, raises one alarm for the
 # episode and drops and retakes every subscription, waiting `backoff_initial_seconds` growing by
@@ -151,6 +161,10 @@ relay_requires:
   validator_owner: omnibase_core
   enforcement: before calling the append runner, using the same rule as wrapper admission
 runtime_dispatch:
+  external_trigger: The ledger host runs onex work-ledger serve, which reads the writer topics and appends each command; nothing on a shared runtime starts this node.
+  on_demand:
+    command: onex work-ledger serve, which builds the append handler in process and answers each writer command on the receipt topic
+    owner: OmniNode Platform Team
   # UNATTRIBUTED legacy topic: serve answers parsed requests with a refusal.
   command_topic: "onex.cmd.omnimarket.work-ledger-append-requested.v1"
   terminal_events:

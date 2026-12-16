@@ -19,6 +19,8 @@ contract's, and where a deployment keeps a key is the overlay's.
 
 from __future__ import annotations
 
+import asyncio
+import concurrent.futures
 import re
 from pathlib import Path
 
@@ -54,6 +56,32 @@ _PROVIDER_NAMESPACE = "provider"
 _DECLARED_PROVIDER_REF = re.compile(r"^llm\.[A-Za-z0-9_-]+\.[A-Za-z0-9_]+$")
 
 
+def store_only_refusal(
+    api_key_ref: str, *, declared_store: bool, remediation: str
+) -> str:
+    """The refusal for a reference the only allowed source holds no value for (OMN-21148).
+
+    On a machine whose overlay declares a store, no copy on the machine is consulted and the
+    fix is a store write under the store reference; elsewhere the local remediation applies.
+    """
+    prefix = (
+        f"Secret reference {api_key_ref!r} is declared by the routing authority but "
+    )
+    if declared_store:
+        return (
+            f"{prefix}this machine's declared secret store holds no value for it "
+            f"(store reference {node_reference_for(api_key_ref)}). Put the value in the "
+            "store; no copy on this machine is consulted."
+        )
+    return (
+        f"{prefix}this machine's secret store holds no value for it. Register it with: "
+        f"{remediation} (the value is read from stdin, never from an argument). "
+        "Environment variables are not consulted for a provider credential: a key in "
+        "the environment authenticates calls on whoever's account owns it, without the "
+        "reference ever saying so."
+    )
+
+
 def node_reference_for(api_key_ref: str | None) -> str | None:
     """The ``secret://onex`` reference the node resolves ``api_key_ref`` by, or ``None``.
 
@@ -74,6 +102,68 @@ def node_reference_for(api_key_ref: str | None) -> str | None:
 def is_node_resolved_ref(api_key_ref: str | None) -> bool:
     """Whether the secret store node, and nothing else, answers this reference."""
     return node_reference_for(api_key_ref) is not None
+
+
+def machine_store_declared(*, onex_home: Path | None = None) -> bool:
+    """Whether this machine's overlay names a secret store other than its own database (OMN-21148).
+
+    On such a machine every key lives in that store and is read by reference: the host-local
+    credential table is not a source, so a row in it is never routed and never answers a
+    reference. A machine with no ``secret_store`` block (a customer laptop) keeps its keys in
+    its own database, which is its store. An overlay that cannot be read counts as declared,
+    so a broken block refuses rather than falling back to a local copy.
+    """
+    provider = HandlerSecretStore(
+        onex_home=onex_home,
+        unconfigured_overlay=ModelSecretStoreOverlay(provider=LOCAL_PROVIDER),
+    ).configured_provider()
+    return provider != LOCAL_PROVIDER
+
+
+_LOCAL_INSTALL_REF = re.compile(r"^cred_localinstall_(?P<provider>.+)_[0-9a-f]+$")
+
+
+def declared_store_local_install_refs(
+    *, onex_home: Path | None = None
+) -> dict[str, str]:
+    """Provider -> ``cred_localinstall_<provider>_<id>`` reference the declared store holds (OMN-21148).
+
+    One ``list`` request to the secret store node over the contract's ``tenant`` namespace folder,
+    filtered to this install's own reference shape. Names only: no value is read, nothing is
+    written. A store that cannot be listed answers nothing, so the caller routes nothing rather
+    than falling back to a host-local copy. Several refs for one provider resolve to the last
+    name in the store's sorted listing.
+    """
+    handler = HandlerSecretStore(
+        onex_home=onex_home,
+        unconfigured_overlay=ModelSecretStoreOverlay(provider=LOCAL_PROVIDER),
+    )
+    folder = handler.declared_namespace_folder(_TENANT_NAMESPACE)
+    if folder is None:
+        return {}
+    request = ModelSecretStoreRequest(
+        operation=EnumSecretStoreOperation.LIST, folder=folder
+    )
+
+    def listing() -> tuple[str, ...]:
+        result = asyncio.run(handler.handle(request))
+        if result.outcome is not EnumSecretStoreOutcome.LISTED:
+            return ()
+        return tuple(result.keys)
+
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        names = listing()
+    else:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+            names = pool.submit(listing).result()
+    refs: dict[str, str] = {}
+    for name in names:
+        match = _LOCAL_INSTALL_REF.fullmatch(name)
+        if match is not None:
+            refs[match.group("provider")] = name
+    return refs
 
 
 class NodeSecretStore:
@@ -138,4 +228,10 @@ class NodeSecretStore:
         del timeout_seconds
 
 
-__all__ = ["NodeSecretStore", "is_node_resolved_ref", "node_reference_for"]
+__all__ = [
+    "NodeSecretStore",
+    "declared_store_local_install_refs",
+    "is_node_resolved_ref",
+    "machine_store_declared",
+    "node_reference_for",
+]

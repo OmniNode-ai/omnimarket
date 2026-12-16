@@ -5,13 +5,6 @@
 Exemplar: ``nodes/node_pr_landing_orchestrator/orchestration/core.py`` (the leg's
 emissions as typed models). Every value comes from the run row, the task material
 or the runner overlay: no number or name is written here.
-
-The seam of the row step: E3's columns (omnimarket pull request 5835, owned by
-lane eval-e3-pins-4790) extend ``ModelAttemptReductionRow``. ``_E3_COLUMNS`` below
-lists them; ``build_result_row`` passes each one the row model declares, so the
-columns fill when 5835 merges with no change here. The one line that changes then
-is the ``declared`` filter in ``build_result_row``: delete it (every column is
-declared) and a missing one fails loudly.
 """
 
 from __future__ import annotations
@@ -44,6 +37,7 @@ from omnimarket.models.code_eval_trial.model_code_eval_task_material import (
     ModelCodeEvalTaskMaterial,
 )
 from omnimarket.models.enum_code_score import (
+    EnumCodeScoreSource,
     EnumCodeScoreVerdict,
 )
 from omnimarket.models.eval_item.model_eval_item_scored import (
@@ -90,6 +84,8 @@ def build_score_request(
             task_key=send.task_key,
             model_arm=send.model_arm,
             context_arm=send.context_arm,
+            replicate=send.replicate,
+            attempt=send.attempt,
             try_ordinal=send.try_ordinal,
             timed_out_with_diff=send.timed_out_with_diff,
         ),
@@ -144,6 +140,7 @@ def build_unit_request(
             source_surface=overlay.source_surface,
             backend_id=place.backend_id,
             max_diff_bytes=overlay.max_diff_bytes,
+            max_no_change_finishes=overlay.max_no_change_finishes,
         ),
     )
 
@@ -152,7 +149,7 @@ def generation_settings(
     overlay: ModelCodeEvalRunnerOverlay, model: str, backend_id: str
 ) -> tuple[tuple[str, str], ...]:
     """What a try was generated under, as name and value pairs: the trace keeps them, the row hashes them."""
-    return (
+    base = (
         ("model", model),
         ("backend_id", backend_id),
         ("max_turns", str(overlay.max_turns)),
@@ -162,6 +159,9 @@ def generation_settings(
         ("draft_checks", "\n".join(overlay.draft_checks)),
         ("real_check_in_loop", str(overlay.real_check_in_loop)),
     )
+    if overlay.max_no_change_finishes is None:
+        return base
+    return (*base, ("max_no_change_finishes", str(overlay.max_no_change_finishes)))
 
 
 def generation_settings_hash(settings: tuple[tuple[str, str], ...]) -> str:
@@ -194,10 +194,10 @@ def build_trace_parts(
         scorer=EnumEvalScorer.CONTRACT_CHECKS.value,
         run_id=str(run_id),
         task_id=verdict.task_key,
-        engine=EnumEvalEngine.LOCAL.value,
+        engine=(verdict.engine or EnumEvalEngine.LOCAL).value,
         model_id=verdict.model_arm,
-        context_arm="off",
-        replicate=0,
+        context_arm=verdict.context_arm.value,
+        replicate=verdict.replicate,
         try_ordinal=verdict.try_ordinal,
     )
     scoring_id = scoring_id_of(
@@ -213,15 +213,29 @@ def trial_columns(
     band: str,
     settings_hash: str = "",
 ) -> dict[str, object]:
-    """E3's columns for one verdict (omnimarket pull request 5835, ``ModelTrialFields``)."""
+    """E3's columns for one verdict (omnimarket pull request 5835, ``ModelTrialFields``).
+
+    A try the harness's limit cut short (``not_finished``, OMN-26661) is projected as unscorable by the
+    harness, which the results projection keeps out of n; reading it as a verdict of its own would count
+    it as a failed answer there. Its ``try_end`` names the limit that ended it: the loop's status, or
+    ``timed_out`` for a unit killed at its wall clock.
+    """
+    not_finished = verdict.verdict is EnumCodeScoreVerdict.NOT_FINISHED
     return {
-        "check_verdict": verdict.verdict,
-        "unscorable_source": verdict.source,
+        "check_verdict": EnumCodeScoreVerdict.UNSCORABLE
+        if not_finished
+        else verdict.verdict,
+        "unscorable_source": EnumCodeScoreSource.HARNESS
+        if not_finished
+        else verdict.source,
         "row_kind": "control" if verdict.is_control else "try",
-        "try_end": verdict.loop_status,
+        "try_end": (verdict.loop_status or "timed_out")
+        if not_finished
+        else verdict.loop_status,
         "suite_digest": digest,
         "size_band": band,
-        "sequence_id": f"{run_id}:{verdict.task_key}:{verdict.model_arm}",
+        "sequence_id": f"{run_id}:{verdict.task_key}:{verdict.model_arm}:{verdict.context_arm.value}:{verdict.replicate}",
+        "diff_hash": diff_hash(verdict.draft_diff),
         "try_ordinal": 0 if verdict.is_control else verdict.try_ordinal,
         "generation_s": verdict.duration_s,
         "model_revision": verdict.model_revision,
@@ -239,30 +253,26 @@ def build_result_row(
 ) -> ModelContextRoiRunResult:
     """One verdict as its context-ROI result: the projection's existing input, one row each.
 
-    ``correlation_id``, the table's unique key, derives from run, task, model, ordinal and
-    kind, so a redelivered verdict adds nothing.
+    Each assignment, ordinal and kind has one unique correlation_id. Retries replace
+    a superseded attempt and redeliveries add nothing.
     """
     kind = "control" if verdict.is_control else "try"
     passed = verdict.verdict is EnumCodeScoreVerdict.PASS
     key = (
         f"{run_id}|{verdict.task_key}|{verdict.model_arm}|{verdict.try_ordinal}|{kind}"
+        f"|{verdict.context_arm.value}|{verdict.replicate}"
     )
-    declared = (
-        ModelAttemptReductionRow.model_fields
-    )  # E3-PENDING: delete this filter when 5835 merges
-    columns = {
-        name: value
-        for name, value in trial_columns(
-            verdict, run_id, digest, band, settings_hash
-        ).items()
-        if name in declared
-    }
+    columns = trial_columns(verdict, run_id, digest, band, settings_hash)
     row = ModelAttemptReductionRow(
         run_id=str(run_id),
         correlation_id=str(uuid5(_ROW_NAMESPACE, key)),
         task_id=verdict.task_key,
         run_order=order,
         model_id=verdict.model_arm,
+        provider=verdict.engine.value if verdict.engine else "",
+        context_factor_subset=verdict.context_arm.value,
+        context_pack_hash=verdict.context_pack_hash,
+        replicate=verdict.replicate,
         attempt_count=0 if verdict.is_control else verdict.try_ordinal,
         first_pass_success=passed and verdict.try_ordinal == 1,
         final_success=passed,

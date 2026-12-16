@@ -1,0 +1,59 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# ONEX Node Contract - onex Install Canary Effect (OMN-19454, OMN-25070)
+#
+# The nightly install canary: the install line omniclaude's marketplace file publishes, run in an empty HOME, then a
+# stored test sign-in, onex local init and one delegation to a loopback stub model. Moved here from
+# scripts/ci/install_canary/, which the file-shape ruling of 2026-10-01 lets only shrink.
+name: node_onex_install_canary_effect
+contract_name: node_onex_install_canary_effect
+node_name: node_onex_install_canary_effect
+contract_version: {major: 0, minor: 1, patch: 0}
+node_version: {major: 0, minor: 1, patch: 0}
+node_type: effect
+lifecycle: experimental
+runtime_profiles: []
+
+description: >
+  Installs onex in an empty customer home with the install line from omniclaude's marketplace file, checks onex
+  --version, stores a test sign-in with the installed onex's own sign-in store, runs onex local init, starts a
+  loopback stub model, points delegation at it, delegates one prompt and checks the run files. Each stage is
+  recorded and the first failure names the run. Standard library only, so the canary needs nothing of the
+  repository installed.
+
+handler:
+  module: omnimarket.nodes.node_onex_install_canary_effect.handlers.handler_onex_install_canary
+  class: HandlerOnexInstallCanary
+  input_model: omnimarket.nodes.node_onex_install_canary_effect.models.model_onex_install_canary.ModelOnexInstallCanaryRequest
+  output_model: omnimarket.nodes.node_onex_install_canary_effect.models.model_onex_install_canary.ModelOnexInstallCanaryResult
+
+# Called directly, never over the bus: the nightly workflow runs the runtime module.
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+runtime_dispatch:
+  external_trigger: The nightly install canary workflow runs python -m omnimarket.nodes.node_onex_install_canary_effect.
+  callers:
+    - path: .github/workflows/install-canary-nightly.yml
+
+descriptor:
+  node_archetype: effect
+  runtime_profiles: []
+  purity: impure
+  idempotent: false
+  side_effects: []
+  timeout_ms: 1800000
+
+input_model:
+  name: ModelOnexInstallCanaryRequest
+  module: omnimarket.nodes.node_onex_install_canary_effect.models.model_onex_install_canary
+  description: The marketplace file with the install line, the run folder, the planted-pin switch and the runner variables to pass.
+output_model:
+  name: ModelOnexInstallCanaryResult
+  module: omnimarket.nodes.node_onex_install_canary_effect.models.model_onex_install_canary
+  description: The install line used, each stage with its output, and the stage that failed if one did.
+
+metadata:
+  transport_type: local
+  author: OmniNode Team
+  tags: [effect, onex-install-canary-effect]

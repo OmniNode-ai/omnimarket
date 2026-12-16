@@ -19,7 +19,7 @@ from pathlib import Path
 from pydantic import ValidationError
 
 from omnimarket.handlers.delegation_scenario_settings import SecretStoreSettingsReader
-from omnimarket.handlers.node_overlay_reader import NodeOverlayError
+from omnimarket.handlers.overlay_store.overlay_errors import NodeOverlayError
 from omnimarket.nodes.node_dev_identity_provision_effect.adapters import (
     StoreKeyGenerator,
 )

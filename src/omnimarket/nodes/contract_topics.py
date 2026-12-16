@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-import yaml
+from omnimarket.handlers.libyaml_loader import load_yaml_text
 
 
 def contract_subscribe_topics(contract_path: Path) -> tuple[str, ...]:
@@ -38,6 +39,13 @@ def contract_topic(contract_path: Path, section: str, suffix: str) -> str:
     return matches[0]
 
 
+@lru_cache(maxsize=64)
+def _read_contract(contract_path: Path, mtime_ns: int, size: int) -> Any:
+    """Parse the contract once per file revision (path, mtime, size); an edited file is parsed again (OMN-27598)."""
+    del mtime_ns, size  # the revision is the cache key
+    return load_yaml_text(contract_path.read_text(encoding="utf-8"))
+
+
 def contract_secret_ref(contract_path: Path, secret_name: str) -> str:
     """Return the declared secret ref-name for *secret_name* from the contract.
 
@@ -66,7 +74,8 @@ def contract_secret_ref(contract_path: Path, secret_name: str) -> str:
         ValueError: When the contract has no ``secrets`` block or does not
             declare *secret_name*.
     """
-    raw = yaml.safe_load(contract_path.read_text(encoding="utf-8"))
+    stat = contract_path.stat()
+    raw = _read_contract(contract_path, stat.st_mtime_ns, stat.st_size)
     if not isinstance(raw, dict):
         raise ValueError(f"{contract_path} must contain a mapping")
 
@@ -91,7 +100,7 @@ def contract_section(contract_path: Path, *keys: str) -> object:
     Raises ``ValueError`` when the contract is not a mapping or a key is absent,
     so a handler fails closed instead of substituting a code default.
     """
-    node: object = yaml.safe_load(contract_path.read_text(encoding="utf-8"))
+    node: object = load_yaml_text(contract_path.read_text(encoding="utf-8"))
     for depth, key in enumerate(keys):
         if not isinstance(node, dict) or key not in node:
             raise ValueError(
@@ -145,7 +154,7 @@ def codex_topic(key: str) -> str:
 
 
 def _contract_topics(contract_path: Path, key: str) -> tuple[str, ...]:
-    raw = yaml.safe_load(contract_path.read_text(encoding="utf-8"))
+    raw = load_yaml_text(contract_path.read_text(encoding="utf-8"))
     if not isinstance(raw, dict):
         raise ValueError(f"{contract_path} must contain a mapping")
 

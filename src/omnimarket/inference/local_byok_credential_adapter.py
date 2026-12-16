@@ -65,6 +65,15 @@ from pathlib import Path
 from typing import Final
 
 from omnimarket.handlers.routing import byok_provider_backends
+from omnimarket.models.model_local_byok_credential import (
+    LOCAL_CREDENTIAL_DDL,
+    LOCAL_CREDENTIAL_MODEL_DDL,
+    LOCAL_CREDENTIAL_MODEL_TABLE,
+    LOCAL_CREDENTIAL_TABLE,
+    LocalByokCredentialError,
+    normalize_credential_models,
+    write_credential_models,
+)
 from omnimarket.projection.sqlite_database import default_evidence_db_path
 
 #: The local install's tenant identity. A machine running ``onex delegate`` with
@@ -72,54 +81,24 @@ from omnimarket.projection.sqlite_database import default_evidence_db_path
 #: lookup. It carries no secret material and appears in the minted ref.
 LOCAL_INSTALL_TENANT_ID = "localinstall"
 
-#: The one table this module adds to the existing local delegation database.
-LOCAL_CREDENTIAL_TABLE = "local_inference_credentials"
-
-#: OMN-21059: the ordered models a credential may serve, one row per position.
-#: Position 0 is mirrored into the credential row's ``model`` column, so a
-#: reader written before the list existed still sees the first model.
-LOCAL_CREDENTIAL_MODEL_TABLE = "local_byok_credential_models"
-
 #: OMN-21078: who chose the model stored with a credential.
 MODEL_CHOSEN_BY_CUSTOMER: Final[str] = "customer"
 MODEL_CHOSEN_BY_CATALOGUE: Final[str] = "catalogue"
 
-LOCAL_CREDENTIAL_DDL = f"""
-CREATE TABLE IF NOT EXISTS {LOCAL_CREDENTIAL_TABLE} (
-    secret_ref     TEXT PRIMARY KEY,
-    provider       TEXT NOT NULL,
-    secret_value   TEXT NOT NULL,
-    registered_at  TEXT NOT NULL DEFAULT (datetime('now')),
-    plan           TEXT,
-    model          TEXT,
-    model_chosen_by TEXT
+#: OMN-26859: the order a reader takes ONE key per provider in. A row minted for
+#: another tenant (``cred_<tenant>_<provider>_<hex>``, folded in by
+#: ``onex secret register-tenant-key`` on a lab host) is that tenant's key, not the
+#: install's own, so it never outranks a ``cred_localinstall_`` row however newly it
+#: was registered. Among the install's own keys the newest registration still wins
+#: (OMN-26730); a store with no install row falls back to the newest row of any ref.
+LOCAL_INSTALL_FIRST_ORDER: Final[str] = (
+    f"(secret_ref LIKE 'cred\\_{LOCAL_INSTALL_TENANT_ID}\\_%' ESCAPE '\\') DESC, registered_at DESC"
 )
-"""
-
-LOCAL_CREDENTIAL_MODEL_DDL = f"""
-CREATE TABLE IF NOT EXISTS {LOCAL_CREDENTIAL_MODEL_TABLE} (
-    secret_ref  TEXT NOT NULL REFERENCES {LOCAL_CREDENTIAL_TABLE}(secret_ref)
-                ON DELETE CASCADE,
-    position    INTEGER NOT NULL,
-    model       TEXT NOT NULL,
-    chosen_by   TEXT,
-    PRIMARY KEY (secret_ref, position)
-)
-"""
 
 
 def local_secret_remediation(api_key_ref: str) -> str:
     """The command a customer runs to make ``api_key_ref`` resolvable."""
     return f"onex secret set {api_key_ref}"
-
-
-class LocalByokCredentialError(RuntimeError):
-    """A local BYOK credential could not be registered or read.
-
-    Deliberately distinct from ``SecretResolutionError``: a store that cannot
-    be opened and a reference that has no value are different facts, and the
-    second one is the customer's to fix while the first one is not.
-    """
 
 
 def mint_local_byok_credential_ref(provider: str) -> str:
@@ -142,51 +121,6 @@ def _legacy_scope(conn: sqlite3.Connection) -> str:
         for row in conn.execute(f"PRAGMA table_info({LOCAL_CREDENTIAL_TABLE})")
     }
     return "connection_id IS NULL" if "connection_id" in columns else "1 = 1"
-
-
-def normalize_credential_models(
-    model: str | None, models: Sequence[str] | None
-) -> tuple[str, ...]:
-    """The ordered, stripped, duplicate-free models a caller asked to store."""
-    if model is not None and models:
-        raise LocalByokCredentialError(
-            "pass either model or models, not both: models is the ordered list "
-            "and model is its one-entry form"
-        )
-    raw = list(models) if models else ([model] if model else [])
-    cleaned = [entry.strip() for entry in raw if entry and entry.strip()]
-    if len(set(cleaned)) != len(cleaned):
-        raise LocalByokCredentialError(
-            "a model appears twice in the list; each model may be chosen once"
-        )
-    return tuple(cleaned)
-
-
-def write_credential_models(
-    conn: sqlite3.Connection,
-    secret_ref: str,
-    models: tuple[str, ...],
-    chosen_by: str | None,
-) -> None:
-    """Replace ``secret_ref``'s ordered models and mirror position 0 on its row."""
-    conn.execute(
-        f"DELETE FROM {LOCAL_CREDENTIAL_MODEL_TABLE} WHERE secret_ref = ?",
-        (secret_ref,),
-    )
-    conn.executemany(
-        f"INSERT INTO {LOCAL_CREDENTIAL_MODEL_TABLE} "
-        "(secret_ref, position, model, chosen_by) VALUES (?, ?, ?, ?)",
-        [(secret_ref, index, entry, chosen_by) for index, entry in enumerate(models)],
-    )
-    conn.execute(
-        f"UPDATE {LOCAL_CREDENTIAL_TABLE} SET model = ?, model_chosen_by = ? "
-        "WHERE secret_ref = ?",
-        (
-            models[0] if models else None,
-            chosen_by if models else None,
-            secret_ref,
-        ),
-    )
 
 
 def register_local_byok_credential(
@@ -343,6 +277,19 @@ def revoke_local_byok_credential(provider: str, *, db_path: Path | None = None) 
         conn.close()
 
 
+def declared_store_refs() -> dict[str, str] | None:
+    """The install's own references in the declared store, or ``None`` when no store is declared (OMN-21148).
+
+    On a machine whose overlay names a store the host-local table is not a source, so a reader
+    asks the store (names only) and never the table. ``None`` keeps today's local read.
+    """
+    from omnimarket.nodes.node_secret_store_effect.handlers import delegation_key_store
+
+    if not delegation_key_store.machine_store_declared():
+        return None
+    return delegation_key_store.declared_store_local_install_refs()
+
+
 def resolve_local_byok_credential_ref(
     provider: str, *, db_path: Path | None = None
 ) -> str | None:
@@ -359,14 +306,26 @@ def resolve_local_byok_credential_ref(
     normalized = provider.strip().lower()
     if not normalized:
         return None
+    declared = declared_store_refs()
+    if declared is not None:
+        return declared.get(normalized)
+    return local_table_credential_ref(normalized, db_path=db_path)
+
+
+def local_table_credential_ref(
+    provider: str, *, db_path: Path | None = None
+) -> str | None:
+    """The reference the host-local table holds for ``provider``, whether or not a store is declared."""
+    normalized = provider.strip().lower()
+    if not normalized:
+        return None
     resolved_path = db_path if db_path is not None else default_evidence_db_path()
     if not resolved_path.is_file():
         return None
     conn = open_local_credentials(resolved_path)
     try:
         row = conn.execute(
-            f"SELECT secret_ref FROM {LOCAL_CREDENTIAL_TABLE} WHERE provider = ? AND {_legacy_scope(conn)} "
-            "ORDER BY registered_at DESC LIMIT 1",
+            f"SELECT secret_ref FROM {LOCAL_CREDENTIAL_TABLE} WHERE provider = ? AND {_legacy_scope(conn)} ORDER BY {LOCAL_INSTALL_FIRST_ORDER} LIMIT 1",
             (normalized,),
         ).fetchone()
     finally:
@@ -391,8 +350,7 @@ def resolve_local_byok_credential_plan(
     conn = open_local_credentials(resolved_path)
     try:
         row = conn.execute(
-            f"SELECT plan FROM {LOCAL_CREDENTIAL_TABLE} WHERE provider = ? AND {_legacy_scope(conn)} "
-            "ORDER BY registered_at DESC LIMIT 1",
+            f"SELECT plan FROM {LOCAL_CREDENTIAL_TABLE} WHERE provider = ? AND {_legacy_scope(conn)} ORDER BY {LOCAL_INSTALL_FIRST_ORDER} LIMIT 1",
             (normalized,),
         ).fetchone()
     finally:
@@ -420,8 +378,7 @@ def resolve_local_byok_credential_models(
     conn = open_local_credentials(resolved_path)
     try:
         row = conn.execute(
-            f"SELECT secret_ref, model FROM {LOCAL_CREDENTIAL_TABLE} "
-            f"WHERE provider = ? AND {_legacy_scope(conn)} ORDER BY registered_at DESC LIMIT 1",
+            f"SELECT secret_ref, model FROM {LOCAL_CREDENTIAL_TABLE} WHERE provider = ? AND {_legacy_scope(conn)} ORDER BY {LOCAL_INSTALL_FIRST_ORDER} LIMIT 1",
             (normalized,),
         ).fetchone()
         if row is None:
@@ -523,6 +480,10 @@ def registered_local_byok_providers(
     Registration timestamps have second resolution; rowid breaks ties in the
     order of insertion. This is a fallback, not a customer ordering preference.
     """
+    declared = declared_store_refs()
+    if declared is not None:
+        names = tuple(declared)
+        return names if registration_order else tuple(sorted(names))
     resolved_path = db_path if db_path is not None else default_evidence_db_path()
     if not resolved_path.is_file():
         return ()
@@ -712,6 +673,8 @@ def local_credential_registered_at(
 
 
 __all__: list[str] = [
+    "LOCAL_CREDENTIAL_DDL",
+    "LOCAL_CREDENTIAL_MODEL_DDL",
     "LOCAL_CREDENTIAL_MODEL_TABLE",
     "LOCAL_CREDENTIAL_TABLE",
     "LOCAL_INSTALL_TENANT_ID",
@@ -726,6 +689,7 @@ __all__: list[str] = [
     "local_model_tests_path",
     "local_secret_remediation",
     "mint_local_byok_credential_ref",
+    "normalize_credential_models",
     "register_local_byok_credential",
     "registered_local_byok_providers",
     "resolve_local_byok_credential_model",
@@ -735,6 +699,7 @@ __all__: list[str] = [
     "resolve_local_byok_model_chooser",
     "revoke_local_byok_credential",
     "set_local_byok_credential_models",
+    "write_credential_models",
 ]
 
 
@@ -748,19 +713,19 @@ def open_local_credentials(db_path: Path) -> sqlite3.Connection:
     sanctioned boundary for a direct ``sqlite3.connect`` (omnibase_core
     ``node_no_raw_sqlite3_check_compute``).
     """
-    db_path.parent.mkdir(parents=True, exist_ok=True)
-    # OMN-18695: make the file owner-only BEFORE a value can be written into
-    # it. ``touch(mode=0o600)`` then ``chmod``, rather than tightening after
-    # the write: letting sqlite create it at the umask default leaves a window
-    # in which a credential is on disk at 0644. This database is shared with
-    # the delegation evidence rows, which the projection path may have created
-    # already -- tightening an existing file is the point, not a side effect.
-    db_path.touch(mode=0o600, exist_ok=True)
-    db_path.chmod(0o600)
+    # OMN-26620 Amendment 23 (f10, items 5, 6 and f9) and OMN-18695: an owner-only
+    # folder and file, and a file with no bytes that once held keys is damage.
+    from omnimarket.handlers import local_settings_file as settings_file
+
+    settings_file.prepare_settings_file(db_path)
     conn = sqlite3.connect(str(db_path))  # no-contract-check: secret-store boundary
     # OMN-17427: close on setup failure so its traceback cannot retain a write lock.
     try:
         conn.row_factory = sqlite3.Row
+        # OMN-26620 AC119: a deleted or rolled-back key must not stay readable in
+        # a freed page of the file, so every connection that can write a
+        # credential clears freed pages.
+        conn.execute("PRAGMA secure_delete = ON")
         # OMN-21059: the model list cascades off its credential row, so a delete or
         # a replace of the row can never leave a stale list behind.
         conn.execute("PRAGMA foreign_keys = ON")
@@ -797,7 +762,7 @@ def open_local_credentials(db_path: Path) -> sqlite3.Connection:
             f"(SELECT secret_ref FROM {LOCAL_CREDENTIAL_MODEL_TABLE})"
         )
         conn.commit()
-    except BaseException:
-        conn.close()
-        raise
+    except BaseException as error:
+        # AC118: damage is raised as the plain settings error, anything else as itself.
+        settings_file.close_and_raise(conn, error, db_path)
     return conn

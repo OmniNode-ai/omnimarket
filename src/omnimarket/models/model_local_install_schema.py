@@ -6,11 +6,15 @@ These are data only. The SQLite adapter applies them through its recorded store
 steps, so readers of an initialized store do not acquire a write transaction.
 """
 
+import contextlib
+import contextvars
 import functools
 import hashlib
 import logging
+import os
 import sqlite3
-from collections.abc import Callable
+import time
+from collections.abc import Callable, Iterator
 from typing import TYPE_CHECKING
 
 import yaml
@@ -159,6 +163,77 @@ _CURSOR_TABLE_STEPS = (
     ),
 )
 
+# OMN-19976: every column a contract-declared exposure over delegation_events
+# reads. The read node refuses an exposure whose declared column the relation
+# lacks (projection_column_missing), and the writer adds a column only when a
+# row carries it, so a column the local writer never sends would never exist
+# and the local dashboard could not serve Runs. They are added nullable on
+# connect; a value the writer has no field for reads as NULL, as on Postgres.
+# tests/unit/projection/test_sqlite_delegation_events_declared_columns_omn19976.py
+# fails when an exposure declares a column missing from this set.
+DELEGATION_EVENTS_DECLARED_COLUMNS: tuple[str, ...] = (
+    "actual_score",
+    "answering_backend",
+    "authority_source",
+    "backend_id",
+    "compliance_attempts",
+    "context_pack_hash",
+    "cost_savings_usd",
+    "cost_tier_name",
+    "cost_tier_type",
+    "cost_usd",
+    "created_at",
+    "data_source",
+    "delegated_by",
+    "delegated_to",
+    "delegation_latency_ms",
+    "escalation_count",
+    "execution_ms",
+    "finish_reason",
+    "host",
+    "latency_ms",
+    "lineage_kind",
+    "model_name",
+    "modelled_savings_usd",
+    "override_within_bounds",
+    "parent_correlation_id",
+    "parent_failure_cause",
+    "pricing_manifest_version",
+    "prompt_text",
+    "quality_gate_detail",
+    "quality_gate_passed",
+    "quality_gates_checked",
+    "quality_gates_failed",
+    "queue_wait_ms",
+    "request_override_applied",
+    "requested_model",
+    "required_bar",
+    "response_text",
+    "routed_model",
+    "savings_baseline_model",
+    "savings_measurement",
+    "savings_pricing_manifest_version",
+    "score_source",
+    "session_id",
+    "task_type",
+    "tenant_id",
+    "terminal_failure_cause",
+    "terminal_ok",
+    "timestamp",
+    "tokens_input",
+    "tokens_output",
+    "tokens_to_compliance",
+    "trace_id",
+    "truncated",
+    "turn_count",
+    "writer_identity",
+    "written_at",
+)
+
+# A column the on-connect adder declares with a type rather than untyped, so a
+# store upgraded in place reads the same schema as a fresh one (OMN-18534).
+DELEGATION_EVENTS_DECLARED_COLUMN_TYPES: dict[str, str] = {"turn_count": "INTEGER"}
+
 
 # OMN-20226: metering_summary's three not-yet-measured fields. A store written
 # before them has the table without the columns, and CREATE TABLE IF NOT EXISTS
@@ -299,6 +374,65 @@ def clear_failed_zero_durations(conn: sqlite3.Connection) -> None:
     )
 
 
+STORE_STEP_BOUND_ENV = "ONEX_STORE_STEP_BOUND_SECONDS"
+DEFAULT_STORE_STEP_BOUND_SECONDS = 120.0
+
+
+class StoreStepBoundExceededError(RuntimeError):
+    """OMN-26739: a one-time store step ran past its declared bound; its write was rolled back."""
+
+    def __init__(self, step: str, bound_seconds: float) -> None:
+        self.step = step
+        self.bound_seconds = bound_seconds
+        super().__init__(
+            f"store step {step} did not finish within its bound of {bound_seconds:g} s; "
+            f"its write was rolled back and it is not recorded"
+        )
+
+
+def store_step_bound_seconds() -> float:
+    """The bound each store step runs under: the overlay value, else the declared default."""
+    raw = os.environ.get(STORE_STEP_BOUND_ENV, "").strip()
+    if not raw:
+        return DEFAULT_STORE_STEP_BOUND_SECONDS
+    try:
+        bound = float(raw)
+    except ValueError:
+        return DEFAULT_STORE_STEP_BOUND_SECONDS
+    return bound if bound > 0 else DEFAULT_STORE_STEP_BOUND_SECONDS
+
+
+_step_deadline: contextvars.ContextVar[tuple[str, float, float] | None] = (
+    contextvars.ContextVar("store_step_deadline", default=None)
+)
+
+
+def check_store_step_deadline() -> None:
+    """Raise StoreStepBoundExceededError when the running step is past its bound; a no-op outside a step."""
+    running = _step_deadline.get()
+    if running is not None and time.monotonic() > running[2]:
+        raise StoreStepBoundExceededError(running[0], running[1])
+
+
+@contextlib.contextmanager
+def bounded_store_step(
+    conn: sqlite3.Connection, step: str, bound_seconds: float
+) -> Iterator[None]:
+    """Run one step under its bound: a long statement is interrupted, a loop calls check_store_step_deadline."""
+    deadline = time.monotonic() + bound_seconds
+    token = _step_deadline.set((step, bound_seconds, deadline))
+    conn.set_progress_handler(lambda: int(time.monotonic() > deadline), 1000)
+    try:
+        yield
+    except sqlite3.OperationalError as exc:
+        if time.monotonic() > deadline and "interrupted" in str(exc):
+            raise StoreStepBoundExceededError(step, bound_seconds) from exc
+        raise
+    finally:
+        conn.set_progress_handler(None, 0)
+        _step_deadline.reset(token)
+
+
 RUN_SAVINGS_RECOMPUTE_STEP = "omn24615_delegation_events_run_savings_recompute"
 
 
@@ -317,6 +451,9 @@ def recompute_run_savings(conn: sqlite3.Connection) -> None:
         RUN_SAVINGS_INPUT_COLUMNS,
         modelled_run_savings_columns,
     )
+    from omnimarket.nodes.node_projection_metering_summary.baseline import (
+        baseline_resolution_cache,
+    )
 
     have = {
         str(info[1]) for info in conn.execute("PRAGMA table_info(delegation_events)")
@@ -328,12 +465,16 @@ def recompute_run_savings(conn: sqlite3.Connection) -> None:
     rows = conn.execute(
         f"SELECT rowid, {', '.join(read)} FROM delegation_events"
     ).fetchall()
-    for rowid, *values in rows:
-        derived = modelled_run_savings_columns(dict(zip(read, values, strict=True)))
-        conn.execute(
-            f"UPDATE delegation_events SET {assignments} WHERE rowid = ?",
-            (*(derived[column] for column in RUN_SAVINGS_DERIVED_COLUMNS), rowid),
-        )
+    # OMN-26739: resolving the baseline parses the pricing manifest; once for the pass, not once per run.
+    with baseline_resolution_cache():
+        for index, (rowid, *values) in enumerate(rows):
+            if index % 256 == 0:
+                check_store_step_deadline()
+            derived = modelled_run_savings_columns(dict(zip(read, values, strict=True)))
+            conn.execute(
+                f"UPDATE delegation_events SET {assignments} WHERE rowid = ?",
+                (*(derived[column] for column in RUN_SAVINGS_DERIVED_COLUMNS), rowid),
+            )
 
 
 def refresh_local_priced_models(conn: sqlite3.Connection, db_path: object) -> None:
@@ -380,6 +521,30 @@ def add_usage_by_model_day_backends(conn: sqlite3.Connection) -> None:
             conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {declaration}")
 
 
+def create_hook_routing_decisions(conn: sqlite3.Connection) -> None:
+    """Add the local hook log when a pre-routing store can first be written."""
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS hook_routing_decisions (
+            decision_id    TEXT PRIMARY KEY NOT NULL,
+            recorded_at    TEXT NOT NULL,
+            session_sha256 TEXT NOT NULL,
+            route          TEXT NOT NULL CHECK (route IN ('delegated', 'claude')),
+            reason_code    TEXT NOT NULL,
+            rule           TEXT NOT NULL,
+            prompt_length  INTEGER NOT NULL,
+            prompt_sha256  TEXT NOT NULL,
+            model          TEXT,
+            run_id         TEXT,
+            outcome        TEXT,
+            CHECK ((route = 'claude' AND model IS NULL AND run_id IS NULL AND outcome IS NULL)
+                OR (route = 'delegated' AND outcome IS NOT NULL
+                    AND outcome IN ('answered', 'declined', 'returned_to_claude')))
+        )
+        """
+    )
+
+
 # The run-level one-time store steps (step, apply, what it did), run by SqliteDatabaseAdapter in this order.
 LOCAL_RUN_STORE_STEPS: tuple[
     tuple[str, Callable[[sqlite3.Connection], None], str], ...
@@ -398,6 +563,11 @@ LOCAL_RUN_STORE_STEPS: tuple[
         USAGE_BY_MODEL_DAY_BACKENDS_STEP,
         add_usage_by_model_day_backends,
         "added the usage-by-model-day backend columns",
+    ),
+    (
+        "omn23413_hook_routing_decisions",
+        create_hook_routing_decisions,
+        "created the hook routing log",
     ),
 )
 

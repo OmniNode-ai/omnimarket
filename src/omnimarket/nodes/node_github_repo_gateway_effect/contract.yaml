@@ -50,7 +50,10 @@ description: >
   onex.cmd.omnimarket.github-repo-gateway-read-requested.v1 answered by one
   ModelGithubGatewayResponse on
   onex.evt.omnimarket.github-repo-gateway-read-completed.v1, whose result is
-  discriminated by `operation`. List reads page inside the node up to the
+  discriminated by `operation`. A read GitHub answers HTTP 404 (a job log not
+  cached, a missing run or workflow) terminalizes as a not_found result carrying
+  the http_status and the name; the node raises only for transport failures and
+  5xx. List reads page inside the node up to the
   request's limit (at most 300) and say when they were cut; job_log_tail keeps
   at most 64 KiB of the log's end, or with offset_bytes or step a window of at
   most 64 KiB from that offset of the log or of the named step's region;
@@ -172,6 +175,12 @@ handler_routing:
 # the ref under secrets: through the secret store resolver.
 placement:
   mode: any
+
+# Independent, correlation-tagged reads share one consumer partition. Let a
+# slow GitHub fetch yield to other reads; same-job fills and the shared
+# miss-fill budget already serialize through their own file locks.
+consume_concurrency:
+  max_in_flight_records: 8
 
 descriptor:
   node_archetype: effect

@@ -20,7 +20,9 @@ import pytest
 from omnibase_core.enums.enum_delegation_terminal_failure_cause import (
     EnumDelegationTerminalFailureCause,
 )
-from omnibase_infra.cli.delegate_human_output import render_delegate_outcome
+from omnibase_infra.handlers.handler_delegate_human_output import (
+    render_delegate_outcome,
+)
 
 from omnimarket.enums.enum_delegation_end_of_ladder_reason import (
     EnumDelegationEndOfLadderReason,

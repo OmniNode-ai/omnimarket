@@ -14,12 +14,11 @@ from omnibase_infra.models.errors.model_infra_error_context import (
 )
 
 from omnimarket.handlers.routing.customer_key_terminus import is_customer_attributed
+from omnimarket.handlers.routing.delegation_limits import output_timeout_ms
+from omnimarket.handlers.routing.local_byok_route import catalog_output_budget
 from omnimarket.models.delegation.model_size_band import ModelSizeBand
 from omnimarket.models.delegation.wire.model_routing_decision import (
     ModelRoutingDecision,
-)
-from omnimarket.models.delegation.wire.model_token_limits import (
-    DELEGATION_MAX_TOKENS_HARD_LIMIT,
 )
 from omnimarket.models.model_tenant_routing_overlay_backend import (
     TENANT_OVERLAY_TIER_NAME as TENANT_OVERLAY_TIER_NAME,
@@ -73,9 +72,10 @@ def build_tenant_overlay_decision(
     row, and tier iteration, task-class ROUTING policy and ROI suppression are
     not consulted (those govern platform routing STRUCTURE, which stays
     platform-fixed in v1(a); see ``tenant_overlay_resolver`` module docstring
-    for the full precedence writeup). ``max_context_tokens`` uses the
-    platform's shared hard-limit constant — the overlay table does not carry
-    a per-backend context window in v1(a).
+    for the full precedence writeup). OMN-27504: a row that
+    sets no ``max_tokens`` gets the selected model's own documented maximum
+    output, and one that sets no ``timeout_ms`` gets the timeout that follows
+    from that output; no number here caps either.
 
     OMN-17372: the ACCEPTANCE contract is neither the backend nor the routing
     structure, and is therefore NOT overlay-replaced. ``dod_resolution`` is
@@ -107,6 +107,8 @@ def build_tenant_overlay_decision(
             context=context,
         )
 
+    model_limit, _entry = catalog_output_budget(provider, overlay.model_name)
+    max_tokens = overlay.max_tokens if overlay.max_tokens is not None else model_limit
     rationale = (
         f"Task '{task_type}' (~{estimated_tokens} tokens) routed to tenant "
         f"{overlay.tenant_id!r}'s overlay backend '{overlay.backend_id}' "
@@ -149,13 +151,13 @@ def build_tenant_overlay_decision(
             if is_customer_attributed(overlay.tenant_id)
             else HOUSE_OVERLAY_COST_TIER
         ),
-        max_context_tokens=DELEGATION_MAX_TOKENS_HARD_LIMIT,
-        timeout_ms=overlay.timeout_ms if overlay.timeout_ms is not None else 30000,
-        max_tokens=(
-            overlay.max_tokens
-            if overlay.max_tokens is not None
-            else DELEGATION_MAX_TOKENS_HARD_LIMIT
+        max_context_tokens=max_tokens,
+        timeout_ms=(
+            overlay.timeout_ms
+            if overlay.timeout_ms is not None
+            else output_timeout_ms(max_tokens)
         ),
+        max_tokens=max_tokens,
         system_prompt=system_prompt,
         rationale=rationale,
         tier_name=TENANT_OVERLAY_TIER_NAME,

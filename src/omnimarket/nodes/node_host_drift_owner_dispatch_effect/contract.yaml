@@ -59,6 +59,10 @@ terminal_event: onex.evt.omnimarket.host-drift-owner-dispatch-completed.v1
 
 runtime_dispatch:
   external_trigger: true
+  # The host drift checker's owner step runs one pass per invocation; nothing on the bus ticks this node.
+  on_demand:
+    command: uv run onex node node_host_drift_owner_dispatch_effect --input <request.json>
+    owner: OmniNode Platform Team
   command_topic: onex.cmd.omnimarket.host-drift-owner-dispatch-requested.v1
 
 topics:

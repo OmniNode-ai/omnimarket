@@ -12,13 +12,13 @@ from __future__ import annotations
 
 import json
 import subprocess
-import sys
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from tests.nodes.node_andon_stop_reducer.stop_gate_facts import SWARM, facts, stop
+from tests.onex_cli import ONEX_ARGV
 
 pytestmark = pytest.mark.unit
 
@@ -46,7 +46,7 @@ def ask(tmp_path: Path, name: str, *stops: Any) -> tuple[int, dict[str, Any]]:
     )
     done = subprocess.run(
         [
-            str(Path(sys.executable).parent / "onex"),
+            *ONEX_ARGV,
             "node",
             "node_remote_lane_compute",
             "--input",

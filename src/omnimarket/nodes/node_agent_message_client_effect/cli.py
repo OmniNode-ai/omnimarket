@@ -27,9 +27,11 @@ MCP server: ``onex agent-message serve-mcp --bus-lane dev`` serves two tools ove
 ``read_agent_messages(to, thread?, since?, limit?)``. ``kind`` and ``platform`` carry their closed
 value lists in the tool schema; a refusal comes back as a tool error with the same text. Register
 it as a stdio server whose command is ``onex`` and arguments ``agent-message serve-mcp --bus-lane
-dev``, with ``ONEX_LANE`` (or ``ONEX_AGENT_IDENTITY``) in its environment so the sender is named:
+dev``, with ``ONEX_LANE`` (or ``ONEX_AGENT_IDENTITY``) in its environment so the sender is named and
+``OMNIBASE_PATH`` (the workspace root holding the lane declaration) so the server finds the bus lane; without it a
+read is refused ``broker_refused``:
 
-- Claude Code: ``claude mcp add agent-message -e ONEX_LANE=<lane> -- onex agent-message serve-mcp --bus-lane dev``
+- Claude Code: ``claude mcp add agent-message -e ONEX_LANE=<lane> -e OMNIBASE_PATH=<workspace root> -- onex agent-message serve-mcp --bus-lane dev``
 - Codex: a ``[mcp_servers.agent-message]`` table in ``~/.codex/config.toml`` with
   ``command = "onex"`` and ``args = ["agent-message", "serve-mcp", "--bus-lane", "dev"]``.
 - Gemini CLI: an entry under ``mcpServers`` in ``~/.gemini/settings.json`` with the same command and args.
@@ -41,13 +43,26 @@ A platform without MCP calls the command line from a shell.
 from __future__ import annotations
 
 import sys
+import time
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import click
 
+from omnimarket.nodes.node_agent_message_client_effect.handlers.handler_agent_hub_relay import (
+    AgentHubRelayRefusalError,
+    HandlerAgentHubRelay,
+    hub_unreachable,
+    next_backoff,
+)
 from omnimarket.nodes.node_agent_message_client_effect.handlers.handler_agent_message_send import (
     kind_names,
     platform_names,
+)
+from omnimarket.nodes.node_agent_message_client_effect.models.model_agent_hub_relay import (
+    ModelAgentHubRelayConfig,
+    ModelAgentHubRelayState,
 )
 from omnimarket.nodes.node_agent_message_client_effect.models.model_agent_message_request import (
     ModelAgentMessageReadRequest,
@@ -210,7 +225,96 @@ def send_command(
     except AgentMessageRefusalError as refusal:
         _refuse(refusal, as_json=as_json)
         return
-    click.echo(render_sent(result.message, as_json=as_json))
+    click.echo(render_sent(result.message, as_json=as_json, duplicate=result.duplicate))
+
+
+agent_message_group.add_command(send_command, "post")
+
+
+def _reference(
+    ctx: click.Context,
+    kind: str,
+    message_id: str,
+    to: str,
+    thread: str,
+    platform: str,
+    sender: str | None,
+    as_json: bool,
+    omnibase_path: Path | None,
+    bus: str,
+    bus_lane: str | None,
+    kafka_bootstrap: str | None,
+) -> None:
+    _remember_bus(
+        ctx,
+        omnibase_path=omnibase_path,
+        bus=bus,
+        bus_lane=bus_lane,
+        kafka_bootstrap=kafka_bootstrap,
+    )
+    request = ModelAgentMessageSendRequest(
+        to=to,
+        thread=thread,
+        kind=kind,
+        platform=platform,
+        sender=sender,
+        target_message_id=message_id,
+    )
+    try:
+        result = _runtime(ctx).send(request)
+    except AgentMessageRefusalError as refusal:
+        _refuse(refusal, as_json=as_json)
+        return
+    click.echo(render_sent(result.message, as_json=as_json, duplicate=result.duplicate))
+
+
+def _reference_options(func: click.decorators.FC) -> click.decorators.FC:
+    decorators: list[Callable[[Any], Any]] = [
+        click.option(
+            "--id",
+            "message_id",
+            default="",
+            help="The id of the message, as `read` shows it.",
+        ),
+        click.option(
+            "--to",
+            "to",
+            default="",
+            help="The message's recipient, as `read` shows it.",
+        ),
+        click.option("--thread", default="", help="The message's conversation."),
+        click.option(
+            "--platform",
+            default="",
+            help=f"The caller's platform: one of {platform_names()}.",
+        ),
+        click.option(
+            "--from",
+            "sender",
+            default=None,
+            help="Sender; defaults to $ONEX_LANE or $ONEX_AGENT_IDENTITY.",
+        ),
+        click.option("--json", "as_json", is_flag=True, help="Print JSON."),
+        with_bus_options,
+        click.pass_context,
+    ]
+    for option in reversed(decorators):
+        func = option(func)
+    return func
+
+
+@agent_message_group.command("remove")
+@_reference_options
+def remove_command(ctx: click.Context, **kwargs: Any) -> None:
+    """Retract a message you sent: the topic keeps it, readers hide it."""
+    _reference(ctx, "retract", **kwargs)
+
+
+@agent_message_group.command("upvote")
+@_reference_options
+def upvote_command(ctx: click.Context, **kwargs: Any) -> None:
+    """Upvote a message: one vote per sender, a second vote changes nothing."""
+    _reference(ctx, "upvote", **kwargs)
 
 
 @agent_message_group.command("read")
@@ -226,6 +330,11 @@ def send_command(
     type=int,
     help="At most this many, newest kept.",
 )
+@click.option(
+    "--kind",
+    default=None,
+    help=f"Only this kind: one of {kind_names()}. Without it, retract and upvote messages are folded into the answer.",
+)
 @click.option("--json", "as_json", is_flag=True, help="Print JSON.")
 @with_bus_options
 @click.pass_context
@@ -235,6 +344,7 @@ def read_command(
     thread: str | None,
     since: str | None,
     limit: int,
+    kind: str | None,
     as_json: bool,
     omnibase_path: Path | None,
     bus: str,
@@ -250,7 +360,7 @@ def read_command(
         kafka_bootstrap=kafka_bootstrap,
     )
     request = ModelAgentMessageReadRequest(
-        to=to, thread=thread, since=since, limit=limit
+        to=to, thread=thread, since=since, limit=limit, kind=kind
     )
     try:
         result = _runtime(ctx).read(request)
@@ -258,6 +368,147 @@ def read_command(
         _refuse(refusal, as_json=as_json)
         return
     click.echo(render_read(result, as_json=as_json))
+
+
+def _load_relay_state(path: Path) -> ModelAgentHubRelayState:
+    if not path.exists():
+        return ModelAgentHubRelayState()
+    return ModelAgentHubRelayState.model_validate_json(path.read_text(encoding="utf-8"))
+
+
+def _save_relay_state(path: Path, state: ModelAgentHubRelayState) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    scratch = path.with_suffix(path.suffix + ".tmp")
+    scratch.write_text(state.model_dump_json(indent=2), encoding="utf-8")
+    scratch.replace(path)
+
+
+@agent_message_group.command("relay-agent-hub")
+@click.option(
+    "--hub-url",
+    required=True,
+    help="The Agent Hub on this host; loopback only, for example http://127.0.0.1:18790.",
+)
+@click.option(
+    "--hub-token-file",
+    required=True,
+    type=click.Path(dir_okay=False, path_type=Path),
+    help="The hub's token file; read, never printed.",
+)
+@click.option("--channel", default="general", show_default=True)
+@click.option(
+    "--relay-handle",
+    default="onex-bus",
+    show_default=True,
+    help="The room handle the relay answers to and posts as.",
+)
+@click.option(
+    "--bus-sender",
+    default="",
+    help="The registered relay sender; defaults to $ONEX_LANE or $ONEX_AGENT_IDENTITY.",
+)
+@click.option("--bus-to", default="", help="The lane the room's messages go to.")
+@click.option(
+    "--bus-peer",
+    "bus_peers",
+    multiple=True,
+    help="A topic sender whose messages are posted into the room; defaults to --bus-to.",
+)
+@click.option("--thread", default="", help="The relay's conversation on the topic.")
+@click.option(
+    "--state-file",
+    required=True,
+    type=click.Path(dir_okay=False, path_type=Path),
+    help="Where the relay keeps its cursors between passes.",
+)
+@click.option(
+    "--interval",
+    default=0.0,
+    type=float,
+    help="Seconds between passes; 0 runs one pass and exits.",
+)
+@click.option(
+    "--passes",
+    default=0,
+    type=int,
+    help="With --interval, stop after this many passes; 0 runs until stopped.",
+)
+@with_bus_options
+@click.pass_context
+def relay_agent_hub_command(
+    ctx: click.Context,
+    hub_url: str,
+    hub_token_file: Path,
+    channel: str,
+    relay_handle: str,
+    bus_sender: str,
+    bus_to: str,
+    bus_peers: tuple[str, ...],
+    thread: str,
+    state_file: Path,
+    interval: float,
+    passes: int,
+    omnibase_path: Path | None,
+    bus: str,
+    bus_lane: str | None,
+    kafka_bootstrap: str | None,
+) -> None:
+    """Relay between a local Agent Hub room and the agent message topic (pilot, OMN-26583).
+
+    Prints one JSON line per pass: the event ids sent to the topic, the room sequence numbers
+    posted, senders left in the topic, and the read's unverified and rejection counts.
+    """
+    _remember_bus(
+        ctx,
+        omnibase_path=omnibase_path,
+        bus=bus,
+        bus_lane=bus_lane,
+        kafka_bootstrap=kafka_bootstrap,
+    )
+    from omnimarket.nodes.node_agent_message_client_effect.adapter_agent_hub_room import (
+        AgentHubRoomHttp,
+    )
+
+    config = ModelAgentHubRelayConfig(
+        channel=channel,
+        relay_handle=relay_handle,
+        bus_sender=bus_sender,
+        bus_to=bus_to,
+        bus_peers=bus_peers,
+        thread=thread,
+    )
+    done = 0
+    try:
+        room = AgentHubRoomHttp(hub_url, hub_token_file)
+        handler = HandlerAgentHubRelay(room, _runtime(ctx))
+        wait = 0.0
+        while True:
+            try:
+                report = handler.relay_once(config, _load_relay_state(state_file))
+            except OSError as unreachable:
+                # A hub that refuses connections is waited out inside this process (OMN-27631); the
+                # cursor file is only written after a pass completes, so the retry resumes from it.
+                if interval <= 0 or not hub_unreachable(unreachable):
+                    raise
+                wait = next_backoff(wait, interval)
+                click.echo(
+                    f"waiting: hub unreachable ({unreachable}); retrying in {wait:g}s",
+                    err=True,
+                )
+                time.sleep(wait)
+                continue
+            wait = 0.0
+            _save_relay_state(state_file, report.state)
+            click.echo(report.model_dump_json(exclude={"state"}))
+            done += 1
+            if interval <= 0 or (passes and done >= passes):
+                return
+            time.sleep(interval)
+    except AgentHubRelayRefusalError as refusal:
+        click.echo(f"refused: relay: {refusal}", err=True)
+        sys.exit(refusal.exit_code)
+    except AgentMessageRefusalError as refusal:
+        _refuse(refusal, as_json=False)
 
 
 @agent_message_group.command("serve-mcp")

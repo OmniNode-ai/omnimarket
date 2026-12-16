@@ -26,6 +26,9 @@ from tests.nodes.node_silent_failure_alarm_compute.test_golden_chain_silent_fail
     HOST_NOW,
     world,
 )
+from tests.nodes.node_silent_failure_alarm_effect.test_job_exit_brief_checked_omn18603 import (
+    _plugin,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -55,12 +58,18 @@ def _rows(tmp_path: Path, dispatch_command: tuple[str, ...] | None) -> tuple[str
             "launchctl": str(_launchctl(tmp_path)),
             "dispatch_command": dispatch_command,
             "brief_dir": tmp_path / "briefs",
+            "lane_brief_root": _plugin(tmp_path / "plugin"),
+            "dispatch_unconfigured_state_file": tmp_path / "unconfigured.json",
         }
     )
     result = HandlerSilentFailureAlarm(options).handle(
         ModelSilentFailureAlarmRequest(now=HOST_NOW, apply=True)
     )
-    return tuple(row for row in result.rows if "class=job-exit" in row)
+    return tuple(
+        row
+        for row in result.rows
+        if "class=job-exit" in row or "class=dispatch-unconfigured" in row
+    )
 
 
 def test_a_host_with_no_dispatch_command_writes_a_row_that_sends_no_lane(
@@ -68,9 +77,10 @@ def test_a_host_with_no_dispatch_command_writes_a_row_that_sends_no_lane(
 ) -> None:
     rows = _rows(tmp_path, None)
     assert len(rows) == 1, rows
-    assert f"job={LABEL}" in rows[0]
+    # OMN-18603: one row of the alarm's own for the day, not one per job
+    assert "class=dispatch-unconfigured" in rows[0]
+    assert "open_episodes=1" in rows[0]
     assert "dispatched" not in rows[0]
-    assert "no lane sent for episode" in rows[0]
 
 
 def test_a_host_with_a_dispatch_command_writes_a_row_that_dispatches_a_lane(

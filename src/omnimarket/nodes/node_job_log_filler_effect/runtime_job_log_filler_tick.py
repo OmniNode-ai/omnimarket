@@ -83,7 +83,45 @@ def evidence_for(result: ModelJobLogFillResult, now: datetime) -> dict[str, Any]
         "budget_exhausted": result.budget_exhausted,
         "stale_skipped": result.stale_skipped,
         "coverage": (held / result.considered) if result.considered else 1.0,
+        "owned_first": result.owned_first,
         "error": result.error,
+    }
+
+
+ALARM_FILE = "alarms.jsonl"
+
+
+def coverage_alarm(
+    reading: dict[str, Any], floor: float | None
+) -> dict[str, Any] | None:
+    """One alarm row when the pass's coverage is under the overlay's floor; None when there is no floor or it holds."""
+    if floor is None or reading.get("coverage", 1.0) >= floor:
+        return None
+    return {
+        "alarm": "job_log_coverage_below_floor",
+        "node": NODE,
+        "ran_at": reading["ran_at"],
+        "coverage": reading["coverage"],
+        "floor": floor,
+        "considered": reading.get("considered"),
+        "deferred": reading.get("deferred"),
+        "failed": reading.get("failed"),
+    }
+
+
+def stale_state_alarm(
+    result: ModelJobLogFillResult, bound: int | None, ran_at: str
+) -> dict[str, Any] | None:
+    """One alarm row when the pass refused a watcher state older than the overlay's bound (OMN-27139)."""
+    if result.state_file is None or result.state_age_seconds is None:
+        return None
+    return {
+        "alarm": "job_log_watcher_state_stale",
+        "node": NODE,
+        "ran_at": ran_at,
+        "state_file": result.state_file,
+        "age_seconds": result.state_age_seconds,
+        "max_state_age_seconds": bound,
     }
 
 
@@ -194,22 +232,33 @@ def run_pass(
         + "\n",
     )
     reading = evidence_for(result, stamp)
+    alarm = stale_state_alarm(
+        result, pass_handler.overlay.max_state_age_seconds, reading["ran_at"]
+    ) or coverage_alarm(reading, pass_handler.overlay.coverage_floor)
+    if alarm is not None:
+        args.state_dir.mkdir(parents=True, exist_ok=True)
+        with (args.state_dir / ALARM_FILE).open("a", encoding="utf-8") as handle:
+            handle.write(json.dumps(alarm, sort_keys=True) + "\n")
+        sys.stderr.write(f"{NODE}: {json.dumps(alarm, sort_keys=True)}\n")
     _write_atomically(evidence_path, json.dumps(reading, sort_keys=True) + "\n")
     sys.stdout.write(json.dumps(reading, sort_keys=True) + "\n")
     return EXIT_FAILED if result.status is EnumJobLogFillStatus.FAILED else 0
 
 
 __all__ = [
+    "ALARM_FILE",
     "EVIDENCE_FILE",
     "EXIT_LOCKED",
     "HELD_FILE",
     "LOCK_FILE",
     "NOT_FOUND_FILE",
+    "coverage_alarm",
     "evidence_for",
     "main",
     "read_held",
     "read_not_found",
     "single_run",
+    "stale_state_alarm",
 ]
 
 if __name__ == "__main__":

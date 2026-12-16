@@ -1,0 +1,76 @@
+{
+  "provenance": "Seven of the 247 open bus-binding-degraded rows (key lane=dev) the exception queue held on 2026-12-07, as quoted in the mechanize brief: two evidence shapes, an identity refusal and a TimeoutError read. The workspace path is replaced.",
+  "total_rows_emitted": 247,
+  "rows": [
+    {
+      "id": "2026-12-07T03:35:01Z-bus-binding-degraded-c45ae905",
+      "shape": "no-lane-identity",
+      "cls": "bus-binding-degraded",
+      "key": "lane=dev",
+      "source": "omnimarket.handlers.bus_binding",
+      "evidence": "durable bus health read failed: LabRunBusError: lane 'dev' declares SASL_PLAINTEXT, declared in <workspace>/config/lab/ci_bus_lanes.yaml, and this machine holds no identity for it. Bus",
+      "tried": "fell back to the in-memory event bus; ledger appends queue to the local outbox",
+      "proposed_fix": "automatic recovery: retry the durable health read and replay the local outbox"
+    },
+    {
+      "id": "2026-12-07T04:11:05Z-bus-binding-degraded-c45ae905",
+      "shape": "health-read-timeout",
+      "cls": "bus-binding-degraded",
+      "key": "lane=dev",
+      "source": "omnimarket.handlers.bus_binding",
+      "evidence": "durable bus health read failed: TimeoutError: ",
+      "tried": "fell back to the in-memory event bus; ledger appends queue to the local outbox",
+      "proposed_fix": "automatic recovery: retry the durable health read and replay the local outbox"
+    },
+    {
+      "id": "2026-12-07T04:18:28Z-bus-binding-degraded-c45ae905",
+      "shape": "health-read-timeout",
+      "cls": "bus-binding-degraded",
+      "key": "lane=dev",
+      "source": "omnimarket.handlers.bus_binding",
+      "evidence": "durable bus health read failed: TimeoutError: ",
+      "tried": "fell back to the in-memory event bus; ledger appends queue to the local outbox",
+      "proposed_fix": "automatic recovery: retry the durable health read and replay the local outbox"
+    },
+    {
+      "id": "2026-12-07T05:04:10Z-bus-binding-degraded-c45ae905",
+      "shape": "health-read-timeout",
+      "cls": "bus-binding-degraded",
+      "key": "lane=dev",
+      "source": "omnimarket.handlers.bus_binding",
+      "evidence": "durable bus health read failed: TimeoutError: ",
+      "tried": "fell back to the in-memory event bus; ledger appends queue to the local outbox",
+      "proposed_fix": "automatic recovery: retry the durable health read and replay the local outbox"
+    },
+    {
+      "id": "2026-12-07T05:45:17Z-bus-binding-degraded-c45ae905",
+      "shape": "no-lane-identity",
+      "cls": "bus-binding-degraded",
+      "key": "lane=dev",
+      "source": "omnimarket.handlers.bus_binding",
+      "evidence": "durable bus health read failed: LabRunBusError: lane 'dev' declares SASL_PLAINTEXT, declared in <workspace>/config/lab/ci_bus_lanes.yaml, and this machine holds no identity for it. Bus",
+      "tried": "fell back to the in-memory event bus; ledger appends queue to the local outbox",
+      "proposed_fix": "automatic recovery: retry the durable health read and replay the local outbox"
+    },
+    {
+      "id": "2026-12-07T06:17:21Z-bus-binding-degraded-c45ae905",
+      "shape": "no-lane-identity",
+      "cls": "bus-binding-degraded",
+      "key": "lane=dev",
+      "source": "omnimarket.handlers.bus_binding",
+      "evidence": "durable bus health read failed: LabRunBusError: lane 'dev' declares SASL_PLAINTEXT, declared in <workspace>/config/lab/ci_bus_lanes.yaml, and this machine holds no identity for it. Bus",
+      "tried": "fell back to the in-memory event bus; ledger appends queue to the local outbox",
+      "proposed_fix": "automatic recovery: retry the durable health read and replay the local outbox"
+    },
+    {
+      "id": "2026-12-07T06:17:27Z-bus-binding-degraded-c45ae905",
+      "shape": "no-lane-identity",
+      "cls": "bus-binding-degraded",
+      "key": "lane=dev",
+      "source": "omnimarket.handlers.bus_binding",
+      "evidence": "durable bus health read failed: LabRunBusError: lane 'dev' declares SASL_PLAINTEXT, declared in <workspace>/config/lab/ci_bus_lanes.yaml, and this machine holds no identity for it. Bus",
+      "tried": "fell back to the in-memory event bus; ledger appends queue to the local outbox",
+      "proposed_fix": "automatic recovery: retry the durable health read and replay the local outbox"
+    }
+  ]
+}

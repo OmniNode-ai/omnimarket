@@ -19,6 +19,7 @@ from omnimarket.models.enum_code_score import (
 from tests.nodes.node_code_eval_trial_orchestrator.support import (
     Run,
     accepted_unit,
+    answered_score,
     pass_controls_only,
     start,
 )
@@ -26,17 +27,15 @@ from tests.nodes.node_code_eval_trial_orchestrator.support import (
 pytestmark = pytest.mark.unit
 HARNESS = (EnumCodeScoreVerdict.UNSCORABLE, EnumCodeScoreSource.HARNESS)
 TRUNCATED = (EnumCodeScoreVerdict.UNSCORABLE, EnumCodeScoreSource.DRAFT_NOT_RECOVERABLE)
+#: OMN-26661: a unit killed at its wall clock with no draft in hand is not finished, never a failed answer.
+NOT_FINISHED = (EnumCodeScoreVerdict.NOT_FINISHED, None)
 
 
 def placed_try() -> tuple[Run, object]:
     """One task, one model: the control passes, the first try is placed."""
     run, _ = start(1, 1)
     control = run.feed(
-        __import__(
-            "omnimarket.models.code_eval_trial", fromlist=["x"]
-        ).ModelScoreAnsweredMessage(
-            task_key="task-0", verdict=EnumCodeScoreVerdict.PASS
-        )
+        answered_score(task_key="task-0", verdict=EnumCodeScoreVerdict.PASS)
     )
     assert len(control.unit_requests) == 1
     return (run, control.unit_requests[0])
@@ -56,8 +55,8 @@ CASES = [
     (
         "timed_out_no_diff",
         {"status": "timed_out", "exit_code": None, "loop_status": None, "diff": ""},
-        None,
-        True,
+        NOT_FINISHED,
+        False,
         False,
     ),
     ("exit_1", {"exit_code": 1}, HARNESS, False, False),
@@ -137,9 +136,7 @@ def test_scored_verdicts_are_published_with_the_band_and_loop_status() -> None:
     run, unit = placed_try()
     run.feed(accepted_unit(unit, loop_status="checks_failed"))
     out = run.feed(
-        __import__(
-            "omnimarket.models.code_eval_trial", fromlist=["x"]
-        ).ModelScoreAnsweredMessage(
+        answered_score(
             task_key="task-0",
             model_arm="model-0",
             try_ordinal=1,

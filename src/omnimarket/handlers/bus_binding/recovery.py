@@ -7,6 +7,7 @@ from __future__ import annotations
 import dataclasses
 import json
 import os
+import re
 import tempfile
 from datetime import datetime
 from importlib import resources
@@ -20,6 +21,7 @@ from omnimarket.models.bus_binding import (
     EnumBusBinding,
     EnumBusBindingState,
     ModelBusBindingDecision,
+    ModelBusBindingRecoveryEvent,
     ModelBusBindingSettlementPolicy,
 )
 from omnimarket.nodes.node_exception_queue_effect.container.container_exception_queue_effect import (
@@ -137,6 +139,48 @@ def raise_alarm(
     return f"{result.status}:{result.id}"
 
 
+NO_IDENTITY = "holds no identity"
+
+
+def _health_item_path(state_dir: Path, machine: str) -> Path:
+    safe = re.sub(r"[^A-Za-z0-9_.-]", "_", machine) or "unknown"
+    return state_dir / "bus-binding" / f"health-missing-identity-{safe}.json"
+
+
+def report_missing_identity(
+    state_dir: Path, decision: ModelBusBindingDecision, machine: str
+) -> str:
+    """One typed failing health item per machine that holds no lane identity; no exception row (OMN-27122).
+
+    The item names the machine and the declared provisioning command and stays until a healthy durable read
+    clears it. Later degraded commands on the machine find it and write nothing.
+    """
+    path = _health_item_path(state_dir, machine)
+    if path.exists():
+        return f"held:{machine}"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    _write_text_atomically(
+        path,
+        json.dumps(
+            {
+                "check": "bus-binding-identity",
+                "status": "failing",
+                "machine": machine,
+                "lane": decision.lane,
+                "reason": decision.reason,
+                "provisioning_command": settlement_policy().provisioning_command,
+                "observed_at": decision.observed_at.isoformat(),
+            },
+            sort_keys=True,
+        ),
+    )
+    return f"health:{machine}"
+
+
+def clear_missing_identity(state_dir: Path, machine: str) -> None:
+    _health_item_path(state_dir, machine).unlink(missing_ok=True)
+
+
 def _contract() -> dict[str, Any]:
     contract: dict[str, Any] = yaml.safe_load(
         resources.files("omnimarket.nodes.node_bus_binding_reducer")
@@ -181,6 +225,30 @@ def escalation_bound_seconds() -> float:
     if not 0 < bound < float("inf"):
         raise ValueError("bus binding escalation bound must be finite and positive")
     return bound
+
+
+@dataclasses.dataclass(frozen=True)
+class HealthReadPolicy:
+    attempts: int
+    backoff_seconds: float
+
+
+def health_read_policy() -> HealthReadPolicy:
+    """The bounded retry of the durable health read, from the contract's recovery policy (OMN-27122)."""
+    declared = _contract()["recovery_policy"]
+    attempts = int(declared["health_read_attempts"])
+    backoff = float(declared["health_read_backoff_seconds"])
+    if attempts < 1 or not 0 <= backoff < float("inf"):
+        raise ValueError("bus binding health read bound must be finite and positive")
+    return HealthReadPolicy(attempts, backoff)
+
+
+def record_recovery_event(state_dir: Path, event: ModelBusBindingRecoveryEvent) -> None:
+    """Append the typed event of a binding that healed on its own; it is a record, never an exception row."""
+    path = state_dir / "bus-binding" / "recovery-events.jsonl"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as handle:
+        handle.write(event.model_dump_json() + "\n")
 
 
 def escalate_if_overdue(

@@ -15,7 +15,8 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
-from collections.abc import Mapping
+import time
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime, timedelta
 
 from omnibase_infra.runtime.models.model_runtime_tick import ModelRuntimeTick
@@ -24,6 +25,7 @@ from omnimarket.handlers.node_overlay_reader import (
     NodeOverlayNotFoundError,
     load_structured_overlay,
 )
+from omnimarket.handlers.runtime_dispatch_budget import RUNTIME_DISPATCH_BUDGET_SECONDS
 from omnimarket.handlers.scheduled_overlay_refusal import ScheduledOverlayRefusalLatch
 from omnimarket.models.dod_closeout_sweep import (
     EnumCloseoutAction,
@@ -49,6 +51,7 @@ from omnimarket.models.ticket_closer import (
 from omnimarket.nodes.node_dod_closeout_sweep_compute.handlers.handler_dod_closeout_sweep import (
     flip_decision,
 )
+from omnimarket.nodes.node_dod_verify.services.dispatch_budget import dispatch_budget
 from omnimarket.nodes.node_ticket_closer_scheduled_effect.handlers.bound_profile import (
     BoundProfileRefusedError,
     CloserParts,
@@ -107,8 +110,12 @@ class HandlerTicketCloserScheduled:
         verifier: ProtocolCloserVerifier | None = None,
         writer: ProtocolTicketDoneWriter | None = None,
         environ: Mapping[str, str] | None = None,
+        run_budget_seconds: float = RUNTIME_DISPATCH_BUDGET_SECONDS,
+        monotonic: Callable[[], float] = time.monotonic,
     ) -> None:
         self._schedule = schedule
+        self._run_budget = run_budget_seconds
+        self._monotonic = monotonic
         self._source: ProtocolCloserCandidateSource = source or UnreadCloserCandidates()
         self._verifier: ProtocolCloserVerifier = verifier or UnboundCloserVerifier()
         self._writer: ProtocolTicketDoneWriter = writer or RefusingDoneWriter()
@@ -118,6 +125,9 @@ class HandlerTicketCloserScheduled:
         self._bound: CloserParts | None = None
         self._environ = environ
         self._last_run: datetime | None = None
+        # The cursor (OMN-25487): tickets that have had a turn in this pass over the candidate list. A tick that stops at
+        # its budget leaves the rest unstarted, and the next tick puts them first instead of re-reading the head.
+        self._turn_taken: set[str] = set()
         self._running = False
         self._refusals = ScheduledOverlayRefusalLatch(SCHEDULE_OVERLAY_ID)
 
@@ -156,6 +166,17 @@ class HandlerTicketCloserScheduled:
             proof = proof.model_copy(update={"receipts": (*proof.receipts, receipt)})
         return proof
 
+    def _from_cursor(
+        self, candidates: list[ModelCloserCandidate]
+    ) -> list[ModelCloserCandidate]:
+        """The candidates that have not had a turn this pass first; a finished pass starts over."""
+        waiting = [c for c in candidates if c.ticket_id not in self._turn_taken]
+        if not waiting:
+            self._turn_taken.clear()
+            return list(candidates)
+        taken = [c for c in candidates if c.ticket_id in self._turn_taken]
+        return [*waiting, *taken]
+
     async def handle(self, request: ModelRuntimeTick) -> ModelTicketCloserResult | None:
         try:
             schedule = self._schedule_overlay()
@@ -184,6 +205,7 @@ class HandlerTicketCloserScheduled:
         schedule: ModelTicketCloserScheduleOverlay,
         now: datetime,
     ) -> ModelTicketCloserResult | None:
+        started_at = self._monotonic()
         source, verifier, writer = self._source, self._verifier, self._writer
         if (
             not self._injected
@@ -191,9 +213,7 @@ class HandlerTicketCloserScheduled:
         ):
             try:
                 if self._bound is None:
-                    self._bound = bound_closer_parts(
-                        schedule, self._env(), lambda: datetime.now(UTC)
-                    )
+                    self._bound = bound_closer_parts(schedule, self._env())
             except BoundProfileRefusedError as exc:
                 self._last_run = now
                 unread_reason = f"bound profile refused: {exc}"
@@ -221,11 +241,16 @@ class HandlerTicketCloserScheduled:
         candidates = source.candidates(now, schedule.max_candidates_per_run)
         self._last_run = now
         self._refusals.recovered()
+        unread_repositories = tuple(getattr(source, "unread_repositories", ()))
+        failed_reads = getattr(source, "ticket_read_failed", 0)
+        if failed_reads:
+            _LOG.warning("ticket-closer ticket_read_failed=%s", failed_reads)
         if candidates is None:
             unread_reason = (
                 "reading_source is unread: no candidate source is bound"
                 if schedule.reading_source is EnumCloserReadingSource.UNREAD
-                else "the candidate source could not read its contracts, merges or pull requests"
+                else str(getattr(source, "unread_cause", "") or "")
+                or "the candidate source could not read its contracts, merges or pull requests"
             )
             result = ModelTicketCloserResult(
                 tick_id=str(request.tick_id),
@@ -235,20 +260,77 @@ class HandlerTicketCloserScheduled:
                 flipped=0,
                 outcomes=(),
                 unread_reason=unread_reason,
+                unread_repositories=unread_repositories,
                 status_line=closer_status_line(
                     candidates_read=False,
                     outcomes=(),
                     unread_reason=unread_reason,
+                    unread_repositories=unread_repositories,
                 ),
             )
             _LOG.info("%s", result.status_line)
             return result
         outcomes: list[ModelCloserTicketOutcome] = []
-        for candidate in candidates[: schedule.max_candidates_per_run]:
-            try:
-                reading = verifier.verify(
-                    candidate.ticket_id, schedule.execution_audience
+        batch = self._from_cursor(candidates)[: schedule.max_candidates_per_run]
+        deferred = 0
+        # A candidate costs up to two bus calls (verify, then the done write), each bounded by the ticket timeout. The
+        # runtime abandons a tick dispatch at its deadline, so two budgets end a run between candidates (OMN-26316):
+        # the overlay's optional run_budget_seconds defers the rest once spent (the next run reads them again), and the
+        # runtime dispatch budget starts no candidate whose worst case would end past it (read as not run this run).
+        static_worst_case = 2 * (schedule.ticket_timeout_seconds or 0)
+        # A verify is a local process the bus timeout does not bound (OMN-25487): the slowest ticket measured this run is
+        # also the cost assumed for the next one, so a slow verifier ends the tick early instead of past the deadline.
+        slowest = 0.0
+        previous_started: float | None = None
+        # OMN-25856: a verifier that honours the dispatch budget (the DoD verifier does) never runs past the share it is
+        # handed, so the slowest ticket measured is no estimate of the next one: each candidate gets a fair share of the
+        # time left and a ticket whose checks were each killed at the per-check ceiling ends unresolved at its share
+        # instead of making every ticket behind it read verify_not_run.
+        bounded = bool(getattr(verifier, "honours_dispatch_budget", False))
+        write_reserve = float(schedule.ticket_timeout_seconds or 0)
+        for index, candidate in enumerate(batch):
+            now_mono = self._monotonic()
+            if previous_started is not None:
+                slowest = max(slowest, now_mono - previous_started)
+                previous_started = None
+            elapsed = now_mono - started_at
+            worst_case = write_reserve if bounded else max(static_worst_case, slowest)
+            share = (self._run_budget - elapsed - write_reserve) / (len(batch) - index)
+            if (
+                schedule.run_budget_seconds is not None
+                and elapsed >= schedule.run_budget_seconds
+            ):
+                deferred = len(batch) - index
+                _LOG.warning(
+                    "ticket-closer run budget %ss spent, deferred=%s",
+                    schedule.run_budget_seconds,
+                    deferred,
                 )
+                break
+            if (bounded and share < 1.0) or elapsed + worst_case > self._run_budget:
+                outcomes.append(
+                    ModelCloserTicketOutcome(
+                        ticket_id=candidate.ticket_id,
+                        action=EnumCloserAction.VERIFY_NOT_RUN,
+                        reason=(
+                            f"not started: {elapsed:.0f}s into the run, a verify and write of up to "
+                            f"{worst_case}s would end past the {self._run_budget:g}s runtime dispatch budget"
+                        ),
+                    )
+                )
+                continue
+            self._turn_taken.add(candidate.ticket_id)
+            previous_started = now_mono
+            try:
+                if bounded:
+                    with dispatch_budget(share):
+                        reading = verifier.verify(
+                            candidate.ticket_id, schedule.execution_audience
+                        )
+                else:
+                    reading = verifier.verify(
+                        candidate.ticket_id, schedule.execution_audience
+                    )
             except Exception as exc:
                 outcomes.append(
                     ModelCloserTicketOutcome(
@@ -343,10 +425,14 @@ class HandlerTicketCloserScheduled:
                 if outcome.action is EnumCloserAction.FLIPPED_DONE
             ),
             outcomes=tuple(outcomes),
+            deferred=deferred,
+            unread_repositories=unread_repositories,
             status_line=closer_status_line(
                 candidates_read=True,
                 outcomes=outcomes,
                 unread_reason="",
+                deferred=deferred,
+                unread_repositories=unread_repositories,
             ),
         )
         _LOG.info("%s", result.status_line)

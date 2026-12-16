@@ -17,6 +17,7 @@ class ModelGatewayObservation(BaseModel):
     status: int | None
     body: Any = None
     error: str | None = None
+    retry_after: str | None = None
 
 
 class ModelCheckRoute(BaseModel):

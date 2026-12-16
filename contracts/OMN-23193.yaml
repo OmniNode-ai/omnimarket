@@ -23,6 +23,23 @@ emergency_bypass:
   enabled: false
   justification: ''
   follow_up_ticket_id: ''
+context:
+  ac_binding_provenance:
+    dod-omn23193-ac1:
+    - label: AC1
+      criterion_hash: f195c6f0e3fdeaab35e8c1493eb3e5affaeb5c1ac5af25c54b4bac853c148511
+      proposed_by: lane=dod-closeout-bind-2026-11-28T2145Z-c1
+      accepted_by: lane=dod-closeout-accept-2026-11-28T2145Z-c1
+    dod-omn23193-ac2:
+    - label: AC2
+      criterion_hash: 9e7c5f660cddcc82e9c2019866423c7bcb695aedcec6057226c9d46bb91a25e7
+      proposed_by: lane=dod-closeout-bind-2026-11-28T2145Z-c1
+      accepted_by: lane=dod-closeout-accept-2026-11-28T2145Z-c1
+    dod-omn23193-ac3:
+    - label: AC3
+      criterion_hash: c7d13bfefb30bb373b85c13448add16419592609132bc16e920aa0019c78acea
+      proposed_by: lane=dod-closeout-bind-2026-11-28T2145Z-c1
+      accepted_by: lane=dod-closeout-accept-2026-11-28T2145Z-c1
 dod_evidence:
 - id: dod-omn23193-ac1
   description: The plain-http refusal tests pass on the branch and fail on the base with the test file copied in.
@@ -32,6 +49,7 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/unit/nodes/test_golden_chain_secret_store_effect.py -q -k plain_http
+    cwd: .
 - id: dod-omn23193-ac2
   description: The https and loopback addresses still work, and a plain-http host the overlay names works (this last test fails on the base, which has no plain_http_hosts key).
   source: manual
@@ -40,6 +58,7 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/unit/nodes/test_golden_chain_secret_store_effect.py -q -k "test_https_and_loopback_addresses_still_work or test_plain_http_to_a_host_the_overlay_names_works"
+    cwd: .
 - id: dod-omn23193-ac3
   description: Both golden chains pass, including the test that the captured store and the adapter hold the one shared function and no private copy.
   source: manual
@@ -48,6 +67,7 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/unit/nodes/test_golden_chain_secret_store_effect.py tests/unit/nodes/test_golden_chain_captured_secret_store_effect.py -q
+    cwd: .
 - id: dod-omn23193-integration-proof
   description: Run the secret-store and captured-secret golden chains on a lab host at the pushed head. Hosted CI cannot reach the lab, so only the local Done gate runs this unbound check.
   source: manual
@@ -55,3 +75,4 @@ dod_evidence:
   checks:
   - check_type: command
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-23193 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/test_golden_chain_secret_store_effect.py tests/unit/nodes/test_golden_chain_captured_secret_store_effect.py -q --no-cov
+    cwd: .

@@ -43,14 +43,13 @@ from omnimarket.nodes.node_host_pool_alarm_effect.container.container_host_pool_
     create_node_host_pool_alarm_effect,
 )
 from omnimarket.nodes.node_host_pool_alarm_effect.handler import (
-    CLASS_SWAPPING,
+    CLASS_UNREADABLE,
     CONSECUTIVE,
     SOURCE,
     TICKET,
     HandlerHostPoolAlarm,
 )
 from omnimarket.nodes.node_host_pool_alarm_effect.models import (
-    SWAP_IN_BOUND_KB_S,
     ModelHostPoolAlarmRequest,
 )
 from omnimarket.nodes.node_host_pool_alarm_effect.node import NodeHostPoolAlarmEffect
@@ -181,19 +180,19 @@ def test_host_alarm_uses_injected_emit_queue_and_resolve(tmp_path: Path) -> None
     emit, queue, resolve = FakeEmit(), FakeQueue(), FakeResolve()
     handler = create_handler_host_pool_alarm(emit=emit, queue=queue, resolve=resolve)
     now = datetime.now(UTC)
-    swapping = ModelHostPoolReading(
-        SOURCE, CONSECUTIVE, None, swap_in_kb_s=SWAP_IN_BOUND_KB_S + 1
-    )
+    # host-swapping queues no decision row (OMN-27075); an unreadable pool read still does
+    unreadable = ModelHostPoolReading(SOURCE, CONSECUTIVE, "probe timed out")
     request = ModelHostPoolAlarmRequest(
-        [swapping], now, tmp_path, exception_dir=tmp_path, plugin_repo=SOURCE
+        [unreadable], now, tmp_path, exception_dir=tmp_path, plugin_repo=SOURCE
     )
 
-    result = handler.handle(request)
+    for _ in range(CONSECUTIVE):
+        result = handler.handle(request)
 
     assert SOURCE in result.silenced
     (emitted,) = emit.requests
     assert emitted.state_dir == tmp_path
-    assert emitted.row.cls == CLASS_SWAPPING
+    assert emitted.row.cls == CLASS_UNREADABLE
     assert emitted.row.key == SOURCE
     queue.result = ModelExceptionQueueResult(
         [{"key": emitted.row.key, "cls": emitted.row.cls, "id": TICKET}], []

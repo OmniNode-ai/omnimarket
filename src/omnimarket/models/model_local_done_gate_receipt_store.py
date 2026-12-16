@@ -42,6 +42,10 @@ class FilesystemLocalDoneGateReceiptStore:
     def _path(self, ticket_id: str) -> Path:
         return self._root / f"{ticket_id}.jsonl"
 
+    def path_for(self, ticket_id: str) -> Path:
+        """The file this ticket's receipts are kept in."""
+        return self._path(ticket_id)
+
     def append(self, receipt: ModelLocalDoneGateReceipt) -> None:
         self._root.mkdir(parents=True, exist_ok=True)
         with self._path(receipt.ticket_id).open("a", encoding="utf-8") as handle:
@@ -172,12 +176,49 @@ def receipt_reads_verified(
     return verified[-1] if verified else None
 
 
+def missing_receipt_reason(
+    receipts: list[ModelLocalDoneGateReceipt],
+    *,
+    ticket_id: str,
+    contract_sha: str | None,
+    item_id: str,
+) -> str:
+    """Why no receipt clears ``item_id``: the one fact a closer reads to know what to fix (OMN-26725)."""
+    if contract_sha is None:
+        return f"this run resolved no contract revision for {ticket_id}"
+    held = [r for r in receipts if r.ticket_id == ticket_id]
+    if not held:
+        return f"the store holds no receipt for {ticket_id}"
+    at_revision = [r for r in held if r.contract_sha == contract_sha]
+    if not at_revision:
+        shas = sorted({r.contract_sha for r in held})
+        return (
+            f"the store holds receipts for {ticket_id} only at another contract "
+            f"revision ({', '.join(shas)}); this run's revision is {contract_sha}"
+        )
+    readings = sorted(
+        {
+            f"{r.host} read it {i.verdict}"
+            for r in at_revision
+            for i in r.items
+            if i.item_id == item_id
+        }
+    )
+    if not readings:
+        return (
+            f"no receipt at revision {contract_sha} names item {item_id} "
+            f"({len(at_revision)} receipt(s) held)"
+        )
+    return f"no host's latest reading is VERIFIED: {'; '.join(readings)}"
+
+
 __all__ = [
     "ChainedLocalDoneGateReceiptSource",
     "FilesystemLocalDoneGateReceiptStore",
     "ProtocolLocalDoneGateReceiptSource",
     "default_receipt_source",
     "default_receipt_store",
+    "missing_receipt_reason",
     "receipt_from_results",
     "receipt_reads_verified",
 ]

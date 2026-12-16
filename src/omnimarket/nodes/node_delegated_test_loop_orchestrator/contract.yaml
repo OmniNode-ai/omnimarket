@@ -81,6 +81,11 @@ runtime_dispatch:
   terminal_events:
     success: "onex.evt.omnimarket.delegated-test-loop-completed.v1"
     failure: "onex.evt.omnimarket.delegated-test-loop-failed.v1"
+  # OMN-26489: nothing on the bus starts this node (no event_bus block), so the
+  # command that runs it is declared here and the owner who answers for it.
+  on_demand:
+    command: "onex test-loop run --request <loop.json> --omnibase-path <workspace-root>"
+    owner: "OmniNode Platform Team"
 metadata:
   transport_type: inmemory
   description: "Delegated test write-run-fix loop orchestrator (first slice: in-process, lab host over ssh)"

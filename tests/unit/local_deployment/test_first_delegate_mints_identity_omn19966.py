@@ -48,12 +48,14 @@ def _run(home: Path) -> subprocess.CompletedProcess[str]:
 def test_first_run_on_fresh_home_mints_and_says_so_once_on_stderr(
     tmp_path: Path,
 ) -> None:
+    # Amended 2026-12-06 (OMN-26620 Amendment 23, item 24): the new identity is
+    # minted but no longer said on stderr (AC136); `onex local identity` shows it.
     assert not (tmp_path / ".omninode").exists()
     first = _run(tmp_path)
     assert first.returncode == 0, first.stderr
     minted = UUID(first.stdout.strip())
-    assert first.stderr.count("minted") == 1
-    assert str(minted) in first.stderr
+    assert "minted" not in first.stderr
+    assert str(minted) not in first.stderr
 
 
 def test_second_run_on_same_home_prints_no_mint_line(tmp_path: Path) -> None:
@@ -72,7 +74,8 @@ def test_in_process_mint_reports_once(
     b = resolve_or_mint_local_deployment_tenant_id(None, db_path=db)
     err = capsys.readouterr().err
     assert a == b
-    assert err.count("minted") == 1
+    # Amended 2026-12-06 (OMN-26620 Amendment 23, item 24): minted once, said never.
+    assert "minted" not in err
 
 
 def test_verified_upstream_tenant_does_not_mint(tmp_path: Path) -> None:

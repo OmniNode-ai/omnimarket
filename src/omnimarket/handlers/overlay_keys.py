@@ -61,7 +61,7 @@ OVERLAY_DOCUMENT_MODELS: Mapping[str, type[BaseModel]] = {
 
 # Fields of a document that are not overlay keys: the table shape carries them.
 _NON_KEY_FIELDS: Mapping[str, frozenset[str]] = {
-    "lab_hosts": frozenset({"bus_lane", "unit_needs"})
+    "lab_hosts": frozenset({"bus_lane", "unit_needs", "repo_tools"})
 }
 
 _KEY_ENV_VARS: Mapping[str, tuple[str, ...]] = {
@@ -112,7 +112,8 @@ def _field_adapter(spec: OverlayKeySpec) -> TypeAdapter[Any]:
     model = OVERLAY_DOCUMENT_MODELS[spec.overlay_id]
     info = model.model_fields[spec.field]
     # The field's constraints (length, pattern) ride in ``metadata``, not in the bare annotation.
-    return TypeAdapter(Annotated[info.annotation, *info.metadata])
+    annotated: Any = Annotated[info.annotation, *info.metadata]
+    return TypeAdapter(annotated)
 
 
 def _validate_explicit(spec: OverlayKeySpec, value: object) -> Any:

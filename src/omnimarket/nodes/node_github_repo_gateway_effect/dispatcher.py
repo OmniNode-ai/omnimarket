@@ -10,10 +10,12 @@ to calling that read function directly.
 
 from __future__ import annotations
 
+from omnimarket.models.github_landing.model_transport_error import GitHubNotFoundError
 from omnimarket.models.model_github_gateway_io import (
     EnumGithubGatewayOperation,
     GithubGatewayResult,
     ModelGithubGatewayRequest,
+    ModelNotFoundResult,
 )
 from omnimarket.nodes.node_github_repo_gateway_effect.read_operations import (
     read_artifacts,
@@ -107,3 +109,35 @@ def dispatch(
 
 
 __all__: list[str] = ["dispatch"]
+
+
+def not_found_result(
+    request: ModelGithubGatewayRequest, error: GitHubNotFoundError
+) -> ModelNotFoundResult:
+    """The typed answer for a read whose subject GitHub says does not exist (OMN-27042)."""
+    if request.workflow is not None:
+        name = request.workflow
+    elif request.job_id is not None:
+        name = f"job {request.job_id}"
+    elif request.run_id is not None:
+        name = f"run {request.run_id}"
+    else:
+        name = request.repo
+    return ModelNotFoundResult(
+        http_status=error.http_status,
+        requested_operation=request.operation.value,
+        repo=request.repo,
+        name=name,
+        detail=str(error),
+    )
+
+
+def dispatch_typed(
+    request: ModelGithubGatewayRequest,
+    transport: GitHubReadTransportProtocol,
+) -> GithubGatewayResult:
+    """Dispatch, answering an expected 404 as a typed not_found result."""
+    try:
+        return dispatch(request, transport)
+    except GitHubNotFoundError as exc:
+        return not_found_result(request, exc)

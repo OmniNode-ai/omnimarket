@@ -1,0 +1,23 @@
+name: node_projection_required_contexts
+version: "1.0.0"
+description: >
+  Materializes the branch-protection audit event's required contexts into
+  required_contexts (one row per repository and branch, ordered by audited_at).
+omnibase_core_compat: ">=0.39.0,<1.0.0"
+capabilities:
+  standalone: true
+  full_runtime: true
+  requires_network: true
+  requires_secrets: true
+  side_effect_class: write_db
+dependencies:
+  - "omnibase_core>=0.39.0"
+  - "pyyaml>=6.0"
+tags:
+  - projection
+  - required-contexts
+  - branch-protection
+  - reducer
+pack: "data"
+display_name: "Projection: Required Contexts"
+node_role: "effect"

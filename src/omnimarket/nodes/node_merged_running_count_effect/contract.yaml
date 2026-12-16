@@ -49,6 +49,10 @@ event_bus:
   publish_topics: []
 runtime_dispatch:
   external_trigger: python -m omnimarket.nodes.node_merged_running_count_effect, from a schedule, by hand, or from the factory floor effect.
+  # Nothing on the bus starts this node: the factory floor effect and the ticket closer's receipts reader call it, and a person runs it by hand.
+  on_demand:
+    command: uv run python -m omnimarket.nodes.node_merged_running_count_effect
+    owner: OmniNode Platform Team
 descriptor:
   node_archetype: effect
   purity: effectful

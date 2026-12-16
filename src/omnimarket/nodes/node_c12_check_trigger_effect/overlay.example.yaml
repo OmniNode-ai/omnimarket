@@ -1,0 +1,5 @@
+# Deployment overlay for node_c12_check_trigger_effect (OMN-26963), read from the workspace config root.
+# The tick publishes on the broker this declaration names; no broker is taken from the environment.
+event_bus:
+  type: kafka
+  lane: dev

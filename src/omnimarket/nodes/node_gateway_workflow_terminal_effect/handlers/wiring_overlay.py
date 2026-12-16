@@ -4,7 +4,10 @@
 
 from __future__ import annotations
 
-from omnimarket.handlers.node_overlay_reader import load_structured_overlay
+from omnimarket.handlers.lazy_kafka_bus_provider import LazyKafkaBusProvider
+from omnimarket.handlers.overlay_store.customer_path_settings import (
+    load_store_setting,
+)
 from omnimarket.nodes.node_gateway_workflow_terminal_effect.handlers.handler_gateway_workflow_terminal import (
     HandlerGatewayWorkflowTerminal,
 )
@@ -26,18 +29,20 @@ def build_ports_from_overlay() -> tuple[
     PostgresGatewayTerminalStore, KafkaDeadLetterPublisher
 ]:
     """Load overlay.yaml and return the Postgres store and the Kafka dead-letter publisher."""
-    overlay = load_structured_overlay(OVERLAY_ID, ModelGatewayTerminalOverlay)
+    overlay = load_store_setting(OVERLAY_ID, ModelGatewayTerminalOverlay)
     database = overlay.database
     pool = GatewayTerminalPostgresPool(
         secret_resolver_config_path=database.secret_resolver_config_path,
-        dsn_secret=database.dsn_secret,
+        dsn_secret=database.dsn_logical_name,
         max_size=database.pool_max_size,
         query_timeout_seconds=database.query_timeout_seconds,
     )
     return (
         PostgresGatewayTerminalStore(pool),
         KafkaDeadLetterPublisher(
-            bootstrap_servers_env=overlay.broker_bootstrap_servers_env,
+            bus_provider=LazyKafkaBusProvider(
+                bootstrap_servers_env=overlay.broker_bootstrap_servers_env
+            ),
             timeout_seconds=overlay.publish_timeout_seconds,
         ),
     )

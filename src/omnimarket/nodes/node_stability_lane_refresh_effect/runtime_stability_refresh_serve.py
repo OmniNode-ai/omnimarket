@@ -41,7 +41,7 @@ from omnimarket.nodes.node_stability_lane_refresh_effect.models import (
 )
 from omnimarket.nodes.node_stability_lane_refresh_effect.overlay import (
     ModelStabilityHostOverlay,
-    load_overlay,
+    load_declared_overlay,
 )
 from omnimarket.nodes.node_stability_lane_refresh_effect.protocols import (
     ProtocolBusEventPublisher,
@@ -148,7 +148,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return EXIT_OK
     line: dict[str, object]
     try:
-        overlay = load_overlay()
+        overlay = load_declared_overlay()
     except NodeOverlayError as error:
         code, line = EXIT_UNREAD, {"status": "overlay_refused", "detail": str(error)}
     else:

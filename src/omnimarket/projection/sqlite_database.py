@@ -42,20 +42,29 @@ from omnibase_core.models.projection.model_upsert_plan import (
 from omnimarket.handlers.handler_projection_derived_write import (
     HandlerProjectionDerivedWrite,
 )
+from omnimarket.handlers.sqlite_automation_alarm_ddl import (
+    AUTOMATION_ALARM_EPISODES_DDL as _AUTOMATION_ALARM_EPISODES_DDL,
+)
 from omnimarket.models.model_local_install_delegation_savings import (
     DELEGATION_SAVINGS_VIEW_STEPS,
     create_delegation_savings_view,
 )
 from omnimarket.models.model_local_install_delegation_summary import (
     DELEGATION_SUMMARY_VIEW_STEPS,
-    DELEGATION_VIEW_REPLACE_STEPS,
     create_delegation_summary_view,
+    view_replace_steps,
 )
 from omnimarket.models.model_local_install_schema import (
     _CURSOR_TABLE_STEPS,
     pending_local_run_steps,
     refresh_local_priced_models,
     relabel_usage_source,
+)
+from omnimarket.models.model_local_install_schema import (
+    DELEGATION_EVENTS_DECLARED_COLUMN_TYPES as _DELEGATION_EVENTS_COLUMN_TYPES,
+)
+from omnimarket.models.model_local_install_schema import (
+    DELEGATION_EVENTS_DECLARED_COLUMNS as _DELEGATION_EVENTS_DECLARED_COLUMNS,
 )
 from omnimarket.models.model_local_install_schema import (
     METERING_SUMMARY_COLUMN_STEPS as _METERING_SUMMARY_COLUMN_STEPS,
@@ -131,75 +140,11 @@ CREATE TABLE IF NOT EXISTS delegation_events (
     -- OMN-19448: nullable requested model and terminal timings (0058).
     requested_model         TEXT,
     queue_wait_ms           INTEGER,
-    execution_ms            INTEGER
+    execution_ms            INTEGER,
+    -- OMN-18534: nullable total inference calls of the terminal (0069).
+    turn_count              INTEGER
 )
 """
-
-# OMN-19976: every column a contract-declared exposure over delegation_events
-# reads. The read node refuses an exposure whose declared column the relation
-# lacks (projection_column_missing), and the writer adds a column only when a
-# row carries it, so a column the local writer never sends would never exist
-# and the local dashboard could not serve Runs. They are added nullable on
-# connect; a value the writer has no field for reads as NULL, as on Postgres.
-# tests/unit/projection/test_sqlite_delegation_events_declared_columns_omn19976.py
-# fails when an exposure declares a column missing from this set.
-_DELEGATION_EVENTS_DECLARED_COLUMNS: tuple[str, ...] = (
-    "actual_score",
-    "answering_backend",
-    "authority_source",
-    "backend_id",
-    "compliance_attempts",
-    "context_pack_hash",
-    "cost_savings_usd",
-    "cost_tier_name",
-    "cost_tier_type",
-    "cost_usd",
-    "created_at",
-    "data_source",
-    "delegated_by",
-    "delegated_to",
-    "delegation_latency_ms",
-    "escalation_count",
-    "execution_ms",
-    "finish_reason",
-    "host",
-    "latency_ms",
-    "lineage_kind",
-    "model_name",
-    "modelled_savings_usd",
-    "override_within_bounds",
-    "parent_correlation_id",
-    "parent_failure_cause",
-    "pricing_manifest_version",
-    "prompt_text",
-    "quality_gate_detail",
-    "quality_gate_passed",
-    "quality_gates_checked",
-    "quality_gates_failed",
-    "queue_wait_ms",
-    "request_override_applied",
-    "requested_model",
-    "required_bar",
-    "response_text",
-    "routed_model",
-    "savings_baseline_model",
-    "savings_measurement",
-    "savings_pricing_manifest_version",
-    "score_source",
-    "session_id",
-    "task_type",
-    "tenant_id",
-    "terminal_failure_cause",
-    "terminal_ok",
-    "timestamp",
-    "tokens_input",
-    "tokens_output",
-    "tokens_to_compliance",
-    "trace_id",
-    "truncated",
-    "writer_identity",
-    "written_at",
-)
 
 # A store created before ``id`` existed cannot gain a rowid alias without a
 # table rewrite, so it gets a plain ``id`` column instead, filled from the
@@ -478,36 +423,6 @@ CREATE TABLE IF NOT EXISTS automation_run_history (
     PRIMARY KEY (run_key)
 )
 """
-_AUTOMATION_ALARM_EPISODES_DDL = """
-CREATE TABLE IF NOT EXISTS automation_alarm_episodes (
-    episode_id TEXT NOT NULL,
-    process_id TEXT,
-    host TEXT,
-    verdict TEXT,
-    state TEXT,
-    reason TEXT,
-    severity TEXT,
-    opened_at TEXT,
-    delivery_due_at TEXT,
-    evidence_ref TEXT,
-    action TEXT,
-    cleared_at TEXT,
-    last_attempt_at TEXT,
-    last_attempt_route TEXT,
-    last_attempt_delivered INTEGER,
-    last_attempt_failure TEXT,
-    delivered_at TEXT,
-    delivery_route TEXT,
-    delivery_ref TEXT,
-    recorded_at TEXT,
-    ledger_line TEXT,
-    recorded_by TEXT,
-    last_recorded_at TEXT,
-    last_ledger_line TEXT,
-    projected_at TEXT NOT NULL,
-    PRIMARY KEY (episode_id)
-)
-"""
 
 
 # OMN-19968: the local half of llm_call_metrics, declared beside the Postgres
@@ -662,8 +577,12 @@ class SqliteDatabaseAdapter(CredentialSqliteStore):
     conflict column(s).
     """
 
-    def __init__(self, db_path: Path) -> None:
+    def __init__(
+        self, db_path: Path, *, on_upgrade: Callable[[], None] | None = None
+    ) -> None:
         self._db_path = db_path
+        #: Told before one-time store steps run, which can take a while.
+        self._on_upgrade = on_upgrade
 
     @property
     def db_path(self) -> Path:
@@ -671,7 +590,10 @@ class SqliteDatabaseAdapter(CredentialSqliteStore):
         return self._db_path
 
     def _connect(self) -> sqlite3.Connection:
-        self._db_path.parent.mkdir(parents=True, exist_ok=True)
+        # OMN-26620 Amendment 23 fixer f10, item 5: a folder made here is 0700.
+        from omnimarket.handlers.private_files import make_private_dirs
+
+        make_private_dirs(self._db_path.parent)
         # This IS the ProtocolProjectionDatabaseSync I/O boundary adapter (the SQLite
         # analog of the deployed Postgres projection adapter that owns its own
         # connection); the connection is the adapter's purpose, not a contract-bypassing
@@ -712,7 +634,10 @@ class SqliteDatabaseAdapter(CredentialSqliteStore):
                 _TENANT_INFERENCE_CREDENTIALS_ADDED_COLUMNS,
             )
             self._ensure_credential_route_columns(conn)
-            self._apply_store_steps(conn, self._db_path)
+            if self._on_upgrade is None:
+                self._apply_store_steps(conn, self._db_path)
+            else:
+                self._apply_store_steps(conn, self._db_path, self._on_upgrade)
         except BaseException:
             conn.close()
             raise
@@ -747,7 +672,12 @@ class SqliteDatabaseAdapter(CredentialSqliteStore):
             existing = {str(row["name"]) for row in rows}
             for column in _DELEGATION_EVENTS_DECLARED_COLUMNS:
                 if column not in existing:
-                    conn.execute(f"ALTER TABLE delegation_events ADD COLUMN {column}")
+                    typed = (
+                        f"{column} {_DELEGATION_EVENTS_COLUMN_TYPES.get(column, '')}"
+                    )
+                    conn.execute(
+                        f"ALTER TABLE delegation_events ADD COLUMN {typed.strip()}"
+                    )
             if not any(row["name"] == "id" and row["pk"] for row in rows):
                 if "id" not in existing:
                     conn.execute("ALTER TABLE delegation_events ADD COLUMN id INTEGER")
@@ -785,7 +715,12 @@ class SqliteDatabaseAdapter(CredentialSqliteStore):
         )
 
     @classmethod
-    def _apply_store_steps(cls, conn: sqlite3.Connection, db_path: Path) -> None:
+    def _apply_store_steps(
+        cls,
+        conn: sqlite3.Connection,
+        db_path: Path,
+        on_upgrade: Callable[[], None] | None = None,
+    ) -> None:
         """Run each one-time store step this store has not recorded, in order.
 
         Every connection goes through here, reads included, and a step's write
@@ -863,7 +798,7 @@ class SqliteDatabaseAdapter(CredentialSqliteStore):
                         done,
                     )
                 )
-        for step, relation, done in DELEGATION_VIEW_REPLACE_STEPS:
+        for step, relation, done in view_replace_steps(cls._existing_columns, conn):
             if not cls._store_step_recorded(conn, step):
                 replace = partial(cls._replace_delegation_view, relation=relation)
                 pending.append((step, replace, done))
@@ -899,6 +834,8 @@ class SqliteDatabaseAdapter(CredentialSqliteStore):
         pending.extend(cls._credential_store_steps(conn))
         if not pending:
             return
+        if on_upgrade is not None:
+            on_upgrade()
         try:
             conn.execute("BEGIN IMMEDIATE")
             conn.execute(_STORE_STEPS_DDL)
@@ -907,7 +844,7 @@ class SqliteDatabaseAdapter(CredentialSqliteStore):
                 # was read; a step such as ADD COLUMN is not safe to run twice.
                 if cls._store_step_recorded(conn, step):
                     continue
-                apply(conn)
+                cls._run_bounded_step(conn, step, apply)
                 conn.execute(
                     f"INSERT OR IGNORE INTO {_STORE_STEPS_TABLE} (step, applied_at) "
                     "VALUES (?, ?)",
@@ -1395,7 +1332,9 @@ class SqliteWriteTransaction:
         return True
 
 
-def reconcile_existing_store(db_path: Path) -> None:
+def reconcile_existing_store(
+    db_path: Path, *, on_upgrade: Callable[[], None] | None = None
+) -> None:
     """Upgrade an existing local store before something only reads it (OMN-20226).
 
     Readers open the store read-only and never run the one-time store steps, so
@@ -1407,7 +1346,7 @@ def reconcile_existing_store(db_path: Path) -> None:
     if not db_path.exists():
         return
     try:
-        SqliteDatabaseAdapter(db_path).reconcile()
+        SqliteDatabaseAdapter(db_path, on_upgrade=on_upgrade).reconcile()
     except sqlite3.OperationalError as exc:
         if (exc.sqlite_errorcode & 0xFF) != sqlite3.SQLITE_READONLY:
             raise

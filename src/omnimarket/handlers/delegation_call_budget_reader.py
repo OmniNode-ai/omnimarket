@@ -22,7 +22,9 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 from omnimarket.handlers.node_overlay_reader import (
+    DECLARED_STORE,
     NodeOverlayNotFoundError,
+    OverlayStoreChoice,
     load_structured_overlay,
 )
 from omnimarket.handlers.routing.measured_correct_ceiling import CODE_BUDGET_OVERLAY_ID
@@ -37,7 +39,11 @@ from omnimarket.nodes.node_delegation_code_budget_compute.handlers.handler_deleg
 
 
 def read_call_budget_s(
-    task_class: str, environ: Mapping[str, str] | None = None
+    task_class: str,
+    environ: Mapping[str, str] | None = None,
+    *,
+    store: OverlayStoreChoice = DECLARED_STORE,
+    files: bool = True,
 ) -> float | None:
     """The overlay's call budget for ``task_class``, or ``None`` when it names none.
 
@@ -50,7 +56,11 @@ def read_call_budget_s(
     """
     try:
         overlay = load_structured_overlay(
-            CODE_BUDGET_OVERLAY_ID, ModelCodeBudgetOverlay, environ
+            CODE_BUDGET_OVERLAY_ID,
+            ModelCodeBudgetOverlay,
+            environ,
+            store=store,
+            files=files,
         )
     except NodeOverlayNotFoundError:
         return None
@@ -71,7 +81,11 @@ class CallBudgetNotDeclaredError(ValueError):
 
 
 def require_call_budget_s(
-    task_class: str, environ: Mapping[str, str] | None = None
+    task_class: str,
+    environ: Mapping[str, str] | None = None,
+    *,
+    store: OverlayStoreChoice = DECLARED_STORE,
+    files: bool = True,
 ) -> float:
     """The overlay's call budget for ``task_class``; refuses when it names none.
 
@@ -82,7 +96,11 @@ def require_call_budget_s(
     the node read); an invalid overlay still raises
     :class:`~omnimarket.handlers.node_overlay_reader.NodeOverlayError`.
     """
-    value = read_call_budget_s(task_class, environ) if task_class.strip() else None
+    value = (
+        read_call_budget_s(task_class, environ, store=store, files=files)
+        if task_class.strip()
+        else None
+    )
     if value is None:
         raise CallBudgetNotDeclaredError(
             f"no call budget declared for task class {task_class!r} in the "
@@ -92,7 +110,12 @@ def require_call_budget_s(
     return value
 
 
-def require_call_ceiling_s(environ: Mapping[str, str] | None = None) -> float:
+def require_call_ceiling_s(
+    environ: Mapping[str, str] | None = None,
+    *,
+    store: OverlayStoreChoice = DECLARED_STORE,
+    files: bool = True,
+) -> float:
     """The code budget overlay's ceiling; refuses when no overlay root names it.
 
     Refuses with :class:`CallBudgetNotDeclaredError` when no overlay root names
@@ -102,7 +125,11 @@ def require_call_ceiling_s(environ: Mapping[str, str] | None = None) -> float:
     """
     try:
         overlay = load_structured_overlay(
-            CODE_BUDGET_OVERLAY_ID, ModelCodeBudgetOverlay, environ
+            CODE_BUDGET_OVERLAY_ID,
+            ModelCodeBudgetOverlay,
+            environ,
+            store=store,
+            files=files,
         )
     except NodeOverlayNotFoundError as exc:
         raise CallBudgetNotDeclaredError(

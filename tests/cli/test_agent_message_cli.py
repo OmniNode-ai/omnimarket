@@ -73,6 +73,7 @@ def test_read_filters_by_thread_since_and_limit() -> None:
     )
     assert json.loads(later.output) == {
         "messages": [],
+        "retracted": 0,
         "unverified": 0,
         "rejections": [],
     }

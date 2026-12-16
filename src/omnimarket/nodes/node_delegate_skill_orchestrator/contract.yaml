@@ -361,6 +361,11 @@ runtime_dispatch:
   # The port path's gate decision, in the shape the bus orchestrator's gate
   # result uses; published only on runs this node's in-process port serves.
   quality_gate_result_event: onex.evt.omnibase-infra.quality-gate-result.v1
+  # OMN-27504: the skill's time budget is declared once, in
+  # configs/delegation_limits.v1.yaml (delegate_skill.time_budget_seconds), and
+  # this value mirrors it; a test holds the two equal. max_timeout_ms is the
+  # bus join window only, never a cap on a call: a call's own timeout follows
+  # from the model and the requested output.
   default_timeout_ms: 300000
   max_timeout_ms: 900000
 
@@ -468,8 +473,28 @@ handler_execution_budget:
 # downstream pool is now two four-slot engines (.201 and a spread-placed .202),
 # so "what the pool can absorb" is 8. It stays equal to, never above, the
 # inference effect's bound.
+#
+# OMN-18925, why 8 still holds rather than a figure derived from the served slot
+# total: the slot total belongs to a lane's placement overlay, and public node
+# contracts do not read an overlay (operator RULING 2026-12-11T22:33:08Z), so a
+# contract-derived figure would need a settings-store reading this handler does
+# not take. The bound is a ceiling on records admitted, not a count of slots: on
+# a lane whose host serves fewer slots than 8 (the 2026-12-12 dev lane served
+# three) the surplus waits in the engine's own queue exactly as the paragraph
+# above says, and what turned that wait into 962 stale refusals was the probe
+# flood, which `probe_admission` below now bounds. Lowering this figure would
+# move the wait to this topic and shorten nothing.
 consume_concurrency:
   max_in_flight_records: 8
+
+# OMN-18925: probe-provenance (synthetic) requests start one run per check per
+# interval and never while an organic request is in flight. Measured 2026-12-12
+# from 20:10Z: 26 identical probe requests a minute held the lab slots up to
+# 300 s each, and 962 real requests ended queue_budget_exhausted behind them.
+# A check is its producer surface, task type and prompt digest; 300 s is the
+# longest a probe may hold a slot, so a check never overlaps itself.
+probe_admission:
+  min_interval_seconds: 300
 
 # OMN-21325: the largest prompt, in UTF-8 bytes, a delegate-skill request may
 # carry. A larger request is refused before any model call with a failed
@@ -678,6 +703,24 @@ timeout_behavior:
   terminal_response:
     status: timeout
     error_message: "Delegation timed out before runtime completion"
+
+# OMN-15920: the one MCP server lists this tool from the registry. The entry names the
+# request and response models this contract already declares and the command and terminal
+# topics it already routes; nothing here adds a topic.
+mcp:
+  expose: true
+  tools:
+    - tool_name: "delegate"
+      description: "Delegate a task to the OmniNode delegation runtime. Takes a prompt and task type, routes it through the delegation responder chain and returns the typed result with the provider, model and quality gate."
+      timeout_seconds: 300
+      input_model: "omnimarket.models.delegation.wire.model_delegate_skill_request.ModelDelegateSkillRequest"
+      output_model: "omnimarket.models.delegation.wire.model_delegate_skill_response.ModelDelegateSkillResponse"
+      command_topic: "onex.cmd.omnimarket.delegate-skill.v1"
+      completed_topic: "onex.evt.omnimarket.delegate-skill-completed.v1"
+      failed_topic: "onex.evt.omnimarket.delegate-skill-failed.v1"
+      # core#2412 (OMN-26811): what an invocation may do. A delegation runs a model task and records its
+      # result, so it creates state and can be corrected: write, not read, not destructive.
+      access_class: "write"
 
 metadata:
   transport_type: kafka

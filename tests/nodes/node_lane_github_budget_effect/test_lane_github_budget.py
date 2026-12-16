@@ -366,7 +366,9 @@ def test_host_json_calls_without_shared_tsv_are_relayed_idempotently(tmp_path):
             for r in [row, dict(row, cache="hit"), dict(row, method="LOCAL")]
         )
     )
-    snapshot = host_call_snapshot("run-a", True, home=tmp_path, now=now)
+    snapshot = host_call_snapshot(
+        "run-a", True, home=tmp_path, cache_home=tmp_path / ".cache", now=now
+    )
     assert len(snapshot["host"].splitlines()) == 1
     assert "watcher" in snapshot["host"]
     log = tmp_path / "launch/gh-calls.log"

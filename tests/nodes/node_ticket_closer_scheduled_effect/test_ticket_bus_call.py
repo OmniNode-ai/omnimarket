@@ -179,3 +179,65 @@ def test_error_chain_a_bus_that_cannot_open_is_raised_not_swallowed(
     with pytest.raises(TicketBusCallError, match="ticket bus lane") as caught:
         call(request())
     assert isinstance(caught.value.__cause__, LabRunBusError)
+
+
+def patch_env_reading_opener(
+    monkeypatch: pytest.MonkeyPatch, caller: SeamCaller
+) -> list[str | None]:
+    """An opener that records ONEX_WORKSPACE_CONFIG_ROOT as the lane resolver would read it."""
+    import os
+
+    seen: list[str | None] = []
+
+    @contextlib.asynccontextmanager
+    async def opener(
+        *,
+        bus: str,
+        lane: str,
+        kafka_bootstrap: str | None,
+        workspace: Path | None,
+    ) -> AsyncIterator[object]:
+        seen.append(os.environ.get("ONEX_WORKSPACE_CONFIG_ROOT"))
+        yield object()
+
+    monkeypatch.setattr(lane_bus, "open_lab_run_bus", opener)
+    monkeypatch.setattr(scm_dispatch, "ScmBusCaller", lambda _handle: caller)
+    return seen
+
+
+def test_the_dev_layout_names_the_mounted_root_while_the_bus_opens(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The dev runtime mounts the declaration and exports no root: the overlay's root is what the open reads."""
+    import os
+
+    monkeypatch.delenv("ONEX_WORKSPACE_CONFIG_ROOT", raising=False)
+    seen = patch_env_reading_opener(monkeypatch, SeamCaller(terminal()))
+    bus_ticket_call(
+        bus_lane=LANE,
+        timeout_s=TIMEOUT_S,
+        workspace_config_root="/etc/onex/workspace-config",
+    )(request())
+    assert seen == ["/etc/onex/workspace-config"]
+    assert "ONEX_WORKSPACE_CONFIG_ROOT" not in os.environ
+
+
+def test_a_root_the_environment_names_wins(monkeypatch: pytest.MonkeyPatch) -> None:
+    import os
+
+    monkeypatch.setenv("ONEX_WORKSPACE_CONFIG_ROOT", "/from/env")
+    seen = patch_env_reading_opener(monkeypatch, SeamCaller(terminal()))
+    bus_ticket_call(
+        bus_lane=LANE, timeout_s=TIMEOUT_S, workspace_config_root="/from/overlay"
+    )(request())
+    assert seen == ["/from/env"]
+    assert os.environ["ONEX_WORKSPACE_CONFIG_ROOT"] == "/from/env"
+
+
+def test_no_root_declared_leaves_the_environment_alone(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("ONEX_WORKSPACE_CONFIG_ROOT", raising=False)
+    seen = patch_env_reading_opener(monkeypatch, SeamCaller(terminal()))
+    bus_ticket_call(bus_lane=LANE, timeout_s=TIMEOUT_S)(request())
+    assert seen == [None]

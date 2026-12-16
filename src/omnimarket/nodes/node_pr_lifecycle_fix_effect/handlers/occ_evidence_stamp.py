@@ -55,6 +55,7 @@ from omnibase_core.models.ticket.model_contract_dod_item import (
     ModelContractDodItem,
 )
 
+from omnimarket.models.model_criteria_pins import bare_criterion_digest
 from omnimarket.occ_ac_transcription import ModelTranscribedBinding
 from omnimarket.occ_content_probe import render_check_value_field
 from omnimarket.occ_evidence_placement import insert_dod_evidence_blocks
@@ -795,7 +796,7 @@ def render_draft_ac_binding(
     if not proposed_by.strip():
         msg = "a proposed binding must name what proposed it"
         raise ValueError(msg)
-    normalised = criterion_hash.strip().lower()
+    normalised = bare_criterion_digest(criterion_hash)
     if len(normalised) != _SHA256_HEX_LENGTH or any(
         character not in "0123456789abcdef" for character in normalised
     ):
@@ -861,7 +862,7 @@ def render_accepted_ac_binding(
             f"accepting its own proposal is not an acceptance (label {label!r})"
         )
         raise ValueError(msg)
-    normalised = criterion_hash.strip().lower()
+    normalised = bare_criterion_digest(criterion_hash)
     if len(normalised) != _SHA256_HEX_LENGTH or any(
         character not in "0123456789abcdef" for character in normalised
     ):

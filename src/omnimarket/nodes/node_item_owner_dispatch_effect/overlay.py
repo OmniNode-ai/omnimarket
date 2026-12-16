@@ -80,6 +80,28 @@ class ModelPlanOwnerSettings(_Frozen):
     timeout_seconds: float = Field(gt=0)
 
 
+class ModelItemOwnerTemporalSteps(_Frozen):
+    """The node commands the workflow's steps run (``{python}`` is the worker's interpreter, ``{registry_root}`` filled)."""
+
+    plan: tuple[str, ...] = Field(min_length=1)
+    place: tuple[str, ...] = Field(min_length=1)
+    read: tuple[str, ...] = Field(min_length=1)
+
+
+class ModelItemOwnerTemporalSettings(_Frozen):
+    """The Temporal schedule and the bounds of its steps on the lab host's worker."""
+
+    schedule_id: str = Field(min_length=1)
+    #: The schedule starts the tick workflow this often (overlap SKIP); a tick is given this long to finish.
+    interval_minutes: float = Field(gt=0)
+    task_queue: str = Field(min_length=1)
+    #: The owner step of one key runs as the child workflow ``<child_prefix><reservation key>``.
+    child_prefix: str = Field(min_length=1)
+    step_timeout_seconds: int = Field(ge=1)
+    step_max_attempts: int = Field(ge=1)
+    steps: ModelItemOwnerTemporalSteps
+
+
 class ModelItemOwnerOverlay(_Frozen):
     backend: Literal["inmemory", "runtime"]
     policy: ModelItemOwnerPolicy
@@ -87,6 +109,7 @@ class ModelItemOwnerOverlay(_Frozen):
     plan_owner: ModelPlanOwnerSettings
     dispatch: ModelDispatchSettings
     brief: ModelBriefSettings
+    temporal: ModelItemOwnerTemporalSettings
 
 
 def load_overlay(environ: Mapping[str, str] | None = None) -> ModelItemOwnerOverlay:
@@ -97,6 +120,8 @@ __all__ = [
     "NODE_NAME",
     "ModelItemOwnerOverlay",
     "ModelItemOwnerPolicy",
+    "ModelItemOwnerTemporalSettings",
+    "ModelItemOwnerTemporalSteps",
     "ModelLedgerSettings",
     "ModelPlanOwnerSettings",
     "load_overlay",

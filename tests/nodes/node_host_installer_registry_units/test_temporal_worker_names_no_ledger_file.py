@@ -69,3 +69,12 @@ def test_an_install_naming_no_ledger_path_renders_with_no_path_variable(
     assert PATH_VARIABLE not in service
     assert "ONEX_LEDGER_WRITE_VIA=bus" in service
     assert "ONEX_LEDGER_HOST_NAME=h-example" in service
+
+
+def test_the_unit_names_the_workspace_config_root_the_closer_reads_its_bus_lane_from() -> (
+    None
+):
+    unit = load_units()[UNIT]
+    assert (
+        unit["environment"]["ONEX_WORKSPACE_CONFIG_ROOT"] == "{workspace_config_root}"
+    )

@@ -11,11 +11,14 @@ selections are positive compatibility controls.
 
 import json
 from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
 from omnimarket.nodes.node_onex_setup_effect import cli_tui as tui
 from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import tui_design
+from tests.unit.nodes.node_onex_setup_effect.dplus_support import screen_lines, settle
+from tests.unit.nodes.node_onex_setup_effect.test_onex_tui import _root, _Runner
 
 pytestmark = pytest.mark.unit
 
@@ -29,7 +32,9 @@ class _StoredModelsCli:
         model_exit: int = 0,
         model_output: str | None = None,
         connection_output: str | None = None,
+        delegation_output: str | None = None,
     ) -> None:
+        self.delegation_output = delegation_output
         self.rows = rows
         self.connections = connections
         self.connection_exit = connection_exit
@@ -52,7 +57,9 @@ class _StoredModelsCli:
             emit(json.dumps({"status": "ready", "connections": self.connections}))
             return self.connection_exit
         assert args == tui_design().delegation.claude_check
-        emit(json.dumps({"status": "off", "observations": []}))
+        emit(
+            self.delegation_output or json.dumps({"status": "off", "observations": []})
+        )
         return 0
 
 
@@ -138,3 +145,99 @@ async def test_malformed_success_output_cannot_claim_an_empty_selection(
     monkeypatch.setattr(tui, "HandlerOnexCommand", lambda: runner)
     with pytest.raises(RuntimeError, match=command):
         await tui.load_status()
+
+
+@pytest.mark.parametrize("mixed", [False, True], ids=["only-failed", "mixed"])
+async def test_home_skips_failed_first_and_counts_only_ready_models(
+    monkeypatch: pytest.MonkeyPatch, mixed: bool
+) -> None:
+    """A one-minute-old failure is neither ready nor first, even beside a namesake."""
+    model = "Qwen3.8-27B"
+    url = "http://192.0.2.10:8000"
+    stamp = (datetime.now(UTC) - timedelta(minutes=1)).isoformat()
+    proof = {
+        "provider": "local",
+        "model": model,
+        "status": "failed",
+        "tested_at": stamp,
+        "endpoint": url + "/v1/chat/completions",
+    }
+    row = {
+        "provider": "local",
+        "set_up": True,
+        "tried_first": True,
+        "first_model": model,
+        "first_url": url,
+        "models": [model],
+        "local_models": [
+            {
+                "base_url": url,
+                "model": model,
+                "backend_id": "local-url",
+                "last_test": proof,
+            }
+        ],
+    }
+    connected = {**_NAMED, "models": [model, "new-model"]}
+    passed = {
+        **proof,
+        "status": "passed",
+        "endpoint": "http://named.test/v1/chat/completions",
+    }
+    runner = _StoredModelsCli(
+        [row],
+        [],
+        0,
+        connection_output=json.dumps(
+            {
+                "status": "ready",
+                "connections": [connected] if mixed else [],
+                "tests": [passed] if mixed else [],
+            }
+        ),
+    )
+    monkeypatch.setattr(tui, "HandlerOnexCommand", lambda: runner)
+    app = tui.OnexTui(root=_root, runner=_Runner([]), load_status=tui.load_status)
+    async with app.run_test(size=(80, 24)) as pilot:
+        await settle(pilot)
+        lines = screen_lines(app)
+        assert ("1 model ready" if mixed else "0 models ready") in "\n".join(lines)
+        assert "is tried first" not in "\n".join(lines)
+        assert "first" not in lines[-1]
+        assert ("2 models" if mixed else "No models can run") in lines[-1]
+    cached = tui.StatusStore.load()
+    assert cached.model is None
+    assert ("1 model ready" if mixed else "0 models ready") in tui.summary_renderable(
+        cached
+    ).plain
+
+
+@pytest.mark.parametrize("status", ["off", "on", "unknown"])
+@pytest.mark.parametrize("size", [(80, 24), (120, 34)])
+async def test_home_names_missing_claude_after_the_read(
+    monkeypatch: pytest.MonkeyPatch, size: tuple[int, int], status: str
+) -> None:
+    """A completed CLI read with Claude absent must replace Reading in both views."""
+    runner = _StoredModelsCli(
+        [],
+        [],
+        0,
+        delegation_output=json.dumps(
+            {
+                "status": status,
+                "plugin": "off",
+                "claude_code": "not_installed",
+                "skill": "unknown",
+                "observations": [],
+            }
+        ),
+    )
+    monkeypatch.setattr(tui, "HandlerOnexCommand", lambda: runner)
+    app = tui.OnexTui(root=_root, runner=_Runner([]), load_status=tui.load_status)
+    async with app.run_test(size=size) as pilot:
+        await settle(pilot)
+        lines = screen_lines(app)
+        assert "Claude Code is not installed" in lines[-1]
+        if size[0] == 80:
+            assert any("Claude Code is not installed" in line for line in lines[:-1])
+            assert "Delegation off" not in "\n".join(lines)

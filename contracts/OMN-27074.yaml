@@ -1,0 +1,51 @@
+schema_version: 1.0.0
+ticket_id: OMN-27074
+title: "Workers that lose their message-service binding are detected and recovered in code"
+summary: "The bus-binding-degraded rows recorded on 2026-12-07 (identity refusal and TimeoutError reads, key lane=dev) are replayed through the detector and the actor: a passing retry resolves each row, and a control row whose retry still fails stays queued."
+delivers: [AC1, AC2, AC3]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn27074-bus-binding-degraded-replay
+    statement: The recorded 2026-12-07 rows are classified as one class keyed by lane, resolved by the actor on a passing retry, and left open only when the retry still fails.
+    acceptance:
+      - id: AC1
+        statement: "AC1: a detector classifies the fallback to the in-memory event bus (identity refusal and TimeoutError reads) as one class keyed by lane, from the recorded rows of 2026-12-07 under the node tests fixtures -- falsifier: uv run pytest tests -q -k bus_binding_degraded_detector"
+      - id: AC2
+        statement: "AC2: an actor retries the durable health read and replays the local outbox, and leaves the class open only when the identity refusal persists after the retry -- falsifier: uv run pytest tests -q -k bus_binding_degraded_actor"
+      - id: AC3
+        statement: "AC3: a friction replay scenario of the recorded rows fails on main (the class stays open) and passes after, with a control row whose retry still fails that stays queued for the operator -- falsifier: uv run pytest tests -q -k bus_binding_degraded_replay"
+evidence_requirements:
+  - kind: tests
+    description: The 2026-12-07 replay tests pass at the pushed head.
+    command: uv run pytest tests/nodes/node_bus_binding_reducer/test_bus_binding_degraded_2026_12_07.py -q --no-cov -n 0
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn27074-detector-classifies-recorded-rows
+    description: "AC1: the detector classifies the seven recorded 2026-12-07 rows, identity refusal and TimeoutError, as bus-binding-degraded keyed lane=dev."
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_bus_binding_reducer/test_bus_binding_degraded_2026_12_07.py -q --no-cov -n 0 -k bus_binding_degraded_detector
+        cwd: .
+  - id: dod-omn27074-actor-retries-and-replays
+    description: "AC2: the actor resolves each recorded row when the retry passes and replays the outbox, and leaves the row open only when the identity refusal persists."
+    source: manual
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_bus_binding_reducer/test_bus_binding_degraded_2026_12_07.py -q --no-cov -n 0 -k bus_binding_degraded_actor
+        cwd: .
+  - id: dod-omn27074-replay-control-row-stays-queued
+    description: "AC3: the replay clears the queue once the retry passes, and a control row whose retry still fails stays queued."
+    source: manual
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_bus_binding_reducer/test_bus_binding_degraded_2026_12_07.py -q --no-cov -n 0 -k bus_binding_degraded_replay
+        cwd: .

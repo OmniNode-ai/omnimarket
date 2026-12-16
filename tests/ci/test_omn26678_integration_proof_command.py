@@ -6,7 +6,7 @@ The Done gate runs every command check of a contract through an executable it ca
 resolve. An item whose command began with a bare ``onex`` read
 ``INVALID_CHECK_VALUE_NOT_A_COMMAND`` on the verifier host, so the lab reading that
 proves AC3 (a dev build writes one row per check) never ran. The item is replaced by
-``dod-omn26678-integration-proof-lab``, whose command starts with ``uv run``.
+``dod-omn26678-integration-proof-lab``, whose command starts with ``env``, a resolvable executable.
 """
 
 from __future__ import annotations

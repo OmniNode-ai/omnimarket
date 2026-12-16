@@ -20,6 +20,9 @@ from typing import TYPE_CHECKING
 
 from omnibase_core.enums.enum_tier_cost_type import EnumTierCostType
 
+from omnimarket.models.model_tenant_routing_overlay_backend import (
+    TENANT_OVERLAY_TIER_NAME,
+)
 from omnimarket.pricing import _load_table, resolve_tier_cost
 
 if TYPE_CHECKING:
@@ -202,9 +205,7 @@ def _models_dev_declares_free(
     )
 
     provider = byok_backend_provider(backend_id)
-    if provider is None or not model_catalog.catalog_config()["provider_ids"].get(
-        provider
-    ):
+    if provider is None or model_catalog.models_dev_provider_id(provider) is None:
         return False
     return models_dev_historical_read.models_dev_declares_free(
         models_dev(), provider, model
@@ -228,8 +229,32 @@ def _declared_free(name: str) -> bool:
     )
 
 
+def _projection_priced_overlay_spend(
+    row: Mapping[str, object], spend: Decimal
+) -> Decimal | None:
+    """A positive cost the delegation projection priced from the BYOK catalogue (OMN-27585).
+
+    A call on a customer's own key serves on the tenant overlay tier and the
+    canonical terminal names no backend, so the row's ``backend_id`` and
+    ``delegated_to`` (the model) name no BYOK backend above. The projection prices
+    that call from the endpoint it ran on (OMN-26953) and stores ``metered`` as the
+    source of the cost. That pair is a named price source: a positive cost on the
+    overlay tier with source ``metered``. Any other row, and a row read without
+    those two columns, stays unpriced.
+    """
+    tier = str(row.get("cost_tier_name") or "").strip().casefold()
+    source = str(row.get("cost_measurement_source") or "").strip().casefold()
+    if tier == TENANT_OVERLAY_TIER_NAME and source == "metered" and spend > 0:
+        return spend
+    return None
+
+
 def priced_spend(row: Mapping[str, object]) -> Decimal | None:
-    """The row's ``cost_usd`` as spend, or None when no named price stands behind it."""
+    """The row's ``cost_usd`` as spend, or None when no named price stands behind it.
+
+    BYOK rows may also be named by their provider catalogue or models.dev entry,
+    using the row's ``delegated_to`` backend id.
+    """
     raw = row.get("cost_usd")
     if raw is None:
         return None
@@ -243,6 +268,30 @@ def priced_spend(row: Mapping[str, object]) -> Decimal | None:
     table = _load_table()
     entry = table.get_entry(model) or table.get_entry(model.lower())
     if entry is None:
-        return None
+        from omnimarket.handlers import model_catalog
+        from omnimarket.handlers.routing.byok_provider_backends import (
+            byok_model_price_with_source,
+            resolve_byok_backend_by_id,
+        )
+
+        backend_ids = (
+            str(row.get("backend_id") or ""),
+            str(row.get("delegated_to") or ""),
+        )
+        for backend_id in backend_ids:
+            backend = resolve_byok_backend_by_id(backend_id)
+            if backend is None:
+                continue
+            priced = byok_model_price_with_source(
+                backend_id,
+                backend.endpoint_url,
+                model,
+                models_dev_price=model_catalog.models_dev_price_with_read_time,
+            )
+            if priced is not None:
+                prices, _, _ = priced
+                free = prices == (Decimal("0"), Decimal("0"))
+                return None if free and spend > 0 else spend
+        return _projection_priced_overlay_spend(row, spend)
     free = entry.input_cost_per_1k == 0 and entry.output_cost_per_1k == 0
     return None if free and spend > 0 else spend

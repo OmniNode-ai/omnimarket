@@ -59,10 +59,10 @@ descriptor:
 inputs:
   operation:
     type: str
-    description: "create (default), read, comment, transition, clear_project, repair_project or list_open"
+    description: "create (default), read, comment, transition, clear_project, repair_project, list_open or append_criteria"
     required: false
     default: "create"
-    allowed_values: ["create", "read", "comment", "transition", "clear_project", "repair_project", "list_open"]
+    allowed_values: ["create", "read", "comment", "transition", "clear_project", "repair_project", "list_open", "append_criteria"]
   title:
     type: str
     description: "Ticket title (create)"
@@ -104,6 +104,18 @@ inputs:
     type: str
     description: "REFUSED on a create when non-empty: new tickets are created in the Backlog with no project (operator ruling 2026-09-30T14:30:05Z, OMN-17427); list_open takes the project id whose open tickets it lists"
     required: false
+  criterion_label:
+    type: str
+    description: "Criterion label such as AC3 (append_criteria)"
+    required: false
+  criterion_line:
+    type: str
+    description: "One criterion line appended exactly as given, '- [ ] AC3: text -- falsifier: text' (append_criteria)"
+    required: false
+  requesting_principal:
+    type: str
+    description: "The principal the write is made for; a write other than a comment to a ticket assigned to anyone else is refused"
+    required: false
   day:
     type: str
     description: "One UTC day, YYYY-MM-DD, whose lane-created tickets repair_project lists (repair_project)"
@@ -126,6 +138,18 @@ inputs:
     description: "Bypass architecture dependency validation"
     required: false
     default: false
+  draft:
+    type: object
+    description: "Typed ticket draft (create); the node creates the issue, fills in id and repository, stamps the fingerprint and writes the rendered contract"
+    required: false
+  draft_id:
+    type: str
+    description: "Stable draft identity (UUID), reused across deliveries so a rerun finds the same issue; required with a draft"
+    required: false
+  correlation_id:
+    type: str
+    description: "Transport correlation (UUID) for this run"
+    required: false
 
 outputs:
   status:

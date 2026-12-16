@@ -5,6 +5,18 @@ summary: formal/throughput_tick is a TLA+ model of the hourly check (the through
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn23732-ac1-accepted-20261201t0945z:
+    - label: AC1
+      criterion_hash: 18da30ac65cdba6f1f22e9d5d1b6cb9101b1d08e8c1ff9fd22d0695ad4669346
+      proposed_by: lane=dod-closeout-bind-2026-12-01T0945Z-c0
+      accepted_by: lane=dod-closeout-accept-2026-12-01T0945Z-c0
+    dod-omn23732-ac2-accepted-20261201t0945z:
+    - label: AC2
+      criterion_hash: 0f026e0b99fd5c284b3097d9e33085d37d3760f3789aa314809343db541370ed
+      proposed_by: lane=dod-closeout-bind-2026-12-01T0945Z-c0
+      accepted_by: lane=dod-closeout-accept-2026-12-01T0945Z-c0
 requirements:
   - id: req-omn23732-base-passes
     statement: TLC exits 0 on the design configs and no send key is sent twice.
@@ -93,4 +105,22 @@ dod_evidence:
         cwd: .
       - check_type: test_passes
         check_value: uv run pytest tests/formal/test_throughput_tick_model.py -q -n 0 -p no:randomly --no-cov
+        cwd: .
+  - id: dod-omn23732-ac1-accepted-20261201t0945z
+    description: AC1 accepted by a second lane (2026-12-01T0945Z) after a re-run at omnimarket dev 96a9b811; the module reads the design configs' TLC output (exit 0, no error found) bound by sha256 to the committed model and configs.
+    source: manual
+    binds_ac:
+      - AC1
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/formal/test_throughput_tick_model.py -q --no-cov
+        cwd: .
+  - id: dod-omn23732-ac2-accepted-20261201t0945z
+    description: AC2 accepted by a second lane (2026-12-01T0945Z) after a re-run at omnimarket dev 96a9b811; the module reads each mutant's TLC violation naming its invariant and the verdict's reviewer and run ids.
+    source: manual
+    binds_ac:
+      - AC2
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/formal/test_throughput_tick_model.py -q --no-cov
         cwd: .

@@ -28,3 +28,13 @@ def load_overlay_documents(roots: list[str]) -> dict[str, Any]:
         for path in sorted(Path(root).glob(f"*/{OVERLAY_FILE_NAME}")):
             documents.setdefault(path.parent.name, yaml.safe_load(path.read_text()))
     return documents
+
+
+def load_node_contracts(repo_root: str, node_directories: set[str]) -> dict[str, Any]:
+    """The parsed ``contract.yaml`` of each node directory (relative to the repo root) that has one."""
+    contracts: dict[str, Any] = {}
+    for node in sorted(node_directories):
+        path = Path(repo_root) / node / "contract.yaml"
+        if path.is_file():
+            contracts[node] = yaml.safe_load(path.read_text())
+    return contracts

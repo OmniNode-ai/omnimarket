@@ -95,12 +95,12 @@ def _bind_runtime(
     )
     original_build = AsgiMounts._build
 
-    def build(mount: Any) -> Any:
+    def build(self: Any, mount: Any, contract_path: Any) -> Any:
         if "node_inference_credentials" in mount.factory:
-            return original_build(mount)
+            return original_build(self, mount, contract_path)
         return _stand_in(mount.path_prefix)
 
-    monkeypatch.setattr(AsgiMounts, "_build", staticmethod(build))
+    monkeypatch.setattr(AsgiMounts, "_build", build)
 
 
 async def _runtime(contracts: list[Path]) -> tuple[ServiceHealth, str]:

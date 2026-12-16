@@ -9,36 +9,17 @@ line the logs already carry. The pool snapshot's 180 s bound is the overlay's ow
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 
 import pytest
-
-from tests.nodes.node_lane_host_pool_snapshot_effect.pool_inputs import T0
 
 from .test_runtime_lab_fill_tick import MAX_AGE_S, run, write_snapshot, write_unit
 
 pytestmark = pytest.mark.unit
 
-LEDGER_BOUND_S = 7200
-
 
 def _first_line(err: str) -> str:
     return err.splitlines()[0]
-
-
-def _ledger_unit(tmp_path: Path) -> dict[str, str]:
-    return write_unit(
-        tmp_path,
-        work_sources={
-            "integration_ledger": {
-                "path": str(tmp_path / "integration-ledger.md"),
-                "max_age_seconds": LEDGER_BOUND_S,
-            },
-            "pr_watcher": None,
-            "goal_tickets": None,
-        },
-    )
 
 
 def test_a_stale_pool_snapshot_is_the_first_line_and_names_age_and_bound(
@@ -63,38 +44,6 @@ def test_a_pool_snapshot_with_no_record_is_the_first_line_and_reads_absent(
     code, _, err, _ = run(env, tmp_path)
     assert code == 69
     assert _first_line(err) == f"MISSING pool-snapshot age=absent bound={MAX_AGE_S}"
-
-
-def test_an_absent_integration_ledger_is_the_first_line_and_reads_absent(
-    tmp_path: Path,
-) -> None:
-    env = _ledger_unit(tmp_path)
-    write_snapshot(tmp_path)
-    code, _, err, runner = run(env, tmp_path)
-    assert code == 69
-    assert (
-        _first_line(err)
-        == f"MISSING integration-ledger age=absent bound={LEDGER_BOUND_S}"
-    )
-    assert "REFUSED reason=work-source:integration-ledger" in err
-    assert runner.calls == []
-
-
-def test_a_stale_integration_ledger_is_the_first_line_and_names_age_and_bound(
-    tmp_path: Path,
-) -> None:
-    env = _ledger_unit(tmp_path)
-    write_snapshot(tmp_path)
-    ledger = tmp_path / "integration-ledger.md"
-    ledger.write_text("## NOT RUNNING\n", encoding="utf-8")
-    stamp = T0.timestamp() - (LEDGER_BOUND_S + 100)
-    os.utime(ledger, (stamp, stamp))
-    code, _, err, _ = run(env, tmp_path)
-    assert code == 69
-    assert (
-        _first_line(err)
-        == f"MISSING integration-ledger age={LEDGER_BOUND_S + 100} bound={LEDGER_BOUND_S}"
-    )
 
 
 def test_a_stale_pr_watcher_is_the_first_line_and_names_its_bound(

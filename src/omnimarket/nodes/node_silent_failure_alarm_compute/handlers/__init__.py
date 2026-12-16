@@ -5,6 +5,9 @@
 from omnimarket.nodes.node_silent_failure_alarm_compute.handlers.handler_closer_staleness_alarm import (
     HandlerCloserStalenessAlarm,
 )
+from omnimarket.nodes.node_silent_failure_alarm_compute.handlers.handler_controller_merges_alarm import (
+    HandlerControllerMergesAlarm,
+)
 from omnimarket.nodes.node_silent_failure_alarm_compute.handlers.handler_drainer_alarm import (
     HandlerDrainerAlarm,
 )
@@ -32,6 +35,7 @@ from omnimarket.nodes.node_silent_failure_alarm_compute.handlers.handler_tick_li
 
 __all__ = [
     "HandlerCloserStalenessAlarm",
+    "HandlerControllerMergesAlarm",
     "HandlerDrainerAlarm",
     "HandlerInstallFailureAlarm",
     "HandlerJobExitAlarm",

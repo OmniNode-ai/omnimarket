@@ -1,0 +1,82 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# ONEX Node Contract - Branch deploy slot EFFECT (OMN-24027)
+#
+# Composes one open omnimarket pull request head on an isolated pre-PR slot, never the shared dev lane: it checks that
+# the request names an open pull request of an org repository at exactly that head, acquires a slot, composes the head,
+# reads the slot's /ready answer and descriptor, and releases the slot whatever happened after the acquire. It reports
+# what the slot said; it does not judge the commit it read.
+---
+name: node_branch_deploy_slot_effect
+contract_version: {major: 1, minor: 0, patch: 0}
+node_type: effect
+node_version: {major: 1, minor: 0, patch: 0}
+
+description: >
+  Branch deploy slot effect. Refuses a head that is not an open org pull request at that head. Otherwise acquires a
+  pre-PR slot, composes the head over the slot's runtime image, reads the slot's ready answer and its descriptor's
+  composed block, and releases the slot. The result carries the slot reading; it is never a verdict on the head.
+
+handler_routing:
+  routing_strategy: payload_type_match
+  handlers:
+    - event_model:
+        name: ModelBranchDeploySlotRequest
+        module: omnimarket.models.branch_deploy_slot
+      handler:
+        name: HandlerBranchDeploySlot
+        module: omnimarket.nodes.node_branch_deploy_slot_effect.handlers.handler_branch_deploy_slot
+
+handler:
+  module: omnimarket.nodes.node_branch_deploy_slot_effect.handlers.handler_branch_deploy_slot
+  class: HandlerBranchDeploySlot
+  input_model: omnimarket.models.branch_deploy_slot.ModelBranchDeploySlotRequest
+
+input_model:
+  name: ModelBranchDeploySlotRequest
+  module: omnimarket.models.branch_deploy_slot
+  description: "The correlation id, the repository, the pull request number, the head sha, who asked and why."
+output_model:
+  name: ModelBranchDeploySlotResult
+  module: omnimarket.models.branch_deploy_slot
+  description: "How the slot route ended: read, refused or failed, with the slot reading and whether the slot was released."
+
+descriptor:
+  node_archetype: effect
+  purity: impure
+  idempotent: false
+  timeout_ms: 3600000
+  runtime_profiles: [effects]
+  side_effects: [slot-compose, http-read]
+
+terminal_event: onex.evt.omnimarket.branch-deploy-slot-completed.v1
+
+runtime_dispatch:
+  command_topic: onex.cmd.omnimarket.branch-deploy-slot-requested.v1
+
+broker_acl_grants:
+  - principal: "${ONEX_ACL_BRANCH_DEPLOY_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.branch-deploy-slot-requested.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.branch-deploy-slot-requested.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.branch-deploy-slot-completed.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.branch-deploy-slot-completed.v1, operation: DESCRIBE}
+event_bus:
+  subscribe_topics:
+    - onex.cmd.omnimarket.branch-deploy-slot-requested.v1
+  publish_topics:
+    - onex.evt.omnimarket.branch-deploy-slot-completed.v1
+
+externally_consumed_topics:
+  - onex.evt.omnimarket.branch-deploy-slot-completed.v1
+
+dependencies:
+  packages:
+    - "omnibase_core>=0.39.0"
+
+metadata:
+  transport_type: kafka
+  description: "Branch deploy slot effect"
+  author: "OmniNode Platform Team"
+  related_tickets:
+    - "OMN-24027"

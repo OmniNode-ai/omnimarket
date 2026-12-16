@@ -1,0 +1,56 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_worker_spawn_preflight_compute
+lifecycle: experimental
+node_type: compute
+runtime_profiles: [main]
+contract_version: {major: 1, minor: 0, patch: 0}
+node_version: "1.0.0"
+description: >-
+  Judges the environment a worker's hooks will run in against the variables declared in
+  required_environment.yaml (the ledger file path, and the bus append command when the host writes
+  the ledger through the bus) and refuses, naming each missing variable, before a spawner starts
+  any process. Writes nothing.
+input_model:
+  name: ModelWorkerSpawnPreflightRequest
+  module: omnimarket.nodes.node_worker_spawn_preflight_compute.models.model_worker_spawn_preflight
+output_model:
+  name: ModelWorkerSpawnPreflightResult
+  module: omnimarket.nodes.node_worker_spawn_preflight_compute.models.model_worker_spawn_preflight
+handler:
+  module: omnimarket.nodes.node_worker_spawn_preflight_compute.handlers.handler_worker_spawn_preflight
+  class: HandlerWorkerSpawnPreflight
+  input_model: omnimarket.nodes.node_worker_spawn_preflight_compute.models.model_worker_spawn_preflight.ModelWorkerSpawnPreflightRequest
+  output_model: omnimarket.nodes.node_worker_spawn_preflight_compute.models.model_worker_spawn_preflight.ModelWorkerSpawnPreflightResult
+handler_routing:
+  routing_strategy: operation_match
+  default_handler: omnimarket.nodes.node_worker_spawn_preflight_compute.handlers.handler_worker_spawn_preflight:HandlerWorkerSpawnPreflight
+  handlers:
+    - operation: judge_worker_spawn_environment
+      handler:
+        name: HandlerWorkerSpawnPreflight
+        module: omnimarket.nodes.node_worker_spawn_preflight_compute.handlers.handler_worker_spawn_preflight
+descriptor:
+  node_archetype: compute
+  purity: pure
+  idempotent: true
+  timeout_ms: 1000
+inputs:
+  environment: {type: dict, required: true, description: The environment the worker's hooks will run in.}
+outputs:
+  admitted: {type: bool}
+  refusals: {type: list}
+  message: {type: str}
+terminal_event: onex.evt.omnimarket.worker-spawn-preflight-completed.v1
+runtime_dispatch:
+  command_topic: onex.cmd.omnimarket.worker-spawn-preflight-requested.v1
+  on_demand:
+    command: a worker spawner calls spawn_if_admitted from omnimarket.nodes.node_worker_spawn_preflight_compute with the hook environment, or runs the node with onex node; the landing controller caller is not yet wired
+    owner: OmniNode Platform Team
+# Compute path: run by `onex node` and called through spawn_if_admitted; no bus producer or consumer today.
+metadata:
+  transport_type: inmemory
+  description: worker spawn environment preflight
+  author: OmniNode Team
+  created: "2026-11-19"
+  related_tickets: [OMN-26027]

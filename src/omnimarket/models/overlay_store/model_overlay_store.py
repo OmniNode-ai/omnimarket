@@ -248,11 +248,15 @@ class ModelOverlayReadPolicy(_Frozen):
     """One overlay's bound and what a read past it does.
 
     ``read`` is for what must keep working when the store is down, the host table first: the read
-    answers and every reading says stale. ``refuse`` raises past the bound.
+    answers and every reading says stale. ``refuse`` raises past the bound. ``ring_host`` names the one host a
+    new version of a lab-wide overlay reaches before every other host.
     """
 
     stale_after_s: int = Field(gt=0)
     on_stale: Literal["read", "refuse"]
+    # The stability ring host of a lab-wide overlay (OMN-27316): it takes a new version first, and every other host
+    # keeps its snapshot until the ring receipt source says that digest passed there. Unset, every host takes it.
+    ring_host: str | None = Field(default=None, min_length=1)
 
 
 class ModelOverlayStoreReadOverlay(_Frozen):

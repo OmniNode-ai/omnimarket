@@ -9,7 +9,8 @@ h200's plugin tree carried eight hot-patched files and the landing controller ra
 Every one was an open item in a file on the operator host, and none of it reached the tick.
 
 WHAT IS DECIDED. Each open item of the fold whose kind is something a merge deploys (the omni
-plugin, a dispatch venv, an installed controller, a serve checkout, an installed launchd lib) and that has been open
+plugin, a dispatch venv, an installed controller, a serve checkout, an installed launchd lib,
+an installed host unit's pinned tree) and that has been open
 for longer than ``bound_minutes`` (60) is one MISSING finding, named
 ``running-vs-merged:<surface>``, with the command that brings that surface to main. Clones, disks,
 units and plist content are host drift too, but not merged code a deploy carries, so host-drift's
@@ -152,6 +153,46 @@ def _branch_hold(item: ModelRunningSurface) -> tuple[datetime, str] | None:
     return None if until is None else (until, match["by"])
 
 
+def _hold_lapse(
+    item: ModelRunningSurface, now: datetime, warn: timedelta
+) -> ModelRunningVsMergedFinding | None:
+    """A declared branch hold that ends within ``warn``, before it lapses (OMN-26951).
+
+    A lapsed hold lets the next refresh install main over the branch while the branch's pull
+    request is still open, so the finding names the extension and the landing path.
+    """
+    if item.kind != "controller":
+        return None
+    hold = _branch_hold(item)
+    if hold is not None:
+        until, by = hold
+        if by.startswith("undeclared"):
+            return None
+    elif item.branch_until is not None:
+        until, by = item.branch_until, item.branch_source or "landing_install.json"
+    else:
+        return None
+    if not now < until < now + warn:
+        return None
+    _, _, name = item.key.partition(":")
+    stamp = _stamp(until)
+    return ModelRunningVsMergedFinding(
+        level="missing",
+        loop=f"{LOOP}:controller-hold-lapse:{item.host}:{name}",
+        why=(
+            f"{item.host} {item.key} branch hold ends at {stamp}, in {_age(until - now)}; "
+            f"when it lapses the next refresh installs main over the branch (declared by "
+            f"{by})"
+        ),
+        fix=(
+            f"on {item.host}: land the branch's pull request before {stamp}, or extend the hold "
+            "by rerunning launchd/landing-controller/install.sh --branch <name> --branch-hours "
+            "<1-6> --lane <lane> (the record's branch_until moves to now plus the hours); never "
+            f"move {INSTALL_RECORD} aside"
+        ),
+    )
+
+
 def _held(item: ModelRunningSurface, now: datetime) -> ModelRunningVsMergedHeld | None:
     """The item as a declared, unexpired hold, or None when it is drift (OMN-17427)."""
     host = item.host
@@ -250,6 +291,16 @@ def _surface(
             f"on {host}: the host-drift advance-serve action reruns the node installer of {name} "
             "with --advance (it fetches the serve checkout's ref, syncs the venv and restarts the "
             "unit); read why it has not run in the sync hub's state",
+        )
+    if item.kind == "installed-unit":
+        # A unit's pinned tree (installed-units/<unit>/omnimarket, written with
+        # omnimarket.install-record.json) whose install-record commit differs from the host clone's
+        # declared ref in the unit's node paths runs code older than merged main (OMN-23497).
+        return (
+            f"installed-unit:{host}:{name}",
+            f"on {host}: onex-host-install-units {name} --install "
+            "(node_host_installer_registry_units; it rewrites the pinned tree at the clone's "
+            "declared ref and its omnimarket.install-record.json), then read the unit's next run",
         )
     if item.kind == "launchd-plist" and any(
         marker in item.observed for marker in LIB_MARKERS
@@ -388,7 +439,11 @@ class HandlerRunningVsMergedAlarm:
         findings: dict[str, ModelRunningVsMergedFinding] = {}
         holds: dict[str, ModelRunningVsMergedHeld] = {}
         homes = {row.host: row.home for row in request.host_homes}
+        warn = timedelta(minutes=request.hold_lapse_warn_minutes)
         for item in request.items:
+            lapse = _hold_lapse(item, request.now, warn)
+            if lapse is not None:
+                findings.setdefault(lapse.loop, lapse)
             age = request.now - item.first_seen_at
             if age <= bound:
                 continue

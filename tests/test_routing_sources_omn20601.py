@@ -578,6 +578,41 @@ def _probe_model_scope_local_tiers(
     assert local_scope_tiers() == frozenset({"deployment_tier"})
 
 
+def _probe_lane_work_help_tiers(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from omnimarket.nodes.node_lane_work_orchestrator.handlers.overlay_help_tiers import (
+        NODE_NAME,
+        HelpTiersError,
+        load_help_tiers,
+    )
+
+    environ = {
+        "HOME": str(tmp_path / "home"),
+        "OMNIBASE_PATH": str(tmp_path / "registry" / "root"),
+        "ONEX_SKILL_OVERLAY_ROOTS": str(tmp_path / "declared"),
+    }
+    with pytest.raises(HelpTiersError):
+        load_help_tiers(environ)
+    example = Path(__file__).parent.parent / (
+        "src/omnimarket/nodes/node_lane_work_orchestrator/overlay.example.yaml"
+    )
+    document = yaml.safe_load(example.read_text(encoding="utf-8"))
+    document["help_tiers"] = [
+        {
+            "name": "probe",
+            "backend_id": "probe-backend",
+            "harness": "h",
+            "model": "m",
+            "effort": "high",
+        }
+    ]
+    folder = tmp_path / "declared" / NODE_NAME
+    folder.mkdir(parents=True)
+    (folder / "overlay.yaml").write_text(yaml.safe_dump(document), encoding="utf-8")
+    assert [tier.backend_id for tier in load_help_tiers(environ)] == ["probe-backend"]
+
+
 PROBES: dict[str, Probe] = {
     "adr_segmentation_bridge_key": _adr_segmentation_bridge_key,
     "routing_tiers_ladder": _probe_routing_tiers_ladder,
@@ -588,6 +623,7 @@ PROBES: dict[str, Probe] = {
     "build_loop_model_policy": _probe_build_loop_model_policy,
     "inference_bridge_endpoints": _probe_inference_bridge_endpoints,
     "model_scope_local_tiers": _probe_model_scope_local_tiers,
+    "lane_work_help_tiers": _probe_lane_work_help_tiers,
 }
 
 

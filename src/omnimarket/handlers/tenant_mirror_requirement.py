@@ -13,6 +13,7 @@ the tenant.
 from __future__ import annotations
 
 import os
+import socket
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from uuid import UUID
@@ -49,14 +50,18 @@ _DECLARED_HOST_TENANT_SOURCE = "omn23371:lab-hosts-overlay-declared"
 def declared_host_tenant(environ: Mapping[str, str] | None = None) -> UUID | None:
     """The tenant UUID the lab host table declares for THIS lane's host, else ``None``.
 
-    The host is the row named by :data:`LANE_HOST_ENV`; the declaration is that row's
+    The host is the row named by :data:`LANE_HOST_ENV`, or, when that is unset, the row matching the native short hostname; the declaration is that row's
     ``tenant_id`` in the ``lab_hosts`` overlay (read as :func:`resolve_lab_hosts_table`
-    reads it). ``None`` when the lane names no host, the table has no such row, the row
+    reads it). ``None`` when the table has no such row, the row
     declares no tenant, or the declaration is not a UUID. A table that cannot be read
     declares nothing: the caller then refuses as it did before this admission.
     """
     env = os.environ if environ is None else environ
     host_name = env.get(LANE_HOST_ENV, "").strip()
+    if not host_name:
+        # OMN-23371: a lane whose runner sets no ONEX_LANE_HOST falls back to the row
+        # matching this machine's native short hostname.
+        host_name = socket.gethostname().split(".", 1)[0].strip()
     if not host_name:
         return None
     try:

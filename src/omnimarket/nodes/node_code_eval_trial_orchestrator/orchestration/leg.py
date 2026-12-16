@@ -142,6 +142,15 @@ def to_message(
     """The reducer's message for one consumed event, or None when it carries none (capacity, tick)."""
     if isinstance(request, ModelCodeEvalRunRequest):
         materials = ports.suite_reader.read(request.candidates)
+        expected = {task_key_for(candidate) for candidate in request.candidates}
+        if (
+            len(expected) != len(request.candidates)
+            or len(materials) != len(expected)
+            or {m.task_key for m in materials} != expected
+        ):
+            raise ValueError("suite must resolve every requested task exactly once")
+        if any(m.context_pack_hash != request.context_pack_hash for m in materials):
+            raise ValueError("suite context does not match the frozen run assignment")
         return ModelRunRequestedMessage(
             request=request,
             tasks=tuple(
@@ -149,6 +158,7 @@ def to_message(
                     task_key=m.task_key,
                     band=m.band,
                     excluded_reason=m.excluded_reason,
+                    held_diff_sha256=hashlib.sha256(m.held_diff.encode()).hexdigest(),
                 )
                 for m in materials
             ),
@@ -164,6 +174,7 @@ def to_message(
             diff=request.diff,
             diff_truncated=request.diff_truncated,
             loop_status=result.status.value if result is not None else None,
+            limit_stopped=result.limit_reached if result is not None else False,
             duration_s=request.duration_seconds,
             model_revision=result.model_revision if result is not None else "",
         )
@@ -172,6 +183,11 @@ def to_message(
     if isinstance(request, ModelCodeScored):
         verdict = request.verdict
         return ModelScoreAnsweredMessage(
+            correlation_id=request.correlation_id,
+            context_arm=request.try_identity.context_arm,
+            replicate=request.try_identity.replicate,
+            attempt=request.try_identity.attempt,
+            draft_diff_sha256=request.draft_diff_sha256,
             task_key=request.try_identity.task_key,
             model_arm=request.try_identity.model_arm,
             try_ordinal=request.try_identity.try_ordinal,
@@ -280,6 +296,11 @@ def _material(
     if candidate is None:
         raise LookupError(f"task {task_key} names no candidate of run {row.run_id}")
     (material,) = ports.suite_reader.read((candidate,))
+    if (
+        material.task_key != task_key
+        or material.context_pack_hash != row.request.context_pack_hash
+    ):
+        raise ValueError("suite material no longer matches the frozen run assignment")
     return material
 
 

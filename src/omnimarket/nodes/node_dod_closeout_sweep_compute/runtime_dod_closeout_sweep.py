@@ -63,6 +63,11 @@ from omnimarket.models.dod_closeout_sweep import (
     ModelDodCloseoutDecisionRequest,
     ModelRunSummary,
 )
+from omnimarket.nodes.node_dod_closeout_sweep_compute.handlers.closer_by_pr_dry_run import (
+    dry_run,
+    facts_from_rows,
+    recent_subjects,
+)
 from omnimarket.nodes.node_dod_closeout_sweep_compute.handlers.closer_completion_rules import (
     zero_flip_reading,
     zero_flip_row,
@@ -92,6 +97,32 @@ from omnimarket.nodes.node_dod_closeout_sweep_compute.models.model_scope_bundle 
     parse_scope_bundle,
     parse_scope_rows,
 )
+
+
+def read_refusals(path: Path | None) -> list[dict[str, JsonValue]]:
+    """The refusals file: a JSON array of {id, signature} strings; none given reads as none.
+
+    An unreadable file or a row of another shape is refused by name, never read as no refusal."""
+    if path is None:
+        return []
+    try:
+        data = json.loads(read_text_file(path))
+    except (OSError, ValueError) as exc:
+        raise ScopeInputUnreadableError(
+            f"--refusals {path}: unreadable: {exc}"
+        ) from exc
+    if not isinstance(data, list):
+        raise ScopeInputUnreadableError(f"--refusals {path}: not a JSON array")
+    for i, row in enumerate(data):
+        if not (
+            isinstance(row, dict)
+            and isinstance(row.get("id"), str)
+            and isinstance(row.get("signature"), str)
+        ):
+            raise ScopeInputUnreadableError(
+                f"--refusals {path}: row {i} is not {{id, signature}} strings"
+            )
+    return data
 
 
 def read_rows[M: BaseModel](
@@ -169,6 +200,34 @@ def run_prs(args: argparse.Namespace) -> int:
     return 0
 
 
+def run_by_pr_dry_run(args: argparse.Namespace) -> int:
+    """The `by-pr-dry-run` command: what the last N days of merges would close. Read only."""
+    home = registry_root_from_environment()
+    if not home:
+        sys.stderr.write("closeout-scope: REFUSED: OMNI_HOME is not set\n")
+        return 2
+    try:
+        overlay = load_scope_overlay(args.overlay)
+        subjects, unread = recent_subjects(Path(home), overlay, args.days)
+        state, why = wait_for_watcher_state(
+            watcher_state_path(Path(home)), overlay, wait_s=args.wait_s
+        )
+        if state is None:
+            raise ScopeInputUnreadableError(why)
+        result = dry_run(
+            subjects,
+            state,
+            overlay,
+            facts_from_rows(json.loads(read_text_file(args.facts))),
+        )
+    except (ScopeInputUnreadableError, OSError, ValueError) as exc:
+        sys.stderr.write(f"closeout-scope: REFUSED: {exc}\n")
+        return 2
+    result["unread_repositories"] = unread
+    sys.stdout.write(json.dumps(result) + "\n")
+    return 0
+
+
 def run_zero_flip(args: argparse.Namespace) -> int:
     """The `zero-flip` command (OMN-20718): read the run summary, print the typed reading.
 
@@ -222,6 +281,12 @@ def main(argv: list[str] | None = None) -> int:
     bundle.add_argument("--contract-state", type=Path)
     bundle.add_argument("--overlay", type=Path)
     bundle.add_argument("--examined-memory", type=Path)
+    bundle.add_argument(
+        "--refusals",
+        type=Path,
+        help="a JSON array of {id, signature}: the refusals the previous run reached; each is "
+        "recorded in the examined memory so an unchanged refusal is held (OMN-20521)",
+    )
     bundle.add_argument("--no-record", action="store_true")
     bundle.add_argument(
         "--now", help="the instant of the selection, ISO 8601 UTC; default the clock"
@@ -243,6 +308,18 @@ def main(argv: list[str] | None = None) -> int:
     prs.add_argument("--wait-s", type=int, default=60)
     prs.add_argument("--deadline", type=datetime.fromisoformat)
     prs.add_argument("--overlay", type=Path)
+    by_pr = sub.add_parser(
+        "by-pr-dry-run", help="what the last N days of merged PRs would close"
+    )
+    by_pr.add_argument("--days", type=int, default=7)
+    by_pr.add_argument(
+        "--facts",
+        type=Path,
+        required=True,
+        help="JSON {id: {state, child_count, issue_class}} read from Linear",
+    )
+    by_pr.add_argument("--wait-s", type=int, default=60)
+    by_pr.add_argument("--overlay", type=Path)
     zero = sub.add_parser(
         "zero-flip",
         help="the typed reading and alarm row of a run that closed no ticket",
@@ -257,6 +334,8 @@ def main(argv: list[str] | None = None) -> int:
         if not STAMP_PATTERN.match(args.stamp):
             parser.error("--stamp must be a zero-padded ledger stamp")
         return run_zero_flip(args)
+    if args.mode == "by-pr-dry-run":
+        return run_by_pr_dry_run(args)
     if args.mode == "read-bundle":
         return run_read_bundle(args)
     if args.mode == "prs":
@@ -309,6 +388,7 @@ def main(argv: list[str] | None = None) -> int:
             max_candidates=args.limit,
             scope_examined=examined,
             scope_now=now,
+            scope_refusals=read_refusals(args.refusals),
         )
         result = HandlerDodCloseoutSweep().handle(request)
         if result.scope_examined_next is not None and not args.no_record:

@@ -45,7 +45,7 @@ from typing import Any, Final
 
 import yaml
 
-from omnimarket.handlers.handler_ledger_claims import claim_lane, live_claims
+from omnimarket.handlers.rules_ledger_claims import claim_lane, live_claims
 from omnimarket.models.model_pr_duplicate_guard import (
     EnumDuplicateEvidence,
     EnumReplacesRefusal,
@@ -221,6 +221,45 @@ def _parse_cause_argument(cause: str, repo: str) -> tuple[str, str] | None:
     head, sep, tail = cause.partition(":")
     pair = (_short(head), canonical(tail)) if sep else (repo, canonical(cause))
     return pair if pair[1] else None
+
+
+def _is_model_file(path: str) -> bool:
+    return "/models/" in path and path.endswith(".py")
+
+
+def _is_model_companion(path: str) -> bool:
+    """A file a model change carries with it: its ticket contract, its tests and its test timings."""
+    return (
+        (path.startswith("contracts/") and path.endswith(".yaml"))
+        or path.startswith("config/test_file_durations.d/")
+        or (path.startswith("tests/") and path.endswith(".py"))
+    )
+
+
+def _model_only(touch: ModelPrTouch | None) -> bool:
+    """True when the change adds model files, with at most their contract, tests and timings: a shared type promoted on its own."""
+    return (
+        touch is not None
+        and any(_is_model_file(f.path) for f in touch.files)
+        and all(
+            f.added and (_is_model_file(f.path) or _is_model_companion(f.path))
+            for f in touch.files
+        )
+    )
+
+
+def _byte_identical_added(new: ModelPrTouch, other: ModelPrTouch) -> set[str]:
+    """Paths both diffs add with the same content (equal, non-empty digests of the added lines)."""
+    theirs = {f.path: f for f in other.files}
+    return {
+        f.path
+        for f in new.files
+        if f.added
+        and f.digest
+        and (m := theirs.get(f.path)) is not None
+        and m.added
+        and m.digest == f.digest
+    }
 
 
 def _pr_ref(repo: str, number: int) -> str:
@@ -540,6 +579,19 @@ class HandlerPrDuplicateGuard:
                     request.touch, pr.touch, rules, repo, replaced, ref
                 )
                 set_aside.extend(aside)
+                promoted: list[str] = []
+                if _model_only(request.touch):
+                    same = _byte_identical_added(request.touch, pr.touch)
+                    promoted = sorted(p for p in same if f"{p} (both add it)" in lines)
+                    lines = [
+                        entry
+                        for entry in lines
+                        if entry.removesuffix(" (both add it)") not in promoted
+                    ]
+                    if promoted:
+                        notes.append(
+                            f"{ref} also adds {', '.join(promoted)}, byte-identical: a model-only change lands the shared type ahead of it"
+                        )
                 if aside:
                     notes.append(
                         f"{ref} also changes {_hits([a.place for a in aside])}: set aside, {aside[0].why}"
@@ -577,7 +629,7 @@ class HandlerPrDuplicateGuard:
                             ),
                         )
                     )
-                elif shared and not lines and not aside:
+                elif shared and not lines and not aside and not promoted:
                     notes.append(
                         f"{ref} also changes {', '.join(shared)}, on other lines and under an unrelated title: not the same fix"
                     )

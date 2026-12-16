@@ -49,6 +49,9 @@ descriptor:
   timeout_ms: 60000
 runtime_dispatch:
   external_trigger: "The host process (python -m omnimarket.nodes.node_host_introspection_announce_effect serve) runs HostAnnouncer on the overlay's cadence."
+  on_demand:
+    command: python -m omnimarket.nodes.node_host_introspection_announce_effect serve
+    owner: OmniNode Platform Team
 announce:
   announced_topic: "onex.evt.omnimarket.host-introspection-announced.v1"
   failed_topic: "onex.evt.omnimarket.host-introspection-failed.v1"

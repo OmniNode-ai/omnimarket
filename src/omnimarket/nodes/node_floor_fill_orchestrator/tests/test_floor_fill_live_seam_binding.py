@@ -120,7 +120,10 @@ def _write_pool(
     snapshot = ModelLaneHostPoolSnapshot(
         readings=tuple(
             ModelLaneHostPoolReading(
-                name=host, lane_slots=count, lane_admission_refusal=refusal
+                name=host,
+                lane_slots=count,
+                lane_admission_refusal=refusal,
+                engines=("claude_sonnet",),
             )
             for host, count in slots.items()
         )

@@ -23,7 +23,10 @@ from typing import Any
 
 import pytest
 
-from omnimarket.models.model_gateway_node_skew import GatewayReadError
+from omnimarket.models.model_gateway_node_skew import (
+    GatewayNotFoundError,
+    GatewayReadError,
+)
 from omnimarket.models.model_github_gateway_io import ModelJobLogTailResult
 from omnimarket.nodes.node_job_log_filler_effect import (
     runtime_job_log_filler_tick as tick,
@@ -31,7 +34,6 @@ from omnimarket.nodes.node_job_log_filler_effect import (
 from omnimarket.nodes.node_job_log_filler_effect.handlers import adapter_job_log_readers
 from omnimarket.nodes.node_job_log_filler_effect.handlers.adapter_job_log_readers import (
     BusJobLogReader,
-    is_log_not_found,
 )
 from omnimarket.nodes.node_job_log_filler_effect.handlers.handler_job_log_filler import (
     HandlerJobLogFiller,
@@ -190,10 +192,12 @@ def test_the_adapter_maps_a_gateway_404_to_the_not_found_error(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     text = f"gateway job_log_tail failed: {GONE_MESSAGE}"
-    assert is_log_not_found(text) is True
-    assert is_log_not_found("job log not cached: HTTP 500") is False
 
     def gone(*_: object, **__: object) -> object:
+        raise GatewayNotFoundError(text, http_status=404)
+
+    def prose_only(*_: object, **__: object) -> object:
+        # The status words in a plain failure are prose; only the typed field maps.
         raise GatewayReadError(text)
 
     def broken(*_: object, **__: object) -> object:
@@ -203,8 +207,13 @@ def test_the_adapter_maps_a_gateway_404_to_the_not_found_error(
 
     reader = BusJobLogReader(lane="dev", timeout_seconds=1.0, tail_bytes=10)
     monkeypatch.setattr(adapter_job_log_readers, "read_over_bus", gone)
-    with pytest.raises(JobLogNotFoundError):
+    with pytest.raises(JobLogNotFoundError) as typed:
         reader.read("OmniNode-ai/omnimarket", 1, cache_only=False)
+    assert typed.value.http_status == 404
+    monkeypatch.setattr(adapter_job_log_readers, "read_over_bus", prose_only)
+    with pytest.raises(GatewayReadError) as prose:
+        reader.read("OmniNode-ai/omnimarket", 1, cache_only=False)
+    assert not isinstance(prose.value, JobLogNotFoundError)
     monkeypatch.setattr(adapter_job_log_readers, "read_over_bus", broken)
     with pytest.raises(GatewayReadError) as raised:
         reader.read("OmniNode-ai/omnimarket", 1, cache_only=False)
@@ -244,3 +253,33 @@ def test_a_second_tick_reads_the_memo_the_first_tick_wrote(tmp_path: Path) -> No
     evidence = json.loads((tmp_path / "state" / tick.EVIDENCE_FILE).read_text())
     assert evidence["held_not_found"] == 1
     assert first_reader.fills == [GONE_JOB]
+
+
+def test_the_in_process_reader_maps_the_typed_not_found_result(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The gateway's typed ``not_found`` result is the signal; no failure text is read."""
+    from omnimarket.github_landing.model_github_http_exchange import (
+        ModelGithubBytesResponse,
+    )
+    from omnimarket.nodes.node_job_log_filler_effect.handlers.adapter_job_log_readers import (
+        InMemoryJobLogReader,
+    )
+
+    class Gone:
+        def send_bytes_window_sync(self, request: object, *, window: object):
+            return ModelGithubBytesResponse(
+                status=404,
+                headers={},
+                content=b"{}",
+                total_bytes=2,
+                over_limit=False,
+                keep="window",
+            )
+
+    reader = InMemoryJobLogReader(
+        tmp_path, ttl_seconds=60, tail_bytes=10, transport_factory=Gone
+    )
+    with pytest.raises(JobLogNotFoundError) as raised:
+        reader.read("OmniNode-ai/omnimarket", 7, cache_only=False)
+    assert raised.value.http_status == 404

@@ -21,6 +21,7 @@ from pydantic import (
     PrivateAttr,
     StringConstraints,
     field_validator,
+    model_validator,
 )
 
 NonBlank = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
@@ -65,6 +66,32 @@ class ModelLabDiskHygieneOverlay(_ModelOverlayDocument):
     """``node_lab_disk_hygiene_effect``: the lane census the sweep reads, relative to the registry root."""
 
     census_path: NonBlank
+
+
+class ModelPrincipalGrantAuditOverlay(_ModelOverlayDocument):
+    """``node_principal_grant_audit_effect``: the audit script, grants file, issuer container and role the machine principal grant audit runs (OMN-21622)"""
+
+    infra_checkout: NonBlank
+    script: NonBlank
+    grants_file: NonBlank
+    issuer_container: NonBlank
+    overlay_source: NonBlank
+    ledger_file: NonBlank
+    role: NonBlank
+    timeout_seconds: Annotated[int, Field(gt=0, strict=True)]
+
+    @model_validator(mode="before")
+    @classmethod
+    def _accept_legacy_mount_target_key(cls, data: object) -> object:
+        """A document that still names ``overlay_mount_target`` carries the same value under ``overlay_source``."""
+        if (
+            isinstance(data, dict)
+            and "overlay_mount_target" in data
+            and "overlay_source" not in data
+        ):
+            data = dict(data)
+            data["overlay_source"] = data.pop("overlay_mount_target")
+        return data
 
 
 class ModelSharedCatalogLine(_ModelOverlayDocument):
@@ -156,6 +183,7 @@ __all__ = [
     "ModelIntegrationSweepOverlay",
     "ModelLabDiskHygieneOverlay",
     "ModelLabSliPackOverlay",
+    "ModelPrincipalGrantAuditOverlay",
     "ModelPytestHostGuardOverlay",
     "ModelRouteCheckOverlay",
     "ModelRuntimeHostOverlay",

@@ -131,6 +131,7 @@ _OPEN_PRS: list[dict[str, Any]] = [
         "isDraft": False,
         "mergeStateStatus": "CLEAN",
         "reviewDecision": "APPROVED",
+        "headRefName": "first-branch",
     },
     {
         "number": 11,
@@ -138,6 +139,7 @@ _OPEN_PRS: list[dict[str, Any]] = [
         "isDraft": True,
         "mergeStateStatus": "DRAFT",
         "reviewDecision": None,
+        "headRefName": "second-branch",
     },
 ]
 
@@ -156,7 +158,7 @@ class _StubTransport:
         self._branch_protection = branch_protection
         self._pr_detail = pr_detail if pr_detail is not None else _PR_DETAIL
 
-    def fetch_open_prs(self, repo: str) -> list[dict[str, Any]]:
+    def fetch_open_pr_summaries(self, repo: str) -> list[dict[str, Any]]:
         return self._open_prs
 
     def fetch_branch_protection(self, repo: str) -> int | None:
@@ -575,6 +577,7 @@ def test_open_pr_count_must_match_prs_length() -> None:
                     title="one",
                     is_draft=False,
                     merge_state_status="CLEAN",
+                    head_ref="one-branch",
                 )
             ],
         )

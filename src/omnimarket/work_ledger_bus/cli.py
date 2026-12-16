@@ -1,17 +1,12 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""``onex work-ledger``: serve on the ledger host, send rows (OMN-20275), or request a PR handoff (OMN-20636)."""
+"""``onex work-ledger``: serve on a ledger host, send rows (OMN-20275), or request a PR handoff (OMN-20636)."""
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
-import fcntl
 import json
-import logging
-import re
-import shlex
-import signal
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
@@ -40,13 +35,8 @@ from omnimarket.handlers.bus_binding.select import (
     positional_opener,
     replay_outbox,
 )
-from omnimarket.handlers.work_ledger_consume.consume_watch import (
-    ConsumeWatch,
-    load_consume_watch_policy,
-    readiness_probe,
-)
-from omnimarket.handlers.work_ledger_consume.writer_overlay_watch import (
-    follow_overlay_writers,
+from omnimarket.handlers.work_ledger_consume.writer_principal_option import (
+    split_writer_principals as _writer_principals,
 )
 from omnimarket.lab_work.bus import _bytes, _subscribe
 from omnimarket.lab_work.cli import _with_bus_options
@@ -57,22 +47,16 @@ from omnimarket.models.pr_handoff import (
     ModelPrHandoffHandedOff,
     ModelPrHandoffRequested,
 )
-from omnimarket.nodes.node_operator_capture_effect.handlers.capture_ledger_host import (
-    ledger_host_capture,
-)
 from omnimarket.nodes.node_work_ledger_append_effect import (
     EnumWorkLedgerAppendStatus,
     ModelWorkLedgerAppendRequest,
 )
-from omnimarket.nodes.node_work_ledger_append_effect.local_serve import (
-    local_serve_handler,
+from omnimarket.nodes.node_work_ledger_append_effect.adapters.ledger_export import (
+    export_command,
 )
-from omnimarket.nodes.node_work_ledger_append_effect.protocols import (
-    LocalLedgerAppendCommand,
-)
+from omnimarket.nodes.node_work_ledger_append_effect.serve_ledger import serve_ledger
 from omnimarket.work_ledger_bus.bus import (
     WorkLedgerAppendCaller,
-    WorkLedgerAppendHost,
     load_work_ledger_append_topics,
 )
 
@@ -84,24 +68,28 @@ def work_ledger_group(ctx: click.Context) -> None:
     ctx.ensure_object(dict)
 
 
-def _writer_principals(
-    ctx: click.Context, param: click.Parameter, values: tuple[str, ...]
-) -> tuple[str, ...]:
-    return tuple(
-        name for value in values for name in re.split(r"[,\s]+", value) if name
-    )
+work_ledger_group.add_command(export_command)
 
 
 @work_ledger_group.command("serve")
 @_with_bus_options
 @click.option("--host-name", required=True)
 @click.option(
-    "--ledger", required=True, type=click.Path(dir_okay=False, path_type=Path)
+    "--ledger",
+    type=click.Path(dir_okay=False, path_type=Path),
+    help="The ledger file of a serve that still has one.",
 )
 @click.option(
     "--append-command",
-    required=True,
     help="Shell-quoted argv prefix, including the ledger path.",
+)
+@click.option(
+    "--database-only",
+    is_flag=True,
+    help=(
+        "Serve the ledger from the database alone, with no ledger file. More than one host may serve this way: "
+        "the writers' commands are shared out between them and a host that dies is taken over (OMN-19609)."
+    ),
 )
 @click.option(
     "--writer-principal",
@@ -131,115 +119,30 @@ def serve_command(
     bus_lane: str | None,
     kafka_bootstrap: str | None,
     host_name: str,
-    ledger: Path,
-    append_command: str,
+    ledger: Path | None,
+    append_command: str | None,
+    database_only: bool,
     writer_principal: tuple[str, ...],
     operator_principal: str | None,
     operator_capture: bool,
 ) -> None:
-    """Serve commands using the local append command on the ledger host."""
-    try:
-        argv = shlex.split(append_command)
-    except ValueError as exc:
-        raise click.UsageError(f"--append-command: {exc}") from exc
-    if not argv:
-        raise click.UsageError("--append-command must not be empty")
-    if not writer_principal:
-        raise click.UsageError(
-            "serve requires at least one --writer-principal (ONEX_WORK_LEDGER_WRITER_PRINCIPALS)"
-        )
-    topics = load_work_ledger_append_topics()
-    try:
-        for principal in (*writer_principal, *filter(None, [operator_principal])):
-            topics.writer_command_topic(principal)
-    except ValueError as exc:
-        raise click.UsageError(str(exc)) from exc
-    logging.basicConfig(
-        level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s"
-    )
-    # One serve process per ledger file: a second one (or an old one still
-    # finishing after a rebalance) would let two check-then-append steps overlap
-    # (model review, omnibase_internal tla/ledger_bus_append/REVIEW.md).
-    lock_path = ledger.with_name(ledger.name + ".work-ledger-serve.lock")
-    try:
-        lock_file = lock_path.open("a+")
-    except OSError as exc:
-        click.echo(f"serve lock {lock_path}: {exc}", err=True)
-        sys.exit(73)
-    try:
-        fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
-        click.echo(
-            f"another work-ledger serve process holds {lock_path}; refusing to start",
-            err=True,
-        )
-        sys.exit(75)
-    append_runner = LocalLedgerAppendCommand(argv)
-    handler = local_serve_handler(
-        append_runner, ledger, host_name, writer_principal, operator_principal
-    )
-
-    async def main() -> None:
-        stop = asyncio.Event()
-        loop = asyncio.get_running_loop()
-        for sig in (signal.SIGINT, signal.SIGTERM):
-            with contextlib.suppress(NotImplementedError):
-                loop.add_signal_handler(sig, stop.set)
-        async with open_lab_run_bus(
+    """Serve append commands: on the database alone, or with a ledger file and its local append command."""
+    serve_ledger(
+        open_bus=lambda: open_lab_run_bus(
             bus=bus,
             lane=bus_lane,
             kafka_bootstrap=kafka_bootstrap,
             omni_home=omnibase_path,
-        ) as opened:
-            host = WorkLedgerAppendHost(
-                opened,
-                handler,
-                writer_principals=writer_principal,
-                operator_principal=operator_principal,
-            )
-
-            # OMN-21622: the overlay's machine rows are writers too, followed while serving,
-            # so a newly declared machine never needs this unit rendered again.
-            writers = await follow_overlay_writers(host, handler, writer_principal)
-            await host.start()
-            # OMN-20275: retake the subscriptions when the broker drops the group; degraded and alarmed.
-            watch = ConsumeWatch(
-                host,
-                readiness_probe(opened, lambda: host.serving_topics),
-                load_consume_watch_policy(),
-                host_name=host_name,
-                state_dir=default_state_dir(),
-            )
-            watch.start()
-            # OMN-20905 (RULING 2026-10-10T22:40:43Z): the operator capture runs beside the
-            # append host, off the same bus, through the same append runner.
-            capture = (
-                ledger_host_capture(
-                    opened,
-                    ledger=ledger,
-                    append_runner=append_runner,
-                    append_handler=handler,
-                    bus_lane=bus_lane,
-                )
-                if operator_capture
-                else None
-            )
-            if capture is not None:
-                await capture.start()
-            try:
-                await stop.wait()
-            finally:
-                await writers.stop()
-                await watch.stop()
-                if capture is not None:
-                    await capture.stop()
-                await host.stop()
-
-    try:
-        asyncio.run(main())
-    except LabRunBusError as exc:
-        click.echo(f"bus: {exc}", err=True)
-        sys.exit(69)
+        ),
+        bus_lane=bus_lane,
+        host_name=host_name,
+        ledger=ledger,
+        append_command=append_command,
+        database_only=database_only,
+        writer_principal=writer_principal,
+        operator_principal=operator_principal,
+        operator_capture=operator_capture,
+    )
 
 
 @work_ledger_group.command("append")

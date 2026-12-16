@@ -71,11 +71,19 @@ steps:
     node: node_fixer_dispatcher
     command_topic: onex.cmd.omnimarket.fixer-dispatch-start.v1
     role: routes a red, conflicted or behind pull request to its fixer
+  - id: escalation_plan
+    node: node_pr_landing_escalation_plan_compute
+    command_topic: onex.cmd.omnimarket.pr-landing-escalation-plan-requested.v1
+    role: replaces the controller's escalation step (escalation_plan, escalation_slot, escalation_actions, superseded_close, release_misparked_causes); plans the conflict, triage and decide worker or the superseded close for each head whose worker budget is spent, and records the delivery rows; the worker start is the spawn node's and the close operation is the close node's
   - id: write
     node: node_pr_landing_github_effect
     command_topic: onex.cmd.omnimarket.pr-landing-github-requested.v1
     role: the only GitHub write (merge pinned to the head, rerun, update-branch, arm, disarm)
     writer: GithubEffectTickWriter of node_pr_landing_tick_orchestrator (merge is arm or enqueue at the head; other action kinds are refused as not a GitHub write; an action outside the cutover repository is refused; the PR node id and the head's failed run ids are read from the tick facts, pr_node_id and failed_run_ids of each PR, which the snapshot step fills)
+  - id: class_writes
+    node: node_pr_landing_github_effect
+    command_topic: onex.cmd.omnimarket.pr-landing-github-requested.v1
+    role: replaces the script's post-decision writes (OMN-27675; the script's close_superseded, superseded_close, class_actions, escalation_actions and companion_close writes) - close with its comment, comment, retarget, and the re-run of a cancelled job, of the summary job alone and of a named check-run copy; the class plan's deferred actions and the effect's results fold to the script's decision-log kind and outcome through handlers/ghops_rows.py; observed beside the script, no cutover
   - id: superseded_sweep
     node: node_superseded_run_cancel_effect
     command_topic: onex.cmd.omnimarket.superseded-run-sweep-requested.v1
@@ -102,9 +110,6 @@ to_build:
   - id: worker_lease
     node: node_pr_landing_worker_lease_effect
     what: spawn, probe, kill and revoke detached fix workers under leases keyed repo#pr
-  - id: escalation_plan
-    node: node_pr_landing_escalation_plan_compute
-    what: the escalation and park plan and its delivery
   - id: heal
     node: node_pr_landing_heal_effect
     what: window, merge-conflict and change-control re-drives over node_rebase_effect and node_ticket_contract_merge_compute

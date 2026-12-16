@@ -3,6 +3,13 @@ ticket_id: OMN-24494
 title: The ticket-closing run reports the largest real reason it closed nothing
 summary: The zero-flip reading of node_dod_closeout_sweep_compute counts each unmet criterion's reason text, and the one verify line every ticket shares outvotes unique prose, so the run reports criteria drift as its top reason though it is the smallest of the three largest classes in the three latest runs. The reasons are now counted by class (reason_class in closer_completion_rules), so top_deferral_reason and the held reason counts name the largest class. No ticket decision changes.
 is_seam_ticket: false
+context:
+  ac_binding_provenance:
+    dod-omn24494-ac1-accepted-20261205t1345z:
+      - label: AC1
+        criterion_hash: 4d4aafecaff34ee166ccd24a492ef9831cf44b582ae09159d7bff763e0ad49f1
+        proposed_by: lane=dod-closeout-bind-2026-12-05T1345Z-c2
+        accepted_by: lane=dod-closeout-accept-2026-12-05T1345Z-c2
 interface_change: false
 interfaces_touched: []
 requirements:
@@ -58,4 +65,13 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/test_closeout_completion.py -q -p no:randomly --no-cov -k "held_reason_counts_are_by_class"
+    cwd: .
+- id: dod-omn24494-ac1-accepted-20261205t1345z
+  description: 'AC1 binding (accepted 2026-12-05T1345Z, proposed by lane=dod-closeout-bind-2026-12-05T1345Z-c2, accepted by lane=dod-closeout-accept-2026-12-05T1345Z-c2). The top deferral reason is the largest class, not the drift line every ticket shares, and the held counts are keyed by class. Re-run at origin/dev 9bdcd48815: 2 passed; against the product code at the parent of 5d1f039ceb the tests do not collect.'
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/test_closeout_completion.py::test_the_top_reason_is_the_largest_class_not_the_one_line_every_ticket_shares tests/test_closeout_completion.py::test_held_reason_counts_are_by_class -q --no-cov
     cwd: .

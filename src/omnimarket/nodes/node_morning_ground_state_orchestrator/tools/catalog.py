@@ -292,6 +292,31 @@ def kb_artifact_status(ctx: ModelMorningToolContext, params: BaseModel) -> Resul
 # --- knowledge-base worktree, scrub and commit -------------------------------------------
 
 
+def _landed_on(repo: Path, ref: str, base: str) -> bool:
+    """True when ``ref`` is an ancestor of ``base`` or its work landed on ``base`` by squash.
+
+    A squash merge leaves the branch's commits out of ``base``'s history, so the ancestor test
+    reads a landed branch as unmerged. The branch counts as landed when every path it changed since
+    its merge-base with ``base`` is identical at ``base``; any path that differs keeps it unmerged
+    (OMN-18071)."""
+    if _git(repo, "merge-base", "--is-ancestor", ref, base)["exit"] == 0:
+        return True
+    fork = _git_out(repo, "merge-base", ref, base)
+    if not fork:
+        return False
+    changed = _git_out(repo, "diff", "--name-only", "-z", fork, ref)
+    if changed is None:
+        return False
+    paths = [path for path in changed.split("\0") if path]
+    for start in range(0, len(paths), 200):
+        differing = _git_out(
+            repo, "diff", "--name-only", ref, base, "--", *paths[start : start + 200]
+        )
+        if differing is None or differing:
+            return False
+    return True
+
+
 def kb_worktree_prepare(ctx: ModelMorningToolContext, _: BaseModel) -> Result:
     """WORKTREE SETUP (OMN-18071), as one deterministic operation."""
     clone, kb, branch = ctx.kb_clone, ctx.kb_worktree, ctx.kb_branch
@@ -322,7 +347,11 @@ def kb_worktree_prepare(ctx: ModelMorningToolContext, _: BaseModel) -> Result:
             clone, "rev-parse", "--path-format=absolute", "--git-common-dir"
         )
         top = _git_out(kb, "rev-parse", "--show-toplevel")
-        if not ((kb / ".git").is_file() and top == str(kb) and common == clone_common):
+        if not (
+            (kb / ".git").is_file()
+            and Path(top or "/").resolve() == kb.resolve()
+            and common == clone_common
+        ):
             raise MorningToolRefusalError(
                 "BLOCKED: existing path is not this clone's linked worktree"
             )
@@ -334,17 +363,14 @@ def kb_worktree_prepare(ctx: ModelMorningToolContext, _: BaseModel) -> Result:
         current = _git_out(kb, "branch", "--show-current")
         action = "reused"
         if current != branch:
-            if _git(kb, "merge-base", "--is-ancestor", "HEAD", base)["exit"] != 0:
+            if not _landed_on(kb, "HEAD", base):
                 raise MorningToolRefusalError(
                     "BLOCKED: prior branch has unmerged work; preserve it"
                 )
             target_exists = _git(
                 kb, "show-ref", "--verify", "--quiet", f"refs/heads/{branch}"
             )
-            if (
-                target_exists["exit"] == 0
-                and _git(kb, "merge-base", "--is-ancestor", branch, base)["exit"] != 0
-            ):
+            if target_exists["exit"] == 0 and not _landed_on(kb, branch, base):
                 raise MorningToolRefusalError(
                     "BLOCKED: target branch has unmerged work"
                 )

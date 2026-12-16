@@ -37,6 +37,7 @@ never touched the Linear API. This is fixed two ways:
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import os
 import re
@@ -46,6 +47,7 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Protocol, cast, runtime_checkable
+from uuid import UUID
 
 import yaml
 from omnibase_infra.adapters.project_tracker.linear_graphql_project_tracker_adapter import (
@@ -69,6 +71,7 @@ from omnimarket.handlers.ticket_guard_locator import (
     TicketGuardUnavailableError,
     locate_ticket_guard,
 )
+from omnimarket.handlers.ticket_write_admission import admitted_assignees
 from omnimarket.inference.secret_store_resolver import resolve_api_key_loop_safe
 from omnimarket.models.model_ticket_io import (
     EnumTicketOperation,
@@ -79,6 +82,15 @@ from omnimarket.models.secret_store.model_secret_resolution_error import (
     SecretResolutionError,
 )
 from omnimarket.nodes.contract_topics import contract_secret_ref
+from omnimarket.nodes.node_create_ticket.handlers.core_ticket_criteria import (
+    insert_criterion,
+)
+from omnimarket.nodes.node_create_ticket.handlers.core_ticket_draft import (
+    DraftIssueCreateRefusedError,
+    DraftTicketCreate,
+    ModelLinearDraftIssue,
+    ProtocolLinearDraftTicketGateway,
+)
 from omnimarket.nodes.node_create_ticket.handlers.handler_ticket_project import (
     HandlerTicketProject,
     LinearTicketProjectGateway,
@@ -184,6 +196,23 @@ mutation CreateIssue($teamId: String!, $title: String!, $description: String!, $
   }) {
     issue { identifier url }
   }
+}
+"""
+
+_DRAFT_ISSUE_FIELDS = "id identifier url title description createdAt updatedAt"
+_DRAFT_CREATE_MUTATION = f"""
+mutation CreateDraftIssue($input: IssueCreateInput!) {{
+  issueCreate(input: $input) {{ success issue {{ {_DRAFT_ISSUE_FIELDS} }} }}
+}}
+"""
+_DRAFT_READ_QUERY = f"""
+query ReadDraftIssue($id: String!) {{
+  issue(id: $id) {{ {_DRAFT_ISSUE_FIELDS} }}
+}}
+"""
+_DRAFT_WRITE_MUTATION = """
+mutation WriteDraftDescription($id: String!, $description: String!) {
+  issueUpdate(id: $id, input: { description: $description }) { success }
 }
 """
 
@@ -404,6 +433,22 @@ class TicketStateResolverProtocol(Protocol):
     def resolve_state_id(self, ticket_id: str, state: str) -> str: ...
 
 
+def _sha256(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _added_lines(before: str, after: str) -> list[str]:
+    """The lines of ``after`` that ``before`` lacks, in order (an append adds only lines)."""
+    remaining = before.split("\n")
+    added: list[str] = []
+    for line in after.split("\n"):
+        if line in remaining:
+            remaining.remove(line)
+        else:
+            added.append(line)
+    return added
+
+
 def _run_coroutine[T](factory: Callable[[], Awaitable[T]]) -> T:
     """Run a coroutine from this sync handler, whether or not a loop is running."""
 
@@ -469,6 +514,10 @@ class LinearTicketClientProtocol(Protocol):
 # ---------------------------------------------------------------------------
 
 
+class _LinearGraphQLError(RuntimeError):
+    """Linear responded with GraphQL errors."""
+
+
 class LinearTicketHttpGateway:
     """Real Linear GraphQL gateway used by ``HandlerCreateTicket``.
 
@@ -511,8 +560,8 @@ class LinearTicketHttpGateway:
         )
         with urllib.request.urlopen(req, timeout=30) as resp:
             data = json.loads(resp.read())
-        if "errors" in data:
-            raise RuntimeError(f"Linear GraphQL error: {data['errors']}")
+        if data.get("errors"):
+            raise _LinearGraphQLError(f"Linear GraphQL error: {data['errors']}")
         return data
 
     def viewer_id(self) -> str:
@@ -531,6 +580,78 @@ class LinearTicketHttpGateway:
         label_names: Sequence[str] = (),
     ) -> tuple[str, str]:
         """Create a new Linear issue and return ``(identifier, url)``."""
+        variables = self._create_variables(
+            title=title,
+            description=description,
+            team=team,
+            parent=parent,
+            assignee_id=assignee_id,
+            label_names=label_names,
+        )
+        result = self._post(_ISSUE_CREATE_MUTATION, variables)
+        issue = result.get("data", {}).get("issueCreate", {}).get("issue", {})
+        identifier = str(issue.get("identifier", ""))
+        url = str(issue.get("url", ""))
+        if identifier:
+            clear_inherited_project(self.project_gateway(), identifier)
+        return identifier, url
+
+    def create_draft_issue(
+        self,
+        *,
+        issue_id: UUID,
+        title: str,
+        description: str,
+        team: str,
+        parent: str,
+        assignee_id: str | None,
+        label_names: Sequence[str],
+    ) -> ModelLinearDraftIssue:
+        variables = self._create_variables(
+            title=title,
+            description=description,
+            team=team,
+            parent=parent,
+            assignee_id=assignee_id,
+            label_names=label_names,
+        )
+        try:
+            response = self._post(
+                _DRAFT_CREATE_MUTATION,
+                {"input": {**variables, "id": str(issue_id), "projectId": None}},
+            )
+            created = (response.get("data") or {}).get("issueCreate") or {}
+            if response.get("errors") or created.get("success") is not True:
+                raise DraftIssueCreateRefusedError("Linear refused the draft create")
+            return ModelLinearDraftIssue.model_validate(created.get("issue"))
+        except (_LinearGraphQLError, OSError, ValueError) as exc:
+            raise DraftIssueCreateRefusedError(
+                "Linear did not confirm the draft create"
+            ) from exc
+
+    def read_draft_issue(self, issue_id: UUID) -> ModelLinearDraftIssue | None:
+        response = self._post(_DRAFT_READ_QUERY, {"id": str(issue_id)})
+        issue = response["data"]["issue"]
+        return None if issue is None else ModelLinearDraftIssue.model_validate(issue)
+
+    def write_draft_description(self, issue_id: UUID, description: str) -> None:
+        response = self._post(
+            _DRAFT_WRITE_MUTATION, {"id": str(issue_id), "description": description}
+        )
+        updated = (response.get("data") or {}).get("issueUpdate") or {}
+        if response.get("errors") or updated.get("success") is not True:
+            raise RuntimeError("Linear did not confirm the draft description write")
+
+    def _create_variables(
+        self,
+        *,
+        title: str,
+        description: str,
+        team: str,
+        parent: str | None,
+        assignee_id: str | None,
+        label_names: Sequence[str],
+    ) -> dict[str, object]:
         team_data = self._post(_TEAM_QUERY, {"name": team})
         team_nodes = team_data.get("data", {}).get("teams", {}).get("nodes", [])
         if not team_nodes:
@@ -575,17 +696,7 @@ class LinearTicketHttpGateway:
             if parent_uuid:
                 variables["parentId"] = parent_uuid
 
-        result = self._post(_ISSUE_CREATE_MUTATION, variables)
-        issue = result.get("data", {}).get("issueCreate", {}).get("issue", {})
-        identifier = str(issue.get("identifier", ""))
-        url = str(issue.get("url", ""))
-        if identifier:
-            # Every create is read back by an independent query and cleared when a project is
-            # still set: Linear copies a parent's project onto a sub-issue even beside an explicit
-            # null, and a create may also be filed without a parent. Success is reported only
-            # when the readback shows an explicit null project.
-            clear_inherited_project(self.project_gateway(), identifier)
-        return identifier, url
+        return variables
 
     def project_gateway(self) -> LinearTicketProjectGateway:
         """The project gateway over this client's own GraphQL transport."""
@@ -759,6 +870,8 @@ class HandlerCreateTicket:
             return self._list_open(request)
         if request.operation is EnumTicketOperation.TRANSITION:
             return self._transition(request)
+        if request.operation is EnumTicketOperation.APPEND_CRITERIA:
+            return self._append_criteria(request)
         if request.operation in (
             EnumTicketOperation.CLEAR_PROJECT,
             EnumTicketOperation.REPAIR_PROJECT,
@@ -773,6 +886,45 @@ class HandlerCreateTicket:
         if not request.dry_run:
             self._assert_lane_actor(request.operation.value)
         return self._get_project_handler(request).handle(request)
+
+    def _read_issue(self, ticket_id: str) -> Any:
+        """One read through a client of its own: a client is closed after each call."""
+        tracker = self._get_tracker()
+
+        async def _get() -> Any:
+            try:
+                return await tracker.get_issue(ticket_id)
+            finally:
+                await tracker.close()
+
+        return _run_coroutine(_get)
+
+    @staticmethod
+    def _assignee_refusal(
+        request: ModelCreateTicketRequest, issue: Any
+    ) -> ModelCreateTicketResult | None:
+        """A typed refusal when the ticket is assigned to anyone but the requester."""
+        assignee = str(getattr(issue, "assignee", "") or "").strip()
+        principal = request.requesting_principal.strip()
+        if not assignee or assignee == principal:
+            return None
+        if assignee.casefold() in admitted_assignees():
+            return None
+        return ModelCreateTicketResult(
+            status="refused",
+            operation=request.operation,
+            ticket_id=str(request.ticket_id),
+            team=request.team,
+            ok=False,
+            refusal="assigned_to_other_principal",
+            finding_codes=["assignee_refusal"],
+            description_sha256_before=_sha256(
+                str(getattr(issue, "description", "") or "")
+            ),
+            description_sha256_after=_sha256(
+                str(getattr(issue, "description", "") or "")
+            ),
+        )
 
     def _transition(self, request: ModelCreateTicketRequest) -> ModelCreateTicketResult:
         ticket_id = str(request.ticket_id)
@@ -799,6 +951,11 @@ class HandlerCreateTicket:
                 dry_run=True,
             )
         self._assert_lane_actor("transition")
+        before_issue = self._read_issue(ticket_id)
+        refusal = self._assignee_refusal(request, before_issue)
+        if refusal is not None:
+            return refusal
+        digest = _sha256(str(getattr(before_issue, "description", "") or ""))
         state_id = self._get_state_resolver().resolve_state_id(ticket_id, state)
         tracker = self._get_tracker()
 
@@ -823,7 +980,74 @@ class HandlerCreateTicket:
             team=request.team,
             ticket_status=new_state,
             guard_path=decision.guard_path,
+            description_sha256_before=digest,
+            description_sha256_after=digest,
         )
+
+    def _append_criteria(
+        self, request: ModelCreateTicketRequest
+    ) -> ModelCreateTicketResult:
+        """Append one labelled criterion line under the criteria section (OMN-26918).
+
+        Idempotent when label and line are present; refuses a label that exists
+        with different text; no existing line is rewritten.
+        """
+        ticket_id = str(request.ticket_id)
+        line = request.criterion_line
+        issue = self._read_issue(ticket_id)
+        current = str(issue.description or "")
+        before = _sha256(current)
+        status, updated = insert_criterion(current, request.criterion_label, line)
+
+        def result(
+            outcome: str,
+            codes: list[str] | None = None,
+            after: str | None = None,
+            added: list[str] | None = None,
+        ) -> ModelCreateTicketResult:
+            return ModelCreateTicketResult(
+                status=outcome,
+                operation=EnumTicketOperation.APPEND_CRITERIA,
+                ticket_id=ticket_id,
+                team=request.team,
+                finding_codes=codes or [],
+                ok=outcome != "error",
+                description_sha256_before=before,
+                description_sha256_after=before if after is None else _sha256(after),
+                lines_added=added or [],
+                dry_run=request.dry_run,
+            )
+
+        if status == "conflict":
+            return result("error", ["criterion_label_conflict"])
+        refusal = self._assignee_refusal(request, issue)
+        if refusal is not None:
+            return refusal
+        if status == "unchanged":
+            return result("criteria_unchanged")
+        added = _added_lines(current, updated)
+        if request.dry_run:
+            return result("dry_run", after=updated, added=added)
+        self._assert_lane_actor("append_criteria")
+        # The read helper closed its tracker; the write opens its own (OMN-27662).
+        write_tracker = self._get_tracker()
+
+        async def _write() -> Any:
+            try:
+                return await write_tracker.update_issue(
+                    ticket_id, {"description": updated}
+                )
+            finally:
+                await write_tracker.close()
+
+        written_issue = _run_coroutine(_write)
+        written = str(getattr(written_issue, "description", "") or "")
+        if line not in written.split("\n"):
+            raise RuntimeError(
+                f"node_create_ticket: Linear's readback of {ticket_id} lacks the "
+                "appended criterion; refusing to report status='criteria_appended'."
+            )
+        return result("criteria_appended", after=written, added=added)
 
     def _read(self, request: ModelCreateTicketRequest) -> ModelCreateTicketResult:
         ticket_id = str(request.ticket_id)
@@ -846,6 +1070,8 @@ class HandlerCreateTicket:
             ticket_status=str(issue.state),
             assignee=str(getattr(issue, "assignee", "") or ""),
             description_body=str(issue.description or ""),
+            description_sha256_before=_sha256(str(issue.description or "")),
+            description_sha256_after=_sha256(str(issue.description or "")),
         )
 
     def _list_open(self, request: ModelCreateTicketRequest) -> ModelCreateTicketResult:
@@ -926,8 +1152,8 @@ class HandlerCreateTicket:
                 {"ONEX_LANE": self._lane_id} if self._lane_id is not None else None,
             )
 
-        # The ticket-creation guard (OMN-17942) judges the exact payload this
-        # node files: Backlog, no project, the caller's description unchanged.
+        # The guard judges the final body: the original free text or the
+        # rendered draft contract. Drafts also get a preview check before create.
         # Every item this node opens is lane-created (OMN-17942): it carries the
         # lane-intake label and a first-line stamp naming its lane, and the guard
         # refuses a create with no lane identity, label or stamp. No count refuses it.
@@ -938,30 +1164,48 @@ class HandlerCreateTicket:
             if lane
             else request.description
         )
-        if self._require_description_stamp and description != request.description:
+        if (
+            self._require_description_stamp
+            and description != request.description
+            and (request.draft is None or request.description)
+        ):
             raise TicketGuardRefusedError(
                 "bus create requires the caller first-line lane stamp; description is never rewritten",
                 ["lane_stamp_missing"],
             )
+        draft_create = (
+            DraftTicketCreate(request, description)
+            if request.draft is not None
+            else None
+        )
+        preview = draft_create.preview() if draft_create is not None else None
+        guarded_body = preview.description_body if preview is not None else description
+        parent = draft_create.parent if draft_create is not None else request.parent
         tool_input: dict[str, object] = {
             "team": request.team,
-            "title": request.title,
-            "description": description,
+            "title": preview.title if preview is not None else request.title,
+            "description": guarded_body,
             "state": "Backlog",
             "labels": [intake.label],
         }
-        if request.parent:
-            tool_input["parentId"] = request.parent
+        if parent:
+            tool_input["parentId"] = parent
         if request.project.strip():
             # Judged by the guard, which refuses it with its own project_set finding.
             tool_input["project"] = request.project
-        decision = self._get_guard(lane).check(tool_input)
-        if not decision.admitted:
-            raise TicketGuardRefusedError(
-                "node_create_ticket: the ticket-creation guard refused this create "
-                f"({decision.guard_path}):\n{decision.reason}",
-                decision.finding_codes,
-            )
+        guard = self._get_guard(lane)
+
+        def guard_description(body: str) -> str:
+            decision = guard.check({**tool_input, "description": body})
+            if not decision.admitted:
+                raise TicketGuardRefusedError(
+                    "node_create_ticket: the ticket-creation guard refused this create "
+                    f"({decision.guard_path}):\n{decision.reason}",
+                    decision.finding_codes,
+                )
+            return decision.guard_path
+
+        guard_path = guard_description(guarded_body)
         if request.project.strip():
             # A guard that admits a project is not this node's guard (OMN-17427): never file it.
             raise TicketGuardRefusedError(
@@ -972,17 +1216,17 @@ class HandlerCreateTicket:
             )
 
         if request.dry_run:
+            if preview is not None:
+                return preview.model_copy(update={"guard_path": guard_path})
             return ModelCreateTicketResult(
                 status="dry_run",
+                route="free_text",
                 title=request.title,
                 team=request.team,
-                guard_path=decision.guard_path,
+                guard_path=guard_path,
                 description_body=description,
                 dry_run=True,
             )
-
-        is_seam, interfaces = _detect_seam(request.title, request.description)
-        contract_completeness = "full" if is_seam else "stub"
 
         assignee_id = (
             _resolve_pillar_owner(
@@ -993,6 +1237,20 @@ class HandlerCreateTicket:
         )
         self._assert_lane_actor("create")
         client = self._get_client()
+        if draft_create is not None:
+            if not isinstance(client, ProtocolLinearDraftTicketGateway):
+                raise RuntimeError(
+                    "the Linear gateway does not support typed draft creation"
+                )
+            return draft_create.create(
+                client,
+                assignee_id=assignee_id,
+                label_names=[intake.label],
+                guard_final=guard_description,
+            )
+
+        is_seam, interfaces = _detect_seam(request.title, request.description)
+        contract_completeness = "full" if is_seam else "stub"
         ticket_id, ticket_url = client.create_ticket(
             title=request.title,
             description=description,
@@ -1014,15 +1272,18 @@ class HandlerCreateTicket:
 
         return ModelCreateTicketResult(
             status="created",
+            route="free_text",
             ticket_id=ticket_id,
             ticket_url=ticket_url,
             title=request.title,
             team=request.team,
-            guard_path=decision.guard_path,
+            guard_path=guard_path,
             is_seam_ticket=is_seam,
             interfaces_touched=interfaces,
             contract_completeness=contract_completeness,
             description_body=description,
+            description_sha256_after=_sha256(description),
+            lines_added=description.split("\n") if description else [],
             dry_run=False,
         )
 

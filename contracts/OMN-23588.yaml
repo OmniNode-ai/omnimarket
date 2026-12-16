@@ -63,3 +63,21 @@ dod_evidence:
   - check_type: command
     check_value: grep -a "^WINDOW " "$OMNI_HOME/.onex_state/reading-writer/reading-writer.out.log" | tail -1 | grep -q "failed=0"
     cwd: .
+- id: dod-omn23588-route-check-tests
+  description: The hourly reading names a mis-wired route and an absent read-command binary, and the host-table-copies probe row carries the drill cell its source requires; the new tests fail at the base (missing module, missing cell). Hosted-runnable precondition of AC4 (two causes of a failed count above 0 named before the run); the running unit stays read by the unbound local check below.
+  source: manual
+  binds_ac:
+  - AC4
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_reading_writer_effect/test_route_check_omn23588.py tests/nodes/node_host_reading_effect/test_host_table_copies_probe.py -q --no-cov -p no:randomly
+    cwd: .
+- id: dod-omn23588-reading-owner-escalation-tests
+  description: A probe with a missing read-command executable names the path and uses the registry root copy when it exists; three red hourly runs on one reason give one MSG to the orchestrator per piece, a fourth none, a drill row and a no-producer piece none. The new tests fail at the base (missing keyword, missing module, no MSG row).
+  source: manual
+  binds_ac:
+  - AC4
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_host_reading_effect/test_durability_read_binary_omn23588.py tests/nodes/node_reading_writer_effect/test_unowned_reading_escalation_omn23588.py -q --no-cov -p no:randomly
+    cwd: .

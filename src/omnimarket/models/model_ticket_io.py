@@ -7,11 +7,16 @@ from __future__ import annotations
 import re
 from datetime import date
 from enum import StrEnum
+from typing import Literal
+from uuid import UUID
 
+from omnibase_core.models.ticket.model_ticket_contract import ModelTicketContract
+from omnibase_core.models.ticket.model_ticket_draft import ModelTicketDraft
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 _TICKET_ID_RE = re.compile(r"^[A-Z][A-Z0-9]*-\d+$")
 _DAY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_CRITERION_LABEL_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,15}$")
 
 
 class EnumTicketOperation(StrEnum):
@@ -24,6 +29,7 @@ class EnumTicketOperation(StrEnum):
     CLEAR_PROJECT = "clear_project"
     REPAIR_PROJECT = "repair_project"
     LIST_OPEN = "list_open"
+    APPEND_CRITERIA = "append_criteria"
 
 
 def _is_utc_day(value: str) -> bool:
@@ -47,12 +53,19 @@ class ModelCreateTicketRequest(BaseModel):
 
     operation: EnumTicketOperation = Field(
         default=EnumTicketOperation.CREATE,
-        description="create (the default), read, comment, transition or list_open.",
+        description="create (the default), read, comment, transition, list_open or append_criteria.",
     )
     title: str = Field(default="", description="Ticket title (create).")
     description: str = Field(
         default="",
-        description="Ticket description (create), sent to Linear unchanged.",
+        description="Free-text body or the first-line lane stamp for a draft.",
+    )
+    draft: ModelTicketDraft | None = None
+    draft_id: UUID | None = Field(
+        default=None, description="Stable draft identity, reused across deliveries."
+    )
+    correlation_id: UUID | None = Field(
+        default=None, description="Transport correlation for this run."
     )
     ticket_id: str | None = Field(
         default=None, description="Ticket identifier, e.g. OMN-1234 (read, comment)."
@@ -96,9 +109,47 @@ class ModelCreateTicketRequest(BaseModel):
         ),
     )
 
+    criterion_label: str = Field(
+        default="",
+        description="Criterion label such as AC3 (append_criteria).",
+    )
+    criterion_line: str = Field(
+        default="",
+        description=(
+            "One criterion line, appended exactly as given, e.g. "
+            "'- [ ] AC3: text -- falsifier: text' (append_criteria)."
+        ),
+    )
+
+    requesting_principal: str = Field(
+        default="",
+        description=(
+            "The principal the write is made for. A write other than a comment to a ticket "
+            "assigned to anyone else is refused; empty names no principal."
+        ),
+    )
+
     @model_validator(mode="after")
     def _fields_for_operation(self) -> ModelCreateTicketRequest:
         op = self.operation
+        if self.draft is not None:
+            if op is not EnumTicketOperation.CREATE or self.draft_id is None:
+                raise ValueError("draft requires operation=create and draft_id")
+            if not self.draft.title.strip():
+                raise ValueError("draft requires a non-blank title")
+            if self.title and self.title != self.draft.title:
+                raise ValueError("title must match the draft title")
+            if self.repo is not None and not self.repo.strip():
+                raise ValueError("draft repository must be non-blank")
+        elif self.draft_id is not None:
+            raise ValueError("draft_id requires a draft")
+        if (self.criterion_label or self.criterion_line) and (
+            op is not EnumTicketOperation.APPEND_CRITERIA
+        ):
+            raise ValueError(
+                "criterion_label and criterion_line are only valid with "
+                "operation=append_criteria"
+            )
         if self.state.strip() and op is not EnumTicketOperation.TRANSITION:
             raise ValueError("state is only valid with operation=transition")
         if op is EnumTicketOperation.REPAIR_PROJECT:
@@ -118,7 +169,7 @@ class ModelCreateTicketRequest(BaseModel):
                 raise ValueError("operation=list_open requires project (a project id)")
             return self
         if op is EnumTicketOperation.CREATE:
-            if not self.title.strip():
+            if self.draft is None and not self.title.strip():
                 raise ValueError("operation=create requires a title")
             return self
         if not self.ticket_id or not _TICKET_ID_RE.match(self.ticket_id):
@@ -130,7 +181,27 @@ class ModelCreateTicketRequest(BaseModel):
             raise ValueError("operation=comment requires a non-empty body")
         if op is EnumTicketOperation.TRANSITION and not self.state.strip():
             raise ValueError("operation=transition requires a non-empty state")
+        if op is EnumTicketOperation.APPEND_CRITERIA:
+            self._check_criterion()
         return self
+
+    def _check_criterion(self) -> None:
+        label = self.criterion_label
+        if not _CRITERION_LABEL_RE.match(label):
+            raise ValueError(
+                "operation=append_criteria requires criterion_label like AC3, "
+                f"got {label!r}"
+            )
+        line = self.criterion_line
+        if (
+            "\n" in line
+            or "\r" in line
+            or not re.match(rf"^- \[[ xX]\] {re.escape(label)}: \S", line)
+        ):
+            raise ValueError(
+                "operation=append_criteria requires criterion_line as one line "
+                f"starting '- [ ] {label}: ' followed by the criterion text"
+            )
 
 
 class ModelCreateTicketResult(BaseModel):
@@ -140,6 +211,12 @@ class ModelCreateTicketResult(BaseModel):
 
     status: str = Field(default="created")
     operation: EnumTicketOperation = Field(default=EnumTicketOperation.CREATE)
+    route: Literal["draft", "free_text"] | None = None
+    contract: ModelTicketContract | None = None
+    fingerprint: str | None = None
+    updated_at: str | None = Field(
+        default=None, description="Linear's updatedAt from draft write readback."
+    )
     ticket_id: str = Field(default="")
     ticket_url: str = Field(default="")
     title: str = Field(default="")
@@ -162,7 +239,26 @@ class ModelCreateTicketResult(BaseModel):
     )
     description_body: str = Field(
         default="",
-        description="The description sent to Linear (create) or read from it (read).",
+        description=(
+            "The description sent to Linear (create) or read from it (read). Empty for "
+            "every other operation: they answer with the two hashes and the lines added."
+        ),
+    )
+    ok: bool = Field(
+        default=True,
+        description="False when the operation was refused; refusal then names why.",
+    )
+    refusal: str = Field(
+        default="", description="The typed refusal reason, empty when ok."
+    )
+    description_sha256_before: str = Field(
+        default="", description="SHA-256 of the description before the operation."
+    )
+    description_sha256_after: str = Field(
+        default="", description="SHA-256 of the description after the operation."
+    )
+    lines_added: list[str] = Field(
+        default_factory=list, description="The description lines the operation added."
     )
     dry_run: bool = Field(default=False)
     project_cleared: bool = Field(

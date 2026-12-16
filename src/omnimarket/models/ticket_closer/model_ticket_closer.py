@@ -83,6 +83,23 @@ class ModelTicketCloserScheduleOverlay(BaseModel):
             "keeps the in-memory defaults."
         ),
     )
+    run_budget_seconds: float | None = Field(
+        default=None,
+        gt=0,
+        description=(
+            "How long one run examines candidates before it defers the rest to the next "
+            "run, kept under the runtime's dispatch deadline; None examines every candidate."
+        ),
+    )
+    workspace_config_root: str | None = Field(
+        default=None,
+        pattern=r"^/[A-Za-z0-9._/-]*$",
+        description=(
+            "The directory holding config/lab/ci_bus_lanes.yaml in the runtime that runs the node. A runtime "
+            "that mounts the declaration but exports no ONEX_WORKSPACE_CONFIG_ROOT cannot resolve the bus "
+            "lane; a root the environment already names wins."
+        ),
+    )
 
 
 class ModelCloserCandidate(BaseModel):
@@ -150,8 +167,29 @@ class ModelTicketCloserResult(BaseModel):
     outcomes: tuple[ModelCloserTicketOutcome, ...]
     # Why the reading was unread when candidates_read is False; empty on a read run.
     unread_reason: str = ""
+    # Candidates left unexamined because the overlay's run budget was spent; the next run reads them again.
+    deferred: int = 0
     # The one-line report of the run, present on every run including a refused or unread one.
     status_line: str = ""
+    # Repositories whose merges the run could not read; it went on with the rest.
+    unread_repositories: tuple[str, ...] = ()
+
+
+_HELD_IDS_PER_CLASS = 10
+
+
+def _held_by(outcomes: Sequence[ModelCloserTicketOutcome]) -> str:
+    """Held tickets grouped by hold reason: `class:count[first ten ticket ids]`, in first-seen order."""
+    groups: dict[str, list[str]] = {}
+    for outcome in outcomes:
+        if outcome.action is not EnumCloserAction.HELD:
+            continue
+        label = "_".join(outcome.reason.split())[:60] or "unspecified"
+        groups.setdefault(label, []).append(outcome.ticket_id)
+    return ",".join(
+        f"{label}:{len(ids)}[{','.join(ids[:_HELD_IDS_PER_CLASS])}]"
+        for label, ids in groups.items()
+    )
 
 
 def closer_status_line(
@@ -159,6 +197,8 @@ def closer_status_line(
     candidates_read: bool,
     outcomes: Sequence[ModelCloserTicketOutcome],
     unread_reason: str,
+    deferred: int = 0,
+    unread_repositories: Sequence[str] = (),
 ) -> str:
     """The one STATUS line one closer run publishes: what it read and how every outcome counts."""
     counts = {
@@ -171,13 +211,21 @@ def closer_status_line(
         )
     }
     unread = unread_reason[:160] if unread_reason else "none"
+    held_by = _held_by(outcomes)
     return (
         "STATUS ticket-closer "
         f"candidates_read={'true' if candidates_read else 'false'} "
         f"examined={len(outcomes)} flipped={counts[EnumCloserAction.FLIPPED_DONE]} "
         f"held={counts[EnumCloserAction.HELD]} "
+        f"{f'held_by={held_by} ' if held_by else ''}"
         f"verify_not_run={counts[EnumCloserAction.VERIFY_NOT_RUN]} "
         f"write_refused={counts[EnumCloserAction.WRITE_REFUSED]} unread={unread}"
+        f"{f' deferred={deferred}' if deferred else ''}"
+        + (
+            f" unread_repositories={','.join(unread_repositories)}"
+            if unread_repositories
+            else ""
+        )
     )
 
 

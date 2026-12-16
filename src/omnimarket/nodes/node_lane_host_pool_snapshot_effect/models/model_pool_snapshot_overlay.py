@@ -115,6 +115,30 @@ class ModelPoolSnapshotOverlay(BaseModel):
         ge=1,
         description="The freshness bound every reader of the snapshot applies.",
     )
+    open_claims_last_good_max_age_seconds: int = Field(
+        default=900,
+        ge=1,
+        description=(
+            "How long the last good open claims stand in for a timed-out open-claims read, counted from when they were read."
+        ),
+    )
+    tick_budget_seconds: float = Field(
+        default=42,
+        gt=0,
+        description=(
+            "How long a pass waits for its far reads, counted from the process start. The unit kills a pass at its run limit (50 s) and a "
+            "kill writes nothing, so this is set under that limit with room to write and publish: a read with no answer by then is named "
+            "slow, and the snapshot is written from the parts read."
+        ),
+    )
+    publish_grace_seconds: float = Field(
+        default=4,
+        gt=0,
+        description=(
+            "How long past the tick budget a bus publish of the pass (the record, the failed event) is waited on: a bus that stalls is "
+            "abandoned, so the pass ends and writes its heartbeat before the unit's run limit kills it."
+        ),
+    )
     cores_per_lane: int = Field(
         ge=1,
         description=(
@@ -133,6 +157,14 @@ class ModelPoolSnapshotOverlay(BaseModel):
         description=(
             "How far back the CLAIM, TERMINAL and RELEASE rows are read: a CLAIM older than this is not a running lane. "
             "The bus read command refuses an answer past its byte bound, so this is also the bound of one read."
+        ),
+    )
+    claim_liveness_max_age_seconds: int = Field(
+        default=2700,
+        gt=0,
+        description=(
+            "Open-claims read only: an open CLAIM counts as a running lane only while its lane wrote a ledger row this recently "
+            "(default 2700, 45 minutes); a lane that died leaves its CLAIM open and must not hold room."
         ),
     )
     record_suffix: str = Field(

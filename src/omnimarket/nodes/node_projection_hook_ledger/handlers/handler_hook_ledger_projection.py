@@ -22,13 +22,14 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from collections.abc import Iterable, Sequence
+import re
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
 import yaml
 from omnibase_infra.nodes.node_bus_forwarder_effect.services.service_gateway_topic_transform import (
-    resolve_physical_topic,
+    resolve_tenant_from_wire_topic,
 )
 
 from omnimarket.nodes.node_projection_hook_ledger.models.model_hook_ledger_event import (
@@ -92,9 +93,14 @@ class HandlerHookLedgerProjection(BaseProjectionRunner):
             contract["event_bus"]["subscribe_topics"]
         )
         scope = contract["config"]["hook_ledger"]["cloud_wire_scope"]
-        self._tenant_slugs: tuple[str, ...] = tuple(scope["tenant_slugs"])
-        self._wire_topics: tuple[str, ...] = tuple(
-            self.resolve_wire_topics(self._tenant_slugs, self._canonical_topics)
+        if scope.get("all_tenants") is not True:
+            raise ValueError(
+                "hook ledger cloud_wire_scope.all_tenants must be true: the "
+                "writer covers every tenant by pattern subscription and a "
+                "per-tenant list is no longer a supported scope (OMN-17427)."
+            )
+        self._wire_topic_pattern: str = self.build_wire_topic_pattern(
+            self._canonical_topics
         )
         self._applied_topics: tuple[str, ...] = tuple(
             contract["event_bus"]["publish_topics"]
@@ -102,44 +108,58 @@ class HandlerHookLedgerProjection(BaseProjectionRunner):
         self._dlq_topics: tuple[str, ...] = tuple(contract["event_bus"]["dlq_topics"])
 
     @staticmethod
-    def resolve_wire_topics(
-        tenant_slugs: Sequence[str] | Iterable[str],
-        canonical_topics: Sequence[str] | Iterable[str],
-    ) -> list[str]:
-        """Resolve contract-declared canonical topics to physical cloud wire topics.
+    def build_wire_topic_pattern(canonical_topics: Sequence[str]) -> str:
+        """Anchored regex over every tenant's wire topic for the canonical classes.
 
-        Routed through ``resolve_physical_topic`` -- THE single runtime topic
-        resolver (OMN-15792) -- rather than formatting the ``tenant-<slug>.``
-        prefix here. A second implementation of that transform is the
-        structural root cause OMN-15792 was filed to remove.
+        OMN-17427. The wire topic is ``tenant-<slug>.<canonical topic>``, one per
+        tenant. The old scope listed slugs in the contract, so each new tenant
+        was a contract change and every tenant not listed (every team but the
+        one canary) had its hook topics never read. A pattern covers every
+        tenant that has such a topic, now or later, and a tenant with no topic
+        costs nothing -- there is no list of topics that might not exist, which
+        was the crash-loop the list form had to avoid.
 
-        Fail-closed on an empty tenant scope: resolving to zero subscriptions
-        would produce a consumer that reports Stable with LAG 0 forever and is
-        indistinguishable from a working writer.
+        The slug part is deliberately loose (it may not contain a dot, so it
+        cannot swallow the canonical topic); the exact slug shape and the
+        reserved-slug refusal stay with ``resolve_tenant_from_wire_topic``,
+        which :meth:`in_wire_scope` applies to every delivered record.
+
+        Fail-closed on an empty class list: a pattern over nothing would match
+        nothing and read as a healthy writer with LAG 0.
         """
-        slugs = list(tenant_slugs)
-        if not slugs:
-            raise ValueError(
-                "hook ledger cloud_wire_scope.tenant_slugs is empty: refusing "
-                "to start a writer that would subscribe to no topics at all."
-            )
         topics = list(canonical_topics)
         if not topics:
             raise ValueError(
                 "hook ledger contract declares no subscribe_topics: refusing "
                 "to start a writer with nothing to consume."
             )
-        return [
-            resolve_physical_topic(topic, tenant_slug=slug)
-            for slug in slugs
-            for topic in topics
-        ]
+        alternatives = "|".join(re.escape(t) for t in topics)
+        return rf"^tenant-[a-z0-9][a-z0-9-]*\.(?:{alternatives})$"
+
+    def in_wire_scope(self, wire_topic: str) -> bool:
+        """True when ``wire_topic`` is a tenant wire topic of a governed class.
+
+        Resolved through ``resolve_tenant_from_wire_topic`` (OMN-15792), the
+        single runtime resolver, never a private parse. A malformed or reserved
+        tenant prefix is out of scope, not an error: the broker may hand this
+        consumer any topic the pattern matched.
+        """
+        try:
+            slug, canonical = resolve_tenant_from_wire_topic(wire_topic)
+        except ValueError:
+            return False
+        return slug is not None and canonical in self._canonical_topics
 
     # -- BaseProjectionRunner surface ----------------------------------------
 
     @property
     def topics(self) -> list[str]:
-        return list(self._wire_topics)
+        """The canonical hook classes; the physical set is :attr:`topic_pattern`."""
+        return list(self._canonical_topics)
+
+    @property
+    def topic_pattern(self) -> str:
+        return self._wire_topic_pattern
 
     @property
     def poison_dlq_topics(self) -> list[str]:
@@ -191,10 +211,10 @@ class HandlerHookLedgerProjection(BaseProjectionRunner):
         ``HookLedgerProjectionError``, which classifies as POISON and is routed
         to the DLQ with the offset committed.
         """
-        if topic not in self._wire_topics:
+        if not self.in_wire_scope(topic):
             logger.warning(
                 "hook ledger received a record on %s, which is not in its "
-                "declared wire topic set -- not projected",
+                "governed tenant wire topic scope -- not projected",
                 topic,
             )
             return False
@@ -262,7 +282,7 @@ class HandlerHookLedgerProjection(BaseProjectionRunner):
         (``project_event``) and this path are the SAME code -- this is a typed
         façade over it, not a second implementation, so the two cannot drift.
         """
-        if request.wire_topic not in self._wire_topics:
+        if not self.in_wire_scope(request.wire_topic):
             return ModelHookLedgerProjectionResult(projected=False, rows_upserted=0)
 
         row = derive_hook_ledger_row(
