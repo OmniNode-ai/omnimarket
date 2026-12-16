@@ -5,6 +5,7 @@ schema_version: "1.0.0"
 ticket_id: OMN-26733
 title: "The omnimarket post-release dev bump lands after each release, so commits that touch src pass the release identity hook"
 summary: The 0.4.331 post-release bump is red on the release CHANGELOG.md the bump left on the tree; the bump script now recognises the file the release squash added, and the file is removed.
+delivers: [AC2]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
