@@ -82,7 +82,7 @@ from omnimarket.cloud.model_cloud_delegation import (
     ModelCloudDelegationReceipt,
     ModelCloudDelegationStatus,
 )
-from omnimarket.cloud.throttle_backoff import (
+from omnimarket.models.throttle_backoff import (
     DEFAULT_RECEIPT_BUDGET_SECONDS,
     next_throttle_pause,
 )
