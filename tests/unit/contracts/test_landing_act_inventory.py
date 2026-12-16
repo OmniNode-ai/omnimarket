@@ -46,6 +46,12 @@ def _rows() -> list[dict[str, object]]:
     return rows
 
 
+def _row_nodes(row: dict[str, object]) -> list[object]:
+    nodes = row["nodes"]
+    assert isinstance(nodes, list)
+    return nodes
+
+
 def _recorded_kinds(row: dict[str, object]) -> list[str]:
     kinds = row.get("recorded_kinds") or [row["kind"]]
     assert isinstance(kinds, list)
@@ -91,15 +97,12 @@ def test_landing_act_inventory_rows_are_well_formed() -> None:
 
 
 def test_landing_act_inventory_nodes_exist() -> None:
-    missing = []
-    for row in _rows():
-        nodes = row["nodes"]
-        assert isinstance(nodes, list), row["kind"]
-        missing.extend(
-            f"{row['kind']}: {node}"
-            for node in nodes
-            if not (NODES / str(node)).is_dir()
-        )
+    missing = [
+        f"{row['kind']}: {node}"
+        for row in _rows()
+        for node in _row_nodes(row)
+        if not (NODES / str(node)).is_dir()
+    ]
     assert missing == []
 
 
@@ -122,6 +125,25 @@ def test_landing_act_inventory_recorded_counts_match_the_ticks() -> None:
     for row in _rows():
         expected = sum(performed.get(k, 0) for k in _recorded_kinds(row))
         assert row["recorded"] == expected, row["kind"]
+
+
+GHOPS_KINDS = (
+    "close_superseded",
+    "cancelled_rerun",
+    "retarget",
+    "stale_rerun",
+    "stale_copy_rerun",
+    "companion_close",
+    "escalation_author_notified",
+)
+
+
+def test_the_post_decision_github_writes_read_ported_with_the_effect_node() -> None:
+    """OMN-27675: each covered row is ported and names the GitHub landing effect that performs it."""
+    rows = {str(r["kind"]): r for r in _rows()}
+    for kind in GHOPS_KINDS:
+        assert rows[kind]["status"] == "ported", kind
+        assert "node_pr_landing_github_effect" in _row_nodes(rows[kind]), kind
 
 
 def test_the_escalation_rows_are_ported_with_the_escalation_plan_node() -> None:

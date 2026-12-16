@@ -52,6 +52,10 @@ handler_routing:
       handler:
         name: HandlerRunnerReadReadyEdgeRoute
         module: omnimarket.nodes.node_merged_change_runner_read_workflow.handlers.handler_runner_read_ready_edge
+    - operation: derive_line
+      handler:
+        name: HandlerDerivedLine
+        module: omnimarket.nodes.node_merged_change_runner_read_workflow.handlers.handler_derived_line
 event_bus:
   subscribe_topics: []
   publish_topics: []
@@ -105,6 +109,7 @@ runner_read:
   steps:
     lines: ["{python}", "-m", "omnimarket.nodes.node_merged_change_runner_read_workflow", "lines"]
     read_line: ["{python}", "-m", "omnimarket.nodes.node_merged_change_reading_effect"]
+    run_record: ["{python}", "-m", "omnimarket.nodes.node_merged_change_reading_effect", "--run-record"]
     publish: ["{python}", "-m", "omnimarket.nodes.node_merged_change_runner_read_workflow", "publish"]
   runners_overlay:
     overlay_id: merged_change_runners
@@ -112,6 +117,16 @@ runner_read:
   publish_module: omnimarket.nodes.node_integration_reading_publish_effect
   publish_timeout_seconds: 120
   home_env: OMNI_HOME
+  # A change with no overlay row reads a line derived from the node contracts its merge touched in the registry clone.
+  derived_lines:
+    repo: omnimarket
+    ref: origin/dev
+    nodes_dir: src/omnimarket/nodes
+    contract_file: contract.yaml
+    tick_topic_mark: runtime-tick
+    hotload_overlay_id: runtime_contract_hotload
+    hotload_file_env: RUNTIME_CONTRACT_HOTLOAD_OVERLAY_PATH
+    hotload_lane: dev
   # The run record of every full read, under the registry home: one JSON line per read.
   run_record_relpath: .onex_state/merged-change-runner-read/runs.jsonl
   origin_template: "node_merged_change_runner_read_workflow:{host}:{run_id}"
@@ -127,6 +142,7 @@ runner_read:
     # The reader's missing step (node_merged_change_reading_compute's requirements) -> the projection's state and gap.
     missing_steps:
       no_declared_runner: {state: not_running, gap_class: needs_reader}
+      needs_trigger: {state: not_running, gap_class: needs_reader}
       not_in_build: {state: not_running, gap_class: runtime_behind}
       node_not_loaded: {state: not_running, gap_class: needs_registration}
       no_trigger_subscription: {state: not_running, gap_class: needs_registration}
