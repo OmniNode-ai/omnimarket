@@ -19,7 +19,6 @@ person steps that register the actor are in OMN-17664.
 
 from __future__ import annotations
 
-import os
 from collections.abc import Mapping
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -31,7 +30,6 @@ from omnimarket.github_app_auth import (
 
 ENV_AUTOMATION_ACTOR_ID = "ONEX_AUTOMATION_ACTOR_ID"
 ENV_OPERATOR_PRINCIPALS = "ONEX_OPERATOR_PRINCIPALS"
-ENV_ADMITTED_ASSIGNEES = "ONEX_TICKET_WRITE_ADMITTED_ASSIGNEES"
 
 
 class LaneWriteIdentityRefusedError(RuntimeError):
@@ -127,15 +125,3 @@ __all__: list[str] = [
     "assert_github_token_is_actor",
     "assert_linear_principal_is_actor",
 ]
-
-
-def admitted_assignees(environ: Mapping[str, str] | None = None) -> frozenset[str]:
-    """Assignee names whose tickets a lane may write, casefolded.
-
-    ``ONEX_TICKET_WRITE_ADMITTED_ASSIGNEES`` is comma separated and read from the
-    environment of the writing process, as ``ONEX_OPERATOR_PRINCIPALS`` is. Empty by
-    default, so a ticket assigned to anyone but the requester stays refused.
-    """
-    source = os.environ if environ is None else environ
-    raw = source.get(ENV_ADMITTED_ASSIGNEES, "")
-    return frozenset(item.strip().casefold() for item in raw.split(",") if item.strip())

@@ -65,13 +65,13 @@ from omnimarket.handlers.handler_lane_intake import (
 )
 from omnimarket.handlers.handler_lane_write_identity import (
     ModelLaneWriteIdentity,
-    admitted_assignees,
     assert_linear_principal_is_actor,
 )
 from omnimarket.handlers.ticket_guard_locator import (
     TicketGuardUnavailableError,
     locate_ticket_guard,
 )
+from omnimarket.handlers.ticket_write_admission import admitted_assignees
 from omnimarket.inference.secret_store_resolver import resolve_api_key_loop_safe
 from omnimarket.models.model_ticket_io import (
     EnumTicketOperation,

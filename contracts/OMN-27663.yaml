@@ -84,3 +84,11 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/nodes/node_create_ticket/test_compact_result.py -k assignee_admitted_set -q -n 0 --no-cov -p no:cacheprovider"
         cwd: "."
+  - id: "dod-omn27663-admitted-set-consumer-path"
+    description: "Binds AC2 through the consumer: append_criteria sent to node_linear_ticket_write_effect with no requesting principal is admitted for an assignee in the admitted set, and refused as assigned_to_other_principal for an assignee outside it or an empty set; a comment stays admitted."
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_linear_ticket_write_effect/test_admitted_assignees_consumer_path.py -q -n 0 --no-cov -p no:cacheprovider"
+        cwd: "."
