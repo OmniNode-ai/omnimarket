@@ -204,6 +204,8 @@ requirements:
     acceptance:
       - id: AC1
         statement: 'AC1: a diff with one unbound command item and one unbound local_done_gate item is refused, a bound local_done_gate item is refused, and one bound test_passes item stays clean -- falsifier: uv run --frozen pytest tests/ci/test_dod_evidence_binds_hosted_omn19998.py -q --no-cov -n 0 -p no:randomly'
+  - id: req-omn19998-held-ask-handoff
+    statement: A tick that held a human ask hands one entry per held comment to the operator and records its completion once, and the closer's bundle check names each schema break in a readable error file.
 evidence_requirements:
   - kind: tests
     description: The apply creates the externally consumed publish topics of a contract, including the tenant key revoke completed topic.
@@ -2020,4 +2022,12 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/unit/nodes/node_overlay_setting_set/test_setting_set_lab_fallback_dns.py tests/nodes/node_host_installer_net_units/test_host_net_units_resolved.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn19998-held-ask-handoff-bundle-check
+    description: A tick that held a human ask hands one entry per held comment to the operator and a later tick or wakeup never writes or pushes it twice; a failed push stays pending until marked; a second record of one fire appends its completion line once. The closer's check-bundle command names each schema break of the bundle in a readable error file and exits 2. The tests fail to collect at the merge base, where the handoff handler and the bundle check do not exist. This scoped proof does not assert the controller criteria.
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_hourly_tick_effect/test_hourly_tick.py tests/nodes/node_dod_closeout_sweep_compute/test_bundle_check_dod_closeout_sweep_compute.py -q --no-cov -n 0 -p no:randomly
         cwd: .
