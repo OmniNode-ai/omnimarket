@@ -273,3 +273,65 @@ def test_assignee_matching_principal_and_unassigned_are_admitted() -> None:
         result = _handler(tracker).handle(_append())
         assert result.ok is True, assignee
         assert result.status == "criteria_appended"
+
+
+_ADMITTED_ENV = "ONEX_TICKET_WRITE_ADMITTED_ASSIGNEES"
+
+
+def test_assignee_admitted_set_admits_append_with_no_principal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv(_ADMITTED_ENV, "Other-Name, Operator-Name")
+    tracker = _Tracker(assignee="operator-name")
+    result = _handler(tracker).handle(_append(requesting_principal=""))
+    assert result.ok is True
+    assert result.status == "criteria_appended"
+    assert tracker.updates != []
+
+
+def test_assignee_outside_admitted_set_is_still_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv(_ADMITTED_ENV, "operator-name")
+    tracker = _Tracker(assignee="someone-else")
+    result = _handler(tracker).handle(_append(requesting_principal=""))
+    assert result.ok is False
+    assert result.refusal == "assigned_to_other_principal"
+    assert tracker.updates == []
+
+
+def test_assignee_admitted_set_admits_transition(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv(_ADMITTED_ENV, "operator-name")
+    tracker = _Tracker(assignee="operator-name")
+    result = _handler(tracker).handle(
+        ModelCreateTicketRequest.model_validate(
+            {"operation": "transition", "ticket_id": "OMN-91002", "state": "Done"}
+        )
+    )
+    assert result.ok is True
+    assert tracker.updates != []
+    other = _Tracker(assignee="someone-else")
+    refused = _handler(other).handle(
+        ModelCreateTicketRequest.model_validate(
+            {"operation": "transition", "ticket_id": "OMN-91002", "state": "Done"}
+        )
+    )
+    assert refused.ok is False
+    assert other.updates == []
+
+
+def test_assignee_empty_admitted_set_changes_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for value in (None, "", " , "):
+        if value is None:
+            monkeypatch.delenv(_ADMITTED_ENV, raising=False)
+        else:
+            monkeypatch.setenv(_ADMITTED_ENV, value)
+        tracker = _Tracker(assignee="operator-name")
+        result = _handler(tracker).handle(_append(requesting_principal=""))
+        assert result.ok is False, value
+        assert result.refusal == "assigned_to_other_principal"
+        assert tracker.updates == []
