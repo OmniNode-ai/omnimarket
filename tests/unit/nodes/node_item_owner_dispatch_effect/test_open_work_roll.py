@@ -4,6 +4,9 @@
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
 import pytest
 
 from omnimarket.nodes.node_open_work_roll_compute import (
@@ -11,6 +14,7 @@ from omnimarket.nodes.node_open_work_roll_compute import (
     ModelOpenWorkRollRequest,
     ModelOpenWorkRollResult,
 )
+from omnimarket.nodes.node_open_work_roll_compute.__main__ import main
 from omnimarket.nodes.node_open_work_roll_compute.models import (
     EnumPrState,
     ModelLaneSighting,
@@ -32,7 +36,7 @@ TABLE = f"""# Open work
 | unread work | landing-controller | {DUE} | owns omnimarket#9001 |
 | merged work | landing-controller | {DUE} | owns omnimarket#9002 |
 | dateless work | lane-live-0100 | when ready | waiting |
-| closed work | lane-live-0100 | {DUE} | DONE |
+| closed work | lane-live-0100 | DONE {DUE} | finished |
 | future work | lane-live-0100 | 2026-12-16T04:00Z | later |
 
 ## Closed
@@ -163,3 +167,118 @@ def test_node_open_work_roll_compute_contract_publishes_completed_topic() -> Non
     assert (
         contract["terminal_event"] == "onex.evt.omnimarket.open-work-roll-completed.v1"
     )
+
+
+REAL_DUE = "2026-12-16T01:40Z"
+
+
+def test_open_work_roll_real_shaped_rows_unowned_reading():
+    table_text = (
+        "## Open\n\n"
+        "| Item | Owner | Next check | Notes |\n"
+        "| --- | --- | --- | --- |\n"
+        "| pr work | landing-controller (omnimarket#7909 OPEN, red on CI; omnimarket#7910 OPEN) | "
+        + REAL_DUE
+        + " | waiting on CI |\n"
+        "| merged pr work | landing-controller (omnimarket#9002 merged late) | "
+        + REAL_DUE
+        + " | needs follow-up |\n"
+        "| ticketless | NONE: needs a ticket (nobody owns it) | "
+        + REAL_DUE
+        + " | no ticket yet |\n"
+        "| queued lane | q-lane-1750c (queued since 15:40Z) | "
+        + REAL_DUE
+        + " | lane active |\n"
+        "| closed words | q-lane-1750c (live) | "
+        + REAL_DUE
+        + " | this is done and closed by the lane |\n"
+        "| next done | q-lane-1750c (live) | DONE 2026-12-15T10:00Z | past due |\n"
+        "| undated | q-lane-1750c (live) | when ready | no date set |\n"
+    )
+
+    ledger_rows = [
+        "2026-12-16T01:00:00Z | CLAIM | lane=q-lane-1750c | ticket=OMN-1 | started",
+        "2026-12-16T01:50:00Z | STATUS | lane=q-lane-1750c | ticket=OMN-1 | alive",
+    ]
+
+    pr_states = {
+        "omnimarket#7909": EnumPrState.OPEN,
+        "omnimarket#7910": EnumPrState.OPEN,
+        "omnimarket#9002": EnumPrState.MERGED,
+    }
+
+    request = ModelOpenWorkRollRequest(
+        table_text=table_text,
+        ledger_rows=ledger_rows,
+        pr_states=pr_states,
+        now="2026-12-16T02:00:00Z",
+    )
+
+    result = HandlerOpenWorkRoll().handle(request)
+
+    assert result.rolled == ("pr work", "queued lane", "closed words")
+    assert {u.row_ref for u in result.unowned} == {"merged pr work", "ticketless"}
+    assert {u.owner for u in result.unowned} == {"landing-controller", "NONE"}
+    assert result.no_date == ("next done", "undated")
+    assert result.unread == ()
+    assert result.count_line == "rolled=3 printed=4 unread=0"
+
+
+def _cli_files(tmp_path: Path) -> tuple[Path, Path, Path]:
+    table = tmp_path / "tracker.md"
+    table.write_text(
+        "## Open\n\n| Item | Owner | Next check | Notes |\n| --- | --- | --- | --- |\n"
+        "| live | q-lane-1750c (queued) | 2026-12-16T01:40Z | free text says done |\n"
+        "| gone | landing-controller (omnimarket#9002 OPEN) | 2026-12-16T01:40Z | x |\n",
+        encoding="utf-8",
+    )
+    ledger = tmp_path / "ledger.md"
+    ledger.write_text(
+        "2026-12-16T01:00:00Z | CLAIM | lane=q-lane-1750c | ticket=OMN-1 | started\n"
+        "2026-12-16T01:50:00Z | STATUS | lane=q-lane-1750c | alive\n",
+        encoding="utf-8",
+    )
+    prs = tmp_path / "prs.json"
+    prs.write_text(json.dumps({"omnimarket#9002": "merged"}), encoding="utf-8")
+    return table, ledger, prs
+
+
+def test_open_work_roll_cli_writes_only_when_a_row_rolled_unowned_reading(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    table, ledger, prs = _cli_files(tmp_path)
+    argv = [
+        "--table-file", str(table), "--ledger-file", str(ledger),
+        "--pr-states-file", str(prs), "--now", NOW,
+    ]  # fmt: skip
+    before = table.read_text(encoding="utf-8")
+    assert main(argv, handler=HandlerOpenWorkRoll()) == 0
+    out = capsys.readouterr().out.splitlines()
+    assert out == [
+        "UNOWNED gone owner=landing-controller: omnimarket#9002 is merged",
+        "rolled=1 printed=1 unread=0",
+    ]
+    assert table.read_text(encoding="utf-8") == before
+    assert main([*argv, "--write"], handler=HandlerOpenWorkRoll()) == 0
+    assert "2026-12-16T03:00Z" in table.read_text(encoding="utf-8")
+    capsys.readouterr()
+    only_unowned = tmp_path / "second.md"
+    only_unowned.write_text(
+        before.split("| live")[0] + "| gone |" + before.split("| gone |")[1],
+        encoding="utf-8",
+    )
+    assert (
+        main(
+            [
+                "--table-file",
+                str(only_unowned),
+                "--pr-states-file",
+                str(prs),
+                "--now",
+                NOW,
+                "--write",
+            ]
+        )
+        == 0
+    )
+    assert only_unowned.read_text(encoding="utf-8").count("2026-12-16T03:00Z") == 0

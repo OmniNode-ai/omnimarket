@@ -5,7 +5,7 @@
 A due row whose every named owner reads healthy now has only its next-check cell rewritten and its one trailing
 ``[checked HH:MMZ <what was read>]`` stamp replaced. An owner that cannot be read is never rolled and is printed UNREAD.
 A row whose lane ended or is silent, whose owner is NONE or whose named pull request is merged or closed becomes an
-unowned item. A row with no parseable date, or a closed marker left in the Open section, prints NO-DATE.
+unowned item. A row with no parseable date, or a closed marker (DONE or CLOSED) at the start of its next-check cell, prints NO-DATE.
 """
 
 from __future__ import annotations
@@ -31,7 +31,7 @@ _DATE = re.compile(r"\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2})?Z?)?")
 _PR_REF = re.compile(r"[A-Za-z0-9_.-]+#\d+")
 _CHECKED = re.compile(r"\s*\[checked [^\]]*\]")
 _CLOSED = re.compile(r"\b(?:DONE|CLOSED)\b", re.IGNORECASE)
-_SPLIT = re.compile(r"\s*(?:,|;|\+|&|\band\b)\s*")
+_OWNER_TOKEN = re.compile(r"[^\s(:,]+")
 _LANE = re.compile(r"[a-z0-9][a-z0-9-]*")
 _SEPARATOR = re.compile(r"^\|?[\s:|-]+\|?$")
 
@@ -85,8 +85,9 @@ class HandlerOpenWorkRoll:
             if _SEPARATOR.match(stripped) or not columns:
                 continue
             ref = cells[0] if cells else ""
-            due = columns["next"] < len(cells) and _parse_time(cells[columns["next"]])
-            if not due or any(_CLOSED.search(cell) for cell in cells):
+            next_cell = cells[columns["next"]] if columns["next"] < len(cells) else ""
+            due = _parse_time(next_cell)
+            if not due or _CLOSED.search(next_cell):
                 no_date.append(ref)
                 continue
             if due > now:
@@ -148,37 +149,33 @@ class HandlerOpenWorkRoll:
         request: ModelOpenWorkRollRequest,
         now: datetime,
     ) -> list[tuple[str, _Reading]]:
-        tokens = [t for t in _SPLIT.split(owner_cell.strip()) if t] or ["NONE"]
+        found = _OWNER_TOKEN.match(owner_cell.strip())
+        token = found.group(0) if found else "NONE"
+        lowered = token.lower()
         readings: list[tuple[str, _Reading]] = []
-        for token in tokens:
-            lowered = token.lower()
-            if lowered == "none":
-                readings.append((token, _Reading("failed", "owner is NONE")))
-            elif lowered.startswith("operator"):
-                park = _parse_time(token)
-                if park is None:
-                    readings.append((token, _Reading("unread", "park has no date")))
-                elif park > now:
-                    readings.append(
-                        (
-                            token,
-                            _Reading(
-                                "ok", f"park until {park.strftime(_CELL_TIME)}", park
-                            ),
-                        )
+        if lowered == "none":
+            readings.append((token, _Reading("failed", "owner is NONE")))
+        elif lowered.startswith("operator"):
+            park = _parse_time(owner_cell)
+            if park is None:
+                readings.append((token, _Reading("unread", "park has no date")))
+            elif park > now:
+                readings.append(
+                    (
+                        token,
+                        _Reading("ok", f"park until {park.strftime(_CELL_TIME)}", park),
                     )
-                else:
-                    readings.append(
-                        (token, _Reading("failed", "operator park date has passed"))
-                    )
-            elif lowered == request.landing_owner:
-                readings.append((token, self._read_landing(row_line, request)))
-            elif _LANE.fullmatch(lowered):
-                readings.append((token, self._read_lane(token, request, now)))
+                )
             else:
                 readings.append(
-                    (token, _Reading("unread", "owner form not recognised"))
+                    (token, _Reading("failed", "operator park date has passed"))
                 )
+        elif lowered == request.landing_owner:
+            readings.append((token, self._read_landing(row_line, request)))
+        elif _LANE.fullmatch(lowered):
+            readings.append((token, self._read_lane(token, request, now)))
+        else:
+            readings.append((token, _Reading("unread", "owner form not recognised")))
         return readings
 
     @staticmethod
