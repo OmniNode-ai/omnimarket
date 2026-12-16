@@ -80,10 +80,12 @@ def step_text(brief: str) -> str:
     return f"step: {text}" if FIELD.match(text) else text
 
 
-def _run[T](awaitable: Awaitable[T]) -> T:
-    """Run a coroutine to its end from a synchronous caller, inside a running loop or not."""
+def _run(
+    awaitable: Awaitable[ModelWorkLedgerAppendReceipt | None],
+) -> ModelWorkLedgerAppendReceipt | None:
+    """Run an append to its end from a synchronous caller, inside a running loop or not."""
 
-    async def _await() -> T:
+    async def _await() -> ModelWorkLedgerAppendReceipt | None:
         return await awaitable
 
     try:
