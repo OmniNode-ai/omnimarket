@@ -84,7 +84,7 @@ def test_dormant_node_without_smoke_request_needs_a_trigger():
     line = derive(_change(NODE_FILE), frozenset(), contracts, frozenset({"node_a"}))
     assert (line.verdict, line.gap_class, line.nodes) == (
         "NOT_RUNNING",
-        "needs_trigger",
+        "needs_reader",
         ("node_a",),
     )
     outcome = derived_outcome(line, read_at=NOW)
@@ -211,7 +211,7 @@ def test_derived_selection_reads_the_clone_and_the_dormant_set(tmp_path):
     assert set(by_number) == {20, 21, 22, 23}  # the overlay row #24 is not derived
     assert (by_number[21].verdict, by_number[21].gap_class) == (
         "NOT_RUNNING",
-        "needs_trigger",
+        "needs_reader",
     )
     assert by_number[22].verdict == ""  # the ingress contract stays awake
     assert by_number[23].source == "no_node_in_change"
@@ -226,5 +226,5 @@ def test_derived_selection_reads_the_clone_and_the_dormant_set(tmp_path):
         )
     )
     (reading,) = result.batch.readings
-    assert (reading.state, reading.gap_class) == ("not_running", "needs_trigger")
+    assert (reading.state, reading.gap_class) == ("not_running", "needs_reader")
     assert "node_a" in reading.gap

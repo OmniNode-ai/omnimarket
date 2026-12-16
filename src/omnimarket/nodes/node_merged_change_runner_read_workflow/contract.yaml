@@ -141,7 +141,7 @@ runner_read:
     # The reader's missing step (node_merged_change_reading_compute's requirements) -> the projection's state and gap.
     missing_steps:
       no_declared_runner: {state: not_running, gap_class: needs_reader}
-      needs_trigger: {state: not_running, gap_class: needs_trigger}
+      needs_trigger: {state: not_running, gap_class: needs_reader}
       not_in_build: {state: not_running, gap_class: runtime_behind}
       node_not_loaded: {state: not_running, gap_class: needs_registration}
       no_trigger_subscription: {state: not_running, gap_class: needs_registration}

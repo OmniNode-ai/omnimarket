@@ -133,7 +133,7 @@ class ModelDerivedLine(_Frozen):
     """A line read from the merge's changed paths: ``source`` is overlay, derived or no_node_in_change.
 
     ``kind`` is schedule, topic, route or library for a derived line. ``verdict`` NOT_RUNNING with ``gap_class``
-    needs_trigger marks a dormant node nothing sends a first request to.
+    needs_reader (missing step needs_trigger) marks a dormant node nothing sends a first request to.
     """
 
     repo: str = Field(min_length=1)

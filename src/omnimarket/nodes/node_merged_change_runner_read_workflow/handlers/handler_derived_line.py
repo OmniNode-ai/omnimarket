@@ -6,7 +6,7 @@ A merge whose changed paths include ``src/omnimarket/nodes/<node>/`` reads the k
 when it subscribes the runtime tick, topic when it subscribes any other topic, route when it subscribes nothing, and
 library when the contract is absent. An overlay row for the same change wins. A merge that touches no node path is the
 typed ``no_node_in_change`` state. A derived node in the runtime's lazy_start dormant set with no ``smoke_request`` is
-NOT_RUNNING with gap class ``needs_trigger``: nothing sends its first request. Everything here is read only.
+NOT_RUNNING with gap class ``needs_reader`` (missing step ``needs_trigger``): nothing sends its first request. Everything here is read only.
 """
 
 from __future__ import annotations
@@ -28,7 +28,8 @@ from omnimarket.nodes.node_merged_change_runner_read_workflow.models.model_runne
 SOURCE_OVERLAY = "overlay"
 SOURCE_DERIVED = "derived"
 SOURCE_NO_NODE = "no_node_in_change"
-GAP_NEEDS_TRIGGER = "needs_trigger"
+GAP_NEEDS_READER = "needs_reader"
+MISSING_NEEDS_TRIGGER = "needs_trigger"
 VERDICT_NOT_RUNNING = "NOT_RUNNING"
 _PR_NUMBER = re.compile(r"\(#(\d+)\)\s*$")
 
@@ -97,8 +98,8 @@ def derive_line(
             kind=kind,
             nodes=nodes,
             verdict=VERDICT_NOT_RUNNING,
-            gap_class=GAP_NEEDS_TRIGGER,
-            missing_step=GAP_NEEDS_TRIGGER,
+            gap_class=GAP_NEEDS_READER,
+            missing_step=MISSING_NEEDS_TRIGGER,
             **base,
         )
     return ModelDerivedLine(source=SOURCE_DERIVED, kind=kind, nodes=nodes, **base)

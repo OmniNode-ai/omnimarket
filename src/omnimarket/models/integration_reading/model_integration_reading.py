@@ -46,8 +46,6 @@ class EnumIntegrationGapClass(StrEnum):
     NEEDS_REGISTRATION = "needs_registration"
     NEEDS_UNIT = "needs_unit"
     NEEDS_READER = "needs_reader"
-    # A derived node sleeps in the runtime's lazy_start set and declares no smoke_request: nothing sends its first request.
-    NEEDS_TRIGGER = "needs_trigger"
     NEEDS_PIN = "needs_pin"
     NEEDS_PLUGIN_RELEASE = "needs_plugin_release"
     SECOND_COPY = "second_copy"

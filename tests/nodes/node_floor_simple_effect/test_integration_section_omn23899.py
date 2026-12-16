@@ -78,7 +78,6 @@ SECTION: dict[str, Any] = {
         "needs_registration": "Needs registering in the runtime",
         "needs_unit": "Needs a unit installed",
         "needs_reader": "Needs a reader or a setting",
-        "needs_trigger": "Needs a trigger declared",
         "needs_pin": "Needs a pin moved",
         "needs_plugin_release": "Needs a plugin release",
         "second_copy": "A second copy runs instead",
