@@ -96,12 +96,14 @@ lane_queue:
   # Longer than one launch step, which starts the last of its lines well inside it.
   lease_ttl_seconds: 600
   bounds:
-    # The twelve runs of 2026-12-15T19:10Z to 21:00Z took 6 lines every time (the cap) while the free room was 30 and 75 to 98
-    # lines waited; a launch step of 6 lines at 3 parallel took 181 to 255 s. 10 lines at 5 parallel are the same two waves, which
-    # stay inside the launch step's activity timeout (a wave is at most place_timeout_seconds).
-    max_per_tick: 10
-    max_parallel: 5
+    # No count of lines a run takes: the plan leases up to the ceiling's room and the launch step places until the run's own
+    # deadline (the schedule's execution timeout from its scheduled start, less place_timeout_seconds), a refused line freeing its
+    # worker for the next. 2026-12-15 the fixed 6 left 31 of 40 lanes unused and placed 3.2 per run (55 of 102 leased lines).
+    # Placements at 3 parallel took 90 to 128 s with no growth across a wave and no host refused one (0 of 102 exit 75).
+    max_parallel: 6
     max_attempts: 4
+    # A run that placed under this share of min(room, pending) names its cause in the launch answer and on stderr.
+    shortfall_percent: 25
     settle_seconds: 900
     claim_grace_seconds: 900
     claim_lookback_seconds: 10800
