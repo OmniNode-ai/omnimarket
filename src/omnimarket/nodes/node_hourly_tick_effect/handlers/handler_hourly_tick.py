@@ -17,7 +17,7 @@ from omnimarket.handlers.ledger_rows_via_node import (
     read_ledger_rows_via_node,
     window_hours_covering,
 )
-from omnimarket.nodes.node_hourly_tick_effect.handlers.handler_hourly_tick_handoff import (
+from omnimarket.nodes.node_hourly_tick_effect.handlers.hourly_tick_handoff import (
     record_handoffs,
 )
 from omnimarket.nodes.node_hourly_tick_effect.handlers.ledger_tick_store import (
@@ -432,7 +432,7 @@ class HandlerHourlyTick:
             and request.sweep is not None
         ):
             handoffs = record_handoffs(
-                request.sweep.held_items, request.fire_id or request.run_id
+                root, request.sweep.held_items, request.fire_id or request.run_id
             )
         return ModelHourlyTickResult(
             correlation_id=request.correlation_id,

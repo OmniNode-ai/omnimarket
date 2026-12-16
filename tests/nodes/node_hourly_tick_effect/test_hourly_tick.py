@@ -8,6 +8,7 @@ import asyncio
 import contextlib
 import io
 import json
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -648,7 +649,9 @@ HELD = [
 ]
 
 
-def _record(home: Path, held: list[dict[str, str]], fire: str = "fire-123"):  # type: ignore[no-untyped-def]
+def _record(
+    home: Path, held: list[dict[str, str]], fire: str = "fire-123"
+) -> tuple[ModelHourlyTickResult, Callable[[], ModelHourlyTickResult]]:
     handler = HandlerHourlyTick()
     prepared = asyncio.run(handler.handle(request(home, fireId=fire)))
     sweep = {"needing": 2, "accepted": 0, "held": 2, "held_by_class": {"unsourced": 2}}
@@ -669,7 +672,7 @@ def _record(home: Path, held: list[dict[str, str]], fire: str = "fire-123"):  # 
 def test_each_held_ask_becomes_one_handoff_and_one_pending_push(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setenv("ONEX_STATE_DIR", str(tmp_path / "state"))
+    monkeypatch.setenv("OMNI_HOME", str(tmp_path))
     home = fixture_home(tmp_path)
     _, record = _record(home, HELD)
     done = record()
@@ -678,7 +681,7 @@ def test_each_held_ask_becomes_one_handoff_and_one_pending_push(
     assert done.handoffs.written == 2
     assert done.handoffs.already_handed_off == 0
     drafts = Path(done.handoffs.drafts_file)
-    assert drafts == tmp_path / "state/awaiting-reply/fire-123-held-drafts.md"
+    assert drafts == tmp_path / ".onex_state/awaiting-reply/fire-123-held-drafts.md"
     text = drafts.read_text()
     for needle in (
         "OMN-23299",
@@ -703,10 +706,12 @@ def test_each_held_ask_becomes_one_handoff_and_one_pending_push(
 def test_a_wakeup_records_once_and_a_failed_push_stays_pending(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setenv("ONEX_STATE_DIR", str(tmp_path / "state"))
+    monkeypatch.setenv("OMNI_HOME", str(tmp_path))
     home = fixture_home(tmp_path)
     _, record = _record(home, HELD)
     first = record()
+    assert first.handoffs is not None
+    pending_first = first.handoffs.pending_push
     lines = (home / "checkpoints.md").read_text().splitlines()
     second = record()  # the same fire woken up again
     assert (home / "checkpoints.md").read_text().splitlines() == lines
@@ -716,8 +721,7 @@ def test_a_wakeup_records_once_and_a_failed_push_stays_pending(
     assert second.handoffs.written == 0
     assert second.handoffs.already_handed_off == 2
     assert [p.comment_id for p in second.handoffs.pending_push] == [
-        p.comment_id
-        for p in first.handoffs.pending_push  # type: ignore[union-attr]
+        p.comment_id for p in pending_first
     ]  # no push was confirmed, so both are retried
     assert cli_main(["--mark-pushed", "a6fb51b9,95b0dfa9"]) == 0
     third = record()
@@ -728,7 +732,7 @@ def test_a_wakeup_records_once_and_a_failed_push_stays_pending(
 def test_marking_an_unknown_comment_is_refused(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setenv("ONEX_STATE_DIR", str(tmp_path / "state"))
+    monkeypatch.setenv("OMNI_HOME", str(tmp_path))
     with pytest.raises(ValueError, match="no handoff for comment nope"):
         cli_main(["--mark-pushed", "nope"])
 
@@ -736,7 +740,7 @@ def test_marking_an_unknown_comment_is_refused(
 def test_a_clean_tick_writes_no_handoff(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setenv("ONEX_STATE_DIR", str(tmp_path / "state"))
+    monkeypatch.setenv("OMNI_HOME", str(tmp_path))
     home = fixture_home(tmp_path)
     _, record = _record(home, [])
     assert record().handoffs is None
