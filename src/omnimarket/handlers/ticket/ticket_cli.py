@@ -151,6 +151,7 @@ def _command(operation: str) -> click.Command:
                     request=request,
                     correlation_id=correlation_id,
                     timeout_s=timeout_s,
+                    exclude_unset=True,
                 )
 
         try:
