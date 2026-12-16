@@ -17,7 +17,7 @@ import tempfile
 from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from omnibase_infra.runtime.models.model_runtime_tick import ModelRuntimeTick
 
@@ -74,13 +74,16 @@ class HandlerQueueStatusReadings:
         self._refusals = ScheduledOverlayRefusalLatch(NODE_NAME)
 
     def _event(
-        self, request: ModelRuntimeTick, outcome: str, detail: str
+        self,
+        request: ModelRuntimeTick,
+        outcome: Literal["completed", "failed"],
+        detail: str,
     ) -> ModelScheduleRunEvent:
         return self._gate.run_event(
             tick_id=str(request.tick_id),
             scheduled_for=request.now,
             fired_at=self._clock(),
-            outcome=outcome,  # type: ignore[arg-type]
+            outcome=outcome,
             detail=detail,
         )
 
