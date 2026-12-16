@@ -236,7 +236,10 @@ def _legacy_command(event: str, command: object, root: Path) -> bool:
     return False
 
 
-def _files(root: Path) -> dict[Path, Path]:
+def _files(root: Path, *, source_checkout: bool = False) -> dict[Path, Path]:
+    """The files a plugin tree holds. ``source_checkout`` is for the bundle the
+    installer copies from, never for an installed or cached tree: those are read
+    literally, so a missing installed module is reported, not stood in for."""
     files = {
         path.relative_to(root): path
         for tree in (root / "hooks", root / "lib")
@@ -247,11 +250,16 @@ def _files(root: Path) -> dict[Path, Path]:
         and path.suffix != ".pyc"
     }
     # Wheels contain the vendor .js artifact in the customer closure. A source
-    # checkout keeps its JavaScript-compatible TypeScript at src/index.ts.
+    # checkout keeps its JavaScript-compatible TypeScript at src/index.ts; it
+    # counts only when it really lies inside that checkout.
     module = Path("hooks/lib/native_delegation_mod.js")
-    source_module = root.parents[1] / "src/index.ts"
-    if module not in files and source_module.is_file():
-        files[module] = source_module
+    if source_checkout and module not in files:
+        checkout = root.parents[1]
+        source_module = checkout / "src/index.ts"
+        if source_module.is_file() and source_module.resolve().is_relative_to(
+            checkout.resolve()
+        ):
+            files[module] = source_module
     return files
 
 
@@ -398,7 +406,10 @@ def _observe_native_hooks(source: Path, claude_home: Path) -> ModelSetupObservat
             "action_required",
             "Resolve duplicate ONEX delegation plugin registrations before retrying.",
         )
-    expected = {name: path.read_bytes() for name, path in _files(source).items()}
+    expected = {
+        name: path.read_bytes()
+        for name, path in _files(source, source_checkout=True).items()
+    }
     expected[Path("hooks/hooks.json")] = (
         json.dumps({"modules": ["./lib/native_delegation_mod.js"]}, indent=2).encode()
         + b"\n"
@@ -506,7 +517,9 @@ def observe_legacy_hooks(
     source = installer.parent.parent / "plugins" / "onex"
     root = _root()
     config = root / "hooks-delegation.json"
-    native = Path("hooks/lib/native_delegation_mod.js") in _files(source)
+    native = Path("hooks/lib/native_delegation_mod.js") in _files(
+        source, source_checkout=True
+    )
     # Removal of a pre-native installation still uses its classic ownership
     # contract; a newer source bundle must not prevent switching an old one off.
     installed_native = (
@@ -554,7 +567,7 @@ def observe_legacy_hooks(
             evidence={"bundle_missing": ", ".join(absent), **presence},
             fix=f"This onex's omninode-claude bundle has no {' or '.join(absent)} delegation hook, so Claude Code delegation cannot be switched on. Install an omninode-claude that carries the prompt hook, then run onex delegation on.",
         )
-    expected_files = _files(source)
+    expected_files = _files(source, source_checkout=True)
     actual_files = _files(target)
     missing = set(expected_files) - set(actual_files)
     changed = set(actual_files) - set(expected_files)
