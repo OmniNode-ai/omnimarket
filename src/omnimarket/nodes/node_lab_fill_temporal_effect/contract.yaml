@@ -102,7 +102,9 @@ lane_queue:
     # deadline (the schedule's execution timeout from its scheduled start, less place_timeout_seconds), a refused line freeing its
     # worker for the next. 2026-12-15 the fixed 6 left 31 of 40 lanes unused and placed 3.2 per run (55 of 102 leased lines).
     # Placements at 3 parallel took 90 to 128 s with no growth across a wave and no host refused one (0 of 102 exit 75).
-    max_parallel: 6
+    # 2026-12-16 02:00Z to 03:00Z (OMN-24927): at 6 parallel a wave took 72 to 128 s, the plan step ended 150 to 192 s into the run and the
+    # cutoff is 320 s, so one wave started and a run placed 5 to 12 of the 14 to 25 lines it leased. 12 workers start ten lines or more.
+    max_parallel: 12
     max_attempts: 4
     # A run that placed under this share of min(room, pending) names its cause in the launch answer and on stderr.
     shortfall_percent: 25
