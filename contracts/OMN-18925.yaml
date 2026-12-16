@@ -3,7 +3,7 @@ schema_version: "1.0.0"
 ticket_id: "OMN-18925"
 title: "A delegation whose provider returns nothing is an unscored typed failure"
 summary: "Hand-authored OCC companion for OmniNode-ai/omnimarket#3444."
-delivers: ["AC1", "AC2", "AC3", "AC4"]
+delivers: ["AC1", "AC2", "AC3", "AC4", "AC5"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -36,6 +36,11 @@ requirements:
       - id: "AC4"
         statement: |-
           AC4: 50 queued probe-provenance requests for one check start one run through HandlerDelegateSkill, and organic requests are never gated -- falsifier: uv run pytest tests/unit/delegation/test_probe_single_flight_omn18925.py -q fails at the merge base (module absent)
+  - id: "req-lost-gate-authority"
+    statement: "A missing quality check file after local inference leaves one failed terminal and preserves the recorded provider usage."
+    acceptance:
+      - id: "AC5"
+        statement: "AC5: missing gate authority after a provider answer stops the ladder unscored, with matching attempt, steps, terminal and usage and no draft or path leak -- falsifier: uv run --frozen pytest tests/unit/nodes/node_delegate_skill_orchestrator/test_local_gate_authority_loss.py tests/unit/nodes/node_delegate_skill_orchestrator/test_completed_terminal_authority_loss.py tests/unit/delegation/test_shrink_retry_local_port_omn20172.py -q fails on a missing attempt, terminal or metering record."
 evidence_requirements:
   - kind: "tests"
     description: "The blank-provider-output regression file passes at the PR head."
@@ -154,3 +159,11 @@ dod_evidence:
     checks:
       - check_type: "command"
         check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-probe-omn18925 --kind test -- uv run --frozen pytest tests/unit/delegation/test_probe_single_flight_omn18925.py -q --no-cov -n 0 -p no:randomly"
+  - id: "dod-omn18925-lost-gate-authority"
+    description: "Pinned and unpinned requests lose the required authority after the provider answers. The receipt, failed event and SQLite projections retain the call. An interruption after escalation or in a split child retains all charges. A passed answer survives file loss after publication."
+    source: "manual"
+    binds_ac: ["AC5"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/nodes/node_delegate_skill_orchestrator/test_local_gate_authority_loss.py tests/unit/nodes/node_delegate_skill_orchestrator/test_completed_terminal_authority_loss.py tests/unit/delegation/test_shrink_retry_local_port_omn20172.py -q --no-cov -n 0 -p no:randomly"
+        cwd: "."

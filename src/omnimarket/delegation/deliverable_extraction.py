@@ -18,8 +18,9 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from omnimarket.enums.enum_requested_response_shape import EnumRequestedResponseShape
 from omnimarket.inference.task_class_authority import (
+    ModelTaskClassAuthority,
+    load_task_class_authority,
     resolve_delegation_output_authority,
-    resolve_reasoning_preamble_policy,
     resolve_task_class_output_contract,
 )
 from omnimarket.models.delegation.wire.model_quality_gate import ModelQualityGateResult
@@ -372,27 +373,28 @@ def _refusal(
 _LEADING_BLANK_LINES_RE = re.compile(r"\A(?:[ \t]*\r?\n)+")
 
 
-def final_answer_text(content: str) -> tuple[str, str]:
-    """The final answer a caller receives, and the reasoning removed from it.
+def final_answer_text(
+    content: str, *, formatting_fallback: ModelTaskClassAuthority | None = None
+) -> tuple[str, str]:
+    """Return the final answer and any removed reasoning separately (OMN-21088).
 
-    OMN-21088: ``result.response`` is the final answer only, on every output
-    mode and every path. This removes, in order:
-
-    * every paired reasoning block (``<think>...</think>`` and the other
-      declared trace tags) wherever it sits, and everything up to an unpaired
-      closing trace tag (the model's own terminator for a trace whose opener
-      the template ate);
-    * one answer-marker line (``### ANSWER``, ``=== ANSWER ===``, ``<answer>``
-      and their heading or emphasis variants) when it OPENS what is left, and a
-      closing ``</answer>`` that ends it. A marker line inside the answer is
-      the answer's own text and stays;
-    * leading blank lines and trailing whitespace.
-
-    The removed reasoning is returned beside the answer so a receipt can keep
-    it under its own field. A clean answer comes back unchanged with an empty
-    reasoning string. Idempotent: the answer it returns is a fixed point.
+    Remove paired trace blocks anywhere and text through unpaired closing tags.
+    Strip only an opening answer marker (including heading and emphasis variants),
+    its matching final </answer>, leading blank lines and trailing whitespace.
+    Interior marker lines stay. Applying this to a clean answer leaves it intact.
     """
-    policy = resolve_reasoning_preamble_policy()
+    # Read both formatting rules at one revision. A receipt rendered after a
+    # successful gate may use its request snapshot if the file has disappeared.
+    try:
+        rules = load_task_class_authority()
+    except FileNotFoundError:
+        if formatting_fallback is None:
+            raise
+        rules = formatting_fallback
+    policy = rules.reasoning_preamble
+    authority = rules.delegation_output
+    if authority is None:
+        raise ValueError("delegation output authority is not declared")
     closing_tags = policy.closing_trace_tags if policy is not None else ()
     removed: list[str] = []
     text = content
@@ -407,9 +409,7 @@ def final_answer_text(content: str) -> tuple[str, str]:
             removed.append(text[: index + len(closing)])
             text = text[index + len(closing) :]
     markers = set(policy.answer_markers) if policy is not None else set()
-    authority = resolve_delegation_output_authority()
-    markers.update(authority.markdown_markers)
-    markers.update(authority.plain_text_markers)
+    markers.update(authority.markdown_markers, authority.plain_text_markers)
     normalized = {_normalize_marker_line(marker) for marker in markers}
     text = _LEADING_BLANK_LINES_RE.sub("", text)
     first, newline, rest = text.partition("\n")

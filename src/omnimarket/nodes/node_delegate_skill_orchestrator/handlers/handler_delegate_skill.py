@@ -54,6 +54,8 @@ from omnimarket.enums.enum_secret_source import EnumSecretSource
 from omnimarket.enums.enum_usage_source import EnumUsageSource
 from omnimarket.handlers.execution_budget_overlay import execution_budget_source
 from omnimarket.inference.task_class_authority import (
+    ModelTaskClassAuthority,
+    load_task_class_authority,
     resolve_task_class_execution_budget,
 )
 from omnimarket.local_deployment.tenant_identity import (
@@ -1183,6 +1185,7 @@ def _response_from_result(
     execution_duration_ms: int,
     budget_evidence: ModelDelegationBudgetEvidence | None,
     budget_source: str | None = None,
+    formatting_fallback: ModelTaskClassAuthority | None = None,
 ) -> ModelDelegateSkillResponse:
     raw_status = str(result.get("status", "completed"))
     is_known_status = raw_status in _TERMINAL_STATUSES
@@ -1373,11 +1376,17 @@ def _response_from_result(
     else:
         cost_savings_usd = 0.0
     manifest_version = _as_optional_int(result.get("pricing_manifest_version"))
-    final_answer, response_reasoning = final_answer_text(str(result.get("content", "")))
-    if returned_to_caller:
+    if returned_to_caller or not result.get("content"):
         # OMN-21264: no attempt's text was accepted, so none is the result. The
         # attempts keep their own evidence.
         final_answer, response_reasoning = "", ""
+    else:
+        final_answer, response_reasoning = final_answer_text(
+            str(result.get("content", "")),
+            formatting_fallback=formatting_fallback
+            if status_value == "completed" and quality_gate_passed
+            else None,
+        )
     if (
         response_reasoning
         and deciding_attempt is not None
@@ -1455,6 +1464,7 @@ def _response_from_result(
         quality_gate_passed=quality_gate_passed,
         quality_score=None
         if pre_dispatch_refusal
+        or ("quality_score" in result and result["quality_score"] is None)
         else _as_float(result.get("quality_score")),
         required_quality_bar=_as_optional_float(result.get("required_quality_bar")),
         score_vs_required_bar=score_vs_required_bar,
@@ -1927,6 +1937,10 @@ class HandlerDelegateSkill:
             # orphaning it, which matters because an abandoned dispatch keeps
             # the runtime port's correlation-scoped broker subscription open
             # and hands the same stall to the next record.
+            # The dispatch port may publish a successful terminal before it
+            # returns. Keep the formatting policy across that await.
+            # The gate still validates against its own authority.
+            formatting_fallback = load_task_class_authority()
             harness = self._harness_route(request.backend_id)
             if harness is not None and request.backend_id is not None:
                 dispatch_call: Awaitable[dict[str, object]] = harness.dispatch(
@@ -2134,6 +2148,7 @@ class HandlerDelegateSkill:
                 execution_duration_ms=_elapsed_ms(picked_up_monotonic),
                 budget_evidence=budget_evidence,
                 budget_source=budget_source,
+                formatting_fallback=formatting_fallback,
             )
         )
 

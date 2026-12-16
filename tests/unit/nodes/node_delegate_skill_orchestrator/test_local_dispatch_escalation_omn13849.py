@@ -29,9 +29,10 @@ retryable/non-retryable/bounded tests below.
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Collection
 from decimal import Decimal
 from pathlib import Path
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 
@@ -101,7 +102,9 @@ def _install_ladder(
     per-backend re-resolution returns the ladder backend for that id.
     """
 
-    def fake_resolve(task_type: str, *, backend_id: str | None = None):
+    def fake_resolve(
+        task_type: str, *, backend_id: str | None = None
+    ) -> ModelResolvedDelegationBackend:
         if backend_id is None:
             return _backend_for_tier(initial_tier)
         return _backend_for_tier(_BACKEND_TIER[backend_id])
@@ -109,15 +112,15 @@ def _install_ladder(
     # ``roi_overlay`` accepted (OMN-14001) so the doubles match the extended
     # routing-authority signature; this ladder ignores it (no ROI suppression).
     def fake_next_eligible_tier(
-        current,
-        excluded,
+        current: str,
+        excluded: Collection[str],
         *,
-        task_type=None,
-        roi_overlay=None,
-        excluded_backend_refs=frozenset(),
-        correlation_id=None,
-        **_kw,
-    ):
+        task_type: str | None = None,
+        roi_overlay: object = None,
+        excluded_backend_refs: Collection[str] = frozenset(),
+        correlation_id: UUID | None = None,
+        **_kw: object,
+    ) -> str | None:
         try:
             idx = _LADDER.index(current)
         except ValueError:
@@ -218,7 +221,7 @@ class _PerTierEffect:
 
 
 def _dispatch(
-    port: LocalDelegationDispatchPort, *, task_type: str, correlation_id
+    port: LocalDelegationDispatchPort, *, task_type: str, correlation_id: UUID
 ) -> dict[str, object]:
     import asyncio
 
@@ -443,7 +446,9 @@ def test_retryable_transport_failure_on_tier_n_escalates_to_tier_n_plus_1(
     # OMN-14063: the skipped tier's WHY must be on its attempt record — this is
     # what makes a local->cloud escalation visible to the ModelDelegateSkillResponse
     # caller instead of only in the capture-file log.
-    failed_attempt = result["attempts"][0]
+    attempts = result["attempts"]
+    assert isinstance(attempts, list)
+    failed_attempt = attempts[0]
     assert failed_attempt["tier"] == "local"
     assert failed_attempt["failure_class"] == "model_unavailable"
     assert failed_attempt["error_message"] == "connection refused"

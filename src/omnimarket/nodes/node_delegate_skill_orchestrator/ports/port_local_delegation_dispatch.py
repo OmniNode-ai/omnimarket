@@ -232,6 +232,7 @@ from omnimarket.inference.provider_quota_state import (
     read_provider_quota_snapshot,
 )
 from omnimarket.inference.task_class_authority import (
+    load_task_class_authority,
     resolve_size_band_thresholds,
     resolve_task_class_execution_budget,
     resolve_task_class_execution_required,
@@ -300,8 +301,11 @@ from omnimarket.models.delegation.wire.model_attempt_rubric_verdict import (
     ModelAttemptRubricVerdict,
 )
 from omnimarket.models.delegation.wire.model_delegate_skill_response import (
+    NOT_AN_EXHAUSTED_LADDER,
+    ModelDelegateSkillAttemptRecord,
     ladder_is_handed_back,
     resolve_end_of_ladder_reason,
+    resolve_terminal_failure_cause,
 )
 from omnimarket.models.delegation.wire.model_named_test_run import ModelNamedTestRun
 from omnimarket.models.delegation.wire.model_named_test_run_request import (
@@ -337,6 +341,7 @@ from omnimarket.nodes.node_delegate_skill_orchestrator.handlers.handler_named_te
 )
 from omnimarket.nodes.node_delegate_skill_orchestrator.handlers.handler_shrink_retry import (
     HandlerShrinkRetry,
+    ShrinkGateInterruptedError,
     unit_slice_text,
 )
 from omnimarket.nodes.node_delegate_skill_orchestrator.handlers.thinking_budget import (
@@ -789,6 +794,21 @@ def derive_attempt_acceptance(
 
 
 PINNED_BACKEND_FAILED_REASON = "pinned_backend_failed"
+
+
+def _wire_attempts(
+    attempts: Sequence[Mapping[str, object]],
+    correlation_id: UUID,
+) -> list[dict[str, object]]:
+    # OMN-21213: only the in-process result carries the typed transition.
+    # The released wire record reads it from acceptance_detail.
+    return stamp_attempt_lineage(
+        [
+            {k: v for k, v in attempt.items() if k != "transition"}
+            for attempt in attempts
+        ],
+        correlation_id=correlation_id,
+    )
 
 
 def _pinned_failure_fields(
@@ -2748,6 +2768,79 @@ class LocalDelegationDispatchPort:
         if skipped_rungs is None:
             skipped_rungs = []
 
+        def failed_gate(
+            backend: ModelResolvedDelegationBackend,
+            result: ModelLlmDelegationCallResult,
+            message: str,
+        ) -> dict[str, object]:
+            """End an answered but unscored request with its complete call history."""
+            model_id = result.served_model_id or backend.model_id
+            # Keep the step and receipt in agreement even if an earlier
+            # transport failure takes precedence over the hand-back.
+            cause = resolve_terminal_failure_cause(
+                [
+                    ModelDelegateSkillAttemptRecord.model_validate(row)
+                    for row in _wire_attempts(attempts, correlation_id)
+                ],
+                error_message=message,
+            )
+            run_steps.interrupt(
+                cause.value
+                if cause is not None and cause in NOT_AN_EXHAUSTED_LADDER
+                else EnumDelegationTerminalFailureCause.RETURNED_TO_CALLER.value,
+                message,
+                interrupted_model=model_id,
+            )
+            self._project_evidence(
+                correlation_id=correlation_id,
+                task_type=task_type,
+                endpoint_ref=backend.endpoint_ref,
+                model_id=model_id,
+                result=result,
+                trace_id=trace_id,
+                queue_wait_ms=queue_wait_ms,
+                started_monotonic=dispatch_started,
+                prompt=prompt,
+                source_session_id=source_session_id,
+                attribution=attribution,
+                provenance=provenance,
+                tenant_id=resolved_tenant_id,
+                quality_passed=False,
+                failure_message=message,
+                cost_usd=cumulative_cost_usd,
+                baseline_savings=None,
+                escalation_count=escalation_count,
+                attempts=attempts,
+                attempt_usage=attempt_usage,
+                actual_score=None,
+                required_bar=None,
+            )
+            return {
+                "status": "failed",
+                "content": "",
+                "correlation_id": str(correlation_id),
+                "delegated_to": backend.endpoint_ref,
+                "model_name": model_id,
+                "secret_ref": result.secret_ref,
+                "secret_source": result.secret_source.value
+                if result.secret_source
+                else None,
+                "error_message": message,
+                "quality_gate_passed": False,
+                "quality_score": None,
+                "delegation_latency_ms": result.latency_ms,
+                "input_tokens": result.tokens_in,
+                "output_tokens": result.tokens_out,
+                "total_tokens": result.tokens_in + result.tokens_out,
+                "escalation_count": escalation_count,
+                "cost_usd": float(cumulative_cost_usd),
+                "attempts": attempts,
+                "provenance": provenance.model_dump(mode="json")
+                if provenance
+                else None,
+                **_pinned_failure_fields(pinned_backend_id, message),
+            }
+
         def redraft_leaves_reserve(wait_seconds: float = 0.0) -> bool:
             remaining = run_deadline - self._clock()
             return remaining - wait_seconds - next_rung_reserve >= last_attempt_seconds
@@ -3915,8 +4008,89 @@ class LocalDelegationDispatchPort:
                     correlation_id,
                 )
 
+            earlier_attempts: list[dict[str, object]] = []
+            # OMN-19205: a customer call that was throttled (or whose upstream
+            # was down) on its first model and answered on a second one, both
+            # on this one backend. The first call is a rejected routing attempt
+            # of its own, and the attempt below names the model that answered.
+            for earlier in result.earlier_model_attempts:
+                earlier_attempts.append(
+                    {
+                        "tier": attempt_tier,
+                        "backend_id": backend.backend_id,
+                        "model_id": earlier.model_id,
+                        "substituted_from_backend_id": (
+                            backend.substituted_from_backend_id
+                        ),
+                        "quality_gate_passed": False,
+                        "quality_score": None,
+                        "cost_usd": 0.0,
+                        # OMN-22224: measured by the effect that made the call.
+                        "duration_ms": earlier.duration_ms,
+                        "failure_class": earlier.failure_class.value,
+                        "provider_id": _attempt_provider_id(backend.endpoint_ref),
+                        "host": endpoint_host(backend.endpoint_ref),
+                        # OMN-20168: what this rung was sent with, and the request's band.
+                        "configuration": _attempt_configuration(
+                            backend,
+                            max_tokens=attempt_max_tokens,
+                            temperature=attempt_temperature,
+                        ),
+                        "size_band": attempt_size_band,
+                        "http_status": earlier.http_status,
+                        "error_message": earlier.error_message,
+                        "acceptance_decision": (
+                            EnumDelegationAcceptanceDecision.CLIMB.value
+                        ),
+                        "acceptance_reason": (
+                            EnumDelegationAcceptanceReason.PROVIDER_CALL_FAILED.value
+                        ),
+                    }
+                )
+            answered_attempt: dict[str, object] = {
+                "tier": attempt_tier,
+                "backend_id": backend.backend_id,
+                "model_id": result.served_model_id or backend.model_id,
+                "substituted_from_backend_id": backend.substituted_from_backend_id,
+                "cost_usd": float(result.actual_cost_usd),
+                # OMN-22474: the key this call ran on (customer keys only survive).
+                "secret_ref": result.secret_ref,
+                # OMN-27099: the key slot that answered, by name (never a value).
+                **slot_receipt_fields(backend.credential_refs, result),
+                # OMN-22224: the call's measured time.
+                "duration_ms": result.latency_ms,
+                # OMN-20717: whether this rung's cost was measured.
+                "usage_source": result.cost_usage_source.value,
+                "provider_id": _attempt_provider_id(backend.endpoint_ref),
+                "host": endpoint_host(backend.endpoint_ref),
+                # OMN-20168: what this rung was sent with, and the request's band.
+                "configuration": _attempt_configuration(
+                    backend,
+                    max_tokens=attempt_max_tokens,
+                    temperature=attempt_temperature,
+                ),
+                "size_band": attempt_size_band,
+                "http_status": result.http_status,
+                # OMN-19436: retain why generation stopped on this rung.
+                "finish_reason": result.finish_reason.value,
+                "truncated": is_truncated_by_output_budget(result.finish_reason),
+            }
             gate_result = attempt_outcome.gate_result
-            assert gate_result is not None
+            if gate_result is None:
+                # The provider answered but the gate could not issue a verdict.
+                # Account for that attempt and end the ladder unscored.
+                assert attempt_outcome.failure_message is not None
+                message = attempt_outcome.failure_message
+                attempts.extend(earlier_attempts)
+                attempts.append(
+                    {
+                        **answered_attempt,
+                        "quality_gate_passed": False,
+                        "quality_score": None,
+                        "error_message": message,
+                    }
+                )
+                return failed_gate(backend, result, message)
             preamble_chars = attempt_outcome.preamble_chars
             output_refusal = attempt_outcome.output_refusal
             response_contract_evidence = attempt_outcome.response_contract_evidence
@@ -4051,44 +4225,7 @@ class LocalDelegationDispatchPort:
                 )
             )
             floor_rules_seen.add(floor_rules)
-            # OMN-19205: a customer call that was throttled (or whose upstream
-            # was down) on its first model and answered on a second one, both
-            # on this one backend. The first call is a rejected routing attempt
-            # of its own, and the attempt below names the model that answered.
-            for earlier in result.earlier_model_attempts:
-                attempts.append(
-                    {
-                        "tier": attempt_tier,
-                        "backend_id": backend.backend_id,
-                        "model_id": earlier.model_id,
-                        "substituted_from_backend_id": (
-                            backend.substituted_from_backend_id
-                        ),
-                        "quality_gate_passed": False,
-                        "quality_score": None,
-                        "cost_usd": 0.0,
-                        # OMN-22224: measured by the effect that made the call.
-                        "duration_ms": earlier.duration_ms,
-                        "failure_class": earlier.failure_class.value,
-                        "provider_id": _attempt_provider_id(backend.endpoint_ref),
-                        "host": endpoint_host(backend.endpoint_ref),
-                        # OMN-20168: what this rung was sent with, and the request's band.
-                        "configuration": _attempt_configuration(
-                            backend,
-                            max_tokens=attempt_max_tokens,
-                            temperature=attempt_temperature,
-                        ),
-                        "size_band": attempt_size_band,
-                        "http_status": earlier.http_status,
-                        "error_message": earlier.error_message,
-                        "acceptance_decision": (
-                            EnumDelegationAcceptanceDecision.CLIMB.value
-                        ),
-                        "acceptance_reason": (
-                            EnumDelegationAcceptanceReason.PROVIDER_CALL_FAILED.value
-                        ),
-                    }
-                )
+            attempts.extend(earlier_attempts)
             gate_record = build_quality_gate_record(
                 gate_result=gate_result,
                 task_type=task_type,
@@ -4099,34 +4236,10 @@ class LocalDelegationDispatchPort:
             publish_quality_gate_record(self._terminal_publisher, gate_record)
             attempts.append(
                 {
-                    "tier": attempt_tier,
-                    "backend_id": backend.backend_id,
-                    "model_id": result.served_model_id or backend.model_id,
-                    "substituted_from_backend_id": backend.substituted_from_backend_id,
+                    **answered_attempt,
                     "quality_gate_passed": quality_passed,
                     "quality_score": gate_result.quality_score,
                     "error_message": "; ".join(gate_result.failure_reasons),
-                    "cost_usd": float(result.actual_cost_usd),
-                    # OMN-22474: the key this call ran on (customer keys only survive).
-                    "secret_ref": result.secret_ref,
-                    # OMN-27099: the key slot that answered, by name (never a value).
-                    **slot_receipt_fields(backend.credential_refs, result),
-                    # OMN-22224: the call's measured time.
-                    "duration_ms": result.latency_ms,
-                    # OMN-20717: whether this rung's cost was measured.
-                    "usage_source": result.cost_usage_source.value,
-                    # OMN-20154: the provider answered; a rung the gate did not
-                    # accept is a quality-gate failure, typed as one.
-                    "provider_id": _attempt_provider_id(backend.endpoint_ref),
-                    "host": endpoint_host(backend.endpoint_ref),
-                    # OMN-20168: what this rung was sent with, and the request's band.
-                    "configuration": _attempt_configuration(
-                        backend,
-                        max_tokens=attempt_max_tokens,
-                        temperature=attempt_temperature,
-                    ),
-                    "size_band": attempt_size_band,
-                    "http_status": result.http_status,
                     "failure_class": (
                         None
                         if quality_passed
@@ -4137,9 +4250,6 @@ class LocalDelegationDispatchPort:
                     "acceptance_decision": acceptance_decision.value,
                     "acceptance_reason": acceptance_reason.value,
                     "acceptance_detail": acceptance_detail,
-                    # OMN-19436: retain why generation stopped on this rung.
-                    "finish_reason": result.finish_reason.value,
-                    "truncated": is_truncated_by_output_budget(result.finish_reason),
                     # OMN-18379: what was removed from in front of the answer
                     # before any check ran, and which declared rule found the
                     # seam. Retained so a refusal can be audited against
@@ -4209,6 +4319,7 @@ class LocalDelegationDispatchPort:
                 swap_key = (backend.backend_id, backend.model_id)
                 shrink_ports = _LocalShrinkPorts(
                     run_attempt=self._run_single_attempt,
+                    run_steps=run_steps,
                     is_accepted=self._is_quality_accepted,
                     next_backend=resolve_next_backend,
                     evaluate_gate=self._evaluate_quality_gate,
@@ -4225,24 +4336,33 @@ class LocalDelegationDispatchPort:
                     response_format=response_format,
                     size_band=attempt_size_band,
                 )
-                settled = await self._settle_rubric_failure(
-                    caps=shrink_caps,
-                    backend=backend,
-                    task_type=task_type,
-                    prompt=prompt,
-                    tenant_id=resolved_tenant_id,
-                    correlation_id=correlation_id,
-                    attempts=attempts,
-                    swaps_used=config_swap_counts.get(swap_key, 0),
-                    current_configuration=ModelAttemptConfiguration.model_validate(
-                        _attempt_configuration(
-                            backend,
-                            max_tokens=attempt_max_tokens,
-                            temperature=attempt_temperature,
-                        )
-                    ),
-                    ports=shrink_ports,
-                )
+                try:
+                    settled = await self._settle_rubric_failure(
+                        caps=shrink_caps,
+                        backend=backend,
+                        task_type=task_type,
+                        prompt=prompt,
+                        tenant_id=resolved_tenant_id,
+                        correlation_id=correlation_id,
+                        attempts=attempts,
+                        swaps_used=config_swap_counts.get(swap_key, 0),
+                        current_configuration=ModelAttemptConfiguration.model_validate(
+                            _attempt_configuration(
+                                backend,
+                                max_tokens=attempt_max_tokens,
+                                temperature=attempt_temperature,
+                            )
+                        ),
+                        ports=shrink_ports,
+                    )
+                except ShrinkGateInterruptedError as interruption:
+                    attempts.extend(interruption.events)
+                    attempt_usage.extend(shrink_ports.usage)
+                    for usage in shrink_ports.usage:
+                        cumulative_cost_usd += usage.cost_usd
+                    assert shrink_ports.interrupted is not None
+                    child_backend, child_result = shrink_ports.interrupted
+                    return failed_gate(child_backend, child_result, str(interruption))
                 if True:
                     if settled.resolution is EnumShrinkRetryResolution.CONFIG_SWAP:
                         assert settled.configuration is not None
@@ -6005,49 +6125,65 @@ class LocalDelegationDispatchPort:
         #    refusal or empty answer returns success here but must NOT be recorded
         #    as a gate PASS. Resolve the task-class DoD checks from the routing
         #    authority and evaluate the deterministic verdict and graded score.
-        with dispatch_stage("quality_gate"):
-            gate_result = await self._evaluate_quality_gate(
-                correlation_id=correlation_id,
-                task_type=task_type,
-                prompt=prompt,
-                grounding_source=stated_prompt,
-                content=gate_content
-                if gate_content is not None
-                else (result.content or ""),
-                quality_contract_mode=quality_contract_mode,
-                acceptance_criteria=acceptance_criteria,
-                # OMN-7942: the ALREADY-RESOLVED contract, not the caller's raw
-                # one. The gate resolves a task-class default of its own when
-                # handed None; passing the resolved value makes that a no-op and
-                # removes the second, independent resolution that could otherwise
-                # grade against a schema the model was not shown.
-                response_contract=effective_response_contract,
-                deliverable_evidence=ModelDelegationDeliverableEvidence(
-                    output_shape=deliverable_contract.output_shape,
-                    contract_sha256=canonical_deliverable_contract_sha256(
-                        deliverable_contract
+        try:
+            with dispatch_stage("quality_gate"):
+                # Some classes can run entirely from cached rule fragments.
+                # Require the same live authority for split and whole calls.
+                load_task_class_authority()
+                gate_result = await self._evaluate_quality_gate(
+                    correlation_id=correlation_id,
+                    task_type=task_type,
+                    prompt=prompt,
+                    grounding_source=stated_prompt,
+                    content=gate_content
+                    if gate_content is not None
+                    else (result.content or ""),
+                    quality_contract_mode=quality_contract_mode,
+                    acceptance_criteria=acceptance_criteria,
+                    # OMN-7942: the ALREADY-RESOLVED contract, not the caller's raw
+                    # one. The gate resolves a task-class default of its own when
+                    # handed None; passing the resolved value makes that a no-op and
+                    # removes the second, independent resolution that could otherwise
+                    # grade against a schema the model was not shown.
+                    response_contract=effective_response_contract,
+                    deliverable_evidence=ModelDelegationDeliverableEvidence(
+                        output_shape=deliverable_contract.output_shape,
+                        contract_sha256=canonical_deliverable_contract_sha256(
+                            deliverable_contract
+                        ),
+                        deliverable_sha256=hashlib.sha256(
+                            (result.content or "").encode()
+                        ).hexdigest(),
+                        deliverable_chars=len(result.content or ""),
+                        preamble_chars=extraction.preamble_chars,
+                        raw_chars=extraction.raw_chars,
+                        deliverable_start=extraction.deliverable_start,
+                        deliverable_end=extraction.deliverable_end,
                     ),
-                    deliverable_sha256=hashlib.sha256(
-                        (result.content or "").encode()
-                    ).hexdigest(),
-                    deliverable_chars=len(result.content or ""),
-                    preamble_chars=extraction.preamble_chars,
-                    raw_chars=extraction.raw_chars,
-                    deliverable_start=extraction.deliverable_start,
-                    deliverable_end=extraction.deliverable_end,
-                ),
-                # OMN-18278: what the PROVIDER said about this response, not what
-                # the text says about itself. A response cut off by the output-token
-                # budget stopped mid-thought, so the model never emitted the
-                # terminator OMN-18379's segmenter cuts at and the scratchpad is the
-                # whole response — which every content heuristic reads as ordinary
-                # prose. The gate vetoes on this signal; without it the gate has no
-                # non-heuristic way to tell the two apart.
-                finish_reason=result.finish_reason,
-                reasoning_stripped_chars=result.reasoning_stripped_chars,
-                output_tokens_spent=result.tokens_out,
-                named_test_run=named_test_run,
-                named_tests_requested=named_tests_requested,
+                    # OMN-18278: what the PROVIDER said about this response, not what
+                    # the text says about itself. A response cut off by the output-token
+                    # budget stopped mid-thought, so the model never emitted the
+                    # terminator OMN-18379's segmenter cuts at and the scratchpad is the
+                    # whole response — which every content heuristic reads as ordinary
+                    # prose. The gate vetoes on this signal; without it the gate has no
+                    # non-heuristic way to tell the two apart.
+                    finish_reason=result.finish_reason,
+                    reasoning_stripped_chars=result.reasoning_stripped_chars,
+                    output_tokens_spent=result.tokens_out,
+                    named_test_run=named_test_run,
+                    named_tests_requested=named_tests_requested,
+                )
+        except FileNotFoundError:
+            # A contract file can disappear during a package refresh. The
+            # provider answered, so retain its usage, never expose its draft
+            # or send the request to another provider for a local failure.
+            return _AttemptOutcome(
+                result=result.model_copy(update={"content": ""}),
+                gate_result=None,
+                failure_message="A required quality check file was unavailable after inference.",
+                timeout_result=None,
+                preamble_chars=0,
+                output_refusal=None,
             )
         from omnimarket.delegation.deliverable_extraction import (
             gate_result_with_output_refusal,
@@ -6461,20 +6597,7 @@ class LocalDelegationDispatchPort:
             "quality_gates_failed": [] if quality_passed else [failure_message],
             "error_message": failure_message,
             "escalation_count": escalation_count,
-            # OMN-21213: the typed ``transition`` stays in the in-process result;
-            # the released wire record does not carry it yet, so the evidence
-            # row reads it from ``acceptance_detail``.
-            "attempts": stamp_attempt_lineage(
-                [
-                    {
-                        key: value
-                        for key, value in attempt.items()
-                        if key != "transition"
-                    }
-                    for attempt in attempts
-                ],
-                correlation_id=correlation_id,
-            ),
+            "attempts": _wire_attempts(attempts, correlation_id),
             # OMN-19448: the deciding inference result's stop reason.
             "finish_reason": result.finish_reason.value,
             "truncated": is_truncated_by_output_budget(result.finish_reason),
@@ -7119,6 +7242,8 @@ class _AttemptOutcome:
         ran; the loop inspects ``gate_result.passed`` to accept or escalate.
       * ``result`` set + ``gate_result`` None — the effect returned a transport
         failure (``result.success`` is False); the loop terminates FAILED.
+      * successful ``result`` + ``failure_message`` without a verdict — a local
+        gate dependency was missing. Stop unscored and preserve the call.
       * ``result`` None + ``failure_message`` + ``timeout_result`` set — the effect
         timed out; the loop projects ``timeout_result`` and terminates FAILED.
     """
@@ -7190,6 +7315,7 @@ class _LocalShrinkPorts:
     def __init__(
         self,
         *,
+        run_steps: RunStepRecorder,
         run_attempt: Callable[..., Awaitable[_AttemptOutcome]],
         is_accepted: Callable[..., bool],
         next_backend: Callable[..., ModelResolvedDelegationBackend | None],
@@ -7208,6 +7334,11 @@ class _LocalShrinkPorts:
         size_band: str | None,
     ) -> None:
         self._run_attempt = run_attempt
+        self._run_steps = run_steps
+        self.usage: list[_AttemptUsage] = []
+        self.interrupted: (
+            tuple[ModelResolvedDelegationBackend, ModelLlmDelegationCallResult] | None
+        ) = None
         self._is_accepted = is_accepted
         self._next_backend = next_backend
         self._evaluate_gate = evaluate_gate
@@ -7232,6 +7363,7 @@ class _LocalShrinkPorts:
     ) -> ModelShrinkUnitOutcome:
         unit_prompt = self._caps.prompt_for(unit_slice_text(unit))
         outcome = await self._run_attempt(
+            run_steps=self._run_steps,
             backend=backend,
             prompt=unit_prompt,
             task_type=self._task_type,
@@ -7255,6 +7387,25 @@ class _LocalShrinkPorts:
             "quality_gate_passed": False,
         }
         result, gate = outcome.result, outcome.gate_result
+        if result is not None:
+            self.usage.append(
+                _AttemptUsage.of(
+                    result,
+                    model_id=result.served_model_id or backend.model_id,
+                    backend=backend,
+                )
+            )
+            if result.success and gate is None:
+                self.interrupted = (backend, result)
+                attempt.update(
+                    {
+                        "error_message": outcome.failure_message,
+                        "duration_ms": result.latency_ms,
+                        "cost_usd": float(result.actual_cost_usd),
+                        "quality_score": None,
+                    }
+                )
+                raise ShrinkGateInterruptedError(attempt)
         if result is None or gate is None:
             attempt["error_message"] = outcome.failure_message or "no answer"
             return ModelShrinkUnitOutcome(answer="", passed=False, attempt=attempt)
@@ -7265,6 +7416,13 @@ class _LocalShrinkPorts:
         )
         gate = apply_measured_rubric(gate, verdict, task_class=self._task_type)
         passed = self._is_accepted(self._task_type, gate)
+        self._run_steps.quality_gate(
+            backend_id=backend.backend_id,
+            failure_cause=None
+            if passed
+            else EnumDelegationTerminalFailureCause.QUALITY_GATE_REFUSED.value,
+            reason="; ".join(gate.failure_reasons),
+        )
         attempt.update(
             {
                 "quality_gate_passed": passed,

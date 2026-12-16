@@ -14,6 +14,7 @@ import asyncio
 import json
 import re
 import sqlite3
+from contextlib import closing
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -26,6 +27,7 @@ from omnimarket.delegation.rubric.contract_loader import load_delegation_class_r
 from omnimarket.handlers.routing.delegation_backend_resolution import (
     ModelResolvedDelegationBackend,
 )
+from omnimarket.inference.task_class_authority import load_task_class_authority
 from omnimarket.models.delegation.model_size_band import EnumSizeBand
 from omnimarket.models.delegation.wire.model_attempt_configuration import (
     ModelAttemptConfiguration,
@@ -328,3 +330,37 @@ def test_config_swap_capped_through_the_local_port(
     assert kinds[:2] == ["first_try", "config_swap"]
     assert "split_child" in kinds
     assert kinds[-1] == "recombine_check"
+
+
+@pytest.mark.parametrize("lost_at", [2, 3])
+def test_missing_gate_file_stops_split_without_losing_child_usage(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, lost_at: int
+) -> None:
+    _arm(monkeypatch)
+    missing = tmp_path / "missing.yaml"
+
+    class InterruptedEffect(_Effect):
+        def __call__(
+            self, request: ModelLlmDelegationCallRequest
+        ) -> ModelLlmDelegationCallResult:
+            answer = super().__call__(request)
+            if len(self.calls) == lost_at:
+                monkeypatch.setattr(load_task_class_authority, "_default_path", missing)
+            return answer.model_copy(update={"actual_cost_usd": Decimal("0.001")})
+
+    effect = InterruptedEffect()
+    result, stored = _run(tmp_path, effect)
+    assert len(effect.calls) == lost_at
+    assert result["status"] == "failed"
+    assert result["content"] == ""
+    assert result["quality_score"] is None
+    assert result["cost_usd"] == pytest.approx(0.001 * lost_at)
+    assert len(stored) == lost_at
+    assert stored[-1]["attempt_kind"] == "split_child"
+    assert stored[-1]["parent_attempt_id"] == stored[0]["attempt_id"]
+    assert stored[-1].get("quality_score") is None
+    assert str(tmp_path) not in repr((result, stored))
+    with closing(sqlite3.connect(tmp_path / "delegation.sqlite")) as conn:
+        rows = conn.execute("SELECT cost_usd FROM usage_by_model_day_calls").fetchall()
+    assert len(rows) == lost_at
+    assert sum(float(row[0]) for row in rows) == pytest.approx(0.001 * lost_at)

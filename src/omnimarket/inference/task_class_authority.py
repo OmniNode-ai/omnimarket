@@ -1370,22 +1370,19 @@ def resolve_quality_rule(name: str) -> ModelQualityRule | None:
 
 
 @lru_cache(maxsize=1)
+def _loaded_reasoning_preamble_policy() -> ModelReasoningPreamblePolicy | None:
+    """Cache a successful read only. A transient error must not disable segmentation."""
+    return load_task_class_authority().reasoning_preamble
+
+
 def resolve_reasoning_preamble_policy() -> ModelReasoningPreamblePolicy | None:
-    """The declared reasoning-preamble segmentation policy, or ``None``.
+    """Resolve the cached policy without caching a failed read (OMN-18379).
 
-    ``None`` is a real answer: the authority file is absent, unreadable, or
-    declares no ``reasoning_preamble`` block. The segmenter then finds no
-    boundary, the whole response is verified exactly as it was before
-    OMN-18379, and the receipt says ``no_boundary_found``. Failing closed here
-    means NOT cutting: a segmenter that guessed a boundary from an unreadable
-    contract would silently drop a customer's answer, which is a far worse
-    outcome than the veto this ticket exists to remove.
-
-    Cached for the same reason ``_quality_rules`` is: the gate is a pure
-    reducer called per delegation and per declared check.
+    Without a readable policy or declared boundary, verify the entire response.
+    Guessing a cut could discard the answer. The receipt reports no_boundary_found.
     """
     try:
-        return load_task_class_authority().reasoning_preamble
+        return _loaded_reasoning_preamble_policy()
     except (FileNotFoundError, ValueError):
         return None
 

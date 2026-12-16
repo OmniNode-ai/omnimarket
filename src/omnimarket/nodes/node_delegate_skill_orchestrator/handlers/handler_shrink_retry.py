@@ -20,6 +20,7 @@ their attempt kind, split id and parent attempt id (OMN-20168).
 
 from __future__ import annotations
 
+from collections.abc import Awaitable
 from typing import Protocol, cast, get_args
 from uuid import UUID, uuid5
 
@@ -84,6 +85,15 @@ class ProtocolShrinkRetryPorts(Protocol):
         ...
 
 
+class ShrinkGateInterruptedError(Exception):
+    """A unit answered but cannot be checked. Stop without retry or recombination."""
+
+    def __init__(self, attempt: dict[str, object]) -> None:
+        super().__init__(attempt["error_message"])
+        self.attempt = attempt
+        self.events: tuple[dict[str, object], ...] = ()
+
+
 class _Run:
     """Mutable bookkeeping for one shrink path."""
 
@@ -104,6 +114,21 @@ class _Run:
         self.events: list[dict[str, object]] = []
         self.unit_attempts = 0
         self.max_depth_reached = 0
+
+    async def run_unit(
+        self,
+        call: Awaitable[ModelShrinkUnitOutcome],
+        *,
+        kind: EnumDelegationAttemptKind,
+        parent: UUID,
+    ) -> tuple[ModelShrinkUnitOutcome, UUID]:
+        try:
+            outcome = await call
+        except ShrinkGateInterruptedError as exc:
+            self.record(exc.attempt, kind=kind, parent=parent)
+            exc.events = tuple(self.events)
+            raise
+        return outcome, self.record(outcome.attempt, kind=kind, parent=parent)
 
     def record(
         self,
@@ -290,10 +315,9 @@ class HandlerShrinkRetry:
         run.max_depth_reached = max(run.max_depth_reached, depth)
         ran: list[tuple[ModelDelegationSplitUnit, ModelShrinkUnitOutcome, UUID]] = []
         for unit in units:
-            outcome = await ports.run_unit(unit)
             run.unit_attempts += 1
-            attempt_id = run.record(
-                outcome.attempt,
+            outcome, attempt_id = await run.run_unit(
+                ports.run_unit(unit),
                 kind=EnumDelegationAttemptKind.SPLIT_CHILD,
                 parent=parent,
             )
@@ -352,9 +376,8 @@ class HandlerShrinkRetry:
                     )
                 )
                 continue
-            escalated = await ports.escalate_unit(unit)
-            run.record(
-                escalated.attempt,
+            escalated, _ = await run.run_unit(
+                ports.escalate_unit(unit),
                 kind=EnumDelegationAttemptKind.UNIT_ESCALATION,
                 parent=attempt_id,
             )
