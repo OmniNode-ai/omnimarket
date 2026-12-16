@@ -4,7 +4,8 @@
 
 queue-plan      lease this run's lines (the plan step); its answer is the launch step's stdin
 queue-place     place each leased line with the remote-lane runner and settle it (the launch step)
-queue-load      load queue lines from a file, or ``-`` for stdin; ``--held`` stores them without making them placeable
+queue-load      load queue lines from a file, or ``-`` for stdin; ``--held`` stores them without making them placeable. A line
+                the runner's brief check is sure to refuse is refused here, each named with its fix, exit 65, none stored
 queue-activate  make held lines placeable (``--lane`` names them, a refused line too once its cause is fixed; none is all held)
 queue-settings  store the operator's placement settings (JSON, from a file or ``-``); placing refuses without them
 queue-read      print the count per state and, with ``--reasons``, the reason of every line that is waiting or refused
@@ -42,6 +43,7 @@ from omnimarket.nodes.node_floor_fill_orchestrator.orchestration.ports import (
     ProtocolFloorStateStore,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
+    LaneQueueError,
     ModelLaneQueueBounds,
     ModelLaneQueueLine,
     ModelLaneQueuePlan,
@@ -66,6 +68,8 @@ VERBS = (
     "queue-read",
 )
 EXIT_INPUT_UNAVAILABLE = 69
+#: A line the queue refuses at load: the text names each line and its fix, and none of the file is stored.
+EXIT_LINE_REFUSED = 65
 #: The settings row's key; a lane name starts with a letter or digit, so no line can take it.
 SETTINGS_KEY = "@placement-settings"
 
@@ -373,6 +377,9 @@ def run_verb(
     except LaneQueueInputError as exc:
         sys.stderr.write(f"lane-queue REFUSED {exc}\n")
         return EXIT_INPUT_UNAVAILABLE
+    except LaneQueueError as exc:
+        sys.stderr.write(f"lane-queue REFUSED {exc}\n")
+        return EXIT_LINE_REFUSED
     sys.stdout.write(answer + "\n")
     return 0
 
