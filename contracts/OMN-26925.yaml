@@ -7,9 +7,16 @@ summary: >-
   The omnimarket slice found while measuring hook capture on the lab: the lab alarm's fix-cause STATUS row carried a
   hook capture queue count frozen in node_lab_alarm's contract, and now reads the live journal depth. The hook-preflight
   detach itself is a change in another repository and is not delivered here.
+delivers: [AC3]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+requirements:
+  - id: "req-omn26925-commit-hook-scope"
+    statement: "A commit of one node file runs the checks of that file, and a whole-repository scan leaves the local stages only for a strict CI job that runs the same module."
+    acceptance:
+      - id: "AC3"
+        statement: "AC3: on a loaded lab host a lane's commit completes once the hook finishes -- falsifier: a lane on a lab host at load above 40 still loops on the same hook"
 evidence_requirements: []
 context:
   ac_binding_provenance:
@@ -29,6 +36,10 @@ context:
         proposed_by: lane=q-g7431-0040c
         accepted_by: lane=q-g7431-0040c
         accepted_at: "2026-12-08T00:55:00Z"
+    dod-omn26925-commit-hook-scope:
+      - label: AC3
+        criterion_hash: 47d476c60e06bf2724b73047d0276c027b8807c8962601aa110162c5897f8b33
+        proposed_by: lane=committime-2315
 emergency_bypass:
   enabled: false
   justification: ""
@@ -65,4 +76,27 @@ dod_evidence:
     checks:
       - check_type: "command"
         check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26925 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lab_alarm -q --no-cov -m "not kafka"'
+        cwd: "."
+  - id: "dod-omn26925-commit-hook-scope"
+    description: >-
+      A commit of one node file runs that file's checks. The two whole-repository scans that left the push stage are strict
+      CI Summary jobs running the same module and baseline, the host reconciler suite runs for what it covers and in CI, the
+      projection gates read contracts with libyaml, and a new worktree starts the type check from the last passing cache.
+      Every case fails at the merge base.
+    source: "manual"
+    binds_ac: [AC3]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/ci/test_commit_hook_scope_omn26925.py -q -n 0 --no-cov -p no:cacheprovider"
+        cwd: "."
+  - id: "dod-omn26925-normalization-symmetry-scoped"
+    description: >-
+      The normalization-symmetry hook parses the files that name TopicBase and the files that define a model those files pass
+      as an argument, not every file under src, and gives the whole-tree scan's verdict on recorded two-file inputs, refused
+      and passed. The test fails at the merge base, where the scoped scan module does not exist.
+    source: "manual"
+    binds_ac: [AC3]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/ci/test_normalization_symmetry_scoped_omn26925.py -q -n 0 --no-cov -p no:cacheprovider"
         cwd: "."

@@ -7,14 +7,21 @@ a session of its own with its output going to ``<output_dir>/<lane>.log``, and t
 pid. ``run_bounded`` runs the command in the foreground, returns its exit code and standard output, and at the
 deadline ends the child's whole process group so no child is left running. The spec's environment is the
 process's whole environment: nothing is inherited from the caller.
+
+``start_detached`` also puts the process in a systemd scope of its own (``systemd-run --user --scope``) when the
+host has one: a worker started from a service otherwise stays in that service's cgroup, so a restart of the service
+kills it and it shares the service's CPU limit. The scope execs the worker in place, so the pid returned is still
+the worker's and its session and process group are unchanged.
 """
 
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import signal
 import subprocess
+import uuid
 from pathlib import Path
 from typing import ClassVar
 
@@ -25,6 +32,39 @@ from omnibase_spi.contracts.services import (
 )
 
 from omnimarket.nodes.node_lane_process_effect.overlay import ModelLaneProcessOverlay
+
+
+def _scope_prefix(spec: ModelLaneStartSpec) -> tuple[tuple[str, ...], dict[str, str]]:
+    """The ``systemd-run`` prefix and the user-manager variables to add, or two empty values when no scope can start.
+
+    A scope needs ``systemd-run`` on the spec's PATH and the user manager's bus, found in the spec's
+    ``XDG_RUNTIME_DIR`` or the user's directory under run/user. Where either is missing (macOS, no linger) the worker starts plainly.
+    """
+    env = dict(spec.environment)
+    if shutil.which("systemd-run", path=env.get("PATH", os.defpath)) is None:
+        return (), {}
+    runtime = env.get("XDG_RUNTIME_DIR") or str(
+        Path(os.sep, "run", "user", str(os.getuid()))
+    )
+    bus = Path(runtime) / "bus"
+    if not bus.exists():
+        return (), {}
+    extra = {"XDG_RUNTIME_DIR": runtime}
+    if not env.get("DBUS_SESSION_BUS_ADDRESS"):
+        extra["DBUS_SESSION_BUS_ADDRESS"] = f"unix:path={bus}"
+    unit = re.sub(r"[^A-Za-z0-9_.-]", "_", spec.lane)
+    return (
+        "systemd-run",
+        "--user",
+        "--scope",
+        "--quiet",
+        "--collect",
+        "--unit",
+        f"onex-lane-{unit}-{uuid.uuid4().hex[:8]}",
+        "--description",
+        f"onex lane worker {spec.lane}",
+        "--",
+    ), extra
 
 
 class HandlerPosixProcess:
@@ -69,13 +109,14 @@ class HandlerPosixProcess:
         refusal = self._refusal(spec)
         if refusal is not None:
             return ModelLaneProcessStartResult(state="failed", cause=refusal)
+        prefix, extra_env = _scope_prefix(spec)
         try:
             self._output_dir.mkdir(parents=True, exist_ok=True)
             with self._log_path(spec.lane).open("ab") as log:
                 process = subprocess.Popen(
-                    spec.argv,
+                    (*prefix, *spec.argv),
                     cwd=spec.working_directory,
-                    env=dict(spec.environment),
+                    env={**dict(spec.environment), **extra_env},
                     stdin=subprocess.DEVNULL,
                     stdout=log,
                     stderr=subprocess.STDOUT,
