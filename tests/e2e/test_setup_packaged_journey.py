@@ -1149,7 +1149,9 @@ def _ac3_python(prefix: Path) -> str:
 # and omnimarket each ship a node_baseline_capture, so the infra declaration
 # reads as a redirect of the omnimarket one. The omnimarket node is renamed to
 # node_baseline_probe_capture for the release 0.0.5 pins; remove this entry then.
-_KNOWN_CROSS_PACKAGE_CLASHES = frozenset({"onex.nodes:node_baseline_capture"})
+_KNOWN_CROSS_PACKAGE_CLASHES: frozenset[str] = (
+    frozenset()
+)  # OMN-27213: the rename removed the only clash
 
 
 def _ac3_entry_problems(findings: list[ModelReleaseCandidateFinding]) -> list[str]:
@@ -1350,9 +1352,9 @@ def test_ac3_judge_counts_an_unmanifested_entry_point() -> None:
 
     Failure modes: the judge drops every ENTRY_POINT_EXTRA (an install that
     adds an onex.cli or onex.nodes entry the manifest lacks passes); or it
-    stops excusing the named cross-package clash (AC3 fails on the known
-    omnibase-infra and omnimarket node_baseline_capture pair). Both forms of
-    EXTRA the verifier writes are fed in.
+    still excuses node_baseline_capture after the OMN-27213 rename removed that
+    clash, so a new clash under the old name would pass AC3 unseen. Both forms
+    of EXTRA the verifier writes are fed in.
     """
     extra = EnumReleaseCandidateFinding.ENTRY_POINT_EXTRA
     clash = _ac3_finding(
@@ -1363,7 +1365,8 @@ def test_ac3_judge_counts_an_unmanifested_entry_point() -> None:
         "onex.nodes:node_baseline_capture",
         "x:y declared by omnibase-infra, manifest a:b",
     )
-    assert _ac3_entry_problems([clash, redirect]) == []
+    # OMN-27213: nothing is excused now, so both forms of the old clash count.
+    assert len(_ac3_entry_problems([clash, redirect])) == 2
     for unmanifested in (
         _ac3_finding(extra, "onex.cli:rogue", "pkg.cli:main declared by omninode-onex"),
         _ac3_finding(
