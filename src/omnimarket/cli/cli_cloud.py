@@ -99,10 +99,6 @@ from omnibase_infra.gateway.models.model_gateway_api_key import (
 from pydantic import SecretStr
 
 from omnimarket.cli.choice_from_authority import ChoiceFromAuthority
-from omnimarket.cloud.cloud_run_local_record import (
-    UNKNOWN_TASK_TYPE,
-    CloudRunNotRecordableError,
-)
 from omnimarket.cloud.completion_bound import read_declared_completion_bound
 from omnimarket.cloud.migrate_legacy_cloud_block import (
     migrate_legacy_cloud_block,
@@ -118,7 +114,9 @@ from omnimarket.cloud.transport_cloud_delegation import (
     DEFAULT_POLL_INTERVAL_SECONDS,
     TransportCloudDelegation,
 )
+from omnimarket.handlers.cloud_receipt_text import failure_attribution_lines
 from omnimarket.inference.task_class_authority import load_task_class_authority
+from omnimarket.nodes.node_cloud_run_local_record_effect import record_gateway_run
 from omnimarket.nodes.node_onex_sign_in_effect.handlers import (
     cloud_delegate_credential as cloud_credential,
 )
@@ -227,30 +225,6 @@ def _assert_receipt_is_for(
         "written — a receipt filed under another run's id is not evidence "
         "about this one. Fetch that workflow deliberately with 'onex cloud "
         f"receipt {receipt.workflow_id}'."
-    )
-
-
-def _failure_attribution_lines(
-    receipt: ModelCloudDelegationReceipt,
-) -> tuple[str, ...]:
-    """The gateway's typed explanation of a failed run, as printable lines.
-
-    OMN-17372. A keyless customer's delegation is refused by name, with a
-    stable code, before any provider is contacted; a provider outage is a
-    different situation with a different correct response. Until the gateway
-    carried the attribution both rendered here as the same two words, so this
-    prints whichever of the four fields the gateway actually supplied and
-    invents nothing for the ones it did not. ``code`` leads because it is the
-    field a script routes on.
-    """
-    labelled = (
-        ("code", receipt.terminal_failure_code),
-        ("class", receipt.terminal_failure_class),
-        ("reason", receipt.terminal_failure_reason),
-        ("do", receipt.terminal_remediation),
-    )
-    return tuple(
-        f"{label:>8}: {value}" for label, value in labelled if value is not None
     )
 
 
@@ -382,53 +356,6 @@ def _transport_factory_from_context(ctx: click.Context) -> Any:
     if isinstance(ctx.obj, dict) and "transport_factory" in ctx.obj:
         return ctx.obj["transport_factory"]
     return TransportCloudDelegation
-
-
-def _record_on_local_dashboard(
-    ctx: click.Context,
-    receipt: ModelCloudDelegationReceipt,
-    *,
-    task_type: str,
-    endpoint_url: str,
-) -> None:
-    """Add the run to the local ``onex dashboard`` Runs page (OMN-26622 AC2).
-
-    The run has already succeeded and its files are saved, so a local store that
-    cannot be written is said in one line and never fails the command. Only a local
-    SQLite store is written; a projection binding that names a deployed database is
-    not this client's to write into.
-    """
-    from omnimarket.cloud.cloud_run_local_record import record_cloud_run_locally
-    from omnimarket.nodes.node_delegate_skill_orchestrator.ports.evidence_db_resolution import (
-        resolve_local_delegation_evidence_db,
-    )
-    from omnimarket.nodes.node_projection_delegation.handlers.handler_projection_delegation import (
-        HandlerProjectionDelegation,
-    )
-    from omnimarket.projection.sqlite_database import SqliteDatabaseAdapter
-
-    try:
-        if isinstance(ctx.obj, dict) and "local_evidence_db" in ctx.obj:
-            db = ctx.obj["local_evidence_db"]
-        else:
-            db = resolve_local_delegation_evidence_db()
-        if not isinstance(db, SqliteDatabaseAdapter):
-            return
-        record_cloud_run_locally(
-            receipt,
-            task_type=task_type,
-            endpoint_url=endpoint_url,
-            db=db,
-            projection_factory=HandlerProjectionDelegation,
-        )
-    except CloudRunNotRecordableError as exc:
-        click.echo(f"    note: not added to the local dashboard: {exc}", err=True)
-    except Exception as exc:  # the run itself succeeded; say so and go on
-        click.echo(
-            f"    note: not added to the local dashboard ({type(exc).__name__}); "
-            f"onex cloud receipt {receipt.workflow_id} adds it later",
-            err=True,
-        )
 
 
 @click.group("cloud")
@@ -853,9 +780,7 @@ def cloud_delegate(
         err=True,
     )
 
-    _record_on_local_dashboard(
-        ctx, receipt, task_type=task_type, endpoint_url=resolved_base_url
-    )
+    record_gateway_run(ctx.obj, receipt, task_type, resolved_base_url)
 
     # OMN-18295: which declared quality rules were applied and what each one
     # decided, on a completed run as well as a failed one.
@@ -866,7 +791,7 @@ def cloud_delegate(
         # OMN-17372: the gateway's own attribution, printed before the exit
         # message so the operator sees the code and what to do about it even
         # when the message itself scrolls past.
-        for line in _failure_attribution_lines(receipt):
+        for line in failure_attribution_lines(receipt):
             click.echo(line, err=True)
 
         # A terminal failure with no content used to be reported as the
@@ -1013,12 +938,7 @@ def cloud_receipt(
         click.echo(f"  result: {result_path}", err=True)
 
     click.echo(f" receipt: {receipt_path}", err=True)
-    _record_on_local_dashboard(
-        ctx,
-        receipt,
-        task_type=UNKNOWN_TASK_TYPE,
-        endpoint_url=resolved_base_url,
-    )
+    record_gateway_run(ctx.obj, receipt, None, resolved_base_url)
     click.echo(
         f"   model: {receipt.terminal_model_used} "
         f"({receipt.terminal_total_tokens} tokens, "
