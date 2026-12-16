@@ -120,6 +120,10 @@ from omnimarket.nodes.node_projection_work_ledger.parity_unsequenced import (
 from omnimarket.nodes.node_projection_work_ledger.parity_verbs import (
     day_verb_diff,
 )
+from omnimarket.nodes.node_projection_work_ledger.parity_via import (
+    carries_bus_via,
+    is_exempt_kind,
+)
 from omnimarket.nodes.node_work_ledger_emit_effect.handlers.row_parser import (
     LedgerRowRefusalError,
     parse_ledger_row,
@@ -259,11 +263,18 @@ def compare(
     expected: dict[str, dict[str, object]] = {}
     touched: set[str] = set()
     unemittable: Counter[str] = Counter()
+    without_bus_via = 0
+    exempt_without_bus_via = 0
     for stamp, raw in stamped_rows:
         row_in_window = since <= stamp <= until
         row_in_state = since <= stamp <= state_horizon
         if not (row_in_window or row_in_state):
             continue
+        if row_in_window and not carries_bus_via(raw):
+            if is_exempt_kind(raw):
+                exempt_without_bus_via += 1
+            else:
+                without_bus_via += 1
         try:
             result = fold_row(ModelWorkLedgerFoldRequest(raw_row=raw))
         except WorkLedgerFoldError:
@@ -455,6 +466,8 @@ def compare(
         window_until=until,
         file_rows=len(in_window),
         file_rows_by_kind=dict(rows_by_kind),
+        rows_without_bus_via=without_bus_via,
+        exempt_rows_without_bus_via=exempt_without_bus_via,
         projection_rows=len(projection_rows),
         unemittable_rows=sum(unemittable.values()),
         unemittable_types=dict(unemittable),
