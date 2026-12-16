@@ -130,7 +130,7 @@ class LabRolloutContext:
             Path(name).unlink(missing_ok=True)
 
 
-class RegistryTagReader:
+class ImageTagReader:
     def __init__(self, ctx: LabRolloutContext) -> None:
         self._ctx = ctx
 
@@ -218,12 +218,12 @@ __all__: list[str] = [
     "DeclaredApplier",
     "DeclaredCheck",
     "DeclaredStatusWriter",
+    "ImageTagReader",
     "LabRolloutCommandError",
     "LabRolloutConfigError",
     "LabRolloutContext",
     "ModelCommandResult",
     "ProtocolCommandRunner",
     "ProtocolLabSettingsReader",
-    "RegistryTagReader",
     "WorkloadReader",
 ]

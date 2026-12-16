@@ -14,10 +14,10 @@ from omnimarket.nodes.node_lab_rollout_scheduled_effect.adapters.adapter_lab_rol
     DeclaredApplier,
     DeclaredCheck,
     DeclaredStatusWriter,
+    ImageTagReader,
     LabRolloutContext,
     ProtocolCommandRunner,
     ProtocolLabSettingsReader,
-    RegistryTagReader,
     WorkloadReader,
 )
 from omnimarket.nodes.node_lab_rollout_scheduled_effect.handlers.handler_lab_rollout_scheduled import (
@@ -62,7 +62,7 @@ def create_handler(
     keys = load_lab_rollout_keys()
     ctx = LabRolloutContext(reader, keys, runner)
     ports = LabRolloutPorts(
-        registry=RegistryTagReader(ctx),
+        registry=ImageTagReader(ctx),
         workloads=WorkloadReader(ctx),
         applier=DeclaredApplier(ctx),
         check=DeclaredCheck(ctx),
