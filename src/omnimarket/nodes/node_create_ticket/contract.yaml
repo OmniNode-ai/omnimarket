@@ -112,6 +112,10 @@ inputs:
     type: str
     description: "One criterion line appended exactly as given, '- [ ] AC3: text -- falsifier: text' (append_criteria)"
     required: false
+  requesting_principal:
+    type: str
+    description: "The principal the write is made for; a write other than a comment to a ticket assigned to anyone else is refused"
+    required: false
   day:
     type: str
     description: "One UTC day, YYYY-MM-DD, whose lane-created tickets repair_project lists (repair_project)"

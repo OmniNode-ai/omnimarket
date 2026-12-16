@@ -93,7 +93,8 @@ def test_appends_the_line_exactly_under_the_criteria_section() -> None:
     assert tracker.description == _BODY.replace(f"{_AC2}\n", f"{_AC2}\n{_AC3}\n")
     assert [u[0] for u in tracker.updates] == ["OMN-91002"]
     assert tracker.closed >= 1
-    assert result.description_body == tracker.description
+    assert result.description_body == ""
+    assert result.lines_added == [_AC3]
 
 
 def test_existing_criterion_lines_are_untouched() -> None:
@@ -154,7 +155,8 @@ def test_dry_run_returns_the_new_body_and_writes_nothing() -> None:
     tracker = _Tracker(_BODY)
     result = _run(tracker, dry_run=True)
     assert result.status == "dry_run"
-    assert _AC3 in result.description_body.splitlines()
+    assert result.description_body == ""
+    assert result.lines_added == [_AC3]
     assert tracker.updates == []
 
 

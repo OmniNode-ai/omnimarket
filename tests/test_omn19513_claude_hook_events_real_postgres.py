@@ -634,3 +634,26 @@ async def test_the_envelope_and_an_undeclared_payload_key_read_back_from_the_jso
     finally:
         await conn.execute(f"DROP SCHEMA IF EXISTS {_SCHEMA} CASCADE")
         await conn.close()
+
+
+@pytest.mark.integration
+async def test_a_writer_the_runtime_admits_concurrently_lands_twelve_events_in_one_batch() -> (
+    None
+):
+    """OMN-19513: the writer declares the single-loop attribute and a batch of twelve lands."""
+    conn = await _connect_or_skip()
+    try:
+        await _setup(conn)
+        writer = _scoped_writer(conn)
+        assert writer.onex_projection_single_loop_database is True
+        events = _jsonl(_FIXTURES / "scenarios" / "subagent_tree.events.jsonl")[:12]
+        outcomes = await _project_in_batches(writer, events, 12)
+        assert len(outcomes) == 12
+        assert all(o["event_inserted"] is True for o in outcomes)
+        count = await conn.fetchval(
+            f"SELECT count(*) FROM {_SCHEMA}.claude_hook_events"
+        )
+        assert count == 12
+    finally:
+        await conn.execute(f"DROP SCHEMA IF EXISTS {_SCHEMA} CASCADE")
+        await conn.close()

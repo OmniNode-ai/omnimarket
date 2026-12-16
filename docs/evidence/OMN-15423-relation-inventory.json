@@ -7843,6 +7843,7 @@
       "partitioning": [],
       "producer": "node_projection_work_ledger",
       "readers": [
+        "node_work_ledger_copy_effect",
         "service:omnimarket_projection_migration_runner"
       ],
       "target_schema": "omninode_internal",
@@ -9225,6 +9226,7 @@
         "node_host_observability_install_effect",
         "node_host_table_keys_ingest_effect",
         "node_host_table_keys_read_effect",
+        "node_item_owner_dispatch_effect",
         "node_lab_disk_watermark_effect",
         "node_lab_fill_effect",
         "node_overlay_assertion_stale_compute",
@@ -12336,6 +12338,7 @@
       "partitioning": [],
       "producer": "node_projection_work_ledger",
       "readers": [
+        "node_work_ledger_copy_effect",
         "node_work_ledger_query_effect"
       ],
       "target_schema": "omninode_internal",
@@ -12432,6 +12435,7 @@
         "node_projection_freshness_alert_effect",
         "node_session_context_sources_effect",
         "node_work_ledger_append_effect",
+        "node_work_ledger_copy_effect",
         "node_work_ledger_emit_effect",
         "node_work_ledger_graph_query_effect",
         "node_work_ledger_query_effect",
@@ -12490,7 +12494,9 @@
       "owner_declaration": "node_projection_work_ledger",
       "partitioning": [],
       "producer": "node_projection_work_ledger",
-      "readers": [],
+      "readers": [
+        "node_work_ledger_copy_effect"
+      ],
       "target_schema": "omninode_internal",
       "writers": [
         "node_projection_work_ledger"
@@ -12548,6 +12554,7 @@
       "producer": "node_projection_work_ledger",
       "readers": [
         "node_pr_landing_orchestrator",
+        "node_work_ledger_copy_effect",
         "node_work_ledger_query_effect",
         "node_work_ledger_reducer_compute"
       ],

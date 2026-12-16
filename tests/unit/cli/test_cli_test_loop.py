@@ -117,7 +117,7 @@ def _fake_delegate(
         # ``onex delegate --json`` prints one typed receipt envelope on stdout.
         assert "--json" in argv
         envelope = {
-            "skill_name": "delegate",
+            "skill_name": "node_delegate_skill_orchestrator",
             "status": "success",
             "run_id": run_id,
             "correlation_id": correlation_id,
