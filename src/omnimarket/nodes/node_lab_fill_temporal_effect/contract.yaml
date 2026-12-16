@@ -125,6 +125,10 @@ lane_queue:
     row_limit: 4000
     # The ledger node refuses an answer over 917516 bytes; three hours of these rows passed it, so each hour is its own read.
     window_seconds: 3600
+    # The windows are the clock's own hours. An hour that ended this long ago (late rows have landed) is read once and its digest is
+    # kept in the fill's shared store, so the plan reads the open hour and never the whole lookback again (OMN-24927: three reads at
+    # once, each 11 to 120 s, took the plan to 187 to 272 s and a refused one made the 60 s retry read all three again).
+    seal_seconds: 900
     # The bus reader queues its callers: one read took 11 to 44 s whatever its window, and some passed the reader's own 60 s.
     command_args: ["--timeout", "150"]
     timeout_seconds: 170

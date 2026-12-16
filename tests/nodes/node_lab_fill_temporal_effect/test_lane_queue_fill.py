@@ -1174,3 +1174,124 @@ def test_a_resent_brief_with_no_named_cells_carries_the_row_text(
     line = _document_of(store)
     assert "pushed no PR yet" in line.brief
     assert line.pr == "-"
+
+
+# The plan's ledger read, from the recorded 2026-12-16 run (OMN-24927): each bus read took 11 to 120 s whatever its
+# window, the lookback was three reads at once on every run, and the reader answered them one after the other, so the
+# plan ran 187 to 272 s against a 320 s start deadline and the 60 s retry read all three again.
+def _counting_reader(tmp_path: Path, fail_hour: str = "") -> tuple[str, Path]:
+    log = tmp_path / "calls.log"
+    reader = tmp_path / "counting.py"
+    reader.write_text(
+        "import json, sys\n"
+        "q = json.load(sys.stdin)\n"
+        f"open({str(log)!r}, 'a').write(q['since'] + '\\n')\n"
+        f"if {fail_hour!r} and q['since'][11:13] == {fail_hour!r}:\n"
+        "    sys.exit('Error: Work-ledger read refused (TimeoutError)')\n"
+        "lane = 'l' + q['since'][11:13]\n"
+        "row = {'row_type': 'CLAIM', 'row_lane': lane, 'row_timestamp': q['since'],\n"
+        "       'raw_row': q['since'] + ' | CLAIM | lane=' + lane + ' | actor=script:onex-remote-lane'}\n"
+        "print(json.dumps({'status': 'ok', 'truncated': False, 'rows': [row]}))\n"
+    )
+    return f"{sys.executable} {reader}", log
+
+
+def _calls(log: Path) -> list[str]:
+    return log.read_text().split() if log.exists() else []
+
+
+def _queue_cache() -> HandlerFloorFillWorkQueue:
+    return HandlerFloorFillWorkQueue(
+        store=InMemoryFloorStateStore(), now=lambda: T0, lease_ttl_seconds=600
+    )
+
+
+def test_a_closed_hour_is_read_once_and_the_next_plan_reads_only_the_open_hour(
+    tmp_path: Path,
+) -> None:
+    cfg = fill.load_queue_config(str(tmp_path))["lane_rows"]
+    command, log = _counting_reader(tmp_path)
+    environ = {cfg["command_env"]: command}
+    cache = _queue_cache()
+    until = T0 + timedelta(hours=3, minutes=20)
+    first = fill.lane_rows(cfg, T0, until, environ, cache=cache)
+    assert len(_calls(log)) == 4
+    log.unlink()
+    second = fill.lane_rows(cfg, T0, until + timedelta(minutes=5), environ, cache=cache)
+    assert _calls(log) == ["2026-12-14T23:00:00Z"]
+    assert second.claimed == first.claimed == {"l20", "l21", "l22", "l23"}
+    assert second.running == first.running
+
+
+def test_the_hours_that_were_read_stay_stored_when_one_hour_is_refused(
+    tmp_path: Path,
+) -> None:
+    cfg = fill.load_queue_config(str(tmp_path))["lane_rows"]
+    command, _ = _counting_reader(tmp_path, fail_hour="22")
+    environ = {cfg["command_env"]: command}
+    cache = _queue_cache()
+    until = T0 + timedelta(hours=3, minutes=20)
+    with pytest.raises(fill.LaneQueueInputError, match="TimeoutError"):
+        fill.lane_rows(cfg, T0, until, environ, cache=cache)
+    healthy, log2 = _counting_reader(tmp_path)
+    log2.unlink()
+    lanes = fill.lane_rows(cfg, T0, until, {cfg["command_env"]: healthy}, cache=cache)
+    assert sorted(_calls(log2)) == ["2026-12-14T22:00:00Z", "2026-12-14T23:00:00Z"]
+    assert lanes.claimed == {"l20", "l21", "l22", "l23"}
+
+
+def test_the_queue_plan_run_again_reads_fewer_windows_than_the_first(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    cfg = fill.load_queue_config(str(tmp_path))["lane_rows"]
+    command, log = _counting_reader(tmp_path)
+    store = InMemoryFloorStateStore()
+    root = ["--registry-root", str(tmp_path)]
+    source = tmp_path / "queue.tsv"
+    source.write_text(LOADABLE, encoding="utf-8")
+    settings = tmp_path / "settings.json"
+    settings.write_text(
+        lane_queue.ModelLaneQueueSettings(
+            max_running_lanes=6,
+            runner="/runner.py",
+            place_flags=("--parent", "p"),
+            secret_folder="/folder",
+            secret_names=(),
+        ).model_dump_json()
+    )
+    assert _run(["queue-load", "--file", str(source), *root], store, {}) == 0
+    assert _run(["queue-settings", "--file", str(settings), *root], store, {}) == 0
+    environ = {cfg["command_env"]: command, fill.ENV_STEP_KEY: "run-1/plan"}
+    assert _run(["queue-plan", *root], store, environ) == 0
+    cold = len(_calls(log))
+    log.unlink()
+    environ[fill.ENV_STEP_KEY] = "run-2/plan"
+    assert _run(["queue-plan", *root], store, environ) == 0
+    warm = len(_calls(log))
+    capsys.readouterr()
+    assert cold >= 3
+    assert warm <= 2 < cold
+
+
+def test_a_crash_read_from_a_kept_hour_keeps_its_reason_and_its_note(
+    tmp_path: Path,
+) -> None:
+    cfg = fill.load_queue_config(str(tmp_path))["lane_rows"]
+    reader = tmp_path / "ended.py"
+    reader.write_text(
+        "import json, sys\n"
+        "q = json.load(sys.stdin)\n"
+        "stamp = q['since'][:11] + '20:10:00Z'\n"
+        "rows = []\n"
+        "if q['since'][11:13] == '20':\n"
+        "    rows = [{'row_type': 'TERMINAL', 'row_lane': 'lx', 'row_timestamp': stamp,\n"
+        "             'raw_row': stamp + ' | TERMINAL | lane=lx | outcome=needs-pr-open | blocker=pushed no PR yet'}]\n"
+        "print(json.dumps({'status': 'ok', 'truncated': False, 'rows': rows}))\n"
+    )
+    environ = {cfg["command_env"]: f"{sys.executable} {reader}"}
+    cache = _queue_cache()
+    until = T0 + timedelta(hours=3, minutes=20)
+    first = fill.lane_rows(cfg, T0, until, environ, cache=cache)
+    second = fill.lane_rows(cfg, T0, until + timedelta(minutes=5), environ, cache=cache)
+    assert first.why == second.why == {"lx": "ended-needs-pr-open"}
+    assert second.notes["lx"] == {"blocker": "pushed no PR yet"}
