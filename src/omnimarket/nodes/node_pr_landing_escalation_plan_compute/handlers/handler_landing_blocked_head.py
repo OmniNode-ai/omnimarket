@@ -573,7 +573,7 @@ RUN_FIELDS = ("name", "path", "event", "status", "conclusion", "id")
 
 def absent_runs_argv(repo_full: str, head: str) -> list[str]:
     """The controller host's one read for an absent context: the workflow runs GitHub holds for ``head``."""
-    return ["gh", "api", f"repos/{repo_full}/actions/runs?head_sha={head}&per_page=100"]
+    return ["onex", "scm", "run-list", repo_full, "--head-sha", head]
 
 
 NO_RED = "# No check is red at this head: there is no failing log to read."
@@ -980,7 +980,7 @@ SUPERSEDED_CLOSE = (
 )
 RETARGET_ASK = (
     "landing-controller (OMN-19998): this pull request is based on `main`, but `{repo}` lands on `dev`, and `main` "
-    "takes only promotion and hotfix branches. Please change its base to `dev` (for example `gh pr edit {n} --base "
+    "takes only promotion and hotfix branches. Please change its base to `dev` (for example `onex scm pr-edit {n} --base "
     "dev`) and update the branch. No fix worker is sent to it while it is based on `main`."
 )
 INFRA_TRANSIENT_MSG = (  # OMN-23868: a second identical infrastructure failure at one head

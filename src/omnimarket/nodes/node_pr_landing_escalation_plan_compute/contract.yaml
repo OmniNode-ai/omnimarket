@@ -67,6 +67,8 @@ runtime_dispatch:
   terminal_events:
     success: "onex.evt.omnimarket.pr-landing-escalation-plan-completed.v1"
     failure: "onex.evt.omnimarket.pr-landing-escalation-plan-failed.v1"
+  callers:
+    - path: src/omnimarket/contracts/landing_workflow/landing_workflow.v1.yaml
 descriptor:
   node_archetype: compute
   purity: pure
