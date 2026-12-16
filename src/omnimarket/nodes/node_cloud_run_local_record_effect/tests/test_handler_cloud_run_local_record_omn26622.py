@@ -12,11 +12,13 @@ loads the projection contract for nothing.
 
 from __future__ import annotations
 
+import uuid
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from omnimarket.cloud.model_cloud_delegation import ModelCloudDelegationReceipt
 from omnimarket.nodes.node_cloud_run_local_record_effect.container.container_cloud_run_local_record import (
     build_handler,
 )
@@ -27,7 +29,6 @@ from omnimarket.nodes.node_cloud_run_local_record_effect.models.model_cloud_run_
     ModelCloudRunRecordRequest,
 )
 from omnimarket.projection.sqlite_database import SqliteDatabaseAdapter
-from tests.unit.cli.test_cli_cloud import _receipt
 
 pytestmark = pytest.mark.unit
 
@@ -47,10 +48,30 @@ def _db(tmp_path: Path) -> SqliteDatabaseAdapter:
     return SqliteDatabaseAdapter(tmp_path / "delegation.sqlite")
 
 
-def _with_split(**update: Any) -> Any:
-    return _receipt().model_copy(
-        update={"prompt_tokens": 60, "completion_tokens": 39, "cost_usd": 0.5, **update}
-    )
+def _with_split(**update: Any) -> ModelCloudDelegationReceipt:
+    """A completed receipt as the gateway serves it since OMN-27553, with the split and cost."""
+    fields: dict[str, Any] = {
+        "workflow_id": str(uuid.uuid4()),
+        "tenant_id": str(uuid.uuid4()),
+        "correlation_id": str(uuid.uuid4()),
+        "workflow_type": "delegation-inference",
+        "status": "completed",
+        "submitted_at": "2026-08-29T15:00:00Z",
+        "completed_at": "2026-08-29T15:00:08Z",
+        "terminal_model_used": "gemini-2.5-flash-lite",
+        "terminal_total_tokens": 99,
+        "terminal_latency_ms": 1083,
+        "result_content": "A delegation receipt proves what ran.",
+        "event_count": 4,
+        "projection_row_hash": "31266a6d",
+        "terminal_event_hash": "9fe84da7",
+        "verifier": "my-laptop",
+        "prompt_tokens": 60,
+        "completion_tokens": 39,
+        "cost_usd": 0.5,
+    }
+    fields.update(update)
+    return ModelCloudDelegationReceipt.model_validate(fields)
 
 
 def test_the_run_is_written_through_the_container_projection(tmp_path: Path) -> None:
