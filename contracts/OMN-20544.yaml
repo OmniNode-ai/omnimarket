@@ -64,3 +64,11 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run pytest tests/test_worktree_reconcile_ledger_projection.py -k 'answerer_budget or never_be_set_above_six_hours or in_the_window_stays_live' -q -n 0 --no-cov -p no:cacheprovider
         cwd: .
+  - id: dod-omn20544-projection-window-deploy-probe
+    description: 'Deploy probe: the projection ledger reader at the checked-out commit reads the policy window projection_lookback_hours, which the merge base does not.'
+    source: manual
+    checks:
+      - check_type: command
+        check_value: |-
+          bash -o pipefail -c 'gh api "repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_worktree_reconcile_effect/handlers/adapter_ledger_projection.py?ref=$(git rev-parse HEAD)" --jq .content | base64 -d | grep -F "projection_lookback_hours" > /dev/null'
+        cwd: .
