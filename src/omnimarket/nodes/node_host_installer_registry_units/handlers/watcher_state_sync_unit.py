@@ -38,7 +38,7 @@ def render_state_sync(
     target = Path(request.registry_root) / str(unit["state_path"])
     interval = int(unit["schedule"]["start_interval"])
     timeout = int(unit["schedule"].get("run_timeout_s") or interval)
-    rsync = ["rsync", *[str(a) for a in unit["rsync_args"]]]
+    rsync = ["/usr/bin/rsync", *[str(a) for a in unit["rsync_args"]]]
     ssh = "ssh -o BatchMode=yes -o ConnectTimeout=10"
     exec_start = " ".join(
         shlex.quote(part)

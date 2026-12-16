@@ -36,7 +36,7 @@ def test_service_rsyncs_from_the_serve_host_to_the_first_path(tmp_path: Path) ->
     service, timer = render_state_sync(request(tmp_path), unit)
     target = tmp_path / "reg" / ".claude_scratch/pr-watcher/state.json"
     assert (
-        f"rsync -a --update -e 'ssh -o BatchMode=yes -o ConnectTimeout=10' serve-host:{target} {target}"
+        f"ExecStart=/usr/bin/rsync -a --update -e 'ssh -o BatchMode=yes -o ConnectTimeout=10' serve-host:{target} {target}"
         in service
     )
     assert "OnUnitActiveSec=60" in timer
