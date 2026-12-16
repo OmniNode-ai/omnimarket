@@ -800,6 +800,10 @@ config:
   # set refused it as stale). The read now stays open until records stop arriving for this long, bounded by the maximum.
   read_idle_stop_s: 3
   read_max_window_s: 180
+  # OMN-24028: a broker pause part way through the replay outlasted the idle stop and a read answered revision 33 while the
+  # store held 56. The loader asserts every overlay each cycle, so the end of the topic holds records minutes old: a quiet
+  # spell ends the read only once the newest record delivered was loaded within this many seconds (the live-age bound above).
+  read_tail_max_age_s: 7200
   group_prefix: node_overlay_setting_set_effect.live
   # The store's reply to a write is waited for this long; with none, the same write id is published again (the store applies it once).
   reply_timeout_s: 30

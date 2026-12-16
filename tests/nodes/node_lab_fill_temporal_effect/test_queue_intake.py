@@ -43,6 +43,7 @@ NOW = datetime(2026, 12, 15, 21, 30, tzinfo=UTC)
 def _line(lane: str, **changes: str) -> str:
     row = {**RECORDED[lane], **changes}
     brief = row["brief"].replace("{MAC_USER_HOME}", MAC_USER_HOME)
+    brief += "\nRead at: 2026-12-15T21:00:00Z"
     return "\t".join(
         (
             row["lane"],
