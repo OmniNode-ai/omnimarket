@@ -44,3 +44,14 @@ dod_evidence:
       - check_type: "command"
         check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-27013 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/handlers/scm/test_scm_duplicate_guard_head_fetch.py -q --no-cov -p no:randomly"
         cwd: "."
+  - id: "dod-omn27013-needs-pr-open-consumer"
+    description: >-
+      Runs the consumer tests for a needs=pr-open MSG row: it opens the pull request for the repo and branch the row
+      names, opens none for a branch that already has one, answers a failed create with its output, and opens nothing
+      for a row of another kind or a row with no readable body file.
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lane_pr_open_effect -q --no-cov -p no:randomly"
+        cwd: "."
