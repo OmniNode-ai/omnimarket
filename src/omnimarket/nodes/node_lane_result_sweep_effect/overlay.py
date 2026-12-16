@@ -48,6 +48,14 @@ class ModelLaneResultSweepJoinJ12(BaseModel):
     class_row_deadline_seconds: int = Field(ge=60)
 
 
+class ModelLaneRunReceiptRoute(BaseModel):
+    """Where the lane run receipts are: a directory named by an environment variable (OMN-27494)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    directory_env: str = Field(min_length=1)
+
+
 class ModelLaneResultSweepOverlay(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -59,6 +67,8 @@ class ModelLaneResultSweepOverlay(BaseModel):
     publish: ModelLaneResultSweepPublish
     #: Optional. Absent, a receipt waits for its class row until the action deadline, as before.
     join_j12: ModelLaneResultSweepJoinJ12 | None = None
+    #: Optional. Absent, the sweep closes no finished lane from a receipt.
+    run_receipts: ModelLaneRunReceiptRoute | None = None
     #: The error event's source and producer, as the normalizer's adapter table names them.
     source: str = Field(min_length=1)
     producer: str = Field(min_length=1)
@@ -106,5 +116,6 @@ __all__ = [
     "ModelLaneResultSweepJoinJ12",
     "ModelLaneResultSweepOverlay",
     "ModelLaneResultSweepPublish",
+    "ModelLaneRunReceiptRoute",
     "load_overlay",
 ]

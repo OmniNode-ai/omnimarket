@@ -207,6 +207,7 @@ def test_tick_given_a_failed_sweep_result_keeps_its_window_pointer(
                         "registry_root": str(home),
                         "checkpointFile": "checkpoints.md",
                         "sweepStateFile": "pointer.txt",
+                        "stateStore": "files",
                         "now": "2026-09-16T21:40:57Z",
                         "fireId": "fire-1",
                         **extra,
