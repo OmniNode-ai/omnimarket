@@ -8,7 +8,10 @@ version of its contract or differs from the base item with the same id. It is re
 ``binds_ac`` is empty or missing, or names a label no ``requirements[].acceptance[].id`` lists
 and no item retires for it through ``supersedes_ac_binding``.
 An item scoped ``local_done_gate`` is unbound by design and is not judged; so is an unbound
-item whose every check is a ``command`` (the hosted deploy-gate probe).
+item whose every check is a ``command`` (the hosted deploy-gate probe). Those exemptions are
+per item: a diff whose new or changed items bind nothing that runs hosted (every one exempt, or
+bound but scoped ``local_done_gate``) is refused as a whole, naming the item ids and the listed
+criterion labels (OMN-19998).
 """
 
 from __future__ import annotations
@@ -73,17 +76,20 @@ class HandlerDodEvidenceBindsCheck:
         labels = _labels(head)
         retired = _retired(head)
         found: list[str] = []
+        judged: list[str] = []
+        hosted_bound = False
         for item in head.get("dod_evidence") or []:
             if not isinstance(item, dict):
                 continue
             item_id = item.get("id")
             if base_items.get(item_id) == item:
                 continue  # carried unchanged
-            if item.get("execution_scope") == _UNBOUND_SCOPE:
-                continue
+            judged.append(str(item_id))
             binds = item.get("binds_ac")
             if isinstance(binds, str):
                 binds = [binds]
+            if item.get("execution_scope") == _UNBOUND_SCOPE:
+                continue
             if not binds and _is_deploy_probe(item):
                 continue  # deploy-gate wants a hosted probe; a bound one needs pytest evidence
             if not binds:
@@ -101,4 +107,13 @@ class HandlerDodEvidenceBindsCheck:
                     f"{item_id}: binds_ac names {', '.join(missing)}, which the contract "
                     f"requirements do not list (listed: {', '.join(sorted(labels)) or 'none'})"
                 )
+            else:
+                hosted_bound = True
+        if judged and not found and not hosted_bound:
+            found.append(
+                f"items {', '.join(judged)} bind no criterion that runs hosted: an item scoped "
+                f"{_UNBOUND_SCOPE} or an unbound command item never runs in dod-verify, so the "
+                f"change proves nothing there (listed criteria: {', '.join(sorted(labels)) or 'none'}); "
+                "cite a ticket whose criterion this change proves and bind one test_passes item to it"
+            )
         return ModelBindsCheckResult(violations=tuple(found))

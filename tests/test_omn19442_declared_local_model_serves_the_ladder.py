@@ -230,7 +230,7 @@ def test_no_model_and_no_key_names_both_remedies(
         _dispatch(tmp_path, effect, tenant_id=_CUSTOMER, prompt="say ok")
 
     message = str(exc_info.value)
-    assert "ONEX_CORE_041_INVALID_CONFIGURATION" in message
+    assert message.startswith("[ONEX_MARKET_CUSTOMER_PROVIDER_KEY_ABSENT]")
     assert "No local model is declared" in message
     assert str(clean_install) in message
     assert "register your own provider key" in message
