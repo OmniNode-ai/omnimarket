@@ -218,6 +218,8 @@ class HandlerWorkLedgerReader:
             )
         age = max(0, round((now - answer.watermark).total_seconds()))
         parity = self._parity(now) if request.read_parity else EnumReaderParity.UNREAD
+        if self._is_closed_read(request, now, bound):
+            return self._finish_closed(request, now, bound, answer, parity)
         if age > bound:
             return self._finish(
                 request,
@@ -231,6 +233,51 @@ class HandlerWorkLedgerReader:
             request,
             EnumReaderStatus.OK,
             "node-answered-fresh",
+            answer=answer,
+            age=age,
+            parity=parity,
+        )
+
+    @staticmethod
+    def _is_closed_read(request: ModelReaderRequest, now: datetime, bound: int) -> bool:
+        """A row-at read, or a rows read whose until is older than the bound: the query node's
+        watermark is the newest row at or before until, not the live edge (OMN-23280)."""
+        if request.query is EnumReaderQuery.ROW_AT:
+            return True
+        return (
+            request.query is EnumReaderQuery.ROWS
+            and request.until is not None
+            and (now - request.until).total_seconds() > bound
+        )
+
+    def _finish_closed(
+        self,
+        request: ModelReaderRequest,
+        now: datetime,
+        bound: int,
+        answer: ModelPointAnswer,
+        parity: EnumReaderParity,
+    ) -> ModelReaderResult:
+        """Judge a closed read's freshness by one limit=1 read of the live tail."""
+        window = timedelta(hours=self._overlay.parity.window_hours)
+        probe = self._read.read(
+            ModelPointQuery(query="rows", since=now - window, limit=1)
+        )
+        if probe.error is not None or probe.watermark is None:
+            return self._finish(
+                request,
+                EnumReaderStatus.UNREADABLE,
+                "live-tail-probe-unreadable",
+                answer=None,
+                age=None,
+                parity=parity,
+            )
+        age = max(0, round((now - probe.watermark).total_seconds()))
+        fresh = age <= bound
+        return self._finish(
+            request,
+            EnumReaderStatus.OK if fresh else EnumReaderStatus.STALE,
+            "node-answered-fresh" if fresh else "watermark-older-than-bound",
             answer=answer,
             age=age,
             parity=parity,
