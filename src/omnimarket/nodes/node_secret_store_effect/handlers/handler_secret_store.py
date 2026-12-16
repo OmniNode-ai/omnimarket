@@ -254,6 +254,11 @@ class HandlerSecretStore:
         self._namespaces = _load_namespaces(contract_path or _CONTRACT_PATH)
         self._unconfigured_overlay = unconfigured_overlay
 
+    def namespace_folder(self, namespace: str) -> str | None:
+        """The folder the contract's ``reference_namespaces`` maps ``namespace`` to, or ``None``."""
+        declared = self._namespaces.get(namespace)
+        return declared.folder if declared is not None else None
+
     # ------------------------------------------------------------------ naming
 
     def _parse_reference(self, reference: str) -> _Target:

@@ -122,16 +122,13 @@ def machine_store_declared(*, onex_home: Path | None = None) -> bool:
 
 _LOCAL_INSTALL_REF = re.compile(r"^cred_localinstall_(?P<provider>.+)_[0-9a-f]+$")
 
-#: The contract's ``tenant`` namespace folder, where minted tenant references live.
-_TENANT_FOLDER = "/tenant-inference-credentials"
-
 
 def declared_store_local_install_refs(
     *, onex_home: Path | None = None
 ) -> dict[str, str]:
     """Provider -> ``cred_localinstall_<provider>_<id>`` reference the declared store holds (OMN-21148).
 
-    One ``list`` request to the secret store node over ``/tenant-inference-credentials``,
+    One ``list`` request to the secret store node over the contract's ``tenant`` namespace folder,
     filtered to this install's own reference shape. Names only: no value is read, nothing is
     written. A store that cannot be listed answers nothing, so the caller routes nothing rather
     than falling back to a host-local copy. Several refs for one provider resolve to the last
@@ -141,8 +138,11 @@ def declared_store_local_install_refs(
         onex_home=onex_home,
         unconfigured_overlay=ModelSecretStoreOverlay(provider=LOCAL_PROVIDER),
     )
+    folder = handler.namespace_folder(_TENANT_NAMESPACE)
+    if folder is None:
+        return {}
     request = ModelSecretStoreRequest(
-        operation=EnumSecretStoreOperation.LIST, folder=_TENANT_FOLDER
+        operation=EnumSecretStoreOperation.LIST, folder=folder
     )
 
     def listing() -> tuple[str, ...]:
