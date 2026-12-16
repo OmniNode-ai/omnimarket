@@ -44,7 +44,6 @@ from omnimarket.nodes.node_trigger_declaration_check_effect.models import (
 NODES_DIR = "src/omnimarket/nodes"
 CONTRACT_FILE = "contract.yaml"
 TICK_TOPIC_MARK = "runtime-tick"
-COMMAND_TOPIC_MARK = ".cmd."
 _TESTS_DIR = "tests"
 
 
@@ -68,7 +67,7 @@ def _subscribes_to_tick(subscribe: object) -> bool:
 
 def _command_topics_only(subscribe: object) -> bool:
     topics = subscribe if isinstance(subscribe, list) else []
-    return bool(topics) and all(COMMAND_TOPIC_MARK in str(topic) for topic in topics)
+    return bool(topics) and all(".cmd." in str(topic) for topic in topics)
 
 
 def _externally_produced(contract: Mapping[str, Any], subscribe: object) -> bool:
