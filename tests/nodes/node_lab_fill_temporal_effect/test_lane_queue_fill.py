@@ -44,9 +44,9 @@ QUEUE = (
     "q-d\tOMN-3\tomnimarket\tlab\t-\tfix d\tsonnet\n"
 )
 BOUNDS = lane_queue.ModelLaneQueueBounds(
-    max_per_tick=6,
     max_parallel=2,
     max_attempts=3,
+    shortfall_percent=25,
     settle_seconds=900,
     claim_grace_seconds=900,
     claim_lookback_seconds=10800,
@@ -59,6 +59,7 @@ class _Lab:
 
     def __init__(self) -> None:
         self.now = T0
+        self.start_by = T0 + timedelta(days=1)
         self.claimed: set[str] = set()
         self.sent: list[str] = []
         self.queue = HandlerFloorFillWorkQueue(
@@ -89,7 +90,14 @@ class _Lab:
             self.claimed.add(line.lane)
             return 0, f"PLACED lane={line.lane}"
 
-        result = lane_queue.launch_tick(plan, self.queue, place or good, BOUNDS)
+        result = lane_queue.launch_tick(
+            plan,
+            self.queue,
+            place or good,
+            BOUNDS,
+            start_by=self.start_by,
+            now=lambda: self.now,
+        )
         return {p.lane: p.outcome for p in result.placements}
 
 
@@ -189,7 +197,9 @@ def test_no_free_host_puts_every_line_back_without_spending_an_attempt() -> None
         calls.append(line.lane)
         return 75, "NOT-PLACED exit=75"
 
-    result = lane_queue.launch_tick(plan, lab.queue, full, serial)
+    result = lane_queue.launch_tick(
+        plan, lab.queue, full, serial, start_by=lab.start_by, now=lambda: lab.now
+    )
     assert result.placed == 0
     assert calls == ["q-a"]
     assert lab.queue.row("q-a") is not None
@@ -386,6 +396,7 @@ def test_the_room_is_the_ceiling_less_the_remote_lanes_still_running(
     plan = lane_queue.ModelLaneQueuePlan.model_validate_json(capsys.readouterr().out)
     assert (plan.room, plan.already_claimed) == (1, ("q-a",))
     assert plan.take == ("q-b",)
+    assert plan.leased == 1
 
 
 def test_a_remote_claim_older_than_a_lane_s_life_does_not_hold_room(
@@ -475,7 +486,14 @@ def test_a_fault_of_the_fill_s_own_host_puts_every_line_back_and_stops_the_run()
     said = "PLACEMENT lane=q-a status=prerequisite-unavailable host=none reason=REMOTE-LANE-PREREQUISITE-REFUSED uv"
     serial = BOUNDS.model_copy(update={"max_parallel": 1})
     plan = lab.plan("run-1")
-    result = lane_queue.launch_tick(plan, lab.queue, lambda _line: (2, said), serial)
+    result = lane_queue.launch_tick(
+        plan,
+        lab.queue,
+        lambda _line: (2, said),
+        serial,
+        start_by=lab.start_by,
+        now=lambda: lab.now,
+    )
     assert [p.outcome for p in result.placements] == ["release"] * 3
     assert result.placements[0].reason.startswith("PLACEMENT lane=q-a")
     assert result.placements[1].reason == lane_queue.RUN_STOPPED
@@ -514,7 +532,12 @@ def test_a_line_s_own_brief_refusal_settles_that_line_refused_and_leaves_the_run
     serial = BOUNDS.model_copy(update={"max_parallel": 1})
     plan = lab.plan("run-1")
     result = lane_queue.launch_tick(
-        plan, lab.queue, _refusal_of_the_line_s_own_brief(reason), serial
+        plan,
+        lab.queue,
+        _refusal_of_the_line_s_own_brief(reason),
+        serial,
+        start_by=lab.start_by,
+        now=lambda: lab.now,
     )
     by_lane = {p.lane: p for p in result.placements}
     assert by_lane["q-a"].outcome == "refuse"
@@ -540,6 +563,165 @@ def test_settings_that_give_the_runner_a_second_ledger_are_refused() -> None:
             secret_folder="/folder",
             secret_names=(),
         )
+
+
+def _wide_lab(extra: int) -> _Lab:
+    """The four-line queue plus ``extra`` more lines of their own tickets (q-x0 ...), 3 + extra tickets in all."""
+    lab = _Lab()
+    lab.queue.enqueue_documents(
+        lane_queue.read_lines(
+            "".join(
+                f"q-x{i}\tOMN-{100 + i}\tomnimarket\tlab\t-\tfix {i}\tsonnet\n"
+                for i in range(extra)
+            )
+        )
+    )
+    return lab
+
+
+def test_a_run_with_room_31_and_six_refused_lines_places_more_than_six() -> None:
+    """2026-12-15: every run leased 6 against room 31 and the refused ones kept their slots, 3.2 placed per run."""
+    lab = _wide_lab(36)
+    refused = {f"q-x{i}" for i in range(6)}
+    plan = lab.plan("run-1", room=31)
+    assert (plan.room, plan.leased, len(plan.take)) == (31, 31, 31)
+
+    def place(line: lane_queue.ModelLaneQueueLine) -> tuple[int, str]:
+        if line.lane in refused:
+            return 3, f"REFUSED brief check for {line.lane}"
+        return 0, f"PLACED lane={line.lane}"
+
+    launch = lane_queue.launch_tick(
+        plan,
+        lab.queue,
+        place,
+        BOUNDS,
+        start_by=lab.start_by,
+        now=lambda: lab.now,
+    )
+    assert launch.placed == 25
+    assert launch.placed > 6
+    assert (launch.room, launch.leased, launch.attempted) == (31, 31, 31)
+    assert launch.stopped_by == lane_queue.STOPPED_BY_DONE
+
+
+def test_a_run_near_its_deadline_starts_no_placement_and_puts_the_rest_back() -> None:
+    lab = _wide_lab(10)
+    lab.start_by = T0 + timedelta(seconds=250)
+    serial = BOUNDS.model_copy(update={"max_parallel": 1})
+    plan = lab.plan("run-1", room=8)
+
+    def slow(line: lane_queue.ModelLaneQueueLine) -> tuple[int, str]:
+        lab.now += timedelta(seconds=100)
+        return 0, f"PLACED lane={line.lane}"
+
+    launch = lane_queue.launch_tick(
+        plan, lab.queue, slow, serial, start_by=lab.start_by, now=lambda: lab.now
+    )
+    # Starts at +0, +100 and +200 s; at +300 s the 250 s limit has passed.
+    assert (launch.placed, launch.attempted) == (3, 3)
+    assert launch.stopped_by == lane_queue.STOPPED_BY_DEADLINE
+    cut = [p for p in launch.placements if p.outcome == "release"]
+    assert len(cut) == 5
+    assert {p.reason for p in cut} == {lane_queue.RUN_OUT_OF_TIME}
+    # A cut-off line spent no attempt and is leased again by the next run.
+    assert all((lab.queue.row(p.lane) or {})["attempts"] == 0 for p in cut)
+    assert {p.lane for p in cut} <= set(lab.plan("run-2", room=8).take)
+
+
+def test_the_answers_carry_the_real_room_and_a_run_far_below_it_names_the_shortfall() -> (
+    None
+):
+    lab = _wide_lab(36)
+    plan = lab.plan("run-1", room=31)
+    refuse_all = lane_queue.launch_tick(
+        plan,
+        lab.queue,
+        lambda _line: (3, "REFUSED brief check"),
+        BOUNDS,
+        start_by=lab.start_by,
+        now=lambda: lab.now,
+    )
+    assert (refuse_all.room, refuse_all.leased, refuse_all.pending) == (
+        31,
+        31,
+        plan.pending,
+    )
+    assert refuse_all.placed == 0
+    assert refuse_all.shortfall.startswith("placed 0 of 31 possible (room 31, pending")
+    assert refuse_all.shortfall.endswith("stopped by done")
+    assert json.loads(refuse_all.model_dump_json())["room"] == 31
+
+
+def test_placement_shortfall_flags_only_a_run_under_the_declared_share() -> None:
+    def shortfall(placed: int, room: int, pending: int) -> str:
+        return lane_queue.placement_shortfall(
+            placed=placed,
+            room=room,
+            pending=pending,
+            percent=25,
+            stopped_by="deadline",
+        )
+
+    assert shortfall(3, 31, 101)  # the 2026-12-15 reading: 3.2 of 31
+    assert not shortfall(9, 31, 101)
+    assert not shortfall(0, 0, 101)  # no room, nothing was possible
+    assert not shortfall(0, 31, 0)  # nothing waiting
+    assert not shortfall(2, 31, 4)  # 4 waiting, 2 placed is half of what was possible
+
+
+def test_the_deadline_follows_the_run_s_scheduled_start() -> None:
+    now = datetime(2026, 12, 15, 21, 10, 49, tzinfo=UTC)
+    run = "lane-queue-fill-every-10m-workflow-2026-12-15T21:10:00Z"
+    assert lane_queue.run_start(run) == datetime(2026, 12, 15, 21, 10, tzinfo=UTC)
+    # The run ends 540 s after its start; a placement of up to 220 s must start by +320 s.
+    assert lane_queue.start_until(
+        run, now=now, execution_seconds=540, activity_seconds=510, place_seconds=220
+    ) == datetime(2026, 12, 15, 21, 15, 20, tzinfo=UTC)
+    # A run id with no stamp (a direct run) has only its own step's activity timeout.
+    assert lane_queue.run_start("direct-run") is None
+    assert lane_queue.start_until(
+        "direct-run",
+        now=now,
+        execution_seconds=540,
+        activity_seconds=510,
+        place_seconds=220,
+    ) == now + timedelta(seconds=290)
+
+
+def test_the_contract_holds_no_per_run_count_and_the_deadline_leaves_a_placement_its_time(
+    tmp_path: Path,
+) -> None:
+    cfg = fill.load_queue_config(str(tmp_path))
+    assert "max_per_tick" not in cfg["bounds"]
+    bounds = lane_queue.ModelLaneQueueBounds.model_validate(cfg["bounds"])
+    assert bounds.shortfall_percent == 25
+    # A placement starting at the cutoff ends before the run does.
+    execution = schedule_execution_timeout(timedelta(seconds=cfg["interval_seconds"]))
+    assert int(cfg["place_timeout_seconds"]) < execution.total_seconds()
+    assert int(cfg["place_timeout_seconds"]) <= int(cfg["activity_timeout_seconds"])
+
+
+def test_a_line_whose_own_input_file_is_missing_does_not_stop_the_run() -> None:
+    """2026-12-15T22:20Z: one line's absent input file read as a host fault and 29 leased lines were not tried."""
+    said = (
+        "PLACEMENT lane=q-5wsessionenv status=prerequisite-unavailable host=none "
+        "reason=REMOTE-LANE-PREREQUISITE-REFUSED REMOTE-LANE-INPUT-MISSING /reports/host-setup-diff.md"
+    )
+    verdict = judge("brief", "-", 2, said, attempts=0, max_attempts=3)
+    assert verdict.action == "refuse"
+    assert not verdict.stops_run
+    assert "REMOTE-LANE-INPUT-MISSING" in verdict.reason
+    # A tool the host itself lacks still stops the run.
+    host = judge(
+        "brief",
+        "-",
+        2,
+        "PLACEMENT lane=q-a status=prerequisite-unavailable host=none reason=REMOTE-LANE-PREREQUISITE-REFUSED uv",
+        attempts=0,
+        max_attempts=3,
+    )
+    assert host.stops_run
 
 
 CRASH_TEXT = "remote lane on h1 ended status=crashed engine_rc=None; receipt r.json"
@@ -742,3 +924,32 @@ def test_a_crash_from_before_the_last_send_does_not_spend_the_re_send(
     plan, store = _plan_after(tmp_path, capsys, rows, restarts=1)
     assert (plan.take, plan.gave_up) == (("q-b", "q-c", "q-d"), ())
     assert _state(store) == "done"
+
+
+_EXIT70_OUTPUT = (
+    "REMOTE-LANE-PR-HEAD-UNREADABLE watcher state is absent on this host\n"
+    "FAILED remote-lane lane=q-a host=host-a status=pr-head-unreadable exit=70 duration_s=1.2\n"
+    "NOT-PLACED lane=q-a host=host-a exit=70: the runner did not start the lane; place it again"
+)
+
+
+def test_a_not_placed_exit_70_carries_the_runner_s_own_cause() -> None:
+    verdict = judge("b", "-", 70, _EXIT70_OUTPUT, attempts=0, max_attempts=3)
+    assert "pr-head-unreadable" in verdict.reason
+    assert "REMOTE-LANE-PR-HEAD-UNREADABLE" in verdict.reason
+    assert "NOT-PLACED" in verdict.reason
+    final = judge("b", "-", 70, _EXIT70_OUTPUT, attempts=2, max_attempts=3)
+    assert final.action == "refuse"
+    assert "pr-head-unreadable" in final.reason
+
+
+def test_a_not_placed_exit_70_for_an_unresolved_repo_names_it() -> None:
+    output = (
+        "cannot resolve OmniNode-ai/omnimarket default branch\n"
+        "FAILED remote-lane lane=q-a host=host-a status=repo-unresolved exit=70 duration_s=0.4\n"
+        "NOT-PLACED lane=q-a host=host-a exit=70: the runner did not start the lane; place it again"
+    )
+    assert (
+        "repo-unresolved"
+        in judge("b", "-", 70, output, attempts=2, max_attempts=3).reason
+    )
