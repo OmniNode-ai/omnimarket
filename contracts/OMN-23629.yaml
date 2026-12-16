@@ -2,6 +2,7 @@ schema_version: 1.0.0
 ticket_id: OMN-23629
 title: Each coding trial can be sent with no extra context, with one worked example, or with the full context package
 summary: Adds node_code_eval_context_arm_compute, a pure selector over the context pack orchestrator for the three arms of the code eval (task alone, task plus one exemplar, task plus the full pack), and the exemplar-only profile delegation_payload_exemplar. Its arm names, profiles and budget are values of an overlay.
+delivers: []
 is_seam_ticket: true
 interface_change: false
 interfaces_touched: []
@@ -107,4 +108,11 @@ dod_evidence:
   checks:
   - check_type: command
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-23629 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_code_eval_context_arm_compute -q -n 0 --no-cov -p no:randomly
+    cwd: .
+- id: dod-omn23629-verifier-tag-pin
+  description: This change moves the repo-evidence verifier-tag to dev-20261207184046-647a86e4ee8b, the tag that reads a contract's delivers list; it binds no acceptance criterion of the ticket. The check reads red at the merge base, where the workflow pins dev-20261205222247-749417562ef5.
+  source: manual
+  checks:
+  - check_type: command
+    check_value: "grep -F 'verifier-tag: dev-20261207184046-647a86e4ee8b' .github/workflows/call-repo-evidence-gate.yml"
     cwd: .
