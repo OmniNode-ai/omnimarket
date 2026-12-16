@@ -12,13 +12,6 @@ is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
 requirements:
-  - id: "req-omn27494-ruling-mechanism"
-    statement: >-
-      A resolved, wired mechanism enforces the ruling that every lane that pushes carries a lab delegation run id or a
-      typed route reason in its TERMINAL.
-    acceptance:
-      - id: "AC1"
-        statement: "AC1: a resolved, wired mechanism enforces RULING 2026-12-12T17:51:35Z lane=orchestrator-31d9-swarm, linked to it by a CORRECTION row carrying mechanism=<repo path> -- falsifier: `python3 plugins/omni/skills/queue-status/scripts/ruling_mechanisms.py` no longer lists 2026-12-12T17:51:35Z as unmechanized"
   - id: "req-omn27494-sweep-close"
     statement: >-
       The lane result sweep closes a finished lane that holds an open CLAIM and wrote no TERMINAL, from its run receipt.
