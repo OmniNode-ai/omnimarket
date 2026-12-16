@@ -116,6 +116,10 @@ def test_contract_declares_the_runtime_event_bus() -> None:
     event_bus = contract["event_bus"]
     assert len(event_bus["subscribe_topics"]) > 0
     assert len(event_bus["publish_topics"]) > 0
+    assert event_bus["publish_topics"] == [
+        "onex.evt.omnimarket.work-ledger-runtime-append-completed.v1",
+        "onex.evt.omnimarket.work-ledger-runtime-append-failed.v1",
+    ]
     assert "runtime_dispatch" not in contract
 
 
