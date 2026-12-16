@@ -223,6 +223,21 @@ class ModelMcrRequest(BaseModel):
     _utc_build = field_validator("build_started_at")(_aware_optional)
 
 
+class ModelMcrRunRecord(BaseModel):
+    """The per-node run record the dev runtime exposes for a set of changes: build facts and the last output events.
+
+    ``published`` is the runtime log's last output event per topic, the record the prove-running node prints as
+    last_run_at and last_result. ``published_unread`` is True when the log could not be read.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    build_facts: tuple[ModelMcrBuildFact, ...] = ()
+    build_unread: tuple[str, ...] = ()
+    published: tuple[ModelMcrPublished, ...] = ()
+    published_unread: bool = False
+
+
 class ModelMcrNodeReading(BaseModel):
     """One node of a change as the runtime facts read it. None means the fact group was unread."""
 

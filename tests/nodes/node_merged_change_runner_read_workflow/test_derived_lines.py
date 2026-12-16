@@ -102,14 +102,12 @@ def test_dormant_node_with_smoke_request_is_not_a_trigger_gap():
     assert line.verdict == ""
 
 
-def test_awake_node_is_owed_a_reading_not_declared_running():
-    line = derive(
-        _change(NODE_FILE), frozenset(), {"node_a": _contract([])}, frozenset()
-    )
+def test_library_line_keeps_the_reading_it_still_owes():
+    line = derive(_change(NODE_FILE), frozenset(), {}, frozenset())
     outcome = derived_outcome(line, read_at=NOW)
     assert outcome.reading is None
     assert "derived" in outcome.unread_cause
-    assert "node_a" in outcome.unread_cause
+    assert line.kind == "library"
 
 
 def _git(repo: Path, *args: str) -> str:

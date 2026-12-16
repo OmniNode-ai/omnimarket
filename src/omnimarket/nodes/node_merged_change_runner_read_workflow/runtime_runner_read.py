@@ -35,7 +35,10 @@ from pydantic import TypeAdapter
 from temporalio.client import Client
 
 from omnimarket.handlers.node_overlay_reader import load_structured_overlay
-from omnimarket.models.model_merged_change_reading import ModelMcrChange
+from omnimarket.models.model_merged_change_reading import (
+    ModelMcrChange,
+    ModelMcrRunRecord,
+)
 from omnimarket.models.overlay_documents.model_contract_hotload_lane_overlay import (
     ModelContractHotloadLaneOverlay,
 )
@@ -51,8 +54,11 @@ from omnimarket.nodes.node_merged_change_runner_read_workflow.handlers.handler_d
 )
 from omnimarket.nodes.node_merged_change_runner_read_workflow.handlers.handler_runner_reading_integration import (
     HandlerRunnerReadingIntegration,
+    not_running_by_layer_line,
 )
 from omnimarket.nodes.node_merged_change_runner_read_workflow.models.model_runner_read import (
+    ModelDerivedLine,
+    ModelDerivedRunEvidence,
     ModelMergeFacts,
     ModelRunnerDeclaredLines,
     ModelRunnerIntegrationConfig,
@@ -146,6 +152,7 @@ def cmd_lines(cfg: dict[str, Any], window: ModelRunnerReadWindow | None = None) 
         frozenset(line.key for line in lines.runners),
         window.previous_build_at,
         window.as_of,
+        read_record=lambda found: read_run_record(cfg, found),
     )
     sys.stdout.write(
         json.dumps([line.model_dump(mode="json") for line in (*result, *derived)])
@@ -175,6 +182,57 @@ def dormant_nodes(
     return frozenset(all_nodes - awake)
 
 
+def read_run_record(
+    cfg: dict[str, Any], lines: Sequence[ModelDerivedLine]
+) -> ModelMcrRunRecord | None:
+    """The dev runtime's run record for the lines' merges, from the reader node's ``--run-record`` step; None if unread."""
+    argv = [*_argv(cfg["steps"]["run_record"])]
+    for line in lines:
+        argv.extend(("--change", f"{line.key}={line.merge_sha}"))
+    try:
+        proc = subprocess.run(
+            argv,
+            capture_output=True,
+            timeout=int(cfg["step_timeout_seconds"]),
+            check=True,
+        )
+        return ModelMcrRunRecord.model_validate_json(proc.stdout)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+
+
+def derived_evidence(
+    record: ModelMcrRunRecord | None,
+    lines: Sequence[ModelDerivedLine],
+    contracts: Mapping[str, Mapping[str, Any]],
+) -> dict[str, ModelDerivedRunEvidence]:
+    """Each derived line's run evidence: the build fact of its merge and the output events of its contract's topics.
+
+    No record gives no entry, so the line reads UNREAD rather than not running.
+    """
+    if record is None:
+        return {}
+    in_build = {(f.repo, f.number): f.in_build for f in record.build_facts}
+    out: dict[str, ModelDerivedRunEvidence] = {}
+    for line in lines:
+        unread = line.repo in record.build_unread or line.key in record.build_unread
+        topics: dict[str, None] = {}
+        for node in line.nodes:
+            bus = contracts.get(node, {}).get("event_bus")
+            declared = bus.get("publish_topics") if isinstance(bus, Mapping) else None
+            for topic in declared if isinstance(declared, list) else ():
+                topics[str(topic)] = None
+        out[line.key] = ModelDerivedRunEvidence(
+            build_holds_merge=None
+            if unread
+            else in_build.get((line.repo, line.number)),
+            result_topics=tuple(topics),
+            published=record.published,
+            published_unread=record.published_unread,
+        )
+    return out
+
+
 def derived_selected_lines(
     cfg: dict[str, Any],
     home: Path,
@@ -183,6 +241,8 @@ def derived_selected_lines(
     until: datetime,
     *,
     environ: Mapping[str, str] | None = None,
+    read_record: Callable[[Sequence[ModelDerivedLine]], ModelMcrRunRecord | None]
+    | None = None,
 ) -> tuple[ModelRunnerSelectedLine, ...]:
     """One line per merge of the registry clone in the window that has no overlay row, derived from its changed paths.
 
@@ -215,7 +275,7 @@ def derived_selected_lines(
         else frozenset()
     )
     dormant = dormant_nodes(cfg, all_nodes, environ)
-    selected = []
+    derived_lines = []
     for change in changes:
         line = derive_line(
             change,
@@ -225,19 +285,31 @@ def derived_selected_lines(
             nodes_dir=nodes_dir,
             tick_mark=str(derived_cfg["tick_topic_mark"]),
         )
-        if line.source == "overlay":
-            continue
-        selected.append(
-            ModelRunnerSelectedLine(
-                repo=line.repo,
-                number=line.number,
-                merge_sha=line.merge_sha,
-                merge=ModelMergeFacts(title=line.title, merged_at=line.merged_at),
-                derived=line,
-                derived_outcome=derived_outcome(line, read_at=until),
-            )
+        if line.source != "overlay":
+            derived_lines.append(line)
+    readable = [
+        line
+        for line in derived_lines
+        if line.source == "derived" and line.kind != "library" and not line.verdict
+    ]
+    evidence = (
+        derived_evidence(read_record(readable), readable, contracts)
+        if read_record is not None and readable
+        else {}
+    )
+    return tuple(
+        ModelRunnerSelectedLine(
+            repo=line.repo,
+            number=line.number,
+            merge_sha=line.merge_sha,
+            merge=ModelMergeFacts(title=line.title, merged_at=line.merged_at),
+            derived=line,
+            derived_outcome=derived_outcome(
+                line, read_at=until, evidence=evidence.get(line.key)
+            ),
         )
-    return tuple(selected)
+        for line in derived_lines
+    )
 
 
 def resolve_merge_shas(
@@ -385,6 +457,11 @@ def cmd_publish(cfg: dict[str, Any]) -> int:
         "as_of": payload.as_of.isoformat(),
         "read_seconds": round(payload.read_seconds, 3),
         "counts": result.counts.model_dump(),
+        "not_running_by_layer": not_running_by_layer_line(
+            result.batch.readings,
+            window_from=payload.window_from,
+            as_of=payload.as_of,
+        ),
         "lines_unread_by_activity": [
             o.key for o in payload.outcomes if o.reading is None
         ],

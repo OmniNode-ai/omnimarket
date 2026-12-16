@@ -109,6 +109,7 @@ runner_read:
   steps:
     lines: ["{python}", "-m", "omnimarket.nodes.node_merged_change_runner_read_workflow", "lines"]
     read_line: ["{python}", "-m", "omnimarket.nodes.node_merged_change_reading_effect"]
+    run_record: ["{python}", "-m", "omnimarket.nodes.node_merged_change_reading_effect", "--run-record"]
     publish: ["{python}", "-m", "omnimarket.nodes.node_merged_change_runner_read_workflow", "publish"]
   runners_overlay:
     overlay_id: merged_change_runners
