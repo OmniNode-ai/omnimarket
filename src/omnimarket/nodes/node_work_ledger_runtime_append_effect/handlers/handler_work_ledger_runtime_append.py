@@ -14,9 +14,9 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from omnimarket.models.work_ledger_append import (
-    ModelWorkLedgerAppendReceipt,
-    ModelWorkLedgerAppendRequest,
+from omnimarket.models.work_ledger_append import ModelWorkLedgerAppendRequest
+from omnimarket.nodes.node_work_ledger_runtime_append_effect.models.model_work_ledger_runtime_append_result import (
+    ModelWorkLedgerAppendReceipt as ModelRuntimeAppendReceipt,
 )
 from omnimarket.nodes.node_work_ledger_runtime_append_effect.protocols.protocol_runtime_ledger_appender import (
     ProtocolRuntimeLedgerAppender,
@@ -39,14 +39,15 @@ class HandlerWorkLedgerRuntimeAppend:
 
     def handle(
         self, request: ModelWorkLedgerAppendRequest
-    ) -> ModelWorkLedgerAppendReceipt:
+    ) -> ModelRuntimeAppendReceipt:
         appender: ProtocolRuntimeLedgerAppender = self._container.get_service(
             APPENDER_PROTOCOL
         )
         writer: ProtocolRuntimeWriterPrincipal = self._container.get_service(
             WRITER_PROTOCOL
         )
-        return appender.handle(request, writer_principal=writer.principal)
+        receipt = appender.handle(request, writer_principal=writer.principal)
+        return ModelRuntimeAppendReceipt.model_validate(receipt.model_dump())
 
 
 __all__: list[str] = ["HandlerWorkLedgerRuntimeAppend"]
