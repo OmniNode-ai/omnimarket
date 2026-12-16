@@ -57,6 +57,7 @@ def record_cloud_run_locally(
     task_type: str,
     endpoint_url: str,
     db: SqliteDatabaseAdapter,
+    projection: HandlerProjectionDelegation,
 ) -> bool:
     """Write ``receipt``'s run into ``db``; return False when it was already there."""
     if receipt.prompt_tokens is None or receipt.completion_tokens is None:
@@ -103,7 +104,7 @@ def record_cloud_run_locally(
         fallback_to_claude=False,
         tenant_id=str(tenant),
     )
-    HandlerProjectionDelegation().handle(
+    projection.handle(
         {
             **result.model_dump(mode="json"),
             "_db": db,

@@ -402,6 +402,9 @@ def _record_on_local_dashboard(
     from omnimarket.nodes.node_delegate_skill_orchestrator.ports.evidence_db_resolution import (
         resolve_local_delegation_evidence_db,
     )
+    from omnimarket.nodes.node_projection_delegation.handlers.handler_projection_delegation import (
+        HandlerProjectionDelegation,
+    )
     from omnimarket.projection.sqlite_database import SqliteDatabaseAdapter
 
     try:
@@ -412,7 +415,11 @@ def _record_on_local_dashboard(
         if not isinstance(db, SqliteDatabaseAdapter):
             return
         record_cloud_run_locally(
-            receipt, task_type=task_type, endpoint_url=endpoint_url, db=db
+            receipt,
+            task_type=task_type,
+            endpoint_url=endpoint_url,
+            db=db,
+            projection=HandlerProjectionDelegation(),
         )
     except CloudRunNotRecordableError as exc:
         click.echo(f"    note: not added to the local dashboard: {exc}", err=True)
