@@ -66,6 +66,9 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.step_runner import 
 from omnimarket.nodes.node_lab_fill_temporal_effect.models.lab_fill_bounds import (
     schedule_execution_timeout,
 )
+from omnimarket.nodes.node_reading_writer_effect.adapters.ledger_adapters import (
+    CommandLedgerAppender,
+)
 
 CONTRACT = Path(__file__).with_name("contract.yaml")
 VERBS = (
