@@ -74,7 +74,6 @@ from omnimarket.nodes.node_delegation_routing_reducer.tenant_key_selection impor
 from omnimarket.nodes.node_delegation_routing_reducer.tenant_key_selection import (
     _selected_key_model as _selected_key_model,
 )
-from omnimarket.projection.tenant_registry_resolution import parse_tenant_uuid
 
 logger = logging.getLogger(__name__)
 
@@ -224,19 +223,41 @@ def resolve_tenant_overlay(
     if not tenant_id or db is None:
         return None
     try:
-        rows = _query_overlay_for_form(db, tenant_id, task_type)
-        if (
-            not rows
-            and not is_house_tenant(tenant_id)
-            and parse_tenant_uuid(tenant_id) is not None
-        ):
-            # OMN-21819: a pre-#6988 named overlay row may still carry the
-            # tenant slug when a UUID caller has no UUID overlay row yet; try
-            # the requested UUID first, then fall back to the unique mirror slug.
-            for alt_form in sync_tenant_identity_forms(db, tenant_id)[1:]:
-                rows = _query_overlay_for_form(db, alt_form, task_type)
+        rows = db.query(
+            TENANT_OVERLAY_TABLE,
+            filters={"tenant_id": tenant_id, "task_type": task_type},
+        )
+        if not rows and not is_house_tenant(tenant_id):
+            # OMN-21819: exact task_type across validated mirror forms wins
+            # before the customer "*" sentinel; requested form stays first in
+            # each pass.
+            forms = sync_tenant_identity_forms(db, tenant_id)
+            for alt_form in forms[1:]:
+                rows = db.query(
+                    TENANT_OVERLAY_TABLE,
+                    filters={"tenant_id": alt_form, "task_type": task_type},
+                )
                 if rows:
                     break
+            if not rows:
+                # OMN-26220: the house never takes the sentinel. It is the
+                # customer contract (a registered key means every delegation runs
+                # on it); our own work takes its exact rows or the declared chain.
+                # OMN-17372: fall back to the tenant's all-task-types row, which is
+                # what the BYOK bridge writes from a credential-registered event.
+                # Narrower-wins: this pass only happens when no exact
+                # (tenant_form, task_type) row exists, so an exact row's
+                # semantics are untouched.
+                for tenant_form in forms:
+                    rows = db.query(
+                        TENANT_OVERLAY_TABLE,
+                        filters={
+                            "tenant_id": tenant_form,
+                            "task_type": BYOK_ALL_TASK_TYPES,
+                        },
+                    )
+                    if rows:
+                        break
     except Exception:
         logger.warning(
             "tenant overlay read failed for tenant_id=%s task_type=%s; "
@@ -264,7 +285,11 @@ def resolve_tenant_overlay(
         return None
     secret_ref, models = picked
     return ModelTenantRoutingOverlayBackend(
-        tenant_id=str(row["tenant_id"]),
+        # OMN-21819: stamp the REQUESTED tenant_id (after validating the
+        # mirror pair) just as task_type stamps the requested task type below;
+        # handler_delegation_routing.delta() refuses a tenant_overlay whose
+        # tenant_id differs from request.tenant_id.
+        tenant_id=tenant_id,
         # OMN-17372: the REQUESTED task type, not the stored one. A sentinel
         # row stores ``*``; ``delta()`` asserts the resolved overlay's
         # task_type equals the request's and would raise on the raw sentinel.
@@ -282,30 +307,6 @@ def resolve_tenant_overlay(
         timeout_ms=_optional_int(row.get("timeout_ms")),
         max_tokens=_optional_int(row.get("max_tokens")),
     )
-
-
-def _query_overlay_for_form(
-    db: ProtocolTenantOverlayReader, tenant_form: str, task_type: str
-) -> list[dict[str, object]]:
-    """Query exact ``task_type``, then customer ``*`` sentinel, for one tenant form."""
-    rows = db.query(
-        TENANT_OVERLAY_TABLE,
-        filters={"tenant_id": tenant_form, "task_type": task_type},
-    )
-    if not rows and not is_house_tenant(tenant_form):
-        # OMN-26220: the house never takes the sentinel. It is the
-        # customer contract (a registered key means every delegation runs
-        # on it); our own work takes its exact rows or the declared chain.
-        # OMN-17372: fall back to the tenant's all-task-types row, which is
-        # what the BYOK bridge writes from a credential-registered event.
-        # Narrower-wins: this second read only happens when no exact
-        # (tenant_id, task_type) row exists, so an exact row's semantics
-        # are untouched.
-        rows = db.query(
-            TENANT_OVERLAY_TABLE,
-            filters={"tenant_id": tenant_form, "task_type": BYOK_ALL_TASK_TYPES},
-        )
-    return rows
 
 
 def _optional_str(value: object) -> str | None:

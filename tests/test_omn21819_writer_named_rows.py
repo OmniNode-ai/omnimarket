@@ -23,11 +23,15 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from typing import Any, cast
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 
 from omnimarket.events.topics import DELEGATE_SKILL_COMPLETED_TOPIC_V1
+from omnimarket.nodes.node_delegation_orchestrator.models import ModelDelegationRequest
+from omnimarket.nodes.node_delegation_routing_reducer.handlers.handler_delegation_routing import (
+    delta,
+)
 from omnimarket.nodes.node_projection_tenant_credentials.handlers.handler_tenant_credentials_projection import (
     HandlerTenantCredentialsProjectionRunner,
 )
@@ -310,8 +314,99 @@ def test_resolve_tenant_overlay_reads_existing_named_row_for_uuid_caller() -> No
         world, tenant_id=str(TENANT_UUID), task_type="code_generation"
     )
     assert resolved is not None
+    assert resolved.tenant_id == str(TENANT_UUID)
     assert resolved.secret_ref == REF_A
     assert resolved.model_name == "named/model"
+
+    decision = delta(
+        ModelDelegationRequest(
+            correlation_id=uuid4(),
+            prompt="write a function that returns 4",
+            task_type="code_generation",
+            emitted_at=USED_AT,
+            tenant_id=str(TENANT_UUID),
+        ),
+        tenant_overlay=resolved,
+    )
+    assert decision.cost_tier == "tenant_byok"
+    assert decision.api_key_ref == REF_A
+
+
+def test_resolve_tenant_overlay_slug_caller_reads_uuid_row_through_delta() -> None:
+    world = _FakeMirrorAndOverlayWorld(
+        credentials={
+            REF_A: _cred_row(str(TENANT_UUID), REF_A, model="uuid/model"),
+            REF_OTHER: _cred_row(str(OTHER_UUID), REF_OTHER, model="other/model"),
+        },
+        overlay={
+            (str(TENANT_UUID), BYOK_ALL_TASK_TYPES): _overlay_row(
+                str(TENANT_UUID), REF_A, model="uuid/model"
+            ),
+            (str(OTHER_UUID), BYOK_ALL_TASK_TYPES): _overlay_row(
+                str(OTHER_UUID), REF_OTHER, model="other/model"
+            ),
+        },
+    )
+
+    resolved = resolve_tenant_overlay(
+        world, tenant_id=SLUG, task_type="code_generation"
+    )
+    assert resolved is not None
+    assert resolved.tenant_id == SLUG
+    assert resolved.secret_ref == REF_A
+    assert resolved.model_name == "uuid/model"
+
+    decision = delta(
+        ModelDelegationRequest(
+            correlation_id=uuid4(),
+            prompt="write a function that returns 4",
+            task_type="code_generation",
+            emitted_at=USED_AT,
+            tenant_id=SLUG,
+        ),
+        tenant_overlay=resolved,
+    )
+    assert decision.cost_tier == "tenant_byok"
+    assert decision.api_key_ref == REF_A
+
+
+def test_resolve_tenant_overlay_exact_slug_task_wins_over_uuid_wildcard() -> None:
+    ref_uuid = f"cred_{SLUG}_{PROVIDER}_dddd4444"
+    world = _FakeMirrorAndOverlayWorld(
+        credentials={
+            REF_A: _cred_row(SLUG, REF_A, model="slug/exact"),
+            ref_uuid: _cred_row(str(TENANT_UUID), ref_uuid, model="uuid/wildcard"),
+        },
+        overlay={
+            (SLUG, "code_generation"): _overlay_row(
+                SLUG, REF_A, model="slug/exact", task_type="code_generation"
+            ),
+            (str(TENANT_UUID), BYOK_ALL_TASK_TYPES): _overlay_row(
+                str(TENANT_UUID), ref_uuid, model="uuid/wildcard"
+            ),
+        },
+    )
+
+    resolved = resolve_tenant_overlay(
+        world, tenant_id=str(TENANT_UUID), task_type="code_generation"
+    )
+    assert resolved is not None
+    assert resolved.tenant_id == str(TENANT_UUID)
+    assert resolved.secret_ref == REF_A
+    assert resolved.model_name == "slug/exact"
+
+    decision = delta(
+        ModelDelegationRequest(
+            correlation_id=uuid4(),
+            prompt="write a function that returns 4",
+            task_type="code_generation",
+            emitted_at=USED_AT,
+            tenant_id=str(TENANT_UUID),
+        ),
+        tenant_overlay=resolved,
+    )
+    assert decision.cost_tier == "tenant_byok"
+    assert decision.api_key_ref == REF_A
 
 
 def test_resolve_tenant_overlay_prefers_uuid_row_over_stale_named_row() -> None:
@@ -386,3 +481,45 @@ async def test_project_last_used_updates_existing_named_credential_row() -> None
     )
     assert world.credentials[REF_A]["last_used_at"] == USED_AT
     assert world.credentials[REF_OTHER]["last_used_at"] is None
+
+
+@pytest.mark.asyncio
+async def test_async_revoke_other_tenant_does_not_blank_named_overlay_row() -> None:
+    world = _FakeMirrorAndOverlayWorld(
+        credentials={REF_A: _cred_row(SLUG, REF_A)},
+        overlay={(SLUG, BYOK_ALL_TASK_TYPES): _overlay_row(SLUG, REF_A)},
+    )
+
+    assert (
+        await _runner(world).project_event(
+            TOPIC_REVOKED,
+            {"tenant_id": str(OTHER_UUID), "api_key_ref": REF_A},
+            _meta(),
+        )
+        is True
+    )
+    assert world.overlay[(SLUG, BYOK_ALL_TASK_TYPES)]["secret_ref"] == REF_A
+
+
+@pytest.mark.asyncio
+async def test_project_last_used_other_tenant_does_not_update_named_credential() -> (
+    None
+):
+    world = _FakeMirrorAndOverlayWorld(
+        credentials={REF_A: _cred_row(SLUG, REF_A)},
+    )
+
+    assert (
+        await _runner(world).project_event(
+            DELEGATE_SKILL_COMPLETED_TOPIC_V1,
+            {
+                "tenant_id": str(OTHER_UUID),
+                "secret_ref": REF_A,
+                "emitted_at": USED_AT.isoformat(),
+                "correlation_id": "corr-omn21819-other-tenant",
+            },
+            _meta(),
+        )
+        is True
+    )
+    assert world.credentials[REF_A]["last_used_at"] is None
