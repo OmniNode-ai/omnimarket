@@ -20,7 +20,8 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
-from pathlib import Path
+from importlib import resources
+from importlib.resources.abc import Traversable
 
 import yaml
 
@@ -43,14 +44,14 @@ from omnimarket.nodes.node_lab_alarm.protocols import (
     ProtocolGrowthStreakStore,
 )
 
-CONTRACT = Path(__file__).resolve().parents[1] / "contract.yaml"
+CONTRACT = resources.files("omnimarket.nodes.node_lab_alarm") / "contract.yaml"
 
 CONDITION = "onex_dev_image_stale"
 
 _TAG_STAMP = re.compile(r"^(\d{8}T\d{4}Z)-")
 
 
-def load_topics(path: Path = CONTRACT) -> dict[str, str]:
+def load_topics(path: Traversable = CONTRACT) -> dict[str, str]:
     """Topics by role from the node's contract."""
     contract = yaml.safe_load(path.read_text(encoding="utf-8"))
     return dict(contract["topics"])
@@ -76,7 +77,7 @@ class HandlerOnexDevImageStale:
         settings: ModelOnexDevImageStaleSettings,
         source: ProtocolDevImageSource,
         streaks: ProtocolGrowthStreakStore,
-        delivery: ProtocolAlarmDelivery | None = None,
+        delivery: ProtocolAlarmDelivery | None,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
         self._settings = settings

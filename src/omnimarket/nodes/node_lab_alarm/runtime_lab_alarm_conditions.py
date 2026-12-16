@@ -145,6 +145,8 @@ from omnimarket.nodes.node_lab_alarm.overlay import (
 )
 from omnimarket.nodes.node_lab_alarm.protocols import (
     ProtocolContainerRestartReader,
+    ProtocolDevImageSource,
+    ProtocolGrowthStreakStore,
     ProtocolRestartBoundSource,
     RunRecordUnwritableError,
 )
@@ -160,7 +162,7 @@ __all__ = [
     "build_lab_pass_receipt_handler",
     "build_lane_census_handler",
     "build_loaded_code_sha_handler",
-    "build_onex_dev_image_stale_handler",
+    "build_onex_dev_image_stale_ports",
     "build_stale_indeterminate_handler",
     "journal_exit",
     "run_condition_verb",
@@ -745,35 +747,46 @@ def run_stale_indeterminate(
     return _STALE_INDETERMINATE_EXIT[result.outcome]
 
 
-def build_onex_dev_image_stale_handler(
-    overlay: ModelLabAlarmOverlay,
-    settings: ModelOnexDevImageStaleSettings,
-    clock: Callable[[], datetime],
-) -> HandlerOnexDevImageStale:
-    """The dev-image-stale handler wired to the overlay's backend: the host-command source on the runtime backend, fixtures in memory."""
-    if overlay.bus.backend == "runtime":
-        return HandlerOnexDevImageStale(
-            settings=settings,
-            source=SshDevImageSource(
-                settings.host_command,
-                settings.namespace,
-                settings.workload_selector,
-                settings.registry_tags_url,
-                settings.clone_path,
-                settings.branch,
-                settings.timeout_seconds,
-            ),
-            streaks=FileGrowthStreaks(Path(settings.persistence.streak_path)),
-            delivery=_delivery_for(overlay),
-            clock=clock,
-        )
-    return HandlerOnexDevImageStale(
-        settings=settings,
-        source=InMemoryDevImageSource(unreadable="workloads"),
-        streaks=InMemoryGrowthStreaks(),
-        delivery=_delivery_for(overlay),
-        clock=clock,
+def _runtime_dev_image_stale_ports(
+    overlay: ModelLabAlarmOverlay, settings: ModelOnexDevImageStaleSettings
+) -> tuple[ProtocolDevImageSource, ProtocolGrowthStreakStore]:
+    return (
+        SshDevImageSource(
+            settings.host_command,
+            settings.namespace,
+            settings.workload_selector,
+            settings.registry_tags_url,
+            settings.clone_path,
+            settings.branch,
+            settings.timeout_seconds,
+        ),
+        FileGrowthStreaks(Path(settings.persistence.streak_path)),
     )
+
+
+def _inmemory_dev_image_stale_ports(
+    overlay: ModelLabAlarmOverlay, settings: ModelOnexDevImageStaleSettings
+) -> tuple[ProtocolDevImageSource, ProtocolGrowthStreakStore]:
+    return InMemoryDevImageSource(unreadable="workloads"), InMemoryGrowthStreaks()
+
+
+_DEV_IMAGE_STALE_PORT_BUILDERS: dict[
+    str,
+    Callable[
+        [ModelLabAlarmOverlay, ModelOnexDevImageStaleSettings],
+        tuple[ProtocolDevImageSource, ProtocolGrowthStreakStore],
+    ],
+] = {
+    "inmemory": _inmemory_dev_image_stale_ports,
+    "runtime": _runtime_dev_image_stale_ports,
+}
+
+
+def build_onex_dev_image_stale_ports(
+    overlay: ModelLabAlarmOverlay, settings: ModelOnexDevImageStaleSettings
+) -> tuple[ProtocolDevImageSource, ProtocolGrowthStreakStore]:
+    """The dev-image-stale ports wired to the overlay's backend: the host-command source on the runtime backend, fixtures in memory."""
+    return _DEV_IMAGE_STALE_PORT_BUILDERS[overlay.bus.backend](overlay, settings)
 
 
 def run_onex_dev_image_stale(
@@ -792,8 +805,13 @@ def run_onex_dev_image_stale(
         )
         return 1
     if handler is None:
-        handler = build_onex_dev_image_stale_handler(
-            overlay, settings, lambda: datetime.now(UTC)
+        source, streaks = build_onex_dev_image_stale_ports(overlay, settings)
+        handler = HandlerOnexDevImageStale(
+            settings=settings,
+            source=source,
+            streaks=streaks,
+            delivery=_delivery_for(overlay),
+            clock=lambda: datetime.now(UTC),
         )
     now = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     result = handler.handle(
