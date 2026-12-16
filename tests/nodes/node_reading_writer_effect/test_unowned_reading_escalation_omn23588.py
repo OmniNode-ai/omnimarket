@@ -3,8 +3,8 @@
 """A reading that stays red for three hourly runs on one reason is handed to an owner (OMN-23588).
 
 Readings stayed NOT_WORKING or UNKNOWN for days and ended as ledger rows nobody owned. The hourly run now
-appends one ``MSG`` to the orchestrator for each piece whose reading carried the same red reason on three
-consecutive hourly runs, keyed by piece and reason, so a repeat appends nothing. A drill row never counts, and
+appends one ``MSG`` to the orchestrator, before it reads any piece, for each piece whose last three readings on the
+ledger carried the same red reason, keyed by piece and reason, so a repeat appends nothing. A drill row never counts, and
 a piece with no producer yet (``no-producer:``) is not a failure to own.
 """
 
@@ -101,15 +101,16 @@ def test_three_red_hourly_runs_give_one_msg_per_piece_and_a_fourth_none() -> Non
     ledger = InMemoryLedger()
     _hourly_run(ledger, 0)
     _hourly_run(ledger, 1)
-    assert _msgs(ledger) == []
     _hourly_run(ledger, 2)
+    assert _msgs(ledger) == []
+    _hourly_run(ledger, 3)
     msgs = _msgs(ledger)
     assert len(msgs) == 2
     for piece, reason in ((6, STALE_6), (15, STALE_15)):
         (row,) = [m for m in msgs if f"piece={piece} " in m or f"piece={piece}|" in m]
         assert "to=orchestrator" in row
         assert reason in row
-    _hourly_run(ledger, 3)
+    _hourly_run(ledger, 4)
     assert len(_msgs(ledger)) == 2
 
 
@@ -122,6 +123,7 @@ def test_a_piece_with_no_producer_is_never_escalated() -> None:
 
 def test_a_drill_row_in_the_streak_gives_no_msg() -> None:
     history = [
+        _seeded_reading(6, 3, reason=STALE_6),
         _seeded_reading(6, 2, reason=STALE_6, drill=True),
         _seeded_reading(6, 1, reason=STALE_6),
     ]
@@ -131,6 +133,7 @@ def test_a_drill_row_in_the_streak_gives_no_msg() -> None:
 
 def test_the_same_history_without_a_drill_row_gives_the_msg() -> None:
     history = [
+        _seeded_reading(6, 3, reason=STALE_6),
         _seeded_reading(6, 2, reason=STALE_6),
         _seeded_reading(6, 1, reason=STALE_6),
     ]
