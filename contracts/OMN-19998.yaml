@@ -5,7 +5,7 @@ summary: Ledger append requests omit optional fields whose value is None, so an 
 is_seam_ticket: false
 interface_change: true
 interfaces_touched: [events, public_api]
-delivers: [AC1]
+delivers: [AC1, AC4]
 requirements:
   - id: req-omn19998-host-reconcile-abbreviated-hash
     statement: A surface whose observed version differs from its target only in how far git abbreviated the +g hash is at target; a different hash, a hash shorter than 7 characters or a different release part is still not at target.
@@ -199,6 +199,11 @@ requirements:
     acceptance:
       - id: AC1
         statement: 'AC1: of 9 recorded agents (6 error with authentication_failed, 3 done) the judge returns 6 TERMINAL rows (outcome=failed, cause=auth-lapse, closes-CLAIM=<claim time>) and 6 requeues, and returns none for another error, a closed claim or a completed agent -- falsifier: uv run --frozen pytest tests/nodes/node_workflow_lane_orphan_claim_compute -q --no-cov -n 0 -p no:randomly, which fails to collect at the merge base where the node does not exist'
+  - id: req-omn19998-harness-usage-receipt-cache-tokens
+    statement: A harness usage receipt carries input, output, cache read and cache write tokens as separate fields with a total equal to their sum, and never folds cache into input.
+    acceptance:
+      - id: AC4
+        statement: 'AC4: a receipt built from the recorded Claude usage block (input 2, cache read 14883, cache write 4201, output 311) reports all four apart with total 19397, and Codex cached input is split out of input -- falsifier: uv run --frozen pytest tests/nodes/node_harness_usage_receipt_compute -q --no-cov -n 0 -p no:randomly'
 evidence_requirements:
   - kind: tests
     description: The apply creates the externally consumed publish topics of a contract, including the tenant key revoke completed topic.
@@ -1999,4 +2004,12 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_workflow_lane_orphan_claim_compute -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn19998-harness-usage-receipt-cache-tokens
+    binds_ac: [AC4]
+    description: A harness usage receipt built from a recorded Claude usage block with input_tokens 2 and 19,084 cache tokens carries input, output, cache read and cache write as separate fields with a total equal to their sum; Codex input that includes cache is split, not double counted.
+    source: manual
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_harness_usage_receipt_compute -q --no-cov -n 0 -p no:randomly
         cwd: .

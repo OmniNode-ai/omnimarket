@@ -1,0 +1,57 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_harness_usage_receipt_compute
+node_type: compute
+runtime_profiles:
+- main
+contract_version:
+  major: 1
+  minor: 0
+  patch: 0
+node_version: 1.0.0
+description: Read a delegation harness usage block into a receipt that carries input,
+  output, cache read and cache write tokens as separate fields with a total. Cache
+  tokens are never folded into input.
+input_model:
+  name: ModelHarnessUsageRequest
+  module: omnimarket.nodes.node_harness_usage_receipt_compute.models.model_harness_usage_receipt
+output_model:
+  name: ModelHarnessUsageReceipt
+  module: omnimarket.nodes.node_harness_usage_receipt_compute.models.model_harness_usage_receipt
+handler:
+  module: omnimarket.nodes.node_harness_usage_receipt_compute.handlers.handler_harness_usage_receipt
+  class: HandlerHarnessUsageReceipt
+handler_routing:
+  routing_strategy: operation_match
+  handlers:
+  - event_model:
+      name: ModelHarnessUsageRequest
+      module: omnimarket.nodes.node_harness_usage_receipt_compute.models.model_harness_usage_receipt
+    operation: harness_usage_receipt
+    handler:
+      name: HandlerHarnessUsageReceipt
+      module: omnimarket.nodes.node_harness_usage_receipt_compute.handlers.handler_harness_usage_receipt
+descriptor:
+  node_archetype: compute
+  purity: pure
+  idempotent: true
+  timeout_ms: 500
+runtime_dispatch:
+  command_topic: onex.cmd.omnimarket.harness-usage-receipt-requested.v1
+event_bus:
+  subscribe_topics:
+  - onex.cmd.omnimarket.harness-usage-receipt-requested.v1
+  publish_topics:
+  - onex.evt.omnimarket.harness-usage-receipt-built.v1
+terminal_event: onex.evt.omnimarket.harness-usage-receipt-built.v1
+metadata:
+  author: OmniNode Team
+  related_tickets:
+  - OMN-19998
+broker_acl_grants:
+  - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.harness-usage-receipt-requested.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.harness-usage-receipt-requested.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.harness-usage-receipt-built.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.harness-usage-receipt-built.v1, operation: DESCRIBE}

@@ -1,0 +1,99 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+"""A harness receipt carries input, output, cache read and cache write tokens apart.
+
+The Claude usage block below is the recorded one from a Sonnet delegation through
+the Claude Code harness: ``input_tokens`` is 2 and the 19,084 tokens the run read
+and wrote through prompt caching sit in the two cache fields. A receipt that reads
+only ``input_tokens`` reports 2 for the whole run.
+"""
+
+from __future__ import annotations
+
+import pytest
+from pydantic import ValidationError
+
+from omnimarket.nodes.node_harness_usage_receipt_compute import (
+    NodeHarnessUsageReceiptCompute,
+)
+from omnimarket.nodes.node_harness_usage_receipt_compute.models.model_harness_usage_receipt import (
+    ModelHarnessUsageReceipt,
+    ModelHarnessUsageRequest,
+)
+
+pytestmark = pytest.mark.unit
+
+RECORDED_CLAUDE_USAGE = {
+    "input_tokens": 2,
+    "cache_creation_input_tokens": 4201,
+    "cache_read_input_tokens": 14883,
+    "output_tokens": 311,
+    "service_tier": "standard",
+}
+
+
+def _handle(harness: str, usage: dict[str, object]) -> ModelHarnessUsageReceipt:
+    return NodeHarnessUsageReceiptCompute().handle(
+        ModelHarnessUsageRequest(harness=harness, usage=usage)
+    )
+
+
+def test_claude_cache_tokens_are_separate_fields_with_a_total() -> None:
+    receipt = _handle("claude", RECORDED_CLAUDE_USAGE)
+    assert receipt.input_tokens == 2
+    assert receipt.output_tokens == 311
+    assert receipt.cache_read_tokens == 14883
+    assert receipt.cache_write_tokens == 4201
+    assert receipt.total_tokens == 2 + 311 + 14883 + 4201
+    assert receipt.cache_read_tokens + receipt.cache_write_tokens == 19084
+
+
+def test_claude_glm_reads_the_same_block() -> None:
+    assert _handle("claude-glm", RECORDED_CLAUDE_USAGE) == _handle(
+        "claude", RECORDED_CLAUDE_USAGE
+    )
+
+
+def test_missing_cache_fields_are_zero_and_input_is_never_inflated() -> None:
+    receipt = _handle("claude", {"input_tokens": 7, "output_tokens": 3})
+    assert (receipt.input_tokens, receipt.cache_read_tokens) == (7, 0)
+    assert receipt.cache_write_tokens == 0
+    assert receipt.total_tokens == 10
+
+
+def test_codex_input_includes_cache_so_it_is_split_not_double_counted() -> None:
+    receipt = _handle(
+        "codex",
+        {"input_tokens": 1000, "cached_input_tokens": 800, "output_tokens": 50},
+    )
+    assert receipt.input_tokens == 200
+    assert receipt.cache_read_tokens == 800
+    assert receipt.cache_write_tokens == 0
+    assert receipt.total_tokens == 1050
+
+
+def test_gemini_reads_prompt_and_candidates() -> None:
+    receipt = _handle("gemini-vertex", {"prompt": 40, "candidates": 9})
+    assert (receipt.input_tokens, receipt.output_tokens, receipt.total_tokens) == (
+        40,
+        9,
+        49,
+    )
+
+
+def test_a_negative_or_boolean_count_is_refused() -> None:
+    with pytest.raises(ValueError, match="non-negative"):
+        _handle("claude", {"input_tokens": -1})
+    with pytest.raises(ValueError, match="non-negative"):
+        _handle("claude", {"input_tokens": True})
+
+
+def test_receipt_total_must_equal_the_parts() -> None:
+    with pytest.raises(ValidationError):
+        ModelHarnessUsageReceipt(
+            input_tokens=2,
+            output_tokens=1,
+            cache_read_tokens=1,
+            cache_write_tokens=1,
+            total_tokens=2,
+        )
