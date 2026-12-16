@@ -792,9 +792,12 @@ units:
       ONEX_CLI_SHOW_ALL_COMMANDS: "1"
       ONEX_WORKSPACE_CONFIG_ROOT: "{workspace_config_root}"
       ONEX_LANE_DISPATCH_BUS_APPEND: "{registry_root}/.onex-dispatch-venv/bin/python -m omnimarket.work_ledger_bus.cli append --bus-lane dev --omnibase-path {registry_root}"
-      ONEX_LEDGER_HOST_NAME: h202
       ONEX_LANE_DISPATCH_PARENT: labdispatch
       ONEX_LANE_DISPATCH_PLUGIN_ROOT: "{marketplace_root}/plugins/omni"
+    # OMN-26412: the host the STATUS rows are written as is the installing host, never one named in this file.
+    environment_inputs:
+      ONEX_LEDGER_HOST_NAME: ledger_host_name
+    required_environment_inputs: [ONEX_LEDGER_HOST_NAME]
     evidence_file: .local/state/omni/lane-dispatch/last-run.json
     state_directory: .onex_state/lane-dispatch
   # The daily ledger-file census record (node_work_ledger_file_census_effect): once a day and at load one tick runs the
@@ -903,6 +906,41 @@ units:
     evidence_file: .local/state/omni/tailscale-key-expiry-alarm/last-run.json
     state_directory: .onex_state/tailscale-key-expiry-alarm
     log_directory: .local/state/omni/tailscale-key-expiry-alarm
+  # OMN-26026: the key-expiry alarm's lab-host unit. The launchd unit above loads on a Mac only, so no lab host ever ran the
+  # check; this twin runs the same tick every six hours under a systemd user timer. `--status` fails with NOT LOADED when the
+  # timer is absent and with NOT RUNNING when the last-run record is older than twice the interval.
+  tailscale-key-expiry-alarm-systemd:
+    platform: systemd
+    kind: registry_module_tick
+    label: onex-tailscale-key-expiry-alarm
+    template: templates/onex-registry-module-tick.service.tmpl
+    timer_template: templates/onex-registry-module-tick.timer.tmpl
+    schedule:
+      start_interval: 21600
+      run_timeout_s: 360
+      run_at_load: true
+      description: every six hours and at load
+    registry_project: omnimarket
+    tick_no_sync: true
+    interpreter_candidates:
+      - /usr/bin/python3.12
+      - /usr/bin/python3.13
+      - /usr/local/bin/python3.13
+    module: omnimarket.nodes.node_tailscale_key_expiry_alarm_effect.runtime_key_expiry_tick
+    entry_file: src/omnimarket/nodes/node_tailscale_key_expiry_alarm_effect/runtime_key_expiry_tick.py
+    probe_argv: ["--probe"]
+    project_path_override:
+      request_field: project_path
+      requires: clean git checkout that carries entry_file
+    environment_path_overrides:
+      - ONEX_SKILL_OVERLAY_ROOTS
+    environment_refuse_worktree_paths: [ONEX_SKILL_OVERLAY_ROOTS]
+    environment:
+      ONEX_SKILL_OVERLAY_ROOTS: "{overlays_root}"
+      TAILSCALE_BE_CLI: "1"
+    evidence_file: .local/state/omni/tailscale-key-expiry-alarm/last-run.json
+    state_directory: .onex_state/tailscale-key-expiry-alarm
+    log_directory: .local/state/omni/tailscale-key-expiry-alarm
   # OMN-26464: the dev host's tenant commands. `onex tenant key mint --store-dev-secret` reads the `secret_store` block of
   # ~/.onex/config.yaml, and every tenant command reads config/lab/ci_bus_lanes.yaml under $ONEX_WORKSPACE_CONFIG_ROOT. A
   # dev_host_config unit runs no job: an install renders the whole config document (existing blocks kept, the `secret_store` block
@@ -923,6 +961,27 @@ units:
       # The tenant commands also read the workspace root, to find the lane declaration they dial the bus from (OMN-26464).
       OMNIBASE_PATH: "{registry_root}"
     state_directory: .onex_state/dev-host-config
+  # OMN-25549: the cloud ingest door answered 401 only on plain http at the dev runtime port, because no declared step put an HTTPS
+  # front on it and the host's other tailscale serve fronts were hand commands. This unit declares them. The door's front is scoped
+  # to the door's mount path and proxies to the runtime's local mount path, never the root, so the runtime's health and admin routes
+  # stay unexposed (`scoped: true` refuses a root path; `upstream_port` names the runtime's loopback port, and the target is that port plus the same path). The principal issuer's front rides in the same declaration; its loopback
+  # upstream is host data the request supplies (`--serve-upstream principal-issuer=<url>`), not a contract literal. An install applies
+  # only the fronts `tailscale serve status --json` lacks and reads them back; `--status` is the drift reading. Dev and lab hosts only.
+  cloud-ingest-https-front:
+    platform: any
+    kind: tailnet_serve_fronts
+    label: cloud-ingest-https-front
+    serve_argv: [tailscale]
+    fronts:
+      - name: batch-ingest-door
+        https_port: 443
+        set_path: /v1/gateway/batch-ingest
+        scoped: true
+        upstream_port: 8085
+      - name: principal-issuer
+        https_port: 8443
+        target_input: principal-issuer
+    state_directory: .onex_state/cloud-ingest-https-front
   # OMN-26553: the lab alarm's two condition schedules, declared in the lab alarm overlay (condition_schedules) and rendered by the
   # node's own `schedule install --condition <verb>`, ran nowhere: no installer installed them. A node_schedule unit hands the
   # render, the load and the removal to that scheduler for the host the request names (--host-name), so the label, the interval and
@@ -1520,6 +1579,50 @@ units:
       ONEX_WORKSPACE_CONFIG_ROOT: "{workspace_config_root}"
     evidence_file: .local/state/omni/delegation-check-probe/last-run.json
     state_directory: .onex_state/delegation-check-probe
+  # OMN-26905 (RULING 2026-12-04T17:21:31Z, ordinary local delegation is answered by the ruled local model): every 3600 s
+  # the tick asks the delegation-health node whether the routing overlay's local rung names the model the settings store
+  # rules, and appends one STATUS row (actor=timer:onex-local-rung-ruling) when it names another. The unit fails on a wrong
+  # rung (exit 1) and on a routing it cannot judge (exit 2), so a silent routing is never read as correct.
+  local-rung-ruling-systemd:
+    platform: systemd
+    kind: registry_module_tick
+    label: onex-local-rung-ruling
+    template: templates/onex-registry-module-tick.service.tmpl
+    timer_template: templates/onex-registry-module-tick.timer.tmpl
+    schedule:
+      start_interval: 3600
+      # The tick reads two settings documents and appends at most one row (the append command's own limit is 360 s).
+      run_timeout_s: 600
+      run_at_load: true
+      description: every 3600 s and at load
+    registry_project: omnimarket
+    tick_no_sync: true
+    interpreter_candidates:
+      - /usr/bin/python3.12
+      - /usr/bin/python3.13
+      - /usr/local/bin/python3.13
+    module: omnimarket.nodes.node_delegation_health_compute.runtime_local_rung_ruling_tick
+    entry_file: src/omnimarket/nodes/node_delegation_health_compute/runtime_local_rung_ruling_tick.py
+    probe_argv: ["--probe"]
+    project_path_override:
+      request_field: project_path
+      requires: clean git checkout that carries entry_file
+    environment_path_overrides:
+      - ONEX_SKILL_OVERLAY_ROOTS
+    # OMN-23323: an overlay root is never a worktree; the installer refuses one, in a default or an override.
+    environment_refuse_worktree_paths: [ONEX_SKILL_OVERLAY_ROOTS]
+    environment_append_roots:
+      ONEX_SKILL_OVERLAY_ROOTS:
+        - "{home}/.local/state/onex/overlay-store"
+    environment:
+      ONEX_SKILL_OVERLAY_ROOTS: "{overlays_root}"
+      ONEX_STATE_DIR: "{registry_root}/.onex_state"
+      OMNIBASE_PATH: "{registry_root}"
+      ONEX_WORKSPACE_CONFIG_ROOT: "{workspace_config_root}"
+      ONEX_LEDGER_WRITE_VIA: "bus"
+      ONEX_LEDGER_BUS_APPEND_COMMAND: "{registry_root}/omnimarket/.venv/bin/python -m omnimarket.work_ledger_bus.cli append --bus-lane dev --omnibase-path {registry_root}"
+    evidence_file: .local/state/omni/local-rung-ruling/last-run.json
+    state_directory: .onex_state/local-rung-ruling
   # The overlay store's loader on a Linux pool host (OMN-23353): every 300 s it checks this host's clone of the overlay home,
   # and loads the overlays the loader's overlay names when the clone's main has moved past the revision of the last load
   # (and once an hour to assert an unchanged overlay), and only while that clone is at the head of the branch the overlay
@@ -1608,7 +1711,7 @@ units:
     template: templates/onex-registry-module-tick.service.tmpl
     timer_template: templates/onex-registry-module-tick.timer.tmpl
     schedule:
-      # The systemd handler has no calendar form: start_interval only, and run_at_load false renders OnActiveSec=<interval>, so the first fire comes one interval after the timer starts.
+      # start_interval only: run_at_load false renders the calendar slot grid of the interval with Persistent=true, so the first fire is the next slot.
       start_interval: 86400
       # The run lasts up to about an hour; a hung run is ended at 3 h and exits 124, under the 86400 s interval.
       run_timeout_s: 10800
@@ -1635,6 +1738,81 @@ units:
       ONEX_STATE_DIR: "{registry_root}/.onex_state"
     evidence_file: .local/state/omni/memory-pilot-daily/last-run.json
     state_directory: .onex_state/memory-pilot-daily
+  # The daily work-ledger database snapshot (node_work_ledger_copy_effect, OMN-27588): once a day one pass cuts the five
+  # ledger tables inside the database container, streams the dump over the database host's own ssh link to a second lab
+  # host, restores it on a scratch database there and compares every table's row count and newest row with the manifest
+  # read in the dump's own database snapshot; a difference raises the alert (exit 1, STATUS alert=raised). The hosts, the
+  # container and the store directory are the node's overlay (found under ONEX_SKILL_OVERLAY_ROOTS); this unit holds
+  # none of them and no database password: the dump needs none.
+  work-ledger-daily-snapshot-systemd:
+    platform: systemd
+    kind: registry_module_tick
+    label: onex-work-ledger-daily-snapshot
+    template: templates/onex-registry-module-tick.service.tmpl
+    timer_template: templates/onex-registry-module-tick.timer.tmpl
+    schedule:
+      # start_interval only: run_at_load false renders a persistent calendar slot grid. A hung run is ended at 1 h, far under the interval.
+      start_interval: 86400
+      run_timeout_s: 3600
+      run_at_load: false
+      description: every 86400 s
+    registry_project: omnimarket
+    tick_no_sync: true
+    interpreter_candidates:
+      - /usr/bin/python3.12
+      - /usr/bin/python3.13
+      - /usr/local/bin/python3.13
+    module: omnimarket.nodes.node_work_ledger_copy_effect.runtime_work_ledger_daily
+    entry_file: src/omnimarket/nodes/node_work_ledger_copy_effect/runtime_work_ledger_daily.py
+    probe_argv: ["--probe"]
+    project_path_override:
+      request_field: project_path
+      requires: clean git checkout that carries entry_file
+    environment_path_overrides:
+      - ONEX_SKILL_OVERLAY_ROOTS
+    environment_refuse_worktree_paths: [ONEX_SKILL_OVERLAY_ROOTS]
+    environment:
+      ONEX_SKILL_OVERLAY_ROOTS: "{overlays_root}"
+      OMNIBASE_PATH: "{registry_root}"
+      ONEX_WORKSPACE_CONFIG_ROOT: "{workspace_config_root}"
+    evidence_file: .local/state/omni/work-ledger-daily-snapshot/last-run.json
+    state_directory: .onex_state/work-ledger-daily-snapshot
+  # OMN-27588 AC1: once an hour the newest verified copy of the daily snapshot is read on the store host; one older than the
+  # overlay's bound (26 hours) appends a STATUS row with alert=raised through the snapshot's own report path and exits 1.
+  # The overlay is the daily snapshot's, read from the settings store; this unit holds no host, no container and no password.
+  work-ledger-daily-freshness-systemd:
+    platform: systemd
+    kind: registry_module_tick
+    label: onex-work-ledger-daily-freshness
+    template: templates/onex-registry-module-tick.service.tmpl
+    timer_template: templates/onex-registry-module-tick.timer.tmpl
+    schedule:
+      # start_interval only: run_at_load false renders a persistent calendar slot grid. A hung check is ended at 5 minutes, far under the interval.
+      start_interval: 3600
+      run_timeout_s: 300
+      run_at_load: false
+      description: every 3600 s
+    registry_project: omnimarket
+    tick_no_sync: true
+    interpreter_candidates:
+      - /usr/bin/python3.12
+      - /usr/bin/python3.13
+      - /usr/local/bin/python3.13
+    module: omnimarket.nodes.node_work_ledger_copy_effect.runtime_work_ledger_daily_freshness
+    entry_file: src/omnimarket/nodes/node_work_ledger_copy_effect/runtime_work_ledger_daily_freshness.py
+    probe_argv: ["--probe"]
+    project_path_override:
+      request_field: project_path
+      requires: clean git checkout that carries entry_file
+    environment_path_overrides:
+      - ONEX_SKILL_OVERLAY_ROOTS
+    environment_refuse_worktree_paths: [ONEX_SKILL_OVERLAY_ROOTS]
+    environment:
+      ONEX_SKILL_OVERLAY_ROOTS: "{overlays_root}"
+      OMNIBASE_PATH: "{registry_root}"
+      ONEX_WORKSPACE_CONFIG_ROOT: "{workspace_config_root}"
+    evidence_file: .local/state/omni/work-ledger-daily-freshness/last-run.json
+    state_directory: .onex_state/work-ledger-daily-freshness
   # The hourly pilot measurement reading (node_pilot_measurement_effect, OMN-23619): once an hour one pass compares each
   # declared pilot's measured result with its frozen bar and appends the piece 16 row. The pilots, the bar and the row's
   # lane and source are in the node's overlay (found under ONEX_SKILL_OVERLAY_ROOTS); this unit holds none of them, only
@@ -1717,6 +1895,10 @@ units:
       ONEX_STATE_DIR: "{registry_root}/.onex_state"
       ONEX_LEDGER_BUS_APPEND_COMMAND: "{registry_root}/.onex_state/installed-units/dev-deploy-reading/omnimarket/.venv/bin/python -m omnimarket.work_ledger_bus.cli append --bus-lane dev --omnibase-path {registry_root}"
       ONEX_WORKSPACE_CONFIG_ROOT: "{workspace_config_root}"
+      # The overlay document the reading reads (OMN-23497): the host's own document, node_secret_reading_effect_<host>, never the
+      # default node_secret_reading_effect (the join J5 document of the operator's Mac, whose consumer and surfaces do not exist here).
+      # The schedule install pinned this variable; the registry unit omitted it and every tick read the Mac's document.
+      ONEX_SECRET_READING_OVERLAY_ID: "node_secret_reading_effect_{ledger_host_name}"
     # The name the ledger knows this host by (the overlay's ledger_append.host_env): a unit installed without it ends INDETERMINATE every tick.
     environment_inputs:
       ONEX_LEDGER_HOST_NAME: ledger_host_name
@@ -2787,6 +2969,64 @@ units:
     environment_file: .config/onex/temporal-health-alarm.env
     evidence_file: .local/state/omni/temporal-health-alarm/last-run.json
     state_directory: .onex_state/temporal-health-alarm
+  # The work ledger's one writer on a lab host (OMN-19609, ruling 2026-12-13T19:38:22Z: factory services leave the operator's
+  # workstation). A long-running service (service_type simple, as the Temporal server below) that two hosts run at the same
+  # time: they share one consumer group per writer topic, so the broker gives a dead host's topics to the other once its
+  # session ends (KAFKA_SESSION_TIMEOUT_MS), and the database's lock lets one of them write at a time. It reads and writes no
+  # ledger file. The database's address is read from the settings store at start and is in no file; the operator's login is in
+  # the append node's deployment overlay under ONEX_SKILL_OVERLAY_ROOTS. Its accepted rows go to the host's hook emit journal,
+  # which the host's journal drainer publishes. The probe reads every input and the database's head, and takes no command.
+  work-ledger-serve-systemd:
+    platform: systemd
+    kind: registry_module_tick
+    service_type: simple
+    label: onex-work-ledger-serve
+    template: templates/onex-registry-module-tick.service.tmpl
+    timer_template: templates/onex-registry-module-tick.timer.tmpl
+    schedule:
+      start_interval: 15
+      run_timeout_s: 2592000
+      run_at_load: true
+      description: at load and within 15 s of any exit
+    registry_project: omnimarket
+    tick_no_sync: true
+    interpreter_candidates:
+      - /usr/bin/python3.12
+      - /usr/bin/python3.13
+      - /usr/local/bin/python3.13
+    module: omnimarket.nodes.node_work_ledger_append_effect.runtime_work_ledger_serve
+    entry_file: src/omnimarket/nodes/node_work_ledger_append_effect/runtime_work_ledger_serve.py
+    probe_argv: ["--probe"]
+    project_path_override:
+      request_field: project_path
+      requires: clean git checkout that carries entry_file
+    store_environment:
+      reader: "{registry_root}/omnibase_infra/src/omnibase_infra/nodes/node_setup_local_provision_effect/runtime_host_store_env.py"
+      interpreter: /usr/bin/python3
+      identity_file: .omnibase/.env
+      folder: /shared/env
+      timeout_s: 10
+      names:
+        OMNINODE_INTERNAL_DB_URL: "{host_prefix}_OMNINODE_INTERNAL_DB_URL"
+    environment_path_overrides: [ONEX_SKILL_OVERLAY_ROOTS]
+    environment_refuse_worktree_paths: [ONEX_SKILL_OVERLAY_ROOTS]
+    environment:
+      ONEX_SKILL_OVERLAY_ROOTS: "{overlays_root}"
+      OMNIBASE_PATH: "{registry_root}"
+      ONEX_STATE_DIR: "{registry_root}/.onex_state"
+      ONEX_HOOK_EMIT_JOURNAL_DIR: "{registry_root}/.onex_state/hook_emit_journal"
+      # The operator capture that runs beside the serve reads the rulings it compares against over the bus.
+      ONEX_LEDGER_BUS_READ_COMMAND: "{registry_root}/omnimarket/.venv/bin/python -m omnibase_core.cli.cli_commands ledger query --stdin"
+      ONEX_CLI_SHOW_ALL_COMMANDS: "1"
+      # How long the broker waits for a host that stopped answering before it gives its topics to the other one.
+      KAFKA_SESSION_TIMEOUT_MS: "15000"
+      KAFKA_HEARTBEAT_INTERVAL_MS: "5000"
+    environment_inputs:
+      ONEX_LEDGER_HOST_NAME: ledger_host_name
+      ONEX_WORKSPACE_CONFIG_ROOT: workspace_config_root
+    required_environment_inputs: [ONEX_LEDGER_HOST_NAME, ONEX_WORKSPACE_CONFIG_ROOT]
+    evidence_file: .local/state/omni/work-ledger-serve/last-run.json
+    state_directory: .onex_state/work-ledger-serve
   # The self-hosted Temporal server on the lab host (OMN-24900): one pinned temporalio CLI release (version and sha256 in
   # the server block of node_temporal_health_alarm_effect's contract), its SQLite store under
   # .local/share/onex-temporal in the home. A long-running service (service_type simple, so it reads active (running)):
@@ -2846,6 +3086,9 @@ units:
     cpu_quota_percent: 800
     registry_project: omnimarket
     tick_no_sync: true
+    # The landing controller tick and every fix worker it starts run inside this unit's cgroup and must outlive a restart
+    # of the unit: with the default KillMode=control-group systemd SIGTERMs every process left in the cgroup (OMN-24448).
+    kill_mode: process
     interpreter_candidates:
       - /usr/bin/python3.12
       - /usr/bin/python3.13
@@ -2877,6 +3120,9 @@ units:
     # steps append through the bus append command above and the closer reads rows through the host's declared reader argv.
     environment_inputs:
       ONEX_LEDGER_HOST_NAME: ledger_host_name
+      # The landing pass decide step serves its bus tick as this host (node_pr_landing_bus_tick_effect's host_env); unset, it
+      # answers overlay_refused and decides nothing (OMN-27594).
+      ONEX_HOST_NAME: ledger_host_name
       OMNIBASE_INTERNAL_HOME: appender_root
       ONEX_RUNTIME_SSH_HOST: runtime_ssh_host
       # The write steps append through the bus append command, which resolves the lane declaration
@@ -2884,7 +3130,7 @@ units:
       # (append-command-exit-69), and the closer's ticket-node call opens the dev bus lane from it too, so an install is
       # refused when it is unset.
       ONEX_WORKSPACE_CONFIG_ROOT: workspace_config_root
-    required_environment_inputs: [ONEX_LEDGER_HOST_NAME, OMNIBASE_INTERNAL_HOME, ONEX_WORKSPACE_CONFIG_ROOT]
+    required_environment_inputs: [ONEX_LEDGER_HOST_NAME, ONEX_HOST_NAME, OMNIBASE_INTERNAL_HOME, ONEX_WORKSPACE_CONFIG_ROOT]
     environment_file: .config/onex/merged-change-runner-read.env
     evidence_file: .local/state/omni/temporal-worker/last-run.json
     state_directory: .onex_state/temporal-worker
@@ -3027,6 +3273,112 @@ units:
       ONEX_WORKSPACE_CONFIG_ROOT: "{workspace_config_root}"
     evidence_file: .local/state/omni/landing-snapshot-cutover/last-run.json
     state_directory: .onex_state/landing-snapshot-cutover
+  # OMN-21718 (operator RULING 2026-12-13T19:38:22Z: the factory leaves the Mac): the Linux twins of three Mac ticks that
+  # read the PR watcher's state file at <registry>/.claude_scratch/pr-watcher/state.json. That file is written, on the lab
+  # host that serves the watcher, by the host installer's pr-watcher-serve unit, so the twins run on that host.
+  job-log-filler-systemd:
+    platform: systemd
+    exec_condition_active_unit: onex-pr-watcher-serve.service
+    kind: registry_module_tick
+    label: onex-job-log-filler
+    template: templates/onex-registry-module-tick.service.tmpl
+    timer_template: templates/onex-registry-module-tick.timer.tmpl
+    schedule:
+      start_interval: 120
+      run_timeout_s: 360
+      run_at_load: true
+      description: every 120 s and at load
+    registry_project: omnimarket
+    tick_no_sync: true
+    interpreter_candidates:
+      - /usr/bin/python3.12
+      - /usr/bin/python3.13
+      - /usr/local/bin/python3.13
+    module: omnimarket.nodes.node_job_log_filler_effect.runtime_job_log_filler_tick
+    entry_file: src/omnimarket/nodes/node_job_log_filler_effect/runtime_job_log_filler_tick.py
+    project_path_override:
+      request_field: project_path
+      requires: clean git checkout that carries entry_file
+    environment_path_overrides:
+      - ONEX_SKILL_OVERLAY_ROOTS
+    environment_refuse_worktree_paths: [ONEX_SKILL_OVERLAY_ROOTS]
+    environment:
+      ONEX_SKILL_OVERLAY_ROOTS: "{overlays_root}"
+      ONEX_STATE_DIR: "{registry_root}/.onex_state"
+      OMNIBASE_PATH: "{registry_root}"
+      ONEX_PR_WATCHER_STATE: "{registry_root}/.claude_scratch/pr-watcher/state.json"
+      ONEX_WORKSPACE_CONFIG_ROOT: "{workspace_config_root}"
+    evidence_file: .local/state/omni/job-log-filler/last-run.json
+    state_directory: .onex_state/job-log-filler
+  review-gate-context-probe-systemd:
+    platform: systemd
+    exec_condition_active_unit: onex-pr-watcher-serve.service
+    kind: registry_module_tick
+    label: onex-review-gate-context-probe
+    template: templates/onex-registry-module-tick.service.tmpl
+    timer_template: templates/onex-registry-module-tick.timer.tmpl
+    schedule:
+      start_interval: 300
+      run_timeout_s: 120
+      run_at_load: true
+      description: every 300 s and at load
+    registry_project: omnimarket
+    tick_no_sync: true
+    interpreter_candidates:
+      - /usr/bin/python3.12
+      - /usr/bin/python3.13
+      - /usr/local/bin/python3.13
+    module: omnimarket.nodes.node_review_gate_context_orchestrator.runtime_review_gate_context_sweep
+    entry_file: src/omnimarket/nodes/node_review_gate_context_orchestrator/runtime_review_gate_context_sweep.py
+    probe_argv: ["--check-ledger-route"]
+    project_path_override:
+      request_field: project_path
+      requires: clean git checkout that carries entry_file
+    environment_path_overrides:
+      - ONEX_SKILL_OVERLAY_ROOTS
+      - ONEX_PR_WATCHER_STATE
+    environment_refuse_worktree_paths: [ONEX_SKILL_OVERLAY_ROOTS]
+    environment:
+      ONEX_SKILL_OVERLAY_ROOTS: "{overlays_root}"
+      ONEX_PR_WATCHER_STATE: "{registry_root}/.claude_scratch/pr-watcher/state.json"
+      OMNIBASE_PATH: "{registry_root}"
+      ONEX_LEDGER_BUS_READ_COMMAND: "{registry_root}/.onex-dispatch-venv/bin/python -m omnibase_core.cli.cli_commands ledger query --stdin"
+      ONEX_CLI_SHOW_ALL_COMMANDS: "1"
+      ONEX_WORKSPACE_CONFIG_ROOT: "{workspace_config_root}"
+    evidence_file: .local/state/omni/review-gate-context-probe/last-run.json
+    state_directory: .onex_state/review-gate-context-probe
+  landing-join-j8-systemd:
+    platform: systemd
+    exec_condition_active_unit: onex-pr-watcher-serve.service
+    kind: registry_module_tick
+    label: onex-landing-join-j8
+    template: templates/onex-registry-module-tick.service.tmpl
+    timer_template: templates/onex-registry-module-tick.timer.tmpl
+    schedule:
+      start_interval: 900
+      run_timeout_s: 300
+      run_at_load: true
+      description: every 900 s and at load
+    registry_project: omnimarket
+    tick_no_sync: true
+    interpreter_candidates:
+      - /usr/bin/python3.12
+      - /usr/bin/python3.13
+      - /usr/local/bin/python3.13
+    module: omnimarket.nodes.node_pr_landing_decision_compute.runtime_join_j8
+    entry_file: src/omnimarket/nodes/node_pr_landing_decision_compute/runtime_join_j8.py
+    project_path_override:
+      request_field: project_path
+      requires: clean git checkout that carries entry_file
+    environment_path_overrides:
+      - ONEX_SKILL_OVERLAY_ROOTS
+    environment_refuse_worktree_paths: [ONEX_SKILL_OVERLAY_ROOTS]
+    environment:
+      ONEX_SKILL_OVERLAY_ROOTS: "{overlays_root}"
+      ONEX_STATE_DIR: "{registry_root}/.onex_state"
+      ONEX_WORKSPACE_CONFIG_ROOT: "{workspace_config_root}"
+    evidence_file: .local/state/omni/landing-join-j8/last-run.json
+    state_directory: .onex_state/landing-join-j8
   landing-tick-orchestrator-systemd:
     platform: systemd
     kind: registry_module_tick
@@ -3510,6 +3862,9 @@ units:
     environment:
       ONEX_SILENT_FAILURE_ALARM_CONFIG: "{home}/.local/state/omni/silent-failure-alarm/config.json"
       ONEX_WORKSPACE_CONFIG_ROOT: "{workspace_config_root}"
+      # The omni plugin root the lane-brief check reads; without it a filled dispatch_command ends dispatched=no
+      # (REMOTE-LANE-BRIEF-UNCHECKED).
+      OMNI_PLUGIN_ROOT: "{home}/.claude/plugins/marketplaces/omninode-internal/plugins/omni"
       # The alarm reads the lab host table (which hosts are unavailable) through the overlay roots alone; the config
       # owner's copy is no longer a source (OMN-23950), so the unit names the overlays clone first, then the plugin copy.
       ONEX_SKILL_OVERLAY_ROOTS: "{overlays_root}:{marketplace_root}/plugins/onex-overlays/overlays"
@@ -3528,13 +3883,16 @@ units:
         runtime_ssh_host: {field: runtime_ssh_host, env: ONEX_RUNTIME_SSH_HOST}
         appender_root: {field: appender_root, env: ONEX_ALARM_APPENDER_ROOT}
         host_table_path: {field: host_table_path, env: ONEX_ALARM_HOST_TABLE}
-        remote_lane_runner: {field: remote_lane_runner, env: ONEX_ALARM_REMOTE_LANE_RUNNER}
+        # The stable marketplace path of the remote-lane runner; a request field or the shell variable still overrides it.
+        remote_lane_runner:
+          field: remote_lane_runner
+          env: ONEX_ALARM_REMOTE_LANE_RUNNER
+          default: "{home}/.claude/plugins/marketplaces/omninode-internal/plugins/omni/skills/remote-lane/scripts/onex_remote_lane.py"
         alarm_host_id: {field: host_name, env: ONEX_LEDGER_HOST_NAME}
         lab_wide_sender_host: {field: alarm_lab_wide_sender_host, env: ONEX_ALARM_LAB_WIDE_SENDER_HOST}
-      # A key listed here is left out of the document when its placeholders have no value, so a reinstall that was
-      # never given the input keeps the configuration it had (the alarm then sends no lane and says so).
+      # A key listed here is left out of the document when its placeholders have no value. dispatch_command is not one:
+      # an install that cannot name a runner is refused, so the alarm is never installed with no lane to send.
       optional_keys:
-        - dispatch_command
         - host_id
         - lab_wide_sender_host
       document:

@@ -50,6 +50,9 @@ terminal_event: onex.evt.omnimarket.lane-result-sweep-completed.v1
 
 runtime_dispatch:
   external_trigger: true
+  on_demand:
+    command: uv run python -m omnimarket.nodes.node_lane_result_sweep_effect
+    owner: OmniNode Platform Team
 
 topics:
   lane_result_sweep_requested: onex.cmd.omnimarket.lane-result-sweep-requested.v1

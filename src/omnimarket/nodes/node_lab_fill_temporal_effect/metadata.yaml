@@ -16,6 +16,7 @@ capabilities:
   side_effect_class: external_write
 dependencies:
   - pydantic>=2.11.0
+  - omnibase-infra>=0.38.3
   - pyyaml
   - temporalio>=1.35.0,<2.0.0
 authors: [OmniNode Team]

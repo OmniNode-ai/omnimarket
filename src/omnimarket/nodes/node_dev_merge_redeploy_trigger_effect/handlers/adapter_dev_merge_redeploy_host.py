@@ -77,6 +77,7 @@ def load_dev_merge_redeploy_topics() -> ModelDevMergeRedeployTopics:
         start_command=dispatch["start_command_topic"],
         completed=dispatch["completed_topic"],
         receipt=dispatch["terminal_events"]["success"],
+        pr_merged=dispatch["pr_merged_topic"],
     )
 
 

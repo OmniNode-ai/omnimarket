@@ -439,13 +439,23 @@ def home_parts(
     }
 
 
+def _sign_in_required() -> bool:
+    """Whether onex still asks for a sign-in; unreadable reads as yes."""
+    try:
+        from omnimarket.nodes.node_onex_sign_in_effect.cli import sign_in_required
+
+        return bool(sign_in_required())
+    except Exception:  # the rule cannot be read: ask for a sign-in, never skip it
+        return True
+
+
 def next_step(status: ModelTuiStatus) -> Text:
     """The one line that says what to do next (screen review R1-10, R1-11): in
     the foreground, with each command in the accent colour; nothing until the
     setup is read. A signed-out person signs in first; then the first step not
     done: a provider, a model, delegation; all done says so."""
     words = tui_design().words
-    if status.signed_in is False:
+    if status.signed_in is False and _sign_in_required():
         key = "next_signed_out"
     elif status.models is None:
         return Text()

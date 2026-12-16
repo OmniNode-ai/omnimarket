@@ -91,11 +91,13 @@ from .closer_record_reader import (
 from .command_drainer_watch import CommandDrainerWatchProbe
 from .drainer_watch import DrainerWatchProbe
 from .install_failure_io import read_failures, read_state, write_state
-from .job_exit_brief import prepare_job_brief
+from .job_exit_brief import LANDING_RULING_TS, LEDGER_WINDOW_HOURS, UNCHECKED
 from .lab_fill_lane_reading import LabFillRunRow, parse_lanes, settle_run
 from .quiet_host_repair import QuietHostRepairPlanner
 
 LANE = "silent-failure-alarm"
+# The detached assemble-check-dispatch child the tick starts for each episode (OMN-23280).
+CHILD_MODULE = f"{__package__}.dispatch_child"
 
 STAMP_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 # Runs older than this say nothing about whether lab-fill places lanes now.
@@ -254,6 +256,8 @@ class HandlerSilentFailureAlarm:
         # The post policy is read from the settings store; the options hold only its bootstrap default (OMN-24562).
         self._policy_source = policy_source or PostPolicySource(options.post_policy)
         self._ledger: ProtocolAlarmLedger = ledger or BusAlarmLedger()
+        # The window this tick read over the bus; a fix-lane brief reads its ledger from it, not from a second read.
+        self._tick_rows: str | None = None
         # The hosts the lab host table declares unavailable take no lane, so the quiet-host reading skips
         # them when the options ask (OMN-22778). Injected so a test supplies the table; the default reads
         # the deployment's.
@@ -303,6 +307,7 @@ class HandlerSilentFailureAlarm:
         now = request.now or datetime.now(UTC)
         try:
             text = self._ledger.read_rows(self._window_hours())
+            self._tick_rows = text
         except LedgerRowsUnreadableError as exc:
             detail = one_line(exc, "read failed")
             return ModelSilentFailureAlarmResult(
@@ -752,8 +757,8 @@ class HandlerSilentFailureAlarm:
                 )
             elif attempted:
                 warnings.append(f"silent_failure_alarm: job-exit {detail}")
-            if not attempted:
-                continue
+            if not attempted or dispatched:
+                continue  # a started child appends its own STATUS row
             # The dispatch is an action, so it leaves its own row: the ledger's bus dual write
             # publishes it as an event, and a lane that never started reads as dispatched=no.
             status = (
@@ -923,6 +928,12 @@ class HandlerSilentFailureAlarm:
             observation=before,
             repair=repair,
         )
+
+    def _brief_ledger_rows(self, window_hours: int) -> str:
+        """The rows the tick already read (a day at least); a read of its own only before any tick read."""
+        if self._tick_rows is not None:
+            return self._tick_rows
+        return self._ledger.read_rows(window_hours)
 
     def _window_hours(self) -> int:
         """The hours of ledger rows one tick reads: a day, or the closer's staleness span when that is longer."""
@@ -1254,35 +1265,53 @@ class HandlerSilentFailureAlarm:
                     False,
                     f"dispatch command names a path that is absent: {absent[0]}",
                 )
-            refusal = prepare_job_brief(
-                body,
-                lane=lane,
-                ticket="OMN-19998",
-                model=options.dispatch_model,
-                brief_path=brief,
-                root=options.lane_brief_root,
-            )
-            if refusal is not None:
-                return False, refusal
-            log = options.brief_dir / f"{episode.episode}-dispatch.log"
-            with log.open("ab") as output:
-                subprocess.Popen(
-                    [
-                        *options.dispatch_command,
-                        "--brief",
-                        str(brief),
-                        "--lane",
-                        lane,
-                        "--model",
-                        options.dispatch_model,
-                        "--ticket",
-                        "OMN-19998",
-                    ],
-                    start_new_session=True,
-                    stdin=subprocess.DEVNULL,
-                    stdout=output,
-                    stderr=output,
+            landing = datetime.strptime(
+                LANDING_RULING_TS, "%Y-%m-%dT%H:%M:%SZ"
+            ).replace(tzinfo=UTC)
+            try:
+                # The tick reads the brief's ledger window over the bus; the detached child gets it in its spec.
+                window = self._brief_ledger_rows(LEDGER_WINDOW_HOURS)
+                ruling = self._ledger.read_range(landing, landing, "RULING")
+            except LedgerRowsUnreadableError as exc:
+                return (
+                    False,
+                    f"{UNCHECKED}: ledger window not read over the bus: {' '.join(str(exc).split())[:300]}",
                 )
+            spec = options.brief_dir / f"{episode.episode}-dispatch.json"
+            spec.write_text(
+                json.dumps(
+                    {
+                        "body": body,
+                        "brief": str(brief),
+                        "lane": lane,
+                        "model": options.dispatch_model,
+                        "ticket": "OMN-19998",
+                        "root": str(options.lane_brief_root)
+                        if options.lane_brief_root
+                        else None,
+                        "ledger_window": window,
+                        "ledger_ruling": ruling,
+                        "dispatch_command": list(options.dispatch_command),
+                        "log": str(
+                            options.brief_dir / f"{episode.episode}-dispatch.log"
+                        ),
+                        "episode": episode.episode,
+                        "label": episode.label,
+                        "cause": episode.cause,
+                        "lane_kind": episode.lane_kind,
+                    }
+                ),
+                encoding="utf-8",
+            )
+            # The assembly, the check (which queues for a slot for up to 900 s) and the lane start run in a detached
+            # child that appends its own STATUS row; the tick never waits on them (OMN-23280).
+            subprocess.Popen(
+                [sys.executable, "-m", CHILD_MODULE, str(spec)],
+                start_new_session=True,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
         except OSError as exc:
             return (
                 False,

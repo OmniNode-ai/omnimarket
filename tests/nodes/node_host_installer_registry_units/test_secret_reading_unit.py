@@ -119,6 +119,11 @@ def test_dry_run_renders_an_hourly_timer_with_the_reading_environment(
     assert f"Unit={load_schedule().unit_name}.service" in result.rendered
     assert '"ONEX_LEDGER_HOST_NAME=example-host"' in result.rendered
     assert f'"ONEX_WORKSPACE_CONFIG_ROOT={tmp_path}/config-root"' in result.rendered
+    # OMN-23497: the unit reads the host's own overlay document, never the default one (the Mac's join J5 document).
+    assert (
+        '"ONEX_SECRET_READING_OVERLAY_ID=node_secret_reading_effect_example-host"'
+        in result.rendered
+    )
     assert "__" not in result.rendered.replace("__init__", "")
 
 

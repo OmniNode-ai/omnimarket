@@ -27,6 +27,13 @@ producer: remote-lane-runner
 normalizer_facts:
   configuration:
     strip_stages:
+    - name: paths
+      kind: regex
+      pattern: (?<![\w.])/(?:[\w.@+~-]+/)*[\w.@+~-]+
+      replacement: <path>
+    - name: lanes
+      kind: lanes
+      replacement: <lane>
     - name: tickets
       kind: regex
       pattern: \b[A-Z]{2,8}-\d+\b
@@ -39,7 +46,8 @@ normalizer_facts:
     - source: lane
       producer: remote-lane-runner
       unique_codes: false
-    lane_name_patterns: []
+    lane_name_patterns:
+    - \b(?:q|landing|orchestrator|rlane)-[A-Za-z0-9][A-Za-z0-9-]*
     max_open_triage: 4
   hosts: []
 outcome_classes:
