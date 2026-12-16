@@ -27,19 +27,25 @@ import shlex
 import subprocess
 from collections.abc import Callable, Sequence
 from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
 from omnimarket.nodes.node_landing_state_mirror_effect.models.model_landing_state_mirror import (
     ModelLandingStateMirrorRequest,
     ModelLandingStateMirrorResult,
+    ProtocolLandingStateRunner,
 )
+
+if TYPE_CHECKING:
+    from omnibase_core.container import ModelONEXContainer
+
+# A Protocol is the container's service key; it is never instantiated here.
+RUNNER_PROTOCOL: type[Any] = ProtocolLandingStateRunner
 
 APPEND_FILES = ("ticks.jsonl", "decisions.jsonl", "cost.jsonl")
 REPLACE_FILES = ("state.json",)
 REVISION_FILE = "installed-revision.json"
 ANCHOR_BYTES = 4096
 SSH_OPTIONS = ("-o", "BatchMode=yes", "-o", "ConnectTimeout=10")
-READ_TIMEOUT_S = 60
-PULL_TIMEOUT_S = 240
 
 # The one ssh read. Arguments: the directory, then ``name size`` pairs of the local append files. It prints
 # ``name <present|absent> <size> <anchor>`` for every declared file; the anchor is the sha1 of the last whole 4096-byte
@@ -100,10 +106,15 @@ def parse_source(raw: str) -> tuple[str, str] | None:
 
 
 class HandlerLandingStateMirror:
-    """One pull. The command runner is injected so a test needs no ssh."""
+    """One pull. The command runner is the container's service for ProtocolLandingStateRunner, so a test needs no ssh."""
 
-    def __init__(self, run: Runner = run_command) -> None:
-        self._run = run
+    def __init__(self, container: ModelONEXContainer) -> None:
+        self._container = container
+
+    @property
+    def _run(self) -> Runner:
+        runner: Runner = self._container.get_service(RUNNER_PROTOCOL)
+        return runner
 
     def handle(
         self, request: ModelLandingStateMirrorRequest
@@ -123,7 +134,7 @@ class HandlerLandingStateMirror:
         host, directory = parsed
         dest = Path(request.destination)
         dest.mkdir(parents=True, exist_ok=True)
-        read = self._read_remote(host, directory, dest)
+        read = self._read_remote(host, directory, dest, request.read_timeout_seconds)
         if isinstance(read, ModelLandingStateMirrorResult):
             return read
         bad = self._diverged(dest, read)
@@ -133,10 +144,10 @@ class HandlerLandingStateMirror:
                 reason=f"{', '.join(bad)} on the lab is shorter than the copy here or differs at its end: "
                 "a diverged history is never overwritten",
             )
-        return self._pull(host, directory, dest, read)
+        return self._pull(host, directory, dest, read, request.pull_timeout_seconds)
 
     def _read_remote(
-        self, host: str, directory: str, dest: Path
+        self, host: str, directory: str, dest: Path, timeout: int
     ) -> Seen | ModelLandingStateMirrorResult:
         sizes: list[str] = []
         for name in APPEND_FILES:
@@ -153,11 +164,11 @@ class HandlerLandingStateMirror:
             directory,
             *sizes,
         ]
-        result = self._run(argv, READ_TIMEOUT_S)
+        result = self._run(argv, timeout)
         if result.returncode != 0:
             return ModelLandingStateMirrorResult(
                 exit_code=1,
-                reason=f"the one ssh read of {host}:{directory} exited {result.returncode}: "
+                reason=f"the one remote read of {host}:{directory} exited {result.returncode}: "
                 f"{result.stderr.strip()[:200]}",
             )
         seen: Seen = {}
@@ -181,7 +192,7 @@ class HandlerLandingStateMirror:
         return names
 
     def _pull(
-        self, host: str, directory: str, dest: Path, seen: Seen
+        self, host: str, directory: str, dest: Path, seen: Seen, timeout: int
     ) -> ModelLandingStateMirrorResult:
         done: dict[str, str] = {}
         rsh = "ssh " + " ".join(SSH_OPTIONS)
@@ -200,7 +211,7 @@ class HandlerLandingStateMirror:
                     f"{host}:{directory}/{name}",
                     f"{dest}/",
                 ],
-                PULL_TIMEOUT_S,
+                timeout,
             )
             if result.returncode != 0:
                 return ModelLandingStateMirrorResult(

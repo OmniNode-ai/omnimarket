@@ -23,21 +23,51 @@ import sys
 from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TextIO
+from typing import TextIO, cast
+
+from omnibase_core.container import ModelONEXContainer
+from omnibase_core.resolution.resolver_handler import resolve_handler
 
 from omnimarket.handlers.process_environment import process_environment
 from omnimarket.nodes.node_landing_state_mirror_effect.handlers.handler_landing_state_mirror import (
+    RUNNER_PROTOCOL,
     HandlerLandingStateMirror,
     Runner,
     run_command,
 )
 from omnimarket.nodes.node_landing_state_mirror_effect.models.model_landing_state_mirror import (
     ModelLandingStateMirrorRequest,
+    ModelLandingStateMirrorResult,
 )
 
 SOURCE_ENV = "ONEX_LANDING_STATE_SOURCE"
 CONTROLLER_LABEL = "ai.omninode.landing-controller"
 EVIDENCE_FILE = "last-run.json"
+
+
+class _RunnerContainer:
+    """The part of the container the handler uses, over the command runner this process was given."""
+
+    def __init__(self, run: Runner) -> None:
+        self._run = run
+
+    def get_service(
+        self, protocol_type: object, service_name: str | None = None
+    ) -> object:
+        if protocol_type is not RUNNER_PROTOCOL:
+            raise LookupError(f"no service for {protocol_type}")
+        return self._run
+
+
+def _handle(
+    run: Runner, request: ModelLandingStateMirrorRequest
+) -> ModelLandingStateMirrorResult:
+    """Resolve the handler the contract names, give it the container, and run one pull."""
+    handler_class = resolve_handler(
+        f"{HandlerLandingStateMirror.__module__}:{HandlerLandingStateMirror.__name__}"
+    )
+    handler = handler_class(cast(ModelONEXContainer, _RunnerContainer(run)))
+    return cast(ModelLandingStateMirrorResult, handler.handle(request))  # type: ignore[attr-defined]
 
 
 def controller_loaded(run: Runner, uid: int) -> bool:
@@ -80,14 +110,15 @@ def run_once(
             _say(sys.stdout, "another run holds the lock; skipped")
             return 0
         try:
-            result = HandlerLandingStateMirror(run).handle(
+            result = _handle(
+                run,
                 ModelLandingStateMirrorRequest(
                     source=source,
                     destination=str(Path(home) / ".local/state/omni/landing"),
                     controller_loaded=controller_loaded(
                         run, os.getuid() if uid is None else uid
                     ),
-                )
+                ),
             )
         except (OSError, subprocess.SubprocessError) as exc:
             _write_evidence(

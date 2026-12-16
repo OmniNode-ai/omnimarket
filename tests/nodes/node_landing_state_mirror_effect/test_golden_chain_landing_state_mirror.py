@@ -13,13 +13,18 @@ import subprocess
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import TYPE_CHECKING, cast
 
 import pytest
+
+if TYPE_CHECKING:
+    from omnibase_core.container import ModelONEXContainer
 
 from omnimarket.nodes.node_landing_state_mirror_effect import (
     NodeLandingStateMirrorEffect,
 )
 from omnimarket.nodes.node_landing_state_mirror_effect.handlers.handler_landing_state_mirror import (
+    RUNNER_PROTOCOL,
     HandlerLandingStateMirror,
 )
 from omnimarket.nodes.node_landing_state_mirror_effect.models.model_landing_state_mirror import (
@@ -39,6 +44,24 @@ pytestmark = [
 ]
 
 TICK_LINE = '{"tick": %d, "status": "OK"}\n'
+
+
+class _FakeContainer:
+    """The part of the container the handler uses: it answers the one runner it was given."""
+
+    def __init__(self, runner: object) -> None:
+        self.runner = runner
+
+    def get_service(
+        self, protocol_type: object, service_name: str | None = None
+    ) -> object:
+        if protocol_type is not RUNNER_PROTOCOL:
+            raise LookupError(f"no service for {protocol_type}")
+        return self.runner
+
+
+def _container(runner: object) -> ModelONEXContainer:
+    return cast("ModelONEXContainer", _FakeContainer(runner))
 
 
 class LabRunner:
@@ -102,7 +125,9 @@ def test_only_the_new_bytes_of_the_append_files_are_pulled(tmp_path: Path) -> No
     _write(mac / "ticks.jsonl", "".join(TICK_LINE % n for n in range(1, 701)))
     _write(mac / "decisions.jsonl", "d\n" * 700)
     _write(mac / "state.json", json.dumps({"tick": 1}))
-    result = HandlerLandingStateMirror(LabRunner(lab)).handle(_request(tmp_path))
+    result = HandlerLandingStateMirror(_container(LabRunner(lab))).handle(
+        _request(tmp_path)
+    )
     assert result.exit_code == 0, result.reason
     assert (mac / "ticks.jsonl").read_bytes() == (lab / "ticks.jsonl").read_bytes()
     assert (mac / "decisions.jsonl").read_bytes() == (
@@ -121,7 +146,9 @@ def test_a_lab_file_that_differs_at_the_local_end_is_refused_and_left_alone(
     mac = tmp_path / "mac"
     other = "".join(f'{{"tick": {n}, "status": "XX"}}\n' for n in range(1, 701))
     _write(mac / "ticks.jsonl", other)
-    result = HandlerLandingStateMirror(LabRunner(lab)).handle(_request(tmp_path))
+    result = HandlerLandingStateMirror(_container(LabRunner(lab))).handle(
+        _request(tmp_path)
+    )
     assert result.exit_code == 4
     assert "ticks.jsonl" in result.reason
     assert (mac / "ticks.jsonl").read_text() == other
@@ -131,7 +158,9 @@ def test_a_lab_file_shorter_than_the_local_one_is_refused(tmp_path: Path) -> Non
     lab = _lab(tmp_path, 10)
     mac = tmp_path / "mac"
     _write(mac / "ticks.jsonl", "".join(TICK_LINE % n for n in range(1, 701)))
-    result = HandlerLandingStateMirror(LabRunner(lab)).handle(_request(tmp_path))
+    result = HandlerLandingStateMirror(_container(LabRunner(lab))).handle(
+        _request(tmp_path)
+    )
     assert result.exit_code == 4
 
 
@@ -139,7 +168,9 @@ def test_a_loaded_mac_controller_refuses_the_pull_before_any_read(
     tmp_path: Path,
 ) -> None:
     runner = LabRunner(_lab(tmp_path, 5))
-    result = HandlerLandingStateMirror(runner).handle(_request(tmp_path, loaded=True))
+    result = HandlerLandingStateMirror(_container(runner)).handle(
+        _request(tmp_path, loaded=True)
+    )
     assert result.exit_code == 3
     assert runner.calls == []
     assert not (tmp_path / "mac" / "ticks.jsonl").exists()
@@ -147,7 +178,7 @@ def test_a_loaded_mac_controller_refuses_the_pull_before_any_read(
 
 @pytest.mark.parametrize("source", ["somehost", ":dir", "somehost:", "a b:dir"])
 def test_a_malformed_source_is_refused(tmp_path: Path, source: str) -> None:
-    result = HandlerLandingStateMirror(LabRunner(tmp_path)).handle(
+    result = HandlerLandingStateMirror(_container(LabRunner(tmp_path))).handle(
         _request(tmp_path, source=source)
     )
     assert result.exit_code == 2
@@ -159,7 +190,9 @@ def test_an_installed_revision_the_lab_lacks_is_moved_aside_once(
     lab = _lab(tmp_path, 3)
     mac = tmp_path / "mac"
     _write(mac / "installed-revision.json", '{"source_commit": "old"}')
-    result = HandlerLandingStateMirror(LabRunner(lab)).handle(_request(tmp_path))
+    result = HandlerLandingStateMirror(_container(LabRunner(lab))).handle(
+        _request(tmp_path)
+    )
     assert result.exit_code == 0, result.reason
     assert not (mac / "installed-revision.json").exists()
     assert (mac / "installed-revision.json.pre-lab-mirror").is_file()
@@ -171,7 +204,9 @@ def test_a_lab_installed_revision_is_replaced_whole(tmp_path: Path) -> None:
     _write(lab / "installed-revision.json", '{"source_commit": "new"}')
     mac = tmp_path / "mac"
     _write(mac / "installed-revision.json", '{"source_commit": "old"}')
-    result = HandlerLandingStateMirror(LabRunner(lab)).handle(_request(tmp_path))
+    result = HandlerLandingStateMirror(_container(LabRunner(lab))).handle(
+        _request(tmp_path)
+    )
     assert result.exit_code == 0, result.reason
     assert (
         json.loads((mac / "installed-revision.json").read_text())["source_commit"]
@@ -236,6 +271,8 @@ def test_the_node_entry_point_runs_the_pull_through_its_contract(
 ) -> None:
     assert NodeLandingStateMirrorEffect.contract_path.is_file()
     lab = _lab(tmp_path, 4)
-    result = NodeLandingStateMirrorEffect(LabRunner(lab)).handle(_request(tmp_path))
+    result = NodeLandingStateMirrorEffect(_container(LabRunner(lab))).handle(
+        _request(tmp_path)
+    )
     assert result.exit_code == 0, result.reason
     assert result.lab_tick == 4
