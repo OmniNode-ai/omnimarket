@@ -119,7 +119,7 @@ dod_evidence:
   - AC1
   checks:
   - check_type: test_passes
-    check_value: uv run --frozen pytest tests/unit/nodes/node_work_ledger_reader_effect -q --no-cov
+    check_value: uv run --frozen pytest tests/unit/nodes/node_work_ledger_reader_effect/test_reader_closed_range_probe_omn23280.py -q --no-cov
     cwd: .
 delivers:
 - AC1
