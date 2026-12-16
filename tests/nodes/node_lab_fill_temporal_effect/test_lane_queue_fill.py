@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import json
+import math
 import sys
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
@@ -44,9 +45,9 @@ QUEUE = (
     "q-d\tOMN-3\tomnimarket\tlab\t-\tfix d\tsonnet\n"
 )
 BOUNDS = lane_queue.ModelLaneQueueBounds(
-    max_per_tick=6,
     max_parallel=2,
     max_attempts=3,
+    shortfall_percent=25,
     settle_seconds=900,
     claim_grace_seconds=900,
     claim_lookback_seconds=10800,
@@ -59,6 +60,7 @@ class _Lab:
 
     def __init__(self) -> None:
         self.now = T0
+        self.start_by = T0 + timedelta(days=1)
         self.claimed: set[str] = set()
         self.sent: list[str] = []
         self.queue = HandlerFloorFillWorkQueue(
@@ -89,7 +91,14 @@ class _Lab:
             self.claimed.add(line.lane)
             return 0, f"PLACED lane={line.lane}"
 
-        result = lane_queue.launch_tick(plan, self.queue, place or good, BOUNDS)
+        result = lane_queue.launch_tick(
+            plan,
+            self.queue,
+            place or good,
+            BOUNDS,
+            start_by=self.start_by,
+            now=lambda: self.now,
+        )
         return {p.lane: p.outcome for p in result.placements}
 
 
@@ -162,7 +171,7 @@ def test_a_line_another_fill_sent_is_closed_and_not_sent() -> None:
     lab = _Lab()
     lab.claimed.add("q-a")
     plan = lab.plan("run-1")
-    assert plan.already_claimed == ("q-a",)
+    assert plan.never_started == ()
     assert "q-a" not in plan.take
 
 
@@ -189,7 +198,9 @@ def test_no_free_host_puts_every_line_back_without_spending_an_attempt() -> None
         calls.append(line.lane)
         return 75, "NOT-PLACED exit=75"
 
-    result = lane_queue.launch_tick(plan, lab.queue, full, serial)
+    result = lane_queue.launch_tick(
+        plan, lab.queue, full, serial, start_by=lab.start_by, now=lambda: lab.now
+    )
     assert result.placed == 0
     assert calls == ["q-a"]
     assert lab.queue.row("q-a") is not None
@@ -306,7 +317,12 @@ def test_load_and_read_count_both_sides_and_a_plan_without_settings_is_refused(
     source.write_text(QUEUE, encoding="utf-8")
     root = ["--registry-root", str(tmp_path)]
     assert _run(["queue-load", "--file", str(source), "--held", *root], store, {}) == 0
-    assert json.loads(capsys.readouterr().out) == {"read": 4, "added": 4, "stored": 4}
+    assert json.loads(capsys.readouterr().out) == {
+        "read": 4,
+        "added": 4,
+        "stored": 4,
+        "refused": [],
+    }
     assert _run(["queue-read", *root], store, {}) == 0
     assert json.loads(capsys.readouterr().out) == {"counts": {"held": 4}}
     step = {fill.ENV_STEP_KEY: "run-1/plan"}
@@ -386,6 +402,7 @@ def test_the_room_is_the_ceiling_less_the_remote_lanes_still_running(
     plan = lane_queue.ModelLaneQueuePlan.model_validate_json(capsys.readouterr().out)
     assert (plan.room, plan.already_claimed) == (1, ("q-a",))
     assert plan.take == ("q-b",)
+    assert plan.leased == 1
 
 
 def test_a_remote_claim_older_than_a_lane_s_life_does_not_hold_room(
@@ -475,11 +492,66 @@ def test_a_fault_of_the_fill_s_own_host_puts_every_line_back_and_stops_the_run()
     said = "PLACEMENT lane=q-a status=prerequisite-unavailable host=none reason=REMOTE-LANE-PREREQUISITE-REFUSED uv"
     serial = BOUNDS.model_copy(update={"max_parallel": 1})
     plan = lab.plan("run-1")
-    result = lane_queue.launch_tick(plan, lab.queue, lambda _line: (2, said), serial)
+    result = lane_queue.launch_tick(
+        plan,
+        lab.queue,
+        lambda _line: (2, said),
+        serial,
+        start_by=lab.start_by,
+        now=lambda: lab.now,
+    )
     assert [p.outcome for p in result.placements] == ["release"] * 3
     assert result.placements[0].reason.startswith("PLACEMENT lane=q-a")
     assert result.placements[1].reason == lane_queue.RUN_STOPPED
     assert lab.plan("run-2").take == plan.take
+
+
+def _refusal_of_the_line_s_own_brief(reason: str) -> Callable[..., tuple[int, str]]:
+    """The runner's answer when q-a's own brief is refused: status prerequisite-unavailable, exit 2; every other line places."""
+    said = (
+        "PLACEMENT lane=q-a status=prerequisite-unavailable host=none "
+        f"reason=REMOTE-LANE-PREREQUISITE-REFUSED {reason}"
+    )
+
+    def place(line: lane_queue.ModelLaneQueueLine) -> tuple[int, str]:
+        if line.lane == "q-a":
+            return 2, said
+        return 0, f"PLACED lane={line.lane}"
+
+    return place
+
+
+@pytest.mark.parametrize(
+    "reason",
+    [
+        "REMOTE-LANE-INPUT-MISSING reports/report.md",
+        "conflicting host prerequisites: Required host lab, Host-local inputs on mac",
+        "Required host must name one pool host",
+        "Host-local inputs are not on the lab",
+    ],
+)
+def test_a_line_s_own_brief_refusal_settles_that_line_refused_and_leaves_the_run_going(
+    reason: str,
+) -> None:
+    """A report path only the Mac holds was leased and refused six times: no retry fixes the brief, and the host is fine."""
+    lab = _Lab()
+    serial = BOUNDS.model_copy(update={"max_parallel": 1})
+    plan = lab.plan("run-1")
+    result = lane_queue.launch_tick(
+        plan,
+        lab.queue,
+        _refusal_of_the_line_s_own_brief(reason),
+        serial,
+        start_by=lab.start_by,
+        now=lambda: lab.now,
+    )
+    by_lane = {p.lane: p for p in result.placements}
+    assert by_lane["q-a"].outcome == "refuse"
+    assert by_lane["q-a"].reason.startswith("PLACEMENT lane=q-a")
+    assert reason in by_lane["q-a"].reason
+    assert by_lane["q-c"].outcome == "placed"
+    assert by_lane["q-d"].outcome == "placed"
+    assert "q-a" not in lab.plan("run-2").take
 
 
 def test_the_runner_s_path_holds_the_host_s_own_tools(tmp_path: Path) -> None:
@@ -497,3 +569,408 @@ def test_settings_that_give_the_runner_a_second_ledger_are_refused() -> None:
             secret_folder="/folder",
             secret_names=(),
         )
+
+
+def _wide_lab(extra: int) -> _Lab:
+    """The four-line queue plus ``extra`` more lines of their own tickets (q-x0 ...), 3 + extra tickets in all."""
+    lab = _Lab()
+    lab.queue.enqueue_documents(
+        lane_queue.read_lines(
+            "".join(
+                f"q-x{i}\tOMN-{100 + i}\tomnimarket\tlab\t-\tfix {i}\tsonnet\n"
+                for i in range(extra)
+            )
+        )
+    )
+    return lab
+
+
+def test_a_run_with_room_31_and_six_refused_lines_places_more_than_six() -> None:
+    """2026-12-15: every run leased 6 against room 31 and the refused ones kept their slots, 3.2 placed per run."""
+    lab = _wide_lab(36)
+    refused = {f"q-x{i}" for i in range(6)}
+    plan = lab.plan("run-1", room=31)
+    assert (plan.room, plan.leased, len(plan.take)) == (31, 31, 31)
+
+    def place(line: lane_queue.ModelLaneQueueLine) -> tuple[int, str]:
+        if line.lane in refused:
+            return 3, f"REFUSED brief check for {line.lane}"
+        return 0, f"PLACED lane={line.lane}"
+
+    launch = lane_queue.launch_tick(
+        plan,
+        lab.queue,
+        place,
+        BOUNDS,
+        start_by=lab.start_by,
+        now=lambda: lab.now,
+    )
+    assert launch.placed == 25
+    assert launch.placed > 6
+    assert (launch.room, launch.leased, launch.attempted) == (31, 31, 31)
+    assert launch.stopped_by == lane_queue.STOPPED_BY_DONE
+
+
+def test_a_run_near_its_deadline_starts_no_placement_and_puts_the_rest_back() -> None:
+    lab = _wide_lab(10)
+    lab.start_by = T0 + timedelta(seconds=250)
+    serial = BOUNDS.model_copy(update={"max_parallel": 1})
+    plan = lab.plan("run-1", room=8)
+
+    def slow(line: lane_queue.ModelLaneQueueLine) -> tuple[int, str]:
+        lab.now += timedelta(seconds=100)
+        return 0, f"PLACED lane={line.lane}"
+
+    launch = lane_queue.launch_tick(
+        plan, lab.queue, slow, serial, start_by=lab.start_by, now=lambda: lab.now
+    )
+    # Starts at +0, +100 and +200 s; at +300 s the 250 s limit has passed.
+    assert (launch.placed, launch.attempted) == (3, 3)
+    assert launch.stopped_by == lane_queue.STOPPED_BY_DEADLINE
+    cut = [p for p in launch.placements if p.outcome == "release"]
+    assert len(cut) == 5
+    assert {p.reason for p in cut} == {lane_queue.RUN_OUT_OF_TIME}
+    # A cut-off line spent no attempt and is leased again by the next run.
+    assert all((lab.queue.row(p.lane) or {})["attempts"] == 0 for p in cut)
+    assert {p.lane for p in cut} <= set(lab.plan("run-2", room=8).take)
+
+
+def test_the_answers_carry_the_real_room_and_a_run_far_below_it_names_the_shortfall() -> (
+    None
+):
+    lab = _wide_lab(36)
+    plan = lab.plan("run-1", room=31)
+    refuse_all = lane_queue.launch_tick(
+        plan,
+        lab.queue,
+        lambda _line: (3, "REFUSED brief check"),
+        BOUNDS,
+        start_by=lab.start_by,
+        now=lambda: lab.now,
+    )
+    assert (refuse_all.room, refuse_all.leased, refuse_all.pending) == (
+        31,
+        31,
+        plan.pending,
+    )
+    assert refuse_all.placed == 0
+    assert refuse_all.shortfall.startswith("placed 0 of 31 possible (room 31, pending")
+    assert refuse_all.shortfall.endswith("stopped by done")
+    assert json.loads(refuse_all.model_dump_json())["room"] == 31
+
+
+def test_placement_shortfall_flags_only_a_run_under_the_declared_share() -> None:
+    def shortfall(placed: int, room: int, pending: int) -> str:
+        return lane_queue.placement_shortfall(
+            placed=placed,
+            room=room,
+            pending=pending,
+            percent=25,
+            stopped_by="deadline",
+        )
+
+    assert shortfall(3, 31, 101)  # the 2026-12-15 reading: 3.2 of 31
+    assert not shortfall(9, 31, 101)
+    assert not shortfall(0, 0, 101)  # no room, nothing was possible
+    assert not shortfall(0, 31, 0)  # nothing waiting
+    assert not shortfall(2, 31, 4)  # 4 waiting, 2 placed is half of what was possible
+
+
+def test_the_deadline_follows_the_run_s_scheduled_start() -> None:
+    now = datetime(2026, 12, 15, 21, 10, 49, tzinfo=UTC)
+    run = "lane-queue-fill-every-10m-workflow-2026-12-15T21:10:00Z"
+    assert lane_queue.run_start(run) == datetime(2026, 12, 15, 21, 10, tzinfo=UTC)
+    # The run ends 540 s after its start; a placement of up to 220 s must start by +320 s.
+    assert lane_queue.start_until(
+        run, now=now, execution_seconds=540, activity_seconds=510, place_seconds=220
+    ) == datetime(2026, 12, 15, 21, 15, 20, tzinfo=UTC)
+    # A run id with no stamp (a direct run) has only its own step's activity timeout.
+    assert lane_queue.run_start("direct-run") is None
+    assert lane_queue.start_until(
+        "direct-run",
+        now=now,
+        execution_seconds=540,
+        activity_seconds=510,
+        place_seconds=220,
+    ) == now + timedelta(seconds=290)
+
+
+def test_the_contract_holds_no_per_run_count_and_the_deadline_leaves_a_placement_its_time(
+    tmp_path: Path,
+) -> None:
+    cfg = fill.load_queue_config(str(tmp_path))
+    assert "max_per_tick" not in cfg["bounds"]
+    bounds = lane_queue.ModelLaneQueueBounds.model_validate(cfg["bounds"])
+    assert bounds.shortfall_percent == 25
+    # A placement starting at the cutoff ends before the run does.
+    execution = schedule_execution_timeout(timedelta(seconds=cfg["interval_seconds"]))
+    assert int(cfg["place_timeout_seconds"]) < execution.total_seconds()
+    assert int(cfg["place_timeout_seconds"]) <= int(cfg["activity_timeout_seconds"])
+
+
+def test_the_workers_start_ten_lines_before_the_cutoff_at_the_measured_plan_and_placement_times(
+    tmp_path: Path,
+) -> None:
+    """2026-12-16 02:00Z to 03:00Z (OMN-24927): six runs leased 14 to 25 lines and placed 5 to 12, the rest returned
+    "not tried: the run had too little time left". The plan step ended 150 to 192 s into the run, a placement took 72 to
+    128 s, and the cutoff is 320 s: one wave of workers, so ``max_parallel`` was the number of lines a run placed."""
+    cfg = fill.load_queue_config(str(tmp_path))
+    bounds = lane_queue.ModelLaneQueueBounds.model_validate(cfg["bounds"])
+    execution = schedule_execution_timeout(timedelta(seconds=cfg["interval_seconds"]))
+    cutoff = execution.total_seconds() - int(cfg["place_timeout_seconds"])
+    slowest_plan, longest_placement, ten_lines = 192, 128, 10
+    waves = math.ceil((cutoff - slowest_plan) / longest_placement)
+    assert bounds.max_parallel * waves >= ten_lines
+
+
+def test_a_line_whose_own_input_file_is_missing_does_not_stop_the_run() -> None:
+    """2026-12-15T22:20Z: one line's absent input file read as a host fault and 29 leased lines were not tried."""
+    said = (
+        "PLACEMENT lane=q-5wsessionenv status=prerequisite-unavailable host=none "
+        "reason=REMOTE-LANE-PREREQUISITE-REFUSED REMOTE-LANE-INPUT-MISSING /reports/host-setup-diff.md"
+    )
+    verdict = judge("brief", "-", 2, said, attempts=0, max_attempts=3)
+    assert verdict.action == "refuse"
+    assert not verdict.stops_run
+    assert "REMOTE-LANE-INPUT-MISSING" in verdict.reason
+    # A tool the host itself lacks still stops the run.
+    host = judge(
+        "brief",
+        "-",
+        2,
+        "PLACEMENT lane=q-a status=prerequisite-unavailable host=none reason=REMOTE-LANE-PREREQUISITE-REFUSED uv",
+        attempts=0,
+        max_attempts=3,
+    )
+    assert host.stops_run
+
+
+CRASH_TEXT = "remote lane on h1 ended status=crashed engine_rc=None; receipt r.json"
+
+
+def _stamp(at: datetime) -> str:
+    return at.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _ledger_row(
+    kind: str, lane: str, at: datetime, cells: str, text: str = ""
+) -> dict[str, str]:
+    tail = f" | {text}" if text else ""
+    return {
+        "row_type": kind,
+        "row_lane": lane,
+        "raw_row": f"{_stamp(at)} | {kind} | lane={lane} | {cells}{tail}",
+    }
+
+
+def _plan_after(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    rows: list[dict[str, str]],
+    *,
+    restarts: int = 0,
+) -> tuple[lane_queue.ModelLaneQueuePlan, InMemoryFloorStateStore]:
+    """The queue-plan verb over a store whose q-a was placed an hour ago and closed, with ``rows`` as the ledger."""
+    cfg = fill.load_queue_config(str(tmp_path))["lane_rows"]
+    store = InMemoryFloorStateStore()
+    root = ["--registry-root", str(tmp_path)]
+    source = tmp_path / "queue.tsv"
+    source.write_text(QUEUE, encoding="utf-8")
+    settings = tmp_path / "settings.json"
+    settings.write_text(
+        lane_queue.ModelLaneQueueSettings(
+            max_running_lanes=6,
+            runner="/runner.py",
+            place_flags=("--parent", "p"),
+            secret_folder="/folder",
+            secret_names=(),
+        ).model_dump_json()
+    )
+    assert _run(["queue-load", "--file", str(source), *root], store, {}) == 0
+    assert _run(["queue-settings", "--file", str(settings), *root], store, {}) == 0
+    sent_at = datetime.now(UTC) - timedelta(hours=1)
+    queue = HandlerFloorFillWorkQueue(
+        store=store, now=lambda: sent_at, lease_ttl_seconds=600
+    )
+    for _ in range(restarts + 1):
+        assert queue.lease("q-a", "old-run")
+        assert queue.complete("q-a", "old-run")
+        if _ < restarts:
+            assert queue.reopen("q-a", "crashed")
+    environ = {
+        cfg["command_env"]: _reader(tmp_path, rows, truncated=False),
+        fill.ENV_STEP_KEY: "run-1/plan",
+    }
+    capsys.readouterr()
+    assert _run(["queue-plan", *root], store, environ) == 0
+    plan = lane_queue.ModelLaneQueuePlan.model_validate_json(capsys.readouterr().out)
+    return plan, store
+
+
+def _state(store: InMemoryFloorStateStore) -> str:
+    queue = HandlerFloorFillWorkQueue(
+        store=store, now=lambda: datetime.now(UTC), lease_ttl_seconds=600
+    )
+    return str((queue.row("q-a") or {}).get("state"))
+
+
+def _terminal(at: datetime, outcome: str, text: str = CRASH_TEXT) -> dict[str, str]:
+    cells = f"outcome={outcome}" if outcome else "friction=none"
+    return _ledger_row("TERMINAL", "q-a", at, cells, text)
+
+
+def _claim(at: datetime) -> dict[str, str]:
+    return _ledger_row("CLAIM", "q-a", at, "ticket=OMN-1")
+
+
+def test_a_lane_that_claimed_and_then_crashed_is_sent_again_once(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    now = datetime.now(UTC)
+    rows = [
+        _claim(now - timedelta(minutes=50)),
+        _terminal(now - timedelta(minutes=40), "failed"),
+    ]
+    plan, store = _plan_after(tmp_path, capsys, rows)
+    assert "q-a" in plan.take
+    assert plan.already_claimed == ()
+    row = (
+        HandlerFloorFillWorkQueue(
+            store=store, now=lambda: now, lease_ttl_seconds=600
+        ).row("q-a")
+        or {}
+    )
+    assert row["restarts"] == 1
+
+
+def test_a_lane_that_crashed_after_its_resend_is_refused_with_the_count(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    now = datetime.now(UTC)
+    rows = [
+        _claim(now - timedelta(minutes=50)),
+        _terminal(now - timedelta(minutes=40), "failed"),
+    ]
+    plan, store = _plan_after(tmp_path, capsys, rows, restarts=1)
+    assert "q-a" not in plan.take
+    assert plan.gave_up == ("q-a",)
+    row = (
+        HandlerFloorFillWorkQueue(
+            store=store, now=lambda: now, lease_ttl_seconds=600
+        ).row("q-a")
+        or {}
+    )
+    assert row["reason"] == "crashed after 2 sends"
+
+
+@pytest.mark.parametrize("outcome", ["done", "handed-off", "blocked", "partial"])
+def test_a_lane_that_ended_with_a_result_is_never_reopened(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], outcome: str
+) -> None:
+    now = datetime.now(UTC)
+    rows = [
+        _claim(now - timedelta(minutes=50)),
+        _terminal(now - timedelta(minutes=40), outcome),
+    ]
+    plan, store = _plan_after(tmp_path, capsys, rows)
+    assert "q-a" not in plan.take
+    assert plan.gave_up == ()
+    assert plan.never_started == ()
+    assert _state(store) == "done"
+
+
+def test_a_claim_after_the_crash_makes_the_lane_claimed_again(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    now = datetime.now(UTC)
+    rows = [
+        _claim(now - timedelta(minutes=50)),
+        _terminal(now - timedelta(minutes=40), "failed"),
+        _claim(now - timedelta(minutes=30)),
+    ]
+    plan, store = _plan_after(tmp_path, capsys, rows)
+    assert "q-a" not in plan.take
+    assert plan.never_started == ()
+    assert _state(store) == "done"
+
+
+def test_a_terminal_with_no_outcome_text_is_left_alone(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    now = datetime.now(UTC)
+    rows = [
+        _claim(now - timedelta(minutes=50)),
+        _terminal(now - timedelta(minutes=40), "", ""),
+    ]
+    plan, store = _plan_after(tmp_path, capsys, rows)
+    assert "q-a" not in plan.take
+    assert plan.never_started == ()
+    assert _state(store) == "done"
+
+
+def test_a_crash_older_than_the_lookback_is_not_judged(tmp_path: Path) -> None:
+    cfg = fill.load_queue_config(str(tmp_path))["lane_rows"]
+    until = T0 + timedelta(hours=30)
+    old = until - timedelta(seconds=BOUNDS.claim_lookback_seconds + 600)
+    rows = [_claim(old - timedelta(minutes=10)), _terminal(old, "failed")]
+    environ = {cfg["command_env"]: _reader(tmp_path, rows, truncated=False)}
+    lanes = fill.lane_rows(cfg, until - timedelta(hours=1), until, environ)
+    assert lanes.crashed_after_claim(until, BOUNDS.claim_lookback_seconds) == {}
+
+
+def test_lane_rows_returns_each_lane_s_newest_claim_terminal_and_crash(
+    tmp_path: Path,
+) -> None:
+    cfg = fill.load_queue_config(str(tmp_path))["lane_rows"]
+    until = T0 + timedelta(hours=3)
+    rows = [
+        _claim(until - timedelta(minutes=50)),
+        _terminal(until - timedelta(minutes=40), "failed"),
+    ]
+    environ = {cfg["command_env"]: _reader(tmp_path, rows, truncated=False)}
+    lanes = fill.lane_rows(cfg, until - timedelta(hours=1), until, environ)
+    assert lanes.claim_at["q-a"] == until - timedelta(minutes=50)
+    assert lanes.terminal_at["q-a"] == until - timedelta(minutes=40)
+    assert lanes.crashed == frozenset({"q-a"})
+
+
+def test_a_crash_from_before_the_last_send_does_not_spend_the_re_send(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    now = datetime.now(UTC)
+    rows = [
+        _claim(now - timedelta(minutes=80)),
+        _terminal(now - timedelta(minutes=70), "failed"),
+    ]
+    plan, store = _plan_after(tmp_path, capsys, rows, restarts=1)
+    assert (plan.take, plan.gave_up) == (("q-b", "q-c", "q-d"), ())
+    assert _state(store) == "done"
+
+
+_EXIT70_OUTPUT = (
+    "REMOTE-LANE-PR-HEAD-UNREADABLE watcher state is absent on this host\n"
+    "FAILED remote-lane lane=q-a host=host-a status=pr-head-unreadable exit=70 duration_s=1.2\n"
+    "NOT-PLACED lane=q-a host=host-a exit=70: the runner did not start the lane; place it again"
+)
+
+
+def test_a_not_placed_exit_70_carries_the_runner_s_own_cause() -> None:
+    verdict = judge("b", "-", 70, _EXIT70_OUTPUT, attempts=0, max_attempts=3)
+    assert "pr-head-unreadable" in verdict.reason
+    assert "REMOTE-LANE-PR-HEAD-UNREADABLE" in verdict.reason
+    assert "NOT-PLACED" in verdict.reason
+    final = judge("b", "-", 70, _EXIT70_OUTPUT, attempts=2, max_attempts=3)
+    assert final.action == "refuse"
+    assert "pr-head-unreadable" in final.reason
+
+
+def test_a_not_placed_exit_70_for_an_unresolved_repo_names_it() -> None:
+    output = (
+        "cannot resolve OmniNode-ai/omnimarket default branch\n"
+        "FAILED remote-lane lane=q-a host=host-a status=repo-unresolved exit=70 duration_s=0.4\n"
+        "NOT-PLACED lane=q-a host=host-a exit=70: the runner did not start the lane; place it again"
+    )
+    assert (
+        "repo-unresolved"
+        in judge("b", "-", 70, output, attempts=2, max_attempts=3).reason
+    )

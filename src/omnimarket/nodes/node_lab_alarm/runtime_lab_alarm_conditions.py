@@ -27,6 +27,8 @@ from omnimarket.nodes.node_lab_alarm.adapters.condition_adapters import (
     InMemoryRunRecordReader,
 )
 from omnimarket.nodes.node_lab_alarm.adapters.inmemory_adapters import (
+    InMemoryDevImageSource,
+    InMemoryGrowthStreaks,
     InMemoryRunRecords,
 )
 from omnimarket.nodes.node_lab_alarm.adapters.receipt_adapters import (
@@ -42,7 +44,11 @@ from omnimarket.nodes.node_lab_alarm.adapters.restart_adapters import (
 from omnimarket.nodes.node_lab_alarm.adapters.routed_delivery_adapters import (
     build_routed_delivery,
 )
-from omnimarket.nodes.node_lab_alarm.adapters.runtime_adapters import FileRunRecords
+from omnimarket.nodes.node_lab_alarm.adapters.runtime_adapters import (
+    FileGrowthStreaks,
+    FileRunRecords,
+    SshDevImageSource,
+)
 from omnimarket.nodes.node_lab_alarm.handlers.alarm_route import (
     HandlerAlarmSeverityRoute,
 )
@@ -82,6 +88,15 @@ from omnimarket.nodes.node_lab_alarm.handlers.handler_loaded_code_sha import (
 from omnimarket.nodes.node_lab_alarm.handlers.handler_loaded_code_sha import (
     load_topics as loaded_code_sha_load_topics,
 )
+from omnimarket.nodes.node_lab_alarm.handlers.handler_onex_dev_image_stale import (
+    HandlerOnexDevImageStale,
+)
+from omnimarket.nodes.node_lab_alarm.handlers.handler_onex_dev_image_stale import (
+    events_for as onex_dev_image_stale_events_for,
+)
+from omnimarket.nodes.node_lab_alarm.handlers.handler_onex_dev_image_stale import (
+    load_topics as onex_dev_image_stale_load_topics,
+)
 from omnimarket.nodes.node_lab_alarm.handlers.handler_stale_indeterminate import (
     HandlerStaleIndeterminate,
 )
@@ -111,6 +126,10 @@ from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_loaded_code_sha impo
     EnumLoadedCodeShaOutcome,
     ModelLoadedCodeShaRequest,
 )
+from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_onex_dev_image_stale import (
+    EnumOnexDevImageStaleOutcome,
+    ModelOnexDevImageStaleCommand,
+)
 from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_stale_indeterminate import (
     EnumStaleIndeterminateFault,
     EnumStaleIndeterminateOutcome,
@@ -121,10 +140,13 @@ from omnimarket.nodes.node_lab_alarm.overlay import (
     ModelLabAlarmOverlay,
     ModelLabPassReceiptSettings,
     ModelLaneCensusSettings,
+    ModelOnexDevImageStaleSettings,
     ModelStaleIndeterminateSettings,
 )
 from omnimarket.nodes.node_lab_alarm.protocols import (
     ProtocolContainerRestartReader,
+    ProtocolDevImageSource,
+    ProtocolGrowthStreakStore,
     ProtocolRestartBoundSource,
     RunRecordUnwritableError,
 )
@@ -140,6 +162,7 @@ __all__ = [
     "build_lab_pass_receipt_handler",
     "build_lane_census_handler",
     "build_loaded_code_sha_handler",
+    "build_onex_dev_image_stale_ports",
     "build_stale_indeterminate_handler",
     "journal_exit",
     "run_condition_verb",
@@ -147,6 +170,7 @@ __all__ = [
     "run_lab_pass_receipt",
     "run_lane_census",
     "run_loaded_code_sha",
+    "run_onex_dev_image_stale",
     "run_stale_indeterminate",
 ]
 
@@ -723,6 +747,105 @@ def run_stale_indeterminate(
     return _STALE_INDETERMINATE_EXIT[result.outcome]
 
 
+def _runtime_dev_image_stale_ports(
+    overlay: ModelLabAlarmOverlay, settings: ModelOnexDevImageStaleSettings
+) -> tuple[ProtocolDevImageSource, ProtocolGrowthStreakStore]:
+    return (
+        SshDevImageSource(
+            settings.host_command,
+            settings.namespace,
+            settings.workload_selector,
+            settings.registry_tags_url,
+            settings.clone_path,
+            settings.branch,
+            settings.timeout_seconds,
+        ),
+        FileGrowthStreaks(Path(settings.persistence.streak_path)),
+    )
+
+
+def _inmemory_dev_image_stale_ports(
+    overlay: ModelLabAlarmOverlay, settings: ModelOnexDevImageStaleSettings
+) -> tuple[ProtocolDevImageSource, ProtocolGrowthStreakStore]:
+    return InMemoryDevImageSource(unreadable="workloads"), InMemoryGrowthStreaks()
+
+
+_DEV_IMAGE_STALE_PORT_BUILDERS: dict[
+    str,
+    Callable[
+        [ModelLabAlarmOverlay, ModelOnexDevImageStaleSettings],
+        tuple[ProtocolDevImageSource, ProtocolGrowthStreakStore],
+    ],
+] = {
+    "inmemory": _inmemory_dev_image_stale_ports,
+    "runtime": _runtime_dev_image_stale_ports,
+}
+
+
+def build_onex_dev_image_stale_ports(
+    overlay: ModelLabAlarmOverlay, settings: ModelOnexDevImageStaleSettings
+) -> tuple[ProtocolDevImageSource, ProtocolGrowthStreakStore]:
+    """The dev-image-stale ports wired to the overlay's backend: the host-command source on the runtime backend, fixtures in memory."""
+    return _DEV_IMAGE_STALE_PORT_BUILDERS[overlay.bus.backend](overlay, settings)
+
+
+def run_onex_dev_image_stale(
+    verb: str,
+    *,
+    overlay: ModelLabAlarmOverlay,
+    handler: HandlerOnexDevImageStale | None = None,
+    out: Callable[[str], object] = sys.stdout.write,
+) -> int:
+    """One dev-image-stale tick; the probe form keeps no streak and delivers nothing."""
+    settings = overlay.onex_dev_image_stale
+    if settings is None:
+        sys.stderr.write(
+            "LAB-ALARM-REFUSED onex_dev_image_stale: the overlay has no onex_dev_image_stale block; "
+            "the other verbs do not need it\n"
+        )
+        return 1
+    if handler is None:
+        source, streaks = build_onex_dev_image_stale_ports(overlay, settings)
+        handler = HandlerOnexDevImageStale(
+            settings=settings,
+            source=source,
+            streaks=streaks,
+            delivery=_delivery_for(overlay),
+            clock=lambda: datetime.now(UTC),
+        )
+    now = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    result = handler.handle(
+        ModelOnexDevImageStaleCommand(
+            correlation_id=f"lab-alarm-dev-image-stale-{now}",
+            write=not verb.endswith("-probe"),
+        )
+    )
+    for topic, body in onex_dev_image_stale_events_for(
+        result, onex_dev_image_stale_load_topics()
+    ):
+        out(f"EVENT topic={topic} correlation_id={body['correlation_id']}\n")
+    out(
+        f"DEV-IMAGE-STALE outcome={result.outcome.value} "
+        f"alarms={len(result.alarms)} reasons={','.join(result.reasons) or 'none'}\n"
+    )
+    for reading in result.readings:
+        out(f"READING {reading}\n")
+    for alarm in result.alarms:
+        out(f"ALARM {alarm}\n")
+    for entry in result.delivery:
+        out(f"DELIVERY {entry}\n")
+    if "delivery-failed" in result.failure or "delivery-unavailable" in result.failure:
+        return 2
+    return _ONEX_DEV_IMAGE_STALE_EXIT[result.outcome]
+
+
+_ONEX_DEV_IMAGE_STALE_EXIT: dict[EnumOnexDevImageStaleOutcome, int] = {
+    EnumOnexDevImageStaleOutcome.OK: 0,
+    EnumOnexDevImageStaleOutcome.ALARM: 2,
+    EnumOnexDevImageStaleOutcome.INDETERMINATE: 3,
+}
+
+
 # ---------------------------------------------------------------------------
 # CLI verb table and parser registration
 # ---------------------------------------------------------------------------
@@ -739,6 +862,8 @@ CONDITION_VERBS: tuple[str, ...] = (
     "loaded-code-sha",
     "container-restarts",
     "container-restarts-probe",
+    "dev-image-stale",
+    "dev-image-stale-probe",
 )
 
 _FAULT_ENUMS: dict[
@@ -780,6 +905,11 @@ def add_condition_parsers(
                 default="none",
                 help="Fault to inject for this tick",
             )
+    # The dev-image-stale condition has no fault to inject: its drill is the overlay's own bounds.
+    for verb in ("dev-image-stale", "dev-image-stale-probe"):
+        sub.add_parser(verb, help=f"Run the {verb} condition").set_defaults(
+            fault="none"
+        )
     # The loaded-code-sha read only reads: no probe form and no --fault to inject
     sub.add_parser(
         "loaded-code-sha", help="Read the sha the lane's deploy agent has loaded"
@@ -805,6 +935,8 @@ def run_condition_verb(
         return run_stale_indeterminate(
             verb, EnumStaleIndeterminateFault(fault_value), overlay=overlay
         )
+    if base == "dev-image-stale":
+        return run_onex_dev_image_stale(verb, overlay=overlay)
     if base == "loaded-code-sha":
         return run_loaded_code_sha(overlay=overlay)
     if base == "container-restarts":
