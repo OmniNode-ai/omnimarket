@@ -559,6 +559,37 @@ def test_a_line_s_own_brief_refusal_settles_that_line_refused_and_leaves_the_run
     assert "q-a" not in lab.plan("run-2").take
 
 
+def test_a_controller_keeps_out_refusal_settles_the_line_refused_at_once() -> None:
+    """The runner's status controller-keeps-out is final: no retry changes the landing controller's answer (OMN-27135)."""
+    reason = "REMOTE-LANE-CONTROLLER-KEEPS-OUT lane=q-a excluded_repo#2486: repository excluded_repo is excluded"
+    said = f"PLACEMENT lane=q-a status=controller-keeps-out host=none reason={reason}"
+
+    def place(line: lane_queue.ModelLaneQueueLine) -> tuple[int, str]:
+        if line.lane == "q-a":
+            return 2, said
+        return 0, f"PLACED lane={line.lane}"
+
+    verdict = judge("fix a", "-", 2, said, attempts=0, max_attempts=3)
+    assert verdict.action == "refuse"
+    assert reason in verdict.reason
+
+    lab = _Lab()
+    serial = BOUNDS.model_copy(update={"max_parallel": 1})
+    result = lane_queue.launch_tick(
+        lab.plan("run-1"),
+        lab.queue,
+        place,
+        serial,
+        start_by=lab.start_by,
+        now=lambda: lab.now,
+    )
+    by_lane = {p.lane: p for p in result.placements}
+    assert by_lane["q-a"].outcome == "refuse"
+    assert reason in by_lane["q-a"].reason
+    assert by_lane["q-c"].outcome == "placed"
+    assert "q-a" not in lab.plan("run-2").take
+
+
 def test_the_runner_s_path_holds_the_host_s_own_tools(tmp_path: Path) -> None:
     path = fill.load_queue_config(str(tmp_path))["place_environment"]["PATH"]
     assert f"{Path.home()}/.local/bin" in path.split(":")

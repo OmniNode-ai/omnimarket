@@ -19,6 +19,11 @@ PARITY_MAX_AGE = 129600
 DELEGATION_MAX_AGE = 3600
 
 
+def is_escalation_read(query: Any) -> bool:
+    """Whether a ledger query is the owner escalation's read of the last day of reading rows, not a replay check."""
+    return query.until - query.since == timedelta(hours=24, seconds=1)
+
+
 def overlay_document() -> dict[str, Any]:
     """Three pieces: a state source, a liveness source and one with no producer today."""
     return {
