@@ -15,7 +15,9 @@ from __future__ import annotations
 
 import asyncio
 import json
+import sqlite3
 from collections.abc import Iterator
+from contextlib import closing
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -267,15 +269,20 @@ def test_nothing_declared_and_no_key_is_still_refused(
     no_key_machine.write_text("backends: []\n", encoding="utf-8")
     effect = _RecordingEffect()
 
-    with pytest.raises((CustomerKeyRefusedError, ProtocolConfigurationError)) as exc:
+    with pytest.raises(ProtocolConfigurationError) as exc:
         _delegate(tmp_path, effect, task_type)
 
     assert effect.calls == [], "a route reached a backend with nothing declared"
     message = str(exc.value)
-    assert (
-        CUSTOMER_PROVIDER_KEY_ABSENT_ONEX_CODE in message
-        or "No local model is declared" in message
-    )
+    assert "No local model is declared" in message
+    assert "no provider key is registered" in message
+    assert "register your own provider key" in message
+    with closing(sqlite3.connect(tmp_path / "delegation.sqlite")) as db:
+        rows = db.execute(
+            "SELECT terminal_ok, response_text FROM delegation_events"
+        ).fetchall()
+    assert rows == [(0, message)]
+    assert message.startswith(f"[{CUSTOMER_PROVIDER_KEY_ABSENT_ONEX_CODE}]")
 
 
 def test_nothing_declared_no_platform_owned_rung_is_offered_to_a_customer() -> None:
