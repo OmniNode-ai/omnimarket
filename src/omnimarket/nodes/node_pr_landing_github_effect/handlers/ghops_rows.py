@@ -19,7 +19,7 @@ from collections.abc import Sequence
 
 from pydantic import BaseModel, ConfigDict
 
-from omnimarket.nodes.node_pr_landing_class_plan_compute.models.model_landing_class_plan import (
+from omnimarket.models.model_landing_class_plan import (
     CLASS_KIND,
     ModelLandingClassPlanResult,
 )

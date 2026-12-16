@@ -16,11 +16,11 @@ from omnimarket.github_landing.model_github_http_exchange import (
     ModelGithubHttpRequest,
     ModelGithubHttpResponse,
 )
-from omnimarket.nodes.node_pr_landing_class_plan_compute import plan_landing_classes
-from omnimarket.nodes.node_pr_landing_class_plan_compute.models.model_landing_class_plan import (
+from omnimarket.models.model_landing_class_plan import (
     ModelLandingClassPlanRequest,
     ModelLandingClassPlanResult,
 )
+from omnimarket.nodes.node_pr_landing_class_plan_compute import plan_landing_classes
 from omnimarket.nodes.node_pr_landing_github_effect.handlers import (
     HandlerPrLandingGithubEffect,
 )
