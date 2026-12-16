@@ -110,9 +110,9 @@ dod_evidence:
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-23629 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_code_eval_context_arm_compute -q -n 0 --no-cov -p no:randomly
     cwd: .
 - id: dod-omn23629-verifier-tag-pin
-  description: This change moves the repo-evidence verifier-tag to dev-20261207184046-647a86e4ee8b, the tag that reads a contract's delivers list; it binds no acceptance criterion of the ticket. The check reads red at the merge base, where the workflow pins dev-20261205222247-749417562ef5.
+  description: The repo-evidence verifier-tag on the base is dev-20261215034248-3b0045affbf0, newer than dev-20261207184046-647a86e4ee8b, the first tag that reads a contract's delivers list; the check fails if the pin moves back to dev-20261205222247-749417562ef5. It binds no acceptance criterion of the ticket.
   source: manual
   checks:
   - check_type: command
-    check_value: "grep -F 'verifier-tag: dev-20261207184046-647a86e4ee8b' .github/workflows/call-repo-evidence-gate.yml"
+    check_value: "grep -F 'verifier-tag: dev-20261215034248-3b0045affbf0' .github/workflows/call-repo-evidence-gate.yml"
     cwd: .
