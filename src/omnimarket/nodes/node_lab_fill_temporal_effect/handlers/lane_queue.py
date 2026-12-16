@@ -17,6 +17,7 @@ of its name claimed.
 
 from __future__ import annotations
 
+import contextlib
 import re
 from collections.abc import Callable, Collection, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
@@ -476,7 +477,9 @@ def plan_tick(
         changed.append(lane)
         if int(row.get("restarts", 0)) < bounds.max_restarts:
             if crash_age is not None and reason != "crashed":
-                _carry_end(queue, lane, notes.get(lane, {}))
+                # A line stored before today's intake rules stays reopened and the lease loop below refuses it.
+                with contextlib.suppress(LaneQueueError):
+                    _carry_end(queue, lane, notes.get(lane, {}))
             never_started.append(lane)
         elif queue.lease(lane, placer):
             sends = int(row.get("restarts", 0)) + 1

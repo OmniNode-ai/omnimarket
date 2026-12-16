@@ -1356,3 +1356,42 @@ def test_a_crash_read_from_a_kept_hour_keeps_its_reason_and_its_note(
     second = fill.lane_rows(cfg, T0, until + timedelta(minutes=5), environ, cache=cache)
     assert first.why == second.why == {"lx": "ended-needs-pr-open"}
     assert second.notes["lx"] == {"blocker": "pushed no PR yet"}
+
+
+def test_a_reopened_line_that_no_longer_passes_intake_is_refused_and_does_not_stop_the_plan() -> (
+    None
+):
+    """2026-12-16 23:40Z on the lab fill host: a line stored before the intake rules, reopened by its lane's end, raised in
+    the plan and every attempt of the run exited 65, so the run leased nothing."""
+    ledger_brief = "read NOT RUNNING at layer 0 in the integration ledger and fix it"
+    queue = HandlerFloorFillWorkQueue(
+        store=InMemoryFloorStateStore(),
+        now=lambda: T0 - timedelta(hours=1),
+        lease_ttl_seconds=600,
+    )
+    # Stored before the intake rules existed, so the loader's own refusal is not in the way.
+    queue.enqueue_documents(
+        {
+            "q-old": f"q-old\tOMN-1\tomnimarket\tlab\t-\t{ledger_brief}\tsonnet\n",
+            "q-ok": "q-ok\tOMN-2\tomnimarket\tlab\t-\tfix b\tsonnet\n",
+        }
+    )
+    assert queue.lease("q-old", "run-0")
+    assert queue.complete("q-old", "run-0")
+    plan = lane_queue.plan_tick(
+        HandlerFloorFillWorkQueue(
+            store=queue._store,
+            now=lambda: T0,
+            lease_ttl_seconds=600,
+        ),
+        placer="run-1",
+        room=5,
+        claimed=set(),
+        now=T0,
+        bounds=BOUNDS,
+        crashed={"q-old": T0 - timedelta(minutes=5)},
+        why={"q-old": "ended-partial"},
+        notes={"q-old": {"blocker": "red check"}},
+    )
+    assert plan.take == ("q-ok",)
+    assert plan.malformed == ("q-old",)
