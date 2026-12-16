@@ -57,6 +57,11 @@ from omnimarket.nodes.node_lane_tree_inventory_effect.handlers.handler_lane_tree
     HandlerLaneTreeInventory,
 )
 
+RECEIPT_RUNNING = ("placing", "preparing", "running")
+RECEIPT_RUNNER_MARKER = "onex_remote_lane"
+RECEIPT_LOST_STATUS = "runner-lost"
+RECEIPT_LOST_EXIT = 70
+_RECEIPT_SKIP = (".job.json", ".finished.json")
 _RUN_HASH = re.compile(r"-[0-9a-f]{6}$")
 # The guard names its unit onexlane-<lane>-<run tail> and its end record file after the unit.
 GUARD_UNIT_PREFIX = "onexlane-"
@@ -109,6 +114,27 @@ def process_cwds() -> list[str] | None:
             except OSError:
                 continue
     return found
+
+
+def process_command(pid: int) -> str | None:
+    """The command line of a process, or None when no such process can be read."""
+    try:
+        raw = Path(f"/proc/{pid}/cmdline").read_bytes()
+    except OSError:
+        raw = b""
+    if raw:
+        return raw.replace(b"\0", b" ").decode("utf-8", "replace").strip()
+    try:
+        done = subprocess.run(
+            ["ps", "-p", str(pid), "-o", "command="],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return done.stdout.strip() or None
 
 
 def _pid_alive(pid_file: Path) -> bool:
@@ -171,8 +197,10 @@ class HandlerLaneCloseoutSweep:
         self,
         live_cwds: Callable[[], list[str] | None] = process_cwds,
         clock: Callable[[], float] = time.monotonic,
+        runner_command: Callable[[int], str | None] = process_command,
     ) -> None:
         self._live_cwds = live_cwds
+        self._runner_command = runner_command
         self._clock = clock
         self._inventory = HandlerLaneTreeInventory()
         self._closeout = HandlerLaneCloseout()
@@ -213,6 +241,7 @@ class HandlerLaneCloseoutSweep:
                 closed.append(record)
 
         unrecorded = tuple(e.lane for e in ended if not self._recorded(records, e.run))
+        receipts_lost = self._reap_receipts(request)
         return ModelLaneCloseoutSweepResult(
             correlation_id=request.correlation_id,
             host=request.host,
@@ -222,8 +251,83 @@ class HandlerLaneCloseoutSweep:
             closed=tuple(closed),
             skipped_running=tuple(sorted(running)),
             skipped_live=tuple(skipped_live),
+            receipts_lost=receipts_lost,
             read_only=request.read_only,
         )
+
+    # -- receipts ----------------------------------------------------------------
+
+    def _reap_receipts(self, request: ModelLaneCloseoutSweepRequest) -> tuple[str, ...]:
+        """End every remote-lane receipt whose runner is gone; a read-only sweep only names them.
+
+        A receipt is lost when it is not final, is placing, preparing or running, names an integer pid, started
+        over ``receipt_min_age_seconds`` ago, and its pid is not a process whose command line names
+        ``onex_remote_lane`` and the lane. Only the runner's own finish() ends a receipt otherwise, and a crash
+        or kill never reaches it.
+        """
+        root = Path(request.settings.receipts_root).expanduser()
+        if not root.is_dir():
+            return ()
+        lost: list[str] = []
+        for path in sorted(root.glob("*/rlane-*.json")) + sorted(
+            root.glob("rlane-*.json")
+        ):
+            if path.name.endswith(_RECEIPT_SKIP) or path.is_symlink():
+                continue
+            try:
+                body = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if not self._receipt_lost(request, body):
+                continue
+            lost.append(str(body.get("run_id") or path.stem))
+            if not request.read_only:
+                self._end_receipt(path, body)
+        return tuple(lost)
+
+    def _receipt_lost(
+        self, request: ModelLaneCloseoutSweepRequest, body: object
+    ) -> bool:
+        if not isinstance(body, dict) or body.get("final") is not False:
+            return False
+        pid = body.get("pid")
+        if body.get("status") not in RECEIPT_RUNNING or type(pid) is not int or pid < 1:
+            return False
+        try:
+            started = datetime.strptime(
+                str(body.get("started_at")), "%Y-%m-%dT%H:%M:%SZ"
+            ).replace(tzinfo=UTC)
+        except ValueError:
+            return False
+        if (
+            request.now - started.timestamp()
+            <= request.settings.receipt_min_age_seconds
+        ):
+            return False
+        command = self._runner_command(pid) or ""
+        lane = str(body.get("lane") or "")
+        return not (RECEIPT_RUNNER_MARKER in command and lane and lane in command)
+
+    def _end_receipt(self, path: Path, body: dict[str, object]) -> None:
+        ended = _newest(
+            path,
+            path.with_suffix(".log.jsonl"),
+            path.with_suffix(".out"),
+        )
+        body.update(
+            {
+                "status": RECEIPT_LOST_STATUS,
+                "final": True,
+                "exit_code": RECEIPT_LOST_EXIT,
+                "ended_at": datetime.fromtimestamp(ended, UTC).strftime(
+                    "%Y-%m-%dT%H:%M:%SZ"
+                ),
+                "error": f"runner pid {body['pid']} is not a live {RECEIPT_RUNNER_MARKER} process for lane {body.get('lane')}",
+            }
+        )
+        held = path.with_suffix(".json.tmp")
+        held.write_text(json.dumps(body, indent=2) + "\n", encoding="utf-8")
+        held.replace(path)
 
     # -- reading -----------------------------------------------------------------
 

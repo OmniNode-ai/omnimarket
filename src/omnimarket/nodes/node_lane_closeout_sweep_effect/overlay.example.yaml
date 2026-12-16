@@ -15,3 +15,6 @@ max_lanes_per_sweep: 100
 tick_budget_seconds: 180
 salvage_branch_prefix: salvage
 end_records_dir: /var/lib/example/lane-guard/records
+# Remote-lane receipts whose runner died are ended as runner-lost; a receipt younger than the minimum age is left alone.
+receipts_root: ~/.local/state/omni/remote-lanes
+receipt_min_age_seconds: 600
