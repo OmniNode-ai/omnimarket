@@ -411,6 +411,8 @@ requirements:
     statement: "A delegated answer that repeats the request's own operator-voice directive or acceptance rule is not vetoed for the copy: a quoted or reflowed copy of the directive is not read as a grant, a trailing echo of the acceptance requirements is cut from the answer, and a draft's own go-ahead is still vetoed."
   - id: "req-window-replay-terminal-friction-rows"
     statement: "The L11 window replay's bounded state holds the FRICTION rows a TERMINAL names for its lane, so a TERMINAL whose lane friction row is on the ledger is not listed as a difference between the file and the database."
+  - id: "req-storeless-process-reads-declared-overlay-root"
+    statement: "A customer-path settings read in a process that declares no settings store reads the overlay root the process's own ONEX_SKILL_OVERLAY_ROOTS input names, and nothing else, so the cloud dev runtime gets its call budget from its mounted overlay; a declared store is still the only source, and a clean install that declares neither opens nothing."
 evidence_requirements:
   - kind: "tests"
     description: "AC71: token-pool unit and contract-handler golden-chain tests use temporary stores and fake tokens."
