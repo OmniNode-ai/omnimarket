@@ -120,8 +120,10 @@ class TestGeminiIsOffered:
         listed = ["gemini-2.5-pro", "gemini-3.5-pro", "gemini-3.5-flash-lite"]
         assert select_byok_model(row, listed) == "gemini-3.5-flash-lite"
         assert select_byok_model(row, ["gemini-2.5-pro", "gemini-3.5-pro"]) is None
-        assert row.max_tokens is not None
-        assert row.max_tokens <= 8192, "flash-lite caps output near 8192 tokens"
+        # OMN-27504: the row declares no literal limit; the output budget is the
+        # selected model's own documented maximum from the model catalogue.
+        assert row.max_tokens is None
+        assert row.timeout_ms is None
 
 
 class TestGlmHasTwoPlans:

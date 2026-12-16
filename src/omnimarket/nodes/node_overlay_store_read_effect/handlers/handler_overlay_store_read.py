@@ -100,6 +100,18 @@ class HandlerOverlayStoreRead:
         self._source_head = source_head
         self._ring_receipts = ring_receipts
 
+    def ring_hosts(self) -> dict[str, str]:
+        """The ring host of each overlay whose policy names one."""
+        return {
+            overlay_id: policy.ring_host
+            for overlay_id, policy in self._policies.items()
+            if policy.ring_host is not None
+        }
+
+    def use_ring_receipts(self, source: ProtocolOverlayRingReceipts | None) -> None:
+        """Bind the receipt source once the handler's ring hosts are known."""
+        self._ring_receipts = source
+
     async def handle(self, overlay_id: str) -> ModelOverlayStoreReading:
         """One refresh of one overlay: the store's version into the snapshot, or why it stayed."""
         require_no_cut_over_overlay([overlay_id])

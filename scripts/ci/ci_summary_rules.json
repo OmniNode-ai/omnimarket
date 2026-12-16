@@ -155,6 +155,12 @@
           ]
         },
         {
+          "name": "Sprint Closer Temporal Wiring",
+          "note": [
+            "sprint-closer-temporal-wired — needs repo-evidence-preflight, if: always() (OMN-25487)"
+          ]
+        },
+        {
           "name": "Workflow Module Resolution",
           "note": [
             "workflow-module-refs — needs occ-preflight, no if:"
@@ -265,6 +271,20 @@
           "name": "Effect Bypass Ratchet (OMN-24432)",
           "note": [
             "OMN-24432: calls that skip an effect node only fall; baseline only shrinks.",
+            "Unconditional in ci.yml, so skipped/cancelled conclusions fail closed here."
+          ]
+        },
+        {
+          "name": "Overlay Root Read Ratchet (OMN-27463)",
+          "note": [
+            "OMN-27463: no new source file reads an overlay root; baseline only shrinks.",
+            "Unconditional in ci.yml, so skipped/cancelled conclusions fail closed here."
+          ]
+        },
+        {
+          "name": "Local File Bus Read Scan (OMN-26316)",
+          "note": [
+            "OMN-26316: no new source file reads a local file where a bus read exists; the list only shrinks.",
             "Unconditional in ci.yml, so skipped/cancelled conclusions fail closed here."
           ]
         },

@@ -440,3 +440,12 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/unit/nodes/node_dod_verify/test_omn25856_registry_repositories.py tests/unit/nodes/node_github_repo_gateway_effect/test_repo_file.py -q --no-cov -n 0 -p no:randomly
     cwd: .
+- id: dod-omn25856-closer-held-by-reason
+  description: The scheduled closer's STATUS line carries held_by=<reason class>:<count>[first ten ticket ids] for every hold class, so a run that holds tickets for different reasons says which reason holds which tickets. Three held tickets of two reason classes yield both classes with their ids; at the merge base the line carries held=3 only.
+  source: manual
+  binds_ac:
+  - AC4
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_ticket_closer_scheduled_effect/test_contract_candidate_source.py tests/nodes/node_ticket_closer_scheduled_effect/test_bound_profile.py -k "status_line" -q --no-cov -n 0 -p no:randomly
+    cwd: .

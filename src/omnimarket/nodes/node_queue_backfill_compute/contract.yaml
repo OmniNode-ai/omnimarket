@@ -1,0 +1,75 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# ONEX Node Contract - Queue Backfill Compute
+#
+# The queue never waits on the orchestrator writing lines: when the lab fill finds the
+# session queue empty, this node derives typed queue lines from live sources. Pure: the
+# effect reads the sources and builds the request; no clock, no I/O, no bus surface.
+name: "node_queue_backfill_compute"
+contract_name: "node_queue_backfill_compute"
+node_name: "node_queue_backfill_compute"
+contract_version:
+  major: 0
+  minor: 1
+  patch: 0
+node_version: "0.1.0"
+node_type: "COMPUTE_GENERIC"
+lifecycle: experimental
+runtime_profiles: []
+description: >-
+  Derives queue lines in this order: beta readiness reds by criterion and environment
+  (goal rank first: cloud dev work of the teammates, then delegation, then process),
+  open sprint tickets, unmechanized process rulings with a pending ticket (a merged PR
+  turns the line into the link or wiring fix), and exception classes seen twice with no
+  mechanize lane. Skips a Done or Canceled ticket, a collaborator's ticket, an umbrella
+  and any ticket a live CLAIM holds. A source that could not be read prints
+  TICKET-FEED-UNREAD (the ticket feed) or SOURCE-UNREAD (any other) and never
+  QUEUE-EMPTY; QUEUE-EMPTY prints only when every source was read and nothing qualified.
+input_model:
+  name: "ModelQueueBackfillRequest"
+  module: "omnimarket.nodes.node_queue_backfill_compute.models.model_queue_backfill"
+  description: "The facts the effect read from each source, the live CLAIM tickets and the tickets already queued."
+output_model:
+  name: "ModelQueueBackfillResult"
+  module: "omnimarket.nodes.node_queue_backfill_compute.models.model_queue_backfill"
+  description: "Typed queue lines, skipped tickets with the reason, unread lines and the QUEUE-EMPTY line."
+handler:
+  module: "omnimarket.nodes.node_queue_backfill_compute.handlers.handler_queue_backfill"
+  class: "HandlerQueueBackfill"
+  input_model: "omnimarket.nodes.node_queue_backfill_compute.models.model_queue_backfill.ModelQueueBackfillRequest"
+  output_model: "omnimarket.nodes.node_queue_backfill_compute.models.model_queue_backfill.ModelQueueBackfillResult"
+handler_routing:
+  routing_strategy: "operation_match"
+  default_handler: "omnimarket.nodes.node_queue_backfill_compute.handlers.handler_queue_backfill:HandlerQueueBackfill"
+  handlers:
+    - operation: "derive_queue_backfill_lines"
+      handler:
+        name: "HandlerQueueBackfill"
+        module: "omnimarket.nodes.node_queue_backfill_compute.handlers.handler_queue_backfill"
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+runtime_dispatch:
+  external_trigger: "Direct Python invocation by the queue backfill effect from the fill's empty-queue branch."
+  callers:
+    - path: src/omnimarket/nodes/node_queue_backfill_effect/handlers/handler_queue_backfill_append.py
+  on_demand:
+    command: uv run python -m omnimarket.nodes.node_queue_backfill_effect <queue-file> < facts.json
+    owner: OmniNode Platform Team
+descriptor:
+  node_archetype: compute
+  purity: pure
+  runtime_profiles: []
+  idempotent: true
+  timeout_ms: 2000
+replay:
+  requires_validator_version: true
+  timestamp_authority: ingest_sequence
+  deterministic: true
+metadata:
+  transport_type: local
+  description: "Pure derivation of queue lines from live sources."
+  author: "OmniNode Team"
+  license: "MIT"
+  created: "2026-12-13"
+  tags: ['compute', 'queue-backfill', 'pure']

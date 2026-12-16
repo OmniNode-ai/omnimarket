@@ -52,7 +52,8 @@ _PY_ENV = re.compile(
     rf"""|\b(?:os\.)?getenv\(\s*["']({_NAME})["']"""
 )
 _SHELL_ENV = re.compile(rf"\$\{{({_NAME})(?::?[-=?+])")
-_WORKFLOW_VAR = re.compile(rf"\$\{{\{{\s*vars\.({_NAME})")
+# A workflow reads a repository variable inside `${{ }}` or in a bare `if:` expression (`if: vars.NAME == 'true'`).
+_WORKFLOW_VAR = re.compile(rf"(?<![\w.])vars\.({_NAME})")
 _BUILD_ARG = re.compile(rf"^\s*ARG\s+({_NAME})")
 _ENTRY = re.compile(rf"^\S+ ({_NAME})=")
 _TOKEN = re.compile(r"^[A-Z][A-Z0-9_]{1,}$")

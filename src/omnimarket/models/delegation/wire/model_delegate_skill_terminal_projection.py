@@ -23,6 +23,7 @@ from pydantic import (
     ConfigDict,
     Field,
     JsonValue,
+    PrivateAttr,
     TypeAdapter,
     ValidationError,
     field_validator,
@@ -88,6 +89,19 @@ class ModelDelegateSkillTerminalProjection(ModelDelegateSkillResponse):
     """Delegate-skill terminal event plus projection-owned metadata."""
 
     model_config = ConfigDict(frozen=True, extra="ignore", populate_by_name=True)
+
+    _attempts_count_reported: bool = PrivateAttr(default=False)
+
+    # OMN-18534: this count is stored as turn_count, so it is a JSON integer:
+    # "2" and true are refused here, never coerced to 2 and 1. The response
+    # model keeps its lax field for every other reader of the wire.
+    attempts_count: int = Field(
+        default=1,
+        ge=0,
+        strict=True,
+        description="Authoritative total inference calls the producer stated "
+        "(OMN-19004); strict so a string or a bool is never read as a count.",
+    )
 
     emitted_at: AwareDatetime = Field(
         default_factory=lambda: datetime.now(UTC),
@@ -295,7 +309,28 @@ class ModelDelegateSkillTerminalProjection(ModelDelegateSkillResponse):
         payload: Mapping[str, object],
     ) -> ModelDelegateSkillTerminalProjection:
         """Validate broker payload using the declared terminal response model."""
-        return cls.model_validate(_payload_with_envelope_timestamp(payload))
+        terminal = cls.model_validate(_payload_with_envelope_timestamp(payload))
+        terminal.record_raw_attempts_count(payload.get("attempts_count") is not None)
+        return terminal
+
+    def record_raw_attempts_count(self, reported: bool) -> None:
+        """Note whether the raw payload stated ``attempts_count`` (OMN-18534)."""
+        self._attempts_count_reported = reported
+
+    @property
+    def turn_count_reported(self) -> bool:
+        """True when the raw payload stated ``attempts_count``.
+
+        The response model derives an omitted count from the attempt list, so
+        ``attempts_count`` is always set on the model; only the raw payload can
+        say whether the producer reported one (OMN-18534).
+        """
+        return self._attempts_count_reported
+
+    @property
+    def has_attempt_record(self) -> bool:
+        """True when the terminal lists an attempt it made."""
+        return bool(self.attempts)
 
 
 class ModelDelegationEventProjectionRow(BaseModel):
@@ -782,8 +817,19 @@ def _payload_with_envelope_timestamp(
 ) -> dict[str, object]:
     normalized = {key: value for key, value in payload.items() if key != "_envelope"}
     if not _has_timestamp(normalized):
+        # OMN-27552: the runtime-kernel seam injects the envelope time as the
+        # typed key ``_envelope_timestamp`` and attaches no ``_envelope``
+        # (OMN-18326). Reading only ``_envelope`` let every terminal on that
+        # pod fall back to the wall clock.
+        injected = payload.get("_envelope_timestamp")
         envelope = payload.get("_envelope")
-        if isinstance(envelope, Mapping):
+        if injected is not None:
+            metadata = ModelProjectionEnvelopeMetadata.model_validate(
+                {"envelope_timestamp": injected}
+            )
+            if metadata.envelope_timestamp is not None:
+                normalized["emitted_at"] = metadata.envelope_timestamp
+        elif isinstance(envelope, Mapping):
             metadata = ModelProjectionEnvelopeMetadata.model_validate(envelope)
             if metadata.envelope_timestamp is not None:
                 normalized["emitted_at"] = metadata.envelope_timestamp

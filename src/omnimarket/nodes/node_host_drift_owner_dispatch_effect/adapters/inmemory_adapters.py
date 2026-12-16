@@ -32,12 +32,15 @@ class InMemoryLiveLanes:
     ) -> None:
         self.covered_causes = covered_causes
         self.covered_lanes = covered_lanes
+        self.stopped_blockers: dict[str, str] = {}
         self.asked: list[tuple[str, ...]] = []
 
     def read(self, cause_keys: tuple[str, ...]) -> ModelLiveLanes:
         self.asked.append(cause_keys)
         return ModelLiveLanes(
-            covered_causes=self.covered_causes, covered_lanes=self.covered_lanes
+            covered_causes=self.covered_causes,
+            covered_lanes=self.covered_lanes,
+            stopped_blockers=dict(self.stopped_blockers),
         )
 
 
@@ -115,3 +118,18 @@ __all__ = [
     "InMemoryLanePlacer",
     "InMemoryLiveLanes",
 ]
+
+
+class NullParkNotice:
+    """No notice sink wired: a parked cause is recorded and reported in the result only."""
+
+    def send(self, cause_key: str, names: tuple[str, ...]) -> None:
+        return None
+
+
+class InMemoryParkNotice:
+    def __init__(self) -> None:
+        self.sent: list[tuple[str, tuple[str, ...]]] = []
+
+    def send(self, cause_key: str, names: tuple[str, ...]) -> None:
+        self.sent.append((cause_key, names))

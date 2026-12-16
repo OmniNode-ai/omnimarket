@@ -7,6 +7,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import re
 import shlex
 import subprocess
 import uuid
@@ -145,6 +146,24 @@ def answer_from_json(
     )
 
 
+_REFUSAL_LINE = re.compile(r"^Error: .+$", re.MULTILINE)
+_CAUSE_CHARS = 400
+
+
+def _stderr_cause(stderr: str) -> str:
+    """The cause a failed read command printed, as a ``:<line>`` suffix, or nothing when it printed none.
+
+    The read command ends ``Error: Work-ledger read refused (<ExceptionClass>): <reason>`` on stderr and exits 1 for a refusal, a bus
+    timeout and an answer over the node's byte bound alike. Keeping only the exit code hid which of the three it was: the pool snapshot
+    read ``read-command-exit-1`` for hours with no cause (OMN-27528), and the friction rollup's smaller-page retry matches the bound
+    text, which the exit code alone never carried (OMN-22987).
+    """
+    found = _REFUSAL_LINE.search(stderr)
+    if found is None:
+        return ""
+    return ":" + found.group(0)[:_CAUSE_CHARS]
+
+
 class CommandPointRead:
     """The real backend: one typed request on stdin of the bus read command, one JSON answer."""
 
@@ -182,7 +201,9 @@ class CommandPointRead:
         except (OSError, subprocess.TimeoutExpired) as exc:
             return ModelPointAnswer(error=f"read-command-failed:{type(exc).__name__}")
         if done.returncode != 0:
-            return ModelPointAnswer(error=f"read-command-exit-{done.returncode}")
+            return ModelPointAnswer(
+                error=f"read-command-exit-{done.returncode}{_stderr_cause(done.stderr)}"
+            )
         for line in reversed(done.stdout.splitlines()):
             line = line.strip()
             if not line.startswith("{"):
@@ -251,6 +272,30 @@ def _config_root_declared(declared: str | None) -> Iterator[None]:
         os.environ.pop(_CONFIG_ROOT_ENV, None)
 
 
+@contextlib.contextmanager
+def _identity_declared(environ: Mapping[str, str]) -> Iterator[None]:
+    """Put the mapping's SASL identity in the process environment for the lane config build; restore each name after.
+
+    The pinned infra reads the lane identity from the process environment, not from the mapping the caller holds, so a
+    mapping that carries the identity is named to it for the call (OMN-26658). A mapping missing either name changes
+    nothing.
+    """
+    identity = {name: environ.get(name, "").strip() for name in _SASL_ENVIRONMENT}
+    if not all(identity.values()):
+        yield
+        return
+    prior = {name: os.environ.get(name) for name in _SASL_ENVIRONMENT}
+    os.environ.update(identity)
+    try:
+        yield
+    finally:
+        for name, value in prior.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
+
+
 def resolve_bus_session_config(
     route: ModelBusSessionReadRoute, environ: Mapping[str, str]
 ) -> ModelKafkaEventBusConfig:
@@ -268,7 +313,8 @@ def resolve_bus_session_config(
         raise ValueError("Work-ledger queries are enabled for the dev lane only")
     with _config_root_declared(route.workspace_config_root):
         selection, transport = resolve_lane_binding(route.bus_lane, environ=environ)
-    config = lane_event_bus_config(selection, transport)
+    with _identity_declared(environ):
+        config = lane_event_bus_config(selection, transport)
     if transport is None:
         username, password = (
             environ.get(name, "").strip() for name in _SASL_ENVIRONMENT

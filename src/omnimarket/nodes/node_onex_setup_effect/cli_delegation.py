@@ -26,7 +26,10 @@ import click
 from omnibase_core.cli.cli_user_config import user_config_path
 
 from omnimarket.handlers.delegation_hook_history import move_old_prompt_history
-from omnimarket.handlers.delegation_hook_switch import delegation_switch_enabled
+from omnimarket.handlers.delegation_hook_switch import (
+    delegation_switch_enabled,
+    saved_delegation_switch_enabled,
+)
 from omnimarket.handlers.onex_launcher import onex_argv
 from omnimarket.nodes.node_hook_delegate_effect.handlers.handler_hook_delegate import (
     read_switches,
@@ -34,8 +37,10 @@ from omnimarket.nodes.node_hook_delegate_effect.handlers.handler_hook_delegate i
 )
 from omnimarket.nodes.node_onex_setup_effect.cli_state_names import INTERNAL_WORDS
 from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_claude import (
+    LEGACY_RESTORE_INCOMPLETE_FIX,
     SWITCH_OVERRIDE_FIX,
     HandlerSetupClaude,
+    LegacyRestoreIncompleteError,
 )
 from omnimarket.nodes.node_onex_setup_effect.models.model_setup_observation import (
     ModelSetupObservation,
@@ -517,6 +522,7 @@ def _change_locked(on: bool, json_output: bool, prompts: bool, replace: bool) ->
         raise SystemExit(1)
     step = HandlerSetupClaude(name="claude-plugin")
     previous_mask = delegation_switch_enabled()
+    saved_before: bool | None = None
     previous_switches = read_switches()
     changed_prompts = False
     skill = before
@@ -528,6 +534,9 @@ def _change_locked(on: bool, json_output: bool, prompts: bool, replace: bool) ->
     migrated = False
     fix = "Open Claude Code and review its plugin settings, then try again."
     try:
+        # A shell override controls this session, but rollback must restore
+        # the switch that will be read after the override goes away.
+        saved_before = saved_delegation_switch_enabled()
         if on and not previous_mask and "ONEX_HOOKS_MASK" in os.environ:
             raise SetupStepRefusedError(SWITCH_OVERRIDE_FIX)
         if plan.developer and on and (skill != "enabled" or plugin.status != "success"):
@@ -558,11 +567,17 @@ def _change_locked(on: bool, json_output: bool, prompts: bool, replace: bool) ->
                     raise SetupStepRefusedError(plugin.fix or fix)
             elif on and plugin.status != "success":
                 raise SetupStepRefusedError(plugin.fix or fix)
-            elif on and _older_plugin(step, plugin):
+            elif (
+                on
+                and _older_plugin(step, plugin)
+                and not step.customer_version_current()
+            ):
                 # E2E-2 (2026-12-06): this onex is current and the plugin
                 # Claude Code holds is older. onex updates it; when `plugin
                 # update` keeps the old copy, it installs this onex's plugin
-                # as a fresh install does.
+                # as a fresh install does. A cache at the version this onex
+                # ships but without the hook is damaged, not older: it is
+                # refused below and no marketplace is added to the settings.
                 fix = _NOT_UPDATED_FIX
                 changed_plugin = True
                 previous_registration = step.customer_registration()
@@ -596,7 +611,21 @@ def _change_locked(on: bool, json_output: bool, prompts: bool, replace: bool) ->
             # The old plugin goes only once the onex plugin works: a working
             # old setup is never removed for a new one that failed (OMN-26620).
             fix = "onex could not remove the old delegation setup. Open Claude Code and review its plugins, then try again."
-            migrated = step.remove_legacy_delegation()
+
+            def replacement_ready() -> None:
+                # "on" retires the old setup only while the onex plugin's hook
+                # works after the uninstall, checked inside its rollback as the
+                # claude-hooks component checks it (follow-up and CLI reviews).
+                seen = step.observe_customer_hook(plan)
+                if seen.status != "success":
+                    raise SetupStepRefusedError(
+                        seen.fix
+                        or "The onex plugin is not on in Claude Code. Open Claude Code, turn on the onex plugin, then try again."
+                    )
+
+            migrated = step.remove_legacy_delegation(
+                verify=replacement_ready if on else None
+            )
             if on:
                 # The old hook is retired, so nothing writes its folder now
                 # (AC102). Every "on" looks: an earlier "off" may have retired
@@ -607,6 +636,8 @@ def _change_locked(on: bool, json_output: bool, prompts: bool, replace: bool) ->
             fix = str(error)
         else:  # the screen says what to do; the log keeps why (W2)
             _log_cause(on, f"{type(error).__name__}: {error}")
+            if isinstance(error, LegacyRestoreIncompleteError):
+                fix = LEGACY_RESTORE_INCOMPLETE_FIX
         failure = ModelSetupObservation(
             step="delegation", status="action_required", fix=fix
         )
@@ -636,9 +667,16 @@ def _change_locked(on: bool, json_output: bool, prompts: bool, replace: bool) ->
                     step.enable_customer_plugin()
                 else:
                     step.disable_customer_plugin()
-        with suppress(OSError, RuntimeError, ValueError, subprocess.SubprocessError):
-            if delegation_switch_enabled() != previous_mask:
-                _switch(previous_mask)
+        if saved_before is not None:
+            try:
+                if saved_delegation_switch_enabled() != saved_before:
+                    _switch(saved_before)
+                    if saved_delegation_switch_enabled() != saved_before:
+                        raise ValueError("Saved delegation switch was not restored")
+            except (OSError, RuntimeError, ValueError, subprocess.SubprocessError):
+                failure = failure.model_copy(
+                    update={"fix": LEGACY_RESTORE_INCOMPLETE_FIX}
+                )
         _report(_observe_skill(plan), failure_status, json_output, cause=failure, on=on)
         raise SystemExit(1) from None
     plugin = plugin.model_copy(

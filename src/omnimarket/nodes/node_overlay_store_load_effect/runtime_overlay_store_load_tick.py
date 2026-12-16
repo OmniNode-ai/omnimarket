@@ -237,8 +237,9 @@ def main(argv: list[str] | None = None) -> int:
     # A tick run in-process must not leave the process-ending timer armed.
     try:
         try:
+            # The loader fills the store: its own overlay is a bootstrap pointer, read from the file only.
             overlay = load_structured_overlay(
-                NODE, ModelOverlayStoreLoadOverlay, os.environ
+                NODE, ModelOverlayStoreLoadOverlay, os.environ, store=None
             )
         except NodeOverlayError as exc:
             sys.stderr.write(f"{NODE}: {exc}\n")

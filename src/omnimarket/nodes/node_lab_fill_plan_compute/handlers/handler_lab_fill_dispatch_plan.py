@@ -513,13 +513,14 @@ class HandlerLabFillDispatchPlan:
                 return slot.host.name in request.engine_capacity.get(engine, ())
             return bool(getattr(slot.host, flag))
 
-        def best(engine: str, pin: str) -> _Slot | None:
+        def best(engine: str, pin: str, tools: tuple[str, ...] = ()) -> _Slot | None:
             fit = [
                 s
                 for s in slots.values()
                 if (not pin or s.host.name == pin)
                 and s.left > 0
                 and _has_engine(s, engine)
+                and set(tools) <= set(s.host.tools)
             ]
             fit.sort(
                 key=lambda s: (
@@ -554,6 +555,9 @@ class HandlerLabFillDispatchPlan:
                 and not truthy(c.get("pr"))
                 else "sonnet"
             )
+            needs = tuple(
+                request.repo_tools.get(text_of(c.get("repo")).strip().lower(), ())
+            )
             slot = None
             fallback: ModelLabFillFallback | None = None
             decision: ModelLabFillRoutingDecision | None = None
@@ -567,7 +571,7 @@ class HandlerLabFillDispatchPlan:
                     why_not = _unplaceable(
                         candidate_engine, c, codex_admitted=codex_admitted
                     )
-                    chosen = None if why_not else best(candidate_engine, pin)
+                    chosen = None if why_not else best(candidate_engine, pin, needs)
                     if chosen is None:
                         skips.append(
                             ModelLabFillRoutingSkip(
@@ -598,10 +602,10 @@ class HandlerLabFillDispatchPlan:
                         skipped=tuple(skips),
                     )
             else:
-                slot = best(engine, pin)
+                slot = best(engine, pin, needs)
                 if slot is None and engine == "codex":
                     engine = "sonnet"
-                    slot = best(engine, pin)
+                    slot = best(engine, pin, needs)
                     if slot is not None:
                         fallback = ModelLabFillFallback.model_validate(
                             {"from": "codex", "reason": "no-codex-host"}
@@ -613,13 +617,17 @@ class HandlerLabFillDispatchPlan:
                     and codex_admitted
                 ):
                     engine = "codex"
-                    slot = best(engine, pin)
+                    slot = best(engine, pin, needs)
             if slot is None:
                 deferred.append(
                     _entry(
                         c,
                         cfg,
-                        "pinned-host-no-headroom" if pin else "no-host-for-engine",
+                        "no-host-with-tools:" + ",".join(needs)
+                        if needs and best(engine, pin) is not None
+                        else "pinned-host-no-headroom"
+                        if pin
+                        else "no-host-for-engine",
                         pin or None,
                     )
                 )

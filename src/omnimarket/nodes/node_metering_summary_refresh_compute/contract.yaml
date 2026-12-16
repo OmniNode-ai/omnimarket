@@ -123,6 +123,8 @@ dod_evidence:
     description: The schedule requests every tenant whole once per interval
   - test: tests/nodes/node_metering_summary_refresh_compute/test_metering_summary_refresh_producer.py::test_contract_publishes_the_command_the_projection_consumes
     description: The published command is the one the metering projection subscribes
+  - test: tests/nodes/node_metering_summary_refresh_compute/test_metering_summary_refresh_producer.py::test_terminal_without_a_payload_time_reads_the_envelope_timestamp
+    description: A terminal whose payload carries no time takes the envelope timestamp (OMN-27551)
 
 metadata:
   description: "Delegation-terminal and runtime-tick producer of the metering summary refresh"

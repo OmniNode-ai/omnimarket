@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: MIT
 """Validate, deduplicate and append ledger rows; no bus code (OMN-20275)."""
 
+import contextlib
 import hashlib
 import logging
 import re
@@ -9,6 +10,7 @@ import socket
 import time
 from collections.abc import Callable, Iterable
 from datetime import datetime
+from functools import partial
 from typing import Literal
 
 from omnimarket.events.model_ledger_row_event import work_ledger_row_id
@@ -44,6 +46,7 @@ from omnimarket.nodes.node_work_ledger_append_effect.protocols import (
     ProtocolLedgerReader,
 )
 from omnimarket.nodes.node_work_ledger_append_effect.protocols.bus_ledger_store import (
+    LedgerStoreUnavailableError,
     ProtocolBusAcceptedSink,
     ProtocolBusLedgerJudge,
     ProtocolBusLedgerStore,
@@ -159,6 +162,8 @@ class HandlerWorkLedgerAppendEffect:
         self._bus_judge = bus_judge
         self._bus_accepted = bus_accepted
         self._flip_file_sha256: str | None = None
+        # Accepted requests whose row events did not reach the sink; the handover drains them (OMN-19609).
+        self._unpublished: list[ModelBusAppend] = []
         # OMN-23152: the judge records each row it accepts, with the sequence it gave, so the emit
         # gate can refuse a row the judge never saw. A bare construction records nothing.
         self._acceptance_recorder = acceptance_recorder
@@ -426,14 +431,23 @@ class HandlerWorkLedgerAppendEffect:
         unstamped_legacy = "".join(legacy_lines)
         stamped_rows = _via_stamped(unstamped_rows, cell, via_cell)
         legacy_with_via = _via_stamped(unstamped_legacy, cell, via_cell)
+        # What the database holds for this request; its row events go out once both locks are free.
+        held_rows: list[ModelBusAppend] = []
         locked = (
-            self._append_bus_locked
+            partial(self._append_bus_locked, held_rows)
             if mode is EnumLedgerAppendMode.BUS
             else self._append_locked
         )
         try:
-            with self._append_lock.hold():
-                return locked(
+            # OMN-19609: another host may serve this ledger too. On the database the step is taken under the
+            # database's lock as well, so the two never judge and append at the same time.
+            ledger_held = (
+                self._require_bus_store().exclusive()
+                if mode is EnumLedgerAppendMode.BUS
+                else contextlib.nullcontext()
+            )
+            with self._append_lock.hold(), ledger_held:
+                answer = locked(
                     request,
                     receipt,
                     rows,
@@ -442,8 +456,19 @@ class HandlerWorkLedgerAppendEffect:
                     stamped_rows,
                     (legacy_with_via, unstamped_rows, unstamped_legacy),
                 )
+            for held in held_rows:
+                self._hand_on(held)
+            return answer
         except LedgerLockTimeoutError as exc:
             return receipt(EnumWorkLedgerAppendStatus.ERROR, 75, str(exc))
+        except LedgerStoreUnavailableError as exc:
+            # OMN-19609: the database is the ledger and it did not answer. The writer sends the same request
+            # again; one whose commit was cut off is found by its request id, so the row lands once.
+            return receipt(
+                EnumWorkLedgerAppendStatus.RETRY,
+                75,
+                f"the ledger database did not answer ({exc}); send the same command again",
+            )
 
     def _append_locked(
         self,
@@ -459,7 +484,16 @@ class HandlerWorkLedgerAppendEffect:
         if self._bus_store is not None:
             # After a rollback the bus still holds rows the file never got: a request it landed is
             # answered, never appended to the file a second time (OMN-23154).
-            held = self._bus_store.lookup(request.request_id)
+            # The file holds every one of those rows (the rollback exports them first), so a database that
+            # does not answer never stops the file judge.
+            try:
+                held = self._bus_store.lookup(request.request_id)
+            except LedgerStoreUnavailableError:
+                logger.warning(
+                    "work-ledger request %s: the database did not answer; judged on the file alone",
+                    request.request_id,
+                )
+                held = None
             if held is not None:
                 return self._bus_duplicate(
                     request, receipt, cell, stamped_rows, earlier_renderings, held
@@ -589,6 +623,7 @@ class HandlerWorkLedgerAppendEffect:
 
     def _append_bus_locked(
         self,
+        held_rows: list[ModelBusAppend],
         request: ModelWorkLedgerAppendRequest,
         receipt: Callable[..., ModelWorkLedgerAppendReceipt],
         rows: list[str],
@@ -597,13 +632,20 @@ class HandlerWorkLedgerAppendEffect:
         stamped_rows: str,
         earlier_renderings: tuple[str, ...],
     ) -> ModelWorkLedgerAppendReceipt:
-        """After the flip: the rows land on the bus store with a ledger_seq and the file is only read."""
+        """After the flip: the rows land on the bus store with a ledger_seq and the file is only read.
+
+        ``held_rows`` takes what the store holds for the request, landed now or before."""
         store = self._require_bus_store()
         held = store.lookup(request.request_id)
         if held is not None:
-            return self._bus_duplicate(
+            answer = self._bus_duplicate(
                 request, receipt, cell, stamped_rows, earlier_renderings, held
             )
+            if answer.status is EnumWorkLedgerAppendStatus.DUPLICATE:
+                # The serve that landed these rows may have died before it handed them on (OMN-19609). Its events
+                # are keyed by row, so handing them on twice changes nothing and not at all loses them.
+                held_rows.append(held)
+            return answer
         # A request the file took before the flip is answered from the file, never landed twice.
         landed_receipt = self._landed_in_file(
             request, receipt, rows, cell, stamped_rows, earlier_renderings
@@ -612,7 +654,7 @@ class HandlerWorkLedgerAppendEffect:
             return landed_receipt
         if id_cell is not None:
             present = _request_lines(self._file_text(), id_cell)
-            if present or _request_lines(store.text(), id_cell):
+            if present or store.holds_cell(id_cell):
                 return receipt(
                     EnumWorkLedgerAppendStatus.ALREADY_PRESENT,
                     0,
@@ -631,22 +673,27 @@ class HandlerWorkLedgerAppendEffect:
             return receipt(EnumWorkLedgerAppendStatus.REFUSED, 65, refusal)
         landed = store.append(request.request_id, len(rows), stamped_rows)
         self._record_bus_acceptance(request, stamped_rows, cell, landed)
-        if self._bus_accepted is not None:
-            try:
-                self._bus_accepted.accepted(landed)
-            except (
-                Exception
-            ):  # the database holds the row; a lost event shows as a parity gap
-                logger.exception(
-                    "work-ledger request %s: accepted rows not handed on",
-                    request.request_id,
-                )
+        held_rows.append(landed)
         return receipt(
             EnumWorkLedgerAppendStatus.ACCEPTED,
             0,
             "",
             seq=landed.ledger_seqs[0],
         )
+
+    def _hand_on(self, landed: ModelBusAppend) -> None:
+        """Give the accepted rows to the sink of row events, when one is bound."""
+        if self._bus_accepted is None:
+            return
+        try:
+            self._bus_accepted.accepted(landed)
+        except (
+            Exception
+        ):  # the database holds the row; the handover drains it through fence_seq
+            self._unpublished.append(landed)
+            logger.exception(
+                "work-ledger request %s: accepted rows not handed on", landed.request_id
+            )
 
     def _record_bus_acceptance(
         self,
@@ -674,13 +721,16 @@ class HandlerWorkLedgerAppendEffect:
         drain_timeout_s: float,
         *,
         handover_check: Callable[[str | None], str | None] | None = None,
+        commit: Callable[[int], None] | None = None,
     ) -> ModelFlipResult:
         """Fence new commands, wait for every in-flight append, then take the bus.
 
         A command that arrives meanwhile gets a retry receipt. When the in-flight appends do not drain
         within ``drain_timeout_s`` the handler goes back to where it began and nothing has changed.
         ``handover_check`` reads the drained file's text and names why the database cannot take over
-        (a row of the file it does not hold), or None; a reason keeps the serve on the file."""
+        (a row of the file it does not hold), or None; a reason keeps the serve on the file. ``commit``
+        runs once every check has passed, still fenced, with ``fence_seq``: it makes the database the
+        authority on disk (the export watermark). Until it returns the file is the authority."""
         if self._bus_store is None or self._bus_judge is None:
             return ModelFlipResult(
                 flipped=False,
@@ -719,6 +769,37 @@ class HandlerWorkLedgerAppendEffect:
                     reason=f"handover refused, the serve stays on the file: {why}",
                     in_flight_at_start=in_flight,
                 )
+
+        # Nothing is in flight and the file's rows are in the table: its highest committed ledger_seq is final.
+        fence_seq = self._bus_store.committed_head()
+        refusal = self._drain_outbox_through(fence_seq) or self._last_row_refusal(
+            text, fence_seq
+        )
+        if refusal is not None:
+            self._fence.settle(prior)
+            return ModelFlipResult(
+                flipped=False,
+                mode=prior,
+                reason=f"handover refused, the serve stays on the file: {refusal}",
+                in_flight_at_start=in_flight,
+                fence_seq=fence_seq,
+            )
+        if commit is not None:
+            try:
+                commit(fence_seq)
+            except Exception as exc:
+                self._fence.settle(prior)
+                return ModelFlipResult(
+                    flipped=False,
+                    mode=prior,
+                    reason=(
+                        "handover refused, the serve stays on the file: the export watermark was not "
+                        f"written ({type(exc).__name__}: {exc})"
+                    ),
+                    in_flight_at_start=in_flight,
+                    fence_seq=fence_seq,
+                )
+        drained = self._drained
         self._flip_file_sha256 = (
             None if text is None else hashlib.sha256(text.encode("utf-8")).hexdigest()
         )
@@ -729,13 +810,73 @@ class HandlerWorkLedgerAppendEffect:
             reason="drained; new appends land on the bus",
             in_flight_at_start=in_flight,
             file_sha256=self._flip_file_sha256,
+            fence_seq=fence_seq,
+            outbox_drained=drained,
         )
 
-    def rollback_to_file(self, drain_timeout_s: float) -> ModelRollbackResult:
-        """Restart the file judge on the file as it stands. The file is never written here.
+    def hold_for_bus(self) -> None:
+        """Fence a serve that starts on a ledger the database already owns (OMN-19609).
 
-        The rows the bus took after the flip stay on the bus: a rollback is not an export, and a file
-        that is gone stays gone (the rollback is refused) rather than be recreated."""
+        The export watermark beside the file says the authority moved. Until the database is bound again
+        every command gets the retry receipt, so none is judged on the file or refused by the export."""
+        self._fence.begin_handover()
+
+    def resume_on_bus(self) -> None:
+        """Lift ``hold_for_bus`` onto the database; the file is not compared, since it only lags behind."""
+        if self._bus_store is None or self._bus_judge is None:
+            raise RuntimeError("no bus ledger store and judge are bound")
+        self._bus_store.committed_head()
+        self._fence.settle(EnumLedgerAppendMode.BUS)
+
+    _drained = 0
+
+    def _drain_outbox_through(self, fence_seq: int) -> str | None:
+        """Publish every accepted request at or below ``fence_seq`` that the sink has not got; a reason or None."""
+        self._drained = 0
+        pending = [u for u in self._unpublished if max(u.ledger_seqs) <= fence_seq]
+        if pending and self._bus_accepted is None:
+            return f"{len(pending)} accepted request(s) are unpublished and no sink is bound to drain them"
+        for landed in pending:
+            assert self._bus_accepted is not None
+            try:
+                self._bus_accepted.accepted(landed)
+            except Exception as exc:
+                return (
+                    f"the outbox did not drain through fence_seq {fence_seq}: request "
+                    f"{landed.request_id} is unpublished ({type(exc).__name__})"
+                )
+            self._unpublished.remove(landed)
+            self._drained += 1
+        return None
+
+    def _last_row_refusal(self, text: str | None, fence_seq: int) -> str | None:
+        """The file's last row and the table's row at fence_seq must be the same row."""
+        if text is None or fence_seq == 0 or self._bus_store is None:
+            return None
+        blocks = _file_row_blocks(text)
+        if not blocks:
+            return None
+        file_last = hashlib.sha256(blocks[-1].encode("utf-8")).hexdigest()
+        table_last = self._bus_store.row_id_at(fence_seq)
+        if table_last != file_last:
+            return (
+                f"the file's last row ({file_last[:12]}) is not the table's row at fence_seq "
+                f"{fence_seq} ({(table_last or 'none')[:12]}); export the file up to fence_seq first"
+            )
+        return None
+
+    def rollback_to_file(
+        self,
+        drain_timeout_s: float,
+        *,
+        restore: Callable[[], int] | None = None,
+    ) -> ModelRollbackResult:
+        """Restart the file judge on the file as it stands.
+
+        ``restore`` runs while the fence holds and every append has drained: it writes the rows the file
+        lacks, makes it writable and drops the export watermark, and returns how many rows it wrote. When
+        it raises, the serve stays on the bus. With none, the rows the bus took after the flip stay on the
+        bus alone. A file that is gone stays gone (the rollback is refused) rather than be recreated."""
         store = self._require_bus_store()
         prior, _ = self._fence.begin_handover()
         if prior is EnumLedgerAppendMode.FILE:
@@ -744,7 +885,7 @@ class HandlerWorkLedgerAppendEffect:
                 restored=True,
                 mode=EnumLedgerAppendMode.FILE,
                 reason="already on the file judge",
-                bus_rows_not_in_file=_row_count(store.text()),
+                bus_rows_not_in_file=_bus_row_count(store),
             )
         if not self._fence.wait_drained(drain_timeout_s):
             self._fence.settle(prior)
@@ -752,7 +893,7 @@ class HandlerWorkLedgerAppendEffect:
                 restored=False,
                 mode=prior,
                 reason=f"in-flight appends did not drain within {drain_timeout_s}s; the serve stays on the bus",
-                bus_rows_not_in_file=_row_count(store.text()),
+                bus_rows_not_in_file=_bus_row_count(store),
             )
         text = self._file_text_or_none()
         if text is None:
@@ -761,7 +902,28 @@ class HandlerWorkLedgerAppendEffect:
                 restored=False,
                 mode=prior,
                 reason="the ledger file is absent: a rollback restarts the file judge on the file as it stands and never recreates it as an export",
-                bus_rows_not_in_file=_row_count(store.text()),
+                bus_rows_not_in_file=_bus_row_count(store),
+            )
+        if restore is not None:
+            try:
+                written = restore()
+            except Exception as exc:
+                self._fence.settle(prior)
+                return ModelRollbackResult(
+                    restored=False,
+                    mode=prior,
+                    reason=(
+                        "the file could not be brought up to the database's head, so the serve stays on "
+                        f"the bus ({type(exc).__name__}: {exc})"
+                    ),
+                    bus_rows_not_in_file=_bus_row_count(store),
+                )
+            self._fence.settle(EnumLedgerAppendMode.FILE)
+            return ModelRollbackResult(
+                restored=True,
+                mode=EnumLedgerAppendMode.FILE,
+                reason=f"the file holds every row of the database ({written} written by the rollback); the file judge is back",
+                bus_rows_not_in_file=0,
             )
         unchanged = (
             None
@@ -774,7 +936,7 @@ class HandlerWorkLedgerAppendEffect:
             restored=True,
             mode=EnumLedgerAppendMode.FILE,
             reason="the file judge is back on the file as it stands; the bus rows were not exported",
-            bus_rows_not_in_file=_row_count(store.text()),
+            bus_rows_not_in_file=_bus_row_count(store),
             file_unchanged_since_flip=unchanged,
         )
 
@@ -799,6 +961,24 @@ class HandlerWorkLedgerAppendEffect:
                         row_id=row_id, ledger_seq=seq, request_id=request.request_id
                     )
                 )
+
+
+def _file_row_blocks(text: str) -> list[str]:
+    blocks: list[list[str]] = []
+    for line in text.splitlines():
+        if _ROW_START.match(line):
+            blocks.append([line])
+        elif blocks and line.strip():
+            blocks[-1].append(line)
+    return ["\n".join(b).strip() for b in blocks]
+
+
+def _bus_row_count(store: ProtocolBusLedgerStore) -> int:
+    """The rows the store took; 0 when it does not answer (the result's reason says why it was asked)."""
+    try:
+        return _row_count(store.text())
+    except LedgerStoreUnavailableError:
+        return 0
 
 
 def _row_count(text: str) -> int:

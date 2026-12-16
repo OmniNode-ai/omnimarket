@@ -45,6 +45,7 @@ from omnimarket.nodes.node_secret_reading_effect.protocols import (
 
 CONTRACT = Path(__file__).resolve().parents[1] / "contract.yaml"
 _ROW_TYPE = "STATUS"
+_UNREADABLE_NAMED = 5
 _ROW_SOURCE_CELL = "src=secret-reading"
 
 
@@ -169,15 +170,20 @@ class HandlerSecretReading:
         """Search every surface for every resolved value and the dummy for its marker."""
         settings = self._overlay.exposure
         dummy = settings.planted_dummy
-        patterns = (*settings.surfaces, dummy.surface)
+        optional = frozenset(settings.optional_surfaces)
+        patterns = (*settings.surfaces, *settings.optional_surfaces, dummy.surface)
         unreadable: list[str] = []
+        unmatched_optional: list[str] = []
         exposures: list[str] = []
         dummy_found = False
         seen: set[str] = set()
         for pattern in patterns:
             paths = self._surfaces.paths(pattern)
             if not paths:
-                unreadable.append(pattern)
+                if pattern in optional and pattern not in settings.surfaces:
+                    unmatched_optional.append(pattern)
+                else:
+                    unreadable.append(pattern)
             for path in paths:
                 if path in seen:
                     continue
@@ -197,6 +203,7 @@ class HandlerSecretReading:
         return ModelExposureScan(
             surfaces=len(seen),
             unreadable=tuple(unreadable),
+            unmatched_optional=tuple(unmatched_optional),
             exposures=tuple(sorted(exposures)),
             dummy_found=dummy_found,
         )
@@ -245,6 +252,8 @@ class HandlerSecretReading:
             + (",".join(f"{p.consumer}:{p.outcome.value}" for p in failed) or "none"),
             f"surfaces={result.scan.surfaces}",
             f"exposures={len(result.scan.exposures)}",
+            "unreadable="
+            + (_clean(",".join(result.scan.unreadable[:_UNREADABLE_NAMED])) or "none"),
             f"planted_dummy={'found' if result.scan.dummy_found else 'missed'}",
             f"open_exposures={result.open_exposures}",
             f"backend={self._overlay.store.backend_name}",

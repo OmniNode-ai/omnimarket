@@ -63,6 +63,8 @@ class ModelServiceWritersOverlay(BaseModel):
 
     schema_version: str
     writers: tuple[ModelServiceWriterRow, ...] = Field(min_length=1)
+    # The login that may write operator rows and that the mirrored receipts are attributed to; a writer too (OMN-19609).
+    operator_principal: str | None = Field(default=None, min_length=1)
 
 
 def service_writers_path(
@@ -87,10 +89,54 @@ def service_writers_path(
     )
 
 
+def operator_principal(
+    policy: ModelServiceWritersPolicy,
+    principal_pattern: str,
+    environment: Mapping[str, str] | None = None,
+) -> str:
+    """The operator's login the deployment overlay names (OMN-19609); ValueError names what is missing.
+
+    A serve started by a unit of a lab host takes it from here, so the unit carries no login name."""
+    path = service_writers_path(policy, environment)
+    if path is None:
+        raise ValueError(
+            f"no {policy.overlay_id}/overlay.yaml under {policy.roots_env} or beside {policy.config_root_env}"
+        )
+    overlay = _overlay(path.read_text(encoding="utf-8"), policy)
+    named = overlay.operator_principal
+    if named is None:
+        raise ValueError(f"{path}: operator_principal is absent")
+    if re.fullmatch(principal_pattern, named) is None:
+        raise ValueError(
+            f"{path}: operator_principal {named!r} does not match {principal_pattern!r}"
+        )
+    return named
+
+
 def service_writers(
     text: str, policy: ModelServiceWritersPolicy, principal_pattern: str
 ) -> frozenset[str]:
     """The service writers a deployment overlay declares, checked against the pattern."""
+    overlay = _overlay(text, policy)
+    seen: set[str] = set()
+    writers: set[str] = set()
+    for row in overlay.writers:
+        if row.principal in seen:
+            raise ValueError(
+                f"service writers overlay declares {row.principal!r} more than once"
+            )
+        seen.add(row.principal)
+        if re.fullmatch(principal_pattern, row.principal) is None:
+            raise ValueError(
+                f"service writers overlay principal {row.principal!r} does not match {principal_pattern!r}"
+            )
+        writers.add(row.principal)
+    return frozenset(writers)
+
+
+def _overlay(
+    text: str, policy: ModelServiceWritersPolicy
+) -> ModelServiceWritersOverlay:
     try:
         data: Any = yaml.safe_load(text)
     except yaml.YAMLError as error:
@@ -108,17 +154,4 @@ def service_writers(
             f"service writers overlay schema_version {overlay.schema_version!r} "
             f"does not match {policy.schema_version!r}"
         )
-    seen: set[str] = set()
-    writers: set[str] = set()
-    for row in overlay.writers:
-        if row.principal in seen:
-            raise ValueError(
-                f"service writers overlay declares {row.principal!r} more than once"
-            )
-        seen.add(row.principal)
-        if re.fullmatch(principal_pattern, row.principal) is None:
-            raise ValueError(
-                f"service writers overlay principal {row.principal!r} does not match {principal_pattern!r}"
-            )
-        writers.add(row.principal)
-    return frozenset(writers)
+    return overlay

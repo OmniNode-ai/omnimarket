@@ -397,7 +397,7 @@
       "changes": [
         "onex uninstall also switches off the Claude Code plugin when it was installed under its older name.",
         "In a basic terminal, onex uninstall prints plain lines.",
-        "onex now installs omnibase-infra 0.38.99 and omnimarket 0.4.345, the latest releases."
+        "onex now installs omnibase-infra 0.38.105 and omnimarket 0.4.348."
       ]
     },
     {

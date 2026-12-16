@@ -63,6 +63,9 @@ from omnimarket.nodes.node_pr_landing_decision_compute.models.model_landing_lab_
 from omnimarket.nodes.node_pr_landing_decision_compute.models.model_landing_liveness import (
     ModelLandingLivenessFacts,
 )
+from omnimarket.nodes.node_pr_landing_decision_compute.models.model_landing_merged_tree import (
+    ModelLandingMergedTreeFact,
+)
 from omnimarket.nodes.node_pr_landing_decision_compute.models.model_landing_state import (
     CAUSE_KEY_PATTERN,
     KEY_PATTERN,
@@ -310,6 +313,15 @@ class ModelLandingPrFacts(BaseModel):
             "superseded one holds it with its own reason. Absent: decided as before."
         ),
     )
+    merged_tree: ModelLandingMergedTreeFact | None = Field(
+        default=None,
+        description=(
+            "What the PR changes against what merged into its base since its merge-base (OMN-21877). A shared "
+            "affected area holds the head until a passing merged-tree check names this head and the current base "
+            "head. Absent: decided as before, unless policy.merged_tree_read_expected, which holds it as "
+            "merged_tree_unread."
+        ),
+    )
     lab_line: ModelLandingLabLineFact | None = Field(
         default=None,
         description=(
@@ -472,6 +484,22 @@ class ModelLandingCauseOwner(BaseModel):
         return self
 
 
+class ModelLandingBusOwner(BaseModel):
+    """A member PR of a red the bus path owns (OMN-20730, plan slice S5).
+
+    node_pr_lifecycle_orchestrator writes one durable owner claim per member PR
+    when it acts on a red class. The controller reads those claims as facts and
+    dispatches no worker for the PR or for the cause named by ``owner_key``, so
+    one owner works a red fleet-wide.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    repo: str = Field(..., pattern=REPO_PATTERN)
+    pr_number: int = Field(..., gt=0)
+    owner_key: str = Field(..., min_length=1)
+
+
 class ModelLandingCrossRepoCause(BaseModel):
     """A red check the controller has named as caused by a change in another repository.
 
@@ -632,6 +660,19 @@ class ModelLandingPolicy(BaseModel):
             "review_status_unread: it is never merged unread. True by default, so a tick whose facts source "
             "does not read the fable-review-gate statuses holds every new-work head instead of merging it; set "
             "False only for a facts source that is known to read none."
+        ),
+    )
+    whole_repo_invariant_tests: tuple[str, ...] = Field(
+        default=("tests/test_handler_routing_boot_resolvable.py",),
+        description=(
+            "OMN-21877: whole-repo invariant tests the merged-tree check always runs, whatever either side selects."
+        ),
+    )
+    merged_tree_read_expected: bool = Field(
+        default=False,
+        description=(
+            "OMN-21877: the snapshot step reads the merged-tree fact of every PR, so a PR with none is held as "
+            "merged_tree_unread. False until the snapshot reads the fact."
         ),
     )
     downstream_gate_repos: tuple[str, ...] = Field(
@@ -809,6 +850,13 @@ class ModelLandingFacts(BaseModel):
         default=(), description="Repos under their landing floor (the floor alarm)."
     )
     cause_owners: tuple[ModelLandingCauseOwner, ...] = ()
+    bus_owners: tuple[ModelLandingBusOwner, ...] = Field(
+        default=(),
+        description=(
+            "Live owner claims of the red-CI bus path, one per member PR: no worker "
+            "is dispatched to such a PR, nor to the cause its owner key names."
+        ),
+    )
     cross_repo_causes: tuple[ModelLandingCrossRepoCause, ...] = Field(
         default=(),
         description=(
@@ -887,6 +935,7 @@ def _is_repo(value: str) -> bool:
 __all__: list[str] = [
     "FIXER_HOLD_ALL",
     "ModelLandingBlockerRef",
+    "ModelLandingBusOwner",
     "ModelLandingCauseOwner",
     "ModelLandingCauseRelease",
     "ModelLandingCompanionFacts",

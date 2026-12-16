@@ -120,6 +120,7 @@ def test_the_command_route_keeps_its_own_topic_beside_the_tick_route() -> None:
     assert set(by_op) == {
         "check_throughput_goal",
         "check_goal_scope_stale",
+        "check_goal_ruling_admission",
         "throughput_goal_check.scheduled_fire",
     }
     assert (

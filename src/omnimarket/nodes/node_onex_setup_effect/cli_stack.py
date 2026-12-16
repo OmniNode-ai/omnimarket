@@ -41,11 +41,19 @@ from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import (
 )
 
 COMPOSE_FILE = Path(__file__).parent / "stack" / "compose.yaml"
+#: compose.yaml's own project name: its containers are the stack, not "other" ones.
+STACK_PROJECT = "onex-self-hosted"
+#: How many other containers the quit question names before it counts the rest.
+_NAMES_SHOWN = 5
 
 #: The services by the names `onex stack logs` takes (amendment 24, AC162).
 SERVICES = {"database": "postgres", "events": "redpanda"}
-#: How long `onex stack start` waits for Docker after starting it (AC159).
-DOCKER_WAIT_S = 120
+#: The most `onex stack start` waits for Docker after starting it: a ceiling for a
+#: Docker that never answers, not the time a start is expected to take (AC159,
+#: OMN-27473 AC2). The wait ends when the daemon answers; it says it is waiting
+#: every _PROGRESS_S.
+DOCKER_WAIT_S = 600
+_PROGRESS_S = 10
 #: The word a person types to remove the stack's data (AC163).
 RESET_WORD = "reset"
 _POLL_S = 2
@@ -77,6 +85,10 @@ _PORT_TAKEN = re.compile(r"port is already allocated|address already in use", re
 _PORT_NUMBER = re.compile(
     r"(?:\d{1,3}(?:\.\d{1,3}){3}|\[?::\]?|localhost)?:(\d{2,5})\b"
 )
+_CREDENTIAL_HELPER = re.compile(
+    r"error getting credentials|docker-credential-[\w.-]+[^\n]*executable file not found",
+    re.I,
+)
 _CAUSES = (
     (re.compile(r"no space left on device", re.I), "docker_cause_disk"),
     (re.compile(r"toomanyrequests|pull rate limit", re.I), "docker_cause_limit"),
@@ -98,7 +110,7 @@ _CAUSES = (
 )
 
 
-def start_cause(log: str) -> str | None:
+def start_cause(log: str, *, page: bool = True) -> str | None:
     """Why a start failed, as one plain onex sentence with its fix, when docker
     said a cause onex knows; None otherwise. Docker's own text is never kept."""
     for line in log.splitlines():
@@ -110,6 +122,8 @@ def start_cause(log: str) -> str | None:
                     tui_design().words["docker_cause_port"].format(port=port.group(1))
                 )
             return tui_design().words["docker_cause_port_any"]
+    if _CREDENTIAL_HELPER.search(log):
+        return _words("docker_cause_helper" if page else "stack_cause_helper")
     for pattern, key in _CAUSES:
         if pattern.search(log):
             return tui_design().words[key]
@@ -252,30 +266,44 @@ def stack_group(ctx: click.Context) -> None:
     ctx.ensure_object(dict)
 
 
+async def _compose_ps() -> tuple[int, str, str]:
+    return await run_compose(
+        [*compose_base_command(COMPOSE_FILE, None), "ps", "--all", "--format", "json"]
+    )
+
+
 @stack_group.command("status")
 @click.option("--json", "json_output", is_flag=True, help="Print JSON.")
 def status_command(json_output: bool) -> None:
     """Each service's state in the self-hosted stack."""
-    code, err, out = asyncio.run(
-        run_compose(
-            [
-                *compose_base_command(COMPOSE_FILE, None),
-                "ps",
-                "--all",
-                "--format",
-                "json",
-            ]
-        )
-    )
-    rows = _rows(out) if code == 0 else []
+    code, err, out = asyncio.run(_compose_ps())
+    problem: str | None = None
+    missing = False
+    if code:
+        # compose's own words are not the judge of whether Docker answers: ask the
+        # engine. A daemon that answers is never "unreadable" (OMN-27473, AC1).
+        state, said = _engine_answer()
+        if state is not None:
+            problem = "permission" if state == "permission" else "unavailable"
+            missing = state == "missing"
+            _log("status", said or err)
+        else:
+            code, err, out = asyncio.run(_compose_ps())
+            if code:
+                _log("status", err)  # Docker answers, the list does not: no services
+                code = 0
+                out = ""
+    rows = _rows(out) if not problem else []
     services = [
         {"name": str(row.get("Service") or row.get("Name")), "state": _state(row)}
         for row in rows
     ]
     if json_output:
         report: dict[str, object] = {"stack": services}
-        if code:
-            report["problem"] = engine_problem(code, err) or "unreadable"
+        if problem:
+            report["problem"] = problem
+            if missing:  # scripts keep problem=unavailable; /docker says not installed
+                report["docker"] = "missing"
         else:
             # Compose ps has no start time; the container's creation time it
             # reports is the honest stand-in (a compose up creates and starts together).
@@ -293,8 +321,8 @@ def status_command(json_output: bool) -> None:
     for service in services:
         click.echo(f"{service['name']}  {service['state']}")
     # OMN-26620 AC57: nothing to list is said, never an empty answer.
-    if code:
-        click.echo(_words(_PROBLEM_WORDS[engine_problem(code, err) or "unreadable"]))
+    if problem:
+        click.echo(_words(_PROBLEM_WORDS[problem]))
     elif not services:
         click.echo(_words("stack_status_no_services"))
 
@@ -334,10 +362,18 @@ def _log(what: str, detail: str) -> None:
 class StackError(Exception):
     """Why a stack command cannot go on, as one plain sentence, and docker's text."""
 
-    def __init__(self, note: str, detail: str = "", problem: str | None = None) -> None:
+    def __init__(
+        self,
+        note: str,
+        detail: str = "",
+        problem: str | None = None,
+        *,
+        page_note: str | None = None,
+    ) -> None:
         super().__init__(note)
         self.note = note
         self.detail = detail
+        self.page_note = page_note
         # permission or unavailable: the /docker page says its own words.
         self.problem = problem
 
@@ -357,6 +393,37 @@ def _engine_answer(timeout: int = 30) -> tuple[str | None, str]:
 def engine_state() -> str | None:
     """None when Docker answers; else missing, permission or unavailable."""
     return _engine_answer()[0]
+
+
+def other_containers() -> list[str] | None:
+    """The running containers that are not the stack's own, A-Z, or None when
+    Docker cannot list them. Quitting Docker stops these too (AC160)."""
+    code, err, out = _engine("running_containers")
+    if code:
+        _log("stop", err or out)
+        return None
+    names = set()
+    for line in out.splitlines():
+        name, _, project = line.partition("\t")
+        if name.strip() and project.strip() != STACK_PROJECT:
+            names.add(name.strip())
+    return sorted(names)
+
+
+def quit_warning(others: list[str] | None, *, question: bool) -> str:
+    """What quitting Docker stops, naming the other containers when Docker can
+    list them: the CLI's question, or the onex TUI stop window's note (AC160)."""
+    key = "stack_docker_quit_question" if question else "docker_quit_note"
+    if others is None:
+        return _words(key)
+    if not others:
+        return _words(f"{key}_none")
+    shown = ", ".join(others[:_NAMES_SHOWN])
+    if len(others) > _NAMES_SHOWN:
+        shown += _words("stack_docker_quit_more").format(
+            count=len(others) - _NAMES_SHOWN
+        )
+    return _words(f"{key}_names").format(names=shown)
 
 
 def docker_can_quit() -> bool:
@@ -393,20 +460,31 @@ def ensure_docker(
         _compose_ready()
         return
     if state == "missing":
-        raise StackError(_words("stack_docker_missing"), said, problem="unavailable")
+        raise StackError(
+            _words("stack_docker_missing"),
+            said,
+            problem="unavailable",
+            page_note=_words("docker_missing"),
+        )
     if state == "permission":
         raise StackError(_words("stack_docker_permission"), said, problem="permission")
     if not start:
         raise StackError(_words("stack_docker_off"), said, problem="unavailable")
     if not docker_can_quit():
         raise StackError(_words("stack_docker_start_linux"), said)
+    deadline = _now() + DOCKER_WAIT_S
+    launcher = "start_desktop" if _desktop_cli() else "open_desktop"
+    code, err, out = _engine(launcher, timeout=_left(deadline))
+    if code:
+        raise StackError(
+            _words("stack_docker_launch_failed"),
+            "\n".join(part for part in (said, err, out) if part),
+            page_note=_words("docker_launch_failed"),
+        )
     if progress is not None:
         progress(_words("stack_docker_starting"))
-    deadline = _now() + DOCKER_WAIT_S
-    if _desktop_cli():
-        _, err, _ = _engine("start_desktop", timeout=_left(deadline))
-    else:
-        _, err, _ = _engine("open_desktop", timeout=_left(deadline))
+    began = _now()
+    said_at = began
     while True:
         state, said = _engine_answer(timeout=_left(deadline))
         if state is None:
@@ -416,6 +494,11 @@ def ensure_docker(
             # Docker's last answer and the start's own text, kept for the log.
             raise StackError(_words("stack_docker_timeout"), f"{err}\n{said}".strip())
         _sleep(min(_POLL_S, max(0.0, deadline - _now())))
+        if progress is not None and _now() - said_at >= _PROGRESS_S:
+            said_at = _now()
+            progress(
+                _words("stack_docker_waiting").format(seconds=int(said_at - began))
+            )
 
 
 def _compose(*verbs: str) -> list[str]:
@@ -462,7 +545,11 @@ def _ready(
             False,
             problem.note,
             problem=problem.problem,
-            cause=None if problem.problem else problem.note,
+            # A missing Docker keeps problem=unavailable for status readers, and its
+            # page sentence says it is not installed, not that it is not running.
+            cause=problem.page_note
+            if problem.page_note
+            else (None if problem.problem else problem.note),
         )
         return False
     return True
@@ -480,14 +567,14 @@ def start_command(json_output: bool) -> None:
     output = "\n".join(part for part in (out, err) if part)
     if code:
         _log("start", output)
-        cause = start_cause(output)
+        note = start_cause(output, page=False) or _words("stack_start_failed")
         _finish(
             json_output,
             False,
-            cause or _words("stack_start_failed"),
+            note,
             output,
             problem=engine_problem(code, err),
-            cause=cause,
+            cause=start_cause(output) if json_output else None,
         )
         return
     _finish(json_output, True, tui_design().docker.started, output)
@@ -520,7 +607,9 @@ def stop_command(quit_docker: bool, yes: bool, json_output: bool) -> None:
         and not yes
         and (
             json_output
-            or not click.confirm(_words("stack_docker_quit_question"), default=False)
+            or not click.confirm(
+                quit_warning(other_containers(), question=True), default=False
+            )
         )
     ):
         _declined(json_output, _words("stack_docker_quit_kept"))

@@ -1,0 +1,13 @@
+# Ceiling for the whole-tree undeclared read check (OMN-26424, AC7).
+# A read of a setting that no overlay and no own node contract.yaml declares is an undeclared read; this is how many the tree may
+# still hold.
+#
+# RULE: this is a count ceiling, not an exception list: the number only falls. A count above it fails the check, a count below
+# it fails until this number is lowered to it. A change that declares a read, or removes it, lowers the number in the same change.
+#
+# Read it:  python -m omnimarket.nodes.node_undeclared_read_check_compute.runtime_undeclared_read_check \
+#             --tree-ceiling .onex_ratchets/undeclared_read_ceiling.yaml --overlays-root <overlay main roots>
+schema_version: 1
+ticket: OMN-26424
+ceiling:
+  undeclared_reads: 338

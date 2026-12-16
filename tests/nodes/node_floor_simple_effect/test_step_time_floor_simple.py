@@ -220,7 +220,7 @@ def test_the_contract_names_the_read_command_route_and_no_ledger_file() -> None:
         "timeout_seconds",
         "row_limit",
     }
-    assert route().timeout_seconds == 60
+    assert route().timeout_seconds == 90
 
 
 def test_one_command_runs_per_query_and_the_count_stays_under_the_bound(

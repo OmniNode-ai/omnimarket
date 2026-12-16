@@ -524,6 +524,10 @@ class DeployAgentSource:
                     last_job_completed_at=None
                     if last is None
                     else _utc(last["completed_at"]),
+                    last_job_applied_revision=None
+                    if last is None
+                    else last.get("applied_revision"),
+                    last_job_proof=None if last is None else last.get("proof"),
                 ),
                 None,
             )

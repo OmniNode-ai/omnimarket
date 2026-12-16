@@ -55,6 +55,9 @@ from omnimarket.nodes.node_host_installer_registry_units.handlers.node_schedule_
     default_overlay,
     run_node_schedule,
 )
+from omnimarket.nodes.node_host_installer_registry_units.handlers.serve_front_unit import (
+    run_serve_fronts,
+)
 from omnimarket.nodes.node_host_installer_registry_units.models.model_registry_units import (
     ModelCopiedUnitPayload,
     ModelRegistryUnitsRequest,
@@ -370,6 +373,10 @@ class HandlerRegistryUnits:
                         environment=self.environment(request, unit),
                         apply=self.apply,
                     )
+                if unit.get("kind") == "tailnet_serve_fronts":
+                    return run_serve_fronts(
+                        request, unit, run=lambda command: self.run(list(command))
+                    )
                 if unit.get("kind") == "node_schedule":
                     return run_node_schedule(
                         request,
@@ -591,6 +598,13 @@ class HandlerRegistryUnits:
         for key in ("plans_path", "marketplace_root"):
             if getattr(request, key):
                 values[key] = getattr(request, key)
+        ledger_host = request.ledger_host_name.strip()
+        if ledger_host:
+            values["ledger_host_name"] = ledger_host
+        elif any("{ledger_host_name}" in str(t) for t in declared.values()):
+            raise ValueError(
+                "{ledger_host_name}: the install needs ledger_host_name (the row's ONEX_LEDGER_HOST_NAME input) to resolve it"
+            )
         needs = any(
             "{overlays_root}" in str(t) and name not in request.path_overrides
             for name, t in declared.items()
@@ -683,6 +697,15 @@ class HandlerRegistryUnits:
                 if not filled.get(str(name)):
                     raise ValueError(
                         f"{name} is unset: supply the unit's declared request input or export it before installing"
+                    )
+            # OMN-26412: a command the unit's tick runs names an interpreter this host must hold; refuse the install
+            # once, here, and not at every tick.
+            for name in unit.get("executable_environment") or []:
+                value = filled.get(str(name), "")
+                if not read_command_executable(value):
+                    raise ValueError(
+                        f"{name} {value!r}: its first word is not an executable file on this host; "
+                        "provision that interpreter or declare another before installing"
                     )
         return filled
 
@@ -851,6 +874,9 @@ class HandlerRegistryUnits:
                 str(getattr(request, str(source["field"]), "")).strip()
                 or os.environ.get(str(source.get("env") or ""), "").strip()
                 or str(recorded.get(str(name)) or "")
+                or str(source.get("default") or "")
+                .replace("{home}", request.home)
+                .replace("{registry_root}", request.registry_root)
             )
             if value:
                 found[str(name)] = value
@@ -957,6 +983,11 @@ class HandlerRegistryUnits:
             raise ValueError(
                 f"{unit['label']} declares kill_mode {unit['kill_mode']!r}; "
                 "launchd units do not support a kill mode, keep every process in the job's own care"
+            )
+        if unit.get("exec_condition_active_unit"):
+            raise ValueError(
+                f"{unit['label']} declares exec_condition_active_unit {unit['exec_condition_active_unit']!r}; "
+                "launchd units do not support an exec condition, declare it on a systemd unit"
             )
         if unit.get("service_type"):
             raise ValueError(
@@ -1285,6 +1316,26 @@ class HandlerRegistryUnits:
         return f"\nKillMode={declared}"
 
     @staticmethod
+    def exec_condition(unit: dict[str, Any]) -> str:
+        """The ExecCondition line of a systemd unit that declares ``exec_condition_active_unit``, else nothing.
+
+        The service runs a pass only while that user unit is active, so a tick that reads another unit's output
+        runs only on the host where that unit runs; a non-zero answer skips the pass without a failed mark
+        (exit 1 to 254 is a skipped start, 255 and above a failure).
+        """
+        declared = unit.get("exec_condition_active_unit")
+        if declared is None:
+            return ""
+        if not isinstance(declared, str) or not re.fullmatch(
+            r"[A-Za-z0-9_.@:-]+\.service", declared
+        ):
+            raise ValueError(
+                f"{unit['label']} declares exec_condition_active_unit {declared!r}; "
+                "it must name a .service unit"
+            )
+        return f"\nExecCondition=/usr/bin/systemctl --user -q is-active {declared}"
+
+    @staticmethod
     def cpu_quota(unit: dict[str, Any]) -> str:
         """The CPUQuota line of a systemd unit that declares ``cpu_quota_percent``, else nothing.
 
@@ -1374,7 +1425,8 @@ class HandlerRegistryUnits:
         )
         service = service.replace("__STORE_READER__", self.store_reader(request, unit))
         service = service.replace(
-            "__KILL_MODE__", self.kill_mode(unit) + self.cpu_quota(unit)
+            "__KILL_MODE__",
+            self.kill_mode(unit) + self.cpu_quota(unit) + self.exec_condition(unit),
         )
         service = service.replace("__SERVICE_TYPE__", self.service_type_lines(unit))
         service = service.replace(
@@ -1516,16 +1568,26 @@ class HandlerRegistryUnits:
             staged.write_text(body, encoding="utf-8")
             staged.chmod(0o644)
             staged.replace(path)
-        steps = [
-            [*systemctl, "daemon-reload"],
-            [*systemctl, "enable", f"{label}.timer"],
-            [*systemctl, "restart", f"{label}.timer"],
-        ]
+        steps = [[*systemctl, "daemon-reload"]]
+        # A held unit whose timer is stopped stays stopped: its files are current, its timer is neither enabled nor started.
+        held = (
+            request.held
+            and self.run([*systemctl, "is-active", f"{label}.timer"]).returncode != 0
+        )
+        if not held:
+            steps += [
+                [*systemctl, "enable", f"{label}.timer"],
+                [*systemctl, "restart", f"{label}.timer"],
+            ]
         # A changed unit file does not reach a process that already runs, and a timer start does not touch an active
         # service: a long-running unit is restarted here, when its text changed or it is not active.
-        if self.service_type(unit) == "simple" and (
-            changed
-            or self.run([*systemctl, "is-active", f"{label}.service"]).returncode
+        if (
+            not held
+            and self.service_type(unit) == "simple"
+            and (
+                changed
+                or self.run([*systemctl, "is-active", f"{label}.service"]).returncode
+            )
         ):
             steps.append([*systemctl, "restart", f"{label}.service"])
         for step in steps:
@@ -1575,7 +1637,8 @@ class HandlerRegistryUnits:
             request,
             0,
             out=f"installed {label}.timer: {unit['schedule']['description']}, runs {unit['module']} from {project} at "
-            f"{revision}, heartbeat {evidence}, logs in {state}\n",
+            f"{revision}, heartbeat {evidence}, logs in {state}\n"
+            + (f"{label}.timer is held: left stopped\n" if held else ""),
             rendered=text,
             project=project,
             revision=revision,

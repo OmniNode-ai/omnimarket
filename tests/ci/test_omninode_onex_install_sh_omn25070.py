@@ -332,6 +332,44 @@ def test_uv_with_a_wrong_checksum_is_never_installed(tmp_path: Path) -> None:
 
 
 @pytest.mark.unit
+def test_a_uv_that_cannot_report_its_version_is_skipped(tmp_path: Path) -> None:
+    """A uv on PATH whose --version fails is passed over, not fatal (OMN-25070 AC4).
+
+    Before the fix the installer's pipefail ended it with exit 127 and no
+    message. Now it fetches its own uv: here a local archive whose sha256 is
+    wrong, so reaching the checksum refusal proves the broken uv was skipped.
+    """
+    target = _native_target()
+    if target == "x86_64-apple-darwin":
+        pytest.skip(
+            "Intel Macs are not supported yet; the installer refuses before this step"
+        )
+    release = tmp_path / "release" / _script_value("UV_VERSION")
+    payload = tmp_path / "payload" / f"uv-{target}"
+    payload.mkdir(parents=True)
+    (payload / "uv").write_text("#!/bin/sh\nexit 0\n")
+    (payload / "uv").chmod(0o755)
+    release.mkdir(parents=True)
+    with tarfile.open(release / f"uv-{target}.tar.gz", "w:gz") as archive:
+        archive.add(payload, arcname=f"uv-{target}")
+    home = tmp_path / "home"
+    home.mkdir()
+    broken = tmp_path / "broken"
+    _stub(broken, "uv", "exit 127")
+    tools = _toolbox(tmp_path / "tools")
+    result = _run(
+        {
+            "HOME": str(home),
+            "PATH": f"{broken}{os.pathsep}{tools}",
+            "ONEX_INSTALL_UV_BASE_URL": (tmp_path / "release").as_uri(),
+            "ONEX_INSTALL_INDEX_URL": _index(tmp_path, "0.0.3"),
+        }
+    )
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "does not match its published sha256" in result.stderr
+
+
+@pytest.mark.unit
 def test_a_launcher_another_tool_owns_is_left_alone(tmp_path: Path) -> None:
     uv = shutil.which("uv")
     if uv is None:
@@ -363,6 +401,64 @@ def test_a_launcher_another_tool_owns_is_left_alone(tmp_path: Path) -> None:
     assert "was not installed by uv" in result.stderr
     assert foreign.read_bytes() == before
     assert not (bin_dir / "omni-agent").exists()
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("foreign_first", [True, False])
+def test_only_a_foreign_launcher_that_shadows_the_install_is_refused(
+    tmp_path: Path, foreign_first: bool
+) -> None:
+    """A foreign onex before uv's bin directory on PATH hides the install, so the
+    installer refuses and names it; one after it cannot, so the install goes on."""
+    if _native_target() == "x86_64-apple-darwin":
+        pytest.skip("Intel Macs are not supported yet; the installer refuses first")
+    tools = _toolbox(tmp_path / "tools")
+    _stub(
+        tools,
+        "uv",
+        r"""
+case "$1 ${2:-}" in
+    "--version ") echo "uv 0.13.8" ;;
+    "tool dir") echo "$UV_TOOL_BIN_DIR" ;;
+    "tool list") ;;
+    "tool install")
+        printf '#!/bin/sh\necho installed-onex\n' > "$UV_TOOL_BIN_DIR/onex"
+        chmod +x "$UV_TOOL_BIN_DIR/onex"
+        ;;
+    *) exit 2 ;;
+esac
+""",
+    )
+    home, bin_dir = tmp_path / "home", tmp_path / "uv-bin"
+    home.mkdir()
+    bin_dir.mkdir()
+    foreign = tmp_path / "foreign tools"
+    _stub(foreign, "onex", "echo foreign-onex")
+    before = (foreign / "onex").read_bytes()
+    launchers = (foreign, bin_dir) if foreign_first else (bin_dir, foreign)
+
+    result = _run(
+        {
+            "HOME": str(home),
+            "PATH": os.pathsep.join(str(path) for path in (*launchers, tools)),
+            "UV_TOOL_BIN_DIR": str(bin_dir),
+            "TMPDIR": str(tmp_path),
+            "ONEX_INSTALL_INDEX_URL": _index(tmp_path, "0.0.3"),
+        }
+    )
+
+    assert (foreign / "onex").read_bytes() == before
+    if foreign_first:
+        assert result.returncode == 1, result.stderr
+        assert str(foreign / "onex") in result.stderr
+        assert "would hide the one installed here" in result.stderr
+        assert not (bin_dir / "onex").exists()
+    else:
+        # The stand-in uv has no tool environment, so the installer's last
+        # checks fail; what matters is that it got past the PATH check and ran
+        # the install, which is when the stand-in writes onex.
+        assert "would hide the one installed here" not in result.stderr, result.stderr
+        assert (bin_dir / "onex").is_file(), result.stderr
 
 
 @pytest.mark.e2e
@@ -477,6 +573,61 @@ class _QuietIndex(SimpleHTTPRequestHandler):
         return None
 
 
+# Saves a test sign-in, valid for an hour, with the installed onex's own store,
+# the way onex login saves one. It runs in the installed Python because the
+# sign-in code needs packages this test's own environment does not carry.
+_STORE_TEST_SIGN_IN = """
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+import sys
+
+from pydantic import SecretStr
+
+from omnimarket.nodes.node_onex_sign_in_effect.handlers.sign_in_environments import (
+    load_sign_in_environments,
+)
+from omnimarket.nodes.node_onex_sign_in_effect.handlers.sign_in_session_store import (
+    StoreSignInSession,
+)
+from omnimarket.nodes.node_onex_sign_in_effect.models.model_sign_in_session import (
+    ModelSignInSession,
+)
+
+default, environments = load_sign_in_environments()
+env = environments[default]
+StoreSignInSession(onex_home=Path(sys.argv[1])).save(
+    ModelSignInSession(
+        environment=env.name,
+        issuer=env.issuer,
+        client_id=env.client_id,
+        email="fixture@example.test",
+        subject="fixture-subject",
+        token_endpoint=env.issuer + "/protocol/openid-connect/token",
+        revocation_endpoint=env.issuer + "/protocol/openid-connect/revoke",
+        access_token=SecretStr("fixture-access"),
+        refresh_token=SecretStr("fixture-refresh"),
+        access_expires_at=datetime.now(UTC) + timedelta(hours=1),
+    )
+)
+"""
+
+
+def _store_test_sign_in(tool_python: Path, home: Path, env: dict[str, str]) -> None:
+    """A stored test sign-in in this HOME, saved by the installed onex's Python."""
+    assert tool_python.is_file(), f"no installed Python at {tool_python}"
+    done = subprocess.run(
+        [str(tool_python), "-c", _STORE_TEST_SIGN_IN, str(home / ".onex")],
+        env=env,
+        cwd=home,
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=120,
+    )
+    assert done.returncode == 0, done.stdout + done.stderr
+
+
 @pytest.mark.e2e
 @pytest.mark.release_proof
 def test_onex_update_for_real(tmp_path: Path) -> None:
@@ -543,6 +694,11 @@ def test_onex_update_for_real(tmp_path: Path) -> None:
         return int(json.loads(record.read_text(encoding="utf-8"))["pid"])
 
     before_version = onex_run("--version").stdout.strip()
+    # Every onex command needs a sign-in (amendment 8), so a stored test
+    # sign-in goes into this HOME first, the way onex login stores one.
+    _store_test_sign_in(
+        data / "uv" / "tools" / "omninode-onex" / "bin" / "python", home, env
+    )
     for args in (("local", "init"), ("dashboard", "start")):
         done = onex_run(*args)
         assert done.returncode == 0, (args, done.stdout, done.stderr)

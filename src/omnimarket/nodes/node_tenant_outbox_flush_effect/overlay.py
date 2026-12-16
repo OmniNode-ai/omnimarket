@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 """The outbox flush overlay: every deployment fact the node needs, found by reference.
 
-Found at ``<root>/node_tenant_outbox_flush_effect/overlay.yaml`` under a root named in ``ONEX_SKILL_OVERLAY_ROOTS``; the
+Read from the injected settings store (OMN-27465), never from an overlay file or root; the
 package ships ``overlay.example.yaml`` with synthetic values. Nothing here has a default. The database address is never
 in the overlay (``dsn_secret`` is the logical name the secret store resolves), and the broker address is never in it
 either: ``event_bus`` names the lane whose declared broker the publisher dials.
@@ -14,7 +14,11 @@ import contextlib
 import os
 from collections.abc import Awaitable, Callable, Iterator, Mapping
 
-from omnimarket.handlers.node_overlay_reader import load_structured_overlay
+from omnibase_spi.protocols.storage import ProtocolOverlayStore
+
+from omnimarket.handlers.overlay_store.customer_path_settings import (
+    load_store_setting,
+)
 from omnimarket.models.overlay_documents.model_tenant_outbox_flush_overlay import (
     ModelOutboxDatabaseOverlay,
     ModelTenantOutboxFlushOverlay,
@@ -58,9 +62,13 @@ def _config_root_declared(root: str | None) -> Iterator[None]:
 
 def load_overlay(
     environ: Mapping[str, str] | None = None,
+    *,
+    store: ProtocolOverlayStore | None = None,
 ) -> ModelTenantOutboxFlushOverlay:
-    """The overlay document, validated."""
-    return load_structured_overlay(NODE_NAME, ModelTenantOutboxFlushOverlay, environ)
+    """The settings document from the settings store, validated."""
+    return load_store_setting(
+        NODE_NAME, ModelTenantOutboxFlushOverlay, environ, store=store
+    )
 
 
 async def _build_producer(

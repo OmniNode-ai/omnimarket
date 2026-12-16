@@ -251,8 +251,8 @@ jobs:
         run: python3 scripts/ci/verify_pypi_pin_resolvability.py dist/
 
       # OMN-26166, RULING 2026-11-20T11:37:47Z: stability is based on released
-      # packages, so the commit this run tags locks omnibase-infra,
-      # omnibase-core and omnibase-compat from the package index, not from the
+      # packages, so the commit this run tags locks omnibase-infra and
+      # omnibase-core from the package index, not from the
       # dev merge tags dev keeps (RULING 2026-10-16). This is the one step that
       # builds the release commit: dev HEAD plus a relocked uv.lock and a marker
       # file, never pushed to dev. pyproject.toml is restored to dev's bytes, so
@@ -282,7 +282,7 @@ jobs:
           TREE="$(git write-tree)"
           SHA="$(git commit-tree "$TREE" -p HEAD -p origin/main \
             -m "chore(release): release omnimarket v${DECIDED_VERSION}" \
-            -m "Locks omnibase-infra, omnibase-core and omnibase-compat from the package index (RULING 2026-11-20T11:37:47Z).")"
+            -m "Locks omnibase-infra and omnibase-core from the package index (RULING 2026-11-20T11:37:47Z).")"
           git checkout --detach "$SHA"
           git diff --exit-code HEAD
           echo "sha=${SHA}" >> "$GITHUB_OUTPUT"
