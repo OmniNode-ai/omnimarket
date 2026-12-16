@@ -5,7 +5,8 @@
 queue-plan      lease this run's lines (the plan step); its answer is the launch step's stdin
 queue-place     place each leased line with the remote-lane runner and settle it (the launch step)
 queue-load      load queue lines from a file, or ``-`` for stdin; ``--held`` stores them without making them placeable. A line
-                the runner's brief check is sure to refuse is refused here, each named with its fix, exit 65, none stored
+                the runner's brief check is sure to refuse is refused here, named with its fix in the answer; the other lines are stored,
+                then exit 65
 queue-activate  make held lines placeable (``--lane`` names them, a refused line too once its cause is fixed; none is all held)
 queue-settings  store the operator's placement settings (JSON, from a file or ``-``); placing refuses without them
 queue-read      print the count per state and, with ``--reasons``, the reason of every line that is waiting or refused
@@ -21,6 +22,7 @@ import argparse
 import asyncio
 import json
 import shlex
+import socket
 import subprocess
 import sys
 from collections.abc import Callable, Mapping, Sequence
@@ -28,6 +30,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, NamedTuple, cast
+from uuid import NAMESPACE_URL, uuid5
 
 import yaml
 from pydantic import ValidationError
@@ -48,10 +51,12 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
     ModelLaneQueueLine,
     ModelLaneQueuePlan,
     ModelLaneQueueSettings,
+    ModelLineRefusal,
     launch_tick,
     place_argv,
     plan_tick,
-    read_lines,
+    refusal_status_row,
+    split_lines,
     start_until,
     task_text,
 )
@@ -60,6 +65,9 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.step_runner import 
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.models.lab_fill_bounds import (
     schedule_execution_timeout,
+)
+from omnimarket.nodes.node_reading_writer_effect.adapters.ledger_adapters import (
+    CommandLedgerAppender,
 )
 
 CONTRACT = Path(__file__).with_name("contract.yaml")
@@ -78,8 +86,46 @@ EXIT_LINE_REFUSED = 65
 SETTINGS_KEY = "@placement-settings"
 
 
+class LoadRefusedError(Exception):
+    """A load that stored its passing lines and refused the others: the answer names each, the exit is 65."""
+
+    def __init__(self, answer: str, refused: Sequence[ModelLineRefusal]) -> None:
+        super().__init__(answer)
+        self.answer = answer
+        self.refused = tuple(refused)
+
+
 class LaneQueueInputError(Exception):
     """An input of the pass could not be read; the text names the source."""
+
+
+def refusal_appender(
+    config: Mapping[str, Any], environ: Mapping[str, str], now: Callable[[], datetime]
+) -> Callable[[str, str, str], None]:
+    """Append one STATUS row for a line that ended refused, through the append command the step environment carries.
+
+    A row the ledger cannot take is named on stderr and never undoes the settled line: the next pass has no row to retry.
+    """
+    route = config["ledger_append"]
+    command = shlex.split(environ.get(str(route["command_env"]), ""))
+    host = environ.get(str(route["host_env"]), "").strip() or socket.gethostname()
+
+    def append(lane: str, ticket: str, reason: str) -> None:
+        if not command:
+            sys.stderr.write(
+                f"lane-queue LEDGER-ROW-LOST {lane} refused: {route['command_env']} is not set\n"
+            )
+            return
+        row = refusal_status_row(lane, ticket, reason, now())
+        outcome = CommandLedgerAppender(
+            command, str(route["lane"]), host, int(route["timeout_seconds"])
+        ).append(row, str(uuid5(NAMESPACE_URL, f"onex:queue-refused:{row}")))
+        if outcome.status not in ("accepted", "duplicate"):
+            sys.stderr.write(
+                f"lane-queue LEDGER-ROW-LOST {lane} refused: append {outcome.status}: {outcome.message}\n"
+            )
+
+    return append
 
 
 def load_queue_config(registry_root: str) -> dict[str, Any]:
@@ -399,6 +445,7 @@ def _answer(
             crashed=lanes.crashed_after_claim(now(), bounds.claim_lookback_seconds),
             now=now(),
             bounds=bounds,
+            on_refused=refusal_appender(config, env, now),
         ).model_dump_json()
     if args.verb == "queue-place":
         plan = ModelLaneQueuePlan.model_validate_json(sys.stdin.read())
@@ -416,15 +463,36 @@ def _answer(
             activity_seconds=int(config["activity_timeout_seconds"]),
             place_seconds=int(config["place_timeout_seconds"]),
         )
-        launched = launch_tick(plan, queue, place, bounds, start_by=start_by, now=now)
+        launched = launch_tick(
+            plan,
+            queue,
+            place,
+            bounds,
+            start_by=start_by,
+            now=now,
+            on_refused=refusal_appender(config, env, now),
+        )
         if launched.shortfall:
             sys.stderr.write(f"lane-queue SHORTFALL {launched.shortfall}\n")
         return launched.model_dump_json()
     if args.verb == "queue-load":
-        lines = read_lines(_file_text(args.file))
+        lines, refused = split_lines(_file_text(args.file))
         added = queue.enqueue_documents(lines, held=args.held)
         stored = sum(queue.document(lane) is not None for lane in lines)
-        return json.dumps({"read": len(lines), "added": added, "stored": stored})
+        append = refusal_appender(config, env, now)
+        for each in refused:
+            append(each.lane, each.ticket, each.reason)
+        loaded = json.dumps(
+            {
+                "read": len(lines),
+                "added": added,
+                "stored": stored,
+                "refused": [each.model_dump() for each in refused],
+            }
+        )
+        if refused:
+            raise LoadRefusedError(loaded, refused)
+        return loaded
     if args.verb == "queue-activate":
         return json.dumps({"activated": queue.activate(args.lane or None)})
     if args.verb == "queue-settings":
@@ -469,6 +537,11 @@ def run_verb(
             process_environment() if environ is None else environ,
             now,
         )
+    except LoadRefusedError as exc:
+        sys.stdout.write(exc.answer + "\n")
+        for each in exc.refused:
+            sys.stderr.write(f"lane-queue REFUSED {each.reason}\n")
+        return EXIT_LINE_REFUSED
     except LaneQueueInputError as exc:
         sys.stderr.write(f"lane-queue REFUSED {exc}\n")
         return EXIT_INPUT_UNAVAILABLE
