@@ -185,9 +185,15 @@ def test_a_line_continuing_a_closed_pull_request_is_refused_once_with_its_reason
     assert (again.take, again.pr_closed, again.pending) == ((), (), 0)
 
 
-def test_a_line_continuing_only_in_its_brief_is_read_too(tmp_path: Path) -> None:
+def test_a_line_continuing_in_its_brief_and_pr_cell_is_read(tmp_path: Path) -> None:
     lab = _Lab(
-        _line("q-brief", "OMN-3", "omnimarket", "-", "continues-pr=omnimarket#1 go on")
+        _line(
+            "q-brief",
+            "OMN-3",
+            "omnimarket",
+            "omnimarket#1",
+            "continues-pr=omnimarket#1 go on",
+        )
     )
     reader = gone_pr.watcher_reader(
         _watcher_state(tmp_path / "state.json", {"omnimarket#1": "MERGED"})
