@@ -1,0 +1,85 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+#
+# ONEX Node Contract
+# Node: NodeWorkflowLaneOrphanClaimCompute
+#
+# The pure judge of the CLAIMs a login lapse left open in a finished workflow (OMN-19998):
+#
+#   handle(ModelWorkflowLaneOrphanClaimRequest) -> ModelWorkflowLaneOrphanClaimResult
+#
+# Given the per-agent records of a finished workflow (label, state, error, error text, lane, the
+# lane's CLAIM time) and the ledger rows, it returns for each agent with state=error and
+# error=authentication_failed whose lane has an open CLAIM one TERMINAL row (outcome=failed,
+# cause=auth-lapse, closes-CLAIM=<claim time>) and one requeue request naming the lane.
+# Wiring on the launching host is a separate change; the contract declares no topic and no
+# runtime profile.
+name: "node_workflow_lane_orphan_claim_compute"
+contract_name: "node_workflow_lane_orphan_claim_compute"
+node_name: "node_workflow_lane_orphan_claim_compute"
+lifecycle: experimental
+node_type: "COMPUTE_GENERIC"
+contract_version:
+  major: 0
+  minor: 1
+  patch: 0
+node_version:
+  major: 0
+  minor: 1
+  patch: 0
+description: >
+  The pure judge of the CLAIMs a login lapse left open. A workflow lane whose next call got the
+  harness frame authentication_failed ends in state error and cannot write its TERMINAL, so its
+  CLAIM stays open and the lane-result sweep, which reads only TERMINAL receipts, never sees it.
+  Given the agents of the finished workflow and the ledger rows it returns the TERMINAL rows that
+  close those CLAIMs and a requeue request per lane. Deterministic; no clock, no I/O, no side effect.
+input_model:
+  name: "ModelWorkflowLaneOrphanClaimRequest"
+  module: "omnimarket.models.workflow_lane_orphan_claim.model_workflow_lane_orphan_claim"
+  description: "The agents of one finished workflow, the ledger rows to read and the row stamp."
+output_model:
+  name: "ModelWorkflowLaneOrphanClaimResult"
+  module: "omnimarket.models.workflow_lane_orphan_claim.model_workflow_lane_orphan_claim"
+  description: "The TERMINAL rows to append and the lanes to requeue."
+handler:
+  module: "omnimarket.nodes.node_workflow_lane_orphan_claim_compute.handlers.handler_workflow_lane_orphan_claim"
+  class: "HandlerWorkflowLaneOrphanClaim"
+  input_model: "omnimarket.models.workflow_lane_orphan_claim.model_workflow_lane_orphan_claim.ModelWorkflowLaneOrphanClaimRequest"
+  output_model: "omnimarket.models.workflow_lane_orphan_claim.model_workflow_lane_orphan_claim.ModelWorkflowLaneOrphanClaimResult"
+handler_routing:
+  routing_strategy: "operation_match"
+  default_handler: "omnimarket.nodes.node_workflow_lane_orphan_claim_compute.handlers.handler_workflow_lane_orphan_claim:HandlerWorkflowLaneOrphanClaim"
+  handlers:
+    - operation: "judge_workflow_lane_orphan_claim"
+      handler:
+        name: "HandlerWorkflowLaneOrphanClaim"
+        module: "omnimarket.nodes.node_workflow_lane_orphan_claim_compute.handlers.handler_workflow_lane_orphan_claim"
+runtime_dispatch:
+  addressable: false
+  invocation_mode: local
+  reason: Pure judge; the launching host calls the handler in process and no bus topic reaches it.
+  external_trigger: The caller of a finished workflow hands the agent records and the ledger rows to the handler.
+terminal_event: onex.evt.omnimarket.workflow-lane-orphan-claim-judged.v1
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+runtime_profiles: []
+descriptor:
+  node_archetype: compute
+  purity: pure
+  runtime_profiles: []
+  idempotent: true
+  timeout_ms: 1000
+replay:
+  deterministic: true
+metadata:
+  transport_type: local
+  description: "Pure judge of the CLAIMs a login lapse left open in a finished workflow."
+  author: "OmniNode Team"
+  license: "MIT"
+  created: "2026-12-15"
+  tags:
+    - compute
+    - workflow-lane
+    - auth-lapse
+    - pure
