@@ -424,7 +424,8 @@ def test_a_remote_claim_older_than_a_lane_s_life_does_not_hold_room(
     lanes = fill.lane_rows(cfg, until - timedelta(hours=1), until, environ)
     assert lanes.claimed == {"q-dead", "q-live"}
     assert lanes.running == {"q-live"}
-    assert life <= timedelta(seconds=int(cfg["window_seconds"])) * 3
+    lookback = fill.load_queue_config(str(tmp_path))["bounds"]["claim_lookback_seconds"]
+    assert life <= timedelta(seconds=int(lookback))
 
 
 def test_a_placement_runs_in_its_own_scope_and_its_runner_stays_on_this_host(
@@ -463,7 +464,7 @@ def test_a_placement_runs_in_its_own_scope_and_its_runner_stays_on_this_host(
 
 def test_the_lookback_is_read_one_window_at_a_time_and_joined(tmp_path: Path) -> None:
     """The ledger node refuses an answer over its byte bound, so no single read may cover the whole lookback."""
-    cfg = fill.load_queue_config(str(tmp_path))["lane_rows"]
+    cfg = {**fill.load_queue_config(str(tmp_path))["lane_rows"], "window_seconds": 3600}
     reader = tmp_path / "windows.py"
     reader.write_text(
         "import json, sys\n"
@@ -988,7 +989,7 @@ def _queue_cache() -> HandlerFloorFillWorkQueue:
 def test_a_closed_hour_is_read_once_and_the_next_plan_reads_only_the_open_hour(
     tmp_path: Path,
 ) -> None:
-    cfg = fill.load_queue_config(str(tmp_path))["lane_rows"]
+    cfg = {**fill.load_queue_config(str(tmp_path))["lane_rows"], "window_seconds": 3600}
     command, log = _counting_reader(tmp_path)
     environ = {cfg["command_env"]: command}
     cache = _queue_cache()
@@ -1005,7 +1006,7 @@ def test_a_closed_hour_is_read_once_and_the_next_plan_reads_only_the_open_hour(
 def test_the_hours_that_were_read_stay_stored_when_one_hour_is_refused(
     tmp_path: Path,
 ) -> None:
-    cfg = fill.load_queue_config(str(tmp_path))["lane_rows"]
+    cfg = {**fill.load_queue_config(str(tmp_path))["lane_rows"], "window_seconds": 3600}
     command, _ = _counting_reader(tmp_path, fail_hour="22")
     environ = {cfg["command_env"]: command}
     cache = _queue_cache()
@@ -1048,5 +1049,29 @@ def test_the_queue_plan_run_again_reads_fewer_windows_than_the_first(
     assert _run(["queue-plan", *root], store, environ) == 0
     warm = len(_calls(log))
     capsys.readouterr()
-    assert cold >= 3
-    assert warm <= 2 < cold
+    assert warm <= 3 < cold
+    assert cold >= 18
+
+
+def test_a_cold_plan_never_has_more_bus_reads_in_flight_than_the_contract_allows(
+    tmp_path: Path,
+) -> None:
+    cfg = fill.load_queue_config(str(tmp_path))["lane_rows"]
+    log = tmp_path / "flight.log"
+    reader = tmp_path / "flight.py"
+    reader.write_text(
+        "import json, sys, time\n"
+        "q = json.load(sys.stdin)\n"
+        f"open({str(log)!r}, 'a').write('+\\n')\n"
+        "time.sleep(0.4)\n"
+        f"open({str(log)!r}, 'a').write('-\\n')\n"
+        "print(json.dumps({'status': 'ok', 'truncated': False, 'rows': []}))\n"
+    )
+    until = T0 + timedelta(hours=3)
+    fill.lane_rows(cfg, T0, until, {cfg["command_env"]: f"{sys.executable} {reader}"})
+    flying = peak = 0
+    for mark in log.read_text().split():
+        flying += 1 if mark == "+" else -1
+        peak = max(peak, flying)
+    assert peak <= int(cfg["max_parallel_reads"])
+    assert len(log.read_text().split()) == 2 * 3 * 3600 // int(cfg["window_seconds"])
