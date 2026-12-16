@@ -10,6 +10,7 @@ the first two, none for the third, one answer row each.
 import asyncio
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any, cast
 
 import pytest
 
@@ -56,7 +57,7 @@ def terminal(lane: str, branch: str, body: str, cell: str) -> str:
 
 def run(rows: list[str], tmp_path: Path, opener: FakeOpener, existing: set[str]):
     appended: list[str] = []
-    handler = HandlerLanePrOpen(StubContainer(opener))  # type: ignore[arg-type]
+    handler = HandlerLanePrOpen(cast(Any, StubContainer(opener)))
     report = run_tick(
         rows=tuple(rows),
         pr_exists=lambda _repo, branch: branch in existing,
