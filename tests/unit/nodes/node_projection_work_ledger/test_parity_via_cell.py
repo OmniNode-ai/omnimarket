@@ -25,6 +25,7 @@ import pytest
 
 from omnimarket.nodes.node_projection_work_ledger.parity import compare, receipt_row
 from omnimarket.nodes.node_projection_work_ledger.parity_via import (
+    bus_via_counts,
     carries_bus_via,
     is_exempt_kind,
 )
@@ -66,7 +67,7 @@ def _receipt(file_rows: list[str]) -> str:
         since=SINCE,
         until=UNTIL,
         projection_raw_rows={_rid(r): r for r in file_rows},
-    )
+    ).model_copy(update=bus_via_counts(file_rows, SINCE, UNTIL))
     return receipt_row(report, DAY, NOW)
 
 

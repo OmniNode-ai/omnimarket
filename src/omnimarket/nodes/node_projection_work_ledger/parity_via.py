@@ -12,8 +12,11 @@ cells after the type are read: the words of the row are free text and never coun
 from __future__ import annotations
 
 import re
+from datetime import datetime
 
-__all__ = ["EXEMPT_KINDS", "carries_bus_via", "is_exempt_kind"]
+from omnimarket.handlers.work_ledger_fold import parse_stamp
+
+__all__ = ["EXEMPT_KINDS", "bus_via_counts", "carries_bus_via", "is_exempt_kind"]
 
 # The two row kinds that stay local until their own writer moves (OMN-20282) and carry no ``via=``.
 EXEMPT_KINDS = frozenset({"RULING", "OPERATOR-CONSENT"})
@@ -34,3 +37,21 @@ def carries_bus_via(raw: str) -> bool:
     """True when the last ``via=`` cell of the row (after the timestamp and type) names the bus."""
     vias = [m.group(1) for cell in _cells(raw)[2:] if (m := _VIA.match(cell))]
     return bool(vias) and vias[-1].split(":", 1)[0] == "bus"
+
+
+def bus_via_counts(
+    file_rows: list[str], since: datetime, until: datetime
+) -> dict[str, int]:
+    """The two report counts for the rows stamped inside the window ``since..until``."""
+    window = [
+        raw
+        for raw in file_rows
+        if since <= parse_stamp(raw.split(" | ", 1)[0]) <= until
+    ]
+    exempt = [raw for raw in window if is_exempt_kind(raw)]
+    return {
+        "rows_without_bus_via": sum(
+            not carries_bus_via(raw) for raw in window if raw not in exempt
+        ),
+        "exempt_rows_without_bus_via": sum(not carries_bus_via(raw) for raw in exempt),
+    }
