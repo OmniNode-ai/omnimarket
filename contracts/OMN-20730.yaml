@@ -3,7 +3,7 @@ schema_version: "1.0.0"
 ticket_id: "OMN-20730"
 title: "Red CI emits ci-run-failed and the lifecycle orchestrator triages it over the bus"
 summary: "node_pr_state_emit_effect emits onex.evt.omnimarket.ci-run-failed.v1 once per repo, PR, head and failing-check set for open, non-draft RED PRs. node_pr_lifecycle_triage_compute classifies the red with the landing controller rules. node_pr_lifecycle_orchestrator decides once per repo, head and check, claims one owner per cause, emits the decision on onex.evt.omnimarket.ci-red-triage-decided.v1 and a dry-run fix-only start while ci_red_triage.act is false. node_pr_lifecycle_state_reducer projects each decision into pr_lifecycle_ledger_entries."
-delivers: ["AC3"]
+delivers: ["AC3", "AC12"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -61,6 +61,13 @@ requirements:
       - id: "AC11"
         statement: |-
           AC11: node_pr_lifecycle_orchestrator answers an unowned dev-head red with exactly one onex.cmd.omnimarket.dev-cause-lane-requested.v1 request carrying cause <repo>:<check>, and a second identical event, a request it made inside the lease, a bus owner claim on the dev owner key or a live cause CLAIM on the work ledger yields none; an unread owner or act false withholds it; every red gets one onex.evt.omnimarket.dev-head-red-decided.v1 decision -- falsifier: uv run pytest tests/unit/nodes/node_pr_lifecycle_orchestrator/test_dev_head_red_dispatch_omn20730.py
+  - id: "req-dashboard-key-test-focus"
+    statement: |-
+      The dashboard key test does not depend on a runner starved past a fixed delay, so Tests (Split 13/20) stays green on a loaded runner.
+    acceptance:
+      - id: "AC12"
+        statement: |-
+          AC12: The fake dashboard command in tests/unit/nodes/node_onex_setup_effect/test_feedback_review_omn26620.py begins at once and ends only when released, so the dashboard key test looks away before the job ends, not after a fixed delay -- falsifier: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_feedback_review_omn26620.py::test_a_held_dashboard_start_waits_for_the_release
 evidence_requirements:
   - kind: "tests"
     description: "AC1: the detector emits ci-run-failed for open, non-draft RED PRs and drops the rest."
@@ -80,6 +87,9 @@ evidence_requirements:
   - kind: "tests"
     description: "AC10 and AC11: a red landing-branch head emits dev-head-red once, and the orchestrator asks for one cause lane unless the cause is owned."
     command: "uv run pytest tests/unit/nodes/node_pr_state_emit_effect/test_detect_dev_head_red_omn20730.py tests/unit/nodes/node_pr_lifecycle_orchestrator/test_dev_head_red_dispatch_omn20730.py -q -p no:randomly --no-cov"
+  - kind: "tests"
+    description: "AC12: the held fake dashboard command begins at once and ends only when released."
+    command: "uv run pytest tests/unit/nodes/node_onex_setup_effect/test_feedback_review_omn26620.py::test_a_held_dashboard_start_waits_for_the_release -q -p no:randomly --no-cov -n 0"
 emergency_bypass:
   enabled: false
   justification: ""
@@ -158,3 +168,17 @@ dod_evidence:
       - check_type: "command"
         check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-20730 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_pr_landing_decision_compute/test_landing_decision_bus_owner.py tests/unit/models/test_ci_red_bus_owner_of_row.py -q --no-cov"
         cwd: "."
+  - id: "dod-omn20730-dashboard-key-test-focus-race"
+    description: >-
+      Tests (Split 13/20) is red on omnimarket#7748 and omnimarket#7828 for one base cause: the dashboard key test looked away
+      (app_focus False) after a fixed 0.6 s job delay, so a starved runner notified while the app still had focus and wrote no
+      desktop notification. The test now holds the fake dashboard command until it has looked away. This check runs the case
+      that the held command begins at once and ends only when released; it fails at the merge base (the fake takes no hold)
+      and passes at the head. It binds AC12, and it is a hosted command check of one case inside the
+      verifier's 30 s per-check ceiling.
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_onex_setup_effect/test_feedback_review_omn26620.py::test_a_held_dashboard_start_waits_for_the_release -q -p no:randomly --no-cov -n 0"
+        cwd: "${OMNI_HOME}/omnimarket"
+    binds_ac: ["AC12"]

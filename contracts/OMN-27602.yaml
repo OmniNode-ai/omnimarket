@@ -34,6 +34,19 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/test_handler_di_gate_wiring_omn27602.py -q --no-cov"
         cwd: "."
+  - id: "dod-omn27602-baseline-names-existing-files"
+    description: >-
+      The baseline is shrink-only and keys files by path, so a node rename that leaves an entry behind makes the moved
+      file read as a new finding and fails the gate for every open change. The red-first test fails when an entry names
+      a file that does not exist. It is absent at the merge base (the selector matches no test and pytest exits 5) and
+      fails at the commit that adds only the test, while the stale baseline lines still name node_baseline_capture.
+    source: "manual"
+    execution_scope: "hosted_and_local"
+    binds_ac: ["AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/test_handler_di_gate_wiring_omn27602.py -k names_only_files_that_exist -q --no-cov -p no:randomly"
+        cwd: "."
   - id: "dod-omn27602-integration-proof"
     description: >-
       On a lab host, at the pushed sha, the handler dependency injection wiring tests run through the lab work unit
