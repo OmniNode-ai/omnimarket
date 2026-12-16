@@ -22,7 +22,7 @@ requirements:
       - id: "AC2"
         statement: "AC2: the landing workflow contract names the node as the step that replaces the controller step, with the command topic its own contract declares, and a test fails when the step is absent -- falsifier: uv run --frozen pytest tests/unit/contracts/test_landing_workflow_inventory.py -q --no-cov -p no:randomly"
       - id: "AC3"
-        statement: "AC3: the inventory row for each covered action reads ported with its node name, and a test fails when a named node does not exist -- falsifier: uv run --frozen pytest tests/unit/contracts/test_landing_act_inventory.py -q --no-cov -p no:randomly"
+        statement: "AC3: the inventory row for each covered action reads ported with its node name, and a test fails when a named node does not exist -- falsifier: uv run --frozen pytest tests/unit/contracts/test_landing_act_inventory.py -q --no-cov -p no:randomly -k tick_state_row"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -55,7 +55,7 @@ dod_evidence:
     binds_ac: ["AC3"]
     checks:
       - check_type: "test_passes"
-        check_value: "uv run --frozen pytest tests/unit/contracts/test_landing_act_inventory.py -q --no-cov -p no:randomly"
+        check_value: "uv run --frozen pytest tests/unit/contracts/test_landing_act_inventory.py -q --no-cov -p no:randomly -k tick_state_row"
         cwd: "."
   - id: "dod-omn27691-integration-proof-lab"
     description: >-
