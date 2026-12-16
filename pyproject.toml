@@ -1764,6 +1764,7 @@ node_workflow_baseline_compare_compute = "omnimarket.nodes.node_workflow_baselin
 node_workflow_comparison_compute = "omnimarket.nodes.node_workflow_comparison_compute"
 node_workflow_contract_catalog_effect = "omnimarket.nodes.node_workflow_contract_catalog_effect"
 node_workflow_gateway_effect = "omnimarket.nodes.node_workflow_gateway_effect"
+node_workflow_lane_orphan_claim_compute = "omnimarket.nodes.node_workflow_lane_orphan_claim_compute"
 node_workflow_routing_scan_compute = "omnimarket.nodes.node_workflow_routing_scan_compute"
 node_worktree_prune_temporal_effect = "omnimarket.nodes.node_worktree_prune_temporal_effect"
 node_worktree_prune_workflow_effect = "omnimarket.nodes.node_worktree_prune_workflow_effect"
