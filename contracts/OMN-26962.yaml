@@ -153,3 +153,12 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/unit/nodes/node_onex_setup_effect/test_feedback_review_omn26620.py -q --no-cov -p no:randomly -k a_key_handled_after_looking_away
     cwd: .
+- id: dod-omn26962-queue-brief-read-at
+  description: 'AC1: the lane queue refuses a brief with no Read at line at load (exit 65, naming the fix), stores the load time of a brief that has one, and the launch text ends with a queue-age line carrying the read time, the placed time and the minutes between.'
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_queue_read_at.py -q --no-cov -p no:randomly
+    cwd: .

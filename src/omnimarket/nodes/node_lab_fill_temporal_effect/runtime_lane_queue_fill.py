@@ -4,9 +4,10 @@
 
 queue-plan      lease this run's lines (the plan step); its answer is the launch step's stdin
 queue-place     place each leased line with the remote-lane runner and settle it (the launch step)
-queue-load      load queue lines from a file, or ``-`` for stdin; ``--held`` stores them without making them placeable. A line
-                the runner's brief check is sure to refuse is refused here, named with its fix in the answer; the other lines are stored,
-                then exit 65
+queue-load      load queue lines from a file, or ``-`` for stdin, each brief carrying a ``Read at: <ISO UTC>`` line, and store
+                the load time; ``--held`` stores them without making them placeable. A line the runner's brief check is sure
+                to refuse, or one with no Read at line, is refused here, named with its fix in the answer; the other lines are
+                stored, then exit 65
 queue-activate  make held lines placeable (``--lane`` names them, a refused line too once its cause is fixed; none is all held)
 queue-settings  store the operator's placement settings (JSON, from a file or ``-``); placing refuses without them
 queue-read      print the count per state and, with ``--reasons``, the reason of every line that is waiting or refused
@@ -93,6 +94,8 @@ EXIT_INPUT_UNAVAILABLE = 69
 EXIT_LINE_REFUSED = 65
 #: The settings row's key; a lane name starts with a letter or digit, so no line can take it.
 SETTINGS_KEY = "@placement-settings"
+#: Key prefix of the time a line was loaded; no lane name starts with ``@``.
+LOADED_AT_PREFIX = "@loaded-at/"
 
 
 class LoadRefusedError(Exception):
@@ -386,7 +389,7 @@ def runner_placer(
     def place(line: ModelLaneQueueLine) -> tuple[int, str] | None:
         task = task_dir / f"task-{line.lane}.txt"
         answer = task_dir / f"place-{line.lane}.out"
-        task.write_text(task_text(line), encoding="utf-8")
+        task.write_text(task_text(line, datetime.now(UTC)), encoding="utf-8")
         argv = place_argv(
             [str(part) for part in config["launch_prefix"]],
             str(config["runner_python"]),
@@ -489,13 +492,16 @@ def _answer(
             sys.stderr.write(f"lane-queue SHORTFALL {launched.shortfall}\n")
         return launched.model_dump_json()
     if args.verb == "queue-load":
-        lines, refused = split_lines(_file_text(args.file))
+        lines, refused = split_lines(_file_text(args.file), require_read_at=True)
         added = queue.enqueue_documents(lines, held=args.held)
+        loaded = _stamp(now())
+        for lane in lines:
+            queue.put_document(LOADED_AT_PREFIX + lane, loaded)
         stored = sum(queue.document(lane) is not None for lane in lines)
         append = refusal_appender(config, env, now)
         for each in refused:
             append(each.lane, each.ticket, each.reason)
-        loaded = json.dumps(
+        loaded_answer = json.dumps(
             {
                 "read": len(lines),
                 "added": added,
@@ -504,8 +510,8 @@ def _answer(
             }
         )
         if refused:
-            raise LoadRefusedError(loaded, refused)
-        return loaded
+            raise LoadRefusedError(loaded_answer, refused)
+        return loaded_answer
     if args.verb == "queue-activate":
         return json.dumps({"activated": queue.activate(args.lane or None)})
     if args.verb == "queue-settings":
