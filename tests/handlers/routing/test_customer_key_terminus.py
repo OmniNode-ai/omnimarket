@@ -15,11 +15,14 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import sqlite3
+import subprocess
+import sys
 from collections.abc import Iterator
-from contextlib import closing
+from contextlib import closing, contextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, override
 from uuid import uuid4
 
 import pytest
@@ -29,10 +32,15 @@ from omnibase_infra.errors import ProtocolConfigurationError
 
 from omnimarket.cli.cli_secret import models_group
 from omnimarket.enums.enum_delegation_failure_class import EnumDelegationFailureClass
+from omnimarket.handlers.onex_launcher import onex_argv
 from omnimarket.handlers.routing import delegation_backend_resolution as resolution_mod
 from omnimarket.handlers.routing.customer_key_terminus import (
     CUSTOMER_PROVIDER_KEY_ABSENT_ONEX_CODE,
     CustomerKeyRefusedError,
+)
+from omnimarket.inference.task_class_authority import load_task_class_authority
+from omnimarket.nodes.node_delegate_skill_orchestrator.ports import (
+    port_local_delegation_dispatch as dispatch,
 )
 from omnimarket.nodes.node_delegate_skill_orchestrator.ports.port_local_delegation_dispatch import (
     LocalDelegationDispatchPort,
@@ -46,6 +54,8 @@ from omnimarket.nodes.node_llm_delegation_call_effect import (
 )
 from tests.unit.cli.test_model_setup_local_url_omn21162 import (
     _Delegations,
+    _OpenAICompatible,
+    _serve,
     delegations,
     server,
     state,
@@ -154,7 +164,10 @@ def _add_local(server_url: str) -> None:
 
 
 def _delegate(
-    tmp_path: Path, effect: _RecordingEffect, task_type: str
+    tmp_path: Path,
+    effect: _RecordingEffect,
+    task_type: str,
+    prompt: str = "Reply with exactly one word: hello",
 ) -> dict[str, Any]:
     port = LocalDelegationDispatchPort(
         effect_handler=effect,
@@ -165,7 +178,7 @@ def _delegate(
     # tenant is the customer, exactly as ``onex delegate`` runs it.
     return asyncio.run(
         port.dispatch(
-            prompt="Reply with exactly one word: hello",
+            prompt=prompt,
             task_type=task_type,
             correlation_id=uuid4(),
             max_tokens=256,
@@ -179,6 +192,154 @@ def _delegate(
             tenant_id=None,
         )
     )
+
+
+@pytest.mark.timeout(300)
+def test_unpinned_cli_preserves_the_declared_route(tmp_path: Path) -> None:
+    """AC1: a tested local endpoint answers, then fails without losing attribution."""
+    calls: list[str] = []
+    unavailable = False
+
+    class LocalModel(_OpenAICompatible):
+        @override
+        def do_POST(self) -> None:
+            if self.path != "/v1/chat/completions":
+                self.send_error(404)
+                return
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            calls.append(body["model"])
+            if unavailable:
+                self.send_error(503)
+                return
+            self._json(
+                {
+                    "id": "chatcmpl-local",
+                    "object": "chat.completion",
+                    "created": 1,
+                    "model": _MODEL,
+                    "choices": [
+                        {
+                            "index": 0,
+                            "message": {"role": "assistant", "content": "hello"},
+                            "finish_reason": "stop",
+                        }
+                    ],
+                    "usage": {
+                        "prompt_tokens": 7,
+                        "completion_tokens": 1,
+                        "total_tokens": 8,
+                    },
+                }
+            )
+
+    state = tmp_path / "state"
+
+    def cli(*args: str, expected: int = 0) -> str:
+        calls.clear()
+        result = subprocess.run(
+            [*onex_argv(), *args],
+            cwd=tmp_path,
+            capture_output=True,
+            text=True,
+            env={
+                "HOME": str(tmp_path),
+                "ONEX_STATE_DIR": str(state),
+                "TMPDIR": str(tmp_path),
+                "PATH": str(Path(sys.executable).parent) + os.pathsep + os.defpath,
+                "PYTHONDONTWRITEBYTECODE": "1",
+            },
+            check=False,
+            timeout=120,
+        )
+        assert result.returncode == expected, result.stderr
+        assert set(calls) == {_MODEL}
+        assert (
+            CUSTOMER_PROVIDER_KEY_ABSENT_ONEX_CODE not in result.stdout + result.stderr
+        )
+        if expected == 0:
+            assert "UNATTRIBUTED" not in result.stdout + result.stderr
+        return result.stdout
+
+    with contextmanager(_serve)(LocalModel) as url:
+        cli("models", "add", "local", "--url", url + "/v1", "--model", _MODEL)
+        cli("models", "test", "local")
+        args = ("delegate", "--json", "Reply with exactly one word: hello")
+        success = json.loads(cli(*args))
+        assert success["status"] == "success"
+        receipt = json.loads(
+            (state / "runs" / success["run_id"] / "receipt.json").read_text()
+        )
+        assert receipt["requested_backend_id"] is None
+        assert receipt["backend_id"] == "local-url"
+        assert receipt["model"] == _MODEL
+        assert receipt["status"] == "success"
+        assert {
+            (a["backend_id"], a["model_id"], a["http_status"])
+            for a in success["result"]["attempts"]
+        } == {("local-url", _MODEL, 200)}
+
+        unavailable = True
+        failure = json.loads(cli(*args, expected=1))
+        assert failure["status"] == "failed"
+        # On failure the CLI wraps the terminal. The receipt retains the attempts.
+        failed = json.loads(
+            (state / "runs" / failure["run_id"] / "receipt.json").read_text()
+        )
+        assert failed["requested_backend_id"] is None
+        assert {
+            (a["backend_id"], a["model_id"], a["failure_class"])
+            for a in failed["attempts"]
+        } == {("local-url", _MODEL, "model_unavailable")}
+        assert "503" in failed["attempts"][-1]["error_message"]
+
+
+@pytest.mark.parametrize(
+    ("expected", "prompt", "answer"),
+    [
+        (
+            "document",
+            "Explain how a queue works.",
+            "A queue stores items in arrival order. The first item added is the first one removed.",
+        ),
+        (
+            "code_generation",
+            "Implement a Python function hello that returns 'hello'.",
+            _ANSWERS["code_generation"],
+        ),
+        (
+            "test",
+            "Write a pytest unit test named test_sum that checks sum([1, 2]) == 3.",
+            "```python\ndef test_sum():\n    assert sum([1, 2]) == 3\n```",
+        ),
+        (
+            "planning",
+            "Plan the move to a larger office next year. Include the order of the major milestones and the people responsible for each one. Allow time for deciding on the rooms and the furniture and for moving the team without disrupting normal working hours.",
+            "1. First the team chooses the rooms and furniture before the move.\n2. After the furniture arrives, the office manager schedules the move outside working hours.",
+        ),
+    ],
+    ids=_AUTO_CLASSED,
+)
+def test_auto_classed_local_model(
+    expected: str,
+    prompt: str,
+    answer: str,
+    server: str,
+    delegations: _Delegations,
+    no_key_machine: Path,
+    tmp_path: Path,
+) -> None:
+    """AC2: exercise the prompt selector as well as the explicit classes."""
+    task = (
+        load_task_class_authority().resolve_task_type(prompt, explicit=None).task_type
+    )
+    assert task == expected
+    delegations.answer_model = _MODEL
+    _add_local(server)
+    effect = _RecordingEffect("### ANSWER\n" + answer.removeprefix("### ANSWER\n"))
+    result = _delegate(tmp_path, effect, task, prompt)
+    assert result["status"] == "completed", result.get("quality_gates_failed")
+    assert {a["backend_id"] for a in result["attempts"]} == {"local-url"}
+    assert {(c.model_id, c.secret_ref) for c in effect.calls} == {(_MODEL, None)}
 
 
 @pytest.mark.parametrize("task_type", _AUTO_CLASSED)
@@ -211,10 +372,14 @@ def test_a_local_model_declared_by_add_local_is_the_customers_own(
 
 
 @pytest.mark.parametrize("task_type", _AUTO_CLASSED)
+@pytest.mark.timeout(60)
+@pytest.mark.parametrize("guard_only", [False, True], ids=["normal", "guard_only"])
 @pytest.mark.parametrize("transport", [True, False], ids=["http_503", "gate_reject"])
 def test_walk_2026_11_02_a_declared_local_model_that_fails_is_not_a_missing_key(
     task_type: str,
     transport: bool,
+    guard_only: bool,
+    monkeypatch: pytest.MonkeyPatch,
     server: str,
     delegations: _Delegations,
     no_key_machine: Path,
@@ -234,6 +399,18 @@ def test_walk_2026_11_02_a_declared_local_model_that_fails_is_not_a_missing_key(
     assert recorded["setup_choice"] == "Local URL"
     delegations.answer_model = _MODEL
     _add_local(server)
+    # Normally selection replaces the ladder entry before the fallback guard runs.
+    verdicts: list[bool] = []
+    if guard_only:
+        monkeypatch.setattr(dispatch, "selected_model_routes", lambda *_a, **_kw: ())
+        guard = dispatch.customer_may_run_backend
+
+        def record_guard(**kwargs: Any) -> bool:
+            allowed = guard(**kwargs)
+            verdicts.append(allowed)
+            return allowed
+
+        monkeypatch.setattr(dispatch, "customer_may_run_backend", record_guard)
     effect = _FailingEffect(transport=transport)
 
     try:
@@ -245,6 +422,9 @@ def test_walk_2026_11_02_a_declared_local_model_that_fails_is_not_a_missing_key(
             f"{recorded['surface']}: {recorded['refusal']})"
         )
 
+    if guard_only:
+        assert verdicts
+        assert not any(verdicts)
     assert result["status"] == "failed"
     attempts = result["attempts"]
     assert isinstance(attempts, list)
@@ -283,6 +463,10 @@ def test_nothing_declared_and_no_key_is_still_refused(
         ).fetchall()
     assert rows == [(0, message)]
     assert message.startswith(f"[{CUSTOMER_PROVIDER_KEY_ABSENT_ONEX_CODE}]")
+    assert exc.value.error_code == CUSTOMER_PROVIDER_KEY_ABSENT_ONEX_CODE
+    assert (
+        exc.value.model_dump()["error_code"] == CUSTOMER_PROVIDER_KEY_ABSENT_ONEX_CODE
+    )
 
 
 def test_nothing_declared_no_platform_owned_rung_is_offered_to_a_customer() -> None:
