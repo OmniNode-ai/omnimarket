@@ -283,3 +283,124 @@ def test_no_saved_key_and_one_of_our_gateways_by_base_url_is_the_same_plain_sent
         "and paste one from your OmniNode dashboard."
     )
     assert "ONEX_CORE" not in said
+
+
+# --- re-review of 77c566ef (rr77-2, rr77-3): equivalent spellings and the receipt 401 ---
+
+_OTHER_GATEWAY_SPELLINGS = [
+    ("https://STAGING.API.omninode.ai", "STAGING"),
+    ("https://staging.api.omninode.ai:443", "STAGING"),
+    ("https://staging.api.omninode.ai:443/", "STAGING"),
+    ("HTTPS://Api.OmniNode.AI", "OmniNode"),
+    ("https://api.omninode.ai:443", "OmniNode"),
+    ("https://api.omninode.ai/", "OmniNode"),
+]
+
+
+@pytest.mark.parametrize(("target", "name"), _OTHER_GATEWAY_SPELLINGS)
+@pytest.mark.parametrize("how", ["env", "flag"])
+def test_a_saved_dev_key_is_never_sent_to_another_gateway_however_it_is_spelled(
+    target: str,
+    name: str,
+    how: str,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """Upper-case hosts, an explicit :443 or a trailing slash name the same gateway:
+    the saved DEV key must be refused for each, by the variable and by the flag."""
+    _save_key(tmp_path, "https://dev.api.omninode.ai")
+    args = ["delegate", "hi", "--task-type", "summarization"]
+    if how == "env":
+        monkeypatch.setenv("ONEX_API_BASE_URL", target)
+    else:
+        args += ["--base-url", target]
+    sent: list[dict[str, Any]] = []
+
+    def factory(**kwargs: Any) -> Any:
+        sent.append(kwargs)
+        raise AssertionError("a client was built: the key would have been sent")
+
+    result = CliRunner().invoke(cloud_group, args, obj={"transport_factory": factory})
+    assert result.exit_code != 0
+    assert sent == []
+    said = result.output.strip().removeprefix("Error: ")
+    flag = "" if name == "OmniNode" else f" --{name.lower()}"
+    assert said == (
+        f"Your saved cloud key is for DEV, not {name}: run onex{flag} cloud login "
+        f"--api-key-stdin and paste a key for {name}."
+    )
+
+
+@pytest.mark.parametrize(
+    "spelling",
+    [
+        "https://DEV.api.omninode.ai",
+        "https://dev.api.omninode.ai:443",
+        "https://dev.api.omninode.ai/",
+    ],
+)
+def test_the_saved_key_still_goes_to_its_own_gateway_in_another_spelling(
+    spelling: str, tmp_path: Path
+) -> None:
+    """Control: the same gateway written another way is not another environment."""
+    _save_key(tmp_path, "https://dev.api.omninode.ai")
+    url, key = cli_cloud._resolve_credential(
+        onex_home=None, base_url=spelling, api_key_file=None
+    )
+    assert url == spelling
+    assert getattr(key, "get_secret_value", lambda: key)() == _KEY
+
+
+@pytest.mark.parametrize(
+    ("env", "where", "flag"), [("dev", "DEV", " --dev"), (None, "OmniNode", "")]
+)
+def test_a_receipt_the_gateway_refuses_is_one_plain_sentence(
+    env: str | None,
+    where: str,
+    flag: str,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """``onex cloud receipt`` with a key the gateway refuses says the same sentence as
+    delegate: no error code, no gateway address, no gateway text."""
+    from omnibase_core.enums.enum_core_error_code import EnumCoreErrorCode
+    from omnibase_core.errors.model_onex_error import ModelOnexError
+
+    if env:
+        monkeypatch.setenv("ONEX_ENV", env)
+    gateway = "https://dev.api.omninode.ai" if env else "https://api.omninode.ai"
+    _save_key(tmp_path, gateway)
+    monkeypatch.setattr(cli_cloud, "_signed_in", lambda *_a, **_k: True)
+
+    class _Refusing:
+        def __enter__(self) -> _Refusing:
+            return self
+
+        def __exit__(self, *_exc: object) -> None:
+            return None
+
+        def receipt(self, *_a: Any, **_k: Any) -> Any:
+            raise ModelOnexError(
+                "[ONEX_CORE_163_AUTHENTICATION_ERROR] the gateway rejected the API "
+                f"key (401) at {gateway} unverified-api-key",
+                error_code=EnumCoreErrorCode.AUTHENTICATION_ERROR,
+            )
+
+    result = CliRunner().invoke(
+        cloud_group,
+        [
+            "receipt",
+            "123e4567-e89b-12d3-a456-426614174000",
+            "--output-dir",
+            str(tmp_path / "runs"),
+        ],
+        obj={"transport_factory": lambda **_k: _Refusing()},
+    )
+    assert result.exit_code != 0
+    said = result.output.strip().removeprefix("Error: ")
+    assert said == (
+        f"{where} did not accept your cloud key: run onex{flag} cloud login "
+        "--api-key-stdin and paste a new one from your OmniNode dashboard."
+    )
+    for raw in ("ONEX_CORE", "omninode.ai", "unverified", "401", _KEY):
+        assert raw not in said

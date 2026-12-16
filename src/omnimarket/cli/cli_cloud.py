@@ -88,6 +88,7 @@ import sys
 import uuid
 from pathlib import Path
 from typing import Any, Final
+from urllib.parse import urlsplit
 
 import click
 from omnibase_core.enums.enum_core_error_code import EnumCoreErrorCode
@@ -346,6 +347,23 @@ def _read_key_file(path: Path) -> str:
     return key
 
 
+def _same_gateway(url: str) -> str:
+    """One spelling per gateway, for comparing them (never for sending).
+
+    OMN-27629 (re-review of 77c566ef): ``https://API.omninode.ai``,
+    ``https://api.omninode.ai:443`` and ``https://api.omninode.ai/`` are one gateway,
+    so a saved key must be judged against all of them alike. Scheme and host are
+    case-insensitive and the scheme's default port adds nothing.
+    """
+    parts = urlsplit(url.strip())
+    scheme = parts.scheme.lower()
+    host = (parts.hostname or "").lower()
+    port = parts.port
+    default = {"https": 443, "http": 80}.get(scheme)
+    netloc = host if port is None or port == default else f"{host}:{port}"
+    return f"{scheme}://{netloc}{parts.path.rstrip('/')}"
+
+
 def _run_environment(
     onex_home: Path | None,
 ) -> tuple[ModelSignInEnvironment | None, frozenset[str]]:
@@ -360,7 +378,7 @@ def _run_environment(
         saved = StoreSignInSession(onex_home=_onex_root(onex_home)).chosen_environment()
     except Exception:  # an unreadable file or config: no environment, old behaviour
         return None, frozenset()
-    gateways = frozenset(e.gateway.rstrip("/") for e in environments.values())
+    gateways = frozenset(_same_gateway(e.gateway) for e in environments.values())
     return environments.get(chosen_environment_name(saved, default)), gateways
 
 
@@ -404,7 +422,7 @@ def _named_by_gateway(gateway: str) -> ModelSignInEnvironment | None:
     except Exception:  # an unreadable file names no environment
         return None
     for environment in environments.values():
-        if environment.gateway.rstrip("/") == gateway.rstrip("/"):
+        if _same_gateway(environment.gateway) == _same_gateway(gateway):
             return environment
     return None
 
@@ -477,8 +495,8 @@ def _resolve_credential(
             f"API key this command presents. {_CLOUD_LOGIN_REMEDIATION}"
         )
 
-    stored = credential.base_url.rstrip("/")
-    target = base_url.rstrip("/") if base_url else None
+    stored = _same_gateway(credential.base_url)
+    target = _same_gateway(base_url) if base_url else None
     if target is not None and target != stored and target in gateways:
         # OMN-27629 (build review 3): a base URL from --base-url or ONEX_API_BASE_URL
         # may point a self-hosted key anywhere, but never at one of our environments
@@ -490,7 +508,7 @@ def _resolve_credential(
         base_url is None
         and environment is not None
         and stored in gateways
-        and stored != environment.gateway.rstrip("/")
+        and stored != _same_gateway(environment.gateway)
     ):
         # OMN-27629: the saved key belongs to another of our environments; sending
         # it here would ask the wrong gateway.
@@ -498,7 +516,7 @@ def _resolve_credential(
     if (
         base_url is None
         and environment is not None
-        and stored == environment.gateway.rstrip("/")
+        and stored == _same_gateway(environment.gateway)
         and not _signed_in(onex_home, environment)
     ):
         # E17 (YES OMN27629-CLOUD-SIGNIN-EDGES): the saved OmniNode key goes to its
@@ -1143,7 +1161,8 @@ def cloud_receipt(
         with transport_factory(base_url=resolved_base_url, api_key=api_key) as client:
             receipt = client.receipt(canonical_workflow_id, runner_identity=identity)
     except ModelOnexError as exc:
-        raise _fail(str(exc)) from exc
+        # OMN-27629 (re-review of 77c566ef): the same plain sentence as delegate.
+        raise _fail(_refusal_line(exc, onex_home)) from exc
 
     _assert_receipt_is_for(receipt, requested=workflow_id)
 
