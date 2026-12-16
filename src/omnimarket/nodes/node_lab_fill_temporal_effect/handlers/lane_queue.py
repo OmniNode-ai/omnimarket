@@ -236,8 +236,8 @@ def _cells_named(raw: str) -> tuple[str, str]:
 
 
 def split_lines(text: str) -> tuple[dict[str, str], tuple[ModelLineRefusal, ...]]:
-    """The queue file's lines by lane name, and each refused line: one that is not a lane, one the runner's brief check is
-    sure to refuse (``queue_intake``), or a name used for two lines. A refused line never stops the others."""
+    """The queue file's lines by lane name, and each refused line: one that is not a lane, one that the runner's brief check
+    will certainly refuse (``queue_intake``), or a name used for two lines. A refused line never stops the others."""
     out: dict[str, str] = {}
     refused: list[ModelLineRefusal] = []
     for raw in text.splitlines():
