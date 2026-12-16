@@ -81,3 +81,12 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_host_reading_effect/test_durability_read_binary_omn23588.py tests/nodes/node_reading_writer_effect/test_unowned_reading_escalation_omn23588.py -q --no-cov -p no:randomly
     cwd: .
+- id: dod-omn23588-escalation-at-start-tests
+  description: The unowned-reading MSG is appended at the start of the run from the rows already on the ledger, carries the id= cell the ledger judge requires, and a refused append is named on the result; partial windows of 10, 15, 2 and 18 pieces give one MSG for the piece red on one reason in three non-consecutive windows and none for the piece with differing reasons. The new tests fail at the base (no MSG, no id= cell, no escalation field). Hosted-runnable precondition of AC4.
+  source: manual
+  binds_ac:
+  - AC4
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_reading_writer_effect/test_escalation_at_start_omn23588.py tests/nodes/node_reading_writer_effect/test_unowned_reading_escalation_omn23588.py -q --no-cov -p no:randomly
+    cwd: .
