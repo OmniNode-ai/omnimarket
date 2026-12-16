@@ -54,7 +54,7 @@ handler_routing:
         module: omnimarket.nodes.node_merged_change_runner_read_workflow.handlers.handler_runner_read_ready_edge
     - operation: derive_line
       handler:
-        name: derive_line
+        name: HandlerDerivedLine
         module: omnimarket.nodes.node_merged_change_runner_read_workflow.handlers.handler_derived_line
 event_bus:
   subscribe_topics: []

@@ -104,6 +104,20 @@ def derive_line(
     return ModelDerivedLine(source=SOURCE_DERIVED, kind=kind, nodes=nodes, **base)
 
 
+class HandlerDerivedLine:
+    """Contract binding for the derived line read.
+
+    The derived line runs inside the runner-read runtime, which calls ``derive_line`` with the
+    registry clone's contracts. A runtime dispatch carries none of them, so it is refused loudly.
+    """
+
+    def handle(self, request: ModelChangedPaths) -> ModelDerivedLine:
+        raise RuntimeError(
+            "The derived line is read inside the runner-read runtime; "
+            "it has no runtime-dispatched form"
+        )
+
+
 def derived_outcome(
     line: ModelDerivedLine, *, read_at: datetime
 ) -> ModelRunnerLineOutcome:
