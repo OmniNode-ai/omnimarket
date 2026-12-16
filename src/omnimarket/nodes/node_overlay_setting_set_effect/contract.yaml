@@ -270,6 +270,14 @@ settable_settings:
     path: hosts
     document_model: "omnimarket.nodes.node_host_retention_effect.models.model_host_retention:ModelHostRetentionOverlay"
     first_document: {}
+  # OMN-19998: the lab hosts that take the systemd-resolved fallback DNS drop-in (the net unit installer's ``resolved-dropin`` kind)
+  # and the resolvers each lists. A host named here is declared state; a host not named takes none. The row holds no secret.
+  - overlay_id: node_host_installer_net_units
+    loader_asserted: false
+    key: lab_fallback_dns_hosts
+    path: lab_fallback_dns_hosts
+    document_model: "omnimarket.nodes.node_host_installer_net_units.models.model_lab_fallback_dns:ModelLabFallbackDnsOverlay"
+    first_document: {}
   # OMN-26484: the age past which a held dev deploy command raises its alarm. The dev roll window gate reads its policy from this
   # overlay on every tick, so a value set here moves the alarm on the next tick; an unset value (null) switches the alarm off.
   - overlay_id: node_dev_roll_window_gate_effect
