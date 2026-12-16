@@ -14,11 +14,13 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import logging
 import os
+import random
 import signal
 import tempfile
 import time
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
@@ -26,6 +28,12 @@ from omnimarket.inference.secret_store_resolver import resolve_api_key_async
 from omnimarket.models.delegation.wire.model_bifrost_delegation_config import (
     EnumDelegationHarness,
     ModelDelegationBackendConfig,
+)
+from omnimarket.models.secret_store.model_secret_resolution_error import (
+    SecretStoreRefusedError,
+)
+from omnimarket.nodes.node_claude_token_pool_effect.handlers.adapter_pool_token_reader import (
+    PoolTokenStoreReader,
 )
 from omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_codex_harness_attempt import (
     HandlerCodexHarnessAttempt,
@@ -50,7 +58,11 @@ from omnimarket.protocols.protocol_process_environment import (
     ProtocolProcessEnvironment,
 )
 
+_LOG = logging.getLogger(__name__)
+
 _CREDENTIAL_SUFFIXES = ("_KEY", "_TOKEN", "_PASSWORD")
+# OMN-27099: the child variable a pool login's token is read into, for that one launch; never written to disk.
+_POOL_TOKEN_ENV = "CLAUDE_CODE_OAUTH_TOKEN"
 # The settings store overlay that holds each Claude tier's credential order and effort (OMN-26219). No mode and no
 # effort is chosen in code: a tier with no row is refused by the row's name.
 _TIER_SETTINGS_DOCUMENT = "claude_harness_tiers"
@@ -159,7 +171,13 @@ class HandlerHarnessProcessRunner:
         codex: HandlerCodexHarnessAttempt | None = None,
         settings: ProtocolOverlayDocument | None = None,
         local_rung: ProtocolLocalRungDispatch | None = None,
+        pool: PoolTokenStoreReader | None = None,
+        pool_start: Callable[[int], int] | None = None,
     ) -> None:
+        # OMN-27099: the secret store's pool of Claude Code logins, read by label at run time, and the draw of the
+        # login a call starts at (a random one by default, so calls spread across the pool).
+        self._pool = pool
+        self._pool_start = pool_start or random.randrange
         self._local_rung = local_rung
         self._settings = settings
         self._environment = environment
@@ -305,6 +323,13 @@ class HandlerHarnessProcessRunner:
                 argv += ["--effort", str(row["effort"])]
         reasons: list[str] = []
         for mode in modes:
+            if mode == "pool":
+                pooled = await self._run_pool(
+                    harness, argv, prompt, timeout_seconds, reasons
+                )
+                if pooled is not None:
+                    return pooled
+                continue
             try:
                 env, reason = await self._claude_environment(harness, mode)
             except (OSError, ValueError):
@@ -322,6 +347,53 @@ class HandlerHarnessProcessRunner:
             exit_cause="not_logged_in",
             detail="no usable Claude credential: " + "; ".join(reasons),
         )
+
+    async def _run_pool(
+        self,
+        harness: EnumDelegationHarness,
+        argv: list[str],
+        prompt: str,
+        timeout_seconds: float,
+        reasons: list[str],
+    ) -> ModelHarnessRunReceipt | None:
+        """One launch per pool login, in turn from a drawn one, until a login is not refused (OMN-27099).
+
+        Each token is read from the secret store by its label at run time into the child's environment alone. A login
+        refused for its usage limit (or absent) moves to the next; ``None``, with a reason per login, when none answers.
+        """
+        pool = self._pool or PoolTokenStoreReader()
+        if not pool.declared():
+            reasons.append("pool: this machine declares no secret store")
+            return None
+        try:
+            labels = await pool.labels()
+        except (OSError, ValueError, SecretStoreRefusedError):
+            reasons.append("pool: the store's logins could not be listed")
+            return None
+        if not labels:
+            reasons.append("pool: the store holds no login")
+            return None
+        start = self._pool_start(len(labels))
+        for label in labels[start:] + labels[:start]:
+            env, reason = await self._claude_environment(harness, "subscription")
+            if env is None:
+                reasons.append(f"pool: {reason}")
+                return None
+            try:
+                token = await pool.get(label)
+            except (OSError, ValueError, SecretStoreRefusedError):
+                reasons.append(f"pool {label}: the token could not be read")
+                continue
+            if not token:
+                reasons.append(f"pool {label}: the store holds no token")
+                continue
+            env[_POOL_TOKEN_ENV] = token
+            receipt = await self._launch_claude(env, argv, prompt, timeout_seconds)
+            if receipt.exit_cause != "not_logged_in":
+                _LOG.info("claude harness: pool login %s ran the call", label)
+                return receipt
+            reasons.append(f"pool {label}: {receipt.detail or 'login unusable'}")
+        return None
 
     async def _launch_claude(
         self,
