@@ -2,7 +2,7 @@
 schema_version: "1.0.0"
 ticket_id: "OMN-21819"
 title: "The tenant-credentials writer uses registry UUIDs without breaking existing named rows"
-summary: "Stage 1 of the delivery order: the four credential reads accept both a tenant name and its registry UUID before the writer switches to UUID stamping. A shared read-side helper returns the counterpart form from one unique, validated tenant_registry_mirror row; a missing, ambiguous, malformed or disagreeing mirror leaves each reader on its existing exact-string read. Routing credential choice and the key pool (tenant_key_selection.py), the review gateway's query and its tenant filter, and the revocation route lookup read both forms. The writer stage, the replay and the lab exposure readback are later stages."
+summary: "Stage 1 of the delivery order: the four credential reads accept both a tenant name and its registry UUID before the writer switches to UUID stamping. A shared read-side helper returns the counterpart form from one unique, validated tenant_registry_mirror row; a missing, ambiguous, malformed or disagreeing mirror leaves each reader on its existing exact-string read. Routing credential choice and the key pool (tenant_key_selection.py), the review gateway's query and its tenant filter, and the revocation route lookup read both forms. Stage 2 extends overlay lookup, revocation and last-used updates to named rows for UUID callers."
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -13,6 +13,11 @@ requirements:
     acceptance:
       - id: "AC1"
         statement: "AC1: Before UUID stamping is enabled, routing credential-choice, key-pool, review-gateway and revocation reads accept both a tenant name and its registry UUID without changing the established tenant, expiry or revocation decisions -- falsifier: uv run pytest on dual-form reader cases with active, expired, revoked and other-tenant rows finds a missing eligible row, an admitted ineligible row or a cross-tenant result in any of the four reads."
+  - id: "req-omn21819-named-rows"
+    statement: "Keep named tenant routes and credential activity working with registry UUIDs."
+    acceptance:
+      - id: "AC2"
+        statement: "AC2: With a unique mirror pair, routing returns the requested identity and prefers exact tasks over wildcards, revocation clears both forms and last-used updates reach named rows. Without a unique pair only exact identities match -- falsifier: a rejected route, stale overlay, missed timestamp or unrelated tenant change in the named-row tests."
 evidence_requirements:
   - kind: "tests"
     description: "The dual-form credential reader tests pass."
@@ -37,6 +42,14 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/test_omn21819_dual_form_credential_readers.py -q --no-cov"
+        cwd: "${OMNI_HOME}/omnimarket"
+  - id: "dod-omn21819-named-rows"
+    description: "Exercise the routing reducer, overlay revocation and credential last-used updates across tenant names and registry UUIDs."
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/test_omn21819_writer_named_rows.py -q --no-cov"
         cwd: "${OMNI_HOME}/omnimarket"
   - id: "dod-omn21819-deploy-probe"
     description: "Deploy smoke on the runtime after the deploy agent rolls this change: import the tenant-form helper from the running container, assert it returns a tenant's name and registry UUID from one agreeing mirror row and the name alone when the mirror is empty, and assert the review gateway's host-key filter accepts the tenant forms. The command exits nonzero on an image without this change, including the merge-base image. It reads deployed code, not this contract or a receipt. Hosted CI has no runtime; the local Done gate must execute this unbound deployment check."
