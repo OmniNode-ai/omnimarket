@@ -1,0 +1,88 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+#
+# ONEX Node Contract
+# Node: NodeHeavyWorkGuardCompute (OMN-22598)
+#
+# Decides, for one PreToolUse Bash payload, whether the command is heavy work that this host
+# refuses above its load bar, and prints the lab command for the directory the command runs in
+# (the last `cd <path>` before the heavy segment, else the payload's cwd). Called in process by
+# the installed hook wrapper, so the contract declares no topic:
+#
+#   handle(ModelHeavyWorkGuardRequest) -> ModelHeavyWorkGuardAnswer
+#
+# The node reads no process environment, load or CPU count: the caller passes them in.
+name: "node_heavy_work_guard_compute"
+contract_name: "node_heavy_work_guard_compute"
+node_name: "node_heavy_work_guard_compute"
+lifecycle: experimental
+node_type: "COMPUTE_GENERIC"
+contract_version:
+  major: 0
+  minor: 1
+  patch: 0
+node_version:
+  major: 0
+  minor: 1
+  patch: 0
+description: >
+  Refuses a heavy Bash command (a pytest run over a directory, several files, -n or -m; an all-files
+  pre-commit run; a directory mypy check; a build; a Codex exec) when the host's load per core is over
+  the bar. A single pytest file with a redirect or -n 0 is not heavy. The refusal names the installed
+  onex_lab_run.py shim with --repo, --sha and the push hint read from the directory the command runs in.
+input_model:
+  name: "ModelHeavyWorkGuardRequest"
+  module: "omnimarket.nodes.node_heavy_work_guard_compute.models.model_heavy_work_guard"
+  description: "The hook payload text, the caller's environment mapping, one-minute load, CPU count and the installed-plugin registry text."
+output_model:
+  name: "ModelHeavyWorkGuardAnswer"
+  module: "omnimarket.nodes.node_heavy_work_guard_compute.models.model_heavy_work_guard"
+  description: "Exit code (0 allow, 2 refuse) and the refusal text."
+handler:
+  module: "omnimarket.nodes.node_heavy_work_guard_compute.handlers.handler_heavy_work_guard"
+  class: "HandlerHeavyWorkGuard"
+  input_model: "omnimarket.nodes.node_heavy_work_guard_compute.models.model_heavy_work_guard.ModelHeavyWorkGuardRequest"
+  output_model: "omnimarket.nodes.node_heavy_work_guard_compute.models.model_heavy_work_guard.ModelHeavyWorkGuardAnswer"
+handler_routing:
+  routing_strategy: "operation_match"
+  default_handler: "omnimarket.nodes.node_heavy_work_guard_compute.handlers.handler_heavy_work_guard:HandlerHeavyWorkGuard"
+  handlers:
+    - operation: "guard_heavy_work"
+      handler:
+        name: "HandlerHeavyWorkGuard"
+        module: "omnimarket.nodes.node_heavy_work_guard_compute.handlers.handler_heavy_work_guard"
+# No topic: the installed hook wrapper invokes the handler in process on every Bash call, like the task kind guard.
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+runtime_dispatch:
+  external_trigger: Direct Python invocation by the installed hook wrapper with the payload, environment, load and CPU count supplied.
+  on_demand:
+    command: the installed PreToolUse hook wrapper builds HandlerHeavyWorkGuard in process on each Bash call and passes the payload, environment, load and CPU count
+    owner: OmniNode Platform Team
+# The caller passes its environment in; these are the two names the decision reads from that mapping.
+env_dependencies:
+  - name: ONEX_HEAVY_WORK_MAX_LOAD_PER_CORE
+    required: false
+    default: "0.75"
+    description: Load per core above which heavy work is refused; an unparseable value keeps the default.
+  - name: HOME
+    required: false
+    default: ""
+    description: Home directory that a cd to a tilde path is resolved against.
+descriptor:
+  node_archetype: compute
+  purity: impure  # runs read-only git commands in the command's directory
+  idempotent: true
+  runtime_profiles: []
+  timeout_ms: 5000
+metadata:
+  transport_type: local
+  description: "Heavy-work guard for Bash commands, aware of the directory a command runs in."
+  author: "OmniNode Team"
+  license: "MIT"
+  created: "2026-12-15"
+  tags:
+    - compute
+    - hook
+    - guard

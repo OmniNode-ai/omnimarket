@@ -121,6 +121,14 @@ class ModelCreateTicketRequest(BaseModel):
         ),
     )
 
+    requesting_principal: str = Field(
+        default="",
+        description=(
+            "The principal the write is made for. A write other than a comment to a ticket "
+            "assigned to anyone else is refused; empty names no principal."
+        ),
+    )
+
     @model_validator(mode="after")
     def _fields_for_operation(self) -> ModelCreateTicketRequest:
         op = self.operation
@@ -231,7 +239,26 @@ class ModelCreateTicketResult(BaseModel):
     )
     description_body: str = Field(
         default="",
-        description="The description sent to Linear (create) or read from it (read).",
+        description=(
+            "The description sent to Linear (create) or read from it (read). Empty for "
+            "every other operation: they answer with the two hashes and the lines added."
+        ),
+    )
+    ok: bool = Field(
+        default=True,
+        description="False when the operation was refused; refusal then names why.",
+    )
+    refusal: str = Field(
+        default="", description="The typed refusal reason, empty when ok."
+    )
+    description_sha256_before: str = Field(
+        default="", description="SHA-256 of the description before the operation."
+    )
+    description_sha256_after: str = Field(
+        default="", description="SHA-256 of the description after the operation."
+    )
+    lines_added: list[str] = Field(
+        default_factory=list, description="The description lines the operation added."
     )
     dry_run: bool = Field(default=False)
     project_cleared: bool = Field(

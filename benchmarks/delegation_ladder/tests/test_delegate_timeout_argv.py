@@ -104,7 +104,21 @@ def _terminal_receipt(response: str, *, gate_passed: bool) -> str:
         "quality_gate_passed": gate_passed,
         "attempts": [{"acceptance_decision": "accept", "tier": "local"}],
     }
-    return json.dumps({"result": {"terminal_payload": {"payload": payload}}})
+    return json.dumps(
+        {
+            "skill_name": "node_delegate_skill_orchestrator",
+            "result_model": (
+                "omnibase_infra.cli.model_receipt_runtime_summary."
+                "ModelReceiptRuntimeSummary"
+            ),
+            "result": {
+                "terminal_payload": {
+                    "envelope_id": "6d98083b-28f6-5848-8365-5ca1b8aa5fef",
+                    "payload": payload,
+                }
+            },
+        }
+    )
 
 
 def test_local_path_reads_the_json_receipt_and_asks_for_it(
