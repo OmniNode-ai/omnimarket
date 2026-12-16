@@ -13,17 +13,6 @@ interfaces_touched: []
 requirements:
   - id: "req-omn20800-rounds"
     statement: "Each of the four rounds runs from its own rendered launchd unit, never two runs of a round at once, and every run writes the round's heartbeat."
-    acceptance:
-      - id: "DoD1"
-        statement: >-
-          DoD1: the registry installer renders four round units, each running claude -p of its
-          round through node_session_round_effect with its heartbeat directory -- falsifier:
-          uv run pytest tests/nodes/node_host_installer_registry_units/test_session_round_units.py -q
-      - id: "DoD2"
-        statement: >-
-          DoD2: a live holder of a round's lock makes a second start exit 75 without running the
-          round, and with no holder the round runs and writes its heartbeat -- falsifier:
-          uv run pytest tests/nodes/node_session_round_effect/test_session_round_guard.py -q
 evidence_requirements:
   - kind: "tests"
     description: "The render test of the four round units and the guard test of the round node, including the agent command run in a separate process under a separate live lock holder."
@@ -65,3 +54,29 @@ dod_evidence:
       - check_type: "command"
         check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-20800 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_session_round_effect/test_session_round_guard.py -q --no-cov -p no:randomly"
         cwd: "."
+  - id: dod-omn20800-criteria-reaccept
+    description: "Retires the bindings of criteria the live ticket no longer carries; the check is the one of dod-omn20800-lc3-round-units-render"
+    source: manual
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_host_installer_registry_units/test_session_round_units.py -q"
+        cwd: "${OMNI_HOME}/omnimarket"
+    supersedes_ac_binding:
+      - item: "dod-omn20800-lc3-round-units-render"
+        label: "DOD1"
+        reason_kind: "no_longer_applicable"
+        reason: "The live ticket no longer carries DOD1 and nothing on it replaces it; the item stays and still runs."
+        retired_by: "q-rebind6392-0950c"
+        retired_at: "2026-12-15T09:53:47Z"
+      - item: "dod-omn20800-round-node-registration"
+        label: "DOD1"
+        reason_kind: "no_longer_applicable"
+        reason: "The live ticket no longer carries DOD1 and nothing on it replaces it; the item stays and still runs."
+        retired_by: "q-rebind6392-0950c"
+        retired_at: "2026-12-15T09:53:47Z"
+      - item: "dod-omn20800-lc4-round-guard"
+        label: "DOD2"
+        reason_kind: "no_longer_applicable"
+        reason: "The live ticket no longer carries DOD2 and nothing on it replaces it; the item stays and still runs."
+        retired_by: "q-rebind6392-0950c"
+        retired_at: "2026-12-15T09:53:47Z"
