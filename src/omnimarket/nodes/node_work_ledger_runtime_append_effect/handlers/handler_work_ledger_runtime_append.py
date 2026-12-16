@@ -12,61 +12,71 @@ append one at a time. The writer is the runtime's own broker login, injected, ne
 from __future__ import annotations
 
 from omnimarket.models.work_ledger_append import (
-    EnumLedgerAppendMode,
     ModelWorkLedgerAppendReceipt,
     ModelWorkLedgerAppendRequest,
 )
-from omnimarket.nodes.node_work_ledger_append_effect.handlers.handler_work_ledger_append_effect import (
-    HandlerWorkLedgerAppendEffect,
+from omnimarket.nodes.node_work_ledger_append_effect.handlers.append_host_support import (
+    error_receipt,
 )
-from omnimarket.nodes.node_work_ledger_append_effect.handlers.ledger_flip_fence import (
-    LedgerFlipFence,
+from omnimarket.work_ledger_bus.bus import (
+    ModelWorkLedgerAppendCommandFailure,
+    ProtocolLedgerAppendHandler,
 )
-from omnimarket.nodes.node_work_ledger_append_effect.local_serve import (
-    NoLedgerFile,
-    load_append_if_absent_policy,
-)
-from omnimarket.nodes.node_work_ledger_append_effect.protocols.bus_ledger_store import (
-    ProtocolBusAcceptedSink,
-    ProtocolBusLedgerJudge,
-    ProtocolBusLedgerStore,
-)
-from omnimarket.nodes.node_work_ledger_append_effect.protocols.local_ledger_append_command import (
-    ProtocolLedgerAppendLock,
-)
+
+
+class ModelWorkLedgerRuntimeAppendReceipt(ModelWorkLedgerAppendReceipt):
+    """The receipt this node returns; the runtime publishes it on the completed topic."""
+
+
+class ModelWorkLedgerRuntimeAppendFailure(ModelWorkLedgerAppendCommandFailure):
+    """The answer to a crash in the append; the runtime publishes it on the failed topic."""
 
 
 class HandlerWorkLedgerRuntimeAppend:
-    """Appends one request's rows to the injected store, once per request id, under the injected lock."""
+    """Appends one request's rows through the injected append handler, once per request id.
+
+    The runtime gives this handler the append handler it built on the store connection and the lock, and the writer
+    principal of its own broker login. Auto-wiring builds this handler with no arguments, so both default to unset; an
+    append that arrives before both are given is answered with an error receipt and lands nothing.
+    """
 
     def __init__(
         self,
         *,
-        store: ProtocolBusLedgerStore,
-        lock: ProtocolLedgerAppendLock,
-        judge: ProtocolBusLedgerJudge,
-        writer_principal: str,
-        host_name: str,
-        accepted: ProtocolBusAcceptedSink | None = None,
+        append: ProtocolLedgerAppendHandler | None = None,
+        writer_principal: str | None = None,
     ) -> None:
+        self._append = append
         self._writer_principal = writer_principal
-        self._append = HandlerWorkLedgerAppendEffect(
-            None,
-            NoLedgerFile(),
-            host_name,
-            writer_principals=(writer_principal,),
-            append_lock=lock,
-            append_if_absent=load_append_if_absent_policy(),
-            fence=LedgerFlipFence(EnumLedgerAppendMode.BUS),
-            bus_store=store,
-            bus_judge=judge,
-            bus_accepted=accepted,
+        self._host_name = (
+            append.host_name if append is not None else "runtime-unconfigured"
         )
 
     def handle(
         self, request: ModelWorkLedgerAppendRequest
-    ) -> ModelWorkLedgerAppendReceipt:
-        return self._append.handle(request, writer_principal=self._writer_principal)
+    ) -> ModelWorkLedgerRuntimeAppendReceipt | ModelWorkLedgerRuntimeAppendFailure:
+        if self._append is None or self._writer_principal is None:
+            receipt = error_receipt(
+                request,
+                "the runtime has not injected the append handler and the writer principal",
+                self._host_name,
+            )
+        else:
+            try:
+                receipt = self._append.handle(
+                    request, writer_principal=self._writer_principal
+                )
+            except Exception as error:
+                return ModelWorkLedgerRuntimeAppendFailure(
+                    request_id=str(request.request_id),
+                    ledger_host=self._host_name,
+                    error_message=f"{type(error).__name__}: {error}"[-2000:],
+                )
+        return ModelWorkLedgerRuntimeAppendReceipt(**receipt.model_dump())
 
 
-__all__: list[str] = ["HandlerWorkLedgerRuntimeAppend"]
+__all__: list[str] = [
+    "HandlerWorkLedgerRuntimeAppend",
+    "ModelWorkLedgerRuntimeAppendFailure",
+    "ModelWorkLedgerRuntimeAppendReceipt",
+]

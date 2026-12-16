@@ -9,7 +9,6 @@
 name: "node_work_ledger_runtime_append_effect"
 lifecycle: experimental
 node_type: "EFFECT_GENERIC"
-runtime_profiles: [effects]
 contract_version: {major: 0, minor: 1, patch: 0}
 node_version: "0.1.0"
 description: >
@@ -36,6 +35,7 @@ handler_routing:
         name: "HandlerWorkLedgerRuntimeAppend"
         module: "omnimarket.nodes.node_work_ledger_runtime_append_effect.handlers.handler_work_ledger_runtime_append"
 descriptor:
+  runtime_profiles: [effects]
   node_archetype: effect
   purity: effectful
   idempotent: true
@@ -65,10 +65,10 @@ externally_consumed_topics:
   - onex.evt.omnimarket.work-ledger-runtime-append-completed.v1
   - onex.evt.omnimarket.work-ledger-runtime-append-failed.v1
 published_events:
-  - event_type: ModelWorkLedgerAppendReceipt
+  - event_type: ModelWorkLedgerRuntimeAppendReceipt
     topic: onex.evt.omnimarket.work-ledger-runtime-append-completed.v1
     description: "The receipt of an accepted, duplicate, refused or errored append."
-  - event_type: ModelWorkLedgerAppendCommandFailure
+  - event_type: ModelWorkLedgerRuntimeAppendFailure
     topic: onex.evt.omnimarket.work-ledger-runtime-append-failed.v1
     description: "A handler crash."
 metadata:
