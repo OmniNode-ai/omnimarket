@@ -124,6 +124,7 @@ GOLDEN_COUNTS = {
         "needs_registration": 0,
         "needs_unit": 1,
         "needs_reader": 0,
+        "needs_trigger": 0,
         "needs_pin": 0,
         "needs_plugin_release": 0,
         "second_copy": 1,

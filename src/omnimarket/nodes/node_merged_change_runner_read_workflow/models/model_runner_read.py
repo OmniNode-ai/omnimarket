@@ -114,6 +114,45 @@ class ModelMergeFacts(_Frozen):
     merged_at: datetime | None = None
 
 
+class ModelChangedPaths(_Frozen):
+    """One merge in the registry clone: its number, its commit and the paths it changed."""
+
+    repo: str = Field(min_length=1)
+    number: int = Field(gt=0)
+    merge_sha: str = ""
+    paths: tuple[str, ...] = ()
+    title: str = ""
+    merged_at: datetime | None = None
+
+    @property
+    def key(self) -> str:
+        return f"{self.repo}#{self.number}"
+
+
+class ModelDerivedLine(_Frozen):
+    """A line read from the merge's changed paths: ``source`` is overlay, derived or no_node_in_change.
+
+    ``kind`` is schedule, topic, route or library for a derived line. ``verdict`` NOT_RUNNING with ``gap_class``
+    needs_trigger marks a dormant node nothing sends a first request to.
+    """
+
+    repo: str = Field(min_length=1)
+    number: int = Field(gt=0)
+    merge_sha: str = ""
+    source: str = Field(min_length=1)
+    kind: str = ""
+    nodes: tuple[str, ...] = ()
+    verdict: str = ""
+    gap_class: str = ""
+    missing_step: str = ""
+    title: str = ""
+    merged_at: datetime | None = None
+
+    @property
+    def key(self) -> str:
+        return f"{self.repo}#{self.number}"
+
+
 class ModelRunnerSelectedLine(_Frozen):
     """The resolved merge of a declared runner, or the reason its window could not be read."""
 
@@ -122,6 +161,9 @@ class ModelRunnerSelectedLine(_Frozen):
     merge_sha: str = ""
     merge: ModelMergeFacts = Field(default_factory=ModelMergeFacts)
     unread_cause: str = ""
+    derived: ModelDerivedLine | None = None
+    # The outcome a derived line reads without the reader: set by the selection step, carried through the workflow.
+    derived_outcome: ModelRunnerLineOutcome | None = None
 
     @property
     def key(self) -> str:
@@ -177,6 +219,8 @@ class ModelRunnerIntegrationResult(_Frozen):
 
 
 __all__ = [
+    "ModelChangedPaths",
+    "ModelDerivedLine",
     "ModelMergeFacts",
     "ModelRunnerDeclaredLine",
     "ModelRunnerDeclaredLines",

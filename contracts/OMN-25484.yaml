@@ -73,6 +73,14 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_merged_change_runner_read_workflow/test_runner_read_workflow.py -q --no-cov -n 0 -p no:randomly -k build_plan
     cwd: .
+- id: dod-omn25484-derived-lines
+  description: A merge with no overlay row whose changed paths include a node directory reads a line derived from that node's contract (schedule, topic, route or library). An overlay row wins, a merge touching no node reads the typed no_node_in_change state, and a derived node in the lazy_start dormant set with no smoke_request is not running with gap class needs_trigger. The start verb's backfill option reads every derived line once.
+  source: manual
+  binds_ac: [AC2]
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_merged_change_runner_read_workflow/test_derived_lines.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
 - id: dod-omn25484-ready-edge
   description: Each observed ready boot starts one read and passes the preceding build time. Repeated readiness for one boot and a boot that never reports ready start no extra read.
   source: manual

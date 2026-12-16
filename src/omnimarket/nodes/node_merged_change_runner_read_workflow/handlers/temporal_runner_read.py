@@ -114,6 +114,8 @@ class MergedChangeReadingWorkflow:
             )
 
         async def read_one(line: ModelRunnerSelectedLine) -> ModelRunnerLineOutcome:
+            if line.derived_outcome is not None:
+                return line.derived_outcome
             cause = line.unread_cause
             if not cause:
                 try:
