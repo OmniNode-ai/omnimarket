@@ -91,5 +91,5 @@ dod_evidence:
     execution_scope: "local_done_gate"
     checks:
       - check_type: "command"
-        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-21877 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/chains/pr_handoff tests/unit/nodes/node_pr_handoff_orchestrator -q --no-cov -m "not kafka"'
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-21877 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/chains/pr_handoff/test_impact_step.py tests/chains/pr_handoff tests/unit/nodes/node_pr_handoff_orchestrator -q --no-cov -m "not kafka"'
         cwd: "."
