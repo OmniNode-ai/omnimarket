@@ -1,7 +1,7 @@
 schema_version: "1.0.0"
 ticket_id: "OMN-27696"
 title: "The cloud delegation client retries the receipt fetch on a 429 so the customer-pass walk no longer fails on it"
-summary: "Binds the code part: TransportCloudDelegation.receipt waits out a 429 within a budget, sharing the throttle backoff with the status poll through handler_throttle_backoff. AC2 (the release, the client pin bump and three green scheduled runs) is not claimed here."
+summary: "Binds the code part: TransportCloudDelegation.receipt waits out a 429 within a budget, sharing the throttle backoff with the status poll through cloud.throttle_backoff. AC2 (the release, the client pin bump and three green scheduled runs) is not claimed here."
 delivers: ["AC1"]
 is_seam_ticket: false
 interface_change: false
@@ -39,10 +39,11 @@ dod_evidence:
           env onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane q-receipt429-1915 -- uv run --frozen pytest tests/cloud/test_receipt_throttle_omn27696.py -q --no-cov
         cwd: "."
   - id: "dod-omn27696-deploy-probe"
-    description: "Deploy probe: the handler at the checked-out commit carries next_throttle_pause, which the merge base does not."
+    description: "Deploy probe: the module at the checked-out commit carries next_throttle_pause, which the merge base does not."
     source: "manual"
+    binds_ac: ["AC1"]
     checks:
       - check_type: "command"
         check_value: |-
-          bash -o pipefail -c 'gh api "repos/OmniNode-ai/omnimarket/contents/src/omnimarket/handlers/handler_throttle_backoff.py?ref=$(git rev-parse HEAD)" --jq .content | base64 -d | grep -F "def next_throttle_pause" > /dev/null'
+          bash -o pipefail -c 'gh api "repos/OmniNode-ai/omnimarket/contents/src/omnimarket/cloud/throttle_backoff.py?ref=$(git rev-parse HEAD)" --jq .content | base64 -d | grep -F "def next_throttle_pause" > /dev/null'
         cwd: "."
