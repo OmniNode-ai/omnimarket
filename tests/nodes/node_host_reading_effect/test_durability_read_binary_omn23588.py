@@ -145,7 +145,9 @@ def test_the_registry_root_copy_of_the_executable_is_used_when_the_declared_one_
     fallback.chmod(0o755)
     missing = tmp_path / "nowhere" / "bin" / "onex"
     environ = {**world.environ, READ_ENV: f"{missing} ledger query --stdin"}
-    route = durability_overlay().durability.read  # type: ignore[union-attr]
+    durability = durability_overlay().durability
+    assert durability is not None
+    route = durability.read
     resolved = resolve_read_command(route.command_env, environ)
     assert resolved.absent is None
     assert resolved.environ[READ_ENV] == f"{fallback} ledger query --stdin"
