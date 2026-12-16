@@ -3086,6 +3086,9 @@ units:
     cpu_quota_percent: 800
     registry_project: omnimarket
     tick_no_sync: true
+    # The landing controller tick and every fix worker it starts run inside this unit's cgroup and must outlive a restart
+    # of the unit: with the default KillMode=control-group systemd SIGTERMs every process left in the cgroup (OMN-24448).
+    kill_mode: process
     interpreter_candidates:
       - /usr/bin/python3.12
       - /usr/bin/python3.13
