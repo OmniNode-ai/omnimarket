@@ -31,7 +31,7 @@ pytestmark = pytest.mark.unit
 _HANDLER = "omnimarket.nodes.node_model_setup_effect.handlers.handler_model_setup"
 _PROVIDER = "openai_compatible"
 #: Synthetic, for this test only.
-_KEY = "sk-synthetic-omn22182-endpoint-key"
+_KEY = "omn22182-stub-bearer-token"
 _MODEL = "walk-model"
 
 
