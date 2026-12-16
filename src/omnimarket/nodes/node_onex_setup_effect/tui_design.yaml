@@ -1030,7 +1030,47 @@ words:
   dash_on_this: "on this computer"
   dash_cloud: "Cloud"
   # Amendment 23, item 37: Cloud on the local dashboard's line below 30 rows.
-  dash_cloud_line: "Cloud: coming soon"
+  dash_cloud_line: "Cloud: no runs yet"
+  # OMN-27629 C1-C5: cloud work from the onex TUI.
+  dash_cloud_line_runs: "Cloud: {count} today"
+  dash_cloud_none: "No cloud runs yet."
+  dash_cloud_row: "{time}  {task_type}  {status}"
+  dash_cloud_open: "Open {host}"
+  # The status bar always says where the next task runs (operator 2026-12-15).
+  mode_local: Local
+  mode_cloud: "Cloud{where} · {task_type}"
+  mode_cloud_where: " ({badge})"
+  cloud_on: "Cloud: tasks go to {where}. Press ctrl+t to change the task type."
+  cloud_off: "Local: tasks run on this computer."
+  cloud_type_set: "Cloud task type: {task_type}"
+  cloud_open_dashboard: "Open on dashboard: {url}"
+  # No terminal commands in the onex TUI (operator 2026-12-15): cloud is set up in Settings.
+  cloud_needs_setup: "Cloud needs an API key: choose Set up cloud in /settings and paste one."
+  cloud_other_environment: "Your cloud key is for another environment, not {where}: choose Set up cloud in /settings and paste a key for {where}."
+  cloud_unknown_environment: "onex can't tell which cloud to use. Quit onex and start it again."
+  # Cloud needs the onex sign-in and a cloud key (YES OMN27629-CLOUD-SIGNIN-EDGES).
+  cloud_sign_in_first: "Cloud needs you to sign in to {where} first: type /login, then press shift+tab again."
+  cloud_not_set_up: "{where} needs a cloud key: choose Set up cloud in /settings and paste one."
+  cloud_off_signed_out: "You are not signed in to {where}, so tasks run on this computer: type /login to use cloud again."
+  cloud_key_rejected: "{where} did not accept your cloud key: choose Set up cloud in /settings and paste a new one."
+  settings_cloud_button: Set up cloud
+  cloud_setup_title: Set up cloud
+  cloud_setup_about: "Cloud tasks run on {where}. Paste an API key from your OmniNode dashboard. onex checks it with the cloud and keeps it safe on this computer."
+  cloud_setup_placeholder: "API key (starts with onxk_)"
+  cloud_setup_save: Save
+  cloud_setup_cancel: Cancel
+  cloud_setup_checking: Checking the key with the cloud...
+  cloud_setup_empty: Paste your API key first.
+  cloud_setup_failed: "That key didn't work: check it on your dashboard and try again."
+  cloud_setup_done: Cloud is ready. Press shift+tab to send your next task to the cloud.
+  card_where: "  ·  {where}"
+  card_where_local: Local
+  card_where_cloud: "Cloud{where}"
+  cloud_failed: "The cloud task did not finish (run {run}). Send it again in a moment."
+  cloud_no_provider_key: "Your team has no model provider key on {where} yet, so the cloud has no model to run this task. Add one in the OmniNode app under Provider keys, then send the task again."
+  cloud_provider_key_rejected: "The model provider refused your team's provider key on {where}. Add a new one in the OmniNode app under Provider keys, then send the task again."
+  cloud_could_not_start: "The cloud task could not start. Run /doctor, or press F2 for the log."
+  last_cloud_run: "last run {model}"
   dash_cloud_about: "The same figures for all your computers, from any browser."
   dash_week: "Last 7 days"
   # AC48: the Usage panel, the figures of `onex metering`.
@@ -1551,7 +1591,10 @@ words:
   gate_title: Welcome to onex
   gate_about: onex sends your coding work to the model that fits it and shows what it cost.
   # A23 item 22 (AC134): a browser opens, and a person with no account makes one there.
-  gate_please: "Sign in with your OmniNode account. Your browser opens to finish.\nNo account yet? Create one on the same page."
+  gate_please: "Sign in to use the OmniNode cloud and your dashboard. Your browser opens to finish.\nJust working on this computer? You don't need an account. You can sign in any time with /login."
+  # OMN-27629 (ruling 2026-12-15): sign-in is optional for local work, required for cloud work.
+  gate_local: Continue without signing in
+  gate_local_toast: "You're all set to work on this computer. Sign in any time with /login to use the cloud."
   gate_keys: "↑↓ move · enter choose · ctrl+c quit"
   # Why a sign-in failed, each its own sentence (A23 item 22).
   gate_failed_offline: Could not reach OmniNode. Check your connection, then choose Sign in.
@@ -1598,6 +1641,11 @@ words:
   settings_environment: "Environment    {environment}"
   settings_switch: "Switch to"
   settings_dashboard: "Dashboard      {dashboard}"
+  # OMN-27629 (ruling 2026-12-15): local work needs no sign-in; cloud work does.
+  settings_local: "Local          No sign-in needed"
+  settings_cloud_ready: "Cloud          Ready"
+  settings_cloud_setup: "Cloud          Not set up yet"
+  settings_sign_in: Sign in
   settings_theme: "Theme          {theme}"
   # A theme by its plain name; the others by their own, in words (screen review R1-16).
   theme_name_onex_dark: "Dark"
@@ -1741,6 +1789,7 @@ words:
   run_id: "run {run}"
   last_run: "last run {model} ${cost}"
   last_run_cost: "last run ${cost}"
+  last_run_cost_tight: "last ${cost}"
   last_run_unmeasured: "last run {model} · cost not measured"
 
 # Compact header on the start screen (OMN-26620 AC2): two rows, one per
@@ -1862,6 +1911,8 @@ keys:
       - ["c", "copy the answer you moved to"]
       - ["f2", "show or hide the debug drawer"]
       - ["esc", "close the / menu, or stop a task"]
+      - ["shift+tab", "local or cloud for the next task"]
+      - ["ctrl+t", "the cloud task type"]
   - title: Providers
     page: config
     rows:

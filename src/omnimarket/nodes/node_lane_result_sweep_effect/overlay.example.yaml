@@ -22,6 +22,10 @@ publish:
 # reads NOT WORKING; the reading clears when the class row appears. Absent, the rule is off.
 join_j12:
   class_row_deadline_seconds: 900
+# Optional (OMN-27494): the directory of lane run receipts (one <run>.json each, with lane, status and
+# exit_code). A finished lane (done or failed) with an open CLAIM and no TERMINAL gets one closing TERMINAL.
+run_receipts:
+  directory_env: EXAMPLE_LANE_RECEIPT_DIR
 source: lane
 producer: remote-lane-runner
 normalizer_facts:

@@ -123,6 +123,9 @@ _APP_IDENTITY_OPERATIONS = frozenset(
         EnumPrLandingGithubOperation.ENQUEUE,
         EnumPrLandingGithubOperation.UPDATE_BRANCH,
         EnumPrLandingGithubOperation.DISARM,
+        EnumPrLandingGithubOperation.CLOSE,
+        EnumPrLandingGithubOperation.COMMENT,
+        EnumPrLandingGithubOperation.RETARGET,
     }
 )
 
@@ -404,7 +407,8 @@ class HandlerPrLandingGithubEffect:
             EnumPrLandingGithubOperation.ENQUEUE,
         ):
             return await self._arm_or_enqueue(exchange)
-        # update_branch and disarm: one planned request, no follow-up.
+        # update_branch, disarm and the post-decision writes (close with its comment,
+        # comment, retarget, the job and check-copy re-runs): the planned requests in order.
         for planned in exchange.command.to_http_requests():
             await exchange.send(planned)
         return exchange.completed()

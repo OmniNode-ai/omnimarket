@@ -82,6 +82,22 @@ config:
     grace_seconds: 120
     max_age_hours: 24
 
+# The settings-store key name of every value a port reads; the values (hosts, addresses, commands, credentials) are store rows.
+# deploy_kubeconfig is a write kubeconfig held apart from the read-only read_kubeconfig.
+settings_store:
+  registry_url: LAB_ROLLOUT_REGISTRY_URL
+  registry_repository: LAB_ROLLOUT_REGISTRY_REPOSITORY
+  read_kubeconfig: LAB_K3S_KUBECONFIG_B64
+  deploy_kubeconfig: LAB_K3S_DEPLOY_KUBECONFIG_B64
+  apply_command: LAB_ROLLOUT_APPLY_COMMAND
+  check_command: LAB_ROLLOUT_CHECK_COMMAND
+  status_command: LAB_ROLLOUT_STATUS_COMMAND
+  namespace: LAB_ROLLOUT_NAMESPACE
+  image_runtime: LAB_ROLLOUT_IMAGE_RUNTIME
+  image_api: LAB_ROLLOUT_IMAGE_API
+  image_infra_migrate: LAB_ROLLOUT_IMAGE_INFRA_MIGRATE
+  image_cloud_migrate: LAB_ROLLOUT_IMAGE_CLOUD_MIGRATE
+
 broker_acl_grants:
   - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
     grants:

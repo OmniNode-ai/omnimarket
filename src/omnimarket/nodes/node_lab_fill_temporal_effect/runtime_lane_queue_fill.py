@@ -4,11 +4,16 @@
 
 queue-plan      lease this run's lines (the plan step); its answer is the launch step's stdin
 queue-place     place each leased line with the remote-lane runner and settle it (the launch step)
-queue-load      load queue lines from a file, or ``-`` for stdin; ``--held`` stores them without making them placeable. A line
-                the runner's brief check is sure to refuse is refused here, each named with its fix, exit 65, none stored
+queue-load      load queue lines from a file, or ``-`` for stdin, each brief carrying a ``Read at: <ISO UTC>`` line, and store
+                the load time; ``--held`` stores them without making them placeable. A line the runner's brief check is sure
+                to refuse, or one with no Read at line, is refused here, named with its fix in the answer; the other lines are
+                stored, then exit 65
 queue-activate  make held lines placeable (``--lane`` names them, a refused line too once its cause is fixed; none is all held)
 queue-settings  store the operator's placement settings (JSON, from a file or ``-``); placing refuses without them
 queue-read      print the count per state and, with ``--reasons``, the reason of every line that is waiting or refused
+queue-retire-gone-prs
+                close each waiting line whose pull request merged (done) and refuse each whose request closed, the plan step's
+                own read; ``--dry-run`` names them and writes nothing, ``--state-file`` reads another PR watcher state
 
 The queue and its settings are rows of the floor fill's shared store, bound from the overlay roots. An input a pass cannot
 read (the CLAIM and TERMINAL rows, the settings) ends the step with exit 69 and the workflow tries it again. The fill keeps
@@ -21,6 +26,7 @@ import argparse
 import asyncio
 import json
 import shlex
+import socket
 import subprocess
 import sys
 from collections.abc import Callable, Mapping, Sequence
@@ -28,10 +34,12 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, NamedTuple, cast
+from uuid import NAMESPACE_URL, uuid5
 
 import yaml
 from pydantic import ValidationError
 
+from omnimarket.handlers.overlay_store.overlay_errors import NodeOverlayError
 from omnimarket.handlers.process_environment import (
     export_to_process_environment,
     process_environment,
@@ -42,24 +50,38 @@ from omnimarket.nodes.node_floor_fill_orchestrator.handlers.handler_floor_fill_w
 from omnimarket.nodes.node_floor_fill_orchestrator.orchestration.ports import (
     ProtocolFloorStateStore,
 )
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.gone_pr import (
+    MERGED,
+    reader_from_config,
+)
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
     LaneQueueError,
     ModelLaneQueueBounds,
     ModelLaneQueueLine,
     ModelLaneQueuePlan,
     ModelLaneQueueSettings,
+    ModelLineRefusal,
+    ended_status_row,
     launch_tick,
     place_argv,
     plan_tick,
-    read_lines,
+    refusal_status_row,
+    retire_gone_pr,
+    split_lines,
     start_until,
     task_text,
+)
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import (
+    controller_kept_out_reader,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.step_runner import (
     ENV_STEP_KEY,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.models.lab_fill_bounds import (
     schedule_execution_timeout,
+)
+from omnimarket.nodes.node_reading_writer_effect.adapters.ledger_adapters import (
+    CommandLedgerAppender,
 )
 
 CONTRACT = Path(__file__).with_name("contract.yaml")
@@ -70,16 +92,84 @@ VERBS = (
     "queue-activate",
     "queue-settings",
     "queue-read",
+    "queue-retire-gone-prs",
 )
 EXIT_INPUT_UNAVAILABLE = 69
 #: A line the queue refuses at load: the text names each line and its fix, and none of the file is stored.
 EXIT_LINE_REFUSED = 65
 #: The settings row's key; a lane name starts with a letter or digit, so no line can take it.
 SETTINGS_KEY = "@placement-settings"
+#: Key prefix of the time a line was loaded; no lane name starts with ``@``.
+LOADED_AT_PREFIX = "@loaded-at/"
+
+
+class LoadRefusedError(Exception):
+    """A load that stored its passing lines and refused the others: the answer names each, the exit is 65."""
+
+    def __init__(self, answer: str, refused: Sequence[ModelLineRefusal]) -> None:
+        super().__init__(answer)
+        self.answer = answer
+        self.refused = tuple(refused)
 
 
 class LaneQueueInputError(Exception):
     """An input of the pass could not be read; the text names the source."""
+
+
+def refusal_appender(
+    config: Mapping[str, Any], environ: Mapping[str, str], now: Callable[[], datetime]
+) -> Callable[[str, str, str], None]:
+    """Append one STATUS row for a line that ended refused, through the append command the step environment carries.
+
+    A row the ledger cannot take is named on stderr and never undoes the settled line: the next pass has no row to retry.
+    """
+    route = config["ledger_append"]
+    command = shlex.split(environ.get(str(route["command_env"]), ""))
+    host = environ.get(str(route["host_env"]), "").strip() or socket.gethostname()
+
+    def append(lane: str, ticket: str, reason: str) -> None:
+        if not command:
+            sys.stderr.write(
+                f"lane-queue LEDGER-ROW-LOST {lane} refused: {route['command_env']} is not set\n"
+            )
+            return
+        row = refusal_status_row(lane, ticket, reason, now())
+        outcome = CommandLedgerAppender(
+            command, str(route["lane"]), host, int(route["timeout_seconds"])
+        ).append(row, str(uuid5(NAMESPACE_URL, f"onex:queue-refused:{row}")))
+        if outcome.status not in ("accepted", "duplicate"):
+            sys.stderr.write(
+                f"lane-queue LEDGER-ROW-LOST {lane} refused: append {outcome.status}: {outcome.message}\n"
+            )
+
+    return append
+
+
+def ended_appender(
+    config: Mapping[str, Any], environ: Mapping[str, str], now: Callable[[], datetime]
+) -> Callable[[str, str, str], None]:
+    """Append one STATUS row (``state=queue-ended``) for a line whose lane ended unfinished a second time, through the same
+    append command as a refused line; a row the ledger cannot take is named on stderr and never undoes the settled line."""
+    route = config["ledger_append"]
+    command = shlex.split(environ.get(str(route["command_env"]), ""))
+    host = environ.get(str(route["host_env"]), "").strip() or socket.gethostname()
+
+    def append(lane: str, ticket: str, outcome: str) -> None:
+        if not command:
+            sys.stderr.write(
+                f"lane-queue LEDGER-ROW-LOST {lane} ended {outcome}: {route['command_env']} is not set\n"
+            )
+            return
+        row = ended_status_row(lane, ticket, outcome, now())
+        result = CommandLedgerAppender(
+            command, str(route["lane"]), host, int(route["timeout_seconds"])
+        ).append(row, str(uuid5(NAMESPACE_URL, f"onex:queue-ended:{row}")))
+        if result.status not in ("accepted", "duplicate"):
+            sys.stderr.write(
+                f"lane-queue LEDGER-ROW-LOST {lane} ended {outcome}: append {result.status}: {result.message}\n"
+            )
+
+    return append
 
 
 def load_queue_config(registry_root: str) -> dict[str, Any]:
@@ -100,7 +190,13 @@ def load_queue_config(registry_root: str) -> dict[str, Any]:
 
 #: The remote-lane runner's text for a lane that died, and the TERMINAL outcomes that name a finished lane.
 _CRASH_TEXT = "ended status=crashed"
-_FINISHED_OUTCOMES = frozenset({"done", "handed-off", "blocked", "partial"})
+_FINISHED_OUTCOMES = frozenset({"done", "handed-off", "blocked"})
+#: Outcomes that leave a fix unmerged: the lane ended, and its line is sent again (``partial`` and ``needs-pr-open`` on their
+#: own word, ``failed`` only when the runner names a lane error, which is not the crash text).
+_UNFINISHED_OUTCOMES = frozenset({"partial", "needs-pr-open"})
+_LANE_ERROR_TEXT = "ended status=lane-error"
+_NOTE_CELLS = ("blocker", "pr", "repo", "branch", "body")
+_NOTE_LIMIT = 1200
 
 
 class ModelLaneRows(NamedTuple):
@@ -112,6 +208,10 @@ class ModelLaneRows(NamedTuple):
     claim_at: Mapping[str, datetime] = {}
     terminal_at: Mapping[str, datetime] = {}
     crashed: frozenset[str] = frozenset()
+    #: For each lane in ``crashed``: why its line is reopened (``crashed`` or ``ended-<outcome>``) and the paragraph its
+    #: TERMINAL row gives the re-sent brief.
+    why: Mapping[str, str] = {}
+    notes: Mapping[str, Mapping[str, str]] = {}
 
     def crashed_after_claim(
         self, now: datetime, lookback_seconds: int
@@ -210,6 +310,16 @@ def lane_rows(
         crashed=frozenset(
             lane for lane, row in newest_terminal.items() if _crashed(row)
         ),
+        why={
+            lane: _end_why(row)
+            for lane, row in newest_terminal.items()
+            if _crashed(row)
+        },
+        notes={
+            lane: _end_note(row)
+            for lane, row in newest_terminal.items()
+            if _crashed(row)
+        },
     )
 
 
@@ -234,22 +344,47 @@ def _newest(rows: Sequence[Mapping[str, Any]]) -> dict[str, datetime]:
     return newest
 
 
-def _crashed(row: Mapping[str, Any]) -> bool:
-    """Whether a TERMINAL is the remote-lane runner's crash text and names no finished outcome.
+def _cells(row: Mapping[str, Any]) -> dict[str, str]:
+    """The ``key=value`` cells of a ledger row's text, the first of each key."""
+    cells: dict[str, str] = {}
+    for cell in str(row["raw_row"]).split(" | "):
+        key, sep, value = cell.partition("=")
+        if sep and key.strip() and key.strip() not in cells:
+            cells[key.strip()] = value.strip()
+    return cells
+
+
+def _end_why(row: Mapping[str, Any]) -> str:
+    """Why a TERMINAL reopens its lane's line: ``crashed`` (the runner's crash text, no finished outcome),
+    ``ended-partial`` / ``ended-needs-pr-open`` (a lane that left its work unmerged) or ``ended-failed`` (the runner's lane
+    error); empty for every other TERMINAL.
 
     The ledger rows the fill reads carry ``row_type``, ``row_lane`` and ``raw_row`` (and sometimes ``row_timestamp``),
     not parsed cells, so the outcome is read from the row text the way the lane result sweep reads its cells.
     """
     raw = str(row["raw_row"])
-    outcome = next(
-        (
-            c.partition("=")[2].strip().lower()
-            for c in raw.split(" | ")
-            if c.startswith("outcome=")
-        ),
-        "",
-    )
-    return _CRASH_TEXT in raw and outcome not in _FINISHED_OUTCOMES
+    outcome = _cells(row).get("outcome", "").lower()
+    if _CRASH_TEXT in raw and outcome not in _FINISHED_OUTCOMES:
+        return "crashed"
+    if outcome in _UNFINISHED_OUTCOMES:
+        return f"ended-{outcome}"
+    if outcome == "failed" and _LANE_ERROR_TEXT in raw:
+        return "ended-failed"
+    return ""
+
+
+def _crashed(row: Mapping[str, Any]) -> bool:
+    """Whether a TERMINAL ends its lane without the work finished, so its line is sent again."""
+    return bool(_end_why(row))
+
+
+def _end_note(row: Mapping[str, Any]) -> Mapping[str, str]:
+    """What the re-sent brief takes from a TERMINAL row: its blocker, pr, repo, branch and body cells, else the row text."""
+    cells = _cells(row)
+    named = {key: cells[key] for key in _NOTE_CELLS if cells.get(key)}
+    if named:
+        return {key: value[:_NOTE_LIMIT] for key, value in named.items()}
+    return {"row": str(row["raw_row"])[:_NOTE_LIMIT]}
 
 
 def _may_run(row: Mapping[str, Any], alive_since: datetime) -> bool:
@@ -331,7 +466,7 @@ def runner_placer(
     def place(line: ModelLaneQueueLine) -> tuple[int, str] | None:
         task = task_dir / f"task-{line.lane}.txt"
         answer = task_dir / f"place-{line.lane}.out"
-        task.write_text(task_text(line), encoding="utf-8")
+        task.write_text(task_text(line, datetime.now(UTC)), encoding="utf-8")
         argv = place_argv(
             [str(part) for part in config["launch_prefix"]],
             str(config["runner_python"]),
@@ -368,6 +503,9 @@ def add_arguments(parser: argparse.ArgumentParser, verb: str) -> None:
         parser.add_argument("--lane", action="append", default=[])
     if verb == "queue-read":
         parser.add_argument("--reasons", action="store_true")
+    if verb == "queue-retire-gone-prs":
+        parser.add_argument("--dry-run", action="store_true")
+        parser.add_argument("--state-file")
 
 
 def _file_text(path: str) -> str:
@@ -397,8 +535,13 @@ def _answer(
             room=max(0, settings.max_running_lanes - len(lanes.running)),
             claimed=lanes.claimed,
             crashed=lanes.crashed_after_claim(now(), bounds.claim_lookback_seconds),
+            why=lanes.why,
+            notes=lanes.notes,
+            on_queue_ended=ended_appender(config, env, now),
             now=now(),
             bounds=bounds,
+            gone_pr=reader_from_config(config["pr_state"]),
+            on_refused=refusal_appender(config, env, now),
         ).model_dump_json()
     if args.verb == "queue-place":
         plan = ModelLaneQueuePlan.model_validate_json(sys.stdin.read())
@@ -416,21 +559,70 @@ def _answer(
             activity_seconds=int(config["activity_timeout_seconds"]),
             place_seconds=int(config["place_timeout_seconds"]),
         )
-        launched = launch_tick(plan, queue, place, bounds, start_by=start_by, now=now)
+        launched = launch_tick(
+            plan,
+            queue,
+            place,
+            bounds,
+            start_by=start_by,
+            now=now,
+            on_refused=refusal_appender(config, env, now),
+        )
         if launched.shortfall:
             sys.stderr.write(f"lane-queue SHORTFALL {launched.shortfall}\n")
         return launched.model_dump_json()
     if args.verb == "queue-load":
-        lines = read_lines(_file_text(args.file))
+        lines, refused = split_lines(
+            _file_text(args.file),
+            controller_kept_out_reader(env),
+            require_read_at=True,
+        )
         added = queue.enqueue_documents(lines, held=args.held)
+        loaded = _stamp(now())
+        for lane in lines:
+            queue.put_document(LOADED_AT_PREFIX + lane, loaded)
         stored = sum(queue.document(lane) is not None for lane in lines)
-        return json.dumps({"read": len(lines), "added": added, "stored": stored})
+        append = refusal_appender(config, env, now)
+        for each in refused:
+            append(each.lane, each.ticket, each.reason)
+        loaded_answer = json.dumps(
+            {
+                "read": len(lines),
+                "added": added,
+                "stored": stored,
+                "refused": [each.model_dump() for each in refused],
+            }
+        )
+        if refused:
+            raise LoadRefusedError(loaded_answer, refused)
+        return loaded_answer
     if args.verb == "queue-activate":
         return json.dumps({"activated": queue.activate(args.lane or None)})
     if args.verb == "queue-settings":
         wanted = ModelLaneQueueSettings.model_validate_json(_file_text(args.file))
         queue.put_document(SETTINGS_KEY, wanted.model_dump_json())
         return json.dumps({"stored": placement_settings(queue) == wanted})
+    if args.verb == "queue-retire-gone-prs":
+        reader = reader_from_config(
+            config["pr_state"],
+            watcher_state=Path(args.state_file) if args.state_file else None,
+        )
+        sweeper = f"queue-retire-gone-prs-{now():%Y%m%dT%H%M%SZ}"
+        merged: list[str] = []
+        closed: list[str] = []
+        for lane in queue.pending():
+            gone = retire_gone_pr(queue, lane, sweeper, reader, dry_run=args.dry_run)
+            if gone is not None:
+                (merged if gone.state == MERGED else closed).append(lane)
+        return json.dumps(
+            {
+                "merged": merged,
+                "closed": closed,
+                "kept": len(queue.pending())
+                - (len(merged) + len(closed)) * bool(args.dry_run),
+                "dry_run": bool(args.dry_run),
+            }
+        )
     answer: dict[str, object] = {"counts": queue.counts()}
     if args.reasons:
         answer["reasons"] = {
@@ -469,7 +661,12 @@ def run_verb(
             process_environment() if environ is None else environ,
             now,
         )
-    except LaneQueueInputError as exc:
+    except LoadRefusedError as exc:
+        sys.stdout.write(exc.answer + "\n")
+        for each in exc.refused:
+            sys.stderr.write(f"lane-queue REFUSED {each.reason}\n")
+        return EXIT_LINE_REFUSED
+    except (LaneQueueInputError, NodeOverlayError) as exc:
         sys.stderr.write(f"lane-queue REFUSED {exc}\n")
         return EXIT_INPUT_UNAVAILABLE
     except LaneQueueError as exc:
