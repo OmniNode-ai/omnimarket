@@ -162,7 +162,7 @@ def test_a_line_another_fill_sent_is_closed_and_not_sent() -> None:
     lab = _Lab()
     lab.claimed.add("q-a")
     plan = lab.plan("run-1")
-    assert plan.already_claimed == ("q-a",)
+    assert plan.never_started == ()
     assert "q-a" not in plan.take
 
 
@@ -482,6 +482,49 @@ def test_a_fault_of_the_fill_s_own_host_puts_every_line_back_and_stops_the_run()
     assert lab.plan("run-2").take == plan.take
 
 
+def _refusal_of_the_line_s_own_brief(reason: str) -> Callable[..., tuple[int, str]]:
+    """The runner's answer when q-a's own brief is refused: status prerequisite-unavailable, exit 2; every other line places."""
+    said = (
+        "PLACEMENT lane=q-a status=prerequisite-unavailable host=none "
+        f"reason=REMOTE-LANE-PREREQUISITE-REFUSED {reason}"
+    )
+
+    def place(line: lane_queue.ModelLaneQueueLine) -> tuple[int, str]:
+        if line.lane == "q-a":
+            return 2, said
+        return 0, f"PLACED lane={line.lane}"
+
+    return place
+
+
+@pytest.mark.parametrize(
+    "reason",
+    [
+        "REMOTE-LANE-INPUT-MISSING reports/report.md",
+        "conflicting host prerequisites: Required host lab, Host-local inputs on mac",
+        "Required host must name one pool host",
+        "Host-local inputs are not on the lab",
+    ],
+)
+def test_a_line_s_own_brief_refusal_settles_that_line_refused_and_leaves_the_run_going(
+    reason: str,
+) -> None:
+    """A report path only the Mac holds was leased and refused six times: no retry fixes the brief, and the host is fine."""
+    lab = _Lab()
+    serial = BOUNDS.model_copy(update={"max_parallel": 1})
+    plan = lab.plan("run-1")
+    result = lane_queue.launch_tick(
+        plan, lab.queue, _refusal_of_the_line_s_own_brief(reason), serial
+    )
+    by_lane = {p.lane: p for p in result.placements}
+    assert by_lane["q-a"].outcome == "refuse"
+    assert by_lane["q-a"].reason.startswith("PLACEMENT lane=q-a")
+    assert reason in by_lane["q-a"].reason
+    assert by_lane["q-c"].outcome == "placed"
+    assert by_lane["q-d"].outcome == "placed"
+    assert "q-a" not in lab.plan("run-2").take
+
+
 def test_the_runner_s_path_holds_the_host_s_own_tools(tmp_path: Path) -> None:
     path = fill.load_queue_config(str(tmp_path))["place_environment"]["PATH"]
     assert f"{Path.home()}/.local/bin" in path.split(":")
@@ -497,3 +540,205 @@ def test_settings_that_give_the_runner_a_second_ledger_are_refused() -> None:
             secret_folder="/folder",
             secret_names=(),
         )
+
+
+CRASH_TEXT = "remote lane on h1 ended status=crashed engine_rc=None; receipt r.json"
+
+
+def _stamp(at: datetime) -> str:
+    return at.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _ledger_row(
+    kind: str, lane: str, at: datetime, cells: str, text: str = ""
+) -> dict[str, str]:
+    tail = f" | {text}" if text else ""
+    return {
+        "row_type": kind,
+        "row_lane": lane,
+        "raw_row": f"{_stamp(at)} | {kind} | lane={lane} | {cells}{tail}",
+    }
+
+
+def _plan_after(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    rows: list[dict[str, str]],
+    *,
+    restarts: int = 0,
+) -> tuple[lane_queue.ModelLaneQueuePlan, InMemoryFloorStateStore]:
+    """The queue-plan verb over a store whose q-a was placed an hour ago and closed, with ``rows`` as the ledger."""
+    cfg = fill.load_queue_config(str(tmp_path))["lane_rows"]
+    store = InMemoryFloorStateStore()
+    root = ["--registry-root", str(tmp_path)]
+    source = tmp_path / "queue.tsv"
+    source.write_text(QUEUE, encoding="utf-8")
+    settings = tmp_path / "settings.json"
+    settings.write_text(
+        lane_queue.ModelLaneQueueSettings(
+            max_running_lanes=6,
+            runner="/runner.py",
+            place_flags=("--parent", "p"),
+            secret_folder="/folder",
+            secret_names=(),
+        ).model_dump_json()
+    )
+    assert _run(["queue-load", "--file", str(source), *root], store, {}) == 0
+    assert _run(["queue-settings", "--file", str(settings), *root], store, {}) == 0
+    sent_at = datetime.now(UTC) - timedelta(hours=1)
+    queue = HandlerFloorFillWorkQueue(
+        store=store, now=lambda: sent_at, lease_ttl_seconds=600
+    )
+    for _ in range(restarts + 1):
+        assert queue.lease("q-a", "old-run")
+        assert queue.complete("q-a", "old-run")
+        if _ < restarts:
+            assert queue.reopen("q-a", "crashed")
+    environ = {
+        cfg["command_env"]: _reader(tmp_path, rows, truncated=False),
+        fill.ENV_STEP_KEY: "run-1/plan",
+    }
+    capsys.readouterr()
+    assert _run(["queue-plan", *root], store, environ) == 0
+    plan = lane_queue.ModelLaneQueuePlan.model_validate_json(capsys.readouterr().out)
+    return plan, store
+
+
+def _state(store: InMemoryFloorStateStore) -> str:
+    queue = HandlerFloorFillWorkQueue(
+        store=store, now=lambda: datetime.now(UTC), lease_ttl_seconds=600
+    )
+    return str((queue.row("q-a") or {}).get("state"))
+
+
+def _terminal(at: datetime, outcome: str, text: str = CRASH_TEXT) -> dict[str, str]:
+    cells = f"outcome={outcome}" if outcome else "friction=none"
+    return _ledger_row("TERMINAL", "q-a", at, cells, text)
+
+
+def _claim(at: datetime) -> dict[str, str]:
+    return _ledger_row("CLAIM", "q-a", at, "ticket=OMN-1")
+
+
+def test_a_lane_that_claimed_and_then_crashed_is_sent_again_once(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    now = datetime.now(UTC)
+    rows = [
+        _claim(now - timedelta(minutes=50)),
+        _terminal(now - timedelta(minutes=40), "failed"),
+    ]
+    plan, store = _plan_after(tmp_path, capsys, rows)
+    assert "q-a" in plan.take
+    assert plan.already_claimed == ()
+    row = (
+        HandlerFloorFillWorkQueue(
+            store=store, now=lambda: now, lease_ttl_seconds=600
+        ).row("q-a")
+        or {}
+    )
+    assert row["restarts"] == 1
+
+
+def test_a_lane_that_crashed_after_its_resend_is_refused_with_the_count(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    now = datetime.now(UTC)
+    rows = [
+        _claim(now - timedelta(minutes=50)),
+        _terminal(now - timedelta(minutes=40), "failed"),
+    ]
+    plan, store = _plan_after(tmp_path, capsys, rows, restarts=1)
+    assert "q-a" not in plan.take
+    assert plan.gave_up == ("q-a",)
+    row = (
+        HandlerFloorFillWorkQueue(
+            store=store, now=lambda: now, lease_ttl_seconds=600
+        ).row("q-a")
+        or {}
+    )
+    assert row["reason"] == "crashed after 2 sends"
+
+
+@pytest.mark.parametrize("outcome", ["done", "handed-off", "blocked", "partial"])
+def test_a_lane_that_ended_with_a_result_is_never_reopened(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], outcome: str
+) -> None:
+    now = datetime.now(UTC)
+    rows = [
+        _claim(now - timedelta(minutes=50)),
+        _terminal(now - timedelta(minutes=40), outcome),
+    ]
+    plan, store = _plan_after(tmp_path, capsys, rows)
+    assert "q-a" not in plan.take
+    assert plan.gave_up == ()
+    assert plan.never_started == ()
+    assert _state(store) == "done"
+
+
+def test_a_claim_after_the_crash_makes_the_lane_claimed_again(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    now = datetime.now(UTC)
+    rows = [
+        _claim(now - timedelta(minutes=50)),
+        _terminal(now - timedelta(minutes=40), "failed"),
+        _claim(now - timedelta(minutes=30)),
+    ]
+    plan, store = _plan_after(tmp_path, capsys, rows)
+    assert "q-a" not in plan.take
+    assert plan.never_started == ()
+    assert _state(store) == "done"
+
+
+def test_a_terminal_with_no_outcome_text_is_left_alone(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    now = datetime.now(UTC)
+    rows = [
+        _claim(now - timedelta(minutes=50)),
+        _terminal(now - timedelta(minutes=40), "", ""),
+    ]
+    plan, store = _plan_after(tmp_path, capsys, rows)
+    assert "q-a" not in plan.take
+    assert plan.never_started == ()
+    assert _state(store) == "done"
+
+
+def test_a_crash_older_than_the_lookback_is_not_judged(tmp_path: Path) -> None:
+    cfg = fill.load_queue_config(str(tmp_path))["lane_rows"]
+    until = T0 + timedelta(hours=30)
+    old = until - timedelta(seconds=BOUNDS.claim_lookback_seconds + 600)
+    rows = [_claim(old - timedelta(minutes=10)), _terminal(old, "failed")]
+    environ = {cfg["command_env"]: _reader(tmp_path, rows, truncated=False)}
+    lanes = fill.lane_rows(cfg, until - timedelta(hours=1), until, environ)
+    assert lanes.crashed_after_claim(until, BOUNDS.claim_lookback_seconds) == {}
+
+
+def test_lane_rows_returns_each_lane_s_newest_claim_terminal_and_crash(
+    tmp_path: Path,
+) -> None:
+    cfg = fill.load_queue_config(str(tmp_path))["lane_rows"]
+    until = T0 + timedelta(hours=3)
+    rows = [
+        _claim(until - timedelta(minutes=50)),
+        _terminal(until - timedelta(minutes=40), "failed"),
+    ]
+    environ = {cfg["command_env"]: _reader(tmp_path, rows, truncated=False)}
+    lanes = fill.lane_rows(cfg, until - timedelta(hours=1), until, environ)
+    assert lanes.claim_at["q-a"] == until - timedelta(minutes=50)
+    assert lanes.terminal_at["q-a"] == until - timedelta(minutes=40)
+    assert lanes.crashed == frozenset({"q-a"})
+
+
+def test_a_crash_from_before_the_last_send_does_not_spend_the_re_send(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    now = datetime.now(UTC)
+    rows = [
+        _claim(now - timedelta(minutes=80)),
+        _terminal(now - timedelta(minutes=70), "failed"),
+    ]
+    plan, store = _plan_after(tmp_path, capsys, rows, restarts=1)
+    assert (plan.take, plan.gave_up) == (("q-b", "q-c", "q-d"), ())
+    assert _state(store) == "done"
