@@ -135,6 +135,14 @@ settable_settings:
     document_model: "omnimarket.nodes.node_work_ledger_copy_effect.models.model_work_ledger_daily:ModelDailyOverlay"
     first_document: {}
     whole_document: true
+  # OMN-26962: the umbrella ticket ids whose PRs and lanes carry no evidence of their own. node_umbrella_ticket_compute reads the list
+  # from the store (ONEX_UMBRELLA_TICKETS still wins); the overlay file only bootstraps while the store holds no record.
+  - overlay_id: node_umbrella_ticket_compute
+    loader_asserted: false
+    key: umbrella_tickets
+    path: umbrella_tickets
+    document_model: "omnimarket.models.overlay_documents.model_umbrella_ticket_overlay:ModelUmbrellaTicketOverlay"
+    first_document: {}
   # OMN-26903: the landing worker's clock (wait bound, engine minimum, push reserve, start minimum, lease cap, re-stamp margin, push timeout, lane memory cap). The landing
   # controller and its workers read it from the store on every tick; with no record they run the measured defaults of their own reader. The
   # document is the whole overlay (six values, no default here), so the first set creates the record.
