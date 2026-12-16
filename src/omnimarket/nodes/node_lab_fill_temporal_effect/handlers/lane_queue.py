@@ -16,7 +16,7 @@ of its name claimed.
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Collection, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from threading import Event
@@ -31,6 +31,9 @@ from omnimarket.nodes.node_floor_fill_orchestrator.handlers.handler_floor_fill_w
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.placement_verdict import (
     judge,
+)
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import (
+    intake_problems,
 )
 
 COLUMNS = ("lane", "ticket", "repo", "host", "pr", "brief", "model")
@@ -160,21 +163,32 @@ def parse_line(text: str) -> ModelLaneQueueLine:
     values["model"] = values.get("model") or DEFAULT_MODEL
     values["brief"] = values["brief"].replace("\\n", "\n")
     try:
-        return ModelLaneQueueLine(**values)
+        line = ModelLaneQueueLine(**values)
     except ValueError as exc:
         raise LaneQueueError(f"a queue line has a bad cell: {text[:80]!r}") from exc
+    if problems := intake_problems(line.ticket, line.pr, line.brief):
+        raise LaneQueueError(f"{line.lane} refused at intake: " + "; ".join(problems))
+    return line
 
 
 def read_lines(text: str) -> dict[str, str]:
-    """The queue file's lines by lane name; a line that is not a lane, or a name used for two lines, refuses the load."""
+    """The queue file's lines by lane name; a line that is not a lane, a line the runner's brief check is sure to refuse
+    (``queue_intake``), or a name used for two lines, refuses the load, with every such line named."""
     out: dict[str, str] = {}
+    refused: list[str] = []
     for raw in text.splitlines():
         if not raw.strip() or raw.startswith("#"):
             continue
-        line = parse_line(raw)
+        try:
+            line = parse_line(raw)
+        except LaneQueueError as exc:
+            refused.append(str(exc))
+            continue
         if out.get(line.lane, raw) != raw:
-            raise LaneQueueError(f"two different lines are named {line.lane}")
+            refused.append(f"two different lines are named {line.lane}")
         out[line.lane] = raw
+    if refused:
+        raise LaneQueueError("\n".join(refused))
     return out
 
 
@@ -212,8 +226,15 @@ def plan_tick(
     claimed: Collection[str],
     now: datetime,
     bounds: ModelLaneQueueBounds,
+    crashed: Mapping[str, datetime] | None = None,
 ) -> ModelLaneQueuePlan:
-    """Lease this run's lines. ``claimed`` is every lane name that wrote a CLAIM inside the lookback."""
+    """Lease this run's lines. ``claimed`` is every lane name that wrote a CLAIM inside the lookback.
+
+    ``crashed`` maps a lane whose newest TERMINAL is a crash, later than its newest CLAIM, to that time: such a lane
+    is not claimed, and its done line is reopened like a never-started one, counted by the same restarts.
+    """
+    crashed = crashed or {}
+    claimed = set(claimed) - crashed.keys()
     settle = timedelta(seconds=bounds.settle_seconds)
     grace = timedelta(seconds=bounds.claim_grace_seconds)
     lookback = timedelta(seconds=bounds.claim_lookback_seconds)
@@ -222,19 +243,32 @@ def plan_tick(
     gave_up: list[str] = []
     for lane, row in queue.rows().items():
         age = _age(row, "placed_at", now)
+        # A crash older than the line's own last send is the lane's earlier life: the re-send gets its chance.
+        placed = None if age is None else now - age
+        crash_age = (
+            now - crashed[lane]
+            if lane in crashed and placed is not None and crashed[lane] > placed
+            else None
+        )
+        why = "crashed" if crash_age is not None else "never-started"
         if (
             row.get("state") != STATE_DONE
             or age is None
-            or not grace < age < lookback
+            or (
+                not crash_age < lookback
+                if crash_age is not None
+                else not grace < age < lookback
+            )
             or lane in claimed
-            or not queue.reopen(lane, "never-started")
+            or (lane in crashed and crash_age is None)
+            or not queue.reopen(lane, why)
         ):
             continue
         if int(row.get("restarts", 0)) < bounds.max_restarts:
             never_started.append(lane)
         elif queue.lease(lane, placer):
             sends = int(row.get("restarts", 0)) + 1
-            queue.refuse(lane, placer, f"never-started after {sends} sends")
+            queue.refuse(lane, placer, f"{why} after {sends} sends")
             gave_up.append(lane)
 
     take = list(queue.held_by(placer))

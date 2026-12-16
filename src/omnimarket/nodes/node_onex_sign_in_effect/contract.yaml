@@ -105,6 +105,13 @@ config:
     # The one environment variable `onex cloud delegate` reads an API key from, for CI and
     # servers; the alternative is the machine credential stored by `onex auth login`.
     cloud_delegate_api_key_env_var: ONEX_API_KEY
+    # OMN-26044 (operator ruling 2026-12-13T23:49:43Z): the OAuth scope that asks the sign-in server for a long-lived,
+    # refreshable (offline) token, so later commands need no new sign-in. `onex login --create-token` and the
+    # `onex setup` offer add it to a code sign-in (the device grant: a link and a code opened on any device).
+    long_lived_token_scope: offline_access
+    # true: `onex setup`, run in a terminal, asks yes or no whether to create that token (default no; with no
+    # terminal on stdin it never asks). false: setup never asks; `onex login --create-token` still works.
+    offer_long_lived_token_at_setup: true
 
 descriptor:
   node_archetype: effect
