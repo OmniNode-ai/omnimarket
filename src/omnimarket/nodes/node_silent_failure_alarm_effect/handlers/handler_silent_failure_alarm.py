@@ -254,6 +254,8 @@ class HandlerSilentFailureAlarm:
         # The post policy is read from the settings store; the options hold only its bootstrap default (OMN-24562).
         self._policy_source = policy_source or PostPolicySource(options.post_policy)
         self._ledger: ProtocolAlarmLedger = ledger or BusAlarmLedger()
+        # The window this tick read over the bus; a fix-lane brief reads its ledger from it, not from a second read.
+        self._tick_rows: str | None = None
         # The hosts the lab host table declares unavailable take no lane, so the quiet-host reading skips
         # them when the options ask (OMN-22778). Injected so a test supplies the table; the default reads
         # the deployment's.
@@ -303,6 +305,7 @@ class HandlerSilentFailureAlarm:
         now = request.now or datetime.now(UTC)
         try:
             text = self._ledger.read_rows(self._window_hours())
+            self._tick_rows = text
         except LedgerRowsUnreadableError as exc:
             detail = one_line(exc, "read failed")
             return ModelSilentFailureAlarmResult(
@@ -924,6 +927,12 @@ class HandlerSilentFailureAlarm:
             repair=repair,
         )
 
+    def _brief_ledger_rows(self, window_hours: int) -> str:
+        """The rows the tick already read (a day at least); a read of its own only before any tick read."""
+        if self._tick_rows is not None:
+            return self._tick_rows
+        return self._ledger.read_rows(window_hours)
+
     def _window_hours(self) -> int:
         """The hours of ledger rows one tick reads: a day, or the closer's staleness span when that is longer."""
         closer = self._options.closer
@@ -1261,6 +1270,8 @@ class HandlerSilentFailureAlarm:
                 model=options.dispatch_model,
                 brief_path=brief,
                 root=options.lane_brief_root,
+                ledger_rows=self._brief_ledger_rows,
+                ledger_range=self._ledger.read_range,
             )
             if refusal is not None:
                 return False, refusal
