@@ -106,7 +106,7 @@ class CloudOutcome:
 
 
 def _intent_task_type(intent: str) -> str | None:
-    from omnimarket.nodes.node_hook_delegate_effect.handlers.handler_hook_delegate import (
+    from omnimarket.nodes.node_hook_delegate_effect.models.task_class_by_intent import (
         TASK_CLASS_BY_INTENT,
     )
 
