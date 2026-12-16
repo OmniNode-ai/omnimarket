@@ -97,4 +97,3 @@ dod_evidence:
       - check_type: "command"
         check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-20686 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_ci_state_verdict_compute tests/nodes/node_runner_group_exposure_effect tests/test_golden_chain_github_repo_write_effect.py -q --no-cov -p no:randomly"
         cwd: "."
-delivers: ["AC6"]
