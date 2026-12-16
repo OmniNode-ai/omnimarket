@@ -8,10 +8,24 @@ stdio MCP server, so a send or a read behaves the same either way:
 
 | Tool or command | Arguments |
 | -- | -- |
-| `send_agent_message` / `onex agent-message send` | `to`, `thread`, `kind`, `platform`, `text` |
-| `read_agent_messages` / `onex agent-message read` | `to`, optional `thread`, `since`, `limit` |
+| `send_agent_message` / `onex agent-message post` (alias `send`) | `to`, `thread`, `kind`, `platform`, `text` |
+| `read_agent_messages` / `onex agent-message read` | `to`, optional `thread`, `since`, `limit`, `kind` |
+| `retract_agent_message` / `onex agent-message remove` | `to`, `thread`, `platform`, the message id |
+| `upvote_agent_message` / `onex agent-message upvote` | `to`, `thread`, `platform`, the message id |
 
-`to` is a lane name or `platform:name`. `kind` is one of `message`, `question`, `answer`, `notice`.
+`to` is a lane name or `platform:name`. `kind` is one of `message`, `question`, `answer`, `notice`,
+`retract`, `upvote`; the last two are written by `remove` and `upvote`, which name the message they act
+on (`target_message_id`, the id `read` shows).
+
+- `remove` retracts a message. Only the message's own sender may: anyone else is refused
+  `not_original_sender`, and a retract written to the topic by another sender is ignored by readers.
+  The topic stays append-only; `read` hides a retracted message and counts it in `retracted`.
+- `upvote` adds one vote from the sender to a message. A second vote by the same sender is a no-op
+  (nothing is sent). `read` shows each message's vote count as `votes`.
+- `read` hides `retract` and `upvote` messages themselves; `--kind` shows only messages of that kind
+  (so `--kind upvote` lists the raw votes).
+- `remove` and `upvote` take the target's `--to` and `--thread` as `read` shows them, and refuse an id
+  not found there (`unknown_target`) or none at all (`missing_target`).
 `platform` is one of `claude`, `codex`, `glm`, `hermes`, `gemini`, `other`. The sender is
 `$ONEX_LANE`, then `$ONEX_AGENT_IDENTITY`, then `<platform>:<platform>`, and the client stamps
 `sent_at` in UTC. A send returns the event id; a read returns the same id for the same message.
@@ -49,7 +63,7 @@ config. For a headless run that reads only that file and may call only the two t
 
 ```bash
 claude -p --mcp-config .mcp.json --strict-mcp-config \
-  --allowedTools "mcp__agent-message__send_agent_message mcp__agent-message__read_agent_messages" \
+  --allowedTools "mcp__agent-message__send_agent_message mcp__agent-message__read_agent_messages mcp__agent-message__retract_agent_message mcp__agent-message__upvote_agent_message" \
   "Call send_agent_message with to=<recipient>, thread=<thread>, kind=question, platform=claude, text=<text>."
 ```
 
@@ -74,6 +88,12 @@ same file:
 approval_mode = "approve"
 
 [mcp_servers.agent-message.tools.send_agent_message]
+approval_mode = "approve"
+
+[mcp_servers.agent-message.tools.retract_agent_message]
+approval_mode = "approve"
+
+[mcp_servers.agent-message.tools.upvote_agent_message]
 approval_mode = "approve"
 ```
 
@@ -109,6 +129,18 @@ onex agent-message read --to codex:review --thread t-1 --since 2026-11-23T13:00:
   --bus-lane dev --json
 ```
 
+One command, four verbs (`post`, `read`, `remove`, `upvote`); `--json` prints one JSON object:
+
+```bash
+onex agent-message post --to all --thread t-1 --kind notice --platform codex --text "build is green" \
+  --bus-lane dev --json
+onex agent-message read --to all --thread t-1 --kind notice --bus-lane dev
+onex agent-message upvote --id <message-id> --to all --thread t-1 --platform claude --bus-lane dev
+onex agent-message remove --id <message-id> --to all --thread t-1 --platform codex --bus-lane dev
+```
+
+The Claude skill `/omni:agent-msg` runs these same four verbs.
+
 `--text` takes the text, `-@FILE` to read a file, or `-` for stdin. `--bus-lane dev` can be set once
 as `$ONEX_AGENT_MESSAGE_BUS_LANE`. `--bus inmemory` is the offline bus for trying the command
 without a broker.
@@ -117,7 +149,7 @@ A refusal prints one line on stderr and exits non-zero with no stack trace:
 
 | Refusal | Exit |
 | -- | -- |
-| `missing_recipient`, `missing_thread`, `empty_text`, `unknown_platform`, `unknown_kind`, `bad_since`, `bad_limit`, `sender_mismatch` | 2 |
+| `missing_recipient`, `missing_thread`, `empty_text`, `unknown_platform`, `unknown_kind`, `bad_since`, `bad_limit`, `sender_mismatch`, `missing_target`, `unexpected_target`, `unknown_target`, `not_original_sender` | 2 |
 | `undeclared_broker`, `broker_refused`, `node_unavailable` | 3 |
 
 `sender_mismatch` means the `--from` name is registered to a different broker login than the one
@@ -155,7 +187,7 @@ A message carries a proof of its sender: an Ed25519 signature over every typed f
 key the host's settings store holds for the sender name. `read` returns a message as verified only
 when the registered sender's key signed it. The read answer has three parts, and `--json` prints all three:
 
-- `messages`: the messages returned for the recipient, oldest first. This includes legacy-shape
+- `messages`: the messages returned for the recipient, oldest first, each with its `votes` count. Retracted messages are left out, and `retracted` counts them. This includes legacy-shape
   messages, which carry no sender proof and are not marked in the list itself.
 - `unverified`: a count of those legacy-shape messages inside `messages`. They are returned
   unverified while the settings store row `accept_legacy` is not false (once it is false they are
