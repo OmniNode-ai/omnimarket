@@ -120,6 +120,16 @@ repos:
       - id: commit-hygiene-message
         stages: [commit-msg]
         require_serial: true
+  # OMN-27602: the handler dependency injection check, at the newest omnibase_core tag that carries
+  # the call-site rule for a handler or bus a module builds for itself. A second block, so the pin of
+  # the validators below does not move. The baseline holds today's findings per file and only shrinks.
+  # SYNC with ci.yml step 'Handler DI gate (OMN-27602)': keep that tag equal to this rev.
+  - repo: https://github.com/OmniNode-ai/omnibase_core
+    rev: dev-20261215093528-3d3e0889e3e6
+    hooks:
+      - id: handler-di-gate
+        require_serial: true
+        args: [--baseline, .onex_ratchets/handler_di_baseline.txt]
   # OMN-21940: five validators this repository used to run from its own script
   # copies. The rule code is omnibase_core's, at this rev; only the inputs stay here.
   # The rev is the first dev-merge tag whose check-release-identity runtime installs
@@ -134,7 +144,7 @@ repos:
       # G-NODE point 2 that this config did not run, scoped by directory glob to the stopped-line fill
       # plan's nodes so each is judged by them from its first commit, with no baseline entry. Wired here:
       # the handler-shape ratchet and binding conformance. Not yet wired, because the remote lane start
-      # nodes fail them today: handler-di-gate, check-no-io-outside-effects and the contracts-and-DI
+      # nodes fail them today: check-no-io-outside-effects and the contracts-and-DI
       # validator (validator_contracts_and_di, which core publishes no hook for).
       - id: canonical-handler-shape-ratchet
         files: ^src/omnimarket/nodes/(node_floor_fill_[^/]+|node_floor_task_ticket_[^/]+|node_lane_process_effect|node_remote_lane_start_[^/]+|node_agent_performance_review_[^/]+)/.*\.py$
@@ -797,6 +807,15 @@ repos:
       # drift from the tree. The refusal prints the exact command that times and records the file.
       # The CI twin is the "Added test files are in the durations record" step of the lint job;
       # test_committed_record_leaves_fewer_than_fifty_test_files_unrecorded stays as the backstop.
+      # OMN-27470: CI twin is the 'No-account sign-in flag falsifiers' step of lint-group-2.
+      - id: account-optional-flag
+        name: No-account sign-in flag falsifiers (OMN-27470)
+        language: system
+        entry: env -u PYTHONPATH uv run --frozen pytest tests/nodes/node_onex_sign_in_effect/test_account_optional_flag_omn27470.py tests/nodes/node_onex_sign_in_effect/test_account_optional_flag_real_store_omn27470.py tests/ci/test_account_optional_wiring_omn27470.py -q -n 0 -p no:randomly --no-cov
+        files: ^(src/omnimarket/nodes/node_onex_sign_in_effect/.*|tests/nodes/node_onex_sign_in_effect/test_account_optional_flag.*|tests/ci/test_account_optional_wiring_omn27470\.py|\.github/workflows/ci\.yml|\.pre-commit-config\.yaml)$
+        pass_filenames: false
+        stages: [pre-commit]
+
       - id: test-duration-record-check
         name: Added test files are in the durations record (OMN-23560)
         language: system
@@ -1558,6 +1577,16 @@ repos:
         language: system
         entry: uv run pytest tests/nodes/node_dev_tag_pin_mover_compute/test_pin_supersede_omn25728.py tests/ci/test_pin_supersede_wired_omn25728.py -q --no-cov -p no:randomly
         files: ^(src/omnimarket/nodes/node_dev_tag_pin_mover_compute/(handlers/handler_dev_tag_pin_supersede\.py|models/.*)|tests/nodes/node_dev_tag_pin_mover_compute/test_pin_supersede_omn25728\.py|tests/ci/test_pin_supersede_wired_omn25728\.py)$
+        pass_filenames: false
+        stages: [pre-commit]
+
+      # OMN-27099: the hard-issue route check and its known-bad / known-good samples. SYNC with the
+      # ci.yml lint-group-6 step "Hard-issue route check".
+      - id: hard-issue-route-check
+        name: Hard-issue route check (OMN-27099)
+        language: system
+        entry: uv run --frozen python -m omnimarket.handlers.routing.hard_issue_route_check && uv run --frozen pytest tests/unit/delegation/test_hard_issue_route_omn27099.py tests/ci/test_hard_issue_route_wired_omn27099.py -q --no-cov -n 0 -p no:randomly
+        files: ^(src/omnimarket/handlers/routing/hard_issue_route_check\.py|src/omnimarket/models/delegation/model_claude_api_overlay\.py|tests/unit/delegation/test_hard_issue_route_omn27099\.py|tests/ci/test_hard_issue_route_wired_omn27099\.py)$
         pass_filenames: false
         stages: [pre-commit]
 

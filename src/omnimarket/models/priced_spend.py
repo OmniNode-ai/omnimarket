@@ -20,6 +20,9 @@ from typing import TYPE_CHECKING
 
 from omnibase_core.enums.enum_tier_cost_type import EnumTierCostType
 
+from omnimarket.models.model_tenant_routing_overlay_backend import (
+    TENANT_OVERLAY_TIER_NAME,
+)
 from omnimarket.pricing import _load_table, resolve_tier_cost
 
 if TYPE_CHECKING:
@@ -226,6 +229,26 @@ def _declared_free(name: str) -> bool:
     )
 
 
+def _projection_priced_overlay_spend(
+    row: Mapping[str, object], spend: Decimal
+) -> Decimal | None:
+    """A positive cost the delegation projection priced from the BYOK catalogue (OMN-27585).
+
+    A call on a customer's own key serves on the tenant overlay tier and the
+    canonical terminal names no backend, so the row's ``backend_id`` and
+    ``delegated_to`` (the model) name no BYOK backend above. The projection prices
+    that call from the endpoint it ran on (OMN-26953) and stores ``metered`` as the
+    source of the cost. That pair is a named price source: a positive cost on the
+    overlay tier with source ``metered``. Any other row, and a row read without
+    those two columns, stays unpriced.
+    """
+    tier = str(row.get("cost_tier_name") or "").strip().casefold()
+    source = str(row.get("cost_measurement_source") or "").strip().casefold()
+    if tier == TENANT_OVERLAY_TIER_NAME and source == "metered" and spend > 0:
+        return spend
+    return None
+
+
 def priced_spend(row: Mapping[str, object]) -> Decimal | None:
     """The row's ``cost_usd`` as spend, or None when no named price stands behind it.
 
@@ -269,6 +292,6 @@ def priced_spend(row: Mapping[str, object]) -> Decimal | None:
                 prices, _, _ = priced
                 free = prices == (Decimal("0"), Decimal("0"))
                 return None if free and spend > 0 else spend
-        return None
+        return _projection_priced_overlay_spend(row, spend)
     free = entry.input_cost_per_1k == 0 and entry.output_cost_per_1k == 0
     return None if free and spend > 0 else spend

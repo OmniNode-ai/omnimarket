@@ -1,4 +1,4 @@
-"""Golden chain tests for node_baseline_capture.
+"""Golden chain tests for node_baseline_probe_capture.
 
 Verifies end-to-end capture behavior:
   - dry_run skips artifact write
@@ -18,13 +18,13 @@ from pathlib import Path
 
 import pytest
 
-from omnimarket.nodes.node_baseline_capture.handlers.handler_baseline_capture import (
+from omnimarket.nodes.node_baseline_probe_capture.handlers.handler_baseline_capture import (
     HandlerBaselineCapture,
     ModelBaselineCaptureRequest,
     ModelBaselineCaptureResult,
     ProbeProtocol,
 )
-from omnimarket.nodes.node_baseline_capture.models.model_baseline import (
+from omnimarket.nodes.node_baseline_probe_capture.models.model_baseline import (
     BaselineProbeType,
     ModelBaselineSnapshot,
     ModelGitBranchSnapshot,
@@ -57,7 +57,7 @@ class MockProbePRs:
         ]
         self.call_count = 0
 
-    async def collect(self, omni_home: str) -> list[ProbeSnapshotItem]:
+    async def collect(self, workspace_root: str) -> list[ProbeSnapshotItem]:
         self.call_count += 1
         return self._items
 
@@ -78,7 +78,7 @@ class MockProbeTickets:
         ]
         self.call_count = 0
 
-    async def collect(self, omni_home: str) -> list[ProbeSnapshotItem]:
+    async def collect(self, workspace_root: str) -> list[ProbeSnapshotItem]:
         self.call_count += 1
         return self._items
 
@@ -97,7 +97,7 @@ class MockProbeGitBranches:
         ]
         self.call_count = 0
 
-    async def collect(self, omni_home: str) -> list[ProbeSnapshotItem]:
+    async def collect(self, workspace_root: str) -> list[ProbeSnapshotItem]:
         self.call_count += 1
         return self._items
 
@@ -105,7 +105,7 @@ class MockProbeGitBranches:
 class MockProbeAlwaysFails:
     name = BaselineProbeType.SYSTEM_HEALTH
 
-    async def collect(self, omni_home: str) -> list[ProbeSnapshotItem]:
+    async def collect(self, workspace_root: str) -> list[ProbeSnapshotItem]:
         msg = "Infra unavailable"
         raise RuntimeError(msg)
 
@@ -129,7 +129,7 @@ def _make_request(
     probes: list[str] | None = None,
     dry_run: bool = False,
     output_path: str | None = None,
-    omni_home: str = "/tmp/omni_home_test",
+    workspace_root: str = "/tmp/workspace_root_test",
 ) -> ModelBaselineCaptureRequest:
     return ModelBaselineCaptureRequest(
         baseline_id="test-baseline-2026-04-09",
@@ -140,7 +140,7 @@ def _make_request(
             BaselineProbeType.GIT_BRANCHES,
         ],
         label="test run",
-        omni_home=omni_home,
+        workspace_root=workspace_root,
         output_path=output_path,
         dry_run=dry_run,
     )
@@ -236,7 +236,7 @@ class TestBaselineCaptureGoldenChain:
     async def test_all_probe_types_registered(self, tmp_path: Path) -> None:
         """Request with all probe names succeeds with explicit mock registry."""
         output_file = tmp_path / "all-probes.json"
-        from omnimarket.nodes.node_baseline_capture.models.model_baseline import (
+        from omnimarket.nodes.node_baseline_probe_capture.models.model_baseline import (
             ModelDbRowCountSnapshot,
             ModelKafkaTopicSnapshot,
             ModelServiceHealthSnapshot,
@@ -273,7 +273,7 @@ class TestBaselineCaptureGoldenChain:
         request = ModelBaselineCaptureRequest(
             baseline_id="all-probes-test",
             probes=list(BaselineProbeType),
-            omni_home="/tmp/test",
+            workspace_root="/tmp/test",
             output_path=str(output_file),
         )
 
@@ -289,7 +289,7 @@ class TestBaselineCaptureGoldenChain:
         request = ModelBaselineCaptureRequest(
             baseline_id="unknown-probe-test",
             probes=["github_prs", "nonexistent_probe"],
-            omni_home="/tmp/test",
+            workspace_root="/tmp/test",
             output_path=str(output_file),
         )
 
@@ -335,7 +335,7 @@ def _make_mock_probe(probe_name: str, items: list[ProbeSnapshotItem]) -> object:
     class _MockProbe:
         name = probe_name
 
-        async def collect(self, omni_home: str) -> list[ProbeSnapshotItem]:
+        async def collect(self, workspace_root: str) -> list[ProbeSnapshotItem]:
             return items
 
     return _MockProbe()
