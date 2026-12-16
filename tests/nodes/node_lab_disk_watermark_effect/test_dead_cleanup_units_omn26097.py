@@ -65,7 +65,9 @@ def _overlay(tmp_path: Path) -> Path:
     return path
 
 
-def _handler(tmp_path: Path, dead: tuple[tuple[str, tuple[str, ...]], ...]):  # type: ignore[no-untyped-def]
+def _handler(
+    tmp_path: Path, dead: tuple[tuple[str, tuple[str, ...]], ...]
+) -> HandlerLabDiskWatermark:
     return HandlerLabDiskWatermark(
         usage=lambda _p: Usage(100 * GIB, 50 * GIB, 50 * GIB),
         now=lambda: datetime(2026, 12, 15, 12, tzinfo=UTC),
