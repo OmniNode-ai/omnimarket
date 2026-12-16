@@ -4,6 +4,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+
 from omnibase_core.enums.enum_delegation_traffic_class import EnumDelegationTrafficClass
 
 from omnimarket.nodes.node_projection_delegation.models.model_data_source_fold_request import (
@@ -27,4 +29,19 @@ class HandlerDelegationDataSourceFold:
         return request.envelope_source
 
 
-__all__ = ["HandlerDelegationDataSourceFold", "ModelDataSourceFoldRequest"]
+def canonical_terminal_data_source(payload: Mapping[str, object]) -> str | None:
+    """The experiment label a canonical terminal's own typed provenance owes its row, else None (OMN-23175)."""
+    provenance = payload.get("provenance")
+    if (
+        isinstance(provenance, Mapping)
+        and provenance.get("traffic_class") == EnumDelegationTrafficClass.SYNTHETIC
+    ):
+        return DATA_SOURCE_EXPERIMENT
+    return None
+
+
+__all__ = [
+    "HandlerDelegationDataSourceFold",
+    "ModelDataSourceFoldRequest",
+    "canonical_terminal_data_source",
+]
