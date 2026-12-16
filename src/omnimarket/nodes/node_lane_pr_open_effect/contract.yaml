@@ -1,0 +1,77 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# ONEX Node Contract - Lane PR Open Effect (OMN-27013)
+#
+# The consumer of the needs=pr-open MSG a lane's closeout sends when it pushed a branch and
+# could not open the pull request from where it ran. Hosted by a serve process on the host
+# that holds the pushed branch's body file and the onex scm entry; shared runtimes must not
+# attach it, so the contract declares runtime_dispatch and no event_bus block.
+name: "node_lane_pr_open_effect"
+lifecycle: experimental
+node_type: "EFFECT_GENERIC"
+runtime_profiles: [effects]
+contract_version:
+  major: 0
+  minor: 1
+  patch: 0
+node_version: "0.1.0"
+description: >
+  Takes one accepted ledger row; for a MSG row with needs=pr-open it opens the pull request
+  for the repo and branch the row names through onex scm pr-create, unless a pull request for
+  that head is already open. Every row is answered: opened, already_open, refused, failed or
+  not_needs_pr_open.
+input_model:
+  name: "ModelLanePrOpenRequest"
+  module: "omnimarket.nodes.node_lane_pr_open_effect.models.model_lane_pr_open"
+  description: "One accepted ledger row event carrying the exact row as raw_row."
+output_model:
+  name: "ModelLanePrOpenResult"
+  module: "omnimarket.nodes.node_lane_pr_open_effect.models.model_lane_pr_open"
+  description: "The outcome for the row, with repo, branch and the failure detail."
+handler:
+  module: "omnimarket.nodes.node_lane_pr_open_effect.handlers.handler_lane_pr_open"
+  class: "HandlerLanePrOpen"
+  input_model: "omnimarket.nodes.node_lane_pr_open_effect.models.model_lane_pr_open.ModelLanePrOpenRequest"
+handler_routing:
+  routing_strategy: "operation_match"
+  default_handler: "omnimarket.nodes.node_lane_pr_open_effect.handlers.handler_lane_pr_open:HandlerLanePrOpen"
+  handlers:
+    - operation: "open_lane_pr"
+      handler:
+        name: "HandlerLanePrOpen"
+        module: "omnimarket.nodes.node_lane_pr_open_effect.handlers.handler_lane_pr_open"
+      input_model: "omnimarket.nodes.node_lane_pr_open_effect.models.model_lane_pr_open.ModelLanePrOpenRequest"
+      output_model: "omnimarket.nodes.node_lane_pr_open_effect.models.model_lane_pr_open.ModelLanePrOpenResult"
+descriptor:
+  node_archetype: effect
+  purity: effectful
+  idempotent: true
+  timeout_ms: 700000
+runtime_dispatch:
+  command_topic: "onex.evt.omnimarket.work-ledger-row-accepted.v1"
+  terminal_events:
+    success: "onex.evt.omnimarket.lane-pr-open-completed.v1"
+    failure: "onex.evt.omnimarket.lane-pr-open-failed.v1"
+  # No event_bus subscription: a serve process on the host that holds the pushed branch hosts the node and
+  # hands it each accepted row; a person or a lane can also run it once over one row.
+  on_demand:
+    command: uv run onex run-node node_lane_pr_open_effect --input <request.json>, which opens the pull request one needs=pr-open row names
+    owner: OmniNode Platform Team
+published_events:
+  - event_type: ModelLanePrOpenResult
+    topic: onex.evt.omnimarket.lane-pr-open-completed.v1
+    description: "The outcome of one needs=pr-open row, answered whatever happened."
+externally_consumed_topics:
+  - onex.evt.omnimarket.lane-pr-open-completed.v1
+  - onex.evt.omnimarket.lane-pr-open-failed.v1
+metadata:
+  transport_type: kafka
+  ticket: OMN-27013
+  description: "Opens the pull request a needs=pr-open MSG names"
+  author: "OmniNode Team"
+  tags:
+    - "effect"
+    - "lane"
+    - "OMN-27013"
+  related_tickets:
+    - "OMN-27013"
