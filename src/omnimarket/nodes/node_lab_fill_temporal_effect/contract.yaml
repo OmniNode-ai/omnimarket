@@ -136,3 +136,9 @@ lane_queue:
     # The runner stays on this host and asks every host with a slot. Started on another host it answers PLACED first and is pinned
     # there: both lanes of the second scheduled run ended that way with no free slot and never started.
     ONEX_REMOTE_LANE_HOST_RUNNER: "0"
+
+# The installed omni plugin's root: its lane-brief checker holds the ticket mint rule the queue-load verb applies to each line.
+# Where it is unset no mint rule is applied, and the runner's own pre-placement check still refuses the line.
+env_dependencies:
+  - name: OMNI_PLUGIN_ROOT
+    default: ""

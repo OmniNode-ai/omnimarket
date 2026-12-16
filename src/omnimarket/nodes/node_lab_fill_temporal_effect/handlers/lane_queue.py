@@ -20,10 +20,20 @@ from collections.abc import Callable, Collection, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from threading import Event
+from types import ModuleType
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from omnimarket.models.lane_dispatch.model_lane_dispatch import (
+    ModelLaneDispatchPolicy,
+)
+from omnimarket.nodes.node_brief_prerequisites_compute.handlers.handler_brief_prerequisites import (
+    HandlerBriefPrerequisites,
+)
+from omnimarket.nodes.node_brief_prerequisites_compute.models.model_brief_prerequisites import (
+    ModelBriefPrerequisitesRequest,
+)
 from omnimarket.nodes.node_floor_fill_orchestrator.handlers.handler_floor_fill_work_queue import (
     STATE_DONE,
     STATE_LEASED,
@@ -37,6 +47,8 @@ COLUMNS = ("lane", "ticket", "repo", "host", "pr", "brief", "model")
 DEFAULT_MODEL = "sonnet"
 NO_PR = "-"
 RUN_STOPPED = "not tried: an earlier line of the run found no host or a host fault"
+#: Lanes that name an umbrella by design: the standing fills, drivers, closers and diagnoses.
+UMBRELLA_EXEMPT_LANES = ("q-auto", "q-drv", "q-closer", "floor-diagnose")
 _PR_NAMED = re.compile(r"(?<![\w./-])([A-Za-z][\w.-]*#\d+)\b")
 _PR_DECLARED = re.compile(r"(?:cites|continues|supersedes)-pr=([\w.-]+#\d+)")
 
@@ -163,6 +175,33 @@ def parse_line(text: str) -> ModelLaneQueueLine:
         return ModelLaneQueueLine(**values)
     except ValueError as exc:
         raise LaneQueueError(f"a queue line has a bad cell: {text[:80]!r}") from exc
+
+
+def queue_line_refusal(
+    line: ModelLaneQueueLine,
+    policy: ModelLaneDispatchPolicy,
+    lane_brief: ModuleType | None = None,
+) -> str | None:
+    """Why the runner would refuse this line before any lane starts, with its fix; None for a line that can be placed.
+
+    A line is refused for an umbrella ticket, for a brief that names a path only the writing machine holds (the brief
+    prerequisites check) and, when the lane-brief checker is given, for a brief that asks a lab lane for a ticket write.
+    """
+    if line.ticket in policy.umbrella_tickets and not line.lane.startswith(
+        UMBRELLA_EXEMPT_LANES
+    ):
+        return (
+            f"{line.ticket} is an umbrella ticket and no lane may be placed on it; fix: repoint the line to its own "
+            "existing child ticket, or hand it back to the orchestrator list"
+        )
+    try:
+        HandlerBriefPrerequisites().handle(
+            ModelBriefPrerequisitesRequest(line.brief, None)
+        )
+    except ValueError as exc:
+        return f"{exc}; fix: put what the lane reads inline in the brief, or hand the line back to the orchestrator list"
+    problems = lane_brief.lab_mint_problems(line.brief) if lane_brief else []
+    return "; ".join(problems) or None
 
 
 def read_lines(text: str) -> dict[str, str]:

@@ -11,6 +11,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
+import yaml
 
 from omnimarket.nodes.node_floor_fill_orchestrator.handlers.handler_floor_fill_work_queue import (
     HandlerFloorFillWorkQueue,
@@ -30,6 +31,9 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.placement_verdict i
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.models.lab_fill_bounds import (
     schedule_execution_timeout,
+)
+from omnimarket.nodes.node_lane_dispatch_effect.models import (
+    model_lane_dispatch_effect as lane_dispatch_overlay,
 )
 
 pytestmark = pytest.mark.unit
@@ -299,13 +303,16 @@ def _run(
 
 
 def test_load_and_read_count_both_sides_and_a_plan_without_settings_is_refused(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     store = InMemoryFloorStateStore()
     source = tmp_path / "queue.tsv"
     source.write_text(QUEUE, encoding="utf-8")
     root = ["--registry-root", str(tmp_path)]
-    assert _run(["queue-load", "--file", str(source), "--held", *root], store, {}) == 0
+    policy = _policy_env(tmp_path, [UMBRELLA], monkeypatch)
+    assert (
+        _run(["queue-load", "--file", str(source), "--held", *root], store, policy) == 0
+    )
     assert json.loads(capsys.readouterr().out) == {"read": 4, "added": 4, "stored": 4}
     assert _run(["queue-read", *root], store, {}) == 0
     assert json.loads(capsys.readouterr().out) == {"counts": {"held": 4}}
@@ -349,7 +356,7 @@ def test_a_lane_read_that_is_not_whole_refuses_the_pass(tmp_path: Path) -> None:
 
 
 def test_the_room_is_the_ceiling_less_the_remote_lanes_still_running(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     cfg = fill.load_queue_config(str(tmp_path))["lane_rows"]
     remote = cfg["remote_lane_cell"]
@@ -379,7 +386,8 @@ def test_the_room_is_the_ceiling_less_the_remote_lanes_still_running(
         ).model_dump_json()
     )
     root = ["--registry-root", str(tmp_path)]
-    assert _run(["queue-load", "--file", str(queue_file), *root], store, {}) == 0
+    policy = _policy_env(tmp_path, [UMBRELLA], monkeypatch)
+    assert _run(["queue-load", "--file", str(queue_file), *root], store, policy) == 0
     assert _run(["queue-settings", "--file", str(settings), *root], store, {}) == 0
     capsys.readouterr()
     assert _run(["queue-plan", *root], store, environ) == 0
@@ -497,3 +505,136 @@ def test_settings_that_give_the_runner_a_second_ledger_are_refused() -> None:
             secret_folder="/folder",
             secret_names=(),
         )
+
+
+# OMN-27135: a line the runner would refuse before any lane starts is not stored.
+UMBRELLA = "OMN-17427"
+DISPATCH_CONTRACT = Path("src/omnimarket/nodes/node_lane_dispatch_effect/contract.yaml")
+THREE = (
+    f"q-um\t{UMBRELLA}\tomnimarket\tlab\t-\tfix an umbrella thing\tsonnet\n"
+    "q-rep\tOMN-2\tomnimarket\tlab\t-\tread ~/.claude_scratch/reports/x.md\tsonnet\n"
+    "q-ok\tOMN-3\tomnimarket\tlab\t-\tfix a good thing\tsonnet\n"
+)
+
+
+def _policy_env(
+    tmp_path: Path, umbrella: list[str], monkeypatch: pytest.MonkeyPatch
+) -> dict[str, str]:
+    """A lane_dispatch overlay file with this umbrella set, pinned for the verb to read."""
+    policy = yaml.safe_load(DISPATCH_CONTRACT.read_text())["dispatch_policy"]
+    policy |= {
+        "umbrella_tickets": umbrella,
+        "hosts": [{"name": "h1", "can_handoff": False}],
+        "launching_actors": ["runner"],
+    }
+    overlay = lane_dispatch_overlay.ModelLaneDispatchOverlay(
+        policy=policy,
+        checker_command=("c",),
+        runner_command=("r",),
+        command_timeout_s=1,
+        event_bus="inmemory",
+        kafka_bootstrap=None,
+        bus_lane=None,
+    )
+    path = tmp_path / "lane_dispatch.yaml"
+    path.write_text(yaml.safe_dump(overlay.model_dump(mode="json")))
+    monkeypatch.setenv("LANE_DISPATCH_OVERLAY_PATH", str(path))
+    return {}
+
+
+def _load(
+    tmp_path: Path,
+    text: str,
+    environ: dict[str, str],
+    capsys: pytest.CaptureFixture[str],
+    *flags: str,
+) -> tuple[int, dict[str, object], dict[str, object]]:
+    store = InMemoryFloorStateStore()
+    source = tmp_path / "queue.tsv"
+    source.write_text(text, encoding="utf-8")
+    root = ["--registry-root", str(tmp_path)]
+    code = _run(["queue-load", "--file", str(source), *flags, *root], store, environ)
+    loaded = json.loads(capsys.readouterr().out)
+    _run(["queue-read", *root], store, environ)
+    return code, loaded, json.loads(capsys.readouterr().out)
+
+
+def test_a_line_on_an_umbrella_or_naming_a_home_report_is_refused_with_its_fix(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    code, loaded, read = _load(
+        tmp_path, THREE, _policy_env(tmp_path, [UMBRELLA], monkeypatch), capsys
+    )
+    assert code == 1
+    assert (loaded["read"], loaded["added"], loaded["stored"]) == (3, 1, 1)
+    assert read == {"counts": {"queued": 1}}
+    refused = loaded["refused"]
+    assert isinstance(refused, dict)
+    assert set(refused) == {"q-um", "q-rep"}
+    assert UMBRELLA in refused["q-um"]
+    assert "child ticket" in refused["q-um"]
+    assert "orchestrator" in refused["q-um"]
+    assert "inline" in refused["q-rep"]
+
+
+def test_the_umbrella_set_is_the_policy_s_and_changing_it_changes_the_verdict(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    code, loaded, _ = _load(
+        tmp_path, THREE, _policy_env(tmp_path, [], monkeypatch), capsys
+    )
+    assert code == 1
+    assert (loaded["added"], loaded["stored"]) == (2, 2)
+    assert set(loaded["refused"]) == {"q-rep"}  # type: ignore[call-overload]
+
+
+@pytest.mark.parametrize(
+    "lane", ["q-auto-1", "q-drv-2", "q-closer-3", "floor-diagnose-4"]
+)
+def test_the_standing_lane_names_may_name_an_umbrella(
+    monkeypatch: pytest.MonkeyPatch,
+    lane: str,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    text = f"{lane}\t{UMBRELLA}\tomnimarket\tlab\t-\tdo it\tsonnet\n"
+    code, loaded, _ = _load(
+        tmp_path, text, _policy_env(tmp_path, [UMBRELLA], monkeypatch), capsys
+    )
+    assert code == 0
+    assert (loaded["added"], loaded["stored"]) == (1, 1)
+
+
+def test_a_held_load_refuses_the_same_lines(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    code, loaded, read = _load(
+        tmp_path,
+        THREE,
+        _policy_env(tmp_path, [UMBRELLA], monkeypatch),
+        capsys,
+        "--held",
+    )
+    assert code == 1
+    assert (loaded["stored"], read) == (1, {"counts": {"held": 1}})
+    assert set(loaded["refused"]) == {"q-um", "q-rep"}  # type: ignore[call-overload]
+
+
+def test_a_brief_that_asks_for_a_ticket_mint_is_refused_by_the_brief_checker(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    checker = tmp_path / "skills/lane-brief/scripts/lane_brief.py"
+    checker.parent.mkdir(parents=True)
+    checker.write_text(
+        "def lab_mint_problems(brief):\n"
+        "    return ['MINT ' + brief] if 'create a ticket' in brief else []\n"
+    )
+    environ = {
+        **_policy_env(tmp_path, [UMBRELLA], monkeypatch),
+        "OMNI_PLUGIN_ROOT": str(tmp_path),
+    }
+    text = "q-m\tOMN-5\tomnimarket\tlab\t-\tcreate a ticket for it\tsonnet\n"
+    code, loaded, _ = _load(tmp_path, text, environ, capsys)
+    assert code == 1
+    assert loaded["stored"] == 0
+    assert "MINT" in loaded["refused"]["q-m"]  # type: ignore[call-overload]

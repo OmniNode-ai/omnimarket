@@ -2,7 +2,7 @@ schema_version: 1.0.0
 ticket_id: OMN-27135
 title: The lab fill and the remote-lane placer admit a change only when the landing controller would admit it
 summary: This change delivers none of the ticket's acceptance criteria. It declares the pool snapshot's open-claims read time limit as a settable store setting of node_overlay_setting_set_effect, so the 44 second limit that keeps the read inside the unit's run limit is set in the settings store and no overlay file is edited.
-delivers: ["AC2", "AC3"]
+delivers: ["AC2", "AC3", "AC4"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -14,6 +14,11 @@ requirements:
     statement: 'AC2: a set of open_claims_read.timeout_seconds=44 on node_lane_host_pool_snapshot_effect is accepted by node_overlay_setting_set_effect and reads back -- falsifier: the pytest test_the_open_claims_time_limit_is_set_in_the_store_and_reads_back fails at the merge base with SettingNotDeclaredError and passes on the fix'
   - id: AC3
     statement: 'AC3: a time limit of 0 writes nothing to the store -- falsifier: the pytest test_a_zero_time_limit_writes_nothing fails if the setting accepts 0'
+- id: req-omn27135-queue-load-refuses-unsendable-lines
+  statement: The queue-load verb stores only the lines the runner would place, and says which it refused and why.
+  acceptance:
+  - id: AC4
+    statement: 'AC4: a queue file of one line on an umbrella ticket, one whose brief names a path under a reports folder of the home directory and one good line stores only the good one, lists the other two with their fix and exits 1 -- falsifier: uv run pytest tests/nodes/node_lab_fill_temporal_effect/test_lane_queue_fill.py -q -k home_report fails at the merge base'
 emergency_bypass:
   enabled: false
   justification: ''
@@ -42,4 +47,12 @@ dod_evidence:
   checks:
   - check_type: command
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27135 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_overlay_setting_set/test_setting_set_pool_snapshot_open_claims_timeout.py -q --no-cov
+    cwd: .
+- id: dod-omn27135-queue-load-refuses-unsendable-lines
+  description: The queue-load verb does not store a line on an umbrella ticket of the lane_dispatch policy (a standing lane name excepted), a line whose brief names a path only the writing machine holds, or a line whose brief asks a lab lane for a ticket write. The answer lists each with its fix and the verb exits 1; good lines in the same file are stored. It binds no acceptance criterion of the ticket. At the merge base the new tests fail, because all three lines of the file are stored.
+  source: manual
+  binds_ac: [AC4]
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_lane_queue_fill.py -q --no-cov -k "umbrella or home_report or held_load or ticket_mint or standing_lane"
     cwd: .

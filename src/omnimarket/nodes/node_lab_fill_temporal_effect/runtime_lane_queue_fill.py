@@ -4,7 +4,8 @@
 
 queue-plan      lease this run's lines (the plan step); its answer is the launch step's stdin
 queue-place     place each leased line with the remote-lane runner and settle it (the launch step)
-queue-load      load queue lines from a file, or ``-`` for stdin; ``--held`` stores them without making them placeable
+queue-load      load queue lines from a file, or ``-`` for stdin; ``--held`` stores them without making them placeable;
+                a line the runner would refuse is not stored: the answer lists it with its fix and the verb exits 1
 queue-activate  make held lines placeable (``--lane`` names them, a refused line too once its cause is fixed; none is all held)
 queue-settings  store the operator's placement settings (JSON, from a file or ``-``); placing refuses without them
 queue-read      print the count per state and, with ``--reasons``, the reason of every line that is waiting or refused
@@ -26,14 +27,22 @@ from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import ModuleType
 from typing import Any, NamedTuple, cast
 
 import yaml
 from pydantic import ValidationError
 
+from omnimarket.handlers.overlay_store.overlay_errors import NodeOverlayError
 from omnimarket.handlers.process_environment import (
     export_to_process_environment,
     process_environment,
+)
+from omnimarket.models.lane_dispatch.model_lane_dispatch import (
+    ModelLaneDispatchPolicy,
+)
+from omnimarket.nodes.node_dispatch_brief_shape_compute.handlers.handler_dispatch_brief_shape import (
+    load_lane_brief,
 )
 from omnimarket.nodes.node_floor_fill_orchestrator.handlers.handler_floor_fill_work_queue import (
     HandlerFloorFillWorkQueue,
@@ -47,14 +56,17 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
     ModelLaneQueuePlan,
     ModelLaneQueueSettings,
     launch_tick,
+    parse_line,
     place_argv,
     plan_tick,
+    queue_line_refusal,
     read_lines,
     task_text,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.step_runner import (
     ENV_STEP_KEY,
 )
+from omnimarket.nodes.node_lane_dispatch_effect.overlay import load_dispatch_overlay
 
 CONTRACT = Path(__file__).with_name("contract.yaml")
 VERBS = (
@@ -66,12 +78,37 @@ VERBS = (
     "queue-read",
 )
 EXIT_INPUT_UNAVAILABLE = 69
+EXIT_LINES_REFUSED = 1
+LANE_BRIEF_SCRIPT = Path("skills/lane-brief/scripts/lane_brief.py")
 #: The settings row's key; a lane name starts with a letter or digit, so no line can take it.
 SETTINGS_KEY = "@placement-settings"
 
 
 class LaneQueueInputError(Exception):
     """An input of the pass could not be read; the text names the source."""
+
+
+class LaneQueueLinesRefusedError(Exception):
+    """A load held lines back; ``answer`` is the load's answer with each refused line and its reason."""
+
+    def __init__(self, answer: str) -> None:
+        super().__init__(answer)
+        self.answer = answer
+
+
+def dispatch_policy() -> ModelLaneDispatchPolicy:
+    """The lane_dispatch policy, whose umbrella tickets no queue line may name."""
+    try:
+        return load_dispatch_overlay().policy
+    except NodeOverlayError as exc:
+        raise LaneQueueInputError(f"lane-dispatch-policy: {exc}") from exc
+
+
+def brief_checker(environ: Mapping[str, str]) -> ModuleType | None:
+    """The lane-brief checker of the installed plugin, which holds the ticket mint rule; None where none is installed."""
+    root = environ.get("OMNI_PLUGIN_ROOT", "")
+    script = Path(root) / LANE_BRIEF_SCRIPT
+    return load_lane_brief(str(script)) if root and script.is_file() else None
 
 
 def load_queue_config(registry_root: str) -> dict[str, Any]:
@@ -323,9 +360,23 @@ def _answer(
         return launch_tick(plan, queue, place, bounds).model_dump_json()
     if args.verb == "queue-load":
         lines = read_lines(_file_text(args.file))
-        added = queue.enqueue_documents(lines, held=args.held)
-        stored = sum(queue.document(lane) is not None for lane in lines)
-        return json.dumps({"read": len(lines), "added": added, "stored": stored})
+        policy, checker = dispatch_policy(), brief_checker(env)
+        refused = {
+            lane: reason
+            for lane, raw in lines.items()
+            if (reason := queue_line_refusal(parse_line(raw), policy, checker))
+        }
+        kept = {lane: raw for lane, raw in lines.items() if lane not in refused}
+        added = queue.enqueue_documents(kept, held=args.held)
+        stored = sum(queue.document(lane) is not None for lane in kept)
+        loaded: dict[str, object] = {
+            "read": len(lines),
+            "added": added,
+            "stored": stored,
+        }
+        if refused:
+            raise LaneQueueLinesRefusedError(json.dumps({**loaded, "refused": refused}))
+        return json.dumps(loaded)
     if args.verb == "queue-activate":
         return json.dumps({"activated": queue.activate(args.lane or None)})
     if args.verb == "queue-settings":
@@ -373,6 +424,9 @@ def run_verb(
     except LaneQueueInputError as exc:
         sys.stderr.write(f"lane-queue REFUSED {exc}\n")
         return EXIT_INPUT_UNAVAILABLE
+    except LaneQueueLinesRefusedError as held_back:
+        sys.stdout.write(held_back.answer + "\n")
+        return EXIT_LINES_REFUSED
     sys.stdout.write(answer + "\n")
     return 0
 
