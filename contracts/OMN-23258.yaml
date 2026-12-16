@@ -1,0 +1,31 @@
+schema_version: "1.0.0"
+ticket_id: "OMN-23258"
+title: "An hourly host unit runs the work ledger parity receipt node on the receipt host"
+summary: "Binds the omnimarket code part: the work-ledger-parity-receipt unit declares a systemd block so a Linux host installs it as a user service and timer from the same declaration. The install on the lab host, the settings store record and the retirement of the Mac copy are not claimed here."
+delivers: ["AC1"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn23258-parity-receipt-systemd"
+    statement: "The parity receipt unit installs as a systemd timer on a Linux host and makes no launchctl call."
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: on a Linux host the work-ledger-parity-receipt unit renders a service with TimeoutStartSec=1020 and a timer with OnUnitActiveSec=3600 and calls no launchctl -- falsifier: uv run pytest tests/nodes/node_host_installer_registry_units/test_work_ledger_parity_receipt_systemd_unit.py, failing when the unit carries no systemd block"
+evidence_requirements:
+  - kind: "tests"
+    description: "The parity receipt systemd unit test passes."
+    command: "uv run pytest tests/nodes/node_host_installer_registry_units/test_work_ledger_parity_receipt_systemd_unit.py -q --no-cov"
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn23258-systemd-block"
+    description: "Binds AC1: the parity receipt systemd unit test passes at the head."
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_host_installer_registry_units/test_work_ledger_parity_receipt_systemd_unit.py -q -n 0 --no-cov -p no:cacheprovider"
+        cwd: "."
