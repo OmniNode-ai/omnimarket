@@ -81,6 +81,38 @@ settable_settings:
     document_model: "omnimarket.models.overlay_documents.model_claude_harness_tiers_overlay:ModelClaudeHarnessTiersOverlay"
     # The first record names the empty ``tiers`` mapping: a set under tiers.{backend} refuses a document with no mapping at its parent.
     first_document: {schema_version: 1, tiers: {}}
+  # OMN-27659: the scheduled hosted minutes watch's five settings. The node's contract carries the defaults it starts from (no
+  # overlay file); the first record holds those defaults so a first set validates through the node's settings model.
+  - overlay_id: node_hosted_minutes_watch_scheduled_effect
+    loader_asserted: false
+    key: job_id
+    path: job_id
+    document_model: "omnimarket.nodes.node_hosted_minutes_watch_scheduled_effect.models.model_hosted_minutes_scheduled_settings:ModelHostedMinutesScheduledSettings"
+    first_document: {job_id: hosted-minutes-watch, run_interval_seconds: 86400, grace_seconds: 3600, org: OmniNode-ai, state_dir: "~/.local/state/omni/hosted-minutes-watch"}
+  - overlay_id: node_hosted_minutes_watch_scheduled_effect
+    loader_asserted: false
+    key: run_interval_seconds
+    path: run_interval_seconds
+    document_model: "omnimarket.nodes.node_hosted_minutes_watch_scheduled_effect.models.model_hosted_minutes_scheduled_settings:ModelHostedMinutesScheduledSettings"
+    first_document: {job_id: hosted-minutes-watch, run_interval_seconds: 86400, grace_seconds: 3600, org: OmniNode-ai, state_dir: "~/.local/state/omni/hosted-minutes-watch"}
+  - overlay_id: node_hosted_minutes_watch_scheduled_effect
+    loader_asserted: false
+    key: grace_seconds
+    path: grace_seconds
+    document_model: "omnimarket.nodes.node_hosted_minutes_watch_scheduled_effect.models.model_hosted_minutes_scheduled_settings:ModelHostedMinutesScheduledSettings"
+    first_document: {job_id: hosted-minutes-watch, run_interval_seconds: 86400, grace_seconds: 3600, org: OmniNode-ai, state_dir: "~/.local/state/omni/hosted-minutes-watch"}
+  - overlay_id: node_hosted_minutes_watch_scheduled_effect
+    loader_asserted: false
+    key: org
+    path: org
+    document_model: "omnimarket.nodes.node_hosted_minutes_watch_scheduled_effect.models.model_hosted_minutes_scheduled_settings:ModelHostedMinutesScheduledSettings"
+    first_document: {job_id: hosted-minutes-watch, run_interval_seconds: 86400, grace_seconds: 3600, org: OmniNode-ai, state_dir: "~/.local/state/omni/hosted-minutes-watch"}
+  - overlay_id: node_hosted_minutes_watch_scheduled_effect
+    loader_asserted: false
+    key: state_dir
+    path: state_dir
+    document_model: "omnimarket.nodes.node_hosted_minutes_watch_scheduled_effect.models.model_hosted_minutes_scheduled_settings:ModelHostedMinutesScheduledSettings"
+    first_document: {job_id: hosted-minutes-watch, run_interval_seconds: 86400, grace_seconds: 3600, org: OmniNode-ai, state_dir: "~/.local/state/omni/hosted-minutes-watch"}
   # OMN-24015: the smallest live topic listing that counts as a read for node_topic_required_absent_compute. The node's contract
   # carries the default it starts from; the first record holds that default so a first set validates through the node's rule model.
   - overlay_id: node_topic_required_absent_compute

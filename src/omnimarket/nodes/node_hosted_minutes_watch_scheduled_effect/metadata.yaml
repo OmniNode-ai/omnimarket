@@ -1,0 +1,28 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+---
+name: node_hosted_minutes_watch_scheduled_effect
+version: 1.0.0
+description: Scheduled private-repository hosted minutes watch with a 50,000 minute limit and an alert at 80 percent, settings read from the settings store with contract defaults, one run line per run.
+omnibase_core_compat: '>=0.39.0,<1.0.0'
+pack: core
+node_role: effect
+display_name: Hosted Minutes Watch Scheduled Effect
+entry_points:
+  onex.nodes:
+    node_hosted_minutes_watch_scheduled_effect: omnimarket.nodes.node_hosted_minutes_watch_scheduled_effect
+capabilities:
+  standalone: true
+  full_runtime: true
+  requires_network: true
+  requires_repo: false
+  requires_secrets: false
+  requires_docker: false
+  side_effect_class: filesystem_write
+dependencies:
+- omnibase_core>=0.39.0
+license: MIT
+tags:
+- effect
+- billing
+- actions
