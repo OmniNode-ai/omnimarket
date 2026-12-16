@@ -218,3 +218,24 @@ def test_tick_state_replayed_request_records_once() -> None:
     assert len(handler.read_log(SCOPE, EnumTickStateLog.DECISIONS)) == len(
         RECORDED["performed"]
     )
+
+
+def test_tick_state_topics_are_the_contract_declared_outputs() -> None:
+    from omnimarket.nodes.node_pr_landing_bus_tick_effect.handlers.handler_pr_landing_tick_state import (
+        tick_state_topics,
+    )
+
+    topics = tick_state_topics()
+    assert topics["sidecar_topic"] == (
+        "onex.evt.omnimarket.pr-landing-tick-sidecar-recorded.v1"
+    )
+    assert topics["strict_slot_topic"] == (
+        "onex.evt.omnimarket.pr-landing-tick-strict-slot-recorded.v1"
+    )
+    assert topics["log_topic"] == "onex.evt.omnimarket.pr-landing-tick-log-recorded.v1"
+    assert topics["receipt_topic"] == (
+        "onex.evt.omnimarket.pr-landing-tick-receipt-recorded.v1"
+    )
+    assert topics["marker_topic"] == (
+        "onex.evt.omnimarket.pr-landing-tick-state-marker-recorded.v1"
+    )
