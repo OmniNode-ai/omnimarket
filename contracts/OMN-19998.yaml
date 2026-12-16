@@ -2026,4 +2026,11 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_mac_step_compute tests/nodes/node_lab_fill_effect/test_lab_fill_mac_step.py -q --no-cov -n 0 -p no:randomly
         cwd: .
-
+  - id: dod-omn19998-lab-fallback-dns-declared
+    description: The hosts that take the systemd-resolved fallback DNS drop-in are a declared setting of the settings store (overlay node_host_installer_net_units, key lab_fallback_dns_hosts). A first set with three hosts creates the record; an empty list, a host with no servers, a server that is not an IPv4 address, a duplicate host name and an undeclared sibling key are refused with nothing published. The resolved-dropin unit kind writes the drop-in, restarts systemd-resolved and never stops it. This scoped proof does not assert the controller criteria.
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_overlay_setting_set/test_setting_set_lab_fallback_dns.py tests/nodes/node_host_installer_net_units/test_host_net_units_resolved.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
