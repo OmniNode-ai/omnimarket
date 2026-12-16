@@ -231,3 +231,23 @@ def test_check_module_catches_a_handler_that_admits_a_known_bad_pr(
 
     monkeypatch.setattr(handler_module, "sent_row_names", lambda *_args, **_kw: False)
     assert any("second send" in p for p in run_samples(NodeReviewRequestEffect))
+
+
+def test_result_carries_every_declared_output_field() -> None:
+    b = batch([pr(), pr()], dry_run=True)
+    slack, ledger = FakeSlack(), FakeLedger()
+    result = HandlerReviewRequest(sample_container(slack, ledger)).handle(b)
+    dumped = result.model_dump()
+    assert set(dumped) == {
+        "correlation_id",
+        "dry_run",
+        "records",
+        "sent_count",
+        "unlogged_count",
+        "refused_count",
+    }
+    assert dumped["correlation_id"] == b.correlation_id
+    assert dumped["dry_run"] is True
+    assert dumped["sent_count"] == 0
+    assert dumped["unlogged_count"] == 0
+    assert dumped["refused_count"] == 0
