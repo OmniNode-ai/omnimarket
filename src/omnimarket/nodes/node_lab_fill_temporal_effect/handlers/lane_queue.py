@@ -271,7 +271,10 @@ def plan_tick(
     lookback = timedelta(seconds=bounds.claim_lookback_seconds)
     never_started: list[str] = []
     gave_up: list[str] = []
-    for lane, row in queue.rows().items():
+    # One reading of the queue answers every question below: the live store answers a key at a time (722 keys took 24 s).
+    rows = queue.rows()
+    changed: list[str] = []
+    for lane, row in list(rows.items()):
         age = _age(row, "placed_at", now)
         # A crash older than the line's own last send is the lane's earlier life: the re-send gets its chance.
         placed = None if age is None else now - age
@@ -294,6 +297,7 @@ def plan_tick(
             or not queue.reopen(lane, why)
         ):
             continue
+        changed.append(lane)
         if int(row.get("restarts", 0)) < bounds.max_restarts:
             never_started.append(lane)
         elif queue.lease(lane, placer):
@@ -301,13 +305,16 @@ def plan_tick(
             queue.refuse(lane, placer, f"{why} after {sends} sends")
             gave_up.append(lane)
 
-    take = list(queue.held_by(placer))
+    for lane in changed:
+        rows[lane] = queue.row(lane) or {}
+    take = list(queue.held_by(placer, rows))
     tickets = {_line_of(queue, lane).ticket for lane in take}
     already, unsettled, malformed = [], [], []
-    for lane in queue.pending():
+    waiting = queue.pending(rows)
+    for lane in waiting:
         if lane in take:
             continue
-        row = queue.row(lane) or {}
+        row = rows.get(lane) or {}
         if lane in claimed:
             if queue.lease(lane, placer) and queue.complete(lane, placer):
                 already.append(lane)
@@ -335,7 +342,9 @@ def plan_tick(
         take=tuple(take),
         room=room,
         leased=len(take),
-        pending=len(queue.pending()),
+        pending=len(
+            [lane for lane in waiting if lane not in already and lane not in malformed]
+        ),
         already_claimed=tuple(already),
         never_started=tuple(never_started),
         gave_up=tuple(gave_up),

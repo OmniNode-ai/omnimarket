@@ -105,10 +105,17 @@ class HandlerFloorFillWorkQueue:
             out[state] = out.get(state, 0) + 1
         return out
 
-    def pending(self) -> tuple[str, ...]:
-        """The queued keys that are neither placed, refused nor held, in queue order."""
+    def pending(
+        self, rows: Mapping[str, Mapping[str, Any]] | None = None
+    ) -> tuple[str, ...]:
+        """The queued keys that are neither placed, refused nor held, in queue order.
+
+        ``rows`` is a reading the caller already took with ``rows()``: the live store answers one key at a time, so a
+        caller that asks several questions of one moment reads once.
+        """
+        read = self.rows() if rows is None else rows
         return tuple(
-            item for item, row in self.rows().items() if row.get("state") not in _CLOSED
+            item for item, row in read.items() if row.get("state") not in _CLOSED
         )
 
     def document(self, item: str) -> str | None:
@@ -177,12 +184,15 @@ class HandlerFloorFillWorkQueue:
             },
         )
 
-    def held_by(self, placer: str) -> tuple[str, ...]:
-        """The keys ``placer`` holds a live lease on, in queue order (what a repeated step resumes)."""
+    def held_by(
+        self, placer: str, rows: Mapping[str, Mapping[str, Any]] | None = None
+    ) -> tuple[str, ...]:
+        """The keys ``placer`` holds a live lease on, in queue order (what a repeated step resumes); ``rows`` as in ``pending``."""
         now = self._now()
+        read = self.rows() if rows is None else rows
         return tuple(
             item
-            for item, row in self.rows().items()
+            for item, row in read.items()
             if row.get("state") == STATE_LEASED
             and row.get("holder") == placer
             and datetime.fromisoformat(str(row["expires_at"])) > now

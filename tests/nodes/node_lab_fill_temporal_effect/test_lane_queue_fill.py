@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 
 from omnimarket.nodes.node_floor_fill_orchestrator.handlers.handler_floor_fill_work_queue import (
+    LEASE_PREFIX,
     HandlerFloorFillWorkQueue,
 )
 from omnimarket.nodes.node_floor_fill_orchestrator.orchestration.store import (
@@ -1075,3 +1076,35 @@ def test_a_cold_plan_never_has_more_bus_reads_in_flight_than_the_contract_allows
         peak = max(peak, flying)
     assert peak <= int(cfg["max_parallel_reads"])
     assert len(log.read_text().split()) == 2 * 3 * 3600 // int(cfg["window_seconds"])
+
+
+class _CountingStore(InMemoryFloorStateStore):
+    """Counts the loads of each lease key: the live store answers one key at a time, about 30 ms each."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.loads: dict[str, int] = {}
+
+    def load(self, key: str):  # type: ignore[no-untyped-def]
+        self.loads[key] = self.loads.get(key, 0) + 1
+        return super().load(key)
+
+
+def test_the_plan_reads_each_queued_key_once_not_once_per_question() -> None:
+    """2026-12-16 on the lab fill host: 722 keys took 24 s a sweep and the plan swept four times, about 88 s of the plan."""
+    store = _CountingStore()
+    queue = HandlerFloorFillWorkQueue(
+        store=store, now=lambda: T0, lease_ttl_seconds=600
+    )
+    lines = "".join(
+        f"q-{n}\tOMN-{n}\tomnimarket\tlab\t-\tfix {n}\tsonnet\n" for n in range(40)
+    )
+    queue.enqueue_documents(lane_queue.read_lines(lines))
+    store.loads.clear()
+    plan = lane_queue.plan_tick(
+        queue, placer="run-1", room=5, claimed=set(), now=T0, bounds=BOUNDS
+    )
+    assert plan.leased == 5
+    assert plan.pending == 40
+    sweeps = max(store.loads.get(f"{LEASE_PREFIX}q-{n}", 0) for n in range(40))
+    assert sweeps <= 2
