@@ -86,12 +86,52 @@ class ModelClaudeApiBackend(BaseModel):
         }
 
 
+class ModelClaudeApiHardIssueRoute(BaseModel):
+    """One stuck-class question kind routed to a declared Claude API backend."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    task_kind: str = Field(..., min_length=1)
+    backend_id: str = Field(..., min_length=1)
+
+
 class ModelClaudeApiOverlay(BaseModel):
     """The Claude API backends a deployment declares."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     backends: tuple[ModelClaudeApiBackend, ...] = Field(..., min_length=1)
+    hard_issue_routes: tuple[ModelClaudeApiHardIssueRoute, ...] = ()
+
+    @model_validator(mode="after")
+    def _valid_hard_issue_routes(self) -> ModelClaudeApiOverlay:
+        declared = {b.backend_id for b in self.backends}
+        problems = [
+            f"hard_issue route {r.task_kind!r} names undeclared backend {r.backend_id!r}"
+            for r in self.hard_issue_routes
+            if r.backend_id not in declared
+        ]
+        problems += [
+            f"duplicate hard_issue route for task_kind {kind!r}"
+            for kind, count in Counter(
+                r.task_kind for r in self.hard_issue_routes
+            ).items()
+            if count > 1
+        ]
+        if problems:
+            raise ValueError("; ".join(problems))
+        return self
+
+    def route_for(self, task_kind: str) -> str | None:
+        """The backend id a stuck-class task kind is routed to, if declared."""
+        return next(
+            (r.backend_id for r in self.hard_issue_routes if r.task_kind == task_kind),
+            None,
+        )
+
+    def backend(self, backend_id: str) -> ModelClaudeApiBackend | None:
+        """The declared backend with this id, if any."""
+        return next((b for b in self.backends if b.backend_id == backend_id), None)
 
     @model_validator(mode="after")
     def _unique_backend_ids(self) -> ModelClaudeApiOverlay:
