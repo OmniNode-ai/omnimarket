@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from ..models import (
     EnumLanePrOpenOutcome,
@@ -51,9 +51,9 @@ class HandlerLanePrOpen:
 
     def _opener(self) -> ProtocolPrOpener:
         """The container's PR opener; a host with none registered opens through ``onex scm``."""
-        registered = self._container.get_service_optional(
-            ProtocolPrOpener  # type: ignore[type-abstract]  # Protocol used as DI key
-        )
+        # The protocol is the container's lookup key; it is never instantiated.
+        key: type[Any] = ProtocolPrOpener
+        registered: ProtocolPrOpener | None = self._container.get_service_optional(key)
         return registered if registered is not None else OnexScmPrOpener()
 
     async def handle(self, request: ModelLanePrOpenRequest) -> ModelLanePrOpenResult:

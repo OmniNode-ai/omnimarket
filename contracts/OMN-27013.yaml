@@ -55,3 +55,14 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/nodes/node_lane_pr_open_effect -q --no-cov -p no:randomly"
         cwd: "."
+  - id: "dod-omn27013-consumer-trigger-and-no-suppression"
+    description: >-
+      Runs the consumer's contract tests: the contract declares an on_demand command with an owner so the trigger
+      declaration check finds it, and no source file of the node carries a suppression comment. Both fail at the
+      pushed head 90f82b8606 (no trigger declared; one type-ignore comment in the handler).
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/contracts/test_lane_pr_open_declares_on_demand_trigger_omn27013.py -q --no-cov -p no:randomly"
+        cwd: "."
