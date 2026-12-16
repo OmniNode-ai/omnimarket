@@ -1,6 +1,5 @@
 name: node_draft_pr_triage_effect
 node_type: effect
-runtime_profiles: [main]
 contract_version: {major: 1, minor: 0, patch: 0}
 node_version: "1.0.0"
 lifecycle: experimental
@@ -8,6 +7,11 @@ description: >
   Classify every open draft PR in the PR watcher state stale or live by a measured rule (head age, last ledger row
   on the PR or its ticket, whether a live lane holds it), close stale drafts with the reason and mark live drafts
   ready for review. Acting, not observe-only (RULING 2026-11-18T19:22:52Z).
+descriptor:
+  node_archetype: effect
+  purity: effectful
+  runtime_profiles: []
+  idempotent: false
 input_model:
   name: ModelDraftPrTriageRequest
   module: omnimarket.nodes.node_draft_pr_triage_effect.models
@@ -39,5 +43,5 @@ event_bus:
   subscribe_topics: []
   publish_topics: []
 metadata:
-  transport_type: inmemory
+  transport_type: local
   related_tickets: [OMN-25668]
