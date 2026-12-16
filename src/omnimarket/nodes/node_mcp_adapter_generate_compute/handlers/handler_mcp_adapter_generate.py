@@ -86,8 +86,8 @@ def _contract_yaml(
             "tools": _tool_block(request),
         },
         "event_bus": {
-            "subscribe_topics": [f"onex.cmd.omnimarket.{topic}-start.v1"],
-            "publish_topics": [f"onex.evt.omnimarket.{topic}-completed.v1"],
+            "subscribe_topics": [f"{request.command_topic_prefix}{topic}-start.v1"],
+            "publish_topics": [f"{request.event_topic_prefix}{topic}-completed.v1"],
         },
         "metadata": {
             "transport_type": "kafka",

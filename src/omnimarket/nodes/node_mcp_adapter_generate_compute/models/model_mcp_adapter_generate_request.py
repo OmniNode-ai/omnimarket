@@ -38,6 +38,16 @@ class ModelMcpAdapterGenerateRequest(BaseModel):
         pattern=r"^[a-z][a-z0-9_]*$",
         description="Client transport the adapter is named after.",
     )
+    command_topic_prefix: str = Field(
+        ...,
+        min_length=1,
+        description="Prefix of the generated node's subscribed command topic.",
+    )
+    event_topic_prefix: str = Field(
+        ...,
+        min_length=1,
+        description="Prefix of the generated node's published event topic.",
+    )
     tools: tuple[ModelMcpToolDescriptor, ...] = Field(
         ..., min_length=1, description="Tools listed by the service."
     )

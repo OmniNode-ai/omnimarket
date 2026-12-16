@@ -55,6 +55,8 @@ def _request() -> ModelMcpAdapterGenerateRequest:
         correlation_id=uuid4(),
         service_name="cognee",
         transport="streamable_http",
+        command_topic_prefix="onex.cmd.omnimarket.",
+        event_topic_prefix="onex.evt.omnimarket.",
         tools=_TOOLS,
         access_classes={
             "recall": "read",
