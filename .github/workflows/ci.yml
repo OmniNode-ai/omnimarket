@@ -623,6 +623,11 @@ jobs:
         run: uv run python -m omnimarket.nodes.node_public_boundary_check_compute --base-ref "$BASE_SHA"
       - name: Lab boundary gate self-tests (OMN-27154)
         run: uv run pytest tests/ci/test_public_boundary_check_omn27154.py -q -n 0 -p no:randomly --no-cov
+      # OMN-27470: the no-account sign-in flag (contract setting account_optional_for_local_use, read through
+      # handlers/sign_in_settings.py) is proven at the launcher and first-run gates. SYNC with pre-commit hook
+      # 'account-optional-flag'.
+      - name: No-account sign-in flag falsifiers (OMN-27470)
+        run: uv run pytest tests/nodes/node_onex_sign_in_effect/test_account_optional_flag_omn27470.py tests/nodes/node_onex_sign_in_effect/test_account_optional_flag_real_store_omn27470.py tests/ci/test_account_optional_wiring_omn27470.py -q -n 0 -p no:randomly --no-cov
       # OMN-14762 (F-18): keep the authoritative coverage-json invocation
       # (pytest-cov, config-driven) aligned with the shadow aggregator's
       # `coverage json -i` so a missing C-extension source can never red one gate
