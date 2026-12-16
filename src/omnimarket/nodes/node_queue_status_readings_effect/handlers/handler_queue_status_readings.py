@@ -62,6 +62,7 @@ class HandlerQueueStatusReadings:
         self,
         *,
         gate: ScheduleGate | None = None,
+        refusals: ScheduledOverlayRefusalLatch | None = None,
         runner: Runner = run_command,
         environ: Mapping[str, str] | None = None,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
@@ -71,7 +72,7 @@ class HandlerQueueStatusReadings:
         )
         self._runner = runner
         self._clock = clock
-        self._refusals = ScheduledOverlayRefusalLatch(NODE_NAME)
+        self._refusals = refusals or ScheduledOverlayRefusalLatch(NODE_NAME)
 
     def _event(
         self,
