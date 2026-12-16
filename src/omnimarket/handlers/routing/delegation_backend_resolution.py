@@ -51,7 +51,10 @@ from omnimarket.adapters.llm.bifrost.config_loader_bifrost_delegation import (
     warn_overlay_shadowed_authoritative_fields,
 )
 from omnimarket.handlers.routing.coding_plan_parking import park_coding_plan_backends
-from omnimarket.handlers.routing.customer_key_terminus import is_customer_attributed
+from omnimarket.handlers.routing.customer_key_terminus import (
+    CUSTOMER_PROVIDER_KEY_ABSENT_ONEX_CODE,
+    is_customer_attributed,
+)
 from omnimarket.handlers.routing.eval_arm_backends import append_eval_arm_backends
 from omnimarket.inference.delegation_config_provenance import (
     resolve_bifrost_path_binding,
@@ -911,6 +914,16 @@ def resolve_delegation_backend(
 _LOCAL_TIER: Final[str] = "local"
 
 
+class CustomerLocalModelAbsentError(ProtocolConfigurationError):
+    """No endpoint or customer key. Preserve the configuration refusal projection."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message)
+        self.model = self.model.model_copy(
+            update={"error_code": CUSTOMER_PROVIDER_KEY_ABSENT_ONEX_CODE}
+        )
+
+
 def refuse_undeclared_local_model(
     *,
     tenant_id: str | None,
@@ -1001,7 +1014,7 @@ def refuse_undeclared_local_model(
         # consume boundary: no command here, it carries a collapsing token.
         "Your own provider key is missing too: no provider key is registered here."
     )
-    raise ProtocolConfigurationError(msg)
+    raise CustomerLocalModelAbsentError(msg)
 
 
 def customer_may_run_backend(
