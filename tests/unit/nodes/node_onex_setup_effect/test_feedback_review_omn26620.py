@@ -84,7 +84,7 @@ def _stay_unfocused(the_app: OnexTui) -> None:
         the_app.app_focus = False
         notify(what, ok=ok, started=started)
 
-    the_app._notify_desktop = _looked_away  # type: ignore[method-assign]
+    the_app.__dict__["_notify_desktop"] = _looked_away
 
 
 async def _chip_after_a_while(the_app: OnexTui, pilot: Pilot[int]) -> list[str]:
