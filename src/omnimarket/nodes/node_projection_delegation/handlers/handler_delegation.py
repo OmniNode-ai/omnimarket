@@ -73,7 +73,6 @@ from omnimarket.nodes.node_projection_delegation.handlers.handler_delegation_coh
 from omnimarket.nodes.node_projection_delegation.handlers.handler_delegation_data_source_fold import (
     HandlerDelegationDataSourceFold,
     ModelDataSourceFoldRequest,
-    canonical_terminal_data_source,
 )
 from omnimarket.nodes.node_projection_delegation.handlers.handler_delegation_lineage_fold import (
     HandlerDelegationLineageFold,
@@ -120,6 +119,7 @@ from omnimarket.nodes.node_projection_delegation.models.model_attempt_reduction 
 )
 from omnimarket.nodes.node_projection_delegation.models.model_terminal_precedence import (
     apply_terminal_precedence,
+    canonical_terminal_data_source,
     fold_terminal_ownership,
     rung_verdict_fill,
 )

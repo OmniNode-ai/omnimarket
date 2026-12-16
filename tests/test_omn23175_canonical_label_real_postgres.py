@@ -3,7 +3,8 @@
 """OMN-23175: a canonical terminal with synthetic provenance stores data_source experiment on real Postgres.
 
 Same setup as the OMN-24874 real-Postgres test: the full migration chain, the connection from the INTEGRATION_POSTGRES_*
-variables through the OMN-15909 gate's ``_base_dsn``, and a skip when none is reachable.
+variables through the OMN-15909 gate's ``_base_dsn``, and a skip when none is reachable. The label comes from
+``canonical_terminal_data_source`` in ``model_terminal_precedence``, so the stored column proves that helper end to end.
 """
 
 from __future__ import annotations
