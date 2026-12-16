@@ -17,6 +17,13 @@ class ProtocolLaneRunReceipts(Protocol):
     def read(self) -> tuple[ModelLaneRunReceipt, ...]: ...
 
 
+class NoLaneRunReceipts:
+    """A source that holds no receipts: the overlay names no receipt route, so the sweep closes no lane."""
+
+    def read(self) -> tuple[ModelLaneRunReceipt, ...]:
+        return ()
+
+
 class DirectoryLaneRunReceipts:
     """Reads ``<dir>/**/*.json`` (the runner writes ``<dir>/<lane>/<run id>.json``), one receipt per file. A file that is not a receipt is skipped.
 
@@ -60,4 +67,8 @@ class DirectoryLaneRunReceipts:
         return tuple(receipt for _, receipt in found.values())
 
 
-__all__ = ["DirectoryLaneRunReceipts", "ProtocolLaneRunReceipts"]
+__all__ = [
+    "DirectoryLaneRunReceipts",
+    "NoLaneRunReceipts",
+    "ProtocolLaneRunReceipts",
+]

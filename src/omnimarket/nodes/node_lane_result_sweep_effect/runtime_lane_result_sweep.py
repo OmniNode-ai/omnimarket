@@ -28,6 +28,8 @@ from omnimarket.nodes.node_lane_result_sweep_effect.handlers.handler_lane_result
 from omnimarket.nodes.node_lane_result_sweep_effect.overlay import load_overlay
 from omnimarket.nodes.node_lane_result_sweep_effect.receipts import (
     DirectoryLaneRunReceipts,
+    NoLaneRunReceipts,
+    ProtocolLaneRunReceipts,
 )
 from omnimarket.nodes.node_reading_writer_effect.adapters.ledger_adapters import (
     LedgerRouteError,
@@ -42,7 +44,7 @@ def _run(arguments: argparse.Namespace, write: bool) -> int:
     since = datetime.fromisoformat(arguments.since.replace("Z", "+00:00")).astimezone(
         UTC
     )
-    receipts = None
+    receipts: ProtocolLaneRunReceipts = NoLaneRunReceipts()
     if overlay.run_receipts is not None:
         directory = process_environment().get(overlay.run_receipts.directory_env, "")
         if not directory:

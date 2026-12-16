@@ -334,7 +334,7 @@ class HandlerLaneResultSweep:
         ledger: ProtocolLedgerRowSource,
         appender: ProtocolReadingAppender | None,
         clock: Callable[[], datetime],
-        run_receipts: ProtocolLaneRunReceipts | None = None,
+        run_receipts: ProtocolLaneRunReceipts,
     ) -> None:
         self._run_receipts = run_receipts
         self._overlay = overlay
@@ -480,8 +480,6 @@ class HandlerLaneResultSweep:
         close and writes nothing. The second value is the ``(lane, row)`` pairs appended, or the
         failure text when an append did not land.
         """
-        if self._run_receipts is None:
-            return (), ()
         finished: dict[str, ModelLaneRunReceipt] = {
             r.lane: r
             for r in self._run_receipts.read()
