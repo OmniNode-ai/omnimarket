@@ -665,3 +665,84 @@ def test_node_holds_no_ticket_id_in_its_python_files() -> None:
 
 def test_sys_executable_is_the_interpreter_the_tests_start() -> None:
     assert os.path.isabs(sys.executable)
+
+
+# ------------------------------------------------------------------ own systemd scope per worker
+
+
+def _fake_systemd_host(
+    tmp_path: Path,
+) -> tuple[Path, Path, tuple[tuple[str, str], ...]]:
+    """A PATH holding a recording ``systemd-run`` that runs the command after ``--``, and a user bus socket stand-in."""
+    bin_dir = tmp_path / "fakebin"
+    bin_dir.mkdir()
+    record = tmp_path / "systemd-run.argv"
+    shim = bin_dir / "systemd-run"
+    shim.write_text(
+        "#!/bin/sh\n"
+        f'printf "%s\\n" "$@" > {record}\n'
+        'while [ "$1" != "--" ]; do shift; done\n'
+        "shift\n"
+        'exec "$@"\n',
+        encoding="utf-8",
+    )
+    shim.chmod(0o755)
+    runtime = tmp_path / "run-user"
+    runtime.mkdir()
+    (runtime / "bus").write_text("", encoding="utf-8")
+    env = (
+        ("PATH", f"{bin_dir}:{os.defpath}"),
+        ("XDG_RUNTIME_DIR", str(runtime)),
+    )
+    return bin_dir, record, env
+
+
+def test_start_detached_runs_worker_in_its_own_systemd_scope(
+    tmp_path: Path, adapter: HandlerPosixProcess, stray: list[int]
+) -> None:
+    """A worker started from a service must not stay in the service's cgroup: a restart of the service kills
+    everything in it, and the workers share its CPU limit. It starts through ``systemd-run --user --scope``."""
+    _, record, env = _fake_systemd_host(tmp_path)
+    marker = tmp_path / "marker"
+    script = write_script(
+        tmp_path,
+        "worker.py",
+        f"""
+        import pathlib, time
+        pathlib.Path({str(marker)!r}).write_text("ran")
+        time.sleep(60)
+        """,
+    )
+    result = adapter.start_detached(
+        python_spec(script, tmp_path, environment=env, lane="lane-scoped")
+    )
+    assert result.state == "started"
+    assert result.pid is not None
+    stray.append(result.pid)
+    wait_for(marker.exists, "the worker's marker file")
+    args = record.read_text(encoding="utf-8").splitlines()
+    assert args[:2] == ["--user", "--scope"]
+    unit = args[args.index("--unit") + 1]
+    assert unit.startswith("onex-lane-lane-scoped-")
+    assert args[args.index("--") + 1] == sys.executable
+    # Still its own session leader, so the lease can reap the group.
+    assert os.getsid(result.pid) == result.pid
+
+
+def test_start_detached_without_systemd_run_starts_plainly(
+    tmp_path: Path, adapter: HandlerPosixProcess, stray: list[int]
+) -> None:
+    _, record, _ = _fake_systemd_host(tmp_path)
+    script = write_script(tmp_path, "sleep.py", LONG_SLEEP)
+    # PATH without the shim, and no user bus: no scope is attempted.
+    result = adapter.start_detached(
+        python_spec(
+            script,
+            tmp_path,
+            environment=(("XDG_RUNTIME_DIR", str(tmp_path / "no-bus")),),
+        )
+    )
+    assert result.state == "started"
+    assert result.pid is not None
+    stray.append(result.pid)
+    assert not record.exists()
