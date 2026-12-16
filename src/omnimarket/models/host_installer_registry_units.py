@@ -59,6 +59,11 @@ class ModelRegistryUnitsRequest(BaseModel):
     # The loopback upstream a tailnet_serve_fronts unit front names by `target_input` (the principal issuer's local URL is host data,
     # never a contract literal). A front whose input is absent applies nothing.
     serve_upstreams: dict[str, str] = Field(default_factory=dict)
+    # The host that serves the PR watcher: the source a watcher_state_sync unit copies the first-path state file from.
+    # Empty defers to the installing shell's ONEX_PR_WATCHER_SERVE_HOST; a state-sync install with none is refused.
+    watcher_serve_host: str = Field(
+        default="", pattern=r"^(?:[A-Za-z0-9][A-Za-z0-9_.@-]*)?$"
+    )
     # The lab host-table row name of the dev host, persisted in the R8 and R9 scenario units (OMN-25878): their scheduled tick
     # waits for that host's /ready before it runs and exits 65 when the name is unset. Empty defers to the installing shell's
     # ONEX_DEV_READINESS_HOST.
