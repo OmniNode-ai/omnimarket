@@ -3,6 +3,7 @@ node_type: effect
 runtime_profiles: [main]
 contract_version: {major: 1, minor: 0, patch: 0}
 node_version: "1.0.0"
+lifecycle: experimental
 description: >
   Classify every open draft PR in the PR watcher state stale or live by a measured rule (head age, last ledger row
   on the PR or its ticket, whether a live lane holds it), close stale drafts with the reason and mark live drafts

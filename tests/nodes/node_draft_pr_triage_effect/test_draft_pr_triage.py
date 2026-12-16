@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import importlib
 from datetime import UTC, datetime, timedelta
+from typing import cast
 
 NODE = "omnimarket.nodes.node_draft_pr_triage_effect"
 handler = importlib.import_module(f"{NODE}.handler")
@@ -94,6 +95,6 @@ def test_a_young_head_is_live_even_without_lane_or_row() -> None:
 def test_a_draft_with_an_unreadable_head_age_is_live_never_closed() -> None:
     writer = Writer()
     broken = record(5, True, 500)
-    broken["facts"]["updated_at"] = ""  # type: ignore[index]
+    broken["facts"] = {**cast("dict[str, object]", broken["facts"]), "updated_at": ""}
     run(writer, prs={"omnimarket#5": broken}, live_lane_keys=frozenset())
     assert writer.closed == []
