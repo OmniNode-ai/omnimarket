@@ -43,15 +43,25 @@ def _own_home(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
 class _Dashboard(sup.Backend):
     """A dashboard that is stopped, and starts or refuses to."""
 
-    def __init__(self, *, fail: bool = False, delay: float = 0.0) -> None:
+    def __init__(
+        self, *, fail: bool = False, delay: float = 0.0, hold: bool = False
+    ) -> None:
         super().__init__(by_command={**sup.replies(), ("delegate", _TITLE): _ANSWER})
         self.refuse = fail
         self.slow = delay
+        # a test that looks away while the job runs holds the command until it
+        # has: a fixed delay is a race against a runner starved past it
+        self.begun = asyncio.Event()  # the key's command has reached the backend
+        self.release = asyncio.Event()
+        self.held = hold
 
     async def capture(
         self, argv: tuple[str, ...], stdin: str | None = None
     ) -> tuple[int, str, str]:
         if argv[:2] == ("dashboard", "start"):
+            self.begun.set()
+            if self.held:
+                await self.release.wait()
             await asyncio.sleep(self.slow)
             self.calls.append(argv)
             if self.refuse:
@@ -62,6 +72,21 @@ class _Dashboard(sup.Backend):
         if argv[:1] == ("delegate",):
             await asyncio.sleep(self.slow)
         return await super().capture(argv, stdin)
+
+
+async def test_a_held_dashboard_start_waits_for_the_release() -> None:
+    """The fake backend begins at once and ends only when released, so a test
+    that looks away while the job runs does not depend on a fixed delay."""
+    backend = _Dashboard(hold=True)
+    job = asyncio.create_task(backend.capture(("dashboard", "start")))
+    await asyncio.wait_for(backend.begun.wait(), timeout=5.0)
+    await asyncio.sleep(0)
+    assert not job.done()
+    assert ("dashboard", "start") not in backend.calls
+    backend.release.set()
+    code, _, _ = await asyncio.wait_for(job, timeout=5.0)
+    assert code == 0
+    assert ("dashboard", "start") in backend.calls
 
 
 def _toasts(the_app: OnexTui) -> str:
@@ -84,7 +109,8 @@ async def test_the_dashboard_key_says_how_it_went(
     fail: bool, lifetime: float | None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(cli_tui, "_notify_after_seconds", lambda: 0.0)
-    the_app = sup.app(_Dashboard(fail=fail, delay=0.6))
+    backend = _Dashboard(fail=fail, delay=0.6, hold=True)
+    the_app = sup.app(backend)
     if lifetime is not None:
         # a starved runner reads the screen after the success toast has gone
         monkeypatch.setitem(the_app._toasts._seconds, "success", lifetime)
@@ -107,7 +133,12 @@ async def test_the_dashboard_key_says_how_it_went(
         monkeypatch.setattr(the_app, "put_up_toast", _keep)
 
         await pilot.press("s")
+        # a key that reaches a blurred app refocuses it (Textual), and on a
+        # starved runner press() returns before the key is handled: look away
+        # only once the key's command is running, or the late key undoes it
+        await asyncio.wait_for(backend.begun.wait(), timeout=15.0)
         the_app.app_focus = False  # the user looks elsewhere while it runs
+        backend.release.set()
         word = "Failed" if fail else "Done"
         # wait for the terminal notification, however loaded the runner is (a
         # fixed pause read the screen before a starved timer had written it)

@@ -27,6 +27,7 @@ class ModelAgentMessageSendRequest(BaseModel):
     platform: str = ""
     text: str = ""
     sender: str | None = None
+    target_message_id: str = ""
 
 
 class ModelAgentMessageReadRequest(BaseModel):
@@ -36,17 +37,21 @@ class ModelAgentMessageReadRequest(BaseModel):
     thread: str | None = None
     since: str | None = None
     limit: int = 50
+    kind: str | None = None
 
 
 class ModelAgentMessageSendResult(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     message: ModelAgentMessage
+    duplicate: bool = False
 
 
 class ModelAgentMessageReadResult(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     messages: tuple[ModelAgentMessage, ...]
+    votes: dict[str, int] = {}
+    retracted: int = 0
     unverified: int = 0
     rejections: tuple[ModelAgentMessageRejection, ...] = ()
