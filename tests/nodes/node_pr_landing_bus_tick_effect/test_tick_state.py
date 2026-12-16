@@ -14,6 +14,8 @@ from __future__ import annotations
 import json
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
 from uuid import uuid4
 
 import pytest
@@ -22,17 +24,23 @@ from omnimarket.models.landing_tick_state import (
     EnumTickStateLog,
     EnumTickStateStatus,
     ModelLandingTickStateRequest,
+    ModelTickStateTopics,
 )
 from omnimarket.nodes.node_pr_landing_bus_tick_effect.handlers.handler_pr_landing_tick_state import (
     HandlerPrLandingTickState,
+    tick_state_topics,
 )
 from omnimarket.nodes.node_pr_landing_bus_tick_effect.handlers.topic_log import (
     InMemoryTopicLog,
+    ProtocolTopicLog,
 )
 
 pytestmark = pytest.mark.unit
 
 REPO = Path(__file__).resolve().parents[3]
+CONTRACT = (
+    REPO / "src/omnimarket/nodes/node_pr_landing_bus_tick_effect" / "contract.yaml"
+)
 RECORDED = json.loads(
     (
         REPO / "tests" / "fixtures" / "landing_act_inventory" / "recorded_ticks.json"
@@ -122,9 +130,13 @@ def _request(**over: object) -> ModelLandingTickStateRequest:
 
 
 def _handler(log: InMemoryTopicLog | None = None) -> HandlerPrLandingTickState:
-    return HandlerPrLandingTickState(
-        log=log or InMemoryTopicLog(clock=lambda: datetime(2026, 12, 15, tzinfo=UTC))
-    )
+    services: dict[Any, Any] = {
+        ProtocolTopicLog: log
+        or InMemoryTopicLog(clock=lambda: datetime(2026, 12, 15, tzinfo=UTC)),
+        ModelTickStateTopics: tick_state_topics(CONTRACT),
+    }
+    container: Any = SimpleNamespace(get_service=services.__getitem__)
+    return HandlerPrLandingTickState(container)
 
 
 def test_tick_state_records_every_kind_and_outcome_of_the_recorded_ticks() -> None:
@@ -221,11 +233,7 @@ def test_tick_state_replayed_request_records_once() -> None:
 
 
 def test_tick_state_topics_are_the_contract_declared_outputs() -> None:
-    from omnimarket.nodes.node_pr_landing_bus_tick_effect.handlers.handler_pr_landing_tick_state import (
-        tick_state_topics,
-    )
-
-    topics = tick_state_topics()
+    topics = tick_state_topics(CONTRACT).model_dump()
     assert topics["sidecar_topic"] == (
         "onex.evt.omnimarket.pr-landing-tick-sidecar-recorded.v1"
     )

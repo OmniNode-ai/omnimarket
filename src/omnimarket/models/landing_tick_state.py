@@ -66,3 +66,15 @@ class ModelLandingTickStateResult(BaseModel):
     decision_rows: int = 0
     outcome_rows: int = 0
     receipt_rows: int = 0
+
+
+class ModelTickStateTopics(BaseModel):
+    """The topics the tick state operation records to, as the node contract declares them."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    sidecar_topic: str
+    strict_slot_topic: str
+    log_topic: str
+    receipt_topic: str
+    marker_topic: str

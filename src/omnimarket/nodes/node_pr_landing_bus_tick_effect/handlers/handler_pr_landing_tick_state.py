@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import yaml
 
@@ -23,13 +23,15 @@ from omnimarket.models.landing_tick_state import (
     EnumTickStateStatus,
     ModelLandingTickStateRequest,
     ModelLandingTickStateResult,
+    ModelTickStateTopics,
 )
 from omnimarket.nodes.node_pr_landing_bus_tick_effect.handlers.topic_log import (
-    InMemoryTopicLog,
     ProtocolTopicLog,
 )
 
-CONTRACT_PATH = Path(__file__).resolve().parents[1] / "contract.yaml"
+if TYPE_CHECKING:
+    from omnibase_core.container import ModelONEXContainer
+
 TAIL_RECORDS = 5000
 _LOG_TOPIC_KEY = {
     EnumTickStateLog.DECISIONS: "log_topic",
@@ -38,10 +40,17 @@ _LOG_TOPIC_KEY = {
 }
 
 
-def tick_state_topics() -> dict[str, str]:
-    contract = yaml.safe_load(CONTRACT_PATH.read_text(encoding="utf-8"))
-    topics = contract["tick_state"]
-    return {str(k): str(v) for k, v in topics.items()}
+def tick_state_topics(contract_path: Path) -> ModelTickStateTopics:
+    """The tick state topics of the node contract at ``contract_path``, which the boot container registers."""
+    contract = yaml.safe_load(contract_path.read_text(encoding="utf-8"))
+    declared = contract["tick_state"]
+    return ModelTickStateTopics.model_validate(
+        {
+            k: str(v)
+            for k, v in declared.items()
+            if k in ModelTickStateTopics.model_fields
+        }
+    )
 
 
 def _bytes(value: dict[str, Any]) -> bytes:
@@ -49,9 +58,14 @@ def _bytes(value: dict[str, Any]) -> bytes:
 
 
 class HandlerPrLandingTickState:
-    def __init__(self, log: ProtocolTopicLog | None = None) -> None:
-        self._log = log or InMemoryTopicLog()
-        self._topics = tick_state_topics()
+    """The topic log and the contract's topics are resolved from the container."""
+
+    def __init__(self, container: ModelONEXContainer) -> None:
+        self._container = container
+        log_key: Any = ProtocolTopicLog
+        topics_key: Any = ModelTickStateTopics
+        self._log: ProtocolTopicLog = container.get_service(log_key)
+        self._topics: ModelTickStateTopics = container.get_service(topics_key)
 
     def handle(
         self, request: ModelLandingTickStateRequest
@@ -99,7 +113,7 @@ class HandlerPrLandingTickState:
             self._put("receipt_topic", scope, {"row": request.receipt})
             counts["rec"] = 1
         # the marker is written last: a request whose writes stopped part way is recorded again whole
-        self._log.append(self._topics["marker_topic"], marker, _bytes({"m": marker}))
+        self._log.append(self._topics.marker_topic, marker, _bytes({"m": marker}))
         return ModelLandingTickStateResult(
             correlation_id=request.correlation_id,
             scope=scope,
@@ -136,14 +150,14 @@ class HandlerPrLandingTickState:
         return str(rows[-1].get("ts", "")) if rows else ""
 
     def _put(self, topic: str, key: str, value: dict[str, Any]) -> None:
-        self._log.append(self._topics[topic], key, _bytes(value))
+        self._log.append(getattr(self._topics, topic), key, _bytes(value))
 
     def _values(self, topic: str, key: str) -> list[dict[str, Any]]:
-        tail = self._log.tail(self._topics[topic], TAIL_RECORDS)
+        tail = self._log.tail(getattr(self._topics, topic), TAIL_RECORDS)
         return [json.loads(r.value) for r in tail.keyed(key)]
 
     def _seen(self, marker: str) -> bool:
-        tail = self._log.tail(self._topics["marker_topic"], TAIL_RECORDS)
+        tail = self._log.tail(self._topics.marker_topic, TAIL_RECORDS)
         return bool(tail.keyed(marker))
 
 
