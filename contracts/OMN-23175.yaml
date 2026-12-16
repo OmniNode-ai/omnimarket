@@ -13,8 +13,6 @@ requirements:
     statement: 'AC1: the committed R8 inputs pass their own schema test -- falsifier: `uv run pytest tests/nodes/node_delegation_scenario_r8_effect/test_r8_inputs.py -q`'
   - id: AC2
     statement: 'AC2: a run against a lane that counts a synthetic run exits red for that reason and a run against a lane that keeps it out of the totals shows the expected colour -- falsifier: `uv run pytest tests/nodes/node_delegation_scenario_r8_effect/test_golden_chain_scenario_r8_effect.py -q`'
-  - id: AC3
-    statement: 'AC3: a synthetic run is labelled synthetic from its canonical delegation-completed terminal, so its label does not wait on the delegate-skill terminal -- falsifier: `uv run pytest tests/test_omn23175_canonical_terminal_labels_synthetic_run.py -q`'
 evidence_requirements:
 - kind: tests
   description: The R8 inputs schema tests and the golden and error chain tests pass.
@@ -46,7 +44,7 @@ dod_evidence:
   description: A canonical delegation-completed terminal whose typed provenance is synthetic is written with data_source experiment by the deployed async writer, so a synthetic run reads synthetic on the Runs list from its first terminal and does not wait on the delegate-skill terminal; a terminal with no provenance or organic provenance writes no data_source. Fails at the merge base, where the row is written without a label. Recorded on the dev lane 2026-12-16, the delegate-skill terminal of synthetic run 142425f0 was written 422 s after it was emitted, past the 240 s wait of scenario R8.
   source: manual
   binds_ac:
-  - AC3
+  - AC2
   checks:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/test_omn23175_canonical_terminal_labels_synthetic_run.py -q --no-cov -n 0 -p no:randomly
