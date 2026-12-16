@@ -2,6 +2,8 @@ schema_version: 1.0.0
 ticket_id: OMN-26663
 title: Lab and runtime alerts are one projection the dashboard can read
 summary: node_projection_lab_alerts folds each lab alert transition (raised or cleared) from onex.evt.omnimarket.lab-alert-transitioned.v1 into one row per source and subject, with severity, owner and times, and serves the rows on the bus-backed snapshot topic onex.snapshot.projection.lab.alerts.v1, the route the dashboard's other panels read. The read's shape is written in docs/reference/lab-alerts-projection-read.yaml. Drawing the alerts is the dashboard owner's.
+delivers:
+- AC3
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
