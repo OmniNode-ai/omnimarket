@@ -6153,8 +6153,10 @@ class LocalDelegationDispatchPort:
                 named_tests_requested=named_tests_requested,
             )
         from omnimarket.delegation.deliverable_extraction import (
-            gate_result_for_echo_only_reply,
             gate_result_with_output_refusal,
+        )
+        from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.acceptance_echo import (
+            gate_result_for_echo_only_reply,
         )
 
         gate_result = gate_result_with_output_refusal(
@@ -6162,7 +6164,9 @@ class LocalDelegationDispatchPort:
         )
         # OMN-26044: a reply that held only our own rules repeated is refused as
         # an echo (retry without the rules, or climb), never as an empty answer.
-        gate_result = gate_result_for_echo_only_reply(gate_result, extraction)
+        gate_result = gate_result_for_echo_only_reply(
+            gate_result, extraction.deliverable, extraction.echoed_directive_chars
+        )
         # OMN-20489: the contract verdict is necessary, not sufficient. A text
         # answer also needs an independent judge's accept, a code answer its
         # named tests passing; a rejection fails the gate result, so the ladder

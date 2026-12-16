@@ -14,10 +14,6 @@ from omnibase_core.models.delegation.wire import (
     EnumDelegationOutputShape,
     ModelDelegationOutputRefusal,
 )
-from omnibase_core.models.delegation.wire.model_quality_gate import (
-    EnumQualityRuleEnforcement,
-    ModelQualityRuleEvaluation,
-)
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from omnimarket.enums.enum_requested_response_shape import EnumRequestedResponseShape
@@ -28,13 +24,15 @@ from omnimarket.inference.task_class_authority import (
 )
 from omnimarket.models.delegation.wire.model_quality_gate import ModelQualityGateResult
 from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.acceptance_echo import (
-    ECHO_ONLY_CHECK_NAME,
-    ECHO_ONLY_GATE_FAILURE_REASON,
+    conversational_extraction_fields,
     cut_echoed_directives,
-    is_echo_only_reply,
+    echo_free_span,
 )
 from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.json_deliverable_locator import (
     last_schema_conforming_json,
+)
+from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.marker_line import (
+    normalize_marker_line as _normalize_marker_line,
 )
 
 
@@ -170,24 +168,10 @@ def extract_deliverable(
         else:
             marker_span = _last_marker_span(raw_content, contract.markers)
             if marker_span is None:
-                if requested_shape is EnumRequestedResponseShape.CONVERSATIONAL:
-                    # OMN-26044: a prompt that states no task is not asked for
-                    # the marker, so its whole reply is the answer. Measured on
-                    # the local model: "go ahead" answered with a clarifying
-                    # question and no marker, refused as an unmarked reply.
-                    stripped = raw_content.strip()
-                    if stripped:
-                        start = raw_content.index(stripped)
-                        end = start + len(stripped)
-                        return ModelDeliverableExtraction(
-                            deliverable=stripped,
-                            preamble_chars=start,
-                            deliverable_start=start,
-                            deliverable_end=end,
-                            raw_chars=len(raw_content),
-                            refusal=None,
-                            contract_failure_reasons=(),
-                        )
+                if requested_shape is EnumRequestedResponseShape.CONVERSATIONAL and (
+                    fields := conversational_extraction_fields(raw_content)
+                ):
+                    return ModelDeliverableExtraction(**fields)
                 if requested_shape in (
                     EnumRequestedResponseShape.EXACT_LITERAL,
                     EnumRequestedResponseShape.SINGLE_WORD,
@@ -230,15 +214,9 @@ def extract_deliverable(
                 while start < len(raw_content) and raw_content[start].isspace():
                     start += 1
             end, echoed_directive_chars = cut_echoed_directives(raw_content, start)
-            if echoed_directive_chars and not raw_content[start:end].strip():
-                # OMN-26044: the cut left nothing behind the marker. The reply
-                # the model wrote before the marker, minus the echoed rules
-                # (already cut), is the answer it gave; an echo with nothing
-                # before it stays empty and the gate refuses it as an echo.
-                before = raw_content[:marker_start].strip()
-                if before:
-                    start = raw_content.index(before)
-                    end = start + len(before)
+            start, end = echo_free_span(
+                raw_content, start, end, marker_start, echoed_directive_chars
+            )
 
     deliverable = raw_content[start:end]
     if contract.plain_text_constraints is not None:
@@ -338,29 +316,6 @@ def canonical_deliverable_contract_sha256(contract: ModelDeliverableContract) ->
         separators=(",", ":"),
     ).encode("utf-8")
     return sha256(canonical_bytes).hexdigest()
-
-
-# OMN-19432: characters a model wraps around a marker line it was asked to write
-# ("**### ANSWER**", "`### ANSWER`"). Stripped from both the line and the declared
-# marker before they are compared; never from the middle of either.
-_MARKER_DECORATION = "*_` \t"
-_HEADING_PREFIX = re.compile(r"^(#{1,6})[ \t]*(.*)$")
-
-
-def _normalize_marker_line(line: str) -> str:
-    """One comparable form of a marker line: case, emphasis, colon and heading level folded.
-
-    ``### Answer``, ``## ANSWER``, ``**### ANSWER**`` and ``### ANSWER:`` all read as
-    the declared ``### ANSWER``. Words are never dropped or added, so a line that only
-    CONTAINS the marker text ("### ANSWER TO THE QUESTION", "The ANSWER is below")
-    stays a different line, and a bare ``ANSWER`` (no heading) stays different from a
-    heading marker.
-    """
-    text = line.strip().strip(_MARKER_DECORATION).rstrip(":").strip(_MARKER_DECORATION)
-    heading = _HEADING_PREFIX.match(text)
-    if heading is not None:
-        text = f"# {heading.group(2)}"
-    return " ".join(text.split()).casefold()
 
 
 def _last_marker_span(
@@ -500,42 +455,5 @@ def gate_result_with_output_refusal(
                 *reasons,
             ),
             "fallback_recommended": True,
-        }
-    )
-
-
-def gate_result_for_echo_only_reply(
-    result: ModelQualityGateResult,
-    extraction: ModelDeliverableExtraction,
-) -> ModelQualityGateResult:
-    """Refuse a reply that only echoed the request's rules as an echo (OMN-26044).
-
-    The gate judged the empty text the echo cut left, and a provider that billed
-    output tokens for it read as a spent budget ("the response is empty after N
-    output tokens were spent"): measured 2026-12-16 on the released client,
-    prompt "go ahead", both attempts, and the customer was told no model
-    answered. The reply was our own rules repeated. It is refused under its own
-    ``WEAK_OUTPUT`` reason, so the ladder retries (without the rules) or climbs,
-    and never as an empty-answer veto. Any other result is returned unchanged.
-    """
-    if not is_echo_only_reply(
-        extraction.deliverable, extraction.echoed_directive_chars
-    ):
-        return result
-    return result.model_copy(
-        update={
-            "passed": False,
-            "fail_category": "fail_deterministic",
-            "quality_score": 0.0,
-            "failure_reasons": (ECHO_ONLY_GATE_FAILURE_REASON,),
-            "fallback_recommended": True,
-            "rule_evaluations": (
-                ModelQualityRuleEvaluation(
-                    rule=ECHO_ONLY_CHECK_NAME,
-                    enforcement=EnumQualityRuleEnforcement.BLOCKING,
-                    passed=False,
-                    detail=ECHO_ONLY_GATE_FAILURE_REASON,
-                ),
-            ),
         }
     )

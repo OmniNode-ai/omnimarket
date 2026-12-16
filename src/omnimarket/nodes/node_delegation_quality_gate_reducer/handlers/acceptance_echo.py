@@ -6,10 +6,17 @@
 from __future__ import annotations
 
 import re
+from typing import Any
+
+from omnibase_core.models.delegation.wire.model_quality_gate import (
+    EnumQualityRuleEnforcement,
+    ModelQualityRuleEvaluation,
+)
 
 from omnimarket.delegation.acceptance_directives import (
     ACCEPTANCE_DIRECTIVES_HEADER,
 )
+from omnimarket.models.delegation.wire.model_quality_gate import ModelQualityGateResult
 
 _MARKER_DECORATION = "*_` \t"
 
@@ -93,3 +100,78 @@ def is_echo_only_reply(deliverable: str, echoed_directive_chars: int) -> bool:
     vetoed it as an empty answer after spent output on both attempts.
     """
     return echoed_directive_chars > 0 and not deliverable.strip()
+
+
+def conversational_extraction_fields(raw_content: str) -> dict[str, Any] | None:
+    """Extraction fields for a whole-reply answer to a prompt that states no task (OMN-26044).
+
+    A prompt that states no task is not asked for the marker, so its whole reply
+    is the answer. Measured on the local model: "go ahead" answered with a
+    clarifying question and no marker, refused as an unmarked reply. ``None``
+    when the reply is blank.
+    """
+    stripped = raw_content.strip()
+    if not stripped:
+        return None
+    start = raw_content.index(stripped)
+    return {
+        "deliverable": stripped,
+        "preamble_chars": start,
+        "deliverable_start": start,
+        "deliverable_end": start + len(stripped),
+        "raw_chars": len(raw_content),
+        "refusal": None,
+        "contract_failure_reasons": (),
+    }
+
+
+def echo_free_span(
+    raw_content: str, start: int, end: int, marker_start: int, echoed: int
+) -> tuple[int, int]:
+    """The answer span after an echo cut that left nothing behind the marker (OMN-26044).
+
+    The reply the model wrote before the marker, minus the echoed rules (already
+    cut), is the answer it gave; an echo with nothing before it stays empty and
+    the gate refuses it as an echo. Any other span is returned unchanged.
+    """
+    before = raw_content[:marker_start].strip()
+    if echoed and not raw_content[start:end].strip() and before:
+        start = raw_content.index(before)
+        return start, start + len(before)
+    return start, end
+
+
+def gate_result_for_echo_only_reply(
+    result: ModelQualityGateResult,
+    deliverable: str,
+    echoed_directive_chars: int,
+) -> ModelQualityGateResult:
+    """Refuse a reply that only echoed the request's rules as an echo (OMN-26044).
+
+    The gate judged the empty text the echo cut left, and a provider that billed
+    output tokens for it read as a spent budget ("the response is empty after N
+    output tokens were spent"): measured 2026-12-16 on the released client,
+    prompt "go ahead", both attempts, and the customer was told no model
+    answered. The reply was our own rules repeated. It is refused under its own
+    ``WEAK_OUTPUT`` reason, so the ladder retries (without the rules) or climbs,
+    and never as an empty-answer veto. Any other result is returned unchanged.
+    """
+    if not is_echo_only_reply(deliverable, echoed_directive_chars):
+        return result
+    return result.model_copy(
+        update={
+            "passed": False,
+            "fail_category": "fail_deterministic",
+            "quality_score": 0.0,
+            "failure_reasons": (ECHO_ONLY_GATE_FAILURE_REASON,),
+            "fallback_recommended": True,
+            "rule_evaluations": (
+                ModelQualityRuleEvaluation(
+                    rule=ECHO_ONLY_CHECK_NAME,
+                    enforcement=EnumQualityRuleEnforcement.BLOCKING,
+                    passed=False,
+                    detail=ECHO_ONLY_GATE_FAILURE_REASON,
+                ),
+            ),
+        }
+    )

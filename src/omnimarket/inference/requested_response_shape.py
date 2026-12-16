@@ -71,17 +71,11 @@ def resolve_requested_response_shape(
 ) -> EnumRequestedResponseShape:
     """Return the response shape ``prompt`` declares for itself.
 
-    Args:
-        prompt: the caller's prompt text.
-        directives: the contract-declared patterns, keyed by the shape they
-            declare. An empty mapping — the contract declares no directives, or
-            the contract file is absent — always resolves ``UNCONSTRAINED``, so
-            a deployment that has not adopted the declaration keeps the exact
-            prior behaviour rather than silently acquiring a new one.
-
-    Returns:
-        The single most specific declared shape that matched, or
-        ``UNCONSTRAINED`` when none did.
+    ``directives`` are the contract-declared patterns keyed by the shape they
+    declare. An empty mapping (no directives declared, or the contract file
+    absent) always resolves ``UNCONSTRAINED``, so a deployment that has not
+    adopted the declaration keeps its prior behaviour. The result is the single
+    most specific declared shape that matched, else ``UNCONSTRAINED``.
     """
     head = prompt[:_DIRECTIVE_SCAN_CHARS]
     framed = _head_and_tail_window(prompt)
