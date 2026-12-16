@@ -66,3 +66,12 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest src/omnimarket/nodes/node_automation_liveness_overlay_check_compute/tests/test_installer_scan_write_target.py -q --no-cov -p no:randomly"
         cwd: "."
+  - id: "dod-omn27155-trigger-declared"
+    description: >-
+      The automation liveness overlay check node declares an on_demand command with an owner, and the repository's trigger
+      declaration check finds no finding over its contract.
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/contracts/test_automation_liveness_overlay_check_declares_on_demand_trigger_omn27155.py -q --no-cov -p no:randomly"
+        cwd: "."

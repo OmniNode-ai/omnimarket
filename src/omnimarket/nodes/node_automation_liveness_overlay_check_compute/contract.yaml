@@ -49,6 +49,9 @@ descriptor:
 
 runtime_dispatch:
   external_trigger: "The onex-automation-liveness-check console script (node_automation_liveness_overlay_check_effect) invokes the local node with the overlay, the sources declaration and the scanned installer files it read from the checkouts."
+  on_demand:
+    command: uv run onex run-node node_automation_liveness_overlay_check_compute --input <request.json>, which checks the overlay and the scanned installers; the onex-automation-liveness-check console script runs it over the checkouts
+    owner: OmniNode Platform Team
 
 event_bus:
   subscribe_topics: []
