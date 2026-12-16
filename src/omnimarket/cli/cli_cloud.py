@@ -348,20 +348,19 @@ def _read_key_file(path: Path) -> str:
 
 
 def _same_gateway(url: str) -> str:
-    """One spelling per gateway, for comparing them (never for sending).
+    """The host a gateway address reaches, for comparing gateways (never for sending).
 
-    OMN-27629 (re-review of 77c566ef): ``https://API.omninode.ai``,
-    ``https://api.omninode.ai:443`` and ``https://api.omninode.ai/`` are one gateway,
-    so a saved key must be judged against all of them alike. Scheme and host are
-    case-insensitive and the scheme's default port adds nothing.
+    OMN-27629 (re-review of 77c566ef): a saved key belongs to a host, so every
+    address that reaches that host is the same gateway, whatever its scheme, port,
+    path, user part, case or trailing dot (``http://API.omninode.ai.:8443/x`` is
+    ``api.omninode.ai``). Comparing anything less would let the key travel to
+    another environment, or in plain text over ``http``.
     """
-    parts = urlsplit(url.strip())
-    scheme = parts.scheme.lower()
-    host = (parts.hostname or "").lower()
-    port = parts.port
-    default = {"https": 443, "http": 80}.get(scheme)
-    netloc = host if port is None or port == default else f"{host}:{port}"
-    return f"{scheme}://{netloc}{parts.path.rstrip('/')}"
+    text = url.strip()
+    if "://" not in text:  # already a bare host, as this function returns
+        text = f"//{text}"
+    host = urlsplit(text).hostname or ""
+    return host.rstrip(".").lower()
 
 
 def _run_environment(

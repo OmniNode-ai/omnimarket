@@ -294,6 +294,14 @@ _OTHER_GATEWAY_SPELLINGS = [
     ("HTTPS://Api.OmniNode.AI", "OmniNode"),
     ("https://api.omninode.ai:443", "OmniNode"),
     ("https://api.omninode.ai/", "OmniNode"),
+    ("https://api.omninode.ai.", "OmniNode"),
+    ("https://staging.api.omninode.ai./", "STAGING"),
+    ("http://api.omninode.ai", "OmniNode"),
+    ("http://staging.api.omninode.ai", "STAGING"),
+    ("https://user@api.omninode.ai", "OmniNode"),
+    ("https://user:pass@staging.api.omninode.ai", "STAGING"),
+    ("  https://api.omninode.ai  ", "OmniNode"),
+    ("https://api.omninode.ai:8443", "OmniNode"),
 ]
 
 
