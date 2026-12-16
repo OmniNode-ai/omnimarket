@@ -12,7 +12,7 @@ from __future__ import annotations
 import os
 from collections.abc import Mapping
 from pathlib import Path
-from typing import cast
+from typing import Any, Literal, cast
 
 import pytest
 
@@ -78,12 +78,12 @@ def _as_handler(handler: _Handler) -> HandlerHostRetention:
 
 
 def _result(
-    status: str = "ok", errors: tuple[str, ...] = ()
+    status: Literal["ok", "refused", "failed"] = "ok", errors: tuple[str, ...] = ()
 ) -> ModelHostRetentionResult:
     return ModelHostRetentionResult(
         host="h-test",
         dry_run=False,
-        status=status,  # type: ignore[arg-type]
+        status=status,
         errors=errors,
         refusals=("overlay refused",) if status == "refused" else (),
     )
@@ -173,9 +173,9 @@ def test_one_tree_past_its_share_is_kept_and_named_and_the_others_go(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     fields, runs = _runs(tmp_path, 5)
-    real_scan = handler_host_retention._scan
+    real_scan = _scan
 
-    def scan(path: Path, *args: object, **kwargs: object):  # type: ignore[no-untyped-def]
+    def scan(path: Path, *args: Any, **kwargs: Any) -> Any:
         if path.name == "rlane-old-0000":
             raise ScanBudgetSpentError(110, "time budget spent", str(path))
         return real_scan(path, *args, **kwargs)

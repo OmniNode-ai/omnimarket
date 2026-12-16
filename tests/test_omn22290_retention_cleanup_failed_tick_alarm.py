@@ -18,9 +18,14 @@ from pathlib import Path
 import pytest
 
 from omnimarket.nodes.node_retention_cleanup import __main__ as cli
+from omnimarket.nodes.node_retention_cleanup.handlers import (
+    handler_retention_cleanup as handler_module,
+)
 from omnimarket.nodes.node_retention_cleanup.handlers.handler_retention_cleanup import (
     NodeRetentionCleanup,
     RetentionCleanupRequest,
+    RetentionCleanupResult,
+    raise_alarm,
     terminal_event_topic,
 )
 from omnimarket.nodes.node_retention_cleanup.models.model_file_retention import (
@@ -56,7 +61,9 @@ def _entries(root: Path, action: str) -> tuple[FileRetentionEntry, ...]:
     )
 
 
-def _run(root: Path, action: str, archive_root: str) -> tuple[object, int]:
+def _run(
+    root: Path, action: str, archive_root: str
+) -> tuple[RetentionCleanupResult, int]:
     old = root / "old.txt"
     old.write_text("x")
     long_ago = (dt.datetime.now(dt.UTC) - dt.timedelta(days=60)).timestamp()
@@ -77,9 +84,9 @@ def test_an_archive_entry_with_no_archive_root_raises_the_alarm_naming_the_entry
     root = tmp_path / "reports"
     root.mkdir()
     result, _ = _run(root, "archive", "")
-    assert result.status.value == "error"  # type: ignore[attr-defined]
+    assert result.status.value == "error"
     publisher = _Publisher()
-    cli.raise_alarm(result, publisher)  # type: ignore[arg-type]
+    raise_alarm(result, publisher)
     topic, event_type, payload = publisher.sent[0]
     assert (
         topic
@@ -101,13 +108,14 @@ def test_a_clean_run_raises_no_alarm_and_exits_0(
     root = tmp_path / "reports"
     root.mkdir()
     result, _ = _run(root, "delete", "")
-    assert result.status.value != "error"  # type: ignore[attr-defined]
+    assert result.status.value != "error"
     publisher = _Publisher()
     monkeypatch.setattr(sys, "argv", ["prog"])
+    monkeypatch.setattr(NodeRetentionCleanup, "handle", lambda _self, _request: result)
     monkeypatch.setattr(
-        cli.NodeRetentionCleanup, "handle", lambda _self, _request: result
+        handler_module, "DeclaredBrokerPublisher", lambda _node: publisher
     )
-    cli.main(publisher=publisher)
+    cli.main()
     assert publisher.sent == []
 
 
@@ -119,10 +127,11 @@ def test_main_exits_1_and_raises_the_alarm_on_an_errored_run(
     result, _ = _run(root, "archive", "")
     publisher = _Publisher()
     monkeypatch.setattr(sys, "argv", ["prog"])
+    monkeypatch.setattr(NodeRetentionCleanup, "handle", lambda _self, _request: result)
     monkeypatch.setattr(
-        cli.NodeRetentionCleanup, "handle", lambda _self, _request: result
+        handler_module, "DeclaredBrokerPublisher", lambda _node: publisher
     )
     with pytest.raises(SystemExit) as exited:
-        cli.main(publisher=publisher)
+        cli.main()
     assert exited.value.code == 1
     assert len(publisher.sent) == 1
