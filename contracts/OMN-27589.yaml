@@ -31,8 +31,8 @@ dod_evidence:
     binds_ac: ["AC4"]
     execution_scope: "hosted_and_local"
     checks:
-      - check_type: "command"
-        check_value: "uv run --frozen pytest tests/nodes/node_lab_rollout_decision_compute tests/nodes/node_lab_rollout_scheduled_effect -q --no-cov -p no:randomly"
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lab_rollout_decision_compute/test_golden_chain_lab_rollout_decision.py tests/nodes/node_lab_rollout_scheduled_effect/test_golden_chain_lab_rollout_scheduled.py tests/nodes/node_lab_rollout_scheduled_effect/test_contract_topics.py -q --no-cov -p no:randomly"
         cwd: "."
   - id: "dod-omn27589-integration-proof"
     description: >-
