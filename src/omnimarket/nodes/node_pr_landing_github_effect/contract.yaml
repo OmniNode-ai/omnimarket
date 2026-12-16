@@ -64,7 +64,7 @@ description: >
 
 input_model:
   name: ModelPrLandingGithubRequest
-  module: omnimarket.events.pr_landing_github.model_pr_landing_github_request
+  module: omnimarket.models.pr_landing_github.model_pr_landing_github_request
 
 operations:
   - name: rerun_runs
@@ -184,7 +184,7 @@ handler_routing:
         module: "omnimarket.nodes.node_pr_landing_github_effect.handlers.handler_pr_landing_github"
       event_model:
         name: "ModelPrLandingGithubRequest"
-        module: "omnimarket.events.pr_landing_github.model_pr_landing_github_request"
+        module: "omnimarket.models.pr_landing_github.model_pr_landing_github_request"
       topic: onex.cmd.omnimarket.pr-landing-github-requested.v1
       description: "One GitHub landing operation from the orchestrator; answered by one completed or failed event."
 
