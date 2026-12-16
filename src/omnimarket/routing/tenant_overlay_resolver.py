@@ -55,8 +55,7 @@ import os
 from collections.abc import Callable
 from datetime import datetime
 
-from omnimarket.handlers.tenant_identity_forms import sync_tenant_identity_forms
-from omnimarket.models.model_house_tenant import HOUSE_TENANT_SLUG, is_house_tenant
+from omnimarket.models.model_house_tenant import HOUSE_TENANT_SLUG
 from omnimarket.models.model_tenant_routing_overlay_backend import (
     ModelTenantRoutingOverlayBackend as ModelTenantRoutingOverlayBackend,
 )
@@ -64,6 +63,7 @@ from omnimarket.nodes.node_delegation_routing_reducer.tenant_key_selection impor
     TENANT_CREDENTIALS_TABLE,
     ProtocolTenantOverlayReader,
     _select_pool_key_and_models,
+    overlay_lookup_keys,
 )
 from omnimarket.nodes.node_delegation_routing_reducer.tenant_key_selection import (
     _not_expired as _not_expired,
@@ -223,41 +223,17 @@ def resolve_tenant_overlay(
     if not tenant_id or db is None:
         return None
     try:
-        rows = db.query(
-            TENANT_OVERLAY_TABLE,
-            filters={"tenant_id": tenant_id, "task_type": task_type},
-        )
-        if not rows and not is_house_tenant(tenant_id):
-            # OMN-21819: exact task_type across validated mirror forms wins
-            # before the customer "*" sentinel; requested form stays first in
-            # each pass.
-            forms = sync_tenant_identity_forms(db, tenant_id)
-            for alt_form in forms[1:]:
-                rows = db.query(
-                    TENANT_OVERLAY_TABLE,
-                    filters={"tenant_id": alt_form, "task_type": task_type},
-                )
-                if rows:
-                    break
-            if not rows:
-                # OMN-26220: the house never takes the sentinel. It is the
-                # customer contract (a registered key means every delegation runs
-                # on it); our own work takes its exact rows or the declared chain.
-                # OMN-17372: fall back to the tenant's all-task-types row, which is
-                # what the BYOK bridge writes from a credential-registered event.
-                # Narrower-wins: this pass only happens when no exact
-                # (tenant_form, task_type) row exists, so an exact row's
-                # semantics are untouched.
-                for tenant_form in forms:
-                    rows = db.query(
-                        TENANT_OVERLAY_TABLE,
-                        filters={
-                            "tenant_id": tenant_form,
-                            "task_type": BYOK_ALL_TASK_TYPES,
-                        },
-                    )
-                    if rows:
-                        break
+        for form, task in overlay_lookup_keys(
+            db, tenant_id, task_type, BYOK_ALL_TASK_TYPES
+        ):
+            rows = db.query(
+                TENANT_OVERLAY_TABLE,
+                filters={"tenant_id": form, "task_type": task},
+            )
+            if rows:
+                break
+        else:
+            return None
     except Exception:
         logger.warning(
             "tenant overlay read failed for tenant_id=%s task_type=%s; "
@@ -266,8 +242,6 @@ def resolve_tenant_overlay(
             task_type,
             exc_info=True,
         )
-        return None
-    if not rows:
         return None
     row = rows[0]
     provider = _optional_str(row.get("provider"))

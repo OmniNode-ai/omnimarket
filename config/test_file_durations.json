@@ -3905,6 +3905,7 @@
   "tests/test_omn21753_folded_writer_consumer_group_handover.py": 0.21,
   "tests/test_omn21819_dual_form_credential_readers.py": 0.07,
   "tests/test_omn21819_real_postgres_revocation_route.py": 0.01,
+  "tests/test_omn21819_writer_named_rows.py": 6.61,
   "tests/test_omn21920_agent_actions_parity_with_retired_writer.py": 0.08,
   "tests/test_omn21920_agent_actions_real_postgres.py": 0.01,
   "tests/test_omn21933_skill_lifecycle_concurrent_dispatch.py": 1.98,
