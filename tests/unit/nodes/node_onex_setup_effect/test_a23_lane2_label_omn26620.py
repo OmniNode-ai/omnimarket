@@ -5,7 +5,8 @@
 Failure mode: ``onex models add local --url ... --key ...`` stores the provider as
 ``openai_compatible``; the onex TUI had no picker row for that id, so its label
 fell back to the raw id and customers read "openai_compatible". The catalogue's
-own label is "OpenAI-compatible" (``MODEL_LABELS``), used everywhere.
+own label is "Local Provider" (``MODEL_LABELS``; OMN-27629 AC16 renamed it
+from "OpenAI-compatible"), used everywhere.
 """
 
 from __future__ import annotations
@@ -30,7 +31,7 @@ pytestmark = [pytest.mark.unit, pytest.mark.timeout(120)]
 
 
 def test_a_provider_with_no_picker_row_still_gets_the_catalogue_label() -> None:
-    assert cli_tui._label("openai_compatible") == "OpenAI-compatible"
+    assert cli_tui._label("openai_compatible") == "Local Provider"
     # Control: an id the catalogue does not name stays as it is.
     assert cli_tui._label("no-such-provider-xyz") == "no-such-provider-xyz"
 
@@ -49,4 +50,4 @@ async def test_the_models_table_names_a_url_added_model_by_the_catalogue_label()
         await settle(pilot)
         shown = screen_text(made)
         assert "openai_compatible" not in shown
-        assert "OpenAI-compatible" in " ".join(shown.split())
+        assert "Local Provider" in " ".join(shown.split())

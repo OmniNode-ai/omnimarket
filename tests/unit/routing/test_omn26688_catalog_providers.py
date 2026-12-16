@@ -10,7 +10,9 @@ and priced under its own id. Coding and token plans are offered only with a ruli
 row (``byok_catalog_plan_rulings.yaml``), and this ticket ships none.
 
 Failure modes, each a test below:
-  C1  ``onex models add deepseek`` is refused as an unknown provider.
+  C1  a key saved for a catalogue provider, such as deepseek, has no route.
+      (OMN-27629 AC16: ``onex models add`` no longer offers them; keys saved
+      earlier keep working, so these tests save them below the command.)
   C2  a second catalogue provider's key replaces the first (one shared slot).
   C3  the key is sent to a URL other than the list's (models list or chat).
   C4  an id not on the list resolves to a route (fail-open).
@@ -51,6 +53,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
+import click
 import pytest
 import yaml
 from click.testing import CliRunner
@@ -170,12 +173,30 @@ def _arrange(
 
 
 def _add(provider: str) -> Any:
+    """Save a catalogue provider's key the way ``onex models add`` stored it.
+
+    OMN-27629 AC16 (operator 2026-12-16): ``onex models add`` offers only the
+    nine /config offers, so a catalogue key is one saved earlier. It is stored
+    here by the same code the command runs after its provider check, so these
+    tests still prove each saved key keeps its own slot and its own URL.
+    """
+    from omnimarket.cli import cli_secret
+
     key = _KEYS.get(provider, f"sk-synthetic-omn26688-{provider}-never-printed")
-    return CliRunner().invoke(
-        models_group,
-        ["add", provider, "--model", "fixture-model-1"],
-        input=f"{key}\n",
-    )
+
+    @click.command()
+    def seed() -> None:
+        cli_secret.add_hosted_key(
+            provider,
+            key,
+            ("fixture-model-1",),
+            None,
+            cli_secret._ask_model,
+            False,
+            False,
+        )
+
+    return CliRunner().invoke(seed, [])
 
 
 # --------------------------------------------------------------------------- C1-C3

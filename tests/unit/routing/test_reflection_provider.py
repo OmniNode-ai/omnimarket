@@ -78,7 +78,7 @@ def test_onex_models_add_accepts_reflection() -> None:
     assert shown.returncode == 0, shown.stderr
     # OMN-26688: the usage says PROVIDER and the help names each provider.
     said = " ".join(shown.stdout.split())
-    providers = re.search(r"PROVIDER is ([a-z_, ]+?) or the id", said)
+    providers = re.search(r"PROVIDER is ([a-z_, -]+? or local):", said)
     assert providers is not None, shown.stdout
     assert "reflection" in re.split(r",\s*|\s+or\s+", providers.group(1))
 

@@ -565,6 +565,14 @@ words:
   # ~/.onex/logs/onex.log. One block per command group, each under its own marker line.
   cli_failed_try_doctor: "That did not work. Run onex doctor to see why, then try again."
   cli_failed_read_file: "onex could not read {file}. Check that it is there and readable, then try again."
+  # OMN-27629 AC16 words: onex models add
+  models_add_not_offered: "'{provider}' is not a provider onex can add. Use one of {names}."
+  models_key_is_for_local: "--key is for a Local Provider: onex models add local --url <address> --key"
+  models_local_url_invalid: "That address is not one onex can use. Give it as http://host:port, then try again. Nothing was saved."
+  models_local_unread: "onex could not read models from this address. Check the address and that the server is running, then try again. Nothing was saved."
+  models_local_empty: "The server answered, but it lists no models. Load a model on the server, then try again. Nothing was saved."
+  models_local_name_one: "This server runs {models}. Name the one to use with --model, then run the command again. Nothing was saved."
+  models_local_pick: "Which model should onex use? Type its number (1-{count})"
   # a25 words: settings and plugins
   settings_value_not_json: 'The value you gave onex CLI is not JSON. Write it as JSON, for example ["a"] or true, then run the command again.'
   settings_unknown_key: "onex CLI cannot set {key} for the overlay {overlay}. Run onex settings list to see the settings it can set."

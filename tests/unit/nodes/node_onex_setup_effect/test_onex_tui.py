@@ -631,7 +631,7 @@ async def test_config_finds_server_models_and_saves_the_ticked_ones(
             "--json",
         )
         text = _log_text(app)
-        assert "Ready: Local Model · llama3.2, qwen3:8b" in text
+        assert "Ready: Local Provider · llama3.2, qwen3:8b" in text
         assert "Welcome To OmniNode Delegation Onboarding" not in text
 
 
@@ -1064,7 +1064,7 @@ async def test_model_lists_set_up_models_and_makes_the_choice_first() -> None:
             await pilot.pause()
         url = ("--url", "http://192.0.2.10:8001")
         assert _actions(runner)[-1] == ("models", "first", "local", "qwen3:8b", *url)
-        said = "qwen3:8b on 192.0.2.10:8001 is now tried first (Local Model)"
+        said = "qwen3:8b on 192.0.2.10:8001 is now tried first (Local Provider)"
         assert said in " ".join(_log_text(app).split())
         # AC75: no Auto key on this page.
         # amendment 16 AC63: o (Auto) is gone; it runs nothing.

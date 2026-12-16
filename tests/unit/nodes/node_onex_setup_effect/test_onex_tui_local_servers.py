@@ -119,9 +119,9 @@ async def test_model_opens_with_one_row_per_server_and_each_its_own_test() -> No
             for e in table.entries
         }
         assert shown == {
-            ("Local Model · vLLM", _MODEL, _VLLM, "ready"),
-            ("Local Model · llama.cpp", _MODEL, _LLAMA, "untested"),
-            ("Local Model · Ollama", "saluki:latest", _OLLAMA, "untested"),
+            ("Local Provider · vLLM", _MODEL, _VLLM, "ready"),
+            ("Local Provider · llama.cpp", _MODEL, _LLAMA, "untested"),
+            ("Local Provider · Ollama", "saluki:latest", _OLLAMA, "untested"),
         }
         assert table.query_one(DataTable).row_count == 3
 

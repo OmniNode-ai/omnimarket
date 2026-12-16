@@ -130,7 +130,7 @@ def _add(home: Path, url: str) -> subprocess.CompletedProcess[str]:
 def test_a_fresh_home_models_add_succeeds(tmp_path: Path, provider: str) -> None:
     done = _add(tmp_path, provider)
     assert done.returncode == 0, done.stdout + done.stderr
-    assert "Saved your OpenAI-compatible key" in done.stdout
+    assert "Saved your Local Provider key" in done.stdout
     assert _store(tmp_path).stat().st_size > 0
 
 
@@ -142,7 +142,7 @@ def test_an_empty_file_on_a_fresh_home_does_not_break_models_add(
     done = _add(tmp_path, provider)
     assert done.returncode == 0, done.stdout + done.stderr
     assert UNREADABLE not in done.stdout
-    assert "Saved your OpenAI-compatible key" in done.stdout
+    assert "Saved your Local Provider key" in done.stdout
     assert _store(tmp_path).stat().st_size > 0
 
 

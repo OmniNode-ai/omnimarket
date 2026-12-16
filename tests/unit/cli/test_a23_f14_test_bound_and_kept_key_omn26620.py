@@ -138,9 +138,7 @@ def _add_args(port: int) -> list[str]:
 
 def _saved_row(home: Path) -> str:
     listed = _onex(home, "models", "list").stdout
-    return next(
-        row for row in listed.splitlines() if row.startswith("OpenAI-compatible")
-    )
+    return next(row for row in listed.splitlines() if row.startswith("Local Provider"))
 
 
 def _first_key_still_works(home: Path, good: _Fake, before: str) -> None:

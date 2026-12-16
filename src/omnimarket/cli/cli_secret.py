@@ -130,6 +130,9 @@ from omnimarket.nodes.node_model_setup_effect.handlers.handler_model_setup impor
 from omnimarket.nodes.node_model_setup_effect.models.model_model_setup_request import (
     ModelModelSetupRequest,
 )
+from omnimarket.nodes.node_model_setup_effect.models.model_model_setup_result import (
+    ModelModelStatus,
+)
 from omnimarket.nodes.node_onex_setup_effect.models.model_setup_provider_traits import (
     setup_provider_traits,
 )
@@ -174,6 +177,42 @@ def _ask_model(provider: str) -> str:
     if not answer:
         raise click.ClickException(model_keys.model_not_chosen_line(provider))
     return answer
+
+
+def _pick_server_model(url: str) -> str:
+    """The model a Local Provider runs, read from its server (OMN-27629 AC16).
+
+    At a terminal the person picks one by number; a script is shown the server's
+    models and asked for ``--model``, so nothing waits on a prompt.
+    """
+    from omnimarket.nodes.node_model_setup_effect.handlers.handler_model_setup import (
+        LocalModelUrlRefusedError,
+        local_base_url,
+        local_server_models,
+    )
+
+    command = "onex models add local"
+    try:
+        base = local_base_url(url)
+    except LocalModelUrlRefusedError as exc:
+        cli_failure.fail("models_local_url_invalid", command=command, detail=repr(exc))
+    served, why_not = local_server_models(base)
+    if why_not is not None:
+        cli_failure.fail("models_local_unread", command=command, detail=why_not)
+    models = list(served)
+    if not models:
+        cli_failure.fail("models_local_empty", command=command)
+    if not _stdin_is_tty():
+        cli_failure.fail(
+            "models_local_name_one", command=command, models=", ".join(models)
+        )
+    for number, model in enumerate(models, start=1):
+        click.echo(f"  {number}. {model}")
+    chosen = click.prompt(
+        cli_failure.say("models_local_pick", count=len(models)),
+        type=click.IntRange(1, len(models)),
+    )
+    return models[chosen - 1]
 
 
 def _stdin_is_tty() -> bool:
@@ -837,6 +876,8 @@ def _read_model_key(provider: str) -> str:
 
 
 _model_choice = provider_labels.ModelProviderChoice()
+#: OMN-27629 AC16: ``onex models add`` offers what the TUI's /config offers.
+_add_choice = provider_labels.ModelProviderAddChoice()
 
 
 models_group = ModelsGroup(
@@ -847,7 +888,7 @@ models_group = ModelsGroup(
 
 
 @models_group.command("add")
-@click.argument("provider", type=_model_choice)
+@click.argument("provider", type=_add_choice)
 @click.option(
     "--model",
     "model_options",
@@ -876,7 +917,7 @@ models_group = ModelsGroup(
     help=(
         "local only: the server needs a key. It is read from stdin when piped, or "
         "asked for at a hidden prompt, and stored as onex setup stores a Local "
-        "Model's key."
+        "Provider's key."
     ),
 )
 @model_json
@@ -893,23 +934,24 @@ def add_model(
 
     Nothing is saved when the test fails.
 
-    PROVIDER is gemini, openai, openrouter, reflection, anthropic, zai, local,
-    openai_compatible or the id of an OpenAI-API provider on the models.dev
-    list, such as deepseek, added with its own key, sent only to onex's base URL for it.
+    PROVIDER is gemini, openai, openrouter, reflection, anthropic, zai, opencode,
+    opencode-go or local: the providers the onex TUI's /config offers.
 
     The key is read from stdin when piped, or asked for at a hidden prompt. A key
     already stored for PROVIDER is replaced, with the models named here as its ordered
     list. The test passes only when it answers on the first model stored for the key.
     Add models to a stored key later with ``onex models add-model``.
 
-    ``openai_compatible`` is any endpoint that speaks the OpenAI API and needs a key:
-    ``--url`` names its base URL, and each ``--model`` is checked against /v1/models.
-
-    ``local`` is a Local Model: any model server you run, with no key unless
-    ``--key`` says it needs one. ``--url`` names a server that speaks the
-    OpenAI-compatible API and each ``--model`` a model it runs. It must answer before
-    it is declared in the local routes. Local models are tried in order before any key;
-    ``onex models reorder local`` and ``onex models remove local --model`` change them.
+    ``local`` is a Local Provider: any server that speaks the OpenAI API, on this
+    computer, your network or your tailnet, with no key unless ``--key`` says it
+    needs one. ``--url`` names it, such as http://localhost:11434 (Ollama) or
+    the address of another computer on your network or tailnet, and each
+    ``--model`` a model it runs;
+    without ``--model`` onex lists the server's models for you to pick. It must
+    answer before it is declared in the local routes. Local Providers are tried in
+    order before any key; ``onex models reorder local`` and ``onex models remove
+    local --model`` change them. ``openai_compatible`` is the same with a key, as
+    ``local --key`` stores it.
     """
     name = provider.lower()
     handler = _model_handler()
@@ -919,15 +961,17 @@ def add_model(
             "<base url> --model <name>"
         )
     if needs_key and name != "local":
-        raise click.ClickException("--key is for a Local Model: onex models add local")
+        cli_failure.fail("models_key_is_for_local", command="onex models add")
     if name == "local" and needs_key:
         if url is None or not model_options:
             raise click.ClickException(_LOCAL_HOW)
-        # The same owner onex setup registers a keyed Local Model as.
+        # The same owner onex setup registers a keyed Local Provider as.
         name = setup_provider_traits().registration("local", keyed=True)
     if name == "local":
-        if url is None or not model_options:
+        if url is None:
             raise click.ClickException(_LOCAL_HOW)
+        if not model_options:
+            model_options = (_pick_server_model(url),)
         add_local_model(handler, model_options, url, as_json, verbose)
         return
     if len(set(model_options)) != len(model_options):
@@ -980,8 +1024,31 @@ def list_models(as_json: bool, verbose: bool) -> None:
     """Each provider: set up or not, and its last test result."""
     rows = listed(as_json)  # OMN-21267: the rule in force first
     if not as_json:
+        # OMN-27629 AC16: the providers the TUI's /config offers, each once, set
+        # up or not; any other id (a keyed Local Provider, a key saved under a
+        # provider no longer offered) only once it holds something, so a fresh
+        # home never shows "Local Provider" twice.
+        offered = [p.provider for p in setup_provider_traits().offered()]
+        have = {row.provider for row in rows}
+        rows = (
+            *(row for row in rows if row.set_up or row.provider in offered),
+            *(
+                ModelModelStatus(provider=p, set_up=False)
+                for p in offered
+                if p not in have
+            ),
+        )
+        # One name, one row: "not set up" is left out when a row of the same
+        # name is set up (a keyed Local Provider beside an unused keyless one).
+        named_set_up = {_MODEL_LABELS[row.provider] for row in rows if row.set_up}
+        rows = tuple(
+            row
+            for row in rows
+            if row.set_up or _MODEL_LABELS[row.provider] not in named_set_up
+        )
         # OMN-23413: the TUI's /config order; the one tried first still leads.
-        order = {p: i for i, p in enumerate(provider_labels.LISTED_PROVIDERS)}
+        listed_order = (*offered, *provider_labels.LISTED_PROVIDERS)
+        order = {p: i for i, p in reversed(list(enumerate(listed_order)))}
         rows = tuple(sorted(rows, key=lambda r: (not r.tried_first, order[r.provider])))
     for row in rows:
         if as_json:

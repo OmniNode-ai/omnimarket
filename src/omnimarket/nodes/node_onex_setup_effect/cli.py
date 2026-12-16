@@ -315,7 +315,7 @@ def linked_workspace_notice(workspace: Path) -> str | None:
 @click.option(
     "--provider",
     default=None,
-    help="Choose a registered provider, or local: a Local Model, any model server "
+    help="Choose a registered provider, or local: a Local Provider, any server "
     "you run, by its endpoint --url.",
 )
 @click.option("--model", default=None, help="The model the key, or the server, runs.")
@@ -343,13 +343,13 @@ def linked_workspace_notice(workspace: Path) -> str | None:
 @click.option(
     "--url",
     default=None,
-    help="Base URL of an already running server; required for Local Model and OpenAI-compatible.",
+    help="Base URL of an already running server; required for a Local Provider.",
 )
 @click.option(
     "--endpoint-auth",
     type=click.Choice(["none", "api-key"]),
     default=None,
-    help="A Local Model server's authentication (default: none); keys use hidden input or stdin.",
+    help="A Local Provider's authentication (default: none); keys use hidden input or stdin.",
 )
 @click.option(
     "--preflight-only",

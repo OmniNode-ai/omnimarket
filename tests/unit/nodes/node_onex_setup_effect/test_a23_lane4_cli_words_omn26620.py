@@ -80,7 +80,7 @@ def test_the_check_names_the_provider_by_its_label(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     said = _check(monkeypatch, 0)
-    assert said[0] == "Checking that OpenAI-compatible lists fake-m for your key."
+    assert said[0] == "Checking that Local Provider lists fake-m for your key."
     assert not any("openai_compatible" in line for line in said), said
 
 

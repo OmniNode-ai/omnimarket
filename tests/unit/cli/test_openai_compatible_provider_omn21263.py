@@ -257,7 +257,7 @@ def test_a_key_the_endpoint_refuses_is_refused_and_nothing_is_stored(
 
     assert done.exit_code != 0
     # Amended 2026-12-06 (OMN-26620 Amendment 23, item 1): a refused key is one plain line by the provider's label; no typed code and no provider text.
-    assert "OpenAI-compatible refused this key. Nothing was saved." in done.output
+    assert "Local Provider refused this key. Nothing was saved." in done.output
     assert "wrong-key" not in done.output
     assert _stored_key() is None
     assert stored_base_url(_PROVIDER) is None
@@ -431,7 +431,7 @@ def test_list_reorder_and_remove_handle_the_endpoint(
     listed = _models("list", key=None)
     assert listed.exit_code == 0, listed.output
     line = next(
-        row for row in listed.output.splitlines() if row.startswith("OpenAI-compatible")
+        row for row in listed.output.splitlines() if row.startswith("Local Provider")
     )
     assert "set up" in line
     assert f"[models: {_FIRST}, {_SECOND}]" in line
@@ -450,6 +450,6 @@ def test_list_reorder_and_remove_handle_the_endpoint(
     assert stored_base_url(_PROVIDER) is None
     after = _models("list", key=None)
     assert any(
-        row.startswith("OpenAI-compatible") and "not set up" in row
+        row.startswith("Local Provider") and "not set up" in row
         for row in after.output.splitlines()
     )

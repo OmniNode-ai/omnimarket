@@ -603,6 +603,11 @@ def _key_host(provider: str) -> str | None:
     return None
 
 
+def _offered() -> tuple[ModelSetupPickerProvider, ...]:
+    """What /config offers to add: the same list ``onex models add`` takes (OMN-27629 AC16)."""
+    return setup_provider_traits().offered()
+
+
 def _entry(provider: str) -> ModelSetupPickerProvider | None:
     return next((e for e in _picker() if e.provider == provider), None)
 
@@ -3178,7 +3183,7 @@ class ProvidersScreen(_TabbedScreen[None]):
         """Yours first; then the ones written for /config, A-Z. The rest of the
         shipped list is added with onex models add, and shows here once it is."""
         mine = self._set_up()
-        written = {e.provider for e in setup_provider_traits().picker}
+        written = {e.provider for e in _offered()}
         known = {e.provider: e for e in _picker()}
         yours = [
             known.get(p) or ModelSetupPickerProvider(provider=p, label=_label(p))

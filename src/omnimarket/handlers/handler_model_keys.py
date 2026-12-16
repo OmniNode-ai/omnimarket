@@ -107,8 +107,9 @@ class LastUsableModelRefusedError(ModelKeyRefusedError):
 
 
 LOCAL_HOW = (
-    "A Local Model is any model server you run that speaks the OpenAI API. Add it "
-    "by its endpoint URL: onex models add local --url <endpoint url> --model <name> "
+    "A Local Provider is any server that speaks the OpenAI API, on this computer, "
+    "your network or your tailnet. Add it by its address: onex models add local "
+    "--url <address> --model <name> "
     "(add --key when the server needs one). "
     "ONEX never installs a server or downloads models."
 )

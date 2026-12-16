@@ -3,7 +3,7 @@
 # the choice. Routing never reads it, and no code compares a provider name
 # (deployment-fact gate). Loaded by models/model_setup_provider_traits.py.
 url_required: [local, openai_compatible]
-# The user's own server, a Local Model: keyless unless they say it needs a key
+# The user's own server, a Local Provider: keyless unless they say it needs a key
 # (OMN-23413: any model server, by its endpoint URL).
 endpoint_auth: [local]
 # The credential owner a provider's key is stored under, when not its own.
@@ -70,9 +70,10 @@ picker:
     hint: >-
       Needs a Go subscription: subscribe at opencode.ai/console, then create a
       key there under Account, Personal API keys.
+  # OMN-27629 AC16 (operator 2026-12-16): renamed from Local Model; any server
+  # speaking the OpenAI API, near or on a tailnet, with or without a key.
   - provider: local
-    label: Local Model
+    label: Local Provider
     hint: >-
-      Any model server you run that speaks the OpenAI API. Enter its endpoint
-      URL; its models load on their own and the server is named from its
-      answer.
+      Any server that speaks the OpenAI API, on this computer, your network or
+      your tailnet. API key optional.

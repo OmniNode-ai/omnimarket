@@ -146,11 +146,19 @@ _TEST_TIMEOUT_S = 60
 # network may be loading cold (a 27B model on llama.cpp takes minutes), so it gets
 # five minutes; a hosted keyed provider still gets one.
 _NEAR_TEST_TIMEOUT_S = 300
-_NEAR_NAME_SUFFIXES = (".localhost", ".local", ".internal", ".lan", ".home.arpa")
+# OMN-27629 AC16: a tailnet name (MagicDNS, *.ts.net) is the customer's own machine.
+_NEAR_NAME_SUFFIXES = (
+    ".localhost",
+    ".local",
+    ".internal",
+    ".lan",
+    ".home.arpa",
+    ".ts.net",
+)
 
 
 def _is_near_url(url: str | None) -> bool:
-    """Whether ``url`` names a loopback or private-network (LAN) host."""
+    """Whether ``url`` names a loopback, private-network (LAN) or tailnet host."""
     import ipaddress
 
     host = urlparse(url).hostname if url else None
@@ -160,7 +168,10 @@ def _is_near_url(url: str | None) -> bool:
         address = ipaddress.ip_address(host)
     except ValueError:
         return host == "localhost" or host.endswith(_NEAR_NAME_SUFFIXES)
-    return address.is_loopback or address.is_private or address.is_link_local
+    # OMN-27629 AC16: every address Python does not count as global is the
+    # customer's own: loopback, a private LAN, link-local, and a tailnet's shared
+    # (RFC 6598) and private IPv6 ranges, which ``is_private`` leaves out.
+    return not address.is_global
 
 
 def test_timeout_seconds() -> int:
@@ -171,7 +182,7 @@ def test_timeout_seconds() -> int:
 def model_test_bound(provider: str | None = None, url: str | None = None) -> int:
     """How long one model test waits for its answer, in seconds.
 
-    A Local Model, or any provider whose URL is a loopback or LAN address, gets
+    A Local Provider, or any provider whose URL is a loopback, LAN or tailnet address, gets
     :data:`_NEAR_TEST_TIMEOUT_S`; a hosted provider gets :data:`_TEST_TIMEOUT_S`.
     """
     if provider == LOCAL_URL_PROVIDER or _is_near_url(url):
@@ -372,6 +383,30 @@ def probe_local_url(base: str) -> str | None:
     if isinstance(listed, dict) and isinstance(listed.get("data"), list):
         return None
     return "GET /v1/models: no model list in the answer"
+
+
+def local_server_models(base: str) -> tuple[tuple[str, ...], str | None]:
+    """The model ids ``base`` lists at ``/v1/models``, or why it lists none.
+
+    OMN-27629 AC16: ``onex models add local`` without ``--model`` offers these
+    to pick from. Read through the same transport as :func:`probe_local_url`;
+    a row without a string ``id`` is skipped, never guessed.
+    """
+    try:
+        listed = get_models_json(
+            url=f"{base}/v1/models", timeout_seconds=_PROBE_TIMEOUT_S
+        )
+    except Exception as error:  # any failure is the answer: no list
+        return (), f"GET /v1/models: {type(error).__name__}: {error}"[:300]
+    data = listed.get("data") if isinstance(listed, dict) else None
+    if not isinstance(data, list):
+        return (), "GET /v1/models: no model list in the answer"
+    ids = tuple(
+        row["id"]
+        for row in data
+        if isinstance(row, dict) and isinstance(row.get("id"), str) and row["id"]
+    )
+    return ids, None
 
 
 def key_looks_like(value: str, for_provider: str | None = None) -> str | None:
@@ -1155,7 +1190,7 @@ class HandlerModelSetup:
         if failed is not None and models_reason is not None:
             said = plain_failure(
                 failed.reason,
-                label="Local Model",
+                label="Local Provider",
                 local=True,
                 endpoint=endpoint,
                 headline=True,

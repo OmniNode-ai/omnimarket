@@ -108,7 +108,7 @@ def test_onex_models_add_help_leaves_hopscotch_out() -> None:
     )
     assert shown.returncode == 0, shown.stderr
     said = " ".join(shown.stdout.split())
-    providers = re.search(r"PROVIDER is ([a-z_, ]+?) or the id", said)
+    providers = re.search(r"PROVIDER is ([a-z_, -]+? or local):", said)
     assert providers is not None, shown.stdout
     named = re.split(r",\s*|\s+or\s+", providers.group(1))
     assert "openai" in named  # the control: the list was read

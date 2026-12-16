@@ -12,7 +12,6 @@
   "\"--tenant is required unless this machine is signed in to a gateway (run 'onex cloud login'); nothing was stored.\"",
   "\"--url names a local model's server; other providers take no URL\"",
   "\"the review gateway needs this machine's lab host: pass --host or set ONEX_LAB_RUN_HOSTS to the lab host table.\"",
-  "'--key is for a Local Model: onex models add local'",
   "'--tenant is required; nothing was stored.'",
   "'--tenant must not be empty; nothing was revoked.'",
   "'--tenant must not be empty; nothing was stored.'",
