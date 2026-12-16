@@ -274,6 +274,9 @@ def default_hosts() -> ModelLabHostsTable:
     return resolve_lab_hosts_table()
 
 
+SECONDS_PER_DAY = 86400
+
+
 class HandlerRegistryUnits:
     """``handle(request) -> result``. ``run`` runs one command; tests inject it."""
 
@@ -598,6 +601,13 @@ class HandlerRegistryUnits:
         for key in ("plans_path", "marketplace_root"):
             if getattr(request, key):
                 values[key] = getattr(request, key)
+        ledger_host = request.ledger_host_name.strip()
+        if ledger_host:
+            values["ledger_host_name"] = ledger_host
+        elif any("{ledger_host_name}" in str(t) for t in declared.values()):
+            raise ValueError(
+                "{ledger_host_name}: the install needs ledger_host_name (the row's ONEX_LEDGER_HOST_NAME input) to resolve it"
+            )
         needs = any(
             "{overlays_root}" in str(t) and name not in request.path_overrides
             for name, t in declared.items()
@@ -977,6 +987,11 @@ class HandlerRegistryUnits:
                 f"{unit['label']} declares kill_mode {unit['kill_mode']!r}; "
                 "launchd units do not support a kill mode, keep every process in the job's own care"
             )
+        if unit.get("exec_condition_active_unit"):
+            raise ValueError(
+                f"{unit['label']} declares exec_condition_active_unit {unit['exec_condition_active_unit']!r}; "
+                "launchd units do not support an exec condition, declare it on a systemd unit"
+            )
         if unit.get("service_type"):
             raise ValueError(
                 f"{unit['label']} declares service_type {unit['service_type']!r}; "
@@ -1304,6 +1319,26 @@ class HandlerRegistryUnits:
         return f"\nKillMode={declared}"
 
     @staticmethod
+    def exec_condition(unit: dict[str, Any]) -> str:
+        """The ExecCondition line of a systemd unit that declares ``exec_condition_active_unit``, else nothing.
+
+        The service runs a pass only while that user unit is active, so a tick that reads another unit's output
+        runs only on the host where that unit runs; a non-zero answer skips the pass without a failed mark
+        (exit 1 to 254 is a skipped start, 255 and above a failure).
+        """
+        declared = unit.get("exec_condition_active_unit")
+        if declared is None:
+            return ""
+        if not isinstance(declared, str) or not re.fullmatch(
+            r"[A-Za-z0-9_.@:-]+\.service", declared
+        ):
+            raise ValueError(
+                f"{unit['label']} declares exec_condition_active_unit {declared!r}; "
+                "it must name a .service unit"
+            )
+        return f"\nExecCondition=/usr/bin/systemctl --user -q is-active {declared}"
+
+    @staticmethod
     def cpu_quota(unit: dict[str, Any]) -> str:
         """The CPUQuota line of a systemd unit that declares ``cpu_quota_percent``, else nothing.
 
@@ -1344,6 +1379,39 @@ class HandlerRegistryUnits:
         return (
             "# A long-running service: Type=simple, started again on failure; the timer starts it at load.\n"
             f"Type=simple\nRestart=on-failure\nRestartSec={delay}"
+        )
+
+    @staticmethod
+    def calendar_expression(label: str, interval: int) -> str:
+        """The OnCalendar slot grid of a start interval that divides a day, on the wall clock (OMN-26097).
+
+        OnActiveSec measures from the moment the timer unit loads, so every daemon-reload moves the first run a full
+        interval out and a host that reloads more often than the interval never runs the unit. A calendar slot does
+        not move. An interval that does not divide a day has no stable slot grid and is refused.
+        """
+        if interval <= 0 or SECONDS_PER_DAY % interval != 0:
+            raise ValueError(
+                f"{label} start_interval {interval} does not divide a day ({SECONDS_PER_DAY} s): "
+                "a run_at_load false timer is a calendar slot grid and needs an interval that divides a day"
+            )
+        if interval % 3600 == 0:
+            return (
+                f"*-*-* 00/{interval // 3600}:00:00"
+                if interval < SECONDS_PER_DAY
+                else "*-*-* 00:00:00"
+            )
+        if interval % 60 == 0 and 3600 % interval == 0:
+            return f"*-*-* *:00/{interval // 60}:00"
+        if interval < 60 and 60 % interval == 0:
+            return f"*-*-* *:*:00/{interval}"
+        raise ValueError(
+            f"{label} start_interval {interval} divides a day but is not a whole step of an hour, a minute or a second: "
+            "no calendar slot grid expresses it"
+        )
+
+    def calendar_lines(self, label: str, interval: int) -> str:
+        return (
+            f"OnCalendar={self.calendar_expression(label, interval)}\nPersistent=true"
         )
 
     def render_systemd(
@@ -1393,7 +1461,8 @@ class HandlerRegistryUnits:
         )
         service = service.replace("__STORE_READER__", self.store_reader(request, unit))
         service = service.replace(
-            "__KILL_MODE__", self.kill_mode(unit) + self.cpu_quota(unit)
+            "__KILL_MODE__",
+            self.kill_mode(unit) + self.cpu_quota(unit) + self.exec_condition(unit),
         )
         service = service.replace("__SERVICE_TYPE__", self.service_type_lines(unit))
         service = service.replace(
@@ -1403,7 +1472,7 @@ class HandlerRegistryUnits:
             "__RUN_AT_LOAD__",
             "OnActiveSec=1s"
             if unit["schedule"]["run_at_load"]
-            else f"OnActiveSec={interval}",
+            else self.calendar_lines(str(unit["label"]), interval),
         )
         left = re.search(r"__[A-Z_]+__", service + timer)
         if (
