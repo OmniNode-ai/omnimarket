@@ -785,6 +785,23 @@ _PAREN_REASON_AFTER_ZERO = re.compile(
 _DELEGATION_NA_REASON_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,40}$")
 _DELEGATION_NA_PLACEHOLDERS = frozenset({"-", "none", "n/a", "x"})
 _LANE_AUTHORED_PREFIX = "lane-authored:"
+# OMN-27494: the one closed list of reasons a governed lane may give for `delegated=0`.
+LANE_END_STATUSES = (
+    "blocked",
+    "partial",
+    "handed-off",
+    "done",
+    "skipped-owned",
+    "unknown",
+)
+DELEGATED_ZERO_REASON_RE = re.compile(
+    r"route-unavailable:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
+    r"|route-refused:[A-Za-z0-9][A-Za-z0-9_.-]*"
+    rf"|not-attempted:(?:{'|'.join(LANE_END_STATUSES)})"
+    r"|lane-authored:\S.*"
+    r"|no-text-or-code"
+    r"|read-only-lane"
+)
 
 
 def _delegation_na_value(row: Row, cells: dict[str, str]) -> str | None:
@@ -864,6 +881,18 @@ def _lane_authored_reason(row: Row, cells: dict[str, str]) -> str | None:
     return None
 
 
+def _closed_zero_reason(line: str, reason: str) -> bool:
+    """Whether the delegation_reason cell is one closed-list reason and no prose after it."""
+    if DELEGATED_ZERO_REASON_RE.fullmatch(reason) is None:
+        return False
+    # `reason` is the first token; words after it in the same cell are prose.
+    match = re.search(r"delegation_reason=\S+((?:(?! \| ).)*)", line)
+    for word in match.group(1).split() if match else []:
+        if re.match(r"[A-Za-z_-]+=", word) is None:
+            return False
+    return True
+
+
 def _delegation_shape_reason(line: str) -> str | None:
     """Require explicit delegation accounting on new human/agent TERMINAL rows."""
     row = _governed_terminal_row(line)
@@ -903,6 +932,17 @@ def _delegation_shape_reason(line: str) -> str | None:
         cells.get("delegation_reason", "").strip(" ,;.")
         or _PAREN_REASON_AFTER_ZERO.search(line)
     ):
+        reason = cells.get("delegation_reason", "").strip(" ,;.")
+        if reason.startswith(_LANE_AUTHORED_PREFIX.rstrip(":")):
+            return _lane_authored_reason(row, cells)
+        if not reason or not _closed_zero_reason(line, reason):
+            return (
+                f"delegated=0 delegation_reason={reason or '(...)'} is not in the closed list "
+                "(OMN-27494, RULING 2026-12-12T17:51:35Z): route-unavailable:<run id uuid>, "
+                "route-refused:<status>, not-attempted:<lane end status "
+                f"{'|'.join(LANE_END_STATUSES)}>, lane-authored:<why> with pr= or diff=, "
+                "no-text-or-code or read-only-lane"
+            )
         return _lane_authored_reason(row, cells)
     # lab_agent= is interim-crush use, recorded but never a delegation cell (OMN-20299).
     engines = [cells.get(k, "").strip(" ,;.") for k in ("runs", "codex", "jev")]
