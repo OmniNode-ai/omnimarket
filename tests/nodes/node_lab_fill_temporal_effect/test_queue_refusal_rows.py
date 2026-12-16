@@ -136,7 +136,7 @@ def test_a_load_of_an_umbrella_line_and_a_child_line_stores_the_child_and_exits_
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     umbrella_line = "q-umb\tOMN-17427\tomnimarket\tlab\t-\tfix the readers of the lane queue\tsonnet"
-    child_line = "q-kid\tOMN-27001\tomnimarket\tlab\t-\tfix a child ticket\tsonnet"
+    child_line = "q-kid\tOMN-27001\tomnimarket\tlab\t-\tfix a child ticket\\nRead at: 2026-12-16T03:00:00Z\tsonnet"
     queue_file = tmp_path / "queue.tsv"
     queue_file.write_text(umbrella_line + "\n" + child_line + "\n", encoding="utf-8")
 

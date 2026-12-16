@@ -51,7 +51,10 @@ from omnimarket.adapters.llm.bifrost.config_loader_bifrost_delegation import (
     warn_overlay_shadowed_authoritative_fields,
 )
 from omnimarket.handlers.routing.coding_plan_parking import park_coding_plan_backends
-from omnimarket.handlers.routing.customer_key_terminus import is_customer_attributed
+from omnimarket.handlers.routing.customer_key_terminus import (
+    CUSTOMER_PROVIDER_KEY_ABSENT_ONEX_CODE,
+    is_customer_attributed,
+)
 from omnimarket.handlers.routing.eval_arm_backends import append_eval_arm_backends
 from omnimarket.inference.delegation_config_provenance import (
     resolve_bifrost_path_binding,
@@ -911,6 +914,16 @@ def resolve_delegation_backend(
 _LOCAL_TIER: Final[str] = "local"
 
 
+class CustomerLocalModelAbsentError(ProtocolConfigurationError):
+    """No endpoint or customer key. Preserve the configuration refusal projection."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message)
+        self.model = self.model.model_copy(
+            update={"error_code": CUSTOMER_PROVIDER_KEY_ABSENT_ONEX_CODE}
+        )
+
+
 def refuse_undeclared_local_model(
     *,
     tenant_id: str | None,
@@ -991,17 +1004,16 @@ def refuse_undeclared_local_model(
     # message carrying a credential-shaped word, so this names none.
     msg = (
         "No local model is declared on this computer: no local rung "
-        f"({', '.join(local_ids[:2]) or _LOCAL_TIER}) has an endpoint. Declare "
-        f"yours in {target}, e.g. 'backends: [{{backend_id: local-coder, "
+        f"({', '.join(local_ids[:2]) or _LOCAL_TIER}) has an endpoint. "
+        # Keep both omissions before the variable-length example. The consume
+        # boundary truncates long messages (OMN-17373).
+        "Your own provider key is missing too: no provider key is registered here. "
+        f"Declare yours in {target}, e.g. 'backends: [{{backend_id: local-coder, "
         "endpoint_url: http://127.0.0.1:8000/v1/chat/completions, "  # url-authority-ok: documentation example of a customer loopback model
         "model_name: <served model id>}]', or register your own provider key "
-        "on this computer, then retry (OMN-16200). "
-        # OMN-17373: also say the second half plainly, so a customer with no
-        # model and no key is told the key is what is missing. Worded for the
-        # consume boundary: no command here, it carries a collapsing token.
-        "Your own provider key is missing too: no provider key is registered here."
+        "on this computer, then retry (OMN-16200)."
     )
-    raise ProtocolConfigurationError(msg)
+    raise CustomerLocalModelAbsentError(msg)
 
 
 def customer_may_run_backend(

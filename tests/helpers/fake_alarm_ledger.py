@@ -71,3 +71,24 @@ def install_alarm_ledger(monkeypatch: pytest.MonkeyPatch) -> None:
         original(self, options, **kwargs)
 
     monkeypatch.setattr(HandlerSilentFailureAlarm, "__init__", init)
+
+
+def install_child_ledger(monkeypatch: pytest.MonkeyPatch, directory: Path) -> Path:
+    """Point the detached dispatch child's ledger command at a stand-in that appends each row to a file.
+
+    The child is a separate process, so the in-process fake above cannot reach it; it appends through the
+    bus command named by ``ONEX_WORK_LEDGER_COMMAND`` like the alarm's real ledger, and the child inherits
+    this environment.
+    Returns the file the child's rows land in.
+    """
+    import sys
+
+    rows = directory / "child-ledger.md"
+    script = directory / "child_ledger_append.py"
+    script.write_text(
+        "import sys\n"
+        f"open({str(rows)!r}, 'a', encoding='utf-8').write(sys.stdin.read().rstrip('\\n') + '\\n')\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("ONEX_WORK_LEDGER_COMMAND", f"{sys.executable} {script}")
+    return rows
