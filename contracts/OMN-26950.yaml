@@ -5,6 +5,23 @@ summary: 'The silent-failure alarm reads the landing controller''s own decisions
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn26950-ac1-controller-made-merge:
+      - label: AC1
+        criterion_hash: "b643f8744638cd97883a6d8a11730c9968fdd69dd739782203ed7929f99ecea6"
+        proposed_by: lane=q-5wctrlmergesalarm-1830c
+    dod-omn26950-ac2-unreadable-source-raises:
+      - label: AC2
+        criterion_hash: "5f670ef2b0da34fed650e54648229c0c3ae2beae6422bf78174eedb6a897cfc4"
+        proposed_by: lane=q-5wctrlmergesalarm-1830c
+    dod-omn26950-acted-and-controller-route-prs:
+      - label: AC1
+        criterion_hash: "b643f8744638cd97883a6d8a11730c9968fdd69dd739782203ed7929f99ecea6"
+        proposed_by: lane=q-5wctrlmergesalarm-1830c
+delivers:
+- AC1
+- AC2
 requirements:
 - id: req-omn26950-controller-merges-alarm
   statement: The alarm reports what the landing controller itself merged, from its own recorded decisions.
