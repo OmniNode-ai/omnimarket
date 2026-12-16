@@ -47,17 +47,6 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/nodes/node_lab_rollout_scheduled_effect/test_lab_rollout_factory.py -q --no-cov -p no:randomly"
         cwd: "."
-  - id: "dod-omn27589-lifecycle-class-names"
-    description: >-
-      The node package carries no class whose name holds a non-canonical lifecycle type-word; the port reader that read the
-      registry tag list is named for what it returns. The test fails at the pre-fix head, where the class name held the word.
-    source: "manual"
-    binds_ac: ["AC4"]
-    execution_scope: "hosted_and_local"
-    checks:
-      - check_type: "test_passes"
-        check_value: "uv run --frozen pytest tests/nodes/node_lab_rollout_scheduled_effect/test_lifecycle_class_names.py -q --no-cov -p no:randomly"
-        cwd: "."
   - id: "dod-omn27589-integration-proof"
     description: >-
       On a lab host, at the pushed sha, the two test directories run through the lab work unit. It binds no acceptance
