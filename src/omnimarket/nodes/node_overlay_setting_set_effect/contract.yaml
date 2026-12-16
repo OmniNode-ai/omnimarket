@@ -570,6 +570,16 @@ settable_settings:
     key: hosts.{name}.cap
     path: hosts/[name={name}]/cap
     document_model: "omnimarket.models.overlay_keys.model_overlay_documents:ModelLabHostsOverlay"
+  # OMN-27654: where a host's serve environment puts its temp and cache folders (TMPDIR; XDG_CACHE_HOME with UV_CACHE_DIR under it). The
+  # serve unit installer reads both from the host row, so they are set through the store and never by a hand edit of the unit.
+  - overlay_id: lab_hosts
+    key: hosts.{name}.lab_tmp_root
+    path: hosts/[name={name}]/lab_tmp_root
+    document_model: "omnimarket.models.overlay_keys.model_overlay_documents:ModelLabHostsOverlay"
+  - overlay_id: lab_hosts
+    key: hosts.{name}.lab_cache_root
+    path: hosts/[name={name}]/lab_cache_root
+    document_model: "omnimarket.models.overlay_keys.model_overlay_documents:ModelLabHostsOverlay"
   # OMN-23331: the dev lane host the delegation events defect scan reads delegation_events from. A scheduled unit carries only the
   # variables set where it was installed, so the host rides in the overlay document the store holds. The store record already holds
   # the other keys of the document; this key alone is set, and an empty value is refused by the overlay model. A name, no secret.
