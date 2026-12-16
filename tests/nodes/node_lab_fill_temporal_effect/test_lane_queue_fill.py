@@ -335,6 +335,34 @@ def test_load_and_read_count_both_sides_and_a_plan_without_settings_is_refused(
     assert "placement-settings" in capsys.readouterr().err
 
 
+def test_a_load_with_no_umbrella_tickets_anywhere_exits_69(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Env, store and file all missing: the intake cannot read the umbrella set, so the step ends 69 (OMN-26962)."""
+    from omnimarket.handlers.node_overlay_reader import NodeOverlayError
+    from omnimarket.nodes.node_umbrella_ticket_compute.handlers import (
+        handler_umbrella_ticket as umbrella,
+    )
+
+    source = tmp_path / "queue.tsv"
+    source.write_text(LOADABLE, encoding="utf-8")
+    root = ["--registry-root", str(tmp_path)]
+    monkeypatch.delenv("ONEX_UMBRELLA_TICKETS")
+    with pytest.raises(NodeOverlayError):
+        umbrella.umbrella_tickets({})
+    store = InMemoryFloorStateStore()
+    step = {fill.ENV_STEP_KEY: "run-1/load"}
+    assert _run(["queue-load", "--file", str(source), *root], store, step) == (
+        fill.EXIT_INPUT_UNAVAILABLE
+    )
+    assert "umbrella_tickets" in capsys.readouterr().err
+    # Positive control: with the variable set the same load succeeds.
+    monkeypatch.setenv("ONEX_UMBRELLA_TICKETS", "OMN-17427")
+    assert _run(["queue-load", "--file", str(source), *root], store, step) == 0
+
+
 def _row(kind: str, lane: str, cells: str = "") -> dict[str, str]:
     return {
         "row_type": kind,
