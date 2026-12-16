@@ -53,10 +53,14 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
     place_argv,
     plan_tick,
     read_lines,
+    start_until,
     task_text,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.step_runner import (
     ENV_STEP_KEY,
+)
+from omnimarket.nodes.node_lab_fill_temporal_effect.models.lab_fill_bounds import (
+    schedule_execution_timeout,
 )
 
 CONTRACT = Path(__file__).with_name("contract.yaml")
@@ -404,7 +408,21 @@ def _answer(
         settings = placement_settings(queue)
         secrets = store_secrets(config, settings) if plan.take else {}
         place = runner_placer(config, settings, {**env, **secrets})
-        return launch_tick(plan, queue, place, bounds).model_dump_json()
+        start_by = start_until(
+            plan.placer,
+            now=now(),
+            execution_seconds=int(
+                schedule_execution_timeout(
+                    timedelta(seconds=int(config["interval_seconds"]))
+                ).total_seconds()
+            ),
+            activity_seconds=int(config["activity_timeout_seconds"]),
+            place_seconds=int(config["place_timeout_seconds"]),
+        )
+        launched = launch_tick(plan, queue, place, bounds, start_by=start_by, now=now)
+        if launched.shortfall:
+            sys.stderr.write(f"lane-queue SHORTFALL {launched.shortfall}\n")
+        return launched.model_dump_json()
     if args.verb == "queue-load":
         lines = read_lines(_file_text(args.file), require_read_at=True)
         added = queue.enqueue_documents(lines, held=args.held)

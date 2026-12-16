@@ -172,7 +172,7 @@ def test_a_refused_line_already_in_the_store_takes_no_slot_of_the_run() -> None:
     }
     queue.enqueue_documents(stored)
     bounds = lane_queue.ModelLaneQueueBounds(
-        max_per_tick=1,
+        shortfall_percent=25,
         max_parallel=1,
         max_attempts=3,
         settle_seconds=900,

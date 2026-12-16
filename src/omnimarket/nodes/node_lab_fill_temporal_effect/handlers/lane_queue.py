@@ -7,8 +7,9 @@ line break) and model (empty for sonnet). The lines live in the fill's shared st
 reads the same queue and no file on one machine holds it.
 
 The plan step reopens a placed line whose lane never wrote its CLAIM, closes a line whose lane already claimed (another
-fill sent it), and leases at most ``room`` lines, one per ticket. The launch step marks each line started, places it and
-settles it. Either step may run again after its worker died: a repeated plan resumes the leases its run holds, and a line
+fill sent it), and leases at most ``room`` lines (the ceiling on running lanes less those running, never a fixed count), one per ticket.
+The launch step marks each line started, places it and settles it, and keeps starting lines until the run's own deadline: a
+slot freed by a refused line takes the next leased line, and a line the deadline reaches first goes back uncounted. Either step may run again after its worker died: a repeated plan resumes the leases its run holds, and a line
 that was started but not settled is never started again until the ledger shows, after ``settle_seconds``, that no lane
 of its name claimed.
 """
@@ -19,6 +20,7 @@ import re
 from collections.abc import Callable, Collection, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
+from enum import StrEnum
 from threading import Event
 from typing import Any
 
@@ -38,10 +40,25 @@ from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import
     read_at,
 )
 
+
+class StoppedBy(StrEnum):
+    """Why a launch run stopped placing lines."""
+
+    DONE = "done"
+    DEADLINE = "deadline"
+    NO_SLOT = "host"
+
+
 COLUMNS = ("lane", "ticket", "repo", "host", "pr", "brief", "model")
 DEFAULT_MODEL = "sonnet"
 NO_PR = "-"
 RUN_STOPPED = "not tried: an earlier line of the run found no host or a host fault"
+RUN_OUT_OF_TIME = "not tried: the run had too little time left to place another line"
+STOPPED_BY_DONE = StoppedBy.DONE
+STOPPED_BY_DEADLINE = StoppedBy.DEADLINE
+STOPPED_BY_HOST = StoppedBy.NO_SLOT
+#: The scheduled start a schedule puts at the end of its run's workflow id, ``<schedule>-<UTC stamp>``.
+_RUN_START = re.compile(r"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})Z$")
 _PR_NAMED = re.compile(r"(?<![\w./-])([A-Za-z][\w.-]*#\d+)\b")
 _PR_DECLARED = re.compile(r"(?:cites|continues|supersedes)-pr=([\w.-]+#\d+)")
 
@@ -83,7 +100,10 @@ class ModelLaneQueuePlan(BaseModel):
 
     placer: str
     take: tuple[str, ...] = ()
+    #: The ceiling on running lanes less those running: what this run may place. Never capped by a per-run count.
     room: int = Field(ge=0)
+    #: How many lines this run holds a lease on (``len(take)``), so a reader sees leased against room and pending.
+    leased: int = Field(ge=0)
     pending: int = Field(ge=0)
     already_claimed: tuple[str, ...] = ()
     never_started: tuple[str, ...] = ()
@@ -107,6 +127,16 @@ class ModelLaneQueueLaunch(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     placed: int = Field(ge=0)
+    #: The plan's room, leased and pending, carried so the run's answer reads on its own.
+    room: int = Field(ge=0)
+    leased: int = Field(ge=0)
+    pending: int = Field(ge=0)
+    #: Lines a placement was started for (a line the run stopped before is not attempted).
+    attempted: int = Field(ge=0)
+    #: ``done`` (every leased line was tried), ``deadline`` (too little time left to start another) or ``host``.
+    stopped_by: str
+    #: Empty, or the named shortfall when placed is far below what room and pending allowed.
+    shortfall: str = ""
     placements: tuple[ModelLaneQueuePlacement, ...] = ()
 
 
@@ -115,9 +145,10 @@ class ModelLaneQueueBounds(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    max_per_tick: int = Field(ge=1)
     max_parallel: int = Field(ge=1)
     max_attempts: int = Field(ge=1)
+    #: A run that placed under this share of ``min(room, pending)`` is flagged in its answer.
+    shortfall_percent: int = Field(ge=1, le=100)
     #: A started line with no CLAIM is left alone this long: its runner may still be placing the lane.
     settle_seconds: int = Field(ge=1)
     #: A placed line with no CLAIM after this long never started; older than ``claim_lookback_seconds`` it is not judged.
@@ -260,7 +291,6 @@ def plan_tick(
     settle = timedelta(seconds=bounds.settle_seconds)
     grace = timedelta(seconds=bounds.claim_grace_seconds)
     lookback = timedelta(seconds=bounds.claim_lookback_seconds)
-    room = min(room, bounds.max_per_tick)
     never_started: list[str] = []
     gave_up: list[str] = []
     for lane, row in queue.rows().items():
@@ -326,6 +356,7 @@ def plan_tick(
         placer=placer,
         take=tuple(take),
         room=room,
+        leased=len(take),
         pending=len(queue.pending()),
         already_claimed=tuple(already),
         never_started=tuple(never_started),
@@ -335,15 +366,66 @@ def plan_tick(
     )
 
 
+def run_start(placer: str) -> datetime | None:
+    """The scheduled start a run's id ends with (``...-2026-12-15T21:10:00Z``); None for a run with no stamp (a direct run)."""
+    match = _RUN_START.search(placer)
+    if match is None:
+        return None
+    return datetime.fromisoformat(match.group(1)).replace(tzinfo=UTC)
+
+
+def start_until(
+    placer: str,
+    *,
+    now: datetime,
+    execution_seconds: int,
+    activity_seconds: int,
+    place_seconds: int,
+) -> datetime:
+    """The last moment a placement may start: a placement that starts then still ends inside the run.
+
+    The run ends ``execution_seconds`` after its scheduled start and this step's own activity ``activity_seconds`` after it
+    began (a run with no stamped start has only the second). A placement takes at most ``place_seconds``.
+    """
+    end = now + timedelta(seconds=activity_seconds)
+    scheduled = run_start(placer)
+    if scheduled is not None:
+        end = min(end, scheduled + timedelta(seconds=execution_seconds))
+    return end - timedelta(seconds=place_seconds)
+
+
+def placement_shortfall(
+    *, placed: int, room: int, pending: int, percent: int, stopped_by: str
+) -> str:
+    """Empty when the run placed enough, else the reading that names it: placed against what room and pending allowed.
+
+    A run is far below when it placed under ``percent`` of ``min(room, pending)``: the lines the ceiling had room for and the
+    queue had waiting. 2026-12-15 the fill placed 3.2 of 31 and no reading said so.
+    """
+    possible = min(room, pending)
+    if possible == 0 or placed * 100 >= percent * possible:
+        return ""
+    return (
+        f"placed {placed} of {possible} possible (room {room}, pending {pending}), "
+        f"under {percent} percent; stopped by {stopped_by}"
+    )
+
+
 def launch_tick(
     plan: ModelLaneQueuePlan,
     queue: HandlerFloorFillWorkQueue,
     place: Placer,
     bounds: ModelLaneQueueBounds,
+    *,
+    start_by: datetime,
+    now: Callable[[], datetime],
 ) -> ModelLaneQueueLaunch:
-    """Place every leased line once and settle it. Once a placement finds no host, or that this host cannot place, the
-    lines not yet started go back."""
+    """Place the leased lines and settle each, until ``start_by``: no placement starts after it, and its line goes back
+    uncounted. A worker that finishes a line takes the next leased one, so a refused line costs only its own attempt. Once
+    a placement finds no host, or that this host cannot place, the lines not yet started go back."""
     stopped = Event()
+    out_of_time = Event()
+    started: list[str] = []
 
     def one(lane: str) -> ModelLaneQueuePlacement:
         def said(
@@ -362,9 +444,14 @@ def launch_tick(
         if stopped.is_set():
             queue.release(lane, plan.placer, RUN_STOPPED, counted=False)
             return said("release", RUN_STOPPED)
+        if out_of_time.is_set() or now() > start_by:
+            out_of_time.set()
+            queue.release(lane, plan.placer, RUN_OUT_OF_TIME, counted=False)
+            return said("release", RUN_OUT_OF_TIME)
         line = _line_of(queue, lane)
         if not queue.mark_started(lane, plan.placer):
             return said("lost-lease")
+        started.append(lane)
         answer = place(line)
         if answer is None:
             return said("unsettled", "the placement gave no answer in its time")
@@ -402,8 +489,28 @@ def launch_tick(
 
     with ThreadPoolExecutor(bounds.max_parallel) as pool:
         placements = tuple(pool.map(one, plan.take))
+    placed = sum(1 for p in placements if p.outcome == "placed")
+    stopped_by = (
+        STOPPED_BY_HOST
+        if stopped.is_set()
+        else STOPPED_BY_DEADLINE
+        if out_of_time.is_set()
+        else STOPPED_BY_DONE
+    )
     return ModelLaneQueueLaunch(
-        placed=sum(1 for p in placements if p.outcome == "placed"),
+        placed=placed,
+        room=plan.room,
+        leased=plan.leased,
+        pending=plan.pending,
+        attempted=len(started),
+        stopped_by=stopped_by,
+        shortfall=placement_shortfall(
+            placed=placed,
+            room=plan.room,
+            pending=plan.pending,
+            percent=bounds.shortfall_percent,
+            stopped_by=stopped_by,
+        ),
         placements=placements,
     )
 
