@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""``python -m omnimarket.nodes.node_open_work_roll_compute --table-file <tracker.md>`` (OMN-25981).
+"""``python -m omnimarket.nodes.node_item_owner_dispatch_effect.runtime_open_work_roll --table-file <tracker.md>`` (OMN-25981).
 
 Reads the tracker table, optionally a ledger file (one row per line) and a JSON file mapping ``repo#n`` to a pull
 request state (open, merged, closed), prints the unowned and NO-DATE rows, the UNREAD rows and one count line, and with
@@ -26,7 +26,7 @@ from omnimarket.nodes.node_open_work_roll_compute.models import (
 
 
 def _rows(path: Path) -> list[str]:
-    text = path.read_text(encoding="utf-8")  # node-purity-ok: entry-point boundary
+    text = path.read_text(encoding="utf-8")
     return [line for line in text.splitlines() if line.strip()]
 
 

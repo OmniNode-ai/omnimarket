@@ -9,12 +9,12 @@ from pathlib import Path
 
 import pytest
 
+from omnimarket.nodes.node_item_owner_dispatch_effect.runtime_open_work_roll import main
 from omnimarket.nodes.node_open_work_roll_compute import (
     HandlerOpenWorkRoll,
     ModelOpenWorkRollRequest,
     ModelOpenWorkRollResult,
 )
-from omnimarket.nodes.node_open_work_roll_compute.__main__ import main
 from omnimarket.nodes.node_open_work_roll_compute.models import (
     EnumPrState,
     ModelLaneSighting,
