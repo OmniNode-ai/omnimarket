@@ -49,6 +49,24 @@ def _parse_time(text: str) -> datetime | None:
     return None
 
 
+_QUEUE_ENDED = frozenset({"refused", "released", "held"})
+_OUTCOME = re.compile(r"^outcome=(\S+)$")
+
+
+def _terminal_outcome(rows: tuple[str, ...], lane: str) -> str:
+    """The outcome cell of the lane's newest TERMINAL row, or empty when it carries none."""
+    found = ""
+    newest = ""
+    for row in rows:
+        cells = [c.strip() for c in row.split("|")]
+        if len(cells) < 3 or cells[1] != "TERMINAL" or f"lane={lane}" not in cells:
+            continue
+        if cells[0] >= newest:
+            newest = cells[0]
+            found = next((m.group(1) for c in cells if (m := _OUTCOME.match(c))), "")
+    return found
+
+
 @dataclass
 class _Reading:
     """One owner's reading: healthy (with what was read), failed (an unowned item) or unread."""
@@ -173,7 +191,8 @@ class HandlerOpenWorkRoll:
         elif lowered == request.landing_owner:
             readings.append((token, self._read_landing(row_line, request)))
         elif _LANE.fullmatch(lowered):
-            readings.append((token, self._read_lane(token, request, now)))
+            queued = self._read_queue(token, request)
+            readings.append((token, queued or self._read_lane(token, request, now)))
         else:
             readings.append((token, _Reading("unread", "owner form not recognised")))
         return readings
@@ -195,16 +214,33 @@ class HandlerOpenWorkRoll:
         )
 
     @staticmethod
+    def _read_queue(lane: str, request: ModelOpenWorkRollRequest) -> _Reading | None:
+        reason = request.queue_reasons.get(lane)
+        if reason is None:
+            return None
+        if reason.split(":", 1)[0].strip().lower() in _QUEUE_ENDED:
+            return _Reading("failed", reason)
+        return None
+
+    @staticmethod
     def _read_lane(
         lane: str, request: ModelOpenWorkRollRequest, now: datetime
     ) -> _Reading:
         if request.ledger_unread_reason:
             return _Reading("unread", request.ledger_unread_reason)
         claim, terminal, last = lane_activity(request.ledger_rows, lane)
+        if last is None:
+            where = ", ".join(request.sources) or "the inputs given"
+            return _Reading("unread", f"no row for the lane in {where}")
+        if terminal is not None and (claim is None or terminal >= claim):
+            outcome = _terminal_outcome(request.ledger_rows, lane)
+            return _Reading(
+                "failed",
+                f"lane ended at {terminal}"
+                + (f" outcome={outcome}" if outcome else ""),
+            )
         if claim is None:
             return _Reading("failed", "lane has no CLAIM")
-        if terminal is not None and terminal >= claim:
-            return _Reading("failed", f"lane ended at {terminal}")
         window = now - timedelta(minutes=request.liveness_minutes)
         seen = [moment(last)] if last else []
         seen += [

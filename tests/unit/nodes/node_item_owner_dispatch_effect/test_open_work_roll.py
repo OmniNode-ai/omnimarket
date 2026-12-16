@@ -283,3 +283,115 @@ def test_open_work_roll_cli_writes_only_when_a_row_rolled_unowned_reading(
         == 0
     )
     assert only_unowned.read_text(encoding="utf-8").count("2026-12-16T03:00Z") == 0
+
+
+def _multi_source_table(owner: str) -> str:
+    return (
+        "## Open\n\n| Item | Owner | Next check | Notes |\n| --- | --- | --- | --- |\n"
+        f"| the work | {owner} (queued) | {REAL_DUE} | waiting |\n"
+    )
+
+
+def test_open_work_roll_archive_terminal_partial_is_unowned_reading() -> None:
+    live = ("2026-12-16T01:00:00Z | CLAIM | lane=q-other-0100c | ticket=OMN-1 | x",)
+    archive = (
+        "2026-12-15T03:00:00Z | CLAIM | lane=q-arch-0840c | ticket=OMN-2 | started",
+        "2026-12-15T05:11:00Z | TERMINAL | lane=q-arch-0840c | ticket=OMN-2 | outcome=partial | done",
+    )
+    table = _multi_source_table("q-arch-0840c")
+    result = HandlerOpenWorkRoll().handle(
+        ModelOpenWorkRollRequest(
+            table_text=table, ledger_rows=(*archive, *live), now=NOW
+        )
+    )
+    assert result.rolled == ()
+    assert [u.row_ref for u in result.unowned] == ["the work"]
+    assert "outcome=partial" in result.unowned[0].reason
+    assert result.table_text == table
+    assert any(
+        line.startswith("UNOWNED") and "partial" in line for line in result.lines
+    )
+
+
+def test_open_work_roll_refused_queue_line_is_unowned_reading() -> None:
+    table = _multi_source_table("q-gpgwhang-0505c")
+    result = HandlerOpenWorkRoll().handle(
+        ModelOpenWorkRollRequest(
+            table_text=table,
+            ledger_rows=(),
+            queue_reasons={"q-gpgwhang-0505c": "refused: nohup with no timeout"},
+            now=NOW,
+        )
+    )
+    assert result.rolled == ()
+    assert [u.owner for u in result.unowned] == ["q-gpgwhang-0505c"]
+    assert result.unowned[0].reason == "refused: nohup with no timeout"
+    assert result.table_text == table
+
+
+def test_open_work_roll_name_in_no_input_is_unread_unowned_reading() -> None:
+    table = _multi_source_table("q-nowhere-1111c")
+    result = HandlerOpenWorkRoll().handle(
+        ModelOpenWorkRollRequest(
+            table_text=table,
+            ledger_rows=(
+                "2026-12-16T01:00:00Z | CLAIM | lane=q-x-1c | ticket=OMN-1 | x",
+            ),
+            queue_reasons={"q-y-1c": "refused: x"},
+            sources=("live.md", "archive.md", "queue.json"),
+            now=NOW,
+        )
+    )
+    assert result.rolled == ()
+    assert result.unowned == ()
+    assert [u.row_ref for u in result.unread] == ["the work"]
+    for name in ("live.md", "archive.md", "queue.json"):
+        assert name in result.unread[0].reason
+    assert result.table_text == table
+    assert any(line.startswith("UNREAD") for line in result.lines)
+
+
+def test_open_work_roll_cli_two_ledgers_and_queue_file_unowned_reading(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    table = tmp_path / "tracker.md"
+    table.write_text(
+        "## Open\n\n| Item | Owner | Next check | Notes |\n| --- | --- | --- | --- |\n"
+        f"| a | q-arch-0840c (x) | {REAL_DUE} | n |\n"
+        f"| b | q-gpgwhang-0505c (x) | {REAL_DUE} | n |\n"
+        f"| c | q-nowhere-1111c (x) | {REAL_DUE} | n |\n",
+        encoding="utf-8",
+    )
+    live = tmp_path / "live.md"
+    live.write_text(
+        "2026-12-16T01:00:00Z | CLAIM | lane=q-other-1c | ticket=OMN-1 | s\n",
+        encoding="utf-8",
+    )
+    archive = tmp_path / "archive.md"
+    archive.write_text(
+        "2026-12-15T03:00:00Z | CLAIM | lane=q-arch-0840c | ticket=OMN-2 | s\n"
+        "2026-12-15T05:11:00Z | TERMINAL | lane=q-arch-0840c | ticket=OMN-2 | outcome=partial | d\n",
+        encoding="utf-8",
+    )
+    queue = tmp_path / "queue.json"
+    queue.write_text(
+        json.dumps(
+            {
+                "counts": {"refused": 1},
+                "reasons": {"q-gpgwhang-0505c": "refused: nohup with no timeout"},
+            }
+        ),
+        encoding="utf-8",
+    )
+    argv = ["--table-file", str(table), "--ledger-file", str(live),
+            "--ledger-file", str(archive), "--queue-file", str(queue),
+            "--now", NOW]  # fmt: skip
+    assert main(argv, handler=HandlerOpenWorkRoll()) == 0
+    out = capsys.readouterr().out.splitlines()
+    assert out[0].startswith("UNOWNED a owner=q-arch-0840c")
+    assert "partial" in out[0]
+    assert out[1] == "UNOWNED b owner=q-gpgwhang-0505c: refused: nohup with no timeout"
+    assert out[2].startswith("UNREAD c:")
+    for name in ("live.md", "archive.md", "queue.json"):
+        assert name in out[2]
+    assert out[3] == "rolled=0 printed=2 unread=1"

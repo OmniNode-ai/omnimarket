@@ -25,13 +25,29 @@ from omnimarket.nodes.node_open_work_roll_compute.models import (
 )
 
 
+def _rows(path: Path) -> list[str]:
+    text = path.read_text(encoding="utf-8")  # node-purity-ok: entry-point boundary
+    return [line for line in text.splitlines() if line.strip()]
+
+
 def main(argv: Sequence[str] | None, *, handler: HandlerOpenWorkRoll) -> int:
     parser = argparse.ArgumentParser(
         prog="node_open_work_roll_compute",
         description="Roll the due rows of the open-work tracker; print unowned, NO-DATE and UNREAD rows and a count line.",
     )
     parser.add_argument("--table-file", type=Path, required=True)
-    parser.add_argument("--ledger-file", type=Path)
+    parser.add_argument(
+        "--ledger-file",
+        type=Path,
+        action="append",
+        default=[],
+        help="a ledger roll; repeat for the live roll and each archive roll",
+    )
+    parser.add_argument(
+        "--queue-file",
+        type=Path,
+        help='the queue store read with reasons: {"counts": {...}, "reasons": {"<line>": "<state>: <reason>"}}',
+    )
     parser.add_argument("--pr-states-file", type=Path)
     parser.add_argument("--now", help="read at this UTC stamp instead of the clock")
     parser.add_argument(
@@ -40,14 +56,21 @@ def main(argv: Sequence[str] | None, *, handler: HandlerOpenWorkRoll) -> int:
     args = parser.parse_args(argv)
     try:
         table_text = args.table_file.read_text(encoding="utf-8")
-        ledger_rows = (
-            tuple(
-                line
-                for line in args.ledger_file.read_text(encoding="utf-8").splitlines()
-                if line.strip()
+        ledger_rows = tuple(
+            sorted(
+                (row for path in args.ledger_file for row in _rows(path)),
+                key=lambda row: row.split("|", 1)[0].strip(),
             )
-            if args.ledger_file
-            else ()
+        )
+        queue_reasons = (
+            {
+                str(line): str(reason)
+                for line, reason in json.loads(
+                    args.queue_file.read_text(encoding="utf-8")
+                )["reasons"].items()
+            }
+            if args.queue_file
+            else {}
         )
         pr_states = (
             {
@@ -59,7 +82,7 @@ def main(argv: Sequence[str] | None, *, handler: HandlerOpenWorkRoll) -> int:
             if args.pr_states_file
             else {}
         )
-    except (OSError, ValueError) as error:
+    except (OSError, ValueError, KeyError, AttributeError) as error:
         sys.stderr.write(f"open-work-roll: {error}\n")
         return 2
     now = args.now or datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -69,6 +92,14 @@ def main(argv: Sequence[str] | None, *, handler: HandlerOpenWorkRoll) -> int:
             ledger_rows=ledger_rows,
             ledger_unread_reason=("" if args.ledger_file else "no ledger file given"),
             pr_states=pr_states,
+            queue_reasons=queue_reasons,
+            sources=tuple(
+                p.name
+                for p in (
+                    *args.ledger_file,
+                    *([args.queue_file] if args.queue_file else []),
+                )
+            ),
             now=now,
         )
     )

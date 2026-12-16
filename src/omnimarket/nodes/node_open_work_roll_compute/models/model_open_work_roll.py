@@ -37,6 +37,10 @@ class ModelOpenWorkRollRequest(_Frozen):
     lane_sightings: tuple[ModelLaneSighting, ...] = ()
     #: Pull request ref (``repo#n``) to its state; a ref that is absent reads as unread.
     pr_states: dict[str, EnumPrState] = Field(default_factory=dict)
+    #: Queue line to the queue store's ``"<state>: <reason>"``; a refused, released or held line is never rolled.
+    queue_reasons: dict[str, str] = Field(default_factory=dict)
+    #: Names of the inputs read, printed with a lane that was found in none of them.
+    sources: tuple[str, ...] = ()
     now: str
     roll_minutes: int = Field(default=60, ge=1)
     liveness_minutes: int = Field(default=90, ge=1)
