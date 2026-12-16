@@ -297,3 +297,15 @@ def test_the_inventory_row_reads_ported_with_the_node_name() -> None:
     row = next(r for r in inventory["rows"] if r["kind"] == "lease_revoke")
     assert row["status"] == "ported"
     assert "node_pr_landing_lease_revoke_effect" in row["nodes"]
+
+
+def test_the_contract_declares_the_completed_event_as_its_terminal_event() -> None:
+    contract = yaml.safe_load(
+        (
+            REPO
+            / "src/omnimarket/nodes/node_pr_landing_lease_revoke_effect/contract.yaml"
+        ).read_text(encoding="utf-8")
+    )
+    completed = "onex.evt.omnimarket.pr-landing-lease-revoke-completed.v1"
+    assert contract["terminal_event"] == completed
+    assert contract["event_bus"]["publish_topics"] == [completed]
