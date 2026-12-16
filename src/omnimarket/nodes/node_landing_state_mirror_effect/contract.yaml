@@ -40,6 +40,11 @@ descriptor:
   idempotent: true
   timeout_ms: 300000
   runtime_profiles: []
+dependencies:
+  - name: ProtocolLandingStateRunner
+    dependency_type: protocol
+    description: Runner service the handler resolves from the container to run the ssh read and the rsync pulls
+    required: true
 inputs:
   source: {type: str, required: true, description: "The lab copy, '<ssh host>:<directory>' (ONEX_LANDING_STATE_SOURCE)."}
   destination: {type: str, required: true, description: Directory the Mac readers read.}
