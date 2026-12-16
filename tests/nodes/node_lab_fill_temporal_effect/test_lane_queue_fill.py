@@ -482,6 +482,49 @@ def test_a_fault_of_the_fill_s_own_host_puts_every_line_back_and_stops_the_run()
     assert lab.plan("run-2").take == plan.take
 
 
+def _refusal_of_the_line_s_own_brief(reason: str) -> Callable[..., tuple[int, str]]:
+    """The runner's answer when q-a's own brief is refused: status prerequisite-unavailable, exit 2; every other line places."""
+    said = (
+        "PLACEMENT lane=q-a status=prerequisite-unavailable host=none "
+        f"reason=REMOTE-LANE-PREREQUISITE-REFUSED {reason}"
+    )
+
+    def place(line: lane_queue.ModelLaneQueueLine) -> tuple[int, str]:
+        if line.lane == "q-a":
+            return 2, said
+        return 0, f"PLACED lane={line.lane}"
+
+    return place
+
+
+@pytest.mark.parametrize(
+    "reason",
+    [
+        "REMOTE-LANE-INPUT-MISSING reports/report.md",
+        "conflicting host prerequisites: Required host lab, Host-local inputs on mac",
+        "Required host must name one pool host",
+        "Host-local inputs are not on the lab",
+    ],
+)
+def test_a_line_s_own_brief_refusal_settles_that_line_refused_and_leaves_the_run_going(
+    reason: str,
+) -> None:
+    """A report path only the Mac holds was leased and refused six times: no retry fixes the brief, and the host is fine."""
+    lab = _Lab()
+    serial = BOUNDS.model_copy(update={"max_parallel": 1})
+    plan = lab.plan("run-1")
+    result = lane_queue.launch_tick(
+        plan, lab.queue, _refusal_of_the_line_s_own_brief(reason), serial
+    )
+    by_lane = {p.lane: p for p in result.placements}
+    assert by_lane["q-a"].outcome == "refuse"
+    assert by_lane["q-a"].reason.startswith("PLACEMENT lane=q-a")
+    assert reason in by_lane["q-a"].reason
+    assert by_lane["q-c"].outcome == "placed"
+    assert by_lane["q-d"].outcome == "placed"
+    assert "q-a" not in lab.plan("run-2").take
+
+
 def test_the_runner_s_path_holds_the_host_s_own_tools(tmp_path: Path) -> None:
     path = fill.load_queue_config(str(tmp_path))["place_environment"]["PATH"]
     assert f"{Path.home()}/.local/bin" in path.split(":")
