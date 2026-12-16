@@ -248,6 +248,25 @@ response_shape_directives:
     - "in a sentence or two"
     - "in \\d+ words or fewer"
     - "^Briefly,? "
+  # OMN-26044: a prompt that states no task. Measured 2026-12-16 on the
+  # released client (omninode-onex 0.0.4, omnimarket 0.4.344): "go ahead" was
+  # graded against the document rubric and sent its rules; OpenRouter
+  # (openai/gpt-4o-mini) answered with the rules block itself and the local
+  # model refused for want of a deliverable. "What is 2+2?" was sent the
+  # research cause rule and answered "The cause is unknown." A one- or two-word
+  # prompt, or one short plain question, carries no input for a class rule to
+  # judge, so it is graded on the short-form band (default_shape_overrides), no
+  # rules block is stated to it, its reply needs no marker, and no marker
+  # sentence leads its user turn. Lowest precedence: a prompt that declares an
+  # exact literal, a single word or a length keeps that shape. Each pattern is
+  # anchored to the WHOLE prompt. A question that asks why, or for a document or
+  # a decision, is not plain and keeps its class rubric.
+  conversational:
+    # One or two words ("go ahead", "ok", "thanks!").
+    - '^\s*\S+(?:\s+\S+)?\s*$'
+    # One short line ending in a question mark that names no cause, document
+    # or decision ("What is 2+2?", "Is Paris in France?").
+    - '^(?![^\n]*\b(?:why|how come|caus\w*|reasons?|draft|write|reply|respond|summar\w*|report|approv\w*|consent\w*|authori[sz]\w*|decid\w*|decision\w*|recommend\w*|should)\b)\s*[^\n]{1,80}\?\s*$'
 
 # Applied when a task class declares no shape_overrides entry of its own for the
 # resolved shape. `short_form_adequacy` is the adequacy authority here: it keeps
@@ -265,6 +284,10 @@ default_shape_overrides:
       - no_refusal
       - short_form_adequacy
   length_constrained:
+    heuristic:
+      - no_refusal
+      - short_form_adequacy
+  conversational:
     heuristic:
       - no_refusal
       - short_form_adequacy
@@ -695,23 +718,16 @@ quality_rules:
     # back to document and was told both rules; OpenRouter answered with the
     # rules block itself and the local model refused for want of a deliverable.
     # The rule applies when the prompt carries an input body (a second line, or
-    # 25 words and more), names a document to write, or asks for a decision. A
-    # prompt matching none is waived: the directive is not stated to the model
-    # and the gate does not veto on it.
+    # 25 words and more), or, in six words or more, names a document to write,
+    # or, in five or more, asks for a decision. A prompt matching none is
+    # waived: the directive is not stated to the model and the gate does not
+    # veto on it. "Summarize: the sky is blue" is not stated the rules: on the
+    # local model it answered them ("No numbers appear in the input ...").
     waived_unless_prompt_matches: &document_or_decision_task
       - '\n\s*\S'
       - '(?:\S+\s+){24}\S'
-      - '\b(?:re)?(?:draft|write|compose)\b'
-      - '\b(?:reply|respond) to\b'
-      - '\bsummar(?:y|ies|i[sz]e\w*)\b'
-      - '\b(?:report|memo|e-?mail|letter|announcement|proposal|recap|digest|changelog|minutes)\b'
-      - '\bstatus update\b'
-      - '\brelease notes\b'
-      - '\bdocument(?:ation)?\b'
-      - '\b(?:approv\w*|consent\w*|authori[sz]\w*|decid\w*|decision\w*|recommend\w*)\b'
-      - '\bsign[- ]?off\b'
-      - '\bgo[ /-]no[ -]go\b'
-      - '\bshould (?:we|i|they|you)\b'
+      - '\A(?=\s*\S+(?:\s+\S+){5})[\s\S]*?\b(?:(?:re)?(?:draft|write|compose)|(?:reply|respond) to|summar(?:y|ies|i[sz]e\w*)|report|memo|e-?mail|letter|announcement|proposal|recap|digest|changelog|minutes|status update|release notes|document(?:ation)?)\b'
+      - '\A(?=\s*\S+(?:\s+\S+){4})[\s\S]*?\b(?:approv\w*|consent\w*|authori[sz]\w*|decid\w*|decision\w*|recommend\w*|sign[- ]?off|go[ /-]no[ -]go|should (?:we|i|they|you))\b'
     rationale: >-
       Reject-only grounding. A number absent from the input is fabricated
       content that no score can make usable; it can fail a response and
@@ -955,29 +971,6 @@ size_band_thresholds:
 # class inherits this default; task_classes.<class>.escalation_policy.paid_from_size_band
 # may override it. Operator ruling 2026-11-08T13:46:43Z: large tasks only.
 paid_from_size_band: L
-
-# OMN-26044: a prompt that states no task is sent no acceptance-rules block.
-# Measured 2026-12-16 on the released client (omninode-onex 0.0.4, omnimarket
-# 0.4.344): sent "go ahead" and the document class's rules, OpenRouter
-# (openai/gpt-4o-mini) answered with the rules block itself, and the local
-# model refused for want of a deliverable. A one- or two-word prompt, or one
-# short plain question, has no input for a rule to judge; stating rules to it
-# makes the model answer the rules instead of the prompt. The rules a task's
-# words call for are declared on each rule (`waived_unless_prompt_matches`);
-# this list is the prompts no rule is stated to. A question that asks why, or
-# for a decision or a document, is not plain and keeps its block. Each pattern
-# is a case-insensitive Python `re` pattern searched in the caller's prompt.
-acceptance_directives:
-  omitted_when_prompt_matches:
-    # One or two words ("go ahead", "Say hello", "ok").
-    - '^\s*\S+(?:\s+\S+)?\s*$'
-    # One short line ending in a question mark, naming no cause, document or
-    # decision ("What is 2+2?", "Is Paris in France?").
-    - '^(?![^\n]*\b(?:why|how come|caus\w*|reasons?|draft|write|reply|respond|summar\w*|approv\w*|consent\w*|authori[sz]\w*|decid\w*|decision\w*|recommend\w*|should)\b)[^\n]{1,80}\?\s*$'
-  rationale: >-
-    A prompt that states no task carries no input for a rule to judge. Stating
-    the rules to it made a model answer the rules (an echo the gate then cut to
-    an empty answer and refused) or refuse the prompt.
 
 # OMN-19407: the class a prompt resolves to when no class's `selection`
 # predicate claims it. This is a GRADING decision, so the contract owns it: it

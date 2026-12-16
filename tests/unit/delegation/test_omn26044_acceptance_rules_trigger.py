@@ -14,10 +14,10 @@ it asked:
   rules. OpenRouter answered with the rules block itself; the local model
   refused for want of a deliverable.
 
-The trigger for each rule is declared on the rule in
-``task_class_contracts.v1.yaml`` (``waived_unless_prompt_matches``), and the
-short-prompt omission is declared there too (``acceptance_directives``), so the
-model is told and the gate grades one list.
+Both triggers are declared in ``task_class_contracts.v1.yaml``: each rule's
+``waived_unless_prompt_matches``, and the ``conversational`` response shape for
+a prompt that states no task. The DoD resolved from the prompt is the one list
+the model is told and the gate grades.
 """
 
 from __future__ import annotations
@@ -27,14 +27,16 @@ import pytest
 from omnimarket.delegation.acceptance_directives import (
     ACCEPTANCE_DIRECTIVES_HEADER,
     acceptance_rule_names,
-    prompt_states_no_task,
     render_acceptance_directives,
 )
-from omnimarket.inference.task_class_authority import (
-    resolve_acceptance_directives_policy,
-    resolve_quality_rule,
+from omnimarket.delegation.deliverable_extraction import (
+    extract_deliverable,
+    resolve_task_class_deliverable_contract,
 )
+from omnimarket.enums.enum_requested_response_shape import EnumRequestedResponseShape
+from omnimarket.inference.task_class_authority import resolve_quality_rule
 from omnimarket.nodes.node_delegation_routing_reducer.handlers.handler_delegation_routing import (
+    resolve_requested_shape_for_prompt,
     resolve_task_class_dod_checks,
 )
 
@@ -70,8 +72,7 @@ def _stated_block(task_type: str, prompt: str) -> str | None:
             dod_heuristic=heuristic,
             acceptance_criteria=(),
             quality_contract_mode="extend",
-        ),
-        prompt=prompt,
+        )
     )
 
 
@@ -98,6 +99,7 @@ def test_each_rule_declares_its_trigger_in_the_contract(rule: str) -> None:
         ("What is 2+2?", False),
         ("Name three colors", False),
         ("Summarize: the sky is blue", False),
+        ("Describe the history of the printing press in Europe.", False),
         (_WHY_PROMPT, True),
         (_CAUSE_PROMPT, True),
         ("Find out the root cause of the 502s on the gateway.", True),
@@ -117,7 +119,8 @@ def test_causes_grounded_applies_only_to_a_prompt_that_asks_why(
         ("go ahead", False),
         ("Name three colors", False),
         ("What is 2+2?", False),
-        ("Summarize: the sky is blue", True),
+        ("Summarize: the sky is blue", False),
+        ("explain what a calendar app needs", False),
         (_DRAFT_PROMPT, True),
         ("Should we approve the vendor's revised quote?", True),
         ("Write a status update for the team.", True),
@@ -142,24 +145,29 @@ def test_a_long_input_keeps_every_grounding_rule() -> None:
     assert {"numbers_grounded", "operator_voice"} <= set(heuristic)
 
 
+def test_no_prompt_keeps_the_class_band_unchanged() -> None:
+    """A caller with no prompt to offer waives nothing, as before."""
+    _, research = resolve_task_class_dod_checks("research")
+    _, document = resolve_task_class_dod_checks("document")
+
+    assert "causes_grounded" in research
+    assert {"numbers_grounded", "operator_voice"} <= set(document)
+
+
 # ---------------------------------------------------------------------------
 # 2. A short prompt that states no task gets no acceptance-rules block.
 # ---------------------------------------------------------------------------
 
 
-def test_the_short_prompt_omission_is_declared_in_the_contract() -> None:
-    policy = resolve_acceptance_directives_policy()
-
-    assert policy is not None
-    assert policy.omitted_when_prompt_matches
-
-
 @pytest.mark.parametrize(
     "prompt",
-    ["go ahead", "Say hello", "ok", "What is 2+2?", "Is Paris in France?"],
+    ["go ahead", "ok", "thanks!", "What is 2+2?", "Is Paris in France?"],
 )
-def test_a_prompt_that_states_no_task_reads_as_one(prompt: str) -> None:
-    assert prompt_states_no_task(prompt)
+def test_a_prompt_that_states_no_task_resolves_conversational(prompt: str) -> None:
+    assert (
+        resolve_requested_shape_for_prompt(prompt)
+        is EnumRequestedResponseShape.CONVERSATIONAL
+    )
 
 
 @pytest.mark.parametrize(
@@ -170,11 +178,23 @@ def test_a_prompt_that_states_no_task_reads_as_one(prompt: str) -> None:
         _WHY_PROMPT,
         _CAUSE_PROMPT,
         _DRAFT_PROMPT,
+        "Should we ship it?",
         "What is 2+2?\n\nShow the working in two steps.",
+        "word " * 120 + "?",
     ],
 )
-def test_a_prompt_that_states_a_task_does_not(prompt: str) -> None:
-    assert not prompt_states_no_task(prompt)
+def test_a_prompt_that_states_a_task_is_not_conversational(prompt: str) -> None:
+    assert (
+        resolve_requested_shape_for_prompt(prompt)
+        is not EnumRequestedResponseShape.CONVERSATIONAL
+    )
+
+
+def test_a_declared_shape_outranks_conversational() -> None:
+    assert (
+        resolve_requested_shape_for_prompt("Say hello")
+        is EnumRequestedResponseShape.EXACT_LITERAL
+    )
 
 
 @pytest.mark.parametrize(("prompt", "task_type"), FIVE_PROMPTS[:4])
@@ -184,20 +204,38 @@ def test_none_of_the_four_conversational_prompts_is_sent_a_rules_block(
     assert _stated_block(task_type, prompt) is None
 
 
-def test_a_rule_the_prompt_arms_is_still_not_stated_to_a_no_task_prompt() -> None:
-    """The omission holds even for a rule list that carries a directive."""
-    assert (
-        render_acceptance_directives(("numbers_grounded",), prompt="go ahead") is None
+@pytest.mark.parametrize("task_type", ["research", "document"])
+def test_a_conversational_prompt_is_graded_on_the_short_form_band(
+    task_type: str,
+) -> None:
+    _, heuristic = resolve_task_class_dod_checks(task_type, prompt="go ahead")
+
+    assert heuristic == ("no_refusal", "short_form_adequacy")
+
+
+def test_a_conversational_reply_needs_no_marker() -> None:
+    """The recorded local reply to "go ahead" (no marker) is the answer."""
+    reply = (
+        "I don't have any prior context or task in this conversation to continue "
+        "from. Could you let me know what you'd like me to work on?\n\n"
+        "- A document you want written\n- A topic you need explained"
     )
-    stated = render_acceptance_directives(("numbers_grounded",), prompt=_DRAFT_PROMPT)
-    assert stated is not None
-    assert stated.startswith(ACCEPTANCE_DIRECTIVES_HEADER)
+
+    extracted = extract_deliverable(
+        reply,
+        resolve_task_class_deliverable_contract("document", None),
+        requested_shape=EnumRequestedResponseShape.CONVERSATIONAL,
+    )
+
+    assert extracted.refusal is None
+    assert extracted.deliverable == reply
 
 
 def test_a_document_task_is_still_told_the_rules_it_is_graded_on() -> None:
     stated = _stated_block("document", _DRAFT_PROMPT)
 
     assert stated is not None
+    assert stated.startswith(ACCEPTANCE_DIRECTIVES_HEADER)
     assert "Use only numbers that appear in the input." in stated
     assert "Do not approve, consent to, authorize" in stated
 

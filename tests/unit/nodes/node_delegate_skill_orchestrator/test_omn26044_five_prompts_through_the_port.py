@@ -51,6 +51,9 @@ from omnimarket.nodes.node_delegation_orchestrator.models.model_inference_intent
 from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.acceptance_echo import (
     ECHO_ONLY_GATE_FAILURE_REASON,
 )
+from omnimarket.nodes.node_delegation_routing_reducer.handlers.handler_delegation_routing import (
+    resolve_task_class_dod_resolution,
+)
 from omnimarket.nodes.node_delegation_routing_reducer.models.model_routing_decision import (
     ModelRoutingDecision,
 )
@@ -210,6 +213,33 @@ async def test_a_prompt_that_states_no_task_is_sent_no_rules(
     assert "cause" not in sent.lower()
 
 
+#: The local model's reply to "go ahead" on the branch build before the marker
+#: was waived (run ecadaa46): a correct clarifying question with no marker.
+_LOCAL_GO_AHEAD_REPLY = (
+    "I don't have any prior context or task in this conversation to continue "
+    "from\u2014this appears to be the start of our session. Could you let me "
+    "know what you'd like me to work on? For example:\n\n"
+    "- A document or article you want written\n"
+    "- A technical topic you need explained\n"
+    "- A file in the working folder you'd like me to review or summarize\n\n"
+    "Just share the details and I'll get started."
+)
+
+
+async def test_a_no_task_prompt_is_not_led_by_the_marker_and_its_bare_reply_is_kept(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    effect = _ScriptedEffect([(_LOCAL_GO_AHEAD_REPLY, 88)])
+
+    result = await _delegate(
+        _handler(tmp_path, monkeypatch, effect), "go ahead", "document"
+    )
+
+    assert "### ANSWER" not in effect.calls[0].prompt
+    assert result.quality_gate_passed is True, _attempt_reasons(result)
+    assert result.response == _LOCAL_GO_AHEAD_REPLY
+
+
 async def test_the_recorded_go_ahead_echo_is_refused_as_an_echo_then_answered(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -264,7 +294,8 @@ async def test_reply_text_before_an_echo_is_kept_as_the_answer(
 
 
 def _bus_intent_prompt(prompt: str) -> str:
-    """The user turn the bus orchestrator sends, with both document rules armed."""
+    """The user turn the bus orchestrator sends for the reducer's decision."""
+    resolution = resolve_task_class_dod_resolution("document", prompt)
     handler = HandlerDelegationWorkflow()
     correlation_id = uuid4()
     handler.handle_delegation_request(
@@ -289,8 +320,9 @@ def _bus_intent_prompt(prompt: str) -> str:
             max_tokens=65536,
             system_prompt="You are an assistant.",
             rationale="test",
-            dod_deterministic=("response_non_empty",),
-            dod_heuristic=("no_refusal", "numbers_grounded", "operator_voice"),
+            dod_deterministic=resolution.deterministic,
+            dod_heuristic=resolution.heuristic,
+            requested_shape=resolution.requested_shape,
         )
     )
     inference = [i for i in intents if isinstance(i, ModelInferenceIntent)]
@@ -298,6 +330,11 @@ def _bus_intent_prompt(prompt: str) -> str:
     return inference[0].prompt
 
 
-def test_the_bus_path_sends_a_no_task_prompt_no_rules() -> None:
-    assert ACCEPTANCE_DIRECTIVES_HEADER not in _bus_intent_prompt("go ahead")
-    assert ACCEPTANCE_DIRECTIVES_HEADER in _bus_intent_prompt(_DRAFT_PROMPT)
+def test_the_bus_path_sends_a_no_task_prompt_no_rules_and_no_marker() -> None:
+    go_ahead = _bus_intent_prompt("go ahead")
+    draft = _bus_intent_prompt(_DRAFT_PROMPT)
+
+    assert ACCEPTANCE_DIRECTIVES_HEADER not in go_ahead
+    assert "### ANSWER" not in go_ahead
+    assert ACCEPTANCE_DIRECTIVES_HEADER in draft
+    assert "### ANSWER" in draft

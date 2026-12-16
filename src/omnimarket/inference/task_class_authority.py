@@ -471,40 +471,6 @@ class EnumPromptShape(StrEnum):
     FACTS_FIRST = "facts_first"
 
 
-class ModelAcceptanceDirectivesPolicy(BaseModel):
-    """Which prompts are sent no acceptance-rules block (OMN-26044).
-
-    A prompt that states no task (one or two words, one short plain question)
-    carries no input for a rule to judge. Measured 2026-12-16 on the released
-    client: stated the document class's rules, "go ahead" was answered with the
-    rules block itself. The patterns live in the contract, never in code.
-    """
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    omitted_when_prompt_matches: tuple[str, ...] = Field(
-        min_length=1,
-        description=(
-            "Case-insensitive `re` patterns searched in the caller's prompt; a "
-            "match means the prompt states no task and no rules block is sent."
-        ),
-    )
-    rationale: str = Field(min_length=1)
-
-    @field_validator("omitted_when_prompt_matches")
-    @classmethod
-    def _patterns_compile(cls, patterns: tuple[str, ...]) -> tuple[str, ...]:
-        for pattern in patterns:
-            try:
-                re.compile(pattern)
-            except re.error as exc:
-                raise ValueError(
-                    f"acceptance_directives pattern {pattern!r} is not a valid "
-                    f"regular expression: {exc}"
-                ) from exc
-        return patterns
-
-
 class ModelFactsFirstPromptPolicy(BaseModel):
     """What the facts-first composer reads and how much of it it states.
 
@@ -1030,13 +996,6 @@ class ModelTaskClassAuthority(BaseModel):
             "class that declares ``prompt_shape: facts_first``."
         ),
     )
-    acceptance_directives: ModelAcceptanceDirectivesPolicy | None = Field(
-        default=None,
-        description=(
-            "The prompts that are sent no acceptance-rules block (OMN-26044). "
-            "``None`` means every prompt is sent the rules its class declares."
-        ),
-    )
     selection_fallback: ModelSelectionFallback | None = Field(
         default=None,
         description=(
@@ -1482,21 +1441,6 @@ def resolve_task_class_prompt_shape(task_class: str) -> EnumPromptShape:
     return entry.prompt_shape
 
 
-@lru_cache(maxsize=1)
-def resolve_acceptance_directives_policy() -> ModelAcceptanceDirectivesPolicy | None:
-    """The declared short-prompt omission policy, or ``None`` (OMN-26044).
-
-    ``None`` is a real answer: the authority is unreadable or declares no
-    ``acceptance_directives`` block, and every prompt is then sent the rules its
-    class declares, the behaviour before this policy existed. Cached for the
-    reason ``_quality_rules`` is.
-    """
-    try:
-        return load_task_class_authority().acceptance_directives
-    except (FileNotFoundError, ValueError):
-        return None
-
-
 def resolve_facts_first_prompt_policy() -> ModelFactsFirstPromptPolicy | None:
     """Return the declared facts-first policy, or ``None`` when absent."""
     return _delegation_task_class_authority().facts_first_prompt
@@ -1547,7 +1491,6 @@ __all__ = [
     "EnumQualityRuleEnforcement",
     "EnumRoutingAvailabilityStatus",
     "EnumTaskTypeResolution",
-    "ModelAcceptanceDirectivesPolicy",
     "ModelBandEdges",
     "ModelDelegationOutputAuthority",
     "ModelFactsFirstPromptPolicy",
@@ -1568,7 +1511,6 @@ __all__ = [
     "ModelTaskTypeResolution",
     "TaskClassSelectionError",
     "load_task_class_authority",
-    "resolve_acceptance_directives_policy",
     "resolve_delegation_output_authority",
     "resolve_facts_first_prompt_policy",
     "resolve_quality_rule",

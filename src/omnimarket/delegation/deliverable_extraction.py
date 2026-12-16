@@ -170,6 +170,24 @@ def extract_deliverable(
         else:
             marker_span = _last_marker_span(raw_content, contract.markers)
             if marker_span is None:
+                if requested_shape is EnumRequestedResponseShape.CONVERSATIONAL:
+                    # OMN-26044: a prompt that states no task is not asked for
+                    # the marker, so its whole reply is the answer. Measured on
+                    # the local model: "go ahead" answered with a clarifying
+                    # question and no marker, refused as an unmarked reply.
+                    stripped = raw_content.strip()
+                    if stripped:
+                        start = raw_content.index(stripped)
+                        end = start + len(stripped)
+                        return ModelDeliverableExtraction(
+                            deliverable=stripped,
+                            preamble_chars=start,
+                            deliverable_start=start,
+                            deliverable_end=end,
+                            raw_chars=len(raw_content),
+                            refusal=None,
+                            contract_failure_reasons=(),
+                        )
                 if requested_shape in (
                     EnumRequestedResponseShape.EXACT_LITERAL,
                     EnumRequestedResponseShape.SINGLE_WORD,

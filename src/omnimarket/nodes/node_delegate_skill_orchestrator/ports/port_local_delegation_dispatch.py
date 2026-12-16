@@ -129,6 +129,7 @@ from omnimarket.enums.enum_delegation_end_of_ladder_reason import (
 )
 from omnimarket.enums.enum_delegation_failure_class import EnumDelegationFailureClass
 from omnimarket.enums.enum_probe_rung_credential import EnumProbeRungCredential
+from omnimarket.enums.enum_requested_response_shape import EnumRequestedResponseShape
 from omnimarket.enums.enum_usage_source import EnumUsageSource
 from omnimarket.events.emit_effect_topic_publisher import EmitEffectTopicPublisher
 from omnimarket.events.provider_quota import ModelProviderQuotaObserved
@@ -5717,18 +5718,20 @@ class LocalDelegationDispatchPort:
                         dod_heuristic=dod_heuristic_for_prompt,
                         acceptance_criteria=acceptance_criteria,
                         quality_contract_mode=quality_contract_mode,
-                    ),
-                    # OMN-26044: a prompt that states no task gets no block.
-                    prompt=prompt,
+                    )
                 )
                 if effective_response_contract is None and state_acceptance_directives
                 else None
             ),
+            # OMN-26044: a prompt that states no task is not led by the marker
+            # sentence; its bare reply is accepted without one.
             text_shape_instruction=(
                 render_extraction_marker_instruction(
                     deliverable_contract.render_start_marker
                 )
                 if deliverable_contract.render_start_marker is not None
+                and resolve_requested_shape_for_prompt(prompt)
+                is not EnumRequestedResponseShape.CONVERSATIONAL
                 and deliverable_contract.output_shape
                 in {
                     EnumDelegationOutputShape.MARKDOWN,
