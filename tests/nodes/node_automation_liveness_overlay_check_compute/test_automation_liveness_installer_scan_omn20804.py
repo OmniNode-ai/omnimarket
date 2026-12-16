@@ -207,6 +207,21 @@ def test_automation_liveness_installer_scan_vocabulary_finds(
             + "value = 1\n" * 40
             + "shutil.copytree(source, destination)\n",
         ),
+        # A handler that READS a tuple of unit directories (to compare installed copies) and
+        # WRITES a brief file elsewhere: the write verb's target is not a unit directory, so it
+        # installs nothing (the shape of the host-drift run handler).
+        (
+            "a/handler_drift_run.py",
+            "INSTALLED_DIRS = (\n"
+            '    ".config/systemd/user",\n'
+            '    "/etc/systemd/system",\n'
+            '    "Library/LaunchAgents",\n'
+            ")\n" + "value = 1\n" * 40 + "brief.write_text(\n"
+            '    f"{body}\\n",\n'
+            '    encoding="utf-8",\n'
+            ")\n"
+            'plist = (home / "Library/LaunchAgents" / f"{label}.plist").read_bytes()\n',
+        ),
     ],
 )
 def test_automation_liveness_installer_scan_vocabulary_ignores(

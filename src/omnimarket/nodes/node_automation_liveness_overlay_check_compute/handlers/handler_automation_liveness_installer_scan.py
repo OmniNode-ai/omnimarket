@@ -128,16 +128,64 @@ def _names_a_unit_directory(code: str) -> bool:
     return bool(_UNIT_DIRECTORIES.search(_GLOB_TOKEN.sub("", code)))
 
 
+_ASSIGNED_NAME = re.compile(
+    r"^\s*(?:export\s+|local\s+|readonly\s+)?(?P<name>[A-Za-z_]\w*)\s*(?::[^=\n]*)?=(?!=)"
+)
+# A write call's target can sit on the lines of its argument list.
+_WRITE_TARGET_LINES = 4
+
+
+def _unit_directory_names(lines: list[str]) -> frozenset[str]:
+    """Names assigned from a statement that names a unit directory (a tuple may span lines)."""
+    names: set[str] = set()
+    current: str | None = None
+    for line in lines:
+        assigned = _ASSIGNED_NAME.match(line)
+        if assigned is not None:
+            current = assigned.group("name")
+        if current is not None and _names_a_unit_directory(line):
+            names.add(current)
+    return frozenset(names)
+
+
+def _writes_to_unit_directory(
+    code: str, pattern: re.Pattern[str], shell_script: bool
+) -> bool:
+    """True when a write verb's own target is a unit directory or a name holding one.
+
+    A handler may read a tuple of unit directories and write an unrelated file
+    elsewhere in the same module (a brief, a report); a write verb counts only
+    when the unit directory, or a name assigned from one, is in the verb's own
+    statement.
+    """
+    lines = code.splitlines()
+    held = _unit_directory_names(lines)
+    holder = (
+        re.compile(r"\b(?:" + "|".join(map(re.escape, sorted(held))) + r")\b")
+        if held
+        else None
+    )
+    for index, line in enumerate(lines):
+        if not (
+            pattern.search(line) or (shell_script and _SHELL_REDIRECT.search(line))
+        ):
+            continue
+        statement = "\n".join(lines[index : index + _WRITE_TARGET_LINES])
+        if _names_a_unit_directory(statement) or (
+            holder is not None and holder.search(statement)
+        ):
+            return True
+    return False
+
+
 def _writes_units(name: str, text: str) -> bool:
     code = "\n".join(line for line in text.splitlines() if not _is_comment(line))
     if _LOAD_OR_LINK.search(code):
         return True
     if not _names_a_unit_directory(code):
         return False
-    if _FILE_WRITE.search(code):
-        return True
-    return PurePosixPath(name).suffix in _SHELL_SUFFIXES and bool(
-        _SHELL_REDIRECT.search(code)
+    return _writes_to_unit_directory(
+        code, _FILE_WRITE, PurePosixPath(name).suffix in _SHELL_SUFFIXES
     )
 
 

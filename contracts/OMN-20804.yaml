@@ -2,7 +2,7 @@ schema_version: "1.0.0"
 ticket_id: OMN-20804
 title: "The automation-liveness installer scan reads only what installs an automatic process"
 summary: A pure node scans a repository's files for units, templates, cron files and installer code so a completeness gate can refuse any the overlay does not cover. This repository is the published destination of node_automation_liveness_overlay_check_compute, so the scan's reading rules are maintained here. The overlay declaration and the completeness run itself are not in this repository, so this contract carries only the scan's own criterion.
-delivers: ["AC1"]
+delivers: ["AC1", "AC3"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -93,3 +93,12 @@ dod_evidence:
         cwd: "."
     binds_ac:
       - AC1
+  - id: dod-omn20804-write-target-is-a-unit-dir
+    description: "A write verb marks installer code only when its own statement names a unit directory or a name assigned from one, so a handler that reads a tuple of unit directories and writes an unrelated brief file installs nothing and is not reported, while a write into a unit directory held in a variable is still found. Fails at the merge base, where any write verb anywhere in such a file made it installer code."
+    source: manual
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_automation_liveness_overlay_check_compute -q -k automation_liveness_installer_scan
+        cwd: "."
+    binds_ac:
+      - AC3
