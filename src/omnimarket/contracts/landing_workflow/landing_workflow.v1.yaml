@@ -68,6 +68,14 @@ steps:
     node: node_pr_landing_class_plan_compute
     command_topic: onex.cmd.omnimarket.pr-landing-class-plan-requested.v1
     role: class actions (stale CI Summary reruns, copy reruns, retargets) inside the quota cap
+  - id: queue_plan
+    node: node_pr_landing_queue_plan_compute
+    command_topic: onex.cmd.omnimarket.pr-landing-queue-plan-requested.v1
+    role: replaces the controller's cause_fix_queue_jumps and red_base_dequeues steps; the declared cause fix's jump, the red base's dequeues and the gate clock, over the enqueue and disarm operations of the write step (OMN-27679)
+  - id: green_requeue
+    node: node_landing_green_requeue_compute
+    command_topic: onex.cmd.omnimarket.landing-green-requeue-requested.v1
+    role: replaces the controller's green requeue wiring; a green head the merge queue dropped is re-admitted with no fix worker (OMN-27679)
   - id: engine
     node: node_landing_worker_engine_compute
     role: the engine of a fix worker at placement
@@ -126,7 +134,6 @@ private_nodes_to_move:
   - node_landing_hostile_report_effect
   - node_landing_watcher_read_compute
   - node_ledger_verb_error_compute
-  - node_landing_green_requeue_compute
   - node_cause_result_read_effect
   - node_landing_pool_capacity_compute
   - node_idle_slot_fill_effect  # its repo-scope reads move into the omnimarket node of the same name
