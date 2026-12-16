@@ -16,12 +16,12 @@ from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 
-from omnimarket.nodes.node_open_work_roll_compute.handlers.handler_open_work_roll import (
-    HandlerOpenWorkRoll,
-)
-from omnimarket.nodes.node_open_work_roll_compute.models import (
+from omnimarket.models.open_work_roll import (
     EnumPrState,
     ModelOpenWorkRollRequest,
+)
+from omnimarket.nodes.node_open_work_roll_compute.handlers.handler_open_work_roll import (
+    HandlerOpenWorkRoll,
 )
 
 
