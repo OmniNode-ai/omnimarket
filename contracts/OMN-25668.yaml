@@ -1,0 +1,48 @@
+schema_version: "1.0.0"
+ticket_id: "OMN-25668"
+title: "Every open draft is classified stale or live by a measured rule; stale drafts closed, live drafts marked ready"
+summary: "Adds node_draft_pr_triage_effect: classifies each open draft in the PR watcher state stale or live by head age, last ledger row and live-lane hold, closes stale drafts with the reason and marks live drafts ready. The CORRECTION row linking mechanism= follows the merge."
+delivers: ["AC1"]
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn25668-draft-triage-node"
+    statement: "A node enforces the 2026-11-18T19:22:52Z ruling on every open draft."
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: a resolved, wired mechanism enforces RULING 2026-11-18T19:22:52Z lane=orchestrator-31d9-swarm, linked to it by a CORRECTION row carrying mechanism=<repo path> -- falsifier: `python3 plugins/omni/skills/queue-status/scripts/ruling_mechanisms.py` no longer lists 2026-11-18T19:22:52Z as unmechanized"
+evidence_requirements:
+  - kind: "tests"
+    description: "The draft triage tests pass."
+    command: "uv run pytest tests/nodes/node_draft_pr_triage_effect -q --no-cov"
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn25668-draft-triage-stale-live"
+    description: "Binds AC1: a recorded snapshot with one stale draft, one live draft and one non-draft gives one close, one ready and no write for the non-draft."
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_draft_pr_triage_effect/test_draft_pr_triage.py -q -n 0 --no-cov -p no:cacheprovider"
+        cwd: "."
+  - id: "dod-omn25668-integration-proof"
+    description: "The pushed head, run on a lab host, passes the draft triage tests. Hosted CI cannot reach the lab, so only the local Done gate runs this unbound check."
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: |-
+          onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane q-awcloser25668-1920cr -- uv run --frozen pytest tests/nodes/node_draft_pr_triage_effect -q --no-cov
+        cwd: "."
+  - id: "dod-omn25668-deploy-probe"
+    description: "Deploy probe: the checked-out commit carries HandlerDraftPrTriage, which the merge base does not."
+    source: "manual"
+    checks:
+      - check_type: "command"
+        check_value: |-
+          bash -o pipefail -c 'gh api "repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_draft_pr_triage_effect/handler.py?ref=$(git rev-parse HEAD)" --jq .content | base64 -d | grep -F "class HandlerDraftPrTriage" > /dev/null'
+        cwd: "."

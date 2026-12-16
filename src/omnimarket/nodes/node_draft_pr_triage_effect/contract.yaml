@@ -1,0 +1,42 @@
+name: node_draft_pr_triage_effect
+node_type: effect
+runtime_profiles: [main]
+contract_version: {major: 1, minor: 0, patch: 0}
+node_version: "1.0.0"
+description: >
+  Classify every open draft PR in the PR watcher state stale or live by a measured rule (head age, last ledger row
+  on the PR or its ticket, whether a live lane holds it), close stale drafts with the reason and mark live drafts
+  ready for review. Acting, not observe-only (RULING 2026-11-18T19:22:52Z).
+input_model:
+  name: ModelDraftPrTriageRequest
+  module: omnimarket.nodes.node_draft_pr_triage_effect.models
+output_model:
+  name: ModelDraftPrTriageResult
+  module: omnimarket.nodes.node_draft_pr_triage_effect.models
+handler:
+  module: omnimarket.nodes.node_draft_pr_triage_effect.handler
+  class: HandlerDraftPrTriage
+  input_model: omnimarket.nodes.node_draft_pr_triage_effect.models.ModelDraftPrTriageRequest
+  output_model: omnimarket.nodes.node_draft_pr_triage_effect.models.ModelDraftPrTriageResult
+entrypoint:
+  name: NodeDraftPrTriageCompute
+  module: omnimarket.nodes.node_draft_pr_triage_effect.node
+handler_routing:
+  routing_strategy: operation_match
+  default_handler: omnimarket.nodes.node_draft_pr_triage_effect.handler:HandlerDraftPrTriage
+  handlers:
+    - operation: triage
+      handler:
+        name: HandlerDraftPrTriage
+        module: omnimarket.nodes.node_draft_pr_triage_effect.handler
+runtime_dispatch:
+  external_trigger: Direct invocation by the throughput tick with the PR watcher state, the ledger's last row per PR and the live lanes.
+  on_demand:
+    command: uv run onex node node_draft_pr_triage_effect --input <request.json>
+    owner: OmniNode Platform Team
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+metadata:
+  transport_type: inmemory
+  related_tickets: [OMN-25668]
