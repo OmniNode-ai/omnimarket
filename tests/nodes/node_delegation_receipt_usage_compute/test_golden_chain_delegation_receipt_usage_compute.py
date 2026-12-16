@@ -58,3 +58,7 @@ def test_golden_chain_json_round_trip() -> None:
     topics = contract["event_bus"]
     assert contract["runtime_dispatch"]["command_topic"] in topics["subscribe_topics"]
     assert contract["terminal_event"] in topics["publish_topics"]
+    assert (
+        contract["terminal_event"]
+        == "onex.evt.omnimarket.delegation-receipt-usage-built.v1"
+    )

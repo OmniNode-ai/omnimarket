@@ -7,10 +7,12 @@ from __future__ import annotations
 import json
 import re
 from pathlib import Path
+from typing import Any
 
 import yaml
 
 from omnimarket.models.delegation.model_delegation_receipt_usage import (
+    ModelDelegationReceiptUsage,
     ModelDelegationReceiptUsageRequest,
 )
 from omnimarket.nodes.node_delegation_receipt_usage_compute.handlers.handler_delegation_receipt_usage import (
@@ -21,7 +23,7 @@ REPO = Path(__file__).resolve().parents[3]
 FIXTURE = REPO / "tests/fixtures/delegation_receipt/claude_sonnet_2026_12_15_usage.json"
 
 
-def _build(engine: str, usage: dict[str, object]):  # type: ignore[no-untyped-def]
+def _build(engine: str, usage: dict[str, Any]) -> ModelDelegationReceiptUsage:
     return HandlerDelegationReceiptUsage().handle(
         ModelDelegationReceiptUsageRequest(engine=engine, usage=usage)
     )
@@ -69,7 +71,9 @@ def test_delegation_receipt_recorded_usage_block() -> None:
     usage = json.loads(FIXTURE.read_text())["usage"]
     receipt = _build("claude", usage)
     assert receipt.tokens_in == 2
-    assert receipt.cache_read + receipt.cache_write == 19084  # type: ignore[operator]
+    assert isinstance(receipt.cache_read, int)
+    assert isinstance(receipt.cache_write, int)
+    assert receipt.cache_read + receipt.cache_write == 19084
     assert receipt.total_tokens == 2 + usage["output_tokens"] + 19084
     assert receipt.total_tokens != receipt.tokens_in + receipt.tokens_out
 
