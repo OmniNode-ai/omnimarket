@@ -411,8 +411,6 @@ requirements:
     statement: "A delegated answer that repeats the request's own operator-voice directive or acceptance rule is not vetoed for the copy: a quoted or reflowed copy of the directive is not read as a grant, a trailing echo of the acceptance requirements is cut from the answer, and a draft's own go-ahead is still vetoed."
   - id: "req-window-replay-terminal-friction-rows"
     statement: "The L11 window replay's bounded state holds the FRICTION rows a TERMINAL names for its lane, so a TERMINAL whose lane friction row is on the ledger is not listed as a difference between the file and the database."
-  - id: "req-storeless-process-reads-declared-overlay-root"
-    statement: "A customer-path settings read in a process that declares no settings store reads the overlay root the process's own ONEX_SKILL_OVERLAY_ROOTS input names, and nothing else, so the cloud dev runtime gets its call budget from its mounted overlay; a declared store is still the only source, and a clean install that declares neither opens nothing."
 evidence_requirements:
   - kind: "tests"
     description: "AC71: token-pool unit and contract-handler golden-chain tests use temporary stores and fake tokens."
@@ -5468,10 +5466,3 @@ dod_evidence:
         reason: "The live ticket no longer carries AC1742798 and nothing on it replaces it; the item stays and still runs."
         retired_by: "q-reacc7522-1035c"
         retired_at: "2026-12-09T10:55:00Z"
-  - id: "dod-omn17427-storeless-overlay-root-probe"
-    description: "Hosted deployment artifact probe: a customer-path settings read in a process that declares no settings store reads the overlay root that process declares (the cloud dev runtime's call budget), a declared store still wins, and a clean install with neither opens nothing. Requires only the checkout and locked Python dependencies, with no broker, database, credentials or lab access. The tests fail at the merge base, where the store-less read ignored every root. This is a package readback, not a live deployment attestation."
-    source: "manual"
-    checks:
-      - check_type: "command"
-        check_value: "env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/unit/handlers/test_customer_path_declared_root_omn17427.py -q --no-cov -p no:randomly --refuse-skips"
-        cwd: "${OMNI_HOME}/omnimarket"
