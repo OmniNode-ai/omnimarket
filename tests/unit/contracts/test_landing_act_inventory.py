@@ -46,6 +46,12 @@ def _rows() -> list[dict[str, object]]:
     return rows
 
 
+def _row_nodes(row: dict[str, object]) -> list[object]:
+    nodes = row["nodes"]
+    assert isinstance(nodes, list)
+    return nodes
+
+
 def _recorded_kinds(row: dict[str, object]) -> list[str]:
     kinds = row.get("recorded_kinds") or [row["kind"]]
     assert isinstance(kinds, list)
@@ -94,7 +100,7 @@ def test_landing_act_inventory_nodes_exist() -> None:
     missing = [
         f"{row['kind']}: {node}"
         for row in _rows()
-        for node in row["nodes"]  # type: ignore[attr-defined]
+        for node in _row_nodes(row)
         if not (NODES / str(node)).is_dir()
     ]
     assert missing == []
@@ -137,4 +143,4 @@ def test_the_post_decision_github_writes_read_ported_with_the_effect_node() -> N
     rows = {str(r["kind"]): r for r in _rows()}
     for kind in GHOPS_KINDS:
         assert rows[kind]["status"] == "ported", kind
-        assert "node_pr_landing_github_effect" in rows[kind]["nodes"], kind  # type: ignore[operator]
+        assert "node_pr_landing_github_effect" in _row_nodes(rows[kind]), kind
