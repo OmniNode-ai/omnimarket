@@ -66,8 +66,8 @@ def test_e17_a_saved_key_without_the_sign_in_sends_nothing(tmp_path: Path) -> No
     result, made = _delegate(tmp_path)
     assert result.exit_code != 0  # type: ignore[attr-defined]
     out = result.output  # type: ignore[attr-defined]
-    assert "Cloud work needs you to sign in to DEV first." in out, out
-    assert "Run: onex --dev login" in out, out
+    assert "Cloud work needs you to sign in to DEV first: run" in out, out
+    assert "run onex --dev login" in out, out
     assert not made
 
 

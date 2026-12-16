@@ -81,6 +81,7 @@ WHY THE FILES ARE THE POINT
 
 from __future__ import annotations
 
+import getpass
 import json
 import socket
 import sys
@@ -89,6 +90,7 @@ from pathlib import Path
 from typing import Any, Final
 
 import click
+from omnibase_core.enums.enum_core_error_code import EnumCoreErrorCode
 from omnibase_core.errors.model_onex_error import ModelOnexError
 from omnibase_infra.gateway.client.store_gateway_credential import (
     StoreGatewayCredential,
@@ -386,12 +388,49 @@ def _login_command(environment: ModelSignInEnvironment) -> str:
     return f"onex{flag} cloud login --api-key-stdin"
 
 
-def _how_to_add_a_key(environment: ModelSignInEnvironment) -> str:
-    """The one line for a computer with no cloud key: the command (the key is read
-    from stdin, never typed on the command line) and where the key comes from."""
+def _needs_a_key(environment: ModelSignInEnvironment) -> str:
+    """The one sentence for a computer with no cloud key: the command (the key is
+    read with no echo, never typed on the command line) and where the key comes from."""
     return (
-        f"Run: {_login_command(environment)}, "
-        "then paste an API key from your OmniNode dashboard."
+        f"{_where(environment)} needs a cloud key: run {_login_command(environment)} "
+        "and paste one from your OmniNode dashboard."
+    )
+
+
+def _named_by_gateway(gateway: str) -> ModelSignInEnvironment | None:
+    """The environment whose gateway this is, or None for a self-hosted one."""
+    try:
+        _, environments = load_sign_in_environments()
+    except Exception:  # an unreadable file names no environment
+        return None
+    for environment in environments.values():
+        if environment.gateway.rstrip("/") == gateway.rstrip("/"):
+            return environment
+    return None
+
+
+def _another_environments_key(stored: str, target: ModelSignInEnvironment) -> str:
+    """The one sentence for a saved key that belongs to another gateway than ``target``'s."""
+    owner = _named_by_gateway(stored)
+    belongs = _where(owner) if owner is not None else "another gateway"
+    return (
+        f"Your saved cloud key is for {belongs}, not {_where(target)}: run "
+        f"{_login_command(target)} and paste a key for {_where(target)}."
+    )
+
+
+def _refusal_line(exc: ModelOnexError, onex_home: Path | None) -> str:
+    """The line for a failed cloud call. A key the gateway refuses is one plain
+    sentence naming the environment and the fix, never the gateway's error code or
+    its own text; anything else keeps its message."""
+    if exc.error_code != EnumCoreErrorCode.AUTHENTICATION_ERROR:
+        return str(exc)
+    environment, _ = _run_environment(onex_home)
+    if environment is None:
+        return str(exc)
+    return (
+        f"{_where(environment)} did not accept your cloud key: run "
+        f"{_login_command(environment)} and paste a new one from your OmniNode dashboard."
     )
 
 
@@ -419,11 +458,10 @@ def _resolve_credential(
         _migrate_once(onex_home)
         credential = _store(onex_home).load_read_credential()
     except ModelOnexError as exc:
-        if environment is not None:
+        if environment is not None and base_url is None:
             # AC7: plain words with the fix, never the store's error code.
             raise cloud_credential.MachineCredentialMissing(
-                f"Cloud work needs sign-in to {_where(environment)}. "
-                f"{_how_to_add_a_key(environment)}"
+                _needs_a_key(environment)
             ) from exc
         raise cloud_credential.refusal(exc, _CLOUD_LOGIN_REMEDIATION) from exc
 
@@ -434,6 +472,14 @@ def _resolve_credential(
         )
 
     stored = credential.base_url.rstrip("/")
+    target = base_url.rstrip("/") if base_url else None
+    if target is not None and target != stored and target in gateways:
+        # OMN-27629 (build review 3): a base URL from --base-url or ONEX_API_BASE_URL
+        # may point a self-hosted key anywhere, but never at one of our environments
+        # that is not the key's own: the key would go to the wrong gateway.
+        named = _named_by_gateway(target)
+        if named is not None:
+            raise _fail(_another_environments_key(stored, named))
     if (
         base_url is None
         and environment is not None
@@ -441,11 +487,8 @@ def _resolve_credential(
         and stored != environment.gateway.rstrip("/")
     ):
         # OMN-27629: the saved key belongs to another of our environments; sending
-        # it here would ask the wrong gateway. Say which, and how to sign in here.
-        raise _fail(
-            f"Your saved cloud sign-in is for {stored}, not {_where(environment)}. "
-            f"Run: {_login_command(environment)}"
-        )
+        # it here would ask the wrong gateway.
+        raise _fail(_another_environments_key(stored, environment))
     if (
         base_url is None
         and environment is not None
@@ -456,8 +499,8 @@ def _resolve_credential(
         # OmniNode environment for a signed-in person only, as in the onex TUI.
         # Explicit flags, machine credentials and self-hosted gateways are unchanged.
         raise _fail(
-            f"Cloud work needs you to sign in to {_where(environment)} first. "
-            f"Run: {_sign_in_command(environment)}"
+            f"Cloud work needs you to sign in to {_where(environment)} first: "
+            f"run {_sign_in_command(environment)}."
         )
     # An explicit --base-url still wins over the stored one, so a customer can
     # point a stored key at a second environment without re-running login.
@@ -551,7 +594,12 @@ def cloud_login(
             )
         base_url = environment.gateway
 
-    api_key = sys.stdin.read().strip()
+    if sys.stdin.isatty():
+        # A person at a terminal types the key with echo off (the screen never shows
+        # it); piped input is read as before.
+        api_key = getpass.getpass("API key (typing is hidden): ").strip()
+    else:
+        api_key = sys.stdin.read().strip()
     if not api_key:
         raise _fail(
             "no API key on stdin. Pipe it, e.g.: "
@@ -569,7 +617,7 @@ def cloud_login(
             tenant_slug=tenant_slug, api_key=api_key, base_url=base_url
         )
     except ModelOnexError as exc:
-        raise _fail(str(exc)) from exc
+        raise _fail(_refusal_line(exc, onex_home)) from exc
 
     click.echo(f"Stored the OmniNode API key for {base_url} (tenant '{tenant_slug}').")
     click.echo("Key written by reference to ~/.onex/credentials.json (mode 0600).")
@@ -595,10 +643,7 @@ def cloud_status(onex_home: Path | None) -> None:
         environment, _ = _run_environment(onex_home)
         if environment is not None:
             # AC7: plain words with the fix, never the store's error code.
-            raise _fail(
-                f"Not signed in for cloud work on {_where(environment)}. "
-                f"{_how_to_add_a_key(environment)}"
-            ) from exc
+            raise _fail(_needs_a_key(environment)) from exc
         raise _fail(str(exc)) from exc
     click.echo(f"gateway base_url: {credential.base_url}")
     click.echo(f"tenant_slug:      {credential.tenant_slug}")
@@ -898,7 +943,7 @@ def cloud_delegate(
             )
             receipt = client.receipt(workflow_id, runner_identity=identity)
     except ModelOnexError as exc:
-        raise _fail(str(exc)) from exc
+        raise _fail(_refusal_line(exc, onex_home)) from exc
 
     # Both envelopes, before the first byte is written: the status carries the
     # terminal disposition that lands in run.json, the receipt carries the

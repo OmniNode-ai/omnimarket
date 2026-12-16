@@ -1039,14 +1039,14 @@ words:
   cloud_type_set: "Cloud task type: {task_type}"
   cloud_open_dashboard: "Open on dashboard: {url}"
   # No terminal commands in the onex TUI (operator 2026-12-15): cloud is set up in Settings.
-  cloud_needs_setup: "Cloud isn't set up on this computer yet. Open /settings, choose Set up cloud, and paste an API key from your OmniNode dashboard."
-  cloud_other_environment: "Your cloud key is for another environment. Open /settings and choose Set up cloud to add one for {where}."
+  cloud_needs_setup: "Cloud needs an API key: choose Set up cloud in /settings and paste one."
+  cloud_other_environment: "Your cloud key is for another environment, not {where}: choose Set up cloud in /settings and paste a key for {where}."
   cloud_unknown_environment: "onex can't tell which cloud to use. Quit onex and start it again."
   # Cloud needs the onex sign-in and a cloud key (YES OMN27629-CLOUD-SIGNIN-EDGES).
-  cloud_sign_in_first: "Cloud needs you to sign in to {where} first. Type /login, then press shift+tab again."
-  cloud_not_set_up: "Cloud isn't set up for {where} yet. In /settings, choose Set up cloud and paste an API key."
-  cloud_off_signed_out: "You are not signed in to {where}, so tasks run on this computer. Type /login to use cloud again."
-  cloud_key_rejected: "{where} did not accept your cloud key. Open /settings and choose Set up cloud to add a new one."
+  cloud_sign_in_first: "Cloud needs you to sign in to {where} first: type /login, then press shift+tab again."
+  cloud_not_set_up: "{where} needs a cloud key: choose Set up cloud in /settings and paste one."
+  cloud_off_signed_out: "You are not signed in to {where}, so tasks run on this computer: type /login to use cloud again."
+  cloud_key_rejected: "{where} did not accept your cloud key: choose Set up cloud in /settings and paste a new one."
   settings_cloud_button: Set up cloud
   cloud_setup_title: Set up cloud
   cloud_setup_about: "Cloud tasks run on {where}. Paste an API key from your OmniNode dashboard. onex checks it with the cloud and keeps it safe on this computer."
@@ -1055,7 +1055,7 @@ words:
   cloud_setup_cancel: Cancel
   cloud_setup_checking: Checking the key with the cloud...
   cloud_setup_empty: Paste your API key first.
-  cloud_setup_failed: That key didn't work. Check it on your dashboard and try again.
+  cloud_setup_failed: "That key didn't work: check it on your dashboard and try again."
   cloud_setup_done: Cloud is ready. Press shift+tab to send your next task to the cloud.
   card_where: "  ·  {where}"
   card_where_local: Local

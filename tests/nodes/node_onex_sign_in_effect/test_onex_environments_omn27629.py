@@ -82,6 +82,8 @@ def test_onex_env_flags_prod_default_launcher_carries_the_flag_to_child_onex(
     monkeypatch.setattr(launcher, "hand_over", lambda args: seen.append(list(args)))
     # A person at a terminal sees the label (OMN-27629: never on a pipe).
     monkeypatch.setattr(launcher, "_person_reads_stderr", lambda: True)
+    # The launcher writes ONEX_ENV into the process; setting it here makes the undo remove it.
+    monkeypatch.setenv("ONEX_ENV", "")
     launcher.main(["--dev", "cloud", "status"])
     assert seen == [["cloud", "status"]]
     assert os.environ["ONEX_ENV"] == "dev"
@@ -128,16 +130,16 @@ def test_cloud_error_lines_plain_no_sign_in_names_the_environment_and_the_fix(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     on_dev = _refusal(monkeypatch, "dev")
-    assert on_dev.startswith("Cloud work needs sign-in to DEV.")
+    assert on_dev.startswith("DEV needs a cloud key: run")
     assert "onex --dev cloud login" in on_dev
     monkeypatch.delenv("ONEX_ENV")
     on_prod = _refusal(monkeypatch, None)
-    assert on_prod.startswith("Cloud work needs sign-in to OmniNode.")
+    assert on_prod.startswith("OmniNode needs a cloud key: run")
     assert "onex cloud login" in on_prod
     assert "--dev" not in on_prod
     for text in (on_dev, on_prod):
         assert "ONEX_CORE" not in text
-        assert "[" not in text.split(".")[0]
+        assert "[" not in text
 
 
 @pytest.mark.parametrize(("env", "flag"), [(None, ""), ("dev", " --dev")])
@@ -149,8 +151,8 @@ def test_cloud_error_lines_plain_a_missing_cloud_key_says_how_to_add_one(
     from omnimarket.cli.cli_cloud import cloud_group
 
     how = (
-        f"Run: onex{flag} cloud login --api-key-stdin, "
-        "then paste an API key from your OmniNode dashboard."
+        f"run onex{flag} cloud login --api-key-stdin "
+        "and paste one from your OmniNode dashboard."
     )
     assert _refusal(monkeypatch, env).endswith(how)
     result = CliRunner().invoke(cloud_group, ["status"])
@@ -171,10 +173,88 @@ def test_cloud_error_lines_plain_status_signed_out(
     result = CliRunner().invoke(cloud_group, ["status"])
     assert result.exit_code != 0
     said = result.output.strip().removeprefix("Error: ")
-    assert said.startswith(
-        f"Not signed in for cloud work on {where}. Run: onex{flag} cloud login"
-    )
+    assert said.startswith(f"{where} needs a cloud key: run onex{flag} cloud login")
     assert "ONEX_CORE" not in said
+
+
+class _RefusingGateway:
+    """A gateway on a local port that refuses every request as a bad key (HTTP 401),
+    with provider-looking text in its body that must never reach the person."""
+
+    def __enter__(self) -> str:
+        import json
+        import threading
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+
+        class Handler(BaseHTTPRequestHandler):
+            def _refuse(self) -> None:
+                length = int(self.headers.get("content-length") or 0)
+                if length:
+                    self.rfile.read(length)
+                body = json.dumps(
+                    {"error": "invalid_api_key", "detail": "SYNTHETIC_PROVIDER_DETAIL"}
+                ).encode()
+                self.send_response(401)
+                self.send_header("content-type", "application/json")
+                self.send_header("content-length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            do_GET = do_POST = _refuse  # noqa: N815
+
+            def log_message(self, *args: object) -> None:
+                return
+
+        self._server = HTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=self._server.serve_forever, daemon=True).start()
+        return f"http://127.0.0.1:{self._server.server_address[1]}"
+
+    def __exit__(self, *exc: object) -> None:
+        self._server.shutdown()
+        self._server.server_close()
+
+
+@pytest.mark.parametrize(
+    ("env", "where", "flag"), [(None, "OmniNode", ""), ("dev", "DEV", " --dev")]
+)
+def test_cloud_error_lines_plain_a_key_the_gateway_refuses_says_how_to_replace_it(
+    env: str | None,
+    where: str,
+    flag: str,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """A wrong key is one plain line naming the environment and the fix: no error
+    code, no status number, none of the gateway's own text."""
+    from omnimarket.cli.cli_cloud import cloud_group
+
+    if env:
+        monkeypatch.setenv("ONEX_ENV", env)
+    key_file = tmp_path / "key"
+    key_file.write_text("onxk_wrongkey0000")
+    key_file.chmod(0o600)
+    with _RefusingGateway() as url:
+        result = CliRunner().invoke(
+            cloud_group,
+            [
+                "delegate",
+                "hello",
+                "--task-type",
+                "summarization",
+                "--base-url",
+                url,
+                "--api-key-file",
+                str(key_file),
+            ],
+        )
+    assert result.exit_code != 0
+    said = result.output.strip().removeprefix("Error: ")
+    assert said == (
+        f"{where} did not accept your cloud key: run onex{flag} cloud login "
+        "--api-key-stdin and paste a new one from your OmniNode dashboard."
+    )
+    for raw in ("ONEX_CORE", "401", "SYNTHETIC_PROVIDER_DETAIL", "onxk_"):
+        assert raw not in said
 
 
 def _save_key(home: Path, base_url: str) -> None:
@@ -194,7 +274,7 @@ def test_cloud_error_lines_plain_a_dev_key_is_never_sent_to_prod(
 
     _save_key(tmp_path, "https://dev.api.omninode.ai")
     text = _refusal(monkeypatch, None)
-    assert "saved cloud sign-in is for https://dev.api.omninode.ai" in text
+    assert "saved cloud key is for DEV, not OmniNode" in text
     assert "onex cloud login" in text
     monkeypatch.setenv("ONEX_ENV", "dev")
     from tests.unit.nodes.node_onex_setup_effect.test_tui_cloud_sign_in_omn27629 import (
@@ -312,7 +392,5 @@ def test_every_sign_in_line_names_this_runs_environment(
         logout.output
     )
     status = CliRunner().invoke(cloud_group, ["status"])
-    assert f"Run: onex{flag} cloud login --api-key-stdin" in status.output, (
-        status.output
-    )
+    assert f"run onex{flag} cloud login --api-key-stdin" in status.output, status.output
     assert "tenant-slug" not in status.output

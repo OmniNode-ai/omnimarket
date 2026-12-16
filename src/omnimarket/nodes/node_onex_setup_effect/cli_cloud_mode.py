@@ -35,10 +35,10 @@ __all__ = [
 #: The starts of the onex CLI's own cloud sentences: shown as they are. Anything
 #: else (a gateway's or provider's words) goes to the log only.
 CLOUD_OWN_LINES: Final[tuple[str, ...]] = (
-    "Cloud work needs sign-in to ",
-    "Your saved cloud sign-in is for ",
+    " needs a cloud key: run ",
+    "Your saved cloud key is for ",
     "onex cannot tell which gateway",
-    "the gateway rejected the API key",
+    " did not accept your cloud key: run ",
     "Cloud work needs you to sign in to ",
 )
 #: The words key for "sign in first" (OMN-27629 E1, E2, E4, E9, E10).

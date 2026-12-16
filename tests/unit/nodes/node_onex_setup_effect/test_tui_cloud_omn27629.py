@@ -140,9 +140,8 @@ async def test_cloud_error_lines_plain_in_the_tui_point_to_settings_not_a_comman
     None
 ):
     said = (
-        "Cloud work needs sign-in to DEV. No machine credential and no API key: "
-        "either run 'onex auth login' (or: onex --dev cloud login --api-key-stdin), "
-        "or set $ONEX_API_KEY to an onxk_ API key."
+        "DEV needs a cloud key: run onex --dev cloud login --api-key-stdin "
+        "and paste one from your OmniNode dashboard."
     )
     runner = _Runner(
         [], code=1, captured="", errors=f"[DEV] onex is using dev.\nError: {said}\n"
@@ -152,9 +151,7 @@ async def test_cloud_error_lines_plain_in_the_tui_point_to_settings_not_a_comman
         await pilot.press("shift+tab")
         await _send(pilot, "hello")
         text = _log_text(app)
-        assert "Cloud isn't set up on this computer yet." in text
-        assert "paste an API key from your OmniNode dashboard" in text
-        assert "Open /settings, choose Set up cloud, and paste an API key" in text
+        assert "Cloud needs an API key: choose Set up cloud in /settings" in text
         for command in ("onex auth login", "cloud login", "ONEX_API_KEY", "Error:"):
             assert command not in text, command
 
@@ -325,16 +322,18 @@ def test_tui_cloud_switch_and_panel_reads_the_saved_runs(tmp_path: Path) -> None
 
 
 def test_cloud_error_lines_plain_only_onex_own_sentences_pass() -> None:
-    needs = cloud_failure_line("Error: Cloud work needs sign-in to DEV. Run: x", "DEV")
+    needs = cloud_failure_line(
+        "Error: DEV needs a cloud key: run x and paste one.", "DEV"
+    )
     assert needs is not None
     assert "/settings" in needs
-    assert "Run:" not in needs
+    assert "run onex" not in needs
     other = cloud_failure_line(
-        "Error: Your saved cloud sign-in is for a, not DEV. Run: y", "DEV"
+        "Error: Your saved cloud key is for a, not DEV: run y and paste one.", "DEV"
     )
     assert other is not None
     assert "for DEV" in other
-    assert "Run:" not in other
+    assert "run onex" not in other
     assert cloud_failure_line("Error: gateway 502 from provider", "DEV") is None
     assert cloud_failure_line("", "DEV") is None
 
@@ -383,7 +382,7 @@ async def test_cloud_setup_a_refused_key_says_so_and_stays_open() -> None:
         await pilot.pause(0.3)
         assert isinstance(app.screen, CloudSetupScreen)
         said = str(app.screen.query_one("#cs-said").render())
-        assert "That key didn't work." in said
+        assert "That key didn't work" in said
         assert "401" not in said
 
 

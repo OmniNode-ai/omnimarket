@@ -543,7 +543,9 @@ def test_delegate_surfaces_a_401_without_retrying(tmp_path: Path) -> None:
     )
 
     assert result.exit_code != 0
-    assert "401" in result.stderr
+    # OMN-27629: a refused key is one plain line, never the gateway's code or status.
+    assert "did not accept your cloud key" in result.stderr
+    assert "ONEX_CORE" not in result.stderr
     assert len(made) == 1
 
 

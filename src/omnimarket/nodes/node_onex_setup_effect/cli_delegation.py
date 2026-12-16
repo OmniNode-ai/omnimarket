@@ -372,14 +372,14 @@ def delegation_group(ctx: click.Context) -> None:
 
 #: S2 (YES OMN27629-CLAUDE-CLOUD): the onex CLI's own words; it may name commands.
 _CLOUD_REFUSED = {
-    "cloud_sign_in_first": "Cloud needs you to sign in to {where} first. Run: onex{flag} login",
+    "cloud_sign_in_first": "Cloud needs you to sign in to {where} first: run onex{flag} login.",
     "cloud_not_set_up": (
-        "Cloud isn't set up for {where} yet. Run: onex{flag} cloud login --api-key-stdin, "
-        "then paste an API key from your OmniNode dashboard."
+        "{where} needs a cloud key: run onex{flag} cloud login --api-key-stdin "
+        "and paste one from your OmniNode dashboard."
     ),
     "cloud_other_environment": (
-        "Your saved cloud key is for another environment. Open the onex TUI "
-        "(onex{flag}) and choose Set up cloud in /settings."
+        "Your saved cloud key is for another environment, not {where}: run "
+        "onex{flag} cloud login --api-key-stdin and paste a key for {where}."
     ),
 }
 

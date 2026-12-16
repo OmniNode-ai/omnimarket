@@ -232,8 +232,8 @@ def test_c1_cloud_on_with_no_cloud_key_runs_here_and_says_why(
     _cloud_saved(True)
     said = _ask()
     assert onex.cloud_calls() == []
-    assert "Cloud is off: cloud isn't set up for DEV" in said
-    assert "paste an API key from your OmniNode dashboard" in said
+    assert "Cloud is off: DEV needs a cloud key" in said
+    assert "paste one from your OmniNode dashboard" in said
     assert _LOCAL_ANSWER in said
 
 
@@ -388,7 +388,7 @@ def test_c5_a_gateway_refused_key_turns_cloud_off_and_runs_here(
     onex.cloud = ModelDelegateCliRun(
         state=EnumDelegateCliState.EXITED,
         exit_code=1,
-        stderr="Error: the gateway rejected the API key (HTTP 401).",
+        stderr="Error: DEV did not accept your cloud key: run onex --dev cloud login --api-key-stdin and paste a new one from your OmniNode dashboard.",
     )
     said = _ask()
     assert len(onex.local_calls()) == 1

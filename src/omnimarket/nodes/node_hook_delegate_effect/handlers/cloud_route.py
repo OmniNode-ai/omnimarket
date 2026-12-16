@@ -41,17 +41,17 @@ from omnimarket.nodes.node_onex_setup_effect.cli_cloud_mode import (
 _BLOCKED: Final[dict[str, str]] = {
     CLOUD_SIGN_IN_FIRST: (
         "Cloud is off: you are not signed in to {where}, so onex ran this on "
-        "this computer. Run onex{flag} login, then ask again."
+        "this computer; run onex{flag} login, then ask again."
     ),
     "cloud_not_set_up": (
-        "Cloud is off: cloud isn't set up for {where}, so onex ran this on this "
-        "computer. Run: onex{flag} cloud login --api-key-stdin, then paste an API key "
-        "from your OmniNode dashboard."
+        "Cloud is off: {where} needs a cloud key, so onex ran this on this "
+        "computer; run onex{flag} cloud login --api-key-stdin and paste one from "
+        "your OmniNode dashboard."
     ),
     "cloud_other_environment": (
         "Cloud is off: your saved cloud key is for another environment, so onex "
-        "ran this on this computer. Open the onex TUI (onex{flag}) and choose Set "
-        "up cloud in /settings."
+        "ran this on this computer; run onex{flag} cloud login --api-key-stdin and "
+        "paste a key for {where}."
     ),
 }
 _BLOCKED_ANY: Final[str] = (

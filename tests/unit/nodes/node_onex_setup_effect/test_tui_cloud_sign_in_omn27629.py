@@ -53,11 +53,11 @@ _CLOUD = json.dumps(
         "remediation": None,
     }
 )
-_SIGN_IN_FIRST = "Cloud needs you to sign in to DEV first. Type /login"
-_NOT_SET_UP = "Cloud isn't set up for DEV yet. In /settings, choose Set up cloud and paste an API key."
-_OTHER_ENV = "Your cloud key is for another environment."
-_OFF_SIGNED_OUT = "You are not signed in to DEV, so tasks run on this computer."
-_KEY_REJECTED = "DEV did not accept your cloud key."
+_SIGN_IN_FIRST = "Cloud needs you to sign in to DEV first: type /login"
+_NOT_SET_UP = "DEV needs a cloud key: choose Set up cloud in /settings and paste one."
+_OTHER_ENV = "Your cloud key is for another environment, not DEV"
+_OFF_SIGNED_OUT = "You are not signed in to DEV, so tasks run on this computer:"
+_KEY_REJECTED = "DEV did not accept your cloud key:"
 
 
 @pytest.fixture(autouse=True)
@@ -330,10 +330,8 @@ async def test_e15_a_rejected_key_says_so_in_plain_words_and_goes_local(
 ) -> None:
     _ready(tmp_path)
     err = (
-        "Error: the gateway rejected the API key (401) when asked to submit the "
-        "delegation. A key is valid only at the gateway that minted it, and this "
-        "call went to https://dev.api.omninode.ai; the key may also be revoked or "
-        "truncated on paste. To replace it, run onex cloud login --api-key-stdin.\n"
+        "Error: DEV did not accept your cloud key: run onex --dev cloud login "
+        "--api-key-stdin and paste a new one from your OmniNode dashboard.\n"
     )
     runner = _Runner([], code=1, captured="", errors=err)
     app = _app(runner)
