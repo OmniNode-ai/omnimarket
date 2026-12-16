@@ -120,6 +120,16 @@ repos:
       - id: commit-hygiene-message
         stages: [commit-msg]
         require_serial: true
+  # OMN-27602: the handler dependency injection check, at the newest omnibase_core tag that carries
+  # the call-site rule for a handler or bus a module builds for itself. A second block, so the pin of
+  # the validators below does not move. The baseline holds today's findings per file and only shrinks.
+  # SYNC with ci.yml step 'Handler DI gate (OMN-27602)': keep that tag equal to this rev.
+  - repo: https://github.com/OmniNode-ai/omnibase_core
+    rev: dev-20261215093528-3d3e0889e3e6
+    hooks:
+      - id: handler-di-gate
+        require_serial: true
+        args: [--baseline, .onex_ratchets/handler_di_baseline.txt]
   # OMN-21940: five validators this repository used to run from its own script
   # copies. The rule code is omnibase_core's, at this rev; only the inputs stay here.
   # The rev is the first dev-merge tag whose check-release-identity runtime installs
@@ -134,7 +144,7 @@ repos:
       # G-NODE point 2 that this config did not run, scoped by directory glob to the stopped-line fill
       # plan's nodes so each is judged by them from its first commit, with no baseline entry. Wired here:
       # the handler-shape ratchet and binding conformance. Not yet wired, because the remote lane start
-      # nodes fail them today: handler-di-gate, check-no-io-outside-effects and the contracts-and-DI
+      # nodes fail them today: check-no-io-outside-effects and the contracts-and-DI
       # validator (validator_contracts_and_di, which core publishes no hook for).
       - id: canonical-handler-shape-ratchet
         files: ^src/omnimarket/nodes/(node_floor_fill_[^/]+|node_floor_task_ticket_[^/]+|node_lane_process_effect|node_remote_lane_start_[^/]+|node_agent_performance_review_[^/]+)/.*\.py$
@@ -1570,6 +1580,16 @@ repos:
         pass_filenames: false
         stages: [pre-commit]
 
+      # OMN-27099: the hard-issue route check and its known-bad / known-good samples. SYNC with the
+      # ci.yml lint-group-6 step "Hard-issue route check".
+      - id: hard-issue-route-check
+        name: Hard-issue route check (OMN-27099)
+        language: system
+        entry: uv run --frozen python -m omnimarket.handlers.routing.hard_issue_route_check && uv run --frozen pytest tests/unit/delegation/test_hard_issue_route_omn27099.py tests/ci/test_hard_issue_route_wired_omn27099.py -q --no-cov -n 0 -p no:randomly
+        files: ^(src/omnimarket/handlers/routing/hard_issue_route_check\.py|src/omnimarket/models/delegation/model_claude_api_overlay\.py|tests/unit/delegation/test_hard_issue_route_omn27099\.py|tests/ci/test_hard_issue_route_wired_omn27099\.py)$
+        pass_filenames: false
+        stages: [pre-commit]
+
       # OMN-12856: Fail if any omnimarket source reads GH_PAT/GH_TOKEN/GITHUB_TOKEN
       # via os.environ/os.getenv. The canonical path after OMN-12856 is
       # contract_secret_ref + resolve_api_key. SYNC with ci.yml step
@@ -2693,7 +2713,7 @@ repos:
       # OMN-26925: the check reads src/**/*.py and nothing else, so no other change can move its verdict.
       - id: normalization-symmetry
         name: normalization-symmetry
-        entry: uv run python -m omnibase_core.nodes.node_normalization_symmetry_check_compute.runtime_normalization_symmetry_check
+        entry: uv run python -m omnimarket.handlers.scoped_normalization_symmetry
         language: system
         files: ^src/.*\.py$
         pass_filenames: false

@@ -19,6 +19,8 @@ engines:
   - claude_opus
   - claude_sonnet
 codex_engine: codex
+# claim_liveness_max_age_seconds: an open claim counts as a running lane only while its lane wrote a ledger row this recently (default 2700).
+claim_liveness_max_age_seconds: 2700
 ledger_lookback_hours: 6
 record_suffix: .read-at.json
 snapshot_path: $OMNIBASE_PATH/.onex_state/lane-host-pool-snapshot/pool.json
