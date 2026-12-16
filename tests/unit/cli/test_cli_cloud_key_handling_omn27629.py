@@ -302,6 +302,11 @@ _OTHER_GATEWAY_SPELLINGS = [
     ("https://user:pass@staging.api.omninode.ai", "STAGING"),
     ("  https://api.omninode.ai  ", "OmniNode"),
     ("https://api.omninode.ai:8443", "OmniNode"),
+    ("https://api\u3002omninode\u3002ai", "OmniNode"),
+    ("https://api\uff0eomninode\uff0eai", "OmniNode"),
+    ("https://api\uff61omninode\uff61ai", "OmniNode"),
+    ("https://staging\u3002api.omninode.ai", "STAGING"),
+    ("https://api.omninode.ai\u3002", "OmniNode"),
 ]
 
 

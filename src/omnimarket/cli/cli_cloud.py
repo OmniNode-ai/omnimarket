@@ -81,6 +81,7 @@ WHY THE FILES ARE THE POINT
 
 from __future__ import annotations
 
+import contextlib
 import getpass
 import json
 import socket
@@ -352,7 +353,7 @@ def _same_gateway(url: str) -> str:
 
     OMN-27629 (re-review of 77c566ef): a saved key belongs to a host, so every
     address that reaches that host is the same gateway, whatever its scheme, port,
-    path, user part, case or trailing dot (``http://API.omninode.ai.:8443/x`` is
+    path, user part, case, trailing dot or dot character (``http://API.omninode.ai.:8443/x`` is
     ``api.omninode.ai``). Comparing anything less would let the key travel to
     another environment, or in plain text over ``http``.
     """
@@ -360,6 +361,11 @@ def _same_gateway(url: str) -> str:
     if "://" not in text:  # already a bare host, as this function returns
         text = f"//{text}"
     host = urlsplit(text).hostname or ""
+    # The HTTP client turns an international host name into its ASCII form, and
+    # reads the ideographic and full-width dots (U+3002, U+FF0E, U+FF61) as dots,
+    # so ``api\u3002omninode\u3002ai`` reaches api.omninode.ai: compare that form.
+    with contextlib.suppress(UnicodeError):  # not a name the client can reach
+        host = host.encode("idna").decode("ascii")
     return host.rstrip(".").lower()
 
 
