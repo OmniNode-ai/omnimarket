@@ -564,7 +564,14 @@ def test_a_controller_keeps_out_refusal_settles_the_line_refused_at_once() -> No
 
     lab = _Lab()
     serial = BOUNDS.model_copy(update={"max_parallel": 1})
-    result = lane_queue.launch_tick(lab.plan("run-1"), lab.queue, place, serial)
+    result = lane_queue.launch_tick(
+        lab.plan("run-1"),
+        lab.queue,
+        place,
+        serial,
+        start_by=lab.start_by,
+        now=lambda: lab.now,
+    )
     by_lane = {p.lane: p for p in result.placements}
     assert by_lane["q-a"].outcome == "refuse"
     assert reason in by_lane["q-a"].reason
