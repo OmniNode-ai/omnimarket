@@ -106,12 +106,6 @@ dod_evidence:
   source: manual
   binds_ac:
   - AC4
-  ac_bindings:
-  - label: AC4
-    criterion_hash: 1839b1205e3087c6b6e10b60e323aba0f530ddfad329620ac939f1bbd6cd0c4d
-    proposed_by: q-5wremoteprepare-1830c
-    accepted_by: q-hand8002-1010c
-    accepted_at: '2026-12-16T10:35:00Z'
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/unit/nodes/node_remote_lane_prepare_compute -q -n 0 --no-cov -p no:cacheprovider
