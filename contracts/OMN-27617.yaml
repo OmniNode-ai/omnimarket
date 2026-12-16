@@ -41,7 +41,7 @@ dod_evidence:
   - id: "dod-omn27617-tui-pilot-reruns"
     description: >-
       The tui-pilot step retries a failed test twice, one second apart, only for AssertionError and
-      textual.css.query.NoMatches; pytest-rerunfailures is pinned in the dev group and uv.lock; a step names the
+      NoMatches (textual.css.query, matched by class name); pytest-rerunfailures is pinned in the dev group and uv.lock; a step names the
       tests that needed a rerun in the job summary. It fails at the merge base, where none of these exist. No
       assertion is removed, no limit raised, nothing skipped.
     source: "manual"

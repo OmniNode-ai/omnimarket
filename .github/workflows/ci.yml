@@ -2520,7 +2520,7 @@ jobs:
             --timeout=300 --timeout-method=thread \
             --reruns 2 --reruns-delay 1 \
             --only-rerun AssertionError \
-            --only-rerun textual.css.query.NoMatches \
+            --only-rerun NoMatches \
             --junitxml=tui-pilot-${{ matrix.group }}.xml
 
       - name: Name the tui-pilot tests that needed a rerun

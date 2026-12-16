@@ -201,7 +201,7 @@ def test_tui_pilot_step_reruns_only_named_flakes() -> None:
     A hosted runner is slower than the hosts the pilot tests were tuned on, so
     a wall-clock budget or a fixed pause count loses one split in seven.  The
     step retries twice, one second apart, and only for ``AssertionError`` and
-    ``textual.css.query.NoMatches``; ``pytest-rerunfailures`` is a pinned dev
+    ``NoMatches`` (the filter matches the exception class name, not its dotted path); ``pytest-rerunfailures`` is a pinned dev
     dependency and a step names the tests that needed a rerun in the job
     summary.  Tests are never skipped and no assertion is removed.
     """
@@ -218,7 +218,7 @@ def test_tui_pilot_step_reruns_only_named_flakes() -> None:
             "--reruns 2",
             "--reruns-delay 1",
             "--only-rerun AssertionError",
-            "--only-rerun textual.css.query.NoMatches",
+            "--only-rerun NoMatches",
             "--junitxml",
             "GITHUB_STEP_SUMMARY",
         )
