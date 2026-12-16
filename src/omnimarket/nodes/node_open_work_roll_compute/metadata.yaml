@@ -1,0 +1,23 @@
+name: node_open_work_roll_compute
+version: "1.0.0"
+description: "Open-work roll: due tracker rows with a healthy owner get a new check time, the rest print as unowned items (OMN-25981) -- no I/O"
+omnibase_core_compat: ">=0.40.0,<1.0.0"
+entry_points:
+  onex.nodes:
+    node_open_work_roll_compute: "omnimarket.nodes.node_open_work_roll_compute"
+capabilities:
+  standalone: true
+  full_runtime: false
+  requires_network: false
+  requires_repo: false
+  requires_secrets: false
+  requires_docker: false
+  side_effect_class: pure
+dependencies:
+  - "omnibase_core>=0.40.0"
+authors: ["OmniNode Platform Team"]
+license: "MIT"
+tags: ["compute", "open-work", "deterministic", "OMN-25981"]
+pack: "liveness"
+display_name: "Open Work Roll"
+node_role: "compute"

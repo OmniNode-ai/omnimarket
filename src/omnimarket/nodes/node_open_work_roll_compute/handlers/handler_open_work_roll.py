@@ -1,0 +1,244 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+"""The open-work roll (OMN-25981): pure, the tracker text, ledger rows, lane sightings, pull request states and a clock in.
+
+A due row whose every named owner reads healthy now has only its next-check cell rewritten and its one trailing
+``[checked HH:MMZ <what was read>]`` stamp replaced. An owner that cannot be read is never rolled and is printed UNREAD.
+A row whose lane ended or is silent, whose owner is NONE or whose named pull request is merged or closed becomes an
+unowned item. A row with no parseable date, or a closed marker left in the Open section, prints NO-DATE.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+
+from omnimarket.nodes.node_item_owner_dispatch_effect.handlers.item_fold import (
+    lane_activity,
+    moment,
+)
+from omnimarket.nodes.node_open_work_roll_compute.models import (
+    EnumPrState,
+    ModelOpenWorkRollRequest,
+    ModelOpenWorkRollResult,
+    ModelUnownedRow,
+    ModelUnreadRow,
+)
+
+_CELL_TIME = "%Y-%m-%dT%H:%MZ"
+_DATE = re.compile(r"\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2})?Z?)?")
+_PR_REF = re.compile(r"[A-Za-z0-9_.-]+#\d+")
+_CHECKED = re.compile(r"\s*\[checked [^\]]*\]")
+_CLOSED = re.compile(r"\b(?:DONE|CLOSED)\b", re.IGNORECASE)
+_SPLIT = re.compile(r"\s*(?:,|;|\+|&|\band\b)\s*")
+_LANE = re.compile(r"[a-z0-9][a-z0-9-]*")
+_SEPARATOR = re.compile(r"^\|?[\s:|-]+\|?$")
+
+
+def _parse_time(text: str) -> datetime | None:
+    found = _DATE.search(text)
+    if found is None:
+        return None
+    value = found.group(0).rstrip("Z")
+    for form in ("%Y-%m-%dT%H:%M:%S", "%Y-%m-%dT%H:%M", "%Y-%m-%d"):
+        try:
+            return datetime.strptime(value, form).replace(tzinfo=UTC)
+        except ValueError:
+            continue
+    return None
+
+
+@dataclass
+class _Reading:
+    """One owner's reading: healthy (with what was read), failed (an unowned item) or unread."""
+
+    kind: str
+    detail: str
+    park: datetime | None = None
+
+
+class HandlerOpenWorkRoll:
+    """Pure: tracker table text and the facts about each owner in, the rolled table and the reading out."""
+
+    def handle(self, request: ModelOpenWorkRollRequest) -> ModelOpenWorkRollResult:
+        now = moment(request.now)
+        lines = request.table_text.split("\n")
+        rolled: list[str] = []
+        unowned: list[ModelUnownedRow] = []
+        unread: list[ModelUnreadRow] = []
+        no_date: list[str] = []
+        in_open = False
+        columns: dict[str, int] | None = None
+        for number, line in enumerate(lines):
+            stripped = line.strip()
+            if stripped.startswith("#"):
+                in_open = stripped.lstrip("#").strip().lower() == request.open_section
+                columns = None
+                continue
+            if not (in_open and stripped.startswith("|")):
+                continue
+            cells = [cell.strip() for cell in stripped.strip("|").split("|")]
+            if columns is None:
+                columns = self._columns(cells)
+                continue
+            if _SEPARATOR.match(stripped) or not columns:
+                continue
+            ref = cells[0] if cells else ""
+            due = columns["next"] < len(cells) and _parse_time(cells[columns["next"]])
+            if not due or any(_CLOSED.search(cell) for cell in cells):
+                no_date.append(ref)
+                continue
+            if due > now:
+                continue
+            owner_cell = (
+                cells[columns["owner"]] if columns["owner"] < len(cells) else ""
+            )
+            readings = self._read_owners(owner_cell, line, request, now)
+            failed = [(o, r) for o, r in readings if r.kind == "failed"]
+            unreadable = [(o, r) for o, r in readings if r.kind == "unread"]
+            if failed:
+                unowned.append(
+                    ModelUnownedRow(
+                        row_ref=ref, owner=failed[0][0], reason=failed[0][1].detail
+                    )
+                )
+            elif unreadable:
+                unread.append(
+                    ModelUnreadRow(
+                        row_ref=ref,
+                        reason=f"{unreadable[0][0]}: {unreadable[0][1].detail}",
+                    )
+                )
+            else:
+                lines[number] = self._roll(cells, columns, readings, now, request)
+                rolled.append(ref)
+        out_lines = [
+            f"UNOWNED {u.row_ref} owner={u.owner}: {u.reason}" for u in unowned
+        ]
+        out_lines += [f"NO-DATE {ref}" for ref in no_date]
+        out_lines += [f"UNREAD {u.row_ref}: {u.reason}" for u in unread]
+        printed = len(unowned) + len(no_date)
+        count = f"rolled={len(rolled)} printed={printed} unread={len(unread)}"
+        return ModelOpenWorkRollResult(
+            table_text="\n".join(lines),
+            rolled=tuple(rolled),
+            unowned=tuple(unowned),
+            unread=tuple(unread),
+            no_date=tuple(no_date),
+            lines=(*out_lines, count),
+            count_line=count,
+        )
+
+    @staticmethod
+    def _columns(header: list[str]) -> dict[str, int]:
+        found: dict[str, int] = {}
+        for index, name in enumerate(header):
+            lowered = name.lower()
+            if "owner" in lowered:
+                found.setdefault("owner", index)
+            elif "next" in lowered or "check" in lowered:
+                found.setdefault("next", index)
+        return found if len(found) == 2 else {}
+
+    def _read_owners(
+        self,
+        owner_cell: str,
+        row_line: str,
+        request: ModelOpenWorkRollRequest,
+        now: datetime,
+    ) -> list[tuple[str, _Reading]]:
+        tokens = [t for t in _SPLIT.split(owner_cell.strip()) if t] or ["NONE"]
+        readings: list[tuple[str, _Reading]] = []
+        for token in tokens:
+            lowered = token.lower()
+            if lowered == "none":
+                readings.append((token, _Reading("failed", "owner is NONE")))
+            elif lowered.startswith("operator"):
+                park = _parse_time(token)
+                if park is None:
+                    readings.append((token, _Reading("unread", "park has no date")))
+                elif park > now:
+                    readings.append(
+                        (
+                            token,
+                            _Reading(
+                                "ok", f"park until {park.strftime(_CELL_TIME)}", park
+                            ),
+                        )
+                    )
+                else:
+                    readings.append(
+                        (token, _Reading("failed", "operator park date has passed"))
+                    )
+            elif lowered == request.landing_owner:
+                readings.append((token, self._read_landing(row_line, request)))
+            elif _LANE.fullmatch(lowered):
+                readings.append((token, self._read_lane(token, request, now)))
+            else:
+                readings.append(
+                    (token, _Reading("unread", "owner form not recognised"))
+                )
+        return readings
+
+    @staticmethod
+    def _read_landing(row_line: str, request: ModelOpenWorkRollRequest) -> _Reading:
+        refs = list(dict.fromkeys(_PR_REF.findall(row_line)))
+        if not refs:
+            return _Reading("unread", "no pull request named on the row")
+        states = [(ref, request.pr_states.get(ref, EnumPrState.UNREAD)) for ref in refs]
+        for ref, state in states:
+            if state in (EnumPrState.MERGED, EnumPrState.CLOSED):
+                return _Reading("failed", f"{ref} is {state.value}")
+        for ref, state in states:
+            if state is EnumPrState.UNREAD:
+                return _Reading("unread", f"{ref} state not read")
+        return _Reading(
+            "ok", "pull requests " + " ".join(f"{r} open" for r, _ in states)
+        )
+
+    @staticmethod
+    def _read_lane(
+        lane: str, request: ModelOpenWorkRollRequest, now: datetime
+    ) -> _Reading:
+        if request.ledger_unread_reason:
+            return _Reading("unread", request.ledger_unread_reason)
+        claim, terminal, last = lane_activity(request.ledger_rows, lane)
+        if claim is None:
+            return _Reading("failed", "lane has no CLAIM")
+        if terminal is not None and terminal >= claim:
+            return _Reading("failed", f"lane ended at {terminal}")
+        window = now - timedelta(minutes=request.liveness_minutes)
+        seen = [moment(last)] if last else []
+        seen += [
+            moment(r.at) for r in request.lane_sightings if r.lane == lane and r.running
+        ]
+        if not seen or max(seen) < window:
+            return _Reading("failed", f"lane silent since {last or 'never'}")
+        return _Reading(
+            "ok", f"lane {lane} claim, last sign {max(seen).strftime('%H:%MZ')}"
+        )
+
+    @staticmethod
+    def _roll(
+        cells: list[str],
+        columns: dict[str, int],
+        readings: list[tuple[str, _Reading]],
+        now: datetime,
+        request: ModelOpenWorkRollRequest,
+    ) -> str:
+        nxt = now + timedelta(minutes=request.roll_minutes)
+        parks = [r.park for _, r in readings if r.park is not None]
+        if parks:
+            nxt = min([nxt, *parks]) if len(parks) < len(readings) else min(parks)
+        cells = list(cells)
+        cells[columns["next"]] = nxt.strftime(_CELL_TIME)
+        read = "; ".join(r.detail for _, r in readings)
+        cells = [_CHECKED.sub("", cell).strip() for cell in cells]
+        last = len(cells) - 1
+        stamp = f"[checked {now.strftime('%H:%MZ')} {read}]"
+        cells[last] = f"{cells[last]} {stamp}".strip()
+        return "| " + " | ".join(cells) + " |"
+
+
+__all__ = ["HandlerOpenWorkRoll"]
