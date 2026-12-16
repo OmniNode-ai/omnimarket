@@ -75,6 +75,9 @@ from omnimarket.nodes.node_lab_fill_effect.handlers.handler_lab_fill_select impo
 from omnimarket.nodes.node_lab_fill_effect.handlers.handler_lab_fill_tick import (
     HandlerLabFillTick,
 )
+from omnimarket.nodes.node_lab_fill_effect.handlers.helpers_lab_fill_mac_step import (
+    appender_or_unwired,
+)
 from omnimarket.nodes.node_lab_fill_effect.models.model_lab_fill_select import (
     ModelLabFillSelectRequest,
     ModelLabFillSelectResult,
@@ -493,7 +496,8 @@ def run_once(
     if ticker is None:
         live = LiveWorkRows(rows)
         ticker = HandlerLabFillTick(
-            approved=live, launch=HandlerLabFillLaunch(approved=live)
+            approved=live,
+            launch=HandlerLabFillLaunch(approved=live, appender=appender_or_unwired()),
         )
     return run_tick_entry(
         stdin=io.StringIO(request.model_dump_json()),
