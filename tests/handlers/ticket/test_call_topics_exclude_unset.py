@@ -10,7 +10,7 @@ ticket request (``extra="forbid"``) refused every ticket operation, reads includ
 from __future__ import annotations
 
 import json
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 import pytest
@@ -58,10 +58,11 @@ class _RecordingBus(EventBusInmemory):
     def __init__(self) -> None:
         super().__init__(environment="local", group="exclude-unset-test")
         self.published: list[tuple[str, bytes]] = []
+        cast(Any, self).publish = self._record
 
-    async def publish(
+    async def _record(
         self, topic: str, key: bytes | None, value: bytes, *a: Any, **k: Any
-    ) -> None:  # type: ignore[override]
+    ) -> None:
         self.published.append((topic, value))
 
     def payload(self) -> dict[str, Any]:
@@ -88,7 +89,7 @@ def _read_request() -> ModelTicketWriteRequest:
 async def _send(request: ModelTicketWriteRequest, **kwargs: Any) -> dict[str, Any]:
     bus = _RecordingBus()
     with pytest.raises(TimeoutError):
-        await ScmBusCaller(bus).call_topics(  # type: ignore[arg-type]
+        await ScmBusCaller(cast(Any, bus)).call_topics(
             topics=_TOPICS,
             request=request,
             correlation_id=_CORRELATION,
