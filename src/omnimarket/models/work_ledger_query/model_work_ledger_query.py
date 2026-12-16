@@ -31,7 +31,7 @@ from omnimarket.models.work_ledger_query.model_work_ledger_refusal import (
 
 _LANE = r"^[A-Za-z0-9][A-Za-z0-9_.:-]*$"
 _TICKET = r"^OMN-\d+$"
-_PR = r"^[A-Za-z0-9_.-]+#\d+$"
+_PR = r"^[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)?#\d+$"
 
 
 class EnumWorkLedgerQueryKind(StrEnum):

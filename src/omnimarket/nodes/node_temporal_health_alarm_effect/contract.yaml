@@ -93,7 +93,9 @@ server:
   sha256: 4c1500e2ce2d4de136e5fe8852d9b7f82eb62f19b6b383b3e0c040519a9d20b1
   data_directory: .local/share/onex-temporal
   db_filename: temporal.db
-  ip: 127.0.0.1
+  # Every interface: the workers and starters of every lab host and the launching host reach the one server; a loopback
+  # bind left it reachable from its own host only (OMN-27594). Workers on the server's host still use loopback.
+  ip: 0.0.0.0
   port: 7233
   ui_port: 8233
   namespace: default
@@ -108,6 +110,9 @@ worker:
   project_environment: ONEX_TEMPORAL_WORKER_PROJECT
   address: 127.0.0.1:7233
   namespace: default
+  # A child that ends with exit 78 (its setting is not declared on this host) is named on one line and left out; the other queues
+  # keep their workers and the child is tried again this often, so a setting that arrives is served without a unit restart.
+  unconfigured_retry_s: 600
   also_serves:
     - name: merged-change-runner-read
       task_queue: onex-merged-change-runner-read
@@ -132,4 +137,8 @@ worker:
     - name: floor-fill
       task_queue: onex-floor-fill
       module: omnimarket.nodes.node_floor_fill_temporal_workflow
+      args: [worker, --target-host, "{address}", --namespace, "{namespace}"]
+    - name: landing-pass
+      task_queue: onex-landing-pass
+      module: omnimarket.nodes.node_landing_temporal_workflow
       args: [worker, --target-host, "{address}", --namespace, "{namespace}"]

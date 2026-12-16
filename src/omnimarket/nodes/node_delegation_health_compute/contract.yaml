@@ -96,13 +96,13 @@ verdict_rules:
   exit_codes: {OK: 0, DEGRADED: 1, UNREADABLE: 2, UNTRUSTED: 3}
   smoke_command: >-
     "$OMNI_HOME/omnibase_infra/scripts/onex" delegate "Reply with exactly the word: pong"
-    --task-type document --bus kafka --lane dev --locus deployed-lane
+    --task-type document --bus kafka --lane dev --locus deployed-lane --json
     --state-root "$OMNI_HOME/.onex_state" --caller-lane delegation-health
   fixes:
     expected_tier_unresolved: >-
       read the lab's rendered delegation contract: a tier that routes nowhere is a routing defect
     pin_only_rung: >-
-      smoke the rung pinned: {smoke} --backend-id {backend_id}; a pinned run that answers pong clears this
+      smoke the rung pinned: {smoke} --backend-id {backend_id}; a pinned run whose --json envelope says success with the answer pong clears this
     harness_rung: >-
       smoke the rung through harness-delegate: run --harness {harness} --model {model} --task-class document
       --prompt-file <file with: Reply with exactly the word: pong> --check 'test -s "$HARNESS_ANSWER_FILE"';

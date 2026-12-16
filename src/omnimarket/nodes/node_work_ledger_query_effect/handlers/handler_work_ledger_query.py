@@ -59,6 +59,7 @@ from omnimarket.nodes.node_work_ledger_query_effect.handlers.work_ledger_query_r
     ProtocolWorkLedgerStateReader,
     WorkLedgerReadError,
     WorkLedgerRowBoundError,
+    load_reader_concurrency,
     load_work_ledger_query_source,
 )
 from omnimarket.nodes.node_work_ledger_query_effect.handlers.work_ledger_read_cache import (
@@ -164,12 +165,15 @@ class HandlerWorkLedgerQuery:
             else ReadCache(cache_settings)
         )
         self._now = now if now is not None else lambda: datetime.now(UTC)
-        self._reader = (
-            reader
-            if reader is not None
-            else PostgresWorkLedgerQueryReader(
-                load_work_ledger_query_source(self._contract_path)
-            )
+        self._reader = reader if reader is not None else self._postgres_reader()
+
+    def _postgres_reader(self) -> PostgresWorkLedgerQueryReader:
+        """The store reader, holding one connection per request the contract lets run at once."""
+        declared = load_reader_concurrency(self._contract_path)
+        return PostgresWorkLedgerQueryReader(
+            load_work_ledger_query_source(self._contract_path),
+            max_connections=declared.max_in_flight_records,
+            acquire_timeout_s=declared.acquire_timeout_seconds,
         )
 
     def handle(

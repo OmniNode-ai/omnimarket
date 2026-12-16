@@ -16,6 +16,8 @@ configured read route (the lab read node over the database projection) until a d
   durable row. Lag alone is this reading; a row that lands later is a late row, not a lost one.
 - The append did not land (refused, no receipt, error): NOT WORKING, ``probe-append-<status>``.
 - Every read failed: UNKNOWN, ``durable-read-failed-<why>``; a failed read is never an empty one.
+- The read command's executable is absent on this host: UNKNOWN, source-unreadable,
+  ``read-command-binary-absent:<path>``, before the probe row is appended (OMN-23588).
 
 Named break: an append route that answers ``accepted`` and publishes nothing.
 """
@@ -26,6 +28,7 @@ import uuid
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
+from omnimarket.handlers.ledger_read_command_route import ABSENT_REASON
 from omnimarket.models.model_host_reading import EnumHostProbe, ModelProbeReading
 from omnimarket.models.model_reading import EnumReadingOutcome, EnumReadingVerdict
 from omnimarket.nodes.node_host_reading_effect.overlay import (
@@ -90,8 +93,20 @@ def read_durability(
     clock: Callable[[], datetime],
     sleep: Callable[[float], None],
     new_id: Callable[[], str] = lambda: str(uuid.uuid4()),
+    read_binary_absent: str | None = None,
 ) -> ModelProbeReading:
-    """Append one probe row, then poll the durable store for it until the deadline."""
+    """Append one probe row, then poll the durable store for it until the deadline.
+
+    ``read_binary_absent`` is the path of a read command executable the host lacks: nothing is appended or read, and
+    the reading names the path.
+    """
+    if read_binary_absent is not None:
+        return _reading(
+            EnumReadingVerdict.UNKNOWN,
+            EnumReadingOutcome.SOURCE_UNREADABLE,
+            f"{ABSENT_REASON}:{read_binary_absent}",
+            {"drill": "yes" if settings.drill else "no", "durable": "no", "reads": "0"},
+        )
     probe_id = new_id()
     request_id = new_id()
     stamp = clock().astimezone(UTC).replace(microsecond=0)

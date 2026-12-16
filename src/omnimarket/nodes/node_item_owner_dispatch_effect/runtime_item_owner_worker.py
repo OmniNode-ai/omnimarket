@@ -18,6 +18,7 @@ from dataclasses import replace
 from datetime import timedelta
 from typing import TYPE_CHECKING
 
+from omnimarket.handlers.overlay_store.overlay_errors import NodeOverlayNotFoundError
 from omnimarket.nodes.node_item_owner_dispatch_effect.handlers.temporal_item_owner import (
     TICK_WORKFLOW_NAME,
     ModelItemOwnerSteps,
@@ -32,6 +33,8 @@ if TYPE_CHECKING:
     from temporalio.client import Client, Schedule
 
 NODE = "node_item_owner_dispatch_effect"
+EXIT_UNCONFIGURED = 78
+"""The exit the host's worker unit reads as "this module has no setting here": it names it and serves the rest."""
 
 
 def _argv(template: tuple[str, ...], registry_root: str) -> tuple[str, ...]:
@@ -143,7 +146,11 @@ async def run_worker(target_host: str, namespace: str, task_queue: str) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    settings = load_overlay().temporal
+    try:
+        settings = load_overlay().temporal
+    except NodeOverlayNotFoundError as exc:
+        sys.stderr.write(f"{exc}\n")
+        return EXIT_UNCONFIGURED
     parser = argparse.ArgumentParser(prog=f"{NODE}.runtime_item_owner_worker")
     parser.add_argument("verb", choices=("worker", "schedule"))
     parser.add_argument("--target-host", required=True)
