@@ -28,7 +28,8 @@ def main() -> int:
     except (ValidationError, UnicodeError, OSError) as error:
         sys.stderr.write(f"DAILY-REPORT-CHECK ERROR: cannot read request: {error}\n")
         return 2
-    result = HandlerDailyReportCheck().handle(request)
+    handler = HandlerDailyReportCheck()
+    result = handler.handle(request)
     stream = sys.stdout if result.ok else sys.stderr
     for finding in result.findings:
         stream.write(f"FAIL {finding.rule}: {finding.message}\n")
