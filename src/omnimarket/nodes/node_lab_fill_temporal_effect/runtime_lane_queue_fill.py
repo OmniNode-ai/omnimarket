@@ -4,7 +4,8 @@
 
 queue-plan      lease this run's lines (the plan step); its answer is the launch step's stdin
 queue-place     place each leased line with the remote-lane runner and settle it (the launch step)
-queue-load      load queue lines from a file, or ``-`` for stdin; ``--held`` stores them without making them placeable
+queue-load      load queue lines from a file, or ``-`` for stdin; ``--held`` stores them without making them placeable. A line
+                the runner's brief check is sure to refuse is refused here, each named with its fix, exit 65, none stored
 queue-activate  make held lines placeable (``--lane`` names them, a refused line too once its cause is fixed; none is all held)
 queue-settings  store the operator's placement settings (JSON, from a file or ``-``); placing refuses without them
 queue-read      print the count per state and, with ``--reasons``, the reason of every line that is waiting or refused
@@ -42,6 +43,7 @@ from omnimarket.nodes.node_floor_fill_orchestrator.orchestration.ports import (
     ProtocolFloorStateStore,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.lane_queue import (
+    LaneQueueError,
     ModelLaneQueueBounds,
     ModelLaneQueueLine,
     ModelLaneQueuePlan,
@@ -66,6 +68,8 @@ VERBS = (
     "queue-read",
 )
 EXIT_INPUT_UNAVAILABLE = 69
+#: A line the queue refuses at load: the text names each line and its fix, and none of the file is stored.
+EXIT_LINE_REFUSED = 65
 #: The settings row's key; a lane name starts with a letter or digit, so no line can take it.
 SETTINGS_KEY = "@placement-settings"
 
@@ -156,11 +160,26 @@ def lane_rows(
         )
         rows = [row for window in windows for row in window]
     marker = str(config["remote_lane_cell"])
+    alive_since = until - timedelta(seconds=int(config["running_life_seconds"]))
     claims = [row for row in rows if row["row_type"] == "CLAIM"]
     ended = {str(row["row_lane"]) for row in rows if row["row_type"] == "TERMINAL"}
     claimed = frozenset(str(row["row_lane"]) for row in claims)
-    remote = {str(row["row_lane"]) for row in claims if marker in str(row["raw_row"])}
+    remote = {
+        str(row["row_lane"])
+        for row in claims
+        if marker in str(row["raw_row"]) and _may_run(row, alive_since)
+    }
     return ModelLaneRows(claimed=claimed, running=frozenset(remote - ended))
+
+
+def _may_run(row: Mapping[str, Any], alive_since: datetime) -> bool:
+    """Whether a CLAIM is young enough for its lane to be running; a row whose stamp cannot be read counts as running."""
+    stamp = str(row.get("row_timestamp") or str(row["raw_row"]).split(" | ", 1)[0])
+    try:
+        claimed_at = datetime.strptime(stamp.strip(), "%Y-%m-%dT%H:%M:%SZ")
+    except ValueError:
+        return True
+    return claimed_at.replace(tzinfo=UTC) >= alive_since
 
 
 def placement_settings(queue: HandlerFloorFillWorkQueue) -> ModelLaneQueueSettings:
@@ -358,6 +377,9 @@ def run_verb(
     except LaneQueueInputError as exc:
         sys.stderr.write(f"lane-queue REFUSED {exc}\n")
         return EXIT_INPUT_UNAVAILABLE
+    except LaneQueueError as exc:
+        sys.stderr.write(f"lane-queue REFUSED {exc}\n")
+        return EXIT_LINE_REFUSED
     sys.stdout.write(answer + "\n")
     return 0
 

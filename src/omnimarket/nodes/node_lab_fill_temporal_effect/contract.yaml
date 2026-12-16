@@ -109,6 +109,10 @@ lane_queue:
   lane_rows:
     command_env: ONEX_LEDGER_BUS_READ_COMMAND
     remote_lane_cell: "actor=script:onex-remote-lane"
+    # A remote lane holds room only while it can still be running: the runner ends a lane at its 90-minute default limit plus
+    # the guard's grace and the ssh backstop. A CLAIM older than this with no TERMINAL is a lane whose runner died before it
+    # wrote one, and counting it held the ceiling full (66 counted against 40 while 15 ran, 2026-12-15T17:25Z).
+    running_life_seconds: 7200
     row_limit: 4000
     # The ledger node refuses an answer over 917516 bytes; three hours of these rows passed it, so each hour is its own read.
     window_seconds: 3600
