@@ -316,6 +316,7 @@ def test_the_example_overlay_loads_and_a_missing_or_extra_key_is_refused() -> No
                 "effects_held",
                 "broker_listener",
                 "dev_tag_heartbeat",
+                "onex_dev_image_stale",
                 "delegation_chain_canary",
                 "work_ledger_projection_stale",
                 "lane_census",

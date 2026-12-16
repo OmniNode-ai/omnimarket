@@ -62,6 +62,14 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run pytest tests/nodes/node_claude_token_pool_effect/test_pool_reads_store_by_reference.py -q --no-cov -n 0
         cwd: .
+  - id: dod-omn21148-store-listing-is-the-source
+    description: "On a machine that declares a store, the listing and the own-key route read the store's cred_localinstall_ references (names only) instead of the empty local table: a declared-store fixture holding a cred_localinstall_openrouter reference lists openrouter set up and returns its route, never an llm.* reference; an empty store lists nothing; no declared store keeps the local table."
+    source: manual
+    binds_ac: [AC4]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/unit/delegation/test_omn21148_store_listing_is_the_source.py -q --no-cov -n 0
+        cwd: .
   - id: dod-omn21148-integration-proof
     description: "Run the route and drift tests on a lab host at the pushed head; the local Done gate runs this unbound check."
     source: manual
