@@ -30,8 +30,13 @@ from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_effects_held import 
     ModelEffectsGroupReading,
     ModelEscalationBrief,
 )
+from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_onex_dev_image_stale import (
+    ModelDevImageReadings,
+    ModelRunningWorkload,
+)
 from omnimarket.nodes.node_lab_alarm.overlay import ModelEscalationSettings
 from omnimarket.nodes.node_lab_alarm.protocols import (
+    DevImageSourceUnreadableError,
     EffectsGroupReadError,
     GroupNeverCommittedError,
     GroupUnreadableError,
@@ -190,6 +195,138 @@ class SshUserUnitStateSource:
                 f"systemctl --user show {self._unit} printed no {missing[0]}"
             )
         return fields["LoadState"], fields["ActiveState"]
+
+
+class SshDevImageSource:
+    """The dev runtime's image, the registry's tags and the newest dev merge, each read through the overlay's argv prefix (OMN-27647).
+
+    Four fixed read-only commands run without a shell on the host the prefix reaches, each remote word
+    shell-quoted as ``SshUserUnitStateSource`` does: the namespace's deployments (declared replicas and the
+    image tag), its pods (the image digest each runs), the registry's ``tags/list`` and the newest commit time
+    of the clone's branch. A timeout, an OSError, a non-zero exit, bad JSON or an empty answer raises
+    ``DevImageSourceUnreadableError`` naming the source (``workloads``, ``registry`` or ``merge``); nothing here
+    prints a credential or an env value.
+    """
+
+    def __init__(
+        self,
+        host_command: Sequence[str],
+        namespace: str,
+        workload_selector: str,
+        registry_tags_url: str,
+        clone_path: str,
+        branch: str,
+        timeout: float,
+    ) -> None:
+        self._prefix = list(host_command)
+        self._namespace = namespace
+        self._selector = workload_selector
+        self._registry_url = registry_tags_url
+        self._clone = clone_path
+        self._branch = branch
+        self._timeout = timeout
+
+    def _run(self, source: str, remote: list[str]) -> str:
+        if self._prefix:
+            argv = [*self._prefix, *(shlex.quote(part) for part in remote)]
+        else:
+            argv = list(remote)
+        try:
+            result = subprocess.run(
+                argv, capture_output=True, text=True, check=False, timeout=self._timeout
+            )
+        except (subprocess.TimeoutExpired, OSError) as exc:
+            raise DevImageSourceUnreadableError(
+                source, f"{remote[0]} failed ({type(exc).__name__})"
+            ) from None
+        if result.returncode != 0:
+            raise DevImageSourceUnreadableError(
+                source,
+                f"{remote[0]} exited {result.returncode}: "
+                f"{(result.stderr or '').strip()[:200]}",
+            )
+        return result.stdout or ""
+
+    def _json(self, source: str, remote: list[str]) -> Mapping[str, Any]:
+        try:
+            document = json.loads(self._run(source, remote))
+        except ValueError:
+            raise DevImageSourceUnreadableError(
+                source, f"{remote[0]} printed no JSON"
+            ) from None
+        if not isinstance(document, dict):
+            raise DevImageSourceUnreadableError(
+                source, f"{remote[0]} printed no JSON object"
+            )
+        return document
+
+    def read(self) -> ModelDevImageReadings:
+        kubectl = ["kubectl", "-n", self._namespace, "get"]
+        selector = ["-l", self._selector, "-o", "json"]
+        deployments = self._json("workloads", [*kubectl, "deployments", *selector])
+        pods = self._json("workloads", [*kubectl, "pods", *selector])
+        items = deployments.get("items")
+        if not isinstance(items, list) or not items:
+            raise DevImageSourceUnreadableError("workloads", "no deployment was listed")
+        pod_items = pods.get("items")
+        pod_list = pod_items if isinstance(pod_items, list) else []
+        workloads: list[ModelRunningWorkload] = []
+        try:
+            for item in items:
+                name = str(item["metadata"]["name"])
+                spec = item["spec"]
+                image = str(spec["template"]["spec"]["containers"][0]["image"])
+                _, colon, tag = image.rpartition(":")
+                if not colon or "/" in tag or "@" in image.rpartition("/")[2]:
+                    raise ValueError(f"deployment {name} image carries no tag")
+                image_id = ""
+                for pod in pod_list:
+                    if not str(pod["metadata"]["name"]).startswith(f"{name}-"):
+                        continue
+                    for status in pod.get("status", {}).get("containerStatuses", []):
+                        if status.get("imageID"):
+                            image_id = str(status["imageID"])
+                            break
+                    if image_id:
+                        break
+                workloads.append(
+                    ModelRunningWorkload(
+                        name=name,
+                        tag=tag,
+                        image_id=image_id,
+                        replicas=int(spec.get("replicas", 1)),
+                    )
+                )
+        except (KeyError, IndexError, TypeError, ValueError) as exc:
+            raise DevImageSourceUnreadableError(
+                "workloads", f"a deployment is malformed ({type(exc).__name__})"
+            ) from None
+        registry = self._json(
+            "registry",
+            ["curl", "-fsS", "--max-time", str(int(self._timeout)), self._registry_url],
+        )
+        tags = registry.get("tags")
+        if not isinstance(tags, list) or not tags:
+            raise DevImageSourceUnreadableError(
+                "registry", "the registry listed no tag"
+            )
+        committed = self._run(
+            "merge",
+            ["git", "-C", self._clone, "log", "-1", "--format=%cI", self._branch],
+        ).strip()
+        try:
+            newest = datetime.fromisoformat(committed)
+        except ValueError:
+            raise DevImageSourceUnreadableError(
+                "merge", "git printed no commit time"
+            ) from None
+        if newest.tzinfo is None:
+            newest = newest.replace(tzinfo=UTC)
+        return ModelDevImageReadings(
+            workloads=tuple(workloads),
+            registry_tags=tuple(str(tag) for tag in tags),
+            newest_merge_at=newest,
+        )
 
 
 class HttpManifest:
@@ -720,6 +857,7 @@ __all__ = [
     "HttpManifest",
     "KafkaEffectsGroups",
     "KafkaLag",
+    "SshDevImageSource",
     "SshUserUnitStateSource",
     "TcpApiVersionsProbe",
     "lane_client_kwargs",

@@ -253,6 +253,18 @@ def _env() -> dict[str, str]:
     return {**os.environ, _CORE_SURFACE_SWITCH: "1"}
 
 
+#: Loading a command is not safe from two threads at once: omnibase_core's lazy
+#: group checks, loads, then deletes the entry, so the second loader raises
+#: KeyError (seen 2026-12-15, OMN-27629). Loading is serialized; running is not.
+_LOAD_LOCK = threading.Lock()
+
+
+def _load_first(root: click.Group, name: str) -> None:
+    """Load ``onex <name>`` once, under the lock, before any thread runs it."""
+    with _LOAD_LOCK, click.Context(root, info_name="onex") as ctx:
+        root.get_command(ctx, name)
+
+
 class HandlerOnexCommand:
     """Runs the installed `onex` beside this interpreter, as a user would."""
 
@@ -281,6 +293,8 @@ class HandlerOnexCommand:
 
                 root = cli
             try:
+                if argv and not argv[0].startswith("-"):
+                    _load_first(root, argv[0])
                 with root.make_context("onex", list(argv)) as ctx:
                     root.invoke(ctx)
                 return 0
