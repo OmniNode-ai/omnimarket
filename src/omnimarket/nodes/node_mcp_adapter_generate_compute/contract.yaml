@@ -1,0 +1,71 @@
+---
+name: node_mcp_adapter_generate_compute
+contract_version: {major: 1, minor: 0, patch: 0}
+node_type: compute
+runtime_profiles: [main]
+node_version: {major: 1, minor: 0, patch: 0}
+description: >
+  Pure deterministic generation of one effect node from a sample MCP service
+  description (the tools an MCP server lists). The generated node carries an
+  mcp_adapter block in its contract and calls the service through a swappable
+  client transport. The node writes no files; an effect node owns persistence.
+
+handler_routing:
+  routing_strategy: operation_match
+  handlers:
+    - operation: mcp_adapter_generate
+      handler:
+        name: HandlerMcpAdapterGenerate
+        module: omnimarket.nodes.node_mcp_adapter_generate_compute.handlers.handler_mcp_adapter_generate
+
+handler:
+  module: omnimarket.nodes.node_mcp_adapter_generate_compute.handlers.handler_mcp_adapter_generate
+  class: HandlerMcpAdapterGenerate
+  input_model: omnimarket.nodes.node_mcp_adapter_generate_compute.models.model_mcp_adapter_generate_request.ModelMcpAdapterGenerateRequest
+  output_model: omnimarket.nodes.node_mcp_adapter_generate_compute.models.model_mcp_adapter_generate_result.ModelMcpAdapterGenerateResult
+
+descriptor:
+  node_archetype: compute
+  purity: pure
+  idempotent: true
+  timeout_ms: 5000
+
+# The contract block the generated effect node carries. A tool with no reviewed
+# access class is classed destructive.
+mcp_adapter:
+  service: <service_name>
+  transport: <transport>
+  tools:
+    - exposed_name: <tool name>
+      upstream_name: <tool name>
+      access_class: read | write | destructive
+      description: <tool description>
+      input_schema: <JSON Schema of the tool input>
+
+terminal_event: onex.evt.omnimarket.mcp-adapter-generate-completed.v1
+
+event_bus:
+  subscribe_topics:
+    - onex.cmd.omnimarket.mcp-adapter-generate-requested.v1
+  publish_topics:
+    - onex.evt.omnimarket.mcp-adapter-generate-completed.v1
+
+broker_acl_grants:
+  - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.mcp-adapter-generate-requested.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.mcp-adapter-generate-requested.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.mcp-adapter-generate-completed.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.mcp-adapter-generate-completed.v1, operation: DESCRIBE}
+      - {resource_type: CLUSTER, pattern: LITERAL, name: kafka-cluster, operation: IDEMPOTENT_WRITE}
+      - {resource_type: GROUP, pattern: PREFIXED, name: mcp-adapter-generate-, operation: READ}
+
+externally_consumed_topics:
+  - onex.evt.omnimarket.mcp-adapter-generate-completed.v1
+
+metadata:
+  transport_type: kafka
+
+runtime_dispatch:
+  # OMN-18013 -- the CLI/skill dispatcher is this node's producer. Declared so it is not inferred from subscribe_topics[0].
+  command_topic: onex.cmd.omnimarket.mcp-adapter-generate-requested.v1
