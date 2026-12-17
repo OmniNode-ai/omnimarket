@@ -219,12 +219,14 @@ def test_refusal_memory_held_ticket_is_skipped_by_every_later_tick(
     tmp_path: Path,
 ) -> None:
     world = _world(tmp_path, [_row(1)], {"OMN-1": HELD})
-    world.tick()
+    first = world.tick()
+    print(_tick_line(1, first, world))
     assert world.refused_tickets() == ["OMN-1"]
     checks_before = len(world.checks.calls)
     for _ in range(5):  # well past park_hours of 24 at 20 minutes a tick
         world.clock.t += 6 * 3600
         again = world.tick()
+        print(_tick_line(2, again, world))
         assert again.dispatched == ()
         assert [(s.ticket, s.reason) for s in again.skipped] == [
             ("OMN-1", "refusal-memory:held-by-live-lane")
@@ -233,6 +235,16 @@ def test_refusal_memory_held_ticket_is_skipped_by_every_later_tick(
     assert len(world.checks.calls) == checks_before, "no check started"
     briefs = sorted(Path(_request(tmp_path).brief_dir).glob("*.md"))
     assert len(briefs) == 1, "the one brief of the first tick, none built since"
+
+
+def _tick_line(n: int, result: ModelLabFillTickResult, world: World) -> str:
+    """One readable line per tick, for the lab readback of the held ticket (AC6)."""
+    return (
+        f"TICK {n}: dispatched={[d.ticket for d in result.dispatched]} "
+        f"skipped={[(s.ticket, s.reason, s.detail) for s in result.skipped]} "
+        f"waiting={[(w.ticket, w.kind, w.awaits) for w in result.waiting]} "
+        f"runner_calls_for_held_ticket={world.refused_tickets().count('OMN-1')}"
+    )
 
 
 # AC3
