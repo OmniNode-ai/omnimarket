@@ -253,12 +253,11 @@ class EvalResultsProjectionWriter(BaseProjectionRunner):
         return True
 
     def _default_tenant(self, data: dict[str, Any]) -> str:
-        """The envelope's tenant, else the lane's configured one, else the house tenant, as a uuid."""
-        tenant = (
-            data.get(INJECTED_TENANT_ID_KEY)
-            or house_tenant_write_stamp(table=_TENANT_TABLE)["tenant_id"]
-        )
-        return str(UUID(str(tenant)))
+        """The envelope's tenant when it is a uuid, else the lane's configured one, as a uuid (a tick carries a slug)."""
+        stamp = data.get(INJECTED_TENANT_ID_KEY)
+        if not _tenant_stamp_is_usable(stamp) or not stamp:
+            stamp = house_tenant_write_stamp(table=_TENANT_TABLE)["tenant_id"]
+        return str(UUID(str(stamp)))
 
     async def _dead_letter_invalid_tenant(
         self, topic: str, data: dict[str, Any], meta: MessageMeta

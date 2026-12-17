@@ -28,7 +28,7 @@ src/omnimarket/handlers/delegation_first_choice.py 1
 src/omnimarket/handlers/delegation_model_scope.py 4
 src/omnimarket/handlers/delegation_output_budget.py 2
 src/omnimarket/handlers/delegation_readiness_overlay.py 3
-src/omnimarket/handlers/delegation_readiness_probe.py 2
+src/omnimarket/handlers/delegation_readiness_probe.py 1
 src/omnimarket/handlers/delegation_routing_order_reader.py 3
 src/omnimarket/handlers/delegation_sampling_reader.py 2
 src/omnimarket/handlers/delegation_scenario_settings.py 5

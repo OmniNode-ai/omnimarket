@@ -416,6 +416,55 @@ class SpoolOutbox:
         )
         return destination
 
+    def quarantined_count_for(self, reason_code: str) -> int:
+        """How many quarantined records carry this ``reason_code``."""
+        if not self.quarantine_dir.is_dir():
+            return 0
+        return sum(
+            1
+            for reason_path in self.quarantine_dir.glob("*.reason.json")
+            if self._reason_code_of(reason_path) == reason_code
+            and (self.quarantine_dir / reason_path.name.replace(".reason", "")).exists()
+        )
+
+    @staticmethod
+    def _reason_code_of(reason_path: Path) -> str | None:
+        try:
+            raw = json.loads(reason_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        code = raw.get("reason_code") if isinstance(raw, dict) else None
+        return code if isinstance(code, str) else None
+
+    def requeue_quarantined(self, reason_code: str, *, fits_within_bytes: int) -> int:
+        """Move quarantined records of one class back to pending; return how many.
+
+        A size refusal is a verdict about the producer's limit at the time, not
+        about the record (OMN-27212): when the limit is raised the record is
+        owed again. A record is requeued only when its file size, which is at
+        least its payload size, is within ``fits_within_bytes``, so a limit that
+        is still too small leaves it quarantined rather than cycling it. The
+        move is an atomic ``os.replace`` and the reason file is removed after
+        it, so a crash leaves an inert orphan reason, never a lost record.
+        """
+        if not self.quarantine_dir.is_dir():
+            return 0
+        requeued = 0
+        for reason_path in sorted(self.quarantine_dir.glob("*.reason.json")):
+            if self._reason_code_of(reason_path) != reason_code:
+                continue
+            record_path = self.quarantine_dir / reason_path.name.replace(".reason", "")
+            try:
+                if record_path.stat().st_size > fits_within_bytes:
+                    continue
+                os.replace(record_path, self._spool_dir / record_path.name)
+            except FileNotFoundError:
+                continue
+            with contextlib.suppress(FileNotFoundError):
+                reason_path.unlink()
+            requeued += 1
+        return requeued
+
     def quarantined_count(self) -> int:
         """How many records are currently quarantined. Zero when none ever were."""
         if not self.quarantine_dir.is_dir():
