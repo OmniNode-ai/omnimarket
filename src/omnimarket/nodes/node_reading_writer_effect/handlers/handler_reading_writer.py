@@ -45,6 +45,7 @@ from omnimarket.nodes.node_reading_compute.handlers.handler_reading_compute impo
     reason_token,
     stamp_text,
 )
+from omnimarket.nodes.node_reading_writer_effect.handlers import escalation_addressee
 from omnimarket.nodes.node_reading_writer_effect.overlay import ModelReadingOverlay
 from omnimarket.nodes.node_reading_writer_effect.protocols import (
     ModelLandingRead,
@@ -74,8 +75,6 @@ _DEFERRED = "deferred-final-read"
 _REPLAY_CHECK_FAILED = "append-failed:replay-check-"
 #: How far back the reading rows are read that the owner escalation counts.
 _ESCALATION_WINDOW_HOURS = 24
-#: How far back a MSG with the same piece-and-reason key is looked for before another is appended.
-_ESCALATION_LOOKBACK_DAYS = 30
 #: The row type and source cell of every reading row; other handlers of this node import them.
 ROW_TYPE = _ROW_TYPE
 ROW_SOURCE_CELL = _ROW_SOURCE_CELL
@@ -355,6 +354,7 @@ class HandlerReadingWriter:
             if kept is None or row.stamp > kept[0]:
                 by_piece[piece][window] = (row.stamp, row.cells)
         refused = ""
+        gate: str | None = None
         for piece in sorted(by_piece, key=lambda text: (len(text), text)):
             last = sorted(by_piece[piece].values(), key=lambda item: item[0])[-runs:]
             reasons = {cells.get("reason", "") for _, cells in last}
@@ -370,16 +370,15 @@ class HandlerReadingWriter:
             ):
                 continue
             key = f"piece-{piece}-{reason_token(reason)}"
-            known = self._source.read(
-                ModelLedgerQuery(
-                    since=now - timedelta(days=_ESCALATION_LOOKBACK_DAYS),
-                    until=now + timedelta(seconds=1),
-                    row_type="MSG",
-                    term=f"key={key}",
-                )
-            )
-            if known.error is not None or known.rows:
+            to = settings["to"]
+            if escalation_addressee.key_already_sent(self._source.read, key, to, now):
                 continue
+            if gate is None:
+                gate = escalation_addressee.addressee_refusal(
+                    self._source.read, to, now
+                )
+            if gate:
+                return gate
             number = int(piece) if piece.isdigit() else None
             name = (
                 self._overlay.spec(number).name
@@ -389,7 +388,7 @@ class HandlerReadingWriter:
             verdict = last[-1][1].get("verdict", "")
             msg = (
                 f"{stamp_text(now)} | MSG | from={publish.lane} | "
-                f"id={stamp_text(now)}-{publish.lane} | to={settings['to']} | "
+                f"id={stamp_text(now)}-{publish.lane} | to={to} | "
                 f"ticket={settings['ticket']} | piece={piece} | key={key} | "
                 + _clean(
                     f"piece {piece} ({name}) read {verdict} on the one reason {reason} "

@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Any
 
@@ -15,6 +16,11 @@ class InvalidWindowError(ValueError):
 
 
 _WINDOW_UNIT_SECONDS = {"h": 3600, "d": 86400}
+
+# The undated-row count scans every row of the exposure, and it is advisory: the
+# page was read before it runs. A count that outlives this budget is left out of
+# the page instead of holding the dashboard read past its 2 s goal (OMN-27729).
+UNDATED_COUNT_BUDGET_SECONDS = 0.5
 
 
 def parse_window_seconds(window: str) -> int:
@@ -64,15 +70,21 @@ async def window_page(
 ) -> dict[str, Any] | None:
     """:func:`window_body` with the rows the source left out as no instant.
 
-    A source that cannot count them, or whose count fails after the page was
-    read, leaves ``undated_rows`` absent and says so in the log.
+    A source that cannot count them, whose count fails after the page was
+    read, or whose count outlives :data:`UNDATED_COUNT_BUDGET_SECONDS`, leaves ``undated_rows`` absent and says so in the log.
     """
     window_seconds = parse_window_seconds(window) if window is not None else None
     counter = getattr(source, "undated_window_rows", None)
     undated = None
     if counter is not None:
         try:
-            undated = await counter(cfg, tenant_id=tenant_id)
+            undated = await asyncio.wait_for(
+                counter(cfg, tenant_id=tenant_id),
+                timeout=UNDATED_COUNT_BUDGET_SECONDS,
+            )
         except Exception as exc:  # the page was read; its count is advisory
-            log.warning("window undated-row count unavailable: %r", exc)
+            log.warning(
+                "window undated-row count unavailable: %r",
+                exc if str(exc) else type(exc).__name__,
+            )
     return window_body(window, window_seconds, len(rows), undated)

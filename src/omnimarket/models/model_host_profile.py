@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: MIT
 """One declaration of a lab host, and everything derived from or measured against it."""
 
+from datetime import datetime
 from enum import StrEnum
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -131,6 +132,10 @@ class ModelHostProfile(_Frozen):
     )
     clones: tuple[ModelProfileClone, ...]
     overlay_clone: ModelProfileOverlayClone | None = None
+    plugin_hooks_path: str | None = Field(
+        default=None,
+        description="the plugin tree's hooks/hooks.json; its mtime is when a session's hook set went stale",
+    )
     prepush: ModelProfilePrepush | None = None
     liveness: ModelProfileLiveness | None = None
 
@@ -198,7 +203,15 @@ class EnumDriftKind(StrEnum):
     OVERLAY_CLONE_DIRTY = "overlay_clone_dirty"
     OVERLAY_CLONE_UNMEASURED = "overlay_clone_unmeasured"
     UNDECLARED_UNIT = "undeclared_unit"
+    SESSION_HOOKS_STALE = "session_hooks_stale"
     STALE_WATCHER_STATE = "stale_watcher_state"
+
+
+class ModelClaudeSession(_Frozen):
+    """One running ``claude`` session: its pid and the time it started."""
+
+    pid: int
+    started_at: datetime
 
 
 class ModelHostMeasurement(_Frozen):
@@ -236,6 +249,13 @@ class ModelHostMeasurement(_Frozen):
     overlay_clone_dirty: bool = Field(
         default=False, description="a tracked file of the overlay clone is edited"
     )
+    claude_sessions: tuple[ModelClaudeSession, ...] = Field(
+        default=(), description="running claude sessions (pid, start time)"
+    )
+    plugin_hooks_changed_at: datetime | None = Field(
+        default=None,
+        description="mtime of the plugin tree's hooks/hooks.json; None when not read",
+    )
 
 
 class ModelDriftFinding(_Frozen):
@@ -249,6 +269,9 @@ class ModelHostStateRequest(_Frozen):
 
 class ModelHostDriftCheckRequest(_Frozen):
     profile: ModelHostProfile
+    now: datetime | None = Field(
+        default=None, description="the check's clock; None reads the wall clock"
+    )
 
 
 class ModelHostDriftCheckResult(_Frozen):
