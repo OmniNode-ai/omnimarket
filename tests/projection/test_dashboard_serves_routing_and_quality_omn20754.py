@@ -123,14 +123,18 @@ def test_run_locally_and_tier_mix_have_their_served_fields(client: TestClient) -
             "tier_routed": True,
             "pct_of_tier_routed": 1.0,
             # OMN-21015 AC2: each tier also lists its models. This run's row carries
-            # no cost, so the cost is null and counted as unmeasured, never 0.
+            # no cost on the local route, which the routing registry declares
+            # free_local: since OMN-27474 (operator rulings 2026-12-17, "yes local
+            # models also $0") it is a measured $0, not an unmeasured cost. A run
+            # with no cost on a metered route stays null and counted
+            # (test_free_runs_three_counts_agree_omn27474).
             "models": [
                 {
                     "model_name": "qwen-local",
                     "count": 1,
                     "pct_of_tier_routed": 1.0,
-                    "cost_usd": None,
-                    "unmeasured_cost_count": 1,
+                    "cost_usd": 0.0,
+                    "unmeasured_cost_count": 0,
                     # OMN-24615 AC6: the backends it was reached through; none here.
                     "backends": [],
                 }

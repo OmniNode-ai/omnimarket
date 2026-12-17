@@ -129,10 +129,15 @@ def test_f2_model_shares_sum_to_the_tier_share_on_its_denominator(
     assert [m["pct_of_tier_routed"] for m in unrouted["models"]] == [0]
 
 
-def test_f3_unrecorded_cost_is_null_with_its_count(client: TestClient) -> None:
+def test_f3_unrecorded_cost_on_the_local_route_is_a_measured_zero(
+    client: TestClient,
+) -> None:
+    """The local route is free_local in the routing registry, so since OMN-27474 (operator rulings 2026-12-17,
+    "yes local models also $0") a run there with no recorded cost is a measured $0, not an unmeasured cost. A run
+    with no cost on a metered route stays null and counted: test_free_runs_three_counts_agree_omn27474."""
     local = {m["model_name"]: m for m in _tiers(client)["local"]["models"]}
-    assert local["qwen-b"]["cost_usd"] is None
-    assert local["qwen-b"]["unmeasured_cost_count"] == 1
+    assert local["qwen-b"]["cost_usd"] == 0.0
+    assert local["qwen-b"]["unmeasured_cost_count"] == 0
 
 
 def test_f4_a_measured_cost_is_summed_and_a_measured_zero_is_zero(
