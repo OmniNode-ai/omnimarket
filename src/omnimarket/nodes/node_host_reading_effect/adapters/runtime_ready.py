@@ -33,7 +33,11 @@ class HttpRuntimeReadySource:
         if not url.startswith(("http://", "https://")):
             raise OSError(f"{self._url_env} is not an http address")
         try:
-            with urllib.request.urlopen(url, timeout=self._timeout) as response:
+            with (
+                urllib.request.urlopen(  # no-contract-check: adapter boundary; the one /ready GET behind the injected RuntimeReadySource protocol
+                    url, timeout=self._timeout
+                ) as response
+            ):
                 return str(response.read().decode("utf-8"))
         except urllib.error.HTTPError as exc:
             return str(exc.read().decode("utf-8", errors="replace"))
