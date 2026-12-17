@@ -16,7 +16,15 @@ requirements:
     statement: 'AC3: the page marks the sender unverified until the sender proof is deployed -- falsifier: a message with a claimed sender shows as verified'
   - id: AC4
     statement: 'AC4: a dropped or unreadable message is counted and shown -- falsifier: a message the model refuses disappears with no count'
+- id: req-omn26677-agent-message-ownership
+  statement: The ownership manifest declares the owner of each relation the two agent message migrations create or grant, once.
+  acceptance:
+  - id: AC2667703
+    statement: 'AC2667703: scripts/application-relation-ownership.yaml declares agent_messages, agent_message_board and agent_messages_projection_cursor_seq once each under the migration runner, so omnibase_infra can vendor the two agent message migrations -- falsifier: uv run pytest -q tests/test_omn26677_agent_messages_ownership_declared.py fails on omnimarket dev, where none is declared'
 evidence_requirements:
+- kind: tests
+  description: The ownership declaration test passes at the pushed head.
+  command: uv run pytest -q --no-cov tests/test_omn26677_agent_messages_ownership_declared.py
 - kind: tests
   description: The projection node's focused tests and the page section's tests, each failing before the node and the section existed.
   command: uv run pytest tests/unit/nodes/node_projection_agent_message -q --no-cov -n 0 -p no:randomly
@@ -25,6 +33,15 @@ emergency_bypass:
   justification: ''
   follow_up_ticket_id: ''
 dod_evidence:
+- id: dod-omn26677-agent-message-ownership
+  description: The manifest declares agent_messages, agent_message_board and agent_messages_projection_cursor_seq exactly once each under the migration runner; fails on dev, where none is declared.
+  source: manual
+  binds_ac:
+  - AC2667703
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest -q tests/test_omn26677_agent_messages_ownership_declared.py
+    cwd: .
 - id: dod-omn26677-one-row-per-record
   description: A readable message is one row with every field; the same offset twice is one row; the same offset on two partitions is two rows; the insert keeps the first row for a partition and offset in SQL.
   source: manual

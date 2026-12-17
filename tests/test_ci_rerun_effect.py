@@ -4,12 +4,16 @@
 
 from __future__ import annotations
 
+import asyncio
 from unittest.mock import AsyncMock, patch
 from uuid import UUID
 
 import pytest
 from pydantic import SecretStr, ValidationError
 
+from omnimarket.github_landing.model_github_http_exchange import (
+    ModelGithubHttpResponse,
+)
 from omnimarket.nodes.node_ci_rerun_effect.handlers.handler_ci_rerun import (
     HandlerCiRerunEffect,
 )
@@ -230,3 +234,141 @@ def test_contract_declares_output_topic() -> None:
 
     contract_text = (Path(node_pkg.__file__).parent / "contract.yaml").read_text()
     assert "onex.evt.omnimarket.pr-ci-rerun-triggered.v1" in contract_text
+
+
+# ---------------------------------------------------------------------------
+# OMN-27739 — whole-run re-run mode for a ghost job (run completed, a job still
+# reads in_progress). Facts recorded from omnimarket#8041, 2026-12-17.
+# ---------------------------------------------------------------------------
+
+_GHOST_RUN_ID = "49938409999"
+_GHOST_JOB_ID = 153919783604
+
+
+class _FakeTransport:
+    """Answers the three run calls from recorded bodies; keeps every request."""
+
+    def __init__(
+        self,
+        run: dict[str, object],
+        jobs: list[dict[str, object]],
+        sent: list[tuple[str, str]],
+    ) -> None:
+        self._run = run
+        self._jobs = jobs
+        self._sent = sent
+
+    def send_sync(self, request: object) -> ModelGithubHttpResponse:
+        method = request.method
+        path = str(request.path)
+        self._sent.append((method, path))
+        if method == "POST" and path.endswith("/rerun"):
+            return ModelGithubHttpResponse(status=201, headers={}, body={})
+        if method == "GET" and "/jobs" in path:
+            return ModelGithubHttpResponse(
+                status=200, headers={}, body={"jobs": self._jobs}
+            )
+        return ModelGithubHttpResponse(status=200, headers={}, body=self._run)
+
+
+def _rerun_run_cmd() -> ModelCiRerunCommand:
+    return ModelCiRerunCommand(
+        pr_number=8041,
+        repo="OmniNode-ai/omnimarket",
+        run_id_github=_GHOST_RUN_ID,
+        correlation_id=_CORR_ID,
+        run_id=_RUN_ID,
+        total_prs=1,
+        retrigger_mode="rerun_run",
+    )
+
+
+def _run_whole_run_mode(
+    monkeypatch: pytest.MonkeyPatch,
+    run: dict[str, object],
+    jobs: list[dict[str, object]],
+) -> tuple[ModelCiRerunTriggeredEvent, list[tuple[str, str]]]:
+    sent: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        "omnimarket.nodes.node_ci_rerun_effect.handlers.handler_ci_rerun.UrllibGithubLandingTransport",
+        lambda _token: _FakeTransport(run, jobs, sent),
+    )
+    evt = asyncio.run(HandlerCiRerunEffect().handle(_rerun_run_cmd()))
+    return evt, sent
+
+
+def test_ghost_job_run_is_rerun_whole(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Run completed/success with job 153919783604 in_progress: POST the run rerun."""
+    evt, sent = _run_whole_run_mode(
+        monkeypatch,
+        {"status": "completed", "conclusion": "success"},
+        [
+            {
+                "id": _GHOST_JOB_ID,
+                "name": "repo-evidence / verify",
+                "status": "in_progress",
+                "conclusion": "success",
+            }
+        ],
+    )
+
+    assert evt.rerun_triggered is True
+    assert evt.error is None
+    assert (
+        "POST",
+        f"/repos/OmniNode-ai/omnimarket/actions/runs/{_GHOST_RUN_ID}/rerun",
+    ) in sent
+
+
+def test_failed_run_is_rerun_whole(monkeypatch: pytest.MonkeyPatch) -> None:
+    evt, sent = _run_whole_run_mode(
+        monkeypatch,
+        {"status": "completed", "conclusion": "failure"},
+        [{"id": 1, "name": "a", "status": "completed", "conclusion": "failure"}],
+    )
+
+    assert evt.rerun_triggered is True
+    assert any(m == "POST" and p.endswith("/rerun") for m, p in sent)
+
+
+def test_whole_run_mode_refuses_a_run_still_in_progress(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    evt, sent = _run_whole_run_mode(
+        monkeypatch,
+        {"status": "in_progress", "conclusion": None},
+        [{"id": 1, "name": "a", "status": "in_progress", "conclusion": None}],
+    )
+
+    assert evt.rerun_triggered is False
+    assert evt.error is not None
+    assert "not completed" in evt.error
+    assert not any(m == "POST" for m, _ in sent)
+
+
+def test_whole_run_mode_refuses_a_clean_completed_run(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    evt, sent = _run_whole_run_mode(
+        monkeypatch,
+        {"status": "completed", "conclusion": "success"},
+        [{"id": 1, "name": "a", "status": "completed", "conclusion": "success"}],
+    )
+
+    assert evt.rerun_triggered is False
+    assert evt.error is not None
+    assert "neither failed nor holds a ghost" in evt.error
+    assert not any(m == "POST" for m, _ in sent)
+
+
+def test_rerun_run_mode_requires_run_id_github() -> None:
+    with pytest.raises(ValidationError, match="rerun_run requires run_id_github"):
+        ModelCiRerunCommand(
+            pr_number=8041,
+            repo="OmniNode-ai/omnimarket",
+            run_id_github="",
+            correlation_id=_CORR_ID,
+            run_id=_RUN_ID,
+            total_prs=1,
+            retrigger_mode="rerun_run",
+        )
