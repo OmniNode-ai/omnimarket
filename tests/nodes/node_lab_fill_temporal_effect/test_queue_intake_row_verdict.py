@@ -4,6 +4,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 import pytest
 
 from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.queue_intake import (
@@ -34,8 +36,8 @@ def _tree(repo: str, base: str) -> frozenset[str]:
     return TREE
 
 
-def _kw(**over: object) -> dict[str, object]:
-    kw: dict[str, object] = {
+def _kw(**over: Any) -> dict[str, Any]:
+    kw: dict[str, Any] = {
         "live_criteria": CRITERIA,
         "base_tree": _tree,
         "public_repos": frozenset({"pubrepo"}),
@@ -47,9 +49,9 @@ def _kw(**over: object) -> dict[str, object]:
 
 
 def _verdict(
-    brief: str, ticket: str = "OMN-1", repo: str = "pkg", **over: object
+    brief: str, ticket: str = "OMN-1", repo: str = "pkg", **over: Any
 ) -> tuple[str, ...]:
-    return row_verdict(ticket, repo, "-", brief, **_kw(**over))  # type: ignore[arg-type]
+    return row_verdict(ticket, repo, "-", brief, **_kw(**over))
 
 
 def _has(result: tuple[str, ...], code: str) -> bool:
@@ -110,7 +112,7 @@ def test_fill_line_site_parked_key_ignores_line_name() -> None:
     kw = _kw(parked={key: HOUR_AGO})
     for name in ("q-a", "q-b"):
         rows = [[name, "OMN-1", "pkg", "-", "-", "brief", "sonnet"]]
-        result = batch_verdicts(rows, **kw)  # type: ignore[arg-type]
+        result = batch_verdicts(rows, **kw)
         assert result[0][1][0].startswith("PARKED ")
 
 
@@ -120,7 +122,7 @@ def test_fill_line_site_door_public_repo_lab_names() -> None:
         f"fix-site: pubrepo@dev:src/pkg/{LAB_NODE}/mod.py\n"
         f"ticket-criteria: OMN-1\n> {quote}"
     )
-    kw = {
+    kw: dict[str, Any] = {
         "repo": "pubrepo",
         "base_tree": lambda _r, _b: frozenset({f"src/pkg/{LAB_NODE}/mod.py"}),
         "live_criteria": frozenset({quote}),
@@ -167,7 +169,7 @@ def test_fill_line_site_door_batch_returns_one_pair_per_row() -> None:
         ["q-4", "OMN-1", "pkg", "-", "-", good, "sonnet"],
         [],
     ]
-    result = batch_verdicts(rows, **_kw())  # type: ignore[arg-type]
+    result = batch_verdicts(rows, **_kw())
     assert len(result) == len(rows) == 8
     names = [name for name, _ in result]
     assert names == ["q-1", "q-2", "", "# comment", "q-1", "q-3", "q-4", ""]
