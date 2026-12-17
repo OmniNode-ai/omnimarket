@@ -53,6 +53,13 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/unit/nodes/node_pr_landing_strict_plan_compute/test_landing_strict_plan.py -q -p no:randomly --no-cov -n 0 -k merge_queue"
+  - id: "dod-omn20497-strict-plan-on-demand-trigger"
+    description: "The strict plan compute node's contract declares the command that runs it, and the repository's trigger declaration check finds no finding for it, so the node whose merge-queue behaviour AC5 proves is runnable."
+    source: "manual"
+    binds_ac: ["AC5"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/contracts/test_landing_strict_plan_declares_on_demand_trigger_omn20497.py -q -p no:randomly --no-cov -n 0"
   - id: "dod-omn20497-integration-proof"
     description: "On a lab host, at the pushed sha, the landing strict plan node tests run through the lab work unit. It binds no acceptance criterion."
     source: "manual"
