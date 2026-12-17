@@ -91,7 +91,16 @@ def plain_failure(
         return said
     if kind == "key":
         fix = (
-            f"If it needs one, add it{'' if app else ' with --key'}"
+            # OMN-27629: a Local Provider takes no key (there is no --key), so a
+            # server that wants one is added as OpenAI-compatible instead.
+            (
+                "A Local Provider takes no key: add a server that needs one as "
+                + (
+                    "OpenAI-compatible"
+                    if app
+                    else "onex models add openai_compatible --url <address>"
+                )
+            )
             if local
             else "Check the key and add it again"
         )
