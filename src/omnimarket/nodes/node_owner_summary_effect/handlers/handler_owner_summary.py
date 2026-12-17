@@ -33,6 +33,11 @@ from omnimarket.handlers.ledger_rows_via_node import (
     read_ledger_rows_via_node,
     window_hours_covering,
 )
+from omnimarket.handlers.standup_p0 import (
+    blocker_findings,
+    item_findings,
+    unconfigured,
+)
 from omnimarket.nodes.node_owner_summary_effect.models.model_clone_commit import (
     ModelCloneCommit,
 )
@@ -236,6 +241,35 @@ def _closes(terminal: dict[str, str], when: datetime, claim: dict[str, str]) -> 
     return opened is not None and when > opened
 
 
+P0_HEAD = re.compile(r"^\W*P0\b")
+# The owner summary is longer than a standup, so its "Seen, not blocking" sentences may be longer too.
+SEEN_MAX_WORDS_SUMMARY = 80
+
+
+def read_live_p0() -> dict[str, Any]:
+    """The P0 list with each item's live state, through the standup milestone node (the one reader of the setting and its checks)."""
+    from omnimarket.handlers.process_environment import process_environment
+    from omnimarket.nodes.node_standup_milestone_effect.container.container_standup_milestone_effect import (
+        create_handler_standup_milestone,
+    )
+    from omnimarket.nodes.node_standup_milestone_effect.models import (
+        ModelStandupMilestoneRequest,
+    )
+    from omnimarket.nodes.node_standup_milestone_effect.runtime_standup_milestone import (
+        ENV_KEYS,
+    )
+
+    given = process_environment()
+    env = {k: given[k] for k in ENV_KEYS if k in given}
+    try:
+        result = create_handler_standup_milestone().handle(
+            ModelStandupMilestoneRequest(env=env)
+        )
+    except Exception as exc:
+        return unconfigured(f"the milestone node did not answer: {type(exc).__name__}")
+    return dict(result.p0)
+
+
 class HandlerOwnerSummary:
     """Run one owner-summary command.
 
@@ -244,11 +278,14 @@ class HandlerOwnerSummary:
     """
 
     def __init__(
-        self, ledger_rows: Callable[[int], tuple[str, ...]] | None = None
+        self,
+        ledger_rows: Callable[[int], tuple[str, ...]] | None = None,
+        p0_reader: Callable[[], dict[str, Any]] | None = None,
     ) -> None:
         self._ledger_rows_source = ledger_rows or (
             lambda hours: read_ledger_rows_via_node(LEDGER_READER, hours)
         )
+        self._p0_reader = p0_reader or read_live_p0
 
     def handle(self, request: ModelOwnerSummaryRequest) -> ModelOwnerSummaryResult:
         if request.command == "facts":
@@ -668,6 +705,7 @@ class HandlerOwnerSummary:
             friction_reason=friction_reason,
             friction_top_dropped=friction_top,
             errors=tuple(errors),
+            p0=self._p0_reader() if request.with_p0 else {},
         )
         facts = facts.model_copy(
             update={
@@ -1000,7 +1038,40 @@ class HandlerOwnerSummary:
             problems.append(
                 f'"{claim}" asserts what no fact row says; drop it or cite the row'
             )
+        problems.extend(HandlerOwnerSummary.p0_problems(text, facts))
         return problems
+
+    @staticmethod
+    def p0_problems(text: str, facts: ModelOwnerSummaryFacts) -> list[str]:
+        """The P0 list the people decided leads the summary, each item with its live state, and no other blocker is named.
+
+        RULING 2026-12-17T15:49:29Z. A facts file written before the list existed (``p0`` empty) is judged by the older rules.
+        """
+        p0 = facts.p0
+        if not p0:
+            return []
+        if not p0.get("configured"):
+            return [
+                f"the P0 list is missing ({p0.get('problem', 'no reason given')}); people decide what is P0, "
+                "so declare p0_items in the standup_milestone setting before any summary names a blocker"
+            ]
+        lines = text.splitlines()
+        first = next((n for n, line in enumerate(lines) if line.strip()), None)
+        if first is None or not P0_HEAD.match(lines[first]):
+            return [
+                "the draft must open with the P0 section: a first line starting 'P0 (decided by people):' that names each P0 item "
+                "with its live state, before the headline"
+            ]
+        end = first
+        while end < len(lines) and lines[end].strip():
+            end += 1
+        found = item_findings("\n".join(lines[first:end]), p0) + blocker_findings(
+            "\n".join(lines[end:]),
+            p0,
+            every_sentence=False,
+            seen_max_words=SEEN_MAX_WORDS_SUMMARY,
+        )
+        return [f"{rule}: {message}" for rule, message in found]
 
     @staticmethod
     def triage_findings(

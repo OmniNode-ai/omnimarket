@@ -63,7 +63,14 @@ def http(cid: str, url: str, **more: Any) -> dict[str, Any]:
     }
 
 
-def overlay(tmp_path: Path, name: str, steps: list[str], extra: str = "") -> Path:
+P0_ITEMS = (
+    "p0_items:\n"
+    '- {"id": "prod", "name": "Delegation works in production", "keywords": ["production"], '
+    '"not_built": "no check reads production yet"}\n'
+)
+
+
+def overlay(tmp_path: Path, name: str, steps: list[str], extra: str = P0_ITEMS) -> Path:
     path = tmp_path / f"{name}.yaml"
     path.write_text(
         f"overlay_version: 1\nname: {name}\nmilestone_key: {name.lower().replace(' ', '-')}\n"
@@ -108,7 +115,9 @@ def test_milestone_setting_missing_is_loud(tmp_path: Path) -> None:
     assert result.errors[0].startswith(
         "MILESTONE SETTING MISSING: no standup_milestone overlay found"
     )
-    assert result.lines[0].startswith("current milestone: SETTING MISSING")
+    assert any(
+        line.startswith("current milestone: SETTING MISSING") for line in result.lines
+    )
     assert result.milestone_work["read"] is False
 
 
@@ -689,6 +698,7 @@ def test_the_cli_reads_one_request_and_prints_one_result(
     result = json.loads(capsys.readouterr().out)
     assert result["current_milestone"]["overall"] == "works"
     assert set(result) == {
+        "p0",
         "current_milestone",
         "milestone_work",
         "blockers",
@@ -765,3 +775,150 @@ def test_a_setting_is_only_found_through_the_named_roots(tmp_path: Path) -> None
         "ONEX_SKILL_OVERLAY_ROOTS and ONEX_STANDUP_MILESTONE_OVERLAY are unset"
         in str(result.current_milestone["problem"])
     )
+
+
+# --- the P0 list the people decided (OMN-27788, RULING 2026-12-17T15:49:29Z) -----------------------------------
+
+
+P0_TWO = (
+    "p0_items:\n"
+    '- {"id": "dev", "name": "Delegation works on dev", "keywords": ["on dev"], "when": "today", "check_ids": ["health"]}\n'
+    '- {"id": "prod", "name": "Delegation works in production", "keywords": ["production"], "when": "tomorrow, if dev testing passes", '
+    '"not_built": "no check reads production yet"}\n'
+    "fast_follow:\n"
+    '- {"id": "key-leak", "name": "Key-leak testing", "keywords": ["key-leak"]}\n'
+)
+
+
+def p0_read(
+    tmp_path: Path, extra: str, status: int = 200
+) -> ModelStandupMilestoneResult:
+    path = overlay(
+        tmp_path,
+        "P0 test",
+        [step("up", "Up", http("health", "https://a.test/health"))],
+        extra,
+    )
+    return read(path, fetch=fetcher({"https://a.test/health": (status, "", "")}))
+
+
+def test_p0_items_carry_the_live_state_of_the_checks_they_name(tmp_path: Path) -> None:
+    result = p0_read(tmp_path, P0_TWO)
+    p0 = cast(dict[str, Any], result.p0)
+    assert p0["configured"] is True
+    states = {i["id"]: i["state"] for i in p0["items"]}
+    assert states == {"dev": "works", "prod": "not_built"}
+    prod = next(i for i in p0["items"] if i["id"] == "prod")
+    assert prod["reason"] == "no check reads production yet"
+    assert [f["id"] for f in p0["fast_follow"]] == ["key-leak"]
+    assert not result.errors
+
+
+def test_a_failing_check_makes_its_p0_item_fail_with_the_checks_own_reason(
+    tmp_path: Path,
+) -> None:
+    result = p0_read(tmp_path, P0_TWO, status=503)
+    dev = next(i for i in result.p0["items"] if i["id"] == "dev")  # type: ignore[attr-defined]
+    assert dev["state"] == "fails"
+    assert "answered 503" in dev["reason"]
+
+
+def test_the_report_facts_lead_with_the_p0_list_before_the_milestone(
+    tmp_path: Path,
+) -> None:
+    lines = p0_read(tmp_path, P0_TWO).lines
+    assert lines[0].startswith("P0 (decided by people;")
+    assert any(
+        "prod Delegation works in production (tomorrow, if dev testing passes): NOT_BUILT"
+        in x
+        for x in lines
+    )
+    assert any("fast follow, not a blocker: Key-leak testing" in x for x in lines)
+    assert next(i for i, x in enumerate(lines) if x.startswith("current milestone")) > 2
+
+
+def test_a_missing_p0_list_is_loud_never_an_empty_list_that_passes(
+    tmp_path: Path,
+) -> None:
+    result = p0_read(tmp_path, "")
+    assert result.p0["configured"] is False
+    assert any(
+        e.startswith(
+            "P0 LIST UNREAD: the standup_milestone overlay declares no p0_items"
+        )
+        for e in result.errors
+    )
+    assert result.lines[0].startswith("P0 list: SETTING MISSING")
+
+
+def test_a_p0_item_naming_an_undeclared_check_is_an_error(tmp_path: Path) -> None:
+    extra = (
+        "p0_items:\n"
+        '- {"id": "dev", "name": "Delegation works on dev", "keywords": ["on dev"], "check_ids": ["nope"]}\n'
+    )
+    result = p0_read(tmp_path, extra)
+    assert result.p0["items"][0]["state"] == "error"  # type: ignore[index]
+    assert any(
+        "names checks the milestone does not declare: nope" in e for e in result.errors
+    )
+
+
+def test_an_item_with_no_check_and_no_reason_is_refused(tmp_path: Path) -> None:
+    extra = 'p0_items:\n- {"id": "dev", "name": "Delegation works on dev", "keywords": ["dev"]}\n'
+    result = p0_read(tmp_path, extra)
+    assert result.p0["configured"] is False
+    assert "p0_items" in str(result.p0["problem"])
+
+
+def test_the_settings_store_wins_over_the_overlay_file() -> None:
+    """A store that holds the overlay is the source; the overlay file only bootstraps while the store holds no record."""
+    import asyncio
+
+    class FakeStore:
+        async def read_current(self, overlay_id: str) -> dict[str, Any] | None:
+            await asyncio.sleep(0)
+            assert overlay_id == "standup_milestone"
+            return {
+                "document": {
+                    "p0_items": [
+                        {
+                            "id": "prod",
+                            "name": "Delegation works in production",
+                            "keywords": ["production"],
+                            "not_built": "no check reads production yet",
+                        }
+                    ]
+                }
+            }
+
+    p0 = node.read_p0(None, {}, store=cast(Any, FakeStore()))
+    assert p0["configured"] is True
+    assert [i["id"] for i in p0["items"]] == ["prod"]
+
+
+def test_the_overlay_file_the_settings_command_rewrites_still_loads(
+    tmp_path: Path,
+) -> None:
+    """`onex settings set` rewrites an overlay's local file with a YAML dump (block style, indented); the reader keeps working."""
+    import yaml
+
+    source = overlay(
+        tmp_path,
+        "Rewritten",
+        [step("up", "Up", http("health", "https://a.test/health"))],
+        P0_TWO,
+    )
+    rewritten = tmp_path / "rewritten.yaml"
+    rewritten.write_text(
+        "# set by the settings command\n"
+        + yaml.safe_dump(
+            yaml.safe_load(source.read_text(encoding="utf-8")), sort_keys=False
+        ),
+        encoding="utf-8",
+    )
+    assert "\n  " in rewritten.read_text(
+        encoding="utf-8"
+    )  # indented, as the dump writes it
+    result = read(rewritten, fetch=fetcher({"https://a.test/health": (200, "", "")}))
+    assert result.current_milestone["name"] == "Rewritten"
+    assert [i["id"] for i in result.p0["items"]] == ["dev", "prod"]  # type: ignore[attr-defined]

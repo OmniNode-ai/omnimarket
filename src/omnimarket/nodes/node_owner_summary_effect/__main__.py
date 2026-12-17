@@ -36,6 +36,11 @@ def _parser() -> argparse.ArgumentParser:
             command.add_argument(
                 "--now", default="", help="UTC instant used instead of the clock"
             )
+            command.add_argument(
+                "--with-p0",
+                action="store_true",
+                help="read the people-decided P0 list and each item's live state into the facts",
+            )
         else:
             command.add_argument("--until", required=True)
     check = sub.add_parser("check")
@@ -75,6 +80,7 @@ def main(
         findings=_path(getattr(args, "findings", None)),
         now=getattr(args, "now", ""),
         full_list_link=getattr(args, "full_list_link", ""),
+        with_p0=getattr(args, "with_p0", False),
     )
     result = build_handler_owner_summary(ledger_rows).handle(request)
     if result.facts is not None:

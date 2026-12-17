@@ -135,6 +135,22 @@ settable_settings:
     document_model: "omnimarket.nodes.node_work_ledger_copy_effect.models.model_work_ledger_daily:ModelDailyOverlay"
     first_document: {}
     whole_document: true
+  # OMN-27788 (RULING 2026-12-17T15:49:29Z): what the people decided is P0 and what they said is a fast follow, not a blocker. Every
+  # daily report (the standup skill, the owner summary, the deep-dive runbook) leads with p0_items, shows each item's live state and names
+  # no other blocker. The readers take the list from the store first; the overlay file only bootstraps while the store holds no record. The
+  # milestone's own keys (name, steps, blocking work) stay in the overlay file, so the first set creates a record holding this key alone.
+  - overlay_id: standup_milestone
+    loader_asserted: false
+    key: p0_items
+    path: p0_items
+    document_model: "omnimarket.models.overlay_documents.model_standup_milestone_overlay:ModelStandupMilestoneOverlay"
+    first_document: {}
+  - overlay_id: standup_milestone
+    loader_asserted: false
+    key: fast_follow
+    path: fast_follow
+    document_model: "omnimarket.models.overlay_documents.model_standup_milestone_overlay:ModelStandupMilestoneOverlay"
+    first_document: {}
   # OMN-26962: the umbrella ticket ids whose PRs and lanes carry no evidence of their own. node_umbrella_ticket_compute reads the list
   # from the store (ONEX_UMBRELLA_TICKETS still wins); the overlay file only bootstraps while the store holds no record.
   - overlay_id: node_umbrella_ticket_compute
