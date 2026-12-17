@@ -1044,6 +1044,31 @@ class ModelNotFoundResult(BaseModel):
     detail: str = Field(default="", description="The failure text, for a reader.")
 
 
+class ModelRateLimitedResult(BaseModel):
+    """GitHub refused the read for quota: HTTP 429, or 403 with no calls left (OMN-26674).
+
+    An expected answer, terminalized like any other result so a caller backs off for
+    ``retry_after_seconds`` instead of reading a fault. A plain 403 and a 5xx still raise.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    operation: Literal["rate_limited"] = "rate_limited"
+    outcome: Literal["rate_limited"] = "rate_limited"
+    http_status: int = Field(..., description="The HTTP status GitHub answered.")
+    requested_operation: str = Field(
+        ..., description="The gateway operation the quota refused."
+    )
+    repo: str
+    retry_after_seconds: int | None = Field(
+        default=None, description="GitHub's retry-after header, when it sent one."
+    )
+    remaining: int | None = Field(
+        default=None, description="GitHub's x-ratelimit-remaining header, when sent."
+    )
+    detail: str = Field(default="", description="The failure text, for a reader.")
+
+
 GithubGatewayResult = Annotated[
     ModelPrStatusResult
     | ModelCiChecksResult
@@ -1067,7 +1092,8 @@ GithubGatewayResult = Annotated[
     | ModelCodeScanningAlertsResult
     | ModelPrReviewThreadsResult
     | ModelOpenPrFactsResult
-    | ModelNotFoundResult,
+    | ModelNotFoundResult
+    | ModelRateLimitedResult,
     Field(discriminator="operation"),
 ]
 
@@ -1138,6 +1164,7 @@ __all__: list[str] = [
     "ModelPrReviewThreadsResult",
     "ModelPrStatusResult",
     "ModelPrTextResult",
+    "ModelRateLimitedResult",
     "ModelRelease",
     "ModelReleasesResult",
     "ModelRepoFileResult",

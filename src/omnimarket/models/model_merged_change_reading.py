@@ -173,6 +173,9 @@ class ModelMcrPublished(BaseModel):
     topic: str = Field(min_length=1)
     last_at: datetime
     count: int = Field(ge=1)
+    # The node that published it, when the record names one. A topic several nodes share (the schedule-run topic)
+    # proves a run of a node only through this identity.
+    source: str = ""
 
     _utc = field_validator("last_at")(_aware)
 

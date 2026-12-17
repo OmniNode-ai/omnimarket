@@ -480,3 +480,99 @@ def test_dev_runtime_read_is_unread_on_unexpected_status(monkeypatch):
     )
     with pytest.raises(ValueError, match="unexpected status"):
         runtime.read_dev_runtime(settings, {})
+
+
+def test_boot_with_empty_window_still_selects_oldest_open_backlog_merge(
+    monkeypatch, tmp_path, capsys
+):
+    import json
+
+    from omnimarket.nodes.node_merged_change_runner_read_workflow.models.model_runner_read import (
+        ModelRunnerReadWindow,
+    )
+
+    cfg = runtime_runner_read.contract_config()
+    cfg["backlog_slice"] = 1
+    monkeypatch.setenv(cfg["home_env"], str(tmp_path))
+    monkeypatch.setattr(
+        runtime_runner_read, "declared_lines", lambda *_a: SimpleNamespace(runners=())
+    )
+    monkeypatch.setattr(
+        runtime_runner_read, "derived_selected_lines", lambda *_a, **_k: ()
+    )
+    monkeypatch.setattr(runtime_runner_read, "list_merge_changes", lambda *_a, **_k: ())
+    rows = {
+        "omnibase_infra#12": (
+            "not_running",
+            FIRST_BUILD - timedelta(days=1),
+            "Newer",
+            FIRST_BUILD,
+        ),
+        "omnibase_infra#11": (
+            "not_running",
+            FIRST_BUILD - timedelta(days=2),
+            "Older",
+            FIRST_BUILD,
+        ),
+        "omnibase_infra#13": (
+            "running",
+            FIRST_BUILD - timedelta(days=3),
+            "Running",
+            FIRST_BUILD,
+        ),
+    }
+    monkeypatch.setattr(
+        runtime_runner_read,
+        "read_projection_rows",
+        lambda *_a, **_k: rows,
+        raising=False,
+    )
+    window = ModelRunnerReadWindow(previous_build_at=FIRST_BUILD, as_of=SECOND_READY)
+    runtime_runner_read.cmd_lines(cfg, window)
+    printed = json.loads(capsys.readouterr().out)
+    assert [(line["repo"], line["number"]) for line in printed] == [
+        ("omnibase_infra", 11)
+    ]
+    assert printed[0]["unread_cause"] == "no reader declared for this repository"
+
+
+def test_backlog_slice_is_capped_and_unreadable_projection_selects_nothing(
+    monkeypatch, tmp_path, capsys
+):
+    import json
+
+    from omnimarket.nodes.node_merged_change_runner_read_workflow.models.model_runner_read import (
+        ModelRunnerReadWindow,
+    )
+
+    cfg = runtime_runner_read.contract_config()
+    monkeypatch.setenv(cfg["home_env"], str(tmp_path))
+    monkeypatch.setattr(
+        runtime_runner_read, "declared_lines", lambda *_a: SimpleNamespace(runners=())
+    )
+    monkeypatch.setattr(
+        runtime_runner_read, "derived_selected_lines", lambda *_a, **_k: ()
+    )
+    monkeypatch.setattr(runtime_runner_read, "list_merge_changes", lambda *_a, **_k: ())
+    rows = {
+        f"omnibase_infra#{n}": (
+            "not_running",
+            FIRST_BUILD - timedelta(days=n),
+            f"Merge {n}",
+            FIRST_BUILD,
+        )
+        for n in range(1, 6)
+    }
+    window = ModelRunnerReadWindow(previous_build_at=FIRST_BUILD, as_of=SECOND_READY)
+    cfg["backlog_slice"] = 2
+    monkeypatch.setattr(
+        runtime_runner_read, "read_projection_rows", lambda *_a, **_k: rows
+    )
+    runtime_runner_read.cmd_lines(cfg, window)
+    printed = json.loads(capsys.readouterr().out)
+    assert [line["number"] for line in printed] == [5, 4]
+    monkeypatch.setattr(
+        runtime_runner_read, "read_projection_rows", lambda *_a, **_k: None
+    )
+    runtime_runner_read.cmd_lines(cfg, window)
+    assert json.loads(capsys.readouterr().out) == []

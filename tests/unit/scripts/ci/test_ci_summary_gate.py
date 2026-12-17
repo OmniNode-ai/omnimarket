@@ -1048,7 +1048,7 @@ _CI_YML_STRUCTURALLY_COVERED_KEYS: frozenset[str] = frozenset(
         # would be wrong: it legitimately reports `skipped` on every non-docs
         # PR, which is exactly the state the gates are built to reject.
         "docs-only-marker",
-        # OMN-27617: the TUI Pilot matrix (`TUI Pilot (OMN-27617) (Split N/3)`). Its legs skip only
+        # OMN-27617: the TUI Pilot matrix (`TUI Pilot (OMN-27617) (Split N/9)`). Its legs skip only
         # on a docs-only PR, and the L3 default-deny sweep fails CI Summary on a failed or
         # cancelled leg; naming the legs in a gate tuple changes the bytes the recorded-head replay pins.
         "tui-pilot",
@@ -2071,7 +2071,6 @@ class TestExternalSweepExclusions:
         assert set(shipped) == {
             "AC1 exact revision row on PostgreSQL 16",
             "auto-tag",
-            DELEGATION_HEALTH_CONTEXT,
         }
         assert gate.validate_sweep_exclusions(shipped) == []
         active, expired = gate.active_sweep_exclusions(shipped, now=self.NOW)
@@ -2604,14 +2603,30 @@ def test_ci_summary_restores_every_gate_data_file_from_the_head() -> None:
     for filename in (
         "scripts/ci/ci_summary_external_producers.json",
         "scripts/ci/ci_summary_sweep_non_pr_events.json",
-        "scripts/ci/ci_summary_sweep_exclusions.json",
-        "scripts/ci/ci_summary_external_check_modes.contract.json",
-        "scripts/ci/ci_summary_external_check_modes.json",
         "scripts/ci/ci_summary_rules.json",
     ):
         assert text.count(filename) >= 2, (
             f"{filename} must appear in both the head sparse-checkout "
             "list and the restore cp line"
+        )
+
+
+def test_ci_summary_keeps_registries_from_the_base_sha() -> None:
+    # OMN-27658: a PR head must not declare its own sweep exclusion or check mode,
+    # so these files are never copied from the head checkout.
+    restore_lines = [
+        line
+        for line in CI_WORKFLOW.read_text().splitlines()
+        if line.strip().startswith("run: cp .ci-summary-head/")
+    ]
+    assert len(restore_lines) == 1
+    for filename in (
+        "scripts/ci/ci_summary_sweep_exclusions.json",
+        "scripts/ci/ci_summary_external_check_modes.contract.json",
+        "scripts/ci/ci_summary_external_check_modes.json",
+    ):
+        assert filename not in restore_lines[0], (
+            f"{filename} must stay from the base sha, not the head restore cp line"
         )
 
 
@@ -2741,8 +2756,8 @@ class TestDelegationHealthCheckLeavesRequiredListsOmn25514:
         rows: list[dict[str, object]],
         event: str,
     ) -> tuple[int, str]:
-        # Inside the exclusion window (added 2026-11-17, expires 2026-12-17).
-        observation = datetime(2026, 11, 18, 12, tzinfo=UTC)
+        # After the exclusion expired (2026-12-17) and its entry was deleted.
+        observation = datetime(2026, 12, 18, 12, tzinfo=UTC)
 
         class FixedClock(datetime):
             @classmethod
@@ -2788,16 +2803,13 @@ class TestDelegationHealthCheckLeavesRequiredListsOmn25514:
             if name != DELEGATION_HEALTH_CONTEXT
         ]
 
-    def test_the_context_is_excluded_not_registered(self) -> None:
+    def test_the_context_has_no_list_entry_and_no_exclusion(self) -> None:
+        # The dated exclusion expired 2026-12-17 and is deleted; the context is in
+        # no required list either.
         assert DELEGATION_HEALTH_CONTEXT not in EXPECTED_EXTERNAL_CONTEXTS
         assert DELEGATION_HEALTH_CONTEXT not in gate.EXTERNAL_CONTEXT_PRODUCERS
         shipped = gate.load_resolved_registry(gate.REGISTRY_FILE)[0]
-        entry = shipped[DELEGATION_HEALTH_CONTEXT]
-        assert (entry.ticket, entry.added, entry.expires) == (
-            "OMN-25514",
-            "2026-11-17",
-            "2026-12-17",
-        )
+        assert DELEGATION_HEALTH_CONTEXT not in shipped
 
     @pytest.mark.parametrize("event", ["pull_request", "merge_group"])
     def test_a_head_without_the_row_reads_green(
@@ -2812,26 +2824,36 @@ class TestDelegationHealthCheckLeavesRequiredListsOmn25514:
         assert code == EXIT_SUCCESS, report
         assert DELEGATION_HEALTH_CONTEXT not in report
 
-    @pytest.mark.parametrize("event", ["pull_request", "merge_group"])
-    def test_a_head_with_a_red_row_reads_green_and_excluded(
+    def test_a_merge_group_head_with_a_red_row_reads_green(
         self,
         tmp_path: Path,
         monkeypatch: pytest.MonkeyPatch,
         capsys: pytest.CaptureFixture[str],
-        event: str,
     ) -> None:
         rows = [
             *self._required_rows(),
             _check_run(DELEGATION_HEALTH_CONTEXT, conclusion="failure"),
         ]
-        code, _ = self._main(tmp_path, monkeypatch, rows, event)
+        code, _ = self._main(tmp_path, monkeypatch, rows, "merge_group")
         report = capsys.readouterr().out
         assert code == EXIT_SUCCESS, report
-        if event == "pull_request":
-            assert f"exclusions applied: {DELEGATION_HEALTH_CONTEXT}" in report
-        else:
-            # Layer 5 does not sweep a queue head; layer 4 no longer asks.
-            assert "default-deny sweep: not applicable to this event" in report
+        # Layer 5 does not sweep a queue head; layer 4 no longer asks.
+        assert "default-deny sweep: not applicable to this event" in report
+
+    def test_a_pull_request_head_with_a_red_row_is_swept_like_any_other(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        rows = [
+            *self._required_rows(),
+            _check_run(DELEGATION_HEALTH_CONTEXT, conclusion="failure"),
+        ]
+        code, _ = self._main(tmp_path, monkeypatch, rows, "pull_request")
+        report = capsys.readouterr().out
+        assert code == EXIT_FAILURE, report
+        assert DELEGATION_HEALTH_CONTEXT in report
 
     def test_control_another_red_row_still_fails(
         self,

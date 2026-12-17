@@ -27,14 +27,8 @@ from omnimarket.nodes.node_seam_parallel_executor.models.model_seam_task import 
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-CONTRACT_PATH = (
-    REPO_ROOT
-    / "src"
-    / "omnimarket"
-    / "nodes"
-    / "node_seam_parallel_executor"
-    / "contract.yaml"
-)
+_NODES = REPO_ROOT / "src/omnimarket/nodes"
+CONTRACT_PATH = _NODES / "node_seam_parallel_executor/contract.yaml"
 SOURCE_TOOL = "proof_of_life_seam_parallel"
 OMNIMARKET_COMMAND_TOPIC_PREFIX = ".".join(("onex", "cmd", "omnimarket", ""))
 
@@ -49,8 +43,8 @@ class ProtocolEventBusPublisher(Protocol):
         topic: str,
         key: bytes | None,
         value: bytes,
-        headers: object | None = None,
-    ) -> None: ...
+        headers: None = None,
+    ) -> object: ...
 
 
 @dataclass(frozen=True)
@@ -66,12 +60,6 @@ class PublishReceipt:
     correlation_id: UUID
     payload_bytes: int
     dry_run: bool
-
-
-def _default_bus_factory() -> ProtocolEventBusPublisher:
-    from omnibase_infra.event_bus.event_bus_kafka import EventBusKafka
-
-    return EventBusKafka.default()
 
 
 def _load_command_topic(contract_path: Path = CONTRACT_PATH) -> str:
@@ -178,26 +166,36 @@ async def publish_proof_of_life(
     *,
     case_name: str = "all",
     dry_run: bool = False,
-    bus_factory: Callable[[], ProtocolEventBusPublisher] = _default_bus_factory,
+    bus_factory: Callable[[], ProtocolEventBusPublisher] | None = None,
 ) -> tuple[PublishReceipt, ...]:
     topic = _load_command_topic()
     cases = build_proof_cases(case_name)
-    receipts: list[PublishReceipt] = []
-
     if dry_run:
-        for proof_case in cases:
-            payload = _command_payload(proof_case.command)
-            receipts.append(
-                PublishReceipt(
-                    label=proof_case.label,
-                    topic=topic,
-                    correlation_id=proof_case.command.correlation_id,
-                    payload_bytes=len(payload),
-                    dry_run=True,
-                )
+        return tuple(
+            PublishReceipt(
+                label=case.label,
+                topic=topic,
+                correlation_id=case.command.correlation_id,
+                payload_bytes=len(_command_payload(case.command)),
+                dry_run=True,
             )
-        return tuple(receipts)
+            for case in cases
+        )
 
+    if bus_factory is None:
+        from omnibase_infra.event_bus.event_bus_kafka import EventBusKafka
+
+        bus_factory = EventBusKafka.default
+    return await _publish_cases(topic=topic, cases=cases, bus_factory=bus_factory)
+
+
+async def _publish_cases(
+    *,
+    topic: str,
+    cases: tuple[ProofCase, ...],
+    bus_factory: Callable[[], ProtocolEventBusPublisher],
+) -> tuple[PublishReceipt, ...]:
+    receipts: list[PublishReceipt] = []
     bus = bus_factory()
     await bus.start()
     try:

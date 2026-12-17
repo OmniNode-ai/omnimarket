@@ -2,6 +2,9 @@ schema_version: 1.0.0
 ticket_id: OMN-25514
 title: Delegation Health Check leaves the omnimarket required lists and pull request heads (plan steps S1-A and S1-B)
 summary: 'The context delegation-health-check / Delegation Health Check reads delegation verdicts from lab and stability runs, so a broken lab held dev merges. It leaves EXPECTED_EXTERNAL_CONTEXTS in scripts/ci/ci_summary_gate.py and scripts/ci/ci_summary_external_producers.json, and one dated entry in scripts/ci/ci_summary_sweep_exclusions.json (expires 2026-12-17) admits the red row its caller still produces. Step S1-B moves the caller off pull_request and merge_group to a schedule and push to dev, at an omnibase_infra tag whose reusable serves those events, so no new head carries the row; a head that predates it keeps its row, which the exclusion admits until it expires. The cause of the red row was the newest m4-c17-customer-surface-verdict run reading red on every pull request head.'
+delivers:
+- AC2
+- AC3
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -77,4 +80,13 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/e2e/test_setup_preflight_cli.py -q -k windows -p no:cacheprovider --no-cov
+    cwd: .
+- id: dod-omn25514-s1c-exclusion-deleted
+  description: 'The dated sweep exclusion for the Delegation Health Check context is deleted from scripts/ci/ci_summary_sweep_exclusions.json after its 2026-12-17 expiry; a head without the row reads green, a queue head with a red row reads green, a pull request head with a red row is swept like any other, and no required list or exclusion names the context.'
+  source: manual
+  binds_ac:
+  - AC3
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/unit/scripts/ci/test_ci_summary_gate.py -q -p no:cacheprovider --no-cov -k "Omn25514 or exactly_measured"
     cwd: .

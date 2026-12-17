@@ -44,3 +44,19 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/unit/contracts/test_queue_backfill_nodes_declare_triggers_omn27478.py -q --no-cov -n 0 -p no:randomly
         cwd: .
+  - id: dod-omn27478-tracker-rows-source
+    description: A tracker row labelled STALLED or DROPPED with no open PR, not Mac-only and with an admitted ticket becomes one tracker line (the same ticket in two rows yields one); a row skipped for an open PR or Mac-only is named in skipped with that reason; QUEUE-EMPTY is not printed while a tracker row is admitted. The three tests fail at the merge base (the request model has no tracker_rows field). It names AC1 only because the hook requires a listed label and delivers is empty; AC1 stays open until the fill calls the effect and a CORRECTION row links the mechanism.
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/test_queue_backfill_compute.py -q --no-cov -n 0 -p no:randomly -k 'tracker_rows or queue_empty_not_printed'
+        cwd: .
+  - id: dod-omn27478-seven-column-door-line
+    description: A tracker row whose ticket fact carries repo, fix_site and two criteria yields one 7-column queue line whose brief cell holds a Read at line, a fix-site line and a ticket-criteria block of > lines, and the line passes the queue forwarder's own queue_line_problems check with no READ-AT or SITE-UNDECLARED refusal; a row with no fix_site yields no line and a skipped entry named NEEDS-SITE; the append effect appends to a non-empty queue file and never repeats a ticket. The new door test fails at the merge base (the request model has no read_at, fix_site or criteria field). It names AC1 only because the hook requires a listed label and delivers is empty; AC1 is read after the orchestrator wires the call and is not claimed here.
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/test_queue_backfill_door_omn27478.py tests/test_queue_backfill_effect.py tests/test_queue_backfill_compute.py -q --no-cov -n 0 -p no:randomly
+        cwd: .

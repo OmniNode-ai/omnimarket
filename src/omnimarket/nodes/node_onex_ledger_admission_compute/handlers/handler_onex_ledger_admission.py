@@ -31,16 +31,31 @@ from omnimarket.protocols.protocol_relay_admission import ProtocolRelayAdmission
 PROJECT_NAME = "omnibase-internal"
 PATH_ENV = "OMNIBASE_INTERNAL_PATH"
 
-# The declared reasons a lane may give for delegating nothing (OMN-17427).
+# The closed list of reasons a lane may give for delegating nothing (OMN-27494, RULING
+# 2026-12-12T17:51:35Z); the same list the ledger row grammar enforces.
+LANE_END_STATUSES = (
+    "blocked",
+    "partial",
+    "handed-off",
+    "done",
+    "skipped-owned",
+    "unknown",
+)
 DELEGATION_REASONS = (
     "no-text-or-code",
     "route-refused:<status>",
-    "route-unavailable:<run id>",
+    "route-unavailable:<run id uuid>",
     "read-only-lane",
-    "not-attempted:<why>",
+    f"not-attempted:<{'|'.join(LANE_END_STATUSES)}>",
+    "lane-authored:<why> with pr= or diff=",
 )
 DELEGATION_REASON_RE = re.compile(
-    r"no-text-or-code|read-only-lane|not-attempted:[A-Za-z0-9._-]+|route-refused:[A-Za-z0-9._-]+|route-unavailable:[A-Za-z0-9._:-]+"
+    r"route-unavailable:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
+    r"|route-refused:[A-Za-z0-9][A-Za-z0-9_.-]*"
+    rf"|not-attempted:(?:{'|'.join(LANE_END_STATUSES)})"
+    r"|lane-authored:\S.*"
+    r"|no-text-or-code"
+    r"|read-only-lane"
 )
 # The runner's own reason when a lane's final text has no valid DELEGATION line. It never closes a
 # lane as done: only with outcome=rejected-no-delegation, or failed for a lane that also failed.

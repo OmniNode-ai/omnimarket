@@ -39,9 +39,7 @@
   "say('settings_bootstrap_unnamed')",
   "say('settings_intake_missing', binding=missing)",
   "say('settings_no_value', key=key, overlay=overlay)",
-  "say('settings_overlay_file_shape', overlay=setting.overlay_id)",
-  "say('settings_unknown_key', key=key, overlay=overlay)",
-  "say('settings_value_not_mapping', key=setting.key)"
+  "say('settings_unknown_key', key=key, overlay=overlay)"
  ],
  "src/omnimarket/nodes/node_model_setup_effect/cli_model_group.py": [],
  "src/omnimarket/nodes/node_onex_setup_effect/cli.py": [
