@@ -73,4 +73,4 @@ def test_the_app_words_for_a_refusing_local_server_name_no_option() -> None:
         app=True,
     )
     assert "--" not in said, said
-    assert "OpenAI-compatible" in said, said
+    assert "OpenAI-Compatible" in said, said

@@ -77,12 +77,12 @@ picker:
     hint: >-
       Any server that speaks the OpenAI API, on this computer, your network or
       your tailnet. No key needed; for a server that needs one, choose
-      OpenAI-compatible.
+      OpenAI-Compatible.
   # Operator 2026-12-17 (YES PROVIDERS-10-A, "two separate"): any hosted address
   # that speaks the OpenAI API, with a key. url_required and not endpoint_auth,
   # so /config asks for its address and its key.
   - provider: openai_compatible
-    label: OpenAI-compatible
+    label: OpenAI-Compatible
     hint: >-
       Any hosted provider that speaks the OpenAI API, such as Groq, Together,
       Mistral or DeepSeek. Your key is sent only to this address.

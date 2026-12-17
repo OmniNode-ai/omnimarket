@@ -192,13 +192,13 @@ def test_local_provider_is_the_name_users_read() -> None:
     server is OpenAI-compatible, its own provider (2026-12-17)."""
     labels = provider_labels.MODEL_LABELS
     assert labels["local"] == "Local Provider"
-    assert labels["openai_compatible"] == "OpenAI-compatible"
+    assert labels["openai_compatible"] == "OpenAI-Compatible"
     (local,) = [p for p in setup_provider_traits().picker if p.provider == "local"]
     assert local.label == "Local Provider"
     assert local.hint == (
         "Any server that speaks the OpenAI API, on this computer, your network "
         "or your tailnet. No key needed; for a server that needs one, choose "
-        "OpenAI-compatible."
+        "OpenAI-Compatible."
     )
     for name in ("tui_design.yaml", "setup_provider_traits.yaml"):
         values = json.dumps(yaml.safe_load((_SETUP / name).read_text(encoding="utf-8")))
@@ -337,7 +337,7 @@ def test_models_list_shows_a_keyed_server_as_openai_compatible_once(
     monkeypatch.setattr(cli_secret, "listed", lambda _as_json: rows)
     result = CliRunner().invoke(models_group, ["list"])
     assert result.exit_code == 0, result.output
-    keyed = [r for r in result.output.splitlines() if r.startswith("OpenAI-compatible")]
+    keyed = [r for r in result.output.splitlines() if r.startswith("OpenAI-Compatible")]
     local = [r for r in result.output.splitlines() if r.startswith("Local Provider")]
     assert len(keyed) == 1, result.output
     assert "set up, not tested yet" in keyed[0], result.output

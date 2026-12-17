@@ -139,7 +139,7 @@ def _add_args(port: int) -> list[str]:
 def _saved_row(home: Path) -> str:
     listed = _onex(home, "models", "list").stdout
     return next(
-        row for row in listed.splitlines() if row.startswith("OpenAI-compatible")
+        row for row in listed.splitlines() if row.startswith("OpenAI-Compatible")
     )
 
 

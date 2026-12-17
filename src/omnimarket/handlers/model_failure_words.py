@@ -96,7 +96,7 @@ def plain_failure(
             (
                 "A Local Provider takes no key: add a server that needs one as "
                 + (
-                    "OpenAI-compatible"
+                    "OpenAI-Compatible"
                     if app
                     else "onex models add openai_compatible --url <address>"
                 )

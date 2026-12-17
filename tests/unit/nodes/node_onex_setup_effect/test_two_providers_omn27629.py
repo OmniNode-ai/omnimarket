@@ -87,7 +87,7 @@ def test_o1_config_and_models_add_offer_the_same_ten(
 def test_o2_each_provider_has_its_own_name() -> None:
     labels = provider_labels.MODEL_LABELS
     assert labels["local"] == "Local Provider"
-    assert labels["openai_compatible"] == "OpenAI-compatible"
+    assert labels["openai_compatible"] == "OpenAI-Compatible"
     offered = [p.label for p in setup_provider_traits().offered()]
     assert len(offered) == len(set(offered)), offered
     help_text = CliRunner().invoke(models_group, ["add", "--help"]).output
@@ -117,7 +117,7 @@ async def test_o3_the_openai_compatible_window_asks_address_and_hidden_key() -> 
         assert address.placeholder == "Address, such as https://<provider>/v1"
         assert key.password
         assert not screen.query("#ks-examples")
-        assert screen.query_one("#ks-box").border_title == "Add OpenAI-compatible"
+        assert screen.query_one("#ks-box").border_title == "Add OpenAI-Compatible"
 
 
 async def test_o4_the_test_sends_the_key_on_stdin_never_on_the_command_line() -> None:
@@ -143,7 +143,7 @@ async def test_o5_the_local_provider_window_asks_no_key() -> None:
         assert not screen.query("#ks-key")
         hint = str(screen.query_one("#ks-hint", Static).render())
         assert "optional" not in hint
-        assert "OpenAI-compatible" in hint
+        assert "OpenAI-Compatible" in hint
 
 
 def test_o6_models_add_local_takes_no_key(
@@ -170,7 +170,7 @@ async def test_o7_an_address_without_a_key_is_not_tested() -> None:
         assert made.screen is screen
         assert not [c for c in backend.calls if c[:2] == ("models", "discover")]
         said = str(screen.query_one("#ks-check", Static).render())
-        assert "OpenAI-compatible" in said
+        assert "OpenAI-Compatible" in said
         assert "key" in said
 
 
@@ -218,7 +218,7 @@ LABELS = (
     "OpenCode",
     "OpenCode Go",
     "Local Provider",
-    "OpenAI-compatible",
+    "OpenAI-Compatible",
 )
 
 
