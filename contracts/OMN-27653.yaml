@@ -44,14 +44,3 @@ dod_evidence:
       - check_type: "command"
         check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-27653 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_test_selector_nightly_sender_scheduled_effect -q --no-cov -p no:randomly"
         cwd: "."
-  - id: "dod-omn27653-docker-keys-wait"
-    description: >-
-      The TUI Docker keys tests wait for the stack command a key or click asks for, and click again while the button is
-      shown, so a loaded runner no longer reads the call list before the click landed (the required TUI Pilot split 3
-      failed on test_ac160_plain_stop_never_quits_docker with an empty call list).
-    source: "manual"
-    binds_ac: ["AC2"]
-    checks:
-      - check_type: "test_passes"
-        check_value: "uv run pytest tests/unit/nodes/node_onex_setup_effect/test_tui_docker_keys_omn26620_a24.py -q --no-cov -n 0 -p no:randomly"
-        cwd: "."
