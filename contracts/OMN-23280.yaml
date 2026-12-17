@@ -125,14 +125,14 @@ dod_evidence:
   description: >-
     The alarm writes the brief's ledger snapshot as <brief>.ledger/ROLLING_WORK_LEDGER.md, the name the lab check unit gives
     the ledger it rebuilds, so the brief's pasted citations resolve there. The named break is the merge base, which wrote
-    <brief>.ledger-window.md, so the brief-ledger test looking for the new path fails there. The real lane_brief.py check
-    over the copied snapshot is test_job_exit_brief_lab_layout_omn23280.py, run where the omni plugin is installed.
+    <brief>.ledger-window.md, so the lab-layout test and the brief-ledger test looking for the new path fail there. Where the omni plugin is installed
+    the lab-layout test also runs the real lane_brief.py check over the copied snapshot.
   source: manual
   binds_ac:
   - AC1
   checks:
   - check_type: test_passes
-    check_value: uv run --frozen pytest tests/nodes/node_silent_failure_alarm_effect/test_brief_ledger_over_bus_omn23280.py -q --no-cov
+    check_value: uv run --frozen pytest tests/nodes/node_silent_failure_alarm_effect/test_job_exit_brief_lab_layout_omn23280.py tests/nodes/node_silent_failure_alarm_effect/test_brief_ledger_over_bus_omn23280.py -q --no-cov
     cwd: .
 delivers:
 - AC1
