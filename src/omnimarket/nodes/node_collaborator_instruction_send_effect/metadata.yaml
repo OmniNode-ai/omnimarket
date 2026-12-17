@@ -1,0 +1,25 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_collaborator_instruction_send_effect
+version: "1.0.0"
+description: One collaborator instruction send tick - reads the ledger MSG rows of the declared instruction kind that the operator has not answered inside the declared window, sends each to its collaborator through the Slack publish node and appends one STATUS row naming the send
+omnibase_core_compat: ">=0.47.28,<0.48.0"
+entry_points:
+  onex.nodes:
+    node_collaborator_instruction_send_effect: omnimarket.nodes.node_collaborator_instruction_send_effect
+capabilities:
+  standalone: true
+  full_runtime: true
+  requires_network: true
+  requires_repo: false
+  requires_secrets: true
+  side_effect_class: external_write
+dependencies:
+  - pydantic>=2.11.0
+  - pyyaml>=6.0.2
+authors: [OmniNode Team]
+license: MIT
+tags: [effect, ledger, collaborator, scheduled]
+node_role: effect
+pack: "routing"
+display_name: "Collaborator Instruction Send Effect"

@@ -1,0 +1,26 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# Every setting of the collaborator instruction send tick (OMN-27637; operator RULING 2026-12-04T20:58:35Z). The handler
+# holds no value of its own. No key has a default.
+schema: collaborator-instruction-send/v1
+ticket: OMN-27637
+lane: collaborator-instruction-send
+actor: "launchd:collaborator-instruction-send"
+model: none
+# The MSG rows this tick reads carry kind=<instruction_kind>, collaborator=<key below> and their own id= cell.
+instruction_kind: collaborator-instruction
+# A row is due when this many seconds have passed since its stamp with no operator answer.
+unanswered_window_seconds: 1800
+# The rows read reach back this many hours; an older unanswered row is not sent (it is stale, not overnight).
+lookback_hours: 24
+# A row answers an instruction when it cites the instruction's id in re= and its principal is one of these.
+operator_principals: [operator-principal]
+# collaborator key -> Slack conversation id. A row naming a key not listed here is refused and never sent.
+collaborators: {}
+ledger_page_size: 200
+ledger_max_pages: 12
+ledger_page_timeout_seconds: 90
+ledger_read_command_env: ONEX_LEDGER_BUS_READ_COMMAND
+ledger_append_command_env: ONEX_LEDGER_BUS_APPEND_COMMAND
+ledger_host_env: ONEX_LEDGER_HOST_NAME
+appender_timeout_seconds: 120

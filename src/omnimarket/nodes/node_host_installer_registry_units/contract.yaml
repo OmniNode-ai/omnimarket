@@ -4444,6 +4444,45 @@ units:
     required_environment_inputs: [ONEX_LEDGER_HOST_NAME]
     evidence_file: .local/state/omni/friction-rollup/last-run.json
     state_directory: .onex_state/friction-rollup
+  # The collaborator instruction send tick (OMN-27637, node_collaborator_instruction_send_effect; operator RULING
+  # 2026-12-04T20:58:35Z): every 600 s one pass reads the ledger MSG rows of the instruction kind, sends each one the
+  # operator has not answered inside the overlay's window to its collaborator through the Slack publish node and appends
+  # one STATUS row naming the send. The collaborator conversations are the overlay's, in the workspace config root.
+  collaborator-instruction-send:
+    platform: launchd
+    kind: registry_module_tick
+    label: ai.omninode.collaborator-instruction-send
+    template: templates/ai.omninode.registry-module-tick.plist.tmpl
+    schedule:
+      start_interval: 600
+      run_at_load: false
+      description: every 600 s
+    registry_project: omnimarket
+    # The tick's node timeout is 120000 ms (its contract); 300 s is a hung run, well under the 600 s interval.
+    run_timeout_s: 300
+    tick_no_sync: true
+    interpreter_candidates:
+      - /opt/homebrew/bin/python3.13
+      - /usr/local/bin/python3.13
+    module: omnimarket.nodes.node_collaborator_instruction_send_effect.runtime_collaborator_instruction_send_tick
+    entry_file: src/omnimarket/nodes/node_collaborator_instruction_send_effect/runtime_collaborator_instruction_send_tick.py
+    # The start check runs the module's own argparse help request, which runs no pass, no bus read and no send.
+    probe_argv: ["--help"]
+    project_path_override:
+      request_field: project_path
+      requires: clean git checkout that carries entry_file
+    environment:
+      ONEX_LEDGER_BUS_READ_COMMAND: "{registry_root}/omnibase_infra/.venv/bin/python -m omnibase_core.cli.cli_commands ledger query --stdin"
+      ONEX_CLI_SHOW_ALL_COMMANDS: "1"
+      ONEX_LEDGER_BUS_APPEND_COMMAND: "{registry_root}/omnimarket/.venv/bin/python -m omnimarket.work_ledger_bus.cli append --bus-lane dev --omnibase-path {registry_root}"
+      ONEX_WORKSPACE_CONFIG_ROOT: "{workspace_config_root}"
+      ONEX_COLLABORATOR_INSTRUCTION_OVERLAY_FILE: "{workspace_config_root}/node_collaborator_instruction_send_effect/overlay.yaml"
+      ONEX_STATE_DIR: "{registry_root}/.onex_state"
+    environment_inputs:
+      ONEX_LEDGER_HOST_NAME: ledger_host_name
+    required_environment_inputs: [ONEX_LEDGER_HOST_NAME]
+    evidence_file: .local/state/omni/collaborator-instruction-send/last-run.json
+    state_directory: .onex_state/collaborator-instruction-send
   # The merged-change runner read (node_merged_change_runner_read_workflow) on the lab host that runs the Temporal server:
   # a long-running run that creates or updates the Temporal schedule of the full read and then serves its task queue,
   # started again within 60 s of any exit. The schedule reads the dev runtime's readiness and build window;
