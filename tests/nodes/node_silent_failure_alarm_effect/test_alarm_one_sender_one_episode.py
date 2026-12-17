@@ -245,3 +245,12 @@ def test_no_umbrella_ticket_in_rows_or_handler_constants(tmp_path: Path) -> None
     assert not (handler_tickets & UMBRELLA_TICKETS), (
         f"umbrella tickets found in handler constants: {handler_tickets & UMBRELLA_TICKETS}"
     )
+
+
+def test_no_umbrella_ticket_drainer_class_names_its_owner() -> None:
+    """The drainer-dead class stamps the ticket that owns the drainer, not the branch claim check."""
+    from omnimarket.nodes.node_silent_failure_alarm_compute.handlers import (
+        handler_drainer_alarm,
+    )
+
+    assert handler_drainer_alarm.TICKET == "OMN-23976"
