@@ -1,0 +1,65 @@
+schema_version: 1.0.0
+ticket_id: OMN-27762
+title: 'Scenario R1 runs hourly as an omnimarket node: a fresh home delegates on only a customer key'
+summary: 'Readiness plan row R1 (a fresh install delegates with only a customer key) had no node, so node_delegation_scenario_days_effect and node_delegation_readiness_verdict_effect read no row under lane node_delegation_scenario_r1 and R1 never counted. node_delegation_scenario_r1_effect runs the scenario once through the onex command line in an isolated home, the way R2 runs: a keyless delegation is a typed refusal, one provider key is registered on stdin only, the keyed delegation''s receipt names the provider and the chosen model, every attempt stays on the provider, the endpoint host is the provider''s, no OmniNode domain appears in any output and the key value in none. One STATUS row and one bus event per run; an hourly calendar timer in the contract and a registry host installer unit (scenario-r1-systemd) that does not run at load.'
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+delivers:
+- AC1
+- AC2
+- AC3
+requirements:
+- id: req-omn27762-r1-node
+  statement: Scenario R1 runs hourly as an omnimarket node and writes the STATUS row the green-days and readiness readers read for lane node_delegation_scenario_r1.
+  acceptance:
+  - id: AC1
+    statement: 'AC1: node_delegation_scenario_r1_effect runs scenario R1 once, writes one STATUS row under lane node_delegation_scenario_r1 with scenario=R1 that from_status_row reads back, and emits the result on onex.evt.omnimarket.delegation-scenario-result.v1 -- falsifier: uv run pytest tests/nodes/node_delegation_scenario_r1_effect/test_golden_chain_scenario_r1_effect.py -q --no-cov'
+  - id: AC2
+    statement: 'AC2: each injected break (keyless run accepted, key echoed, delegation leaves the provider, endpoint host not the provider''s, an OmniNode domain in the output, wrong model) turns exactly its assertion red -- falsifier: uv run pytest tests/nodes/node_delegation_scenario_r1_effect/test_golden_chain_scenario_r1_effect.py -q --no-cov -k break'
+  - id: AC3
+    statement: 'AC3: the contract declares an hourly calendar timer that is not run at load, and the registry host installer declares scenario-r1-systemd, an hourly tick -- falsifier: uv run pytest tests/nodes/node_host_installer_registry_units/test_scenario_r1_unit.py -q --no-cov'
+evidence_requirements:
+- kind: tests
+  description: The R1 golden and error chain tests and the unit tests pass at the pushed head. At origin/dev the node does not exist.
+  command: uv run --frozen pytest tests/nodes/node_delegation_scenario_r1_effect tests/nodes/node_host_installer_registry_units/test_scenario_r1_unit.py -q --no-cov
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+- id: dod-omn27762-ac1-golden-chain
+  description: 'The golden chain runs the scenario against a scripted onex: one STATUS row, one bus event, the key on stdin only.'
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_delegation_scenario_r1_effect/test_golden_chain_scenario_r1_effect.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn27762-ac2-error-chain
+  description: Each named break turns exactly its assertion red and the same scripted product without the break is green.
+  source: manual
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_delegation_scenario_r1_effect/test_golden_chain_scenario_r1_effect.py -q --no-cov -n 0 -p no:randomly -k break
+    cwd: .
+- id: dod-omn27762-ac3-unit
+  description: The registry unit is hourly, does not run at load and renders a calendar timer; the generic scenario unit tests cover its environment file and refusals.
+  source: manual
+  binds_ac:
+  - AC3
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_host_installer_registry_units/test_scenario_r1_unit.py tests/nodes/node_host_installer_registry_units/test_scenario_r3_r5_r8_units.py -q --no-cov -n 0 -p no:randomly -k "r1"
+    cwd: .
+- id: dod-omn27762-integration-proof
+  description: On a lab host, at the pushed sha, the R1 node's tests run through the lab work runner. Hosted CI cannot reach the lab, so only the local Done gate runs this unbound check; the integrated reading of AC4 (one tick on the lab and its R1 STATUS row read back over the ledger route) is taken on the lab and recorded on the ticket.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27762 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_delegation_scenario_r1_effect -q --no-cov
+    cwd: .
