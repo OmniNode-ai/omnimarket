@@ -85,6 +85,9 @@ runtime_dispatch:
   terminal_events:
     success: "onex.evt.omnibase-infra.quality-gate-result.v1"
     failure: "onex.evt.omnibase-infra.quality-gate-result-failed.v1"
+  on_demand:
+    command: uv run onex run-node node_delegation_quality_gate_reducer --input <request.json>, which judges one delegated answer and prints the quality gate verdict
+    owner: OmniNode Platform Team
 # Maps the handler's returned model to its publish topic so the runtime
 # dispatch-result applier routes ModelQualityGateResult to quality-gate-result.v1.
 # event_type is the Model-prefix-stripped short class name (OMN-12294).
