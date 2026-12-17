@@ -17,6 +17,9 @@ from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+from omnimarket.events.lane_result_sweep_schedule_overlay import (
+    ModelLaneResultSweepScheduleOverlay,
+)
 from omnimarket.handlers.lane_result_sweep_scheduled_tick import (
     LedgerRouteError,
     NodeOverlayError,
@@ -24,9 +27,6 @@ from omnimarket.handlers.lane_result_sweep_scheduled_tick import (
 from omnimarket.handlers.schedule_gate import ScheduleGate
 from omnimarket.nodes.node_lane_result_sweep_effect.runtime_lane_result_sweep import (
     run_sweep,
-)
-from omnimarket.nodes.node_lane_result_sweep_scheduled_effect.models import (
-    ModelLaneResultSweepScheduleOverlay,
 )
 from omnimarket.nodes.node_reading_writer_effect.protocols import (
     ProtocolLedgerRowSource,
