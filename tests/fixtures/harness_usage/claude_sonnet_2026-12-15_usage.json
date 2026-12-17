@@ -1,6 +1,6 @@
 {
   "harness": "claude",
-  "model_family": "claude-sonnet",
+  "model_family": "vendor-family-a",
   "run_date": "2026-12-15",
   "usage": {
     "input_tokens": 2,

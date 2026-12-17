@@ -137,7 +137,7 @@ def intake_problems(
     pr: str,
     brief: str,
     *,
-    model: str = "sonnet",
+    model: str = "",
     kept_out: KeptOut | None = None,
     environ: Mapping[str, str] | None = None,
 ) -> tuple[str, ...]:

@@ -38,7 +38,7 @@ pytestmark = pytest.mark.unit
 
 FIRST = "http://lab-a.invalid:8000"
 SECOND = "http://lab-b.invalid:8000"
-SERVED = "Qwen4-35B-A3B"
+SERVED = "served-model-x"
 PINS = {
     **SETTINGS,
     RUNTIME.local_first_env: f"{FIRST}|{SERVED}",
