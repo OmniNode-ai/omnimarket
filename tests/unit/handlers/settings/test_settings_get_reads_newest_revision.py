@@ -199,7 +199,6 @@ def test_set_hands_the_expected_revision_to_the_setter(
         return 0
 
     monkeypatch.setattr(settings_cli, "_set_main", fake_main)
-    monkeypatch.setattr(settings_cli, "write_back_overlay_file", lambda *_a, **_k: None)
     result = CliRunner().invoke(
         settings_group,
         [
