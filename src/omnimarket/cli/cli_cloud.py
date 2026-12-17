@@ -110,7 +110,11 @@ from omnimarket.cloud.transport_cloud_delegation import (
     DEFAULT_POLL_INTERVAL_SECONDS,
     TransportCloudDelegation,
 )
-from omnimarket.inference.task_class_authority import load_task_class_authority
+from omnimarket.inference.task_class_authority import (
+    EnumTaskTypeResolution,
+    TaskClassSelectionError,
+    load_task_class_authority,
+)
 from omnimarket.nodes.node_cloud_run_local_record_effect import record_gateway_run
 from omnimarket.nodes.node_onex_setup_effect.handlers.cloud_receipt import (
     _another_environments_key,
@@ -157,6 +161,49 @@ def _public_task_classes() -> frozenset[str]:
     so it is read from there when the command runs.
     """
     return load_task_class_authority().public_task_classes
+
+
+_TASK_TYPE_HELP: Final = (
+    "Choose a task type. If you leave it out, onex picks one from your prompt."
+)
+_TASK_TYPE_LINES: Final = {
+    "picked": "Task type: {task_type}, picked from your prompt",
+    "fallback": "Task type: {task_type}, used as a fallback",
+}
+_TASK_TYPE_UNAVAILABLE: Final = (
+    "onex could not pick a task type. Choose one with --task-type."
+)
+
+
+def _cloud_task_type(prompt: str, choice: str | None) -> tuple[str, str]:
+    """Respect a validated choice and keep automatic picks within the cloud list."""
+    if choice is not None:
+        return choice, "chosen"
+
+    try:
+        authority = load_task_class_authority()
+        public = _public_task_classes()
+    except (ImportError, OSError, ValueError) as exc:
+        raise _fail(_TASK_TYPE_UNAVAILABLE) from exc
+
+    try:
+        pick = authority.resolve_task_type(prompt, explicit=None)
+    except TaskClassSelectionError:
+        # A withheld class can claim a prompt but cannot be sent to the cloud.
+        pick = None
+    if pick is not None and pick.task_type in public:
+        if pick.resolution is EnumTaskTypeResolution.FALLBACK:
+            return pick.task_type, "fallback"
+        return pick.task_type, "picked"
+
+    fallback = authority.selection_fallback
+    if (
+        fallback is None
+        or fallback.task_class not in public
+        or authority.unroutable_refusal(fallback.task_class)
+    ):
+        raise _fail(_TASK_TYPE_UNAVAILABLE)
+    return fallback.task_class, "fallback"
 
 
 _DEFAULT_OUTPUT_DIR: Final[str] = "onex-delegations"
@@ -514,12 +561,8 @@ def cloud_logout(onex_home: Path | None) -> None:
         "the Market task-class authority (onex.contracts:task_class_authority)",
         _public_task_classes,
     ),
-    required=True,
-    help=(
-        "Task classification the platform routes on. Required — the gateway "
-        "contract requires it, and guessing it for a paying customer would "
-        "silently change which model answers."
-    ),
+    default=None,
+    help=_TASK_TYPE_HELP,
 )
 @click.option(
     "--max-tokens",
@@ -621,7 +664,7 @@ def cloud_logout(onex_home: Path | None) -> None:
 def cloud_delegate(
     ctx: click.Context,
     prompt: str,
-    task_type: str,
+    task_type: str | None,
     max_tokens: int | None,
     output_dir: Path,
     base_url: str | None,
@@ -643,7 +686,7 @@ def cloud_delegate(
 
     \b
     Examples:
-        onex cloud delegate "summarize this changelog" --task-type summarization
+        onex cloud delegate "summarize this changelog for the team"
         onex cloud delegate "write a retry helper" --task-type code_generation --max-tokens 2048
     """
     resolved_base_url, api_key = _resolve_credential(
@@ -657,6 +700,10 @@ def cloud_delegate(
             f"the first toward the second, so a ceiling under the floor "
             f"describes no schedule."
         )
+
+    task_type, resolution = _cloud_task_type(prompt, task_type)
+    if resolution in _TASK_TYPE_LINES:
+        click.echo(_TASK_TYPE_LINES[resolution].format(task_type=task_type), err=True)
 
     transport_factory = _transport_factory_from_context(ctx)
 
@@ -708,6 +755,7 @@ def cloud_delegate(
         workflow_id=workflow_id,
         prompt=prompt,
         task_type=task_type,
+        task_type_resolution=resolution,
         max_tokens=max_tokens,
         base_url=resolved_base_url,
         terminal_status=status.status,
@@ -723,6 +771,7 @@ def cloud_delegate(
                     "workflow_id": workflow_id,
                     "status": status.status,
                     "task_type": task_type,
+                    "task_type_resolution": resolution,
                     "response": receipt.result_content,
                     "model": receipt.terminal_model_used,
                     "total_tokens": receipt.terminal_total_tokens,

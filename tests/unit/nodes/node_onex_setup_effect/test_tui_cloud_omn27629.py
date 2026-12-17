@@ -86,13 +86,13 @@ async def test_tui_cloud_switch_and_panel_shift_tab_sends_the_task_to_the_cloud(
         assert _status_line(app).startswith("Local")  # always says where
         await pilot.press("shift+tab")
         await pilot.pause()
-        assert _status_line(app).startswith("Cloud (DEV) · summarization")
+        assert _status_line(app).startswith("Cloud (DEV) · Auto")
         await _send(pilot, "hello")
         calls = [c for c in _commands(runner) if c[:2] == ("cloud", "delegate")]
         assert len(calls) == 1, _commands(runner)
         argv = calls[0]
         assert argv[2] == "hello"
-        assert argv[argv.index("--task-type") + 1] == "summarization"
+        assert "--task-type" not in argv
         assert "--json" in argv
         assert argv[argv.index("--output-dir") + 1].endswith(".onex/cloud-runs")
         assert ("delegate", "hello", "--json") not in _commands(runner)
@@ -399,3 +399,86 @@ async def test_cloud_setup_an_empty_key_runs_nothing() -> None:
         assert "Paste your API key first." in str(
             app.screen.query_one("#cs-said").render()
         )
+
+
+@pytest.mark.parametrize("choose", [False, True], ids=["ac42-auto", "ac40-ctrl-t"])
+async def test_cloud_autotype_pilot(tmp_path: Path, choose: bool) -> None:
+    from click.testing import CliRunner
+
+    from omnimarket.cli.cli_cloud import _public_task_classes, cloud_group
+    from tests.unit.cli.test_cli_cloud import _factory
+
+    factory, made = _factory()
+    receipts: list[dict[str, object]] = []
+
+    class CloudRunner(_Runner):
+        async def capture(
+            self, argv: tuple[str, ...], stdin: str | None = None
+        ) -> tuple[int, str, str]:
+            if argv[:2] != ("cloud", "delegate"):
+                return await super().capture(argv, stdin)
+            self.calls.append(argv)
+            result = CliRunner().invoke(
+                cloud_group,
+                [*argv[1:], "--onex-home", str(tmp_path / ".onex")],
+                obj={"transport_factory": factory},
+            )
+            if result.exit_code == 0:
+                receipts.append(json.loads(result.stdout))
+            return result.exit_code, result.stdout, result.stderr
+
+    runner = CloudRunner([])
+    app = _app(runner)
+    async with app.run_test(size=(140, 40)) as pilot:
+        await pilot.press("shift+tab")
+        if choose:
+            await pilot.press("ctrl+t")
+        else:
+            assert _status_line(app).startswith("Cloud (DEV) · Auto")
+        await _send(pilot, "write a function to add two numbers")
+        expected = "summarization" if choose else "code_generation"
+        assert len(made) == 1
+        assert made[0].submitted is not None
+        assert made[0].submitted["task_type"] == expected
+        assert receipts[0]["task_type_resolution"] == ("chosen" if choose else "picked")
+        argv = next(c for c in runner.calls if c[:2] == ("cloud", "delegate"))
+        if choose:
+            assert argv[argv.index("--task-type") + 1] == expected
+        else:
+            assert "--task-type" not in argv
+            assert "code_generation (picked)" in _status_line(app)
+            public = _public_task_classes()
+            for name in ["summarization", *sorted(public - {"summarization"}), "Auto"]:
+                await pilot.press("ctrl+t")
+                assert _status_line(app).startswith(f"Cloud (DEV) · {name}")
+
+
+async def test_cloud_autotype_ac42_shows_receipt_without_changing_auto(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from omnimarket.nodes.node_onex_sign_in_effect.handlers.sign_in_environments import (
+        load_sign_in_environments,
+    )
+    from tests.unit.nodes.node_onex_setup_effect.test_tui_cloud_sign_in_omn27629 import (
+        _cloud_key,
+        _sign_in,
+    )
+
+    monkeypatch.delenv("ONEX_ENV")
+    _sign_in(tmp_path, "prod")
+    _cloud_key(tmp_path, load_sign_in_environments()[1]["prod"].gateway)
+    receipt = json.loads(_CLOUD) | {
+        "task_type": "research",
+        "task_type_resolution": "picked",
+    }
+    runner = _Runner([], captured=json.dumps(receipt))
+    app = _app(runner)
+    async with app.run_test(size=(80, 24)) as pilot:
+        await pilot.press("shift+tab")
+        assert _status_line(app).startswith("Cloud · Auto")
+        await _send(pilot, "hello")
+        assert _status_line(app).startswith("Cloud · research (picked)")
+        await _send(pilot, "again")
+        calls = [a for a in runner.calls if a[:2] == ("cloud", "delegate")]
+        assert len(calls) == 2
+        assert all("--task-type" not in a for a in calls)

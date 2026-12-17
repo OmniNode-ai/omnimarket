@@ -11140,6 +11140,7 @@ class OnexTui(ToastApp):
         self._cloud = cloud_saved() and cloud_blocker() is None
         self._cloud_types = task_types()
         self._cloud_type = self._cloud_types[0]
+        self._cloud_result_type = ""
         #: C6: the environment this onex uses, read once; DEV or STAGING off prod.
         self._environment = run_environment()
         #: The last run without its run id, for a narrow window.
@@ -12672,6 +12673,7 @@ class OnexTui(ToastApp):
         """Ctrl+t on the prompt: the next cloud task type."""
         if len(self.screen_stack) >= 2:
             return
+        self._cloud_result_type = ""
         self._cloud_type = next_task_type(self._cloud_type, self._cloud_types)
         self.toast(_say("cloud_type_set", task_type=self._cloud_type), "info")
         self._render_status()
@@ -12683,7 +12685,11 @@ class OnexTui(ToastApp):
         badge = badge_for(self._environment[0])
         where = _say("mode_cloud_where", badge=badge) if badge else ""
         return (
-            _say("mode_cloud", where=where, task_type=self._cloud_type),
+            _say(
+                "mode_cloud",
+                where=where,
+                task_type=self._cloud_result_type or self._cloud_type,
+            ),
             _style("accent", "bold"),
         )
 
@@ -14156,12 +14162,13 @@ class OnexTui(ToastApp):
         self._write(task_echo_renderable(task), kind="user")
         started = time.monotonic()
         title = task.strip().splitlines()[0] if task.strip() else ""
+        automatic = self._cloud_type == self._cloud_types[0]
+        self._cloud_result_type = ""
         argv = (
             "cloud",
             "delegate",
             task,
-            "--task-type",
-            self._cloud_type,
+            *(() if automatic else ("--task-type", self._cloud_type)),
             "--json",
             "--output-dir",
             str(cloud_runs_dir()),
@@ -14183,6 +14190,18 @@ class OnexTui(ToastApp):
             self.toast(said, "error")
             self._notify_desktop(title, ok=False, started=started)
             return
+        # The receipt describes this run. Keep Auto selected for the next prompt.
+        if automatic and self._cloud_type == self._cloud_types[0]:
+            sent = document.get("task_type")
+            resolution = document.get("task_type_resolution")
+            if sent in self._cloud_types[1:] and resolution in ("picked", "fallback"):
+                self._cloud_result_type = _say(
+                    "cloud_type_picked"
+                    if resolution == "picked"
+                    else "cloud_type_fallback",
+                    task_type=sent,
+                )
+                self._render_status()
         response = document.get("response")
         if document.get("status") != "completed" or not response:
             _LOG.warning("cloud task did not finish: %r", document)

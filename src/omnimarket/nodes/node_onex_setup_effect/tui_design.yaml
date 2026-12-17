@@ -1050,6 +1050,9 @@ words:
   mode_cloud_where: " ({badge})"
   cloud_on: "Cloud: tasks go to {where}. Press ctrl+t to change the task type."
   cloud_off: "Local: tasks run on this computer."
+  cloud_type_auto: "Auto"
+  cloud_type_picked: "{task_type} (picked)"
+  cloud_type_fallback: "{task_type} (fallback)"
   cloud_type_set: "Cloud task type: {task_type}"
   cloud_open_dashboard: "Open on dashboard: {url}"
   # No terminal commands in the onex TUI (operator 2026-12-15): cloud is set up in Settings.

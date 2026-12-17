@@ -1330,9 +1330,9 @@ def test_receipt_normalises_a_non_canonical_workflow_id_on_both_sinks(
             id="unknown_option",
         ),
         pytest.param(
-            ["delegate", "p"],
-            "Missing option",
-            id="required_task_type_omitted",
+            ["delegate"],
+            "Missing argument",
+            id="required_prompt_omitted",
         ),
     ],
 )
@@ -1344,3 +1344,114 @@ def test_a_malformed_invocation_fails_with_a_named_error(
 
     text = _assert_named_failure(result)
     assert expected in text, text
+
+
+_CODE_PROMPT = "Write a Python function to reverse a string"
+
+
+@pytest.mark.parametrize(
+    ("prompt", "choice", "expected", "resolution"),
+    [
+        pytest.param(_CODE_PROMPT, None, "code_generation", "picked", id="ac39-code"),
+        pytest.param(
+            "Summarise this changelog for the whole engineering team",
+            None,
+            "summarization",
+            "picked",
+            id="ac39-summary",
+        ),
+        pytest.param(_CODE_PROMPT, "review", "review", "chosen", id="ac40-choice"),
+        pytest.param("Hello", None, "document", "fallback", id="ac41-short"),
+        pytest.param(
+            "Review this diff for security bugs",
+            None,
+            "document",
+            "fallback",
+            id="ac41-withheld",
+        ),
+        pytest.param(_CODE_PROMPT, None, "document", "fallback", id="ac41-nonpublic"),
+    ],
+)
+def test_cloud_autotype_submission(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    prompt: str,
+    choice: str | None,
+    expected: str,
+    resolution: str,
+) -> None:
+    from omnimarket.cli import cli_cloud
+
+    if prompt == _CODE_PROMPT and resolution == "fallback":
+        # The authority picks code_generation, but this cloud does not take it.
+        public = cli_cloud._public_task_classes() - {"code_generation"}
+        monkeypatch.setattr(cli_cloud, "_public_task_classes", lambda: public)
+    factory, made = _factory()
+    args = [
+        "delegate",
+        prompt,
+        "--onex-home",
+        str(_logged_in(tmp_path)),
+        "--output-dir",
+        str(tmp_path),
+    ]
+    if choice:
+        args.extend(["--task-type", choice])
+    for flags in ([], ["--json"]):
+        result = CliRunner().invoke(
+            cloud_group, [*args, *flags], obj={"transport_factory": factory}
+        )
+        assert result.exit_code == 0, result.output
+        assert made[-1].submitted == {
+            "prompt": prompt,
+            "task_type": expected,
+            "max_tokens": None,
+        }
+        if flags:
+            receipt = json.loads(result.stdout)
+            assert receipt["task_type"] == expected
+            assert receipt["task_type_resolution"] == resolution
+            saved = json.loads((Path(receipt["run_dir"]) / "run.json").read_text())
+            assert saved["task_type_resolution"] == resolution
+        elif not choice:
+            lines = [
+                line
+                for line in result.stderr.splitlines()
+                if line.startswith("Task type:")
+            ]
+            if resolution == "picked":
+                assert lines == [f"Task type: {expected}, picked from your prompt"]
+            else:
+                assert lines == ["Task type: document, used as a fallback"]
+
+
+@pytest.mark.parametrize("resolution", ["chosen", "picked", "fallback"])
+def test_cloud_autotype_ac43_local_record(tmp_path: Path, resolution: str) -> None:
+    from omnimarket.nodes.node_onex_setup_effect.cli_cloud_mode import recent_cloud_runs
+    from omnimarket.nodes.node_onex_setup_effect.handlers.cloud_receipt import (
+        _write_run_files,
+    )
+
+    old = tmp_path / "old"
+    old.mkdir()
+    (old / "run.json").write_text(
+        json.dumps({"task_type": "review", "terminal_status": "completed"})
+    )
+    assert recent_cloud_runs(root=tmp_path)[0]["task_type"] == "review"
+    _write_run_files(
+        output_dir=tmp_path,
+        workflow_id=_WORKFLOW_ID,
+        prompt="Hello",
+        task_type="document",
+        task_type_resolution=resolution,
+        max_tokens=None,
+        base_url=_BASE_URL,
+        terminal_status="completed",
+        receipt=_receipt(),
+    )
+    run = json.loads((tmp_path / _WORKFLOW_ID / "run.json").read_text())
+    assert (run["task_type"], run["task_type_resolution"]) == ("document", resolution)
+    assert {r["task_type"] for r in recent_cloud_runs(root=tmp_path)} == {
+        "review",
+        "document",
+    }
