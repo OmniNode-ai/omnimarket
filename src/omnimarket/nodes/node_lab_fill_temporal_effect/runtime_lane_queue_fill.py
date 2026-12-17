@@ -30,7 +30,7 @@ import socket
 import subprocess
 import sys
 from collections.abc import Callable, Mapping, Sequence
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, NamedTuple, Protocol, cast
@@ -371,21 +371,26 @@ def lane_rows(
         except LaneQueueInputError as exc:
             return exc
 
+    refused: LaneQueueInputError | None = None
     with ThreadPoolExecutor(
         max(1, min(len(unread), int(config["max_parallel_reads"])))
     ) as pool:
-        answers = list(pool.map(read, unread))
-    refused: LaneQueueInputError | None = None
-    for start, answer in zip(unread, answers, strict=True):
-        if isinstance(answer, LaneQueueInputError):
-            refused = refused or answer
-            continue
-        digests[start] = answer
-        if cache is not None and sealed(start):
-            try:
-                cache.put_document(_window_key(start), json.dumps(answer))
-            except RuntimeError as exc:
-                sys.stderr.write(f"lane-rows: hour {_stamp(start)} not kept: {exc}\n")
+        pending = {pool.submit(read, start): start for start in unread}
+        # Each slot is kept the moment it is read: a plan the start deadline ends mid-lookback leaves the slots it read, so
+        # the next run is warmer instead of cold again.
+        for done in as_completed(pending):
+            start, answer = pending[done], done.result()
+            if isinstance(answer, LaneQueueInputError):
+                refused = refused or answer
+                continue
+            digests[start] = answer
+            if cache is not None and sealed(start):
+                try:
+                    cache.put_document(_window_key(start), json.dumps(answer))
+                except RuntimeError as exc:
+                    sys.stderr.write(
+                        f"lane-rows: hour {_stamp(start)} not kept: {exc}\n"
+                    )
     if refused is not None:
         raise refused
     alive_since = until - timedelta(seconds=int(config["running_life_seconds"]))

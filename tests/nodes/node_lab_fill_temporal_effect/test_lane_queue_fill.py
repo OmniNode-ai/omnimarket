@@ -1395,3 +1395,41 @@ def test_a_reopened_line_that_no_longer_passes_intake_is_refused_and_does_not_st
     )
     assert plan.take == ("q-ok",)
     assert plan.malformed == ("q-old",)
+
+
+def test_a_slot_is_kept_the_moment_it_is_read_not_when_the_whole_lookback_is(
+    tmp_path: Path,
+) -> None:
+    """2026-12-17 00:00Z on the lab fill host: a cold plan ran past its start deadline and was killed, so none of the slots it
+    had read were kept and the next run was cold again."""
+    cfg = {
+        **fill.load_queue_config(str(tmp_path))["lane_rows"],
+        "window_seconds": 3600,
+    }
+    log = tmp_path / "order.log"
+    reader = tmp_path / "slow_last.py"
+    reader.write_text(
+        "import json, sys, time\n"
+        "q = json.load(sys.stdin)\n"
+        "last = q['since'][11:13] == '23'\n"
+        "if last:\n"
+        "    time.sleep(1.5)\n"
+        f"open({str(log)!r}, 'a').write('read ' + q['since'][11:13] + '\\n')\n"
+        "print(json.dumps({'status': 'ok', 'truncated': False, 'rows': []}))\n"
+    )
+
+    class _LoggingCache(HandlerFloorFillWorkQueue):
+        def put_document(self, item: str, text: str) -> None:
+            with log.open("a") as out:
+                out.write(f"put {item[-9:-7]}\n")
+            super().put_document(item, text)
+
+    cache = _LoggingCache(
+        store=InMemoryFloorStateStore(), now=lambda: T0, lease_ttl_seconds=600
+    )
+    until = T0 + timedelta(hours=3, minutes=20)
+    fill.lane_rows(
+        cfg, T0, until, {cfg["command_env"]: f"{sys.executable} {reader}"}, cache=cache
+    )
+    order = log.read_text().split("\n")
+    assert order.index("put 20") < order.index("read 23")
