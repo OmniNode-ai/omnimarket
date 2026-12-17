@@ -95,6 +95,7 @@ REQUEST_KEYS: Final = frozenset(
         "day",
         "from_project",
         "criterion_label",
+        "requesting_principal",
         "criterion_line",
         "project",
         "draft",
@@ -453,7 +454,22 @@ def test_golden_a_lane_mints_a_child_ticket_through_the_node(
     run = mint(overlay, monkeypatch)
     assert_golden(run, overlay)
     if overlay.profile == "inmemory":
-        assert [set(p) for p in run.published] == [REQUEST_KEYS]
+        # The CLI sends only the fields the caller set (OMN-27662), a subset of the model.
+        published = [set(p) for p in run.published]
+        assert len(published) == 1
+        assert {
+            "operation",
+            "title",
+            "description",
+            "team",
+            "parent",
+            "idempotency_key",
+            "requested_by_lane",
+            "requested_by_run",
+            "dry_run",
+            "correlation_id",
+        } == published[0]
+        assert published[0] <= REQUEST_KEYS
         assert UUID(run.published[0]["correlation_id"])
 
 

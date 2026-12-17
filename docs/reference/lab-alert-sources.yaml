@@ -26,6 +26,12 @@ sources:
   - condition: dev_tag_heartbeat
     posts_via: router
     publishes_transition: false
+  - condition: onex_dev_image_stale
+    posts_via: router
+    publishes_transition: false
+  - condition: hygiene_last_run_stale
+    posts_via: router
+    publishes_transition: false
   - condition: delegation_chain_canary
     posts_via: router
     publishes_transition: false

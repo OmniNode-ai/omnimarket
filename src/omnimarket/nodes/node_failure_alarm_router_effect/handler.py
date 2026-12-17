@@ -71,6 +71,7 @@ from omnimarket.nodes.node_failure_alarm_router_effect.detectors import (
     resolution as extra_resolution,
 )
 from omnimarket.nodes.node_failure_alarm_router_effect.job_failures import (
+    DEFAULT_JOB_RUNS_COMMAND,
     JOB_CLASSES,
     JobRun,
     UnitEvent,
@@ -236,7 +237,8 @@ class CommandPorts:
         return done.stdout.splitlines()
 
     def read_job_runs(self) -> list[str] | None:
-        return self._read_command(self._request.job_runs_command, "job runs")
+        command = self._request.job_runs_command.strip() or DEFAULT_JOB_RUNS_COMMAND
+        return self._read_command(command, "job runs")
 
     def read_unit_restarts(self) -> list[str] | None:
         return self._read_command(self._request.unit_journal_command, "unit journal")

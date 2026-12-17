@@ -43,6 +43,7 @@ __all__ = [
     "key_from_environment",
     "key_from_stdin",
     "sign_in_with_api_key",
+    "stored_api_key_tenant",
     "verify_with_gateway",
 ]
 
@@ -81,6 +82,25 @@ def api_key_sign_in_present(onex_home: Path | None = None) -> bool:
     except Exception:
         return False
     return isinstance(stored, ModelGatewayApiKeyCredential)
+
+
+def stored_api_key_tenant(onex_home: Path | None = None) -> str | None:
+    """The tenant of the API key stored on this machine, or None (also None while a browser sign-in is required).
+
+    A stored key is a valid sign-in (OMN-26044), so ``onex login`` says so instead of asking for another.
+    Any trouble reading the stored credential is no key, never a crash.
+    """
+    if browser_login_required():
+        return None
+    try:
+        stored = StoreGatewayCredential(
+            onex_home=onex_home or Path.home() / ".onex"
+        ).load_read_credential()
+    except Exception:
+        return None
+    return (
+        stored.tenant_slug if isinstance(stored, ModelGatewayApiKeyCredential) else None
+    )
 
 
 def verify_with_gateway(base_url: str, api_key: str) -> str:

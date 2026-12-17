@@ -31,6 +31,11 @@ CALENDAR_JOB_INTERVALS: dict[str, int] = {
 }
 
 
+# Where the marketplace install keeps the omni plugin, relative to the home directory (OMN-23280).
+PLUGIN_UNDER_HOME = Path(".claude/plugins/marketplaces/omninode-internal/plugins/omni")
+_RUNNER_UNDER_PLUGIN = Path("skills/remote-lane/scripts/onex_remote_lane.py")
+
+
 class ModelSilentFailureAlarmOptions(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -195,6 +200,23 @@ class ModelSilentFailureAlarmOptions(BaseModel):
 
     @classmethod
     def from_environment(cls) -> "ModelSilentFailureAlarmOptions":
+        """Load the options, then fill the dispatch command an older install left unset (OMN-23280).
+
+        A host unit rendered before the runner became the installer's default has no ``dispatch_command``;
+        nothing re-renders it, but the alarm runs this code. The default applies only when the runner file
+        exists, so an absent runner stays unset and the daily dispatch-unconfigured row still fires. A
+        value the configuration names is never replaced.
+        """
+        options = cls._load_environment()
+        runner = Path.home() / PLUGIN_UNDER_HOME / _RUNNER_UNDER_PLUGIN
+        if options.dispatch_command is None and runner.is_file():
+            return options.model_copy(
+                update={"dispatch_command": (options.python, str(runner), "run")}
+            )
+        return options
+
+    @classmethod
+    def _load_environment(cls) -> "ModelSilentFailureAlarmOptions":
         config = os.environ.get("ONEX_SILENT_FAILURE_ALARM_CONFIG")
         if config:
             path = Path(config)

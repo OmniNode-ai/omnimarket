@@ -22,6 +22,7 @@ from omnimarket.nodes.node_lane_result_sweep_effect.handlers.handler_lane_result
 from omnimarket.nodes.node_lane_result_sweep_effect.overlay import (
     ModelLaneResultSweepOverlay,
 )
+from omnimarket.nodes.node_lane_result_sweep_effect.receipts import NoLaneRunReceipts
 from omnimarket.nodes.node_reading_writer_effect.adapters.ledger_adapters import (
     InMemoryLedger,
 )
@@ -252,6 +253,7 @@ def handler(
         ledger=ledger,
         appender=ledger,
         clock=lambda: now,
+        run_receipts=NoLaneRunReceipts(),
     )
     return sweep, ledger
 
@@ -288,6 +290,10 @@ def one_pass_handler(
 ) -> tuple[HandlerLaneResultSweep, PassCountingLedger]:
     ledger = PassCountingLedger(lines)
     sweep = HandlerLaneResultSweep(
-        overlay=overlay(), ledger=ledger, appender=ledger, clock=lambda: now
+        overlay=overlay(),
+        ledger=ledger,
+        appender=ledger,
+        clock=lambda: now,
+        run_receipts=NoLaneRunReceipts(),
     )
     return sweep, ledger
