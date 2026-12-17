@@ -101,8 +101,6 @@ class BusAlarmLedger:
 STAMP_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 #: A condition that ended is resolved only after its decision reads healthy on this many ticks in a row.
 HEALTHY_TICKS_TO_RESOLVE = 3
-#: The open ticket that owns the repair of every alarm class and job-exit row (OMN-27751).
-ALARM_TICKET = "OMN-27751"
 
 
 def parse_stamp(text: str) -> datetime | None:

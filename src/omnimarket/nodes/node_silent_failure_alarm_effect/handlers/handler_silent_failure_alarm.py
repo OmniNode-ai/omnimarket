@@ -63,6 +63,7 @@ from omnimarket.models.silent_failure_alarm.model_closer_staleness_alarm import 
 from omnimarket.models.silent_failure_alarm.model_install_failure_alarm import (
     ModelInstallFailureAlarmRequest,
 )
+from omnimarket.models.silent_failure_alarm.ticket_cell import ticket_cell
 from omnimarket.nodes.node_silent_failure_alarm_compute import (
     HandlerCloserStalenessAlarm,
     HandlerControllerMergesAlarm,
@@ -84,7 +85,6 @@ from ..models import (
 )
 from ..protocols import ProtocolAlarmLedger, ProtocolDrainerWatch
 from .alarm_io import (
-    ALARM_TICKET,
     CONTROLLER_STALE,
     HEALTHY_TICKS_TO_RESOLVE,
     STAMP_FORMAT,
@@ -526,7 +526,7 @@ class HandlerSilentFailureAlarm:
                     continue
                 resolved.append(name)
                 row = (
-                    f"{_stamp(now)} | STATUS | lane=silent-failure-alarm | ticket={ALARM_TICKET} | "
+                    f"{_stamp(now)} | STATUS | lane=silent-failure-alarm | {ticket_cell(options.alarm_class_tickets.get(name))} | "
                     f"actor=launchd:silent-failure-alarm | episode={episode_id} | "
                     f"resolved={name} | open_minutes={minutes} | "
                     f"{name} alarm resolved after {minutes} minutes open"
@@ -658,6 +658,7 @@ class HandlerSilentFailureAlarm:
                 lanes=options.job_lanes,
                 intervals=options.job_intervals,
                 finding_exits=options.job_finding_exits,
+                tickets=options.job_tickets,
                 cooldown_minutes=options.job_cooldown_minutes,
                 max_opened=options.job_max_opened,
                 dispatch_configured=options.dispatch_command is not None,
@@ -765,7 +766,7 @@ class HandlerSilentFailureAlarm:
             # The dispatch is an action, so it leaves its own row: the ledger's bus dual write
             # publishes it as an event, and a lane that never started reads as dispatched=no.
             status = (
-                f"{_stamp(now)} | STATUS | lane=silent-failure-alarm | ticket={ALARM_TICKET} | "
+                f"{_stamp(now)} | STATUS | lane=silent-failure-alarm | {ticket_cell(options.job_tickets.get(episode.label))} | "
                 f"actor=launchd:silent-failure-alarm | episode={episode.episode} | "
                 f"job={episode.label} | cause={episode.cause} | lane_kind={episode.lane_kind} | "
                 f"dispatched={'yes' if dispatched else 'no'} | "
@@ -1216,7 +1217,7 @@ class HandlerSilentFailureAlarm:
             except OSError:
                 pass
         return (
-            f"{_stamp(now)} | FRICTION | lane=silent-failure-alarm | ticket={ALARM_TICKET} | "
+            f"{_stamp(now)} | FRICTION | lane=silent-failure-alarm | {ticket_cell(None)} | "
             "actor=launchd:silent-failure-alarm | class=dispatch-unconfigured | "
             f"open_episodes={waiting} | cost=est ~{waiting} lane-hours of failing jobs with no lane "
             f"sent | the alarm holds {waiting} open job-exit episodes and sent no lane: "
@@ -1259,6 +1260,9 @@ class HandlerSilentFailureAlarm:
             brief.write_text(body, encoding="utf-8")
             if options.dispatch_command is None:
                 return False, "dispatch unconfigured (dispatch_command unset)"
+            ticket = options.job_tickets.get(episode.label)
+            if ticket is None:
+                return False, "no ticket owns this job, so no lane can claim it"
             absent = [
                 part
                 for part in options.dispatch_command
@@ -1289,7 +1293,7 @@ class HandlerSilentFailureAlarm:
                         "brief": str(brief),
                         "lane": lane,
                         "model": options.dispatch_model,
-                        "ticket": ALARM_TICKET,
+                        "ticket": ticket,
                         "root": str(options.lane_brief_root)
                         if options.lane_brief_root
                         else None,
