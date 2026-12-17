@@ -78,3 +78,12 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/e2e/test_setup_preflight_cli.py -q -k windows -p no:cacheprovider --no-cov
     cwd: .
+- id: dod-omn25514-s1c-exclusion-deleted
+  description: 'The dated sweep exclusion for the Delegation Health Check context is deleted from scripts/ci/ci_summary_sweep_exclusions.json after its 2026-12-17 expiry; a head without the row reads green, a queue head with a red row reads green, a pull request head with a red row is swept like any other, and no required list or exclusion names the context.'
+  source: manual
+  binds_ac:
+  - AC3
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/unit/scripts/ci/test_ci_summary_gate.py -q -p no:cacheprovider --no-cov -k "Omn25514 or exactly_measured"
+    cwd: .
