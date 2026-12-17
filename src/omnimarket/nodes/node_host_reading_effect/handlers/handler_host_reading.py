@@ -33,6 +33,9 @@ from omnimarket.models.model_reading import EnumReadingOutcome, EnumReadingVerdi
 from omnimarket.nodes.node_host_reading_effect.adapters.runtime_ready import (
     HttpRuntimeReadySource,
 )
+from omnimarket.nodes.node_host_reading_effect.handlers.probe_forwarder_roots import (
+    read_forwarder_roots,
+)
 from omnimarket.nodes.node_host_reading_effect.handlers.probe_host_canary import (
     read_canary,
 )
@@ -233,6 +236,8 @@ class HandlerHostReading:
                     ready,
                     drill=ready.drill,
                 )
+            if probe is EnumHostProbe.FORWARDER_ROOTS:
+                return read_forwarder_roots(self._environ)
             assert self._overlay.old_names is not None
             return read_old_names(self._overlay.old_names, self._files, self._environ)
         except OSError as exc:
@@ -283,6 +288,8 @@ class HandlerHostReading:
         if probe is EnumHostProbe.RUNTIME_READY:
             assert self._overlay.runtime_ready is not None
             return self._overlay.runtime_ready.injected_fault
+        if probe is EnumHostProbe.FORWARDER_ROOTS:
+            return "Remove the forwarder's workspace root declaration from the host config directory in a sandbox"
         assert self._overlay.old_names is not None
         return self._overlay.old_names.injected_fault
 
