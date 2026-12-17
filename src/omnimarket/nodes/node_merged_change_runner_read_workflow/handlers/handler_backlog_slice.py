@@ -3,8 +3,9 @@
 """The backlog slice of one windowed read: merges at or before the previous build that no reading shows running.
 
 A read of the merges inside one dev-build window never reaches a merge that landed before the window, so a merge that
-read NOT RUNNING or was never read stays so. Each windowed read therefore also takes the oldest ``backlog_slice``
-such merges, each published with the read's own time. A merge of a repository with no reader reads UNREAD with its cause.
+read NOT RUNNING or was never read stays so. Each windowed read therefore also takes the ``backlog_slice`` such merges
+that were read least recently (never read first, then oldest merge), each published with the read's own time, so a
+merge that stays unread rotates to the back and the slice visits every merge in turn. A merge of a repository with no reader reads UNREAD with its cause.
 """
 
 from __future__ import annotations
@@ -37,8 +38,8 @@ from omnimarket.nodes.node_merged_change_runner_read_workflow.models.model_runne
 logger = logging.getLogger(__name__)
 EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
-# One projection row as the backlog reads it: the state, the merge time and the title.
-ProjectionRows = Mapping[str, tuple[str, datetime, str]]
+# One projection row as the backlog reads it: the state, the merge time, the title and the time it was last read.
+ProjectionRows = Mapping[str, tuple[str, datetime, str, datetime]]
 
 
 def step_argv(template: list[str]) -> tuple[str, ...]:
@@ -121,7 +122,7 @@ def projection_rows(
         logger.warning("Integration projection unread: %s", type(exc).__name__)
         return None
     return {
-        key: (str(row.state), row.merged_at, row.title)
+        key: (str(row.state), row.merged_at, row.title, row.read_at)
         for key, row in projection.rows.items()
     }
 
@@ -137,7 +138,7 @@ def backlog_lines(
     listing: Callable[..., Sequence[Any]],
     derive: Callable[..., Sequence[ModelRunnerSelectedLine]],
 ) -> tuple[ModelRunnerSelectedLine, ...]:
-    """The oldest ``backlog_slice`` merges at or before ``boundary`` whose newest reading is not running.
+    """The ``backlog_slice`` least recently read merges at or before ``boundary`` whose newest reading is not running.
 
     ``declared`` holds the overlay rows resolved to their merge (no window bound). ``derive`` reads the registry
     repository's merges by key. Every line carries ``as_of`` as its read time.
@@ -150,9 +151,10 @@ def backlog_lines(
     running = str(cfg["backlog"]["running_state"])
     open_merges = {
         key: (merged_at, title)
-        for key, (state, merged_at, title) in rows.items()
+        for key, (state, merged_at, title, _read_at) in rows.items()
         if state != running and merged_at <= boundary
     }
+    last_read = {key: row[3] for key, row in rows.items()}
     for change in listing(
         home,
         repo,
@@ -163,7 +165,10 @@ def backlog_lines(
     ):
         if change.key not in rows and change.merged_at is not None:
             open_merges[change.key] = (change.merged_at, change.title)
-    chosen = sorted(open_merges, key=lambda key: (open_merges[key][0], key))[:size]
+    chosen = sorted(
+        open_merges,
+        key=lambda key: (last_read.get(key, EPOCH), open_merges[key][0], key),
+    )[:size]
     registry = frozenset(key for key in chosen if key.rpartition("#")[0] == repo)
     derived = {line.key: line for line in derive(registry, boundary) if registry}
     out: list[ModelRunnerSelectedLine] = []
