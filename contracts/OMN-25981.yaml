@@ -129,6 +129,14 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/unit/nodes/node_item_owner_dispatch_effect/test_open_work_roll.py -q -k "archive_terminal or refused_queue or no_input or two_ledgers"
         cwd: .
+  - id: dod-omn25981-ac1-ticket-only-process-ruling
+    description: A process RULING carrying only a mechanism ticket folds to one open ruling item and one owner lane over two ticks, a decision RULING is no item, and a CORRECTION carrying the mechanism closes the item.
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_item_owner_dispatch_effect/test_item_owner_dispatch.py -q -k "mechanism_ticket or decision_ruling"
+        cwd: .
   - id: dod-omn25981-integration-proof
     description: Run this pull request's own tests on a lab host at the pushed head. Hosted CI cannot reach the lab, so only the local Done gate runs this unbound check.
     source: manual
