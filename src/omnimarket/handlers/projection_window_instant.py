@@ -56,6 +56,26 @@ def window_instant_sql(quoted: str, column_type: str | None) -> str:
     )
 
 
+def window_text_floor_sql(
+    quoted: str, column_type: str | None, seconds_param: str
+) -> str | None:
+    """A cheap, index-friendly lower bound on a text freshness column, or None.
+
+    The instant expression above runs a regex and a cast on every row, so a deep
+    history is read in full before the window can cut it (OMN-27729). Every
+    ISO-8601 instant starts with its ``YYYY-MM-DD`` date, which orders as text,
+    and a zone offset moves the instant by less than one day; so a value inside
+    the window never sorts below the window's start date less one day. The
+    exact expression still decides every row this lets through.
+    """
+    if not is_text_type(column_type):
+        return None
+    return (
+        f"{quoted} >= to_char((now() - ({seconds_param}::double precision "
+        f"* interval '1 second') - interval '1 day') AT TIME ZONE 'UTC', 'YYYY-MM-DD')"
+    )
+
+
 async def freshness_column_type(
     connection: Any, relation: str, column: str
 ) -> str | None:

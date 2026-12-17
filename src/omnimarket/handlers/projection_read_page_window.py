@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Any
 
@@ -15,6 +16,11 @@ class InvalidWindowError(ValueError):
 
 
 _WINDOW_UNIT_SECONDS = {"h": 3600, "d": 86400}
+
+# The undated-row count scans every row of a text freshness column, so on a deep
+# history it is the slowest part of the read (OMN-27729). The count is advisory:
+# the page waits this long for it and answers without it past that.
+UNDATED_COUNT_BUDGET_SECONDS = 0.5
 
 
 def parse_window_seconds(window: str) -> int:
@@ -72,7 +78,14 @@ async def window_page(
     undated = None
     if counter is not None:
         try:
-            undated = await counter(cfg, tenant_id=tenant_id)
+            undated = await asyncio.wait_for(
+                counter(cfg, tenant_id=tenant_id), UNDATED_COUNT_BUDGET_SECONDS
+            )
+        except TimeoutError:
+            log.warning(
+                "window undated-row count left out: over its %.1f s budget",
+                UNDATED_COUNT_BUDGET_SECONDS,
+            )
         except Exception as exc:  # the page was read; its count is advisory
             log.warning("window undated-row count unavailable: %r", exc)
     return window_body(window, window_seconds, len(rows), undated)
